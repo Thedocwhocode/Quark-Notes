@@ -27,6 +27,7 @@ quantos aparelhos uma conta tem e quais contas compartilham notas entre si
 | Alertas | Mesmo log, linhas com alvo `qn_security::alert`, nível `ERROR` | `... logs sync \| grep 'qn_security::alert'` |
 | Contadores desde o último início | Página interna `GET /metrics` (formato Prometheus), em `QN_ADMIN_BIND` | No compose ela fica no endereço local do contêiner: `docker compose -f deploy/docker-compose.yml exec sync bash -c 'exec 3<>/dev/tcp/127.0.0.1/9787; printf "GET /metrics HTTP/1.0\r\n\r\n" >&3; cat <&3'` |
 | Disco | Log, aviso "stored data passed the disk alarm" | Ver `QN_STORAGE_ALERT_GIB` em `crates/qn-sync-server/src/main.rs` |
+| Backup | Log do serviço `backup`: `qn_backup: ok` a cada cópia, `qn_backup: FALHOU:` e o motivo quando falha | `docker compose -f deploy/docker-compose.yml --profile backup logs backup`; um dia sem `qn_backup: ok` pede olhar o motivo e o bucket |
 
 Cada linha de segurança traz o tipo do evento (`event`), o número da conexão
 (`conn`), o endereço do cliente (`ip`) e o motivo. A exceção é a conexão recusada pelo
@@ -94,15 +95,13 @@ Na ordem, sem pular:
    nenhum. Numa VPS nova com volume novo, a variável basta.
 4. **Reconstrua de uma imagem limpa.** Faça o deploy de novo a partir do `main`, numa
    VPS nova se a invasão foi da máquina e não só do contêiner.
-5. **Decida sobre o banco.** Se ele pode ter sido apagado ou adulterado, restaure o
-   último backup de antes do incidente (veja "Restaurar o backup"). Atenção: o que foi
-   confirmado pelo servidor entre o backup e o incidente **não volta sozinho**. Cada
-   aparelho guarda a nota inteira e lembra até onde o servidor já confirmou; ele não
-   reenvia o que já foi confirmado, então essas edições ficam só nos aparelhos que as
-   viram. Até o reenvio automático chegar (backup imutável, parte b desta entrega),
-   avise as pessoas que o servidor voltou a uma data e confira, na restauração, se uma
-   edição feita depois do backup está mesmo no servidor (veja como em "Restaurar o
-   backup").
+5. **Decida sobre o banco.** Se ele pode ter sido apagado ou adulterado, restaure a
+   última cópia de antes do incidente (veja "Restaurar o backup"). O que o servidor
+   confirmou entre a cópia e o incidente volta sozinho: cada aparelho percebe, no
+   próximo login, que o servidor voltou de um backup e reenvia o que tem. Mesmo
+   assim, avise as pessoas que o servidor voltou a uma data e que vale abrir o app
+   em cada aparelho, porque um aparelho que ficar desligado só reenvia quando ligar
+   (veja os limites em "Restaurar o backup").
 6. **Avise as pessoas** (veja "Comunicação").
 
 ## Aparelho roubado ou perdido
@@ -134,18 +133,51 @@ de quem é cada conta.
 
 ## Restaurar o backup
 
-Enquanto o backup imutável fora do servidor (próxima parte desta entrega) não chega,
-vale o procedimento do [guia do deploy](../deploy/README.md#backup-do-postgres): um
-`pg_restore` num Postgres limpo. Depois, confira em duas etapas:
+As cópias ficam no bucket com bloqueio de objetos, cifradas para uma chave guardada
+fora do servidor ([guia do deploy](../deploy/README.md#backup-imutável-do-postgres)).
 
-1. Dois aparelhos que já usavam a conta voltam a sincronizar entre si. Isso prova que o
-   servidor responde, e só isso: eles mostram as edições que já tinham guardadas, com ou
-   sem o servidor.
-2. A prova de que uma edição feita **depois** do backup está no servidor vem de um
-   aparelho que nunca a recebeu: ligue à conta um aparelho novo (ou uma instalação
-   limpa, sem dados, na mesma conta) e abra a nota. Esse aparelho só tem o que o
-   servidor lhe entrega. Se a edição não aparece nele, é o limite descrito no passo 5
-   de "Grave": ela está nos aparelhos que a viram, não no servidor.
+1. **Escolha a cópia.** A mais recente de antes do incidente. Se o banco pode ter
+   sido adulterado sem ninguém perceber por alguns dias, volte a uma cópia de antes
+   do primeiro sinal no log; os aparelhos reenviam o que veio depois dela.
+2. **Pare o Sync.** `docker compose -f deploy/docker-compose.yml stop sync`. A
+   restauração recusa um banco com outras conexões abertas, para que nenhuma escrita
+   caia no meio dela.
+3. **Restaure.** Rode `qn-restore` com a cópia, a chave secreta e a URL do banco
+   (o comando completo está no guia do deploy; rode com `--user` do seu usuário,
+   que lê a chave guardada só para você). Ele confere a soma `.sha256`, recusa
+   uma cópia adulterada ou cifrada para outra chave, troca todo o conteúdo do banco
+   pelo da cópia, apaga a geração do registro (a cópia já vem sem ela) e sobe o
+   número da trava de servidor único, para que um servidor antigo ainda ligado em
+   algum lugar não consiga voltar a gravar.
+4. **Suba o Sync.** Ele cria uma geração nova do registro. Cada aparelho, no próximo
+   login, vê a geração diferente (ou um registro que termina antes do ponto que ele
+   já tinha lido) e reenvia sozinho: as edições e as notas novas (o que o servidor já
+   tem não muda nada), as chaves mais novas das notas dele (e, quando a cópia parou
+   algumas trocas antes, cada troca no meio, só para quem já estava na nota naquela
+   chave), os convites de quem participa delas, as remoções de pessoas das notas
+   dele, as revogações de aparelhos que ele fez, as notas que ele apagou para
+   sempre e as limpezas do histórico ("esquecer versões antigas"), que a cópia
+   tinha desfeito. O app não pede nada a ninguém.
+5. **Confira.** Um aparelho ligado à conta **depois** da restauração (ou uma
+   instalação limpa) só tem o que o servidor lhe entrega: abra nele uma nota editada
+   depois da data da cópia, quando o aparelho que a editou já tiver entrado.
+
+Os limites, para dizer às pessoas com franqueza:
+
+- **Um aparelho desligado só reenvia quando ligar.** Até lá, o que só ele tinha
+  continua só nele.
+- **O fechamento de uma conta feito depois da cópia volta atrás.** A conta antiga
+  reaparece no servidor. Se a troca de chaves foi por vazamento, a pessoa deve
+  fazer a troca completa de novo, que fecha a conta antiga outra vez.
+- **Quem participa de uma nota vê o convite de novo.** É o reenvio, não um convite
+  novo, e não dá acesso a nada que a pessoa já não tivesse.
+- **Uma revogação de aparelho só é reenviada pelo aparelho que a fez.** O servidor
+  guarda como revogado até um aparelho que a cópia não conhecia, então ele é
+  recusado quando tentar entrar. Mas, se o aparelho que revogou não voltar, revogue
+  de novo, de outro aparelho da conta. O mesmo vale para uma nota apagada: só quem
+  apagou pede de novo.
+- **Uma restauração feita sem o `qn-restore`, que mantenha a geração antiga e não
+  encurte o registro, não é percebida.** Por isso restaure sempre com ele.
 
 ## Depois do incidente
 

@@ -1520,6 +1520,9 @@ impl Workspace {
             st.delete_meta(MANIFEST_SCRUB)?;
             if sync {
                 st.set_meta(MANIFEST_FOLD, &token)?;
+                // Remembered for good: a server that comes back from a
+                // backup taken before the fold is owed it again (v0.9.67).
+                st.set_meta(crate::sync::MANIFEST_FOLD_DONE, b"1")?;
             }
             Ok(())
         })?;

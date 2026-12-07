@@ -1606,7 +1606,7 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
     roteiro de incidente escrito antes de precisar; e backup imutável, fora do
     servidor, com restauração testada, para que nem um ataque que apague o banco leve
     os dados.
-    *Feito em parte, na v0.9.66:* o servidor conta quatro tipos de evento de
+    *Feito na v0.9.66 e na v0.9.67.* Na v0.9.66, o servidor conta quatro tipos de evento de
     segurança (login recusado, item barrado pela cota, conexão fechada por erro do
     cliente ou pelo tempo máximo, pedido barrado pelos limites por endereço) e escreve
     cada um no registro de segurança (linhas com o alvo `qn_security`), com o tipo do
@@ -1619,10 +1619,18 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
     sem alertar de novo. Os totais aparecem numa página interna (`GET /metrics`,
     formato Prometheus) num endereço separado, `QN_ADMIN_BIND`, que o compose deixa só
     dentro do contêiner; a porta pública não a serve. O roteiro de incidente está em
-    [ROTEIRO-DE-INCIDENTE.md](ROTEIRO-DE-INCIDENTE.md). Falta o backup imutável fora
-    do servidor, com a restauração testada, e com ela o reenvio pelos aparelhos do que
-    o servidor confirmou depois do backup restaurado (hoje isso fica só nos aparelhos
-    que o viram).
+    [ROTEIRO-DE-INCIDENTE.md](ROTEIRO-DE-INCIDENTE.md).
+    *O resto, na v0.9.67:* o serviço `backup` do compose (perfil `backup`) faz um
+    `pg_dump` por dia, cifra com o age para uma chave pública (a secreta fica fora do
+    servidor) e envia a cópia, com a soma `.sha256`, para um bucket S3 com bloqueio
+    de objetos, por uma credencial que só grava; `qn-restore` confere a soma, recusa
+    um banco em uso, restaura e sobe a trava de servidor único; e o ensaio
+    (`deploy/backup/testar.sh`) roda no CI a cada PR. O servidor guarda uma geração
+    do registro (protocolo 14), que a cópia deixa de fora: os dados restaurados
+    ganham uma nova, e cada aparelho que a vê diferente, ou vê o registro terminar
+    antes do ponto que já tinha lido, reenvia sozinho o que o servidor perdeu
+    (edições, notas novas, chaves, convites, remoções e revogações que ele fez). Os
+    limites estão no roteiro de incidente.
 
 ### Entregas, em PRs separados
 
@@ -1640,7 +1648,8 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
    a App Sandbox e o AppContainer).
 6. Antivírus local opcional (na v0.9.65).
 7. Alertas, roteiro de incidente e backup imutável (alertas, registro de segurança e
-   roteiro na v0.9.66).
+   roteiro na v0.9.66; backup imutável, restauração testada e reenvio pelos
+   aparelhos na v0.9.67).
 8. A caixa de areia da nuvem, só se a nuvem passar a processar arquivos.
 
 **Pronto quando:** uma bateria de arquivos e quadros hostis (bombas de descompressão,

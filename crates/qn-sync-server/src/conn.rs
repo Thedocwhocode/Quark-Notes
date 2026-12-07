@@ -583,7 +583,15 @@ impl<R: Repo> Conn<R> {
             account,
             device: a.device,
         };
-        self.send(ServerMsg::Welcome { account }).await?;
+        // The log's generation, read at every login: data brought back from
+        // a backup has a new one, and the devices then send again what it
+        // lost (protocol 14).
+        let generation = Some(Fixed(self.shared.repo.log_generation().await?));
+        self.send(ServerMsg::Welcome {
+            account,
+            generation,
+        })
+        .await?;
         // Inbox: subscribe first, then send what is stored, so nothing
         // that arrives in between is lost (duplicates are harmless).
         let mut rx = self.shared.hub.subscribe_inbox(account);

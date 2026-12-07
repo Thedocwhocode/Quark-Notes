@@ -111,6 +111,9 @@ pub(crate) fn owe_folds<'a>(
     let before = owed.clone();
     for id in ids {
         owed.insert(id.to_owned(), next);
+        // Remembered for good, so a server that comes back from a backup
+        // taken before the fold is owed it again (v0.9.67).
+        st.set_meta(&crate::sync::fold_done_key(id), b"1")?;
     }
     if owed == before {
         return Ok(());

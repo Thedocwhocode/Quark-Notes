@@ -40,6 +40,8 @@ pub(crate) use own::NOTE_OWN;
 mod handover;
 use handover::is_notice;
 mod members;
+mod restore;
+pub(crate) use restore::{MANIFEST_FOLD_DONE, fold_done_key, removal_undone};
 
 #[cfg(test)]
 thread_local! {
@@ -242,6 +244,11 @@ const SYNC_MOVING: &str = "sync_moving";
 /// Turning that epoch back must not forget the key: it is not a candidate
 /// made for a key change, it is the key the note already uses.
 const EPOCH_REUSED: &str = "epoch_reused:";
+/// What follows a note's [`EPOCH_REUSED`] key in the marks of the steps
+/// that announce older keys we held, one version each, when a server that
+/// came back from a backup knows fewer of the note's keys than we do (see
+/// `Workspace::climb_epochs`): `epoch_reused:{note}@{version}`.
+const REUSED_STEP: char = '@';
 /// Meta key: the manifest's document (16 bytes) and the newest place in its
 /// log the server gave a change of ours (8 bytes, big-endian). A fold of
 /// the server's copy waits until this device has read that far, so the
@@ -1528,6 +1535,12 @@ impl Workspace {
                 "the move to the new account was just prepared; connecting again".into(),
             ));
         }
+        // The server came back from a backup and the work of sending again
+        // what it lost was cut short: it is done first (see `restore.rs`).
+        if self.store.meta(restore::SYNC_RESTORED)?.is_some() {
+            self.finish_restore()?;
+            return Err(restore::reconnect());
+        }
         if self.store.meta(SYNC_MOVING)?.is_none() {
             return Ok(());
         }
@@ -1650,6 +1663,63 @@ impl Workspace {
         Ok(())
     }
 
+    /// The key epoch, in its wire form, that announces again version
+    /// `version` of one of our notes, a key this device already holds,
+    /// built on the version before it (`None` below version 2, or when
+    /// either key is missing here). Everyone on the note now gets it, as in
+    /// a key change; nobody taken off since is among them.
+    fn reannounce_epoch(&self, note_id: &str, version: u32) -> Result<Option<Vec<u8>>> {
+        if version < 2 {
+            return Ok(None);
+        }
+        let (Ok(prev), Ok(key)) = (
+            self.note_key_version(note_id, version - 1),
+            self.note_key_version(note_id, version),
+        ) else {
+            return Ok(None);
+        };
+        // Only the members who held this key: one shared later (whose
+        // `since` is past it) was never given it, and a step re-sent after a
+        // restore must not hand them history written before they joined
+        // (local review of v0.9.67). The newest key reaches every member,
+        // since each one's `since` is at most the newest version.
+        let mut recipients = vec![self.identity.recipient()];
+        let mut holders = HashSet::new();
+        for (account, code, since) in self.store.members_since(note_id)? {
+            if since > version {
+                continue;
+            }
+            if let Ok(p) = parse_share_code(&code) {
+                recipients.push(self.recipient_for(&p)?);
+                holders.insert(account);
+            }
+        }
+        // The key is the one the note already uses, with history under
+        // it: the epoch carries only the marks the note already holds
+        // from that key on. Marking it signed or `edits_pq` anew would
+        // have every reader refuse the edits written under it before,
+        // unsigned or signed with Ed25519 alone (CodeRabbit on PR 88).
+        let signed = self.signed_from(note_id)?.is_some_and(|v| v <= version);
+        let pq = signed && self.edits_pq_from(note_id)?.is_some_and(|v| v <= version);
+        let epoch = if signed {
+            let mut editors = self.note_editors(note_id)?;
+            editors.retain(|(p, _)| holders.contains(&account_of(p).0));
+            KeyEpoch::create_signed_marked(
+                &self.identity,
+                note_id,
+                &prev,
+                &key,
+                &recipients,
+                &editors,
+                pq,
+            )?
+        } else {
+            KeyEpoch::create(&self.identity, note_id, &prev, &key, &recipients)?
+        };
+        // The wire form leaves the note's id out (entrega 8b2).
+        Ok(Some(epoch.to_wire()?))
+    }
+
     /// A new server holds none of our notes' key epochs, memberships or
     /// envelopes. Each of our notes whose key changed is announced there
     /// with the key we hold, before anything is sealed under it (its edits
@@ -1664,44 +1734,9 @@ impl Workspace {
                 continue;
             }
             let newest = self.newest_key_version(&note_id)?;
-            if newest < 2 {
-                continue;
-            }
-            let (Ok(prev), Ok(key)) = (
-                self.note_key_version(&note_id, newest - 1),
-                self.note_key_version(&note_id, newest),
-            ) else {
+            let Some(epoch) = self.reannounce_epoch(&note_id, newest)? else {
                 continue;
             };
-            let mut recipients = vec![self.identity.recipient()];
-            for (_, code) in self.store.members(&note_id)? {
-                if let Ok(p) = parse_share_code(&code) {
-                    recipients.push(self.recipient_for(&p)?);
-                }
-            }
-            // The key is the one the note already uses, with history under
-            // it: the epoch carries only the marks the note already holds
-            // from that key on. Marking it signed or `edits_pq` anew would
-            // have every reader refuse the edits written under it before,
-            // unsigned or signed with Ed25519 alone (CodeRabbit on PR 88).
-            let signed = self.signed_from(&note_id)?.is_some_and(|v| v <= newest);
-            let pq = signed && self.edits_pq_from(&note_id)?.is_some_and(|v| v <= newest);
-            let epoch = if signed {
-                let editors = self.note_editors(&note_id)?;
-                KeyEpoch::create_signed_marked(
-                    &self.identity,
-                    &note_id,
-                    &prev,
-                    &key,
-                    &recipients,
-                    &editors,
-                    pq,
-                )?
-            } else {
-                KeyEpoch::create(&self.identity, &note_id, &prev, &key, &recipients)?
-            };
-            // The wire form leaves the note's id out (entrega 8b2).
-            let epoch = epoch.to_wire()?;
             let id: [u8; 16] = qn_crypto::random_bytes()?;
             self.store.transaction(|st| {
                 st.put_outbox(
@@ -1843,7 +1878,7 @@ impl Workspace {
         // A session that logged in as the old account only closes it.
         if matches!(s.phase, Phase::ClosingAwaitWelcome | Phase::Closing) {
             match &msg {
-                ServerMsg::Welcome { account } if s.phase == Phase::ClosingAwaitWelcome => {
+                ServerMsg::Welcome { account, .. } if s.phase == Phase::ClosingAwaitWelcome => {
                     let close = self.account_close()?.ok_or_else(|| {
                         CoreError::Invalid("the old account's close record is gone".into())
                     })?;
@@ -1939,12 +1974,19 @@ impl Workspace {
                     cert_pq: ByteBuf::from(cert_pq),
                 })])
             }
-            ServerMsg::Welcome { account } => {
+            ServerMsg::Welcome {
+                account,
+                generation,
+            } => {
                 if account != self.account() || s.phase != Phase::AwaitWelcome {
                     return Err(CoreError::Invalid(
                         "the server welcomed the wrong account".into(),
                     ));
                 }
+                // A new log generation: the server came back from a backup.
+                // What it lost is queued again and the session starts over
+                // (protocol 14, see `restore.rs`).
+                self.generation_seen(generation)?;
                 s.phase = Phase::Ready;
                 s.account = Some(account);
                 if self.store.meta(MOVE_LEFT_OUT)?.is_some() {
@@ -1976,6 +2018,9 @@ impl Workspace {
                 out.extend(self.roles_owed(s)?);
                 // Our ML-KEM card, and the cards still missing (entrega 8b).
                 out.extend(self.cards_owed(s)?);
+                // Removals and device revocations a server that came back
+                // from a backup has to be told again.
+                out.extend(self.restore_owed_msgs()?);
                 Ok(out)
             }
             ServerMsg::Ack {
@@ -2047,9 +2092,11 @@ impl Workspace {
                             self.lower_edits_pq_from(&note_id, v)?;
                         }
                     }
-                    if self.reused_epoch(&note_id)? == Some(update.0) {
-                        reused_mark = Some(format!("{EPOCH_REUSED}{note_id}"));
-                    }
+                    reused_mark = self
+                        .reused_marks(&note_id)?
+                        .into_iter()
+                        .find(|(_, id)| *id == update.0)
+                        .map(|(mark, _)| mark);
                     // Only now does the key go to the manifest, for this
                     // account's other devices: an epoch the server turned
                     // back must leave no copy of its key behind.
@@ -2167,6 +2214,9 @@ impl Workspace {
                 {
                     return Ok(vec![]);
                 }
+                // A log that ends before what this device already read: the
+                // server lost data (see `Workspace::log_shorter`).
+                self.log_shorter(doc, head)?;
                 // The server sends a document's catch-up before saying it
                 // is followed, on the same connection, so every key epoch
                 // that was in the log when this device subscribed has been
@@ -2196,7 +2246,12 @@ impl Workspace {
                 s.changes.devices = Some(items.iter().map(|d| device_view(d, &me)).collect());
                 Ok(vec![])
             }
-            ServerMsg::DeviceRevoked { .. } => Ok(vec![ClientMsg::ListDevices]),
+            ServerMsg::DeviceRevoked { device } => {
+                // Kept, to tell again a server that comes back from an
+                // older backup (see `restore.rs`).
+                self.device_revoke_confirmed(device.0)?;
+                Ok(vec![ClientMsg::ListDevices])
+            }
             ServerMsg::OverQuota { doc, update, limit } => {
                 Ok(self.over_quota(s, doc, update, limit))
             }
@@ -2362,7 +2417,9 @@ impl Workspace {
                 self.sync_poll(s)
             }
             ServerMsg::Revoked { doc, member } => {
-                // The server confirmed a removal we asked for.
+                // The server confirmed a removal we asked for. Kept, to tell
+                // again a server that comes back from an older backup.
+                self.removal_confirmed(doc, member)?;
                 let mut pending = self.pending_revokes()?;
                 let before = pending.len();
                 pending.retain(|p| !(p.epoch_stored && p.doc == doc.0 && p.member == member.0));
@@ -2635,8 +2692,14 @@ impl Workspace {
                 // waiting on it wait for the winner's key, then change the
                 // key again on top of it.
                 s.in_flight.remove(&update.0);
-                if let Some((note_id, _)) = s.epochs_in_flight.remove(&update.0) {
-                    self.abandon_epochs(&note_id, key_version)?;
+                if let Some((note_id, announced)) = s.epochs_in_flight.remove(&update.0) {
+                    // Unless it announced a key we already held to a server
+                    // whose log, brought back from a backup, stops a few
+                    // keys short: the keys in between go first, and it
+                    // goes again after them (see `restore.rs`).
+                    if !self.climb_epochs(&note_id, update.0, announced, key_version)? {
+                        self.abandon_epochs(&note_id, key_version)?;
+                    }
                 }
                 self.sync_poll(s)
             }
@@ -2657,7 +2720,7 @@ impl Workspace {
                 if s.quota_pauses.remove(&PauseFor::Owner(owner)).is_some() {
                     self.save_quota_pauses(s);
                 }
-                self.forget_pending_delete(doc)?;
+                self.deletion_confirmed(doc)?;
                 s.targets.remove(&doc);
                 s.caught_up.remove(&doc);
                 s.subscribing.remove(&doc);
@@ -3679,13 +3742,31 @@ impl Workspace {
             .raise_meta_u32(&format!("epoch_read:{note_id}"), version)?)
     }
 
-    /// The outbox id of the epoch announcing, on a new server, a key this
-    /// device already held, while it is queued.
-    fn reused_epoch(&self, note_id: &str) -> Result<Option<[u8; 16]>> {
+    /// The queued epochs of `note_id` that announce, on a new server (or
+    /// one that came back from a backup), keys this device already held:
+    /// each mark's meta key and the epoch's outbox id. The newest key's
+    /// announcement is marked at [`EPOCH_REUSED`] and the steps below it,
+    /// if any, at [`REUSED_STEP`] and their version.
+    fn reused_marks(&self, note_id: &str) -> Result<Vec<(String, [u8; 16])>> {
+        let top = format!("{EPOCH_REUSED}{note_id}");
+        let steps = self.store.meta_prefixed(&format!("{top}{REUSED_STEP}"))?;
         Ok(self
             .store
-            .meta(&format!("{EPOCH_REUSED}{note_id}"))?
-            .and_then(|b| <[u8; 16]>::try_from(b.as_slice()).ok()))
+            .meta(&top)?
+            .map(|v| (top.clone(), v))
+            .into_iter()
+            .chain(steps)
+            .filter_map(|(k, v)| Some((k, <[u8; 16]>::try_from(v.as_slice()).ok()?)))
+            .collect())
+    }
+
+    /// The outbox ids of [`Workspace::reused_marks`].
+    fn reused_epochs(&self, note_id: &str) -> Result<HashSet<[u8; 16]>> {
+        Ok(self
+            .reused_marks(note_id)?
+            .into_iter()
+            .map(|(_, id)| id)
+            .collect())
     }
 
     /// The lowest key version of `note_id` the server has not confirmed: a
@@ -3698,7 +3779,7 @@ impl Workspace {
     /// another server) does not count: that key is in use already.
     pub(crate) fn unconfirmed_key_from(&self, note_id: &str) -> Result<Option<u32>> {
         let read = self.epoch_read(note_id)?;
-        let reused = self.reused_epoch(note_id)?;
+        let reused = self.reused_epochs(note_id)?;
         Ok(self
             .store
             .outbox()?
@@ -3706,7 +3787,7 @@ impl Workspace {
             .filter(|(id, n, kind, _)| {
                 n == note_id
                     && ItemKind::from_code(*kind as i16) == ItemKind::KeyEpoch
-                    && Some(*id) != reused
+                    && !reused.contains(id)
             })
             .filter_map(|(_, _, _, data)| qn_sync_proto::key_epoch_version(&data))
             .filter(|v| *v > read)
@@ -4256,6 +4337,7 @@ impl Workspace {
             .and_then(|pending| {
                 Ok(self.store.transaction(|st| {
                     st.add_member_since(note_id, &member.0, &code, role_name(role), key.version)?;
+                    removal_undone(st, doc.0, member.0)?;
                     st.remember_contact(&member.0, &code, now_ms())?;
                     st.set_meta(PENDING_SHARES, &pending)?;
                     if let Some(left) = &awaiting {
@@ -4667,7 +4749,7 @@ impl Workspace {
         let mut out = HashSet::new();
         for (id, n, kind, _) in self.store.outbox()? {
             if ItemKind::from_code(kind as i16) == ItemKind::KeyEpoch
-                && self.reused_epoch(&n)? != Some(id)
+                && !self.reused_epochs(&n)?.contains(&id)
             {
                 out.insert(n);
             }
@@ -5368,12 +5450,12 @@ impl Workspace {
             })
             .map(|(id, _, _, data)| (id, data))
             .collect();
-        let reused = self.reused_epoch(note_id)?;
+        let reused = self.reused_marks(note_id)?;
         let mut forget = Vec::new();
         for (id, data) in &mine {
             // The announcement of a key we already held made no key: the
             // one it names stays (the note's edits are sealed under it).
-            if Some(*id) == reused {
+            if reused.iter().any(|(_, r)| r == id) {
                 continue;
             }
             let Ok(epoch) = KeyEpoch::from_wire(data, note_id) else {
@@ -5417,8 +5499,8 @@ impl Workspace {
             if let Some(bytes) = &rekeys {
                 st.set_meta(ROLE_REKEYS, bytes)?;
             }
-            if reused.is_some_and(|r| ids.contains(&r)) {
-                st.delete_meta(&format!("{EPOCH_REUSED}{note_id}"))?;
+            for (mark, _) in reused.iter().filter(|(_, r)| ids.contains(r)) {
+                st.delete_meta(mark)?;
             }
             for v in &forget {
                 st.delete_note_key(note_id, *v)?;
@@ -6605,15 +6687,17 @@ mod stale_tests {
 
     /// The account's manifest has been read on this connection, as the
     /// server says by following it: only then may a key change name who
-    /// stays.
+    /// stays. The server's log ends where this device already read up to
+    /// (a log ending before it is a server back from a backup).
     fn manifest_caught_up(w: &mut Workspace, s: &mut SyncSession) {
         let doc = w.manifest_doc();
         assert!(s.targets.contains_key(&doc), "the manifest is followed");
+        let head = w.store.cursor(&doc.0).unwrap();
         w.sync_handle(
             s,
             ServerMsg::Subscribed {
                 doc,
-                head: 0,
+                head,
                 writable: true,
             },
         )
@@ -6722,7 +6806,8 @@ mod stale_tests {
 
     /// A vault with sync turned on (its folder returned so it lives as long
     /// as the test) and one note as [`one_edit_acked`] leaves it.
-    fn synced_edit_acked() -> (tempfile::TempDir, Workspace, SyncSession, String, DocId) {
+    pub(in crate::sync) fn synced_edit_acked()
+    -> (tempfile::TempDir, Workspace, SyncSession, String, DocId) {
         let d = tempfile::tempdir().unwrap();
         let mut w = workspace(&d);
         w.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
@@ -6957,14 +7042,28 @@ mod stale_tests {
         })
     }
 
-    fn reconnect(w: &mut Workspace) -> (SyncSession, Vec<ClientMsg>) {
+    /// A login on a fresh connection, welcomed by a server that names the
+    /// log `generation` (protocol 14), or none as before it.
+    pub(in crate::sync) fn welcomed(
+        w: &mut Workspace,
+        generation: Option<Fixed<16>>,
+    ) -> (SyncSession, Result<Vec<ClientMsg>>) {
         let mut s = SyncSession::ready_for_tests();
         s.phase = Phase::AwaitWelcome;
         let account = w.account();
-        let out = w
-            .sync_handle(&mut s, ServerMsg::Welcome { account })
-            .unwrap();
+        let out = w.sync_handle(
+            &mut s,
+            ServerMsg::Welcome {
+                account,
+                generation,
+            },
+        );
         (s, out)
+    }
+
+    fn reconnect(w: &mut Workspace) -> (SyncSession, Vec<ClientMsg>) {
+        let (s, out) = welcomed(w, None);
+        (s, out.unwrap())
     }
 
     #[test]
@@ -7113,6 +7212,21 @@ mod stale_tests {
         let errors = s.take_changes().errors;
         assert_eq!(errors.len(), 1);
         assert!(errors[0].contains("fold it again"), "{errors:?}");
+    }
+
+    /// A workspace in folder `d` that syncs with a first server.
+    fn synced_workspace(d: &tempfile::TempDir) -> Workspace {
+        let mut w = workspace(d);
+        w.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
+        w
+    }
+
+    /// Someone else's workspace, with the folder that keeps it alive (the
+    /// folder is removed when it is dropped).
+    fn someone_else() -> (tempfile::TempDir, Workspace) {
+        let d = tempfile::tempdir().unwrap();
+        let w = workspace(&d);
+        (d, w)
     }
 
     pub(in crate::sync) fn workspace(d: &tempfile::TempDir) -> Workspace {
@@ -10538,7 +10652,7 @@ mod stale_tests {
         let mut w = workspace(&d);
         let (note_id, doc, key) = key_two_then_moved(&mut w);
         w.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
-        assert!(w.reused_epoch(&note_id).unwrap().is_some());
+        assert!(!w.reused_epochs(&note_id).unwrap().is_empty());
         refusal_keeps_the_key(&mut w, &note_id, doc, &key);
     }
 
@@ -10563,7 +10677,7 @@ mod stale_tests {
         w.store
             .run_sql_for_tests("DROP TRIGGER stop_here;")
             .unwrap();
-        assert_eq!(w.reused_epoch(&note_id).unwrap(), Some(announced));
+        assert!(w.reused_epochs(&note_id).unwrap().contains(&announced));
         w.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
         refusal_keeps_the_key(&mut w, &note_id, doc, &key);
     }
@@ -10578,7 +10692,7 @@ mod stale_tests {
         w.store.set_meta(SYNC_MOVING, b"1").unwrap();
         w.enable_sync("ws://127.0.0.1:2/v1/sync").unwrap();
         assert!(w.store.meta(SYNC_MOVING).unwrap().is_none());
-        assert!(w.reused_epoch(&note_id).unwrap().is_some());
+        assert!(!w.reused_epochs(&note_id).unwrap().is_empty());
         refusal_keeps_the_key(&mut w, &note_id, doc, &key);
     }
 
@@ -10638,6 +10752,73 @@ mod stale_tests {
         // Told once.
         let (s, _) = reconnect(&mut w);
         assert!(s.changes.errors.is_empty(), "{:?}", s.changes.errors);
+    }
+
+    /// A key step announced again (after a restore, or on a new server)
+    /// goes only to the members who held that key: Carol, shared with at
+    /// key 3, gets no key 2 and so no history written before she joined,
+    /// while Bia, there from the start, does; both get key 3 (local review
+    /// of v0.9.67).
+    #[test]
+    fn a_step_announced_again_skips_members_who_came_later() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = synced_workspace(&d);
+        let ((_b, bia_ws), (_c, carol_ws)) = (someone_else(), someone_else());
+        let (bia_id, carol_id) = (bia_ws.identity.public(), carol_ws.identity.public());
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
+        share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
+        for (who, seq) in [([9u8; 16], 2), ([8u8; 16], 3)] {
+            w.remove_and_rotate(&note_id, &who).unwrap();
+            let (e, _) = pushed_epoch(&w.sync_poll(&mut s).unwrap()).unwrap();
+            w.sync_handle(&mut s, ack(doc, e, seq)).unwrap();
+        }
+        let newest = w.newest_key_version(&note_id).unwrap();
+        assert!(newest >= 3, "{newest}");
+        let carol = account_of(&carol_id);
+        w.store
+            .add_member_since(&note_id, &carol.0, &share_code(&carol_id), "editor", newest)
+            .unwrap();
+        let step = |w: &Workspace, version| {
+            let wire = w.reannounce_epoch(&note_id, version).unwrap().unwrap();
+            KeyEpoch::from_wire(&wire, &note_id).unwrap()
+        };
+        let before = step(&w, newest - 1);
+        assert!(before.key_for(&bia_ws.identity).unwrap().is_some());
+        assert!(
+            before.key_for(&carol_ws.identity).unwrap().is_none(),
+            "came later"
+        );
+        let last = step(&w, newest);
+        assert!(last.key_for(&bia_ws.identity).unwrap().is_some());
+        assert!(last.key_for(&carol_ws.identity).unwrap().is_some());
+    }
+
+    /// Sharing a note again with someone taken off it forgets the removal,
+    /// so a server that comes back from a backup is not told to take them
+    /// off again (local review of v0.9.67).
+    #[test]
+    fn sharing_again_forgets_the_removal() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = synced_workspace(&d);
+        let (_other, bia_ws) = someone_else();
+        let bia_id = bia_ws.identity.public();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
+        let bia = account_of(&bia_id);
+        w.removal_confirmed(doc, bia).unwrap();
+        assert_eq!(
+            w.store
+                .meta_prefixed("restore_done:removal:")
+                .unwrap()
+                .len(),
+            1
+        );
+        share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
+        assert!(
+            w.store
+                .meta_prefixed("restore_done:removal:")
+                .unwrap()
+                .is_empty()
+        );
     }
 
     /// A move of a vault whose keys' epochs were all read here takes no one
@@ -11722,7 +11903,8 @@ mod stale_tests {
                 w.sync_handle(
                     &mut s,
                     ServerMsg::Welcome {
-                        account: new_account
+                        account: new_account,
+                        generation: None,
                     }
                 )
                 .is_err()
@@ -11757,6 +11939,7 @@ mod stale_tests {
                     &mut s,
                     ServerMsg::Welcome {
                         account: old_account,
+                        generation: None,
                     },
                 )
                 .unwrap();
@@ -11808,6 +11991,7 @@ mod stale_tests {
                     &mut s,
                     ServerMsg::Welcome {
                         account: new_account,
+                        generation: None,
                     },
                 )
                 .unwrap();

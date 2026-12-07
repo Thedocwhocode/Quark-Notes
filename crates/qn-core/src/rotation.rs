@@ -1415,8 +1415,14 @@ mod tests {
             .unwrap();
         assert!(matches!(out.as_slice(), [ClientMsg::Auth(_)]));
         let old = ws.account();
-        ws.sync_handle(&mut s, ServerMsg::Welcome { account: old })
-            .unwrap();
+        ws.sync_handle(
+            &mut s,
+            ServerMsg::Welcome {
+                account: old,
+                generation: None,
+            },
+        )
+        .unwrap();
         assert!(s.is_ready());
         ws.sync_poll(&mut s).unwrap();
 

@@ -12,7 +12,8 @@ antes de qualquer usuário externo.
 | Arquivo | Para que serve |
 |---|---|
 | `Dockerfile` | Compila o `qn-sync-server` e gera uma imagem pequena, com usuário sem privilégios e checagem de saúde |
-| `docker-compose.yml` | Sobe o servidor e um Postgres 17 numa rede interna; o banco nunca fica exposto |
+| `docker-compose.yml` | Sobe o servidor e um Postgres 17 numa rede interna; o banco nunca fica exposto. Com o perfil `backup`, sobe também o backup imutável |
+| `backup/` | Backup cifrado e imutável (`backup.sh`), restauração (`restore.sh`), o ensaio dos dois (`testar.sh`) e a imagem que roda o backup uma vez por dia |
 | `sync.env.example` | Modelo das variáveis; a versão preenchida nunca entra no git |
 
 O `.dockerignore` na raiz do repositório deixa de fora `target/`, `node_modules/`, o
@@ -51,29 +52,88 @@ olhar a checagem de saúde localmente, rode
 6. **Conferir.** Abra `https://sync-teste.<seu-domínio>/health`: a resposta deve ser `ok`.
    No app desktop, aponte a sincronização para `wss://sync-teste.<seu-domínio>/v1/sync`.
 
-## Backup do Postgres
+## Backup imutável do Postgres
 
 O volume `quark-pg` guarda os dados cifrados das notas (o servidor nunca vê texto em
-claro). Mesmo assim, perder o volume é perder o histórico de sincronização.
+claro). Mesmo assim, perder o volume, ou um invasor apagar o banco, é perder o que o
+servidor guarda. O serviço `backup` deste compose resolve as duas coisas: uma vez por
+dia faz um `pg_dump`, cifra a cópia com o [age](https://age-encryption.org) para uma
+chave **pública** e a envia para um bucket S3 com **bloqueio de objetos** (*object
+lock*). A chave que abre fica fora do servidor, e a credencial do bucket só grava:
+quem invadir a VPS não lê as cópias, não as troca e não as apaga.
 
-- **No Dokploy:** use o backup de banco do próprio painel, apontando para um destino S3
-  compatível (por exemplo Cloudflare R2), com retenção de 7 dias.
-- **Manual, para conferir:**
+> **Analogia.** É o cofre de depósito noturno do banco. O lojista enfia o envelope
+> pela fenda, mas não tem a chave para tirar nada de lá; o ladrão que assaltar a loja
+> também não tem.
 
-  ```bash
-  docker compose -f deploy/docker-compose.yml exec -T db \
-    pg_dump -U quark -d quark --format=custom > quark-$(date +%F).dump
-  ```
+### Preparar uma vez
 
-- **Restauração (obrigatória antes de declarar a fase pronta):** suba um Postgres
-  limpo, rode `pg_restore -U quark -d quark --clean quark-AAAA-MM-DD.dump` e confira
-  que dois aparelhos voltam a sincronizar.
+1. **A chave, longe do servidor.** Num computador seu (não na VPS), rode
+   `age-keygen -o quark-backup.key`. O arquivo guarda a chave secreta: imprima-o ou
+   copie-o para um pendrive guardado e para o seu gerenciador de senhas. A linha
+   `# public key: age1...` é a chave pública, a única que vai para o servidor. Sem a
+   secreta, nenhuma cópia abre; por isso guarde duas cópias dela, em lugares
+   diferentes. Para que duas pessoas possam abrir, gere uma chave para cada uma e
+   ponha as duas públicas em `QN_BACKUP_AGE_RECIPIENT`, separadas por espaço.
+2. **O bucket com bloqueio.** Crie um bucket só para isto num S3 compatível
+   (Cloudflare R2, Backblaze B2, AWS S3) com bloqueio de objetos ligado e retenção
+   padrão de 30 dias. No R2, a retenção é uma regra do bucket (*Bucket lock rules*);
+   no B2 e no S3, ligue o *object lock* ao criar o bucket e, se quiser, defina também
+   `QN_BACKUP_RETAIN_DAYS`, que pede a retenção em modo `COMPLIANCE` a cada cópia.
+3. **A credencial que só grava.** Crie uma chave de acesso limitada a esse bucket e
+   à permissão de gravar objetos (`PutObject`), sem listar, ler nem apagar. No R2, é
+   um token de API com *Object Read & Write* restrito ao bucket, e é o bloqueio do
+   bucket que impede o apagamento; no S3, uma política com só `s3:PutObject` (e
+   `s3:PutObjectRetention`, se usar `QN_BACKUP_RETAIN_DAYS`).
+4. **As variáveis.** Cadastre no Dokploy (ou no OpenBao) as variáveis da tabela
+   abaixo e acrescente `COMPOSE_PROFILES=backup`, que liga o serviço. Sem esse
+   perfil, o serviço `backup` não sobe.
+
+### Conferir
+
+- O log do serviço `backup` termina cada rodada com `qn_backup: ok` e o nome da
+  cópia, ou com `qn_backup: FALHOU:` e o motivo. Um dia sem `qn_backup: ok` é um
+  alerta: veja o [roteiro de incidente](../docs/ROTEIRO-DE-INCIDENTE.md).
+- No bucket, cada cópia vem com um `.sha256` ao lado, para conferir que nada mudou.
+- O ensaio completo roda no CI a cada PR (`deploy/backup/testar.sh`): faz um backup,
+  confere que a cópia não traz nenhum texto do banco em claro, que uma chave secreta
+  no lugar da pública é recusada, que uma cópia adulterada é recusada e que restaurar
+  num banco limpo traz os mesmos dados e deixa o servidor subir sobre eles.
+
+### Restaurar
+
+O roteiro completo, com o que avisar às pessoas, está em
+[Restaurar o backup](../docs/ROTEIRO-DE-INCIDENTE.md#restaurar-o-backup). Em resumo:
+
+1. Baixe do bucket a cópia mais recente de antes do problema, com o `.sha256`, para
+   um computador com a chave secreta.
+2. Pare o `sync` (`docker compose -f deploy/docker-compose.yml stop sync`). A
+   restauração recusa um banco com outras conexões abertas.
+3. Rode `qn-restore` na imagem do backup, com a cópia, a chave e a URL do banco.
+   O `--user` faz o contêiner rodar com o seu usuário, que lê a chave guardada só
+   para você (`chmod 600`); sem ele, o script para e diz que não lê o arquivo. A
+   senha do banco vem de `POSTGRES_PASSWORD`, a mesma do `.env`, definida no seu
+   terminal (nunca escrita no comando):
+
+   ```bash
+   docker compose -f deploy/docker-compose.yml --profile backup run --rm \
+     --user "$(id -u):$(id -g)" \
+     -v "$PWD:/restaurar:ro" --entrypoint qn-restore backup \
+     /restaurar/quark-sync-AAAA-MM-DDTHHMMSSZ.dump.age /restaurar/quark-backup.key \
+     "postgres://quark:${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD}@db:5432/quark"
+   ```
+
+4. Suba o `sync` de novo. Ele recebe uma geração nova do registro, e cada aparelho,
+   ao entrar, percebe a troca e reenvia sozinho o que tinha e a cópia não tem.
+5. Apague do computador a cópia baixada e tire a chave secreta de lá.
 
 ## Pronto quando
 
 - [ ] Dois aparelhos diferentes editam a mesma nota pela internet.
 - [ ] O servidor reinicia (`docker compose restart sync`) sem perder nada.
-- [ ] Um backup é restaurado com sucesso.
+- [ ] O serviço `backup` grava uma cópia cifrada por dia no bucket com bloqueio, e
+      uma delas é restaurada (com `qn-restore`) num banco limpo, com dois aparelhos
+      voltando a sincronizar e um aparelho novo lendo as notas.
 - [ ] O teste de penetração local (`scripts/seguranca`) passa também contra o
       endereço da VPS.
 
@@ -86,3 +146,12 @@ claro). Mesmo assim, perder o volume é perder o histórico de sincronização.
 | `QN_CLIENT_IP_HEADER` | `X-Forwarded-For` | Cabeçalho com o endereço real do cliente, preenchido pelo Traefik |
 | `RUST_LOG` | `info` | Nível de log do servidor; o registro de segurança sai com o alvo `qn_security` |
 | `QN_ADMIN_BIND` | `127.0.0.1:9787` (no compose) | Página interna com os contadores de segurança (`/metrics`), só dentro do contêiner; o que fazer com um alerta está no [roteiro de incidente](../docs/ROTEIRO-DE-INCIDENTE.md) |
+| `COMPOSE_PROFILES` | (vazio) | `backup` liga o serviço de backup imutável |
+| `QN_BACKUP_AGE_RECIPIENT` | (obrigatória com o backup) | Chave pública age (`age1...`) para a qual as cópias são cifradas; mais de uma, separadas por espaço. Nunca a secreta: o backup a recusa |
+| `QN_BACKUP_S3_BUCKET` | (obrigatória com o backup) | Bucket com bloqueio de objetos que recebe as cópias |
+| `QN_BACKUP_S3_ENDPOINT` | (vazio: AWS S3) | Endereço de um S3 compatível, por exemplo `https://<conta>.r2.cloudflarestorage.com` |
+| `QN_BACKUP_S3_KEY_ID`, `QN_BACKUP_S3_SECRET` | (obrigatórias com o backup) | A credencial que só grava objetos nesse bucket |
+| `QN_BACKUP_S3_REGION` | `auto` | Região do bucket (`auto` no R2) |
+| `QN_BACKUP_S3_PREFIX` | `quark-notes` | Pasta das cópias dentro do bucket |
+| `QN_BACKUP_RETAIN_DAYS` | (vazio) | Dias de retenção em modo `COMPLIANCE` pedidos a cada cópia (B2, S3); no R2, use a regra do bucket |
+| `QN_BACKUP_EVERY_HOURS` | `24` | Intervalo entre duas cópias |

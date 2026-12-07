@@ -50,6 +50,42 @@ services:
     networks:
       - interna
 
+  # Backup noturno cifrado, fora do servidor (fase 14, entrega 7b). Só sobe com o
+  # perfil "backup" (COMPOSE_PROFILES=backup), depois de configurar o bucket e a
+  # chave pública: veja deploy/README.md, "Backup imutável".
+  backup:
+    profiles: [backup]
+    build:
+      context: ..
+      dockerfile: deploy/backup/Dockerfile
+    restart: unless-stopped
+    # Sem padrão nas obrigatórias: o compose lê todos os serviços, até os de perfil
+    # desligado, então quem recusa a falta delas é o próprio script, ao rodar.
+    environment:
+      QN_BACKUP_DATABASE_URL: postgres://quark:${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD}@db:5432/quark
+      QN_BACKUP_AGE_RECIPIENT: ${QN_BACKUP_AGE_RECIPIENT:-}
+      QN_BACKUP_S3_BUCKET: ${QN_BACKUP_S3_BUCKET:-}
+      QN_BACKUP_S3_PREFIX: ${QN_BACKUP_S3_PREFIX:-quark-notes}
+      QN_BACKUP_S3_ENDPOINT: ${QN_BACKUP_S3_ENDPOINT:-}
+      QN_BACKUP_RETAIN_DAYS: ${QN_BACKUP_RETAIN_DAYS:-}
+      QN_BACKUP_EVERY_HOURS: ${QN_BACKUP_EVERY_HOURS:-24}
+      AWS_ACCESS_KEY_ID: ${QN_BACKUP_S3_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${QN_BACKUP_S3_SECRET:-}
+      AWS_DEFAULT_REGION: ${QN_BACKUP_S3_REGION:-auto}
+    depends_on:
+      db:
+        condition: service_healthy
+    # A rede interna alcança o banco e também a internet (o bucket); ninguém de
+    # fora alcança o backup, que não expõe porta.
+    networks:
+      - interna
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
 volumes:
   quark-pg:
 

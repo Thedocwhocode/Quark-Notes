@@ -254,3 +254,51 @@ jobs:
         run: cargo test --locked -p qn-sync-server --test server database
       - name: Nothing in clear in ${{ matrix.db }}
         run: cargo test --locked -p qn-sync-client --test nada_em_claro database
+
+  # The nightly backup and its restore (phase 14, deliverable 7b), rehearsed
+  # end to end on the Postgres the deploy uses: an encrypted copy that does
+  # not show what the database holds, refusals of a database in use and of a
+  # tampered copy, data back as it was with a new log generation, and the
+  # server up on the restored data. Plus the backup image itself.
+  backup:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-bookworm
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: age and the Postgres 17 tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-common age
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y --no-install-recommends postgresql-client-17
+          echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
+      - name: Build the server
+        run: cargo build --locked -p qn-sync-server
+      - name: Back up and restore
+        env:
+          QN_TEST_ADMIN_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+          QN_SYNC_SERVER_BIN: target/debug/qn-sync-server
+        run: deploy/backup/testar.sh
+      - name: The backup image builds and refuses to run unset
+        run: |
+          docker build -f deploy/backup/Dockerfile -t quark-notes-backup .
+          docker run --rm --entrypoint bash quark-notes-backup -c 'age --version && aws --version && pg_dump --version'
+          if docker run --rm --entrypoint qn-backup quark-notes-backup 2> err.txt; then
+            echo "the backup ran with nothing set" >&2; exit 1
+          fi
+          grep -q "QN_BACKUP_DATABASE_URL" err.txt
+          # An interval that is not a whole number of hours stops the service.
+          if docker run --rm -e QN_BACKUP_EVERY_HOURS=0 quark-notes-backup 2> err.txt; then
+            echo "the backup loop took an interval of 0 hours" >&2; exit 1
+          fi
+          grep -q "QN_BACKUP_EVERY_HOURS" err.txt

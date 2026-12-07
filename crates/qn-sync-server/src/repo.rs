@@ -204,7 +204,14 @@ pub trait Repo: Send + Sync + 'static {
         account: AccountId,
     ) -> impl Future<Output = RepoResult<Vec<DeviceInfo>>> + Send;
 
-    /// Revokes one of the account's devices. False if it is not theirs.
+    /// Revokes one of the account's devices. A device the server does not
+    /// know yet is recorded as revoked (a tombstone, v0.9.67): after the
+    /// server came back from a backup, a revocation made after it is told
+    /// again by the device that made it, and the revoked device may not
+    /// have logged in since the backup either, so it must be refused when
+    /// it does. False if the device belongs to another account, or the
+    /// account already has [`MAX_DEVICES`] devices on record (a signed
+    /// revocation of made-up keys cannot fill the database).
     fn revoke_device(
         &self,
         account: AccountId,
@@ -396,6 +403,12 @@ pub trait Repo: Send + Sync + 'static {
     /// disk alarm watches.
     fn total_stored(&self) -> impl Future<Output = RepoResult<u64>> + Send;
 
+    /// The log's generation (protocol 14, phase 14 deliverable 7b): a random
+    /// id kept with the data, made the first time it is asked for and made
+    /// anew when the data came back from a backup (the backup leaves it
+    /// out), so the devices know to send again what the restored data lost.
+    fn log_generation(&self) -> impl Future<Output = RepoResult<[u8; 16]>> + Send;
+
     /// Adds or changes a member (`Some(role)`) or removes one (`None`).
     /// Adding a closed account fails with [`RepoError::Closed`].
     fn set_member(
@@ -453,6 +466,7 @@ pub trait Repo: Send + Sync + 'static {
 
 // ------------------------------------------------------------------ memory
 
+#[derive(Clone)]
 struct Doc {
     owner: AccountId,
     /// Each member's role and the log's head when it was last granted.
@@ -506,12 +520,17 @@ impl Doc {
     }
 }
 
+#[derive(Clone)]
 struct Device {
     account: AccountId,
     revoked: bool,
     created_at: i64,
     last_seen: i64,
 }
+
+/// The most devices, revoked ones and tombstones included, the server keeps
+/// on record for one account (see [`Repo::revoke_device`]).
+pub const MAX_DEVICES: usize = 1024;
 
 /// The time now, in milliseconds since 1970 (0 if the clock is set before).
 pub(crate) fn now() -> i64 {
@@ -521,8 +540,10 @@ pub(crate) fn now() -> i64 {
         .unwrap_or(0)
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Mem {
+    /// The log's generation, made on first use (see [`Repo::log_generation`]).
+    generation: Option<[u8; 16]>,
     accounts: HashMap<AccountId, [u8; 64]>,
     /// Each account's ML-KEM card (protocol 7).
     kem_cards: HashMap<AccountId, Vec<u8>>,
@@ -668,6 +689,25 @@ impl MemRepo {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         m.kem_cards.contains_key(&account)
+    }
+
+    /// A copy of everything stored now, as a nightly backup would take it,
+    /// and the same data brought back from it: a separate store holding
+    /// this one's data as it is at this moment, under a new log generation
+    /// (a backup leaves the generation out, see [`Repo::log_generation`]).
+    /// For the tests of a server restored from a backup.
+    ///
+    /// > Analogy: the photocopy of the ledger kept in the safe. Bring it
+    /// > back and the ledger is as it was that night, with a fresh stamp on
+    /// > the cover so every clerk knows to check their own receipts again.
+    pub fn restored_copy(&self) -> MemRepo {
+        let m = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut copy = m.clone();
+        copy.generation = None;
+        MemRepo(Arc::new(Mutex::new(copy)))
     }
 
     /// Runs `f` on the data with the lock held; a lock poisoned by a panic is a `Db` error.
@@ -839,7 +879,23 @@ impl Repo for MemRepo {
                 d.revoked = true;
                 Ok(true)
             }
-            _ => Ok(false),
+            Some(_) => Ok(false),
+            None => {
+                let on_record = m.devices.values().filter(|d| d.account == account).count();
+                if on_record >= MAX_DEVICES {
+                    return Ok(false);
+                }
+                m.devices.insert(
+                    device,
+                    Device {
+                        account,
+                        revoked: true,
+                        created_at: now(),
+                        last_seen: 0,
+                    },
+                );
+                Ok(true)
+            }
         })
     }
 
@@ -1173,6 +1229,21 @@ impl Repo for MemRepo {
                 .flat_map(|d| d.updates.values())
                 .map(|(_, _, data, _)| data.len() as u64)
                 .sum())
+        })
+    }
+
+    /// Made from the system's random source the first time; kept in memory
+    /// with the data, so a server restarted on memory alone (everything
+    /// lost) starts a new generation too.
+    async fn log_generation(&self) -> RepoResult<[u8; 16]> {
+        self.with(|m| {
+            if let Some(g) = m.generation {
+                return Ok(g);
+            }
+            let mut g = [0u8; 16];
+            getrandom::fill(&mut g).map_err(|e| RepoError::Db(e.to_string()))?;
+            m.generation = Some(g);
+            Ok(g)
         })
     }
 

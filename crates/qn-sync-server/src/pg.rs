@@ -17,7 +17,7 @@ use tokio_postgres::NoTls;
 use crate::limits::{Ceiling, passed};
 use crate::repo::{
     Access, Appended, ClosedAccount, DOC_DELETED, Deletion, DeviceId, EnvelopeCaps, INBOX_FULL,
-    Repo, RepoError, RepoResult, SENT_FULL, Settling, StoredEnvelope, StoredItem, now,
+    MAX_DEVICES, Repo, RepoError, RepoResult, SENT_FULL, Settling, StoredEnvelope, StoredItem, now,
 };
 
 /// Ordered migrations. Never edit one that shipped; append a new one.
@@ -147,6 +147,13 @@ const MIGRATIONS: &[&[&str]] = &[
         // touched.
         "CREATE INDEX IF NOT EXISTS qn_docs_provisional ON qn_docs (provisional, touched_at)",
     ],
+    &[
+        // Protocol 14: the log's generation (phase 14, deliverable 7b), one
+        // row made the first time a device logs in. The nightly backup
+        // leaves this table's row out, so data brought back from it gets a
+        // new generation, and every device sends again what was lost.
+        "CREATE TABLE IF NOT EXISTS qn_log_generation (value BYTEA NOT NULL)",
+    ],
 ];
 
 /// Counts what each account's documents keep from the logs themselves:
@@ -159,6 +166,7 @@ const RECOUNT_USAGE: &str = "UPDATE qn_accounts SET
                 JOIN qn_docs d ON d.id = u.doc WHERE d.owner = qn_accounts.id)";
 
 const TABLES: &[&str] = &[
+    "qn_log_generation",
     "qn_deleted_docs",
     "qn_envelopes",
     "qn_updates",
@@ -999,15 +1007,45 @@ impl Repo for PgRepo {
         signature: [u8; 64],
     ) -> RepoResult<bool> {
         fenced_tx!(self, t);
+        let (dev, acc) = (device.0.as_slice(), account.0.as_slice());
         let n = t
             .execute(
                 "UPDATE qn_devices SET revoked = TRUE, revoke_sig = $3 WHERE id = $1 AND account = $2",
-                &[&device.0.as_slice(), &account.0.as_slice(), &signature.as_slice()],
+                &[&dev, &acc, &signature.as_slice()],
             )
             .await
             .map_err(db)?;
+        if n > 0 {
+            t.commit().await.map_err(db)?;
+            return Ok(true);
+        }
+        // Not one of the account's devices on record: another account's
+        // stays untouched; an unknown one becomes a tombstone (see the
+        // trait), with no certificate, never seen.
+        let taken = t
+            .query_opt("SELECT 1 FROM qn_devices WHERE id = $1", &[&dev])
+            .await
+            .map_err(db)?
+            .is_some();
+        let on_record: i64 = t
+            .query_one(
+                "SELECT count(*) FROM qn_devices WHERE account = $1",
+                &[&acc],
+            )
+            .await
+            .map_err(db)?
+            .get(0);
+        if taken || on_record >= MAX_DEVICES as i64 {
+            return Ok(false);
+        }
+        t.execute(
+            "INSERT INTO qn_devices (id, account, cert, revoked, created_at, last_seen, revoke_sig) VALUES ($1, $2, $3, TRUE, $4, 0, $5)",
+            &[&dev, &acc, &Vec::<u8>::new(), &now(), &signature.as_slice()],
+        )
+        .await
+        .map_err(db)?;
         t.commit().await.map_err(db)?;
-        Ok(n > 0)
+        Ok(true)
     }
 
     async fn put_kem_card(
@@ -1573,6 +1611,43 @@ impl Repo for PgRepo {
             .await
             .map_err(db)?;
         Ok(r.get::<_, i64>(0).max(0) as u64)
+    }
+
+    /// Read from its one row; made under the counters' mutex the first
+    /// time (after a restore, the backup left the row out), so two logins
+    /// at once cannot each make their own.
+    async fn log_generation(&self) -> RepoResult<[u8; 16]> {
+        const READ: &str = "SELECT value FROM qn_log_generation";
+        // Exactly one row of 16 bytes counts; anything else (rows written
+        // by hand) is replaced below.
+        let stored = |rows: Vec<tokio_postgres::Row>| match rows.as_slice() {
+            [r] => <[u8; 16]>::try_from(r.get::<_, Vec<u8>>(0).as_slice()).ok(),
+            _ => None,
+        };
+        {
+            let c = self.pool.get().await.map_err(db)?;
+            if let Some(g) = stored(c.query(READ, &[]).await.map_err(db)?) {
+                return Ok(g);
+            }
+        }
+        let _g = self.counters.lock().await;
+        fenced_tx!(self, t);
+        if let Some(g) = stored(t.query(READ, &[]).await.map_err(db)?) {
+            return Ok(g);
+        }
+        t.execute("DELETE FROM qn_log_generation", &[])
+            .await
+            .map_err(db)?;
+        let mut g = [0u8; 16];
+        getrandom::fill(&mut g).map_err(|e| RepoError::Db(e.to_string()))?;
+        t.execute(
+            "INSERT INTO qn_log_generation (value) VALUES ($1)",
+            &[&g.as_slice()],
+        )
+        .await
+        .map_err(db)?;
+        t.commit().await.map_err(db)?;
+        Ok(g)
     }
 
     async fn set_member(
