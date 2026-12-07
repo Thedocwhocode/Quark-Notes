@@ -150,15 +150,20 @@ mostra como levar a cópia e a chave até lá e como achar o projeto do compose.
    invasor tem tudo o que o backup automático tem. A prova vem de fora dele: a data
    em que o **provedor** gravou cada objeto, que ninguém com a credencial muda. O
    `buscar.sh` só aceita uma cópia (e a soma dela) que o provedor gravou antes de
-   `QN_RESTORE_BEFORE`, logo depois da hora escrita no nome, numa versão só. Em
+   `QN_RESTORE_BEFORE`, logo depois da hora escrita no nome, numa versão só, e a
+   baixa exatamente na versão que conferiu; um bucket que não guarda versões (a
+   versão aparece como `null`) é recusado, porque lá uma gravação por cima não
+   deixaria rastro. Em
    `QN_RESTORE_BEFORE` vai o momento mais antigo em que o servidor ou a credencial
    de gravação podem ter caído em outras mãos; na dúvida, um momento anterior (os
    aparelhos reenviam o que vier depois). Uma cópia gravada antes disso só pode ter
-   vindo do backup agendado. Um nome com mais de uma versão é, ele mesmo, um sinal
-   de invasão (ou de que ela começou antes do que se pensava): o script para, e
-   você só segue escolhendo a versão pela data do provedor. No R2, que não guarda
-   versões, confirme antes que a regra de bloqueio do bucket cobre o prefixo das
-   cópias. Restaurar uma cópia forjada seria grave: o SQL dela roda no banco com o
+   vindo do backup agendado. Um nome com mais de uma versão pode ser sinal de
+   invasão (ou de que ela começou antes do que se pensava), ou só de duas cópias
+   rodadas no mesmo segundo: o script para, e
+   você só segue escolhendo a versão pela data do provedor (ele lista as versões da
+   cópia e as da soma de uma vez). No R2, que não guarda versões, confirme antes
+   que a regra de bloqueio do bucket cobre o prefixo das cópias e que o prazo dela
+   alcança a cópia escolhida: depois do prazo, uma gravação comum troca o objeto. Restaurar uma cópia forjada seria grave: o SQL dela roda no banco com o
    usuário dono dele. Troque a credencial de gravação do bucket depois de qualquer
    invasão.
 2. **Pare todos os servidores do Sync que usam o banco.** O `sync` do compose
@@ -166,8 +171,12 @@ mostra como levar a cópia e a chave até lá e como achar o projeto do compose.
    mesmo banco (um deploy antigo, uma réplica, um de teste), e deixe-os parados até
    o passo 4. A restauração recusa um banco com outras conexões abertas e, durante
    ela inteira, segura as travas que um servidor precisa para subir: um servidor que
-   suba no meio espera ela acabar, e só então completa as migrações do banco
-   restaurado e passa a gravar; um que já estava de pé faz a restauração desistir.
+   suba no meio espera ela acabar (até 30 minutos; passado isso, ele para com um
+   erro no log e é só subi-lo de novo quando ela terminar), e só então completa as
+   migrações do banco restaurado e passa a gravar; um que já estava de pé faz a
+   restauração desistir. A restauração apaga antes todas as tabelas do Sync no
+   banco, então uma cópia de uma versão mais antiga do servidor também volta num
+   banco já migrado, sem sobras do banco de antes.
 3. **Restaure.** Rode `qn-restore` com a cópia, a chave secreta e a URL do banco
    (o comando completo está no guia do deploy; rode com `--user` do seu usuário,
    que lê a chave guardada só para você), numa VPS limpa: a chave secreta passa por
@@ -215,18 +224,23 @@ Os limites, para dizer às pessoas com franqueza:
   aba Aparelhos, o app mostra também os aparelhos que ele já viu na lista do
   servidor e que o servidor restaurado não lista mais (com uma linha dizendo isso),
   e a revogação deles vale, porque o servidor guarda a revogação de um aparelho que
-  não conhece e o recusa daí em diante. Se nenhum aparelho que sobrou chegou a ver
-  o perdido na lista, o caminho é a troca completa das chaves da conta, que fecha a
-  conta antiga e, com ela, a entrada de todos os aparelhos antigos. Se a
+  não conhece e o recusa daí em diante. O app guarda até 64 desses aparelhos, os
+  vistos mais recentemente. Se nenhum aparelho que sobrou chegou a ver o perdido na
+  lista, ou se ele já saiu dessa memória de 64 (uma conta com muitos aparelhos
+  trocados), o caminho é a troca completa das chaves da conta, que fecha a conta
+  antiga e, com ela, a entrada de todos os aparelhos antigos. Se a
   revogação foi o motivo do incidente (um aparelho roubado ou perdido), abrir o
   app logo que o Sync volta não basta: o aparelho revogado pode entrar primeiro.
   Então não reabra o Sync a todos de uma vez. Suba-o com o acesso restrito aos
   aparelhos de confiança (uma lista de endereços permitidos no proxy ou no
   firewall da VPS, ou o domínio fechado ao público e aberto só por uma VPN), peça à
   pessoa que abra o app no aparelho de onde revogou (ou revogue de novo, de outro
-  aparelho da conta) e confirme que a revogação chegou: na aba Aparelhos, que lê a
-  lista do servidor, o aparelho perdido aparece como revogado. Só então devolva o
-  acesso público. Se não houver como restringir o acesso, diga com franqueza que a
+  aparelho da conta) e confirme que a revogação chegou ao servidor restaurado:
+  atualize a aba Aparelhos (feche e abra de novo) e veja o aparelho perdido como
+  revogado **sem** a linha que diz que o servidor não o lista mais. Essa linha quer
+  dizer que o "revogado" vem só da memória do app, e não prova nada sobre o
+  servidor restaurado (o reenvio pode nem ter chegado); a confirmação é o servidor
+  listar o aparelho, revogado. Se o aparelho perdido não aparece na aba e o caminho foi a troca completa das chaves, a confirmação é a troca ter terminado no aparelho que a fez, com a conta antiga fechada. Só então devolva o acesso público. Se não houver como restringir o acesso, diga com franqueza que a
   exposição continua até a revogação chegar: nesse intervalo, o aparelho revogado
   entra e lê o que a conta dele lê.
   > Analogia: depois de trocar a fechadura, você só entrega as chaves novas e

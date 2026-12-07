@@ -135,25 +135,39 @@ computador falaria com um banco local, não com o de produção.
    servidor ou a credencial dele podem ter caído em outras mãos; na dúvida, um
    momento anterior:
 
+   O seu computador não lê o `sync.env` da VPS: passe a ele as mesmas
+   `QN_BACKUP_S3_BUCKET`, `QN_BACKUP_S3_ENDPOINT` (no B2, no R2 ou num MinIO; sem
+   ela o `aws` procura o bucket na AWS) e `QN_BACKUP_S3_PREFIX` (quando não for o
+   padrão, `quark-notes`), além da sua credencial de leitura:
+
    ```bash
+   export AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... AWS_DEFAULT_REGION=...
    QN_RESTORE_BEFORE=2026-12-01T00:00:00Z QN_BACKUP_S3_BUCKET=SEU-BUCKET \
+     QN_BACKUP_S3_ENDPOINT=https://s3.us-west-004.backblazeb2.com \
      deploy/backup/buscar.sh quark-sync-AAAA-MM-DDTHHMMSSZ.dump.age
    ```
 
-   Ele baixa a cópia e o `.sha256` e para se o provedor gravou qualquer um dos dois
-   depois desse momento, longe da hora do nome (uma data inventada) ou em mais de
-   uma versão. Duas versões num nome são obra de alguém com a credencial do
-   servidor: trate como incidente, e só siga escolhendo a versão verdadeira pela
-   data do provedor (`buscar.sh NOME VERSAO-DA-COPIA VERSAO-DA-SOMA`, com as versões
-   que ele lista).
+   (Na AWS, deixe `QN_BACKUP_S3_ENDPOINT` de fora.) Ele baixa a cópia e o
+   `.sha256`, cada um exatamente na versão que conferiu, e para se o provedor gravou
+   qualquer um dos dois depois desse momento, longe da hora do nome (uma data
+   inventada) ou em mais de uma versão, e também se o bucket não guarda versões (a
+   versão aparece como `null`: ligue o versionamento). Duas versões num nome podem
+   ser obra de alguém com a credencial do servidor (trate como incidente), ou de
+   duas cópias rodadas no mesmo segundo, como um backup manual junto do agendado. Ele lista as
+   versões da cópia e as da soma, de uma vez; só siga escolhendo a verdadeira de
+   cada uma pela data do provedor (`buscar.sh NOME VERSAO-DA-COPIA VERSAO-DA-SOMA`;
+   quando só uma das duas tem várias versões, passe a única listada da outra).
 
    **No R2**, que não guarda versões, confirme antes que a regra de bloqueio do
-   bucket cobre o prefixo das cópias (`npx wrangler r2 bucket lock list SEU-BUCKET`,
-   ou o painel): é ela que recusa, com 409, qualquer gravação num nome que já
-   existe. Depois rode o `buscar.sh` com `QN_BACKUP_NO_VERSIONS=1` e
-   `QN_BACKUP_S3_ENDPOINT` apontando para o R2; ele lê a data do provedor sem
-   pedir versões. Num provedor sem versões e sem essa regra, nada impede a troca
-   de uma cópia, e o script não tem como perceber.
+   bucket cobre o prefixo das cópias e que o prazo dela alcança a cópia que você
+   vai baixar (`npx wrangler r2 bucket lock list SEU-BUCKET`, ou o painel): é ela
+   que recusa, com 409, qualquer gravação num nome que já existe, mas só dentro do
+   prazo; uma cópia mais velha que ele pode ter sido trocada. Depois rode o
+   `buscar.sh` com `QN_BACKUP_NO_VERSIONS=1` e `QN_BACKUP_S3_ENDPOINT` apontando
+   para o R2; ele lê a data e a etiqueta (ETag) do provedor sem pedir versões, e o
+   download leva essa etiqueta, então um arquivo trocado entre a conferência e o
+   download é recusado. Num provedor sem versões e sem essa regra, nada impede a
+   troca de uma cópia antes da conferência, e o script não tem como perceber.
 
    Leve a cópia e a chave para a VPS numa pasta só sua, que some no fim, e anote o
    caminho que aparece:
@@ -185,7 +199,8 @@ computador falaria com um banco local, não com o de produção.
    teste). A restauração recusa um banco com outras conexões abertas e, do começo
    ao fim, segura as travas que um servidor precisa para subir: um que suba no meio
    espera ela acabar, e só então completa as migrações do banco restaurado e passa
-   a gravar.
+   a gravar. A espera vai até 30 minutos; se a restauração demorar mais, esse
+   servidor para com um erro no log, e basta subi-lo de novo quando ela terminar.
 3. **Na VPS**, rode `qn-restore` na imagem do backup, com a cópia, a chave e a URL
    do banco. O `--user` faz o contêiner rodar com o seu usuário, que lê a chave
    guardada só para você; sem ele, o script para e diz que não lê o arquivo. A

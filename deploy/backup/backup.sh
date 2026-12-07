@@ -167,7 +167,14 @@ if [ -n "${QN_BACKUP_S3_BUCKET:-}" ]; then
   # Uma gravação por arquivo, sem listar nem apagar nada: a credencial só grava.
   upload "$work/$name" "$prefix/$name" --metadata "sha256=$sum" \
     || fail "o envio da cópia para o bucket não terminou"
-  upload "$work/$name.sha256" "$prefix/$name.sha256" \
+  # A soma vai num PUT simples, só depois de a cópia terminar: num envio em
+  # partes, a data que o provedor marca é a do início do envio, não a do fim, e
+  # o buscar.sh precisa de uma data que diga quando a soma foi de fato gravada.
+  # Assim, uma cópia começada antes de uma invasão e terminada pelo invasor com
+  # outro conteúdo nunca confere com uma soma gravada antes dela.
+  s3 put-object --bucket "$QN_BACKUP_S3_BUCKET" --key "$prefix/$name.sha256" \
+    --body "$work/$name.sha256" --content-md5 "$(md5_b64 "$work/$name.sha256")" \
+    "${lock[@]}" > /dev/null \
     || fail "o envio da soma de conferência não terminou"
 fi
 

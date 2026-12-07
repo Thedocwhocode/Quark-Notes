@@ -88,9 +88,12 @@ const MIGRATIONS: &[&[&str]] = &[
     ],
     &[
         // The writer's generation: each claim of the database raises it,
-        // and every write checks it (see `PgRepo::claim_sole_writer`).
+        // and every write checks it (see `PgRepo::claim_sole_writer`). A
+        // restore of a copy made before this step creates the table itself,
+        // already above the generation of before (deploy/backup/restore.sh),
+        // so the first row goes in only when there is none: one row, always.
         "CREATE TABLE IF NOT EXISTS qn_writer (generation BIGINT NOT NULL)",
-        "INSERT INTO qn_writer (generation) VALUES (0)",
+        "INSERT INTO qn_writer (generation) SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM qn_writer)",
     ],
     &[
         // Protocol 4: an account closed for good (0 while it is open).
@@ -1942,5 +1945,16 @@ mod tests {
             super::SCHEMA_LOCK
         );
         assert!(script.contains("pg_try_advisory_xact_lock($schema_lock)"));
+        // A copy from before the writer table gets the table from the
+        // script, shaped as the migration makes it.
+        let made = super::MIGRATIONS
+            .iter()
+            .flat_map(|steps| steps.iter())
+            .find_map(|q| q.strip_prefix("CREATE TABLE IF NOT EXISTS qn_writer "))
+            .expect("the writer table's migration");
+        assert!(
+            script.contains(&format!("CREATE TABLE qn_writer {made}")),
+            "restore.sh must create qn_writer as the migration does: {made}"
+        );
     }
 }

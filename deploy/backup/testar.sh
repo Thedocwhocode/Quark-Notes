@@ -14,8 +14,10 @@
 #   - uma restauração que falha no meio deixa o banco exatamente como estava;
 #   - os dados voltam iguais, a geração do registro volta vazia (nova) e a geração
 #     de escrita sobe acima da de antes;
-#   - uma cópia sem a soma ao lado é recusada, a não ser com QN_RESTORE_NO_SHA256=1;
-#   - uma cópia de um servidor anterior às migrações da geração também volta;
+#   - uma cópia sem a soma ao lado é recusada, a não ser com QN_RESTORE_NO_SHA256=1,
+#     que restaura uma cópia boa sem conferir;
+#   - uma cópia de um servidor anterior às migrações da geração também volta, num
+#     banco vazio ou num já migrado e com dados (sem sobras do banco de antes);
 #   - o servidor sobe sobre os dados restaurados e responde;
 #   - com QN_TEST_S3_ENDPOINT (um S3 de teste, como o moto, com credenciais
 #     quaisquer em AWS_ACCESS_KEY_ID e AWS_SECRET_ACCESS_KEY), uma cópia maior que
@@ -209,12 +211,27 @@ CREATE TABLE enchimento AS
   # O R2 não guarda versões: a data vem de uma consulta ao objeto.
   QN_BACKUP_NO_VERSIONS=1 QN_RESTORE_BEFORE="$later" fetch "$name"
   QN_RESTORE_BEFORE=2000-01-01T00:00:00Z refused "depois de QN_RESTORE_BEFORE" "$name"
+  # Num bucket sem versionamento, a versão "null" não prova que ninguém gravou
+  # por cima: a busca para (CodeRabbit no PR 100).
+  plain=qn-ensaio-sem-versoes-$suffix
+  aws s3api --endpoint-url "$QN_TEST_S3_ENDPOINT" create-bucket --bucket "$plain" > /dev/null
+  for f in "$name" "$name.sha256"; do
+    aws s3api --endpoint-url "$QN_TEST_S3_ENDPOINT" put-object --bucket "$plain" \
+      --key "quark-notes/$f" --body "$(dirname "$local_copy")/$f" > /dev/null
+  done
+  if QN_BACKUP_S3_BUCKET="$plain" QN_BACKUP_S3_ENDPOINT="$QN_TEST_S3_ENDPOINT" QN_FETCH_DIR="$work/busca" \
+    QN_RESTORE_BEFORE="$later" "$here/buscar.sh" "$name" 2> "$work/busca.err"; then
+    fail "a busca aceitou a versão null de um bucket sem versionamento"
+  fi
+  grep -q -- "versão null" "$work/busca.err" || { cat "$work/busca.err" >&2; fail "a busca parou por outro motivo, não \"versão null\""; }
   # Um invasor grava uma cópia forjada, com soma que confere, por cima do nome.
   printf 'forjada\n' > "$work/forjada"
   (cd "$work" && sha256sum forjada | sed "s/forjada\$/$name/" > forjada.sha256)
   put "$name" "$work/forjada"
   put "$name.sha256" "$work/forjada.sha256"
   refused "tem 2 versões" "$name"
+  # E lista as versões das duas, a cópia e a soma, de uma vez.
+  grep -q -- "$name.sha256 tem 2 versões" "$work/busca.err" || { cat "$work/busca.err" >&2; fail "a busca não listou as versões da soma"; }
   # O operador escolhe as versões verdadeiras (as mais antigas) e a busca segue.
   first() {
     aws s3api --endpoint-url "$QN_TEST_S3_ENDPOINT" list-object-versions --bucket "$bucket" \
@@ -280,6 +297,18 @@ dump_data() {
 [ "$(q "$dst" "SELECT count(*) FROM qn_log_generation")" = "0" ] || fail "a geração do registro voltou da cópia"
 [ "$(q "$dst" "SELECT generation FROM qn_writer")" -gt 7 ] || fail "a geração de escrita não subiu"
 
+# 6a. Uma cópia boa sem a soma ao lado: recusada por isso (e não por outro
+# motivo), e restaurada com QN_RESTORE_NO_SHA256=1, que só pula a conferência.
+cp -- "$copy" "$work/copias/sem-soma.dump.age"
+if "$here/restore.sh" "$work/copias/sem-soma.dump.age" "$work/key.txt" "$dst" 2> "$work/sem-soma.err"; then
+  fail "a restauração seguiu sem a soma e sem QN_RESTORE_NO_SHA256=1"
+fi
+grep -q "sem .*sem-soma.dump.age.sha256 ao lado" "$work/sem-soma.err" \
+  || fail "a restauração sem a soma não disse por que parou"
+QN_RESTORE_NO_SHA256=1 "$here/restore.sh" "$work/copias/sem-soma.dump.age" "$work/key.txt" "$dst" 2> /dev/null \
+  || fail "QN_RESTORE_NO_SHA256=1 não restaurou uma cópia boa sem a soma"
+[ "$(dump_data "$src")" = "$(dump_data "$dst")" ] || fail "a cópia sem a soma voltou diferente"
+
 # 6b. Uma restauração que falha no meio não deixa nada pela metade. Uma cópia sem
 # .sha256 ao lado (recusada, a não ser com QN_RESTORE_NO_SHA256=1, e então a soma
 # não é conferida) e com o último byte trocado: o age só
@@ -312,6 +341,26 @@ q "$QN_TEST_ADMIN_URL" "DROP DATABASE $old_name" > /dev/null
 q "$QN_TEST_ADMIN_URL" "CREATE DATABASE $old_name" > /dev/null
 "$here/restore.sh" "$(ls "$work"/antiga/*.dump.age)" "$work/key.txt" "$(db_url "$old_name")" > /dev/null
 [ "$(q "$(db_url "$old_name")" "SELECT x FROM antiga")" = "42" ] || fail "a cópia antiga não voltou"
+q "$QN_TEST_ADMIN_URL" "DROP DATABASE $old_name" > /dev/null
+
+# 6d. A mesma cópia antiga num banco já migrado e com dados: nenhuma tabela qn_*
+# do banco de antes fica (sobrando, as migrações tropeçariam ao rodar de novo), a
+# qn_writer volta já acima da geração de antes, e o servidor completa as
+# migrações com uma linha só em qn_writer e sobe (CodeRabbit no PR 100).
+old_db=$(db_url "$old_name")
+q "$QN_TEST_ADMIN_URL" "CREATE DATABASE $old_name" > /dev/null
+"$here/restore.sh" "$copy" "$work/key.txt" "$old_db" > /dev/null
+start_server "$old_db"
+stop_server
+gen=$(q "$old_db" "SELECT generation FROM qn_writer")
+"$here/restore.sh" "$(ls "$work"/antiga/*.dump.age)" "$work/key.txt" "$old_db" > /dev/null
+[ "$(q "$old_db" "SELECT count(*) FROM pg_tables WHERE schemaname = current_schema() AND tablename LIKE 'qn\\_%' AND tablename <> 'qn_writer'")" = "0" ] \
+  || fail "ficaram tabelas do banco de antes da cópia antiga"
+[ "$(q "$old_db" "SELECT x FROM antiga")" = "42" ] || fail "a cópia antiga não voltou sobre o banco migrado"
+start_server "$old_db"
+stop_server
+[ "$(q "$old_db" "SELECT count(*) FROM qn_writer")" = "1" ] || fail "a qn_writer ficou com mais de uma linha"
+[ "$(q "$old_db" "SELECT generation FROM qn_writer")" -gt "$gen" ] || fail "a geração de escrita não subiu sobre a cópia antiga"
 q "$QN_TEST_ADMIN_URL" "DROP DATABASE $old_name" > /dev/null
 
 # 7. O servidor sobe sobre os dados restaurados.

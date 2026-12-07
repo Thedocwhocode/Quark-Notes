@@ -19,14 +19,25 @@
 #   2. o provedor gravou logo depois da hora escrita no nome (até
 #      QN_BACKUP_MAX_UPLOAD_HOURS, padrão 6), como o backup.sh faz: um nome com
 #      data inventada não bate com a data do provedor;
-#   3. tem uma versão só, ela e a soma. Duas versões de um nome querem dizer que
-#      alguém gravou por cima (ou antes) da cópia agendada: o script para e lista
-#      as versões, e só segue se você disser qual é a verdadeira (VERSAO-DA-COPIA
-#      e VERSAO-DA-SOMA), depois de olhar as datas;
-#   4. confere com a soma sha256 baixada junto.
+#   3. tem uma versão só, ela e a soma. Duas versões de um nome podem querer
+#      dizer que alguém gravou por cima (ou antes) da cópia agendada, ou só que
+#      duas cópias rodaram no mesmo segundo: o script para e lista
+#      as versões das duas (cópia e soma), e só segue se você disser qual é a
+#      verdadeira de cada uma (VERSAO-DA-COPIA e VERSAO-DA-SOMA), depois de olhar
+#      as datas. Uma versão "null" quer dizer que o bucket não guarda versões
+#      (versionamento desligado ou suspenso): uma gravação por cima não deixaria
+#      rastro, e o script para;
+#   4. é baixada exatamente na versão conferida (no R2, que não tem versões, com
+#      a mesma etiqueta ETag que o provedor mostrou na conferência): o que for
+#      gravado entre a conferência e o download não passa;
+#   5. confere com a soma sha256 baixada junto.
 # Uma cópia gravada antes da invasão só pode ter vindo do backup agendado, o único
 # que tinha a credencial; o que o invasor grava depois sempre leva uma data
-# posterior à invasão.
+# posterior à invasão. Uma ressalva: num envio em partes, a data do provedor é a
+# do INÍCIO do envio, não a do fim. Por isso o backup.sh grava a soma num PUT
+# simples (data do fim) e só depois de a cópia terminar: uma cópia que um invasor
+# terminasse com outro conteúdo, num envio começado antes da invasão, não confere
+# com nenhuma soma gravada antes dela.
 #
 # > Analogia: o carimbo do correio. Qualquer um pode escrever uma data no
 # > envelope, mas o carimbo é do correio; uma carta carimbada antes do roubo da
@@ -34,9 +45,12 @@
 #
 # No R2 (Cloudflare), que não guarda versões, defina QN_BACKUP_NO_VERSIONS=1: lá
 # é a regra de bloqueio do bucket (bucket lock) que impede gravar por cima, e o
-# provedor recusa com 409 qualquer gravação num nome que já existe. Confira antes,
-# no painel ou com "wrangler r2 bucket lock list", que uma regra cobre o prefixo
-# das cópias; sem ela, o R2 aceitaria a troca, e o script não tem como ver isso.
+# provedor recusa com 409 qualquer gravação num nome que já existe, mas só
+# enquanto a cópia estiver dentro do prazo da regra; passado o prazo, uma
+# gravação comum troca o objeto. Confira antes, no painel ou com "wrangler r2
+# bucket lock list", que uma regra cobre o prefixo das cópias e que o prazo dela
+# alcança a cópia que você vai baixar; sem isso, o R2 aceitaria a troca antes da
+# conferência, e o script não tem como ver.
 #
 # Variáveis:
 #   QN_RESTORE_BEFORE           (obrigatória) data e hora UTC, como 2026-12-01T00:00:00Z
@@ -88,17 +102,22 @@ s3() {
   aws s3api "${endpoint[@]}" "$@"
 }
 
-# A versão de $1 a baixar, conferida, no stdout ("" no R2). $2 é a versão que o
-# operador escolheu, se escolheu. Para quando o objeto falta, tem mais de uma
-# versão sem escolha, ou o provedor o gravou fora da janela que a autenticidade
-# pede (ver o começo do arquivo).
+# O que prende o download de $1 ao objeto conferido, no stdout: a versão
+# (buckets com versões) ou, no R2, "etag:" e a etiqueta ETag que o provedor
+# mostrou. $2 é a versão que o operador escolheu, se escolheu. Para (exit 1)
+# quando o objeto falta, a versão é "null" (o bucket não guarda versões) ou o
+# provedor o gravou fora da janela que a autenticidade pede (ver o começo do
+# arquivo); com mais de uma versão sem escolha, lista as versões e para com
+# exit 3, para o chamador listar as da soma também antes de sair.
 check_object() {
-  local key=$1 chosen=$2 rows count when version
+  local key=$1 chosen=$2 rows count when version head
   if [ "${QN_BACKUP_NO_VERSIONS:-}" = "1" ]; then
     [ -z "$chosen" ] || fail "no R2 não há versões a escolher"
-    when=$(s3 head-object --bucket "$QN_BACKUP_S3_BUCKET" --key "$key" \
-      --query LastModified --output text) || fail "não achei $key no bucket"
-    version=""
+    head=$(s3 head-object --bucket "$QN_BACKUP_S3_BUCKET" --key "$key" \
+      --query '[LastModified, ETag]' --output text) || fail "não achei $key no bucket"
+    when=$(printf '%s\n' "$head" | cut -f1)
+    version="etag:$(printf '%s\n' "$head" | cut -f2)"
+    [ "$version" != "etag:" ] || fail "o provedor não deu a etiqueta ETag de $key"
   else
     # Uma linha por versão (a data do provedor, um tab e o id), só desta chave
     # exata: o --prefix também traz nomes mais longos.
@@ -128,31 +147,51 @@ for m in data.get("DeleteMarkers") or []:
       {
         echo "qn_buscar: $key tem $count versões; alguém gravou por cima ou antes da cópia agendada:"
         printf '%s\n' "$rows" | sed 's/^/  /'
-        echo "qn_buscar: escolha a verdadeira pela data (a do backup agendado, antes da invasão) e rode de novo com as versões da cópia e da soma."
       } >&2
-      exit 1
+      exit 3
     fi
     [ "$version" != "apagado" ] || fail "a versão escolhida de $key é uma marca de apagado"
+    [ "$version" != "null" ] \
+      || fail "$key tem a versão null: o bucket não guarda versões, e uma gravação por cima não deixaria rastro (ligue o versionamento; no R2, use QN_BACKUP_NO_VERSIONS=1 com a regra de bloqueio)"
   fi
   local at
   at=$(date -u -d "$when" +%s) || fail "data do provedor ilegível para $key: $when"
   [ "$at" -lt "$before" ] \
     || fail "o provedor gravou $key em $when, depois de QN_RESTORE_BEFORE ($QN_RESTORE_BEFORE): pode ser do invasor"
-  [ "$at" -ge $((named - 60)) ] && [ "$at" -le $((named + max_hours * 3600)) ] \
+  # 10#: as horas valem em decimal, mesmo com zero à esquerda ("08").
+  [ "$at" -ge $((named - 60)) ] && [ "$at" -le $((named + 10#$max_hours * 3600)) ] \
     || fail "o provedor gravou $key em $when, longe da hora do nome: um nome com data inventada"
   printf '%s\n' "$version"
 }
 
-# Baixa $1 (na versão $2, se houver) para o arquivo $3.
+# Baixa $1, preso ao que check_object conferiu ($2: a versão, ou "etag:" e a
+# etiqueta), para o arquivo $3. No R2 o pedido leva a etiqueta (If-Match): um
+# objeto trocado depois da conferência é recusado pelo provedor, e a etiqueta da
+# resposta, a dos bytes que vieram, é conferida de novo aqui.
 download() {
-  local version=()
-  [ -z "$2" ] || version=(--version-id "$2")
-  s3 get-object --bucket "$QN_BACKUP_S3_BUCKET" --key "$1" "${version[@]}" "$3" > /dev/null \
-    || fail "o download de $1 não terminou"
+  local pin=() etag=""
+  case "$2" in
+    etag:*) etag=${2#etag:}; pin=(--if-match "$etag") ;;
+    *) pin=(--version-id "$2") ;;
+  esac
+  local got
+  got=$(s3 get-object --bucket "$QN_BACKUP_S3_BUCKET" --key "$1" "${pin[@]}" \
+    --query ETag --output text "$3") || fail "o download de $1 não terminou (ou o objeto mudou depois da conferência)"
+  [ -z "$etag" ] || [ "$got" = "$etag" ] || fail "$1 mudou entre a conferência e o download"
 }
 
-copy_version=$(check_object "$prefix/$name" "$want_copy")
-sum_version=$(check_object "$prefix/$name.sha256" "$want_sum")
+# As duas conferências rodam antes de parar, para listar de uma vez as versões
+# da cópia e da soma quando as duas têm mais de uma.
+copy_rc=0
+sum_rc=0
+copy_version=$(check_object "$prefix/$name" "$want_copy") || copy_rc=$?
+sum_version=$(check_object "$prefix/$name.sha256" "$want_sum") || sum_rc=$?
+if [ "$copy_rc" -ne 0 ] || [ "$sum_rc" -ne 0 ]; then
+  if [ "$copy_rc" -eq 3 ] || [ "$sum_rc" -eq 3 ]; then
+    echo "qn_buscar: escolha a verdadeira pela data (a do backup agendado, antes da invasão) e rode de novo com a versão da cópia e a da soma (a única listada, quando só uma das duas tem várias)." >&2
+  fi
+  exit 1
+fi
 mkdir -p -- "$dest"
 download "$prefix/$name" "$copy_version" "$dest/$name"
 download "$prefix/$name.sha256" "$sum_version" "$dest/$name.sha256"
