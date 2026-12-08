@@ -119,6 +119,26 @@ fn canvas_elements_round_trip() {
 }
 
 #[test]
+fn a_table_note_takes_the_editors_changes() {
+    let (_tmp, b, n) = vault_with_note("table");
+    assert_eq!(n.kind, "table");
+    let ops: Vec<qn_core::TableOp> = serde_json::from_str(
+        r#"[{"op":"addColumn","id":"a","name":"Tema","type":"text"},
+            {"op":"addRow","id":"r"},
+            {"op":"setCell","row":"r","col":"a","value":"Epistemologia"}]"#,
+    )
+    .unwrap();
+    let s = b.table_apply(&n.id, ops).unwrap();
+    assert_eq!(s.title, "Tema");
+    let t = b.table_read(&n.id).unwrap();
+    assert_eq!(t.rows[0].cells["a"], "Epistemologia");
+    // A note that is not a table takes no table change.
+    let (_tmp2, b2, doc) = vault_with_note("doc");
+    assert!(b2.table_read(&doc.id).is_err());
+    assert!(b.create_note(None, "planilha").is_err());
+}
+
+#[test]
 fn an_edit_made_on_an_older_text_lands_where_the_user_typed_it() {
     let (_tmp, b, n) = vault_with_note("doc");
     b.set_note_text(&n.id, "abc def").unwrap();

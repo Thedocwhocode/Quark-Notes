@@ -153,7 +153,7 @@ export function PlaygroundDialog({ noteId, kind, onClose }: PlaygroundDialogProp
           <div className="qn-pg-grid">
             <section aria-label={t("playground:yours")}>
               <h3>{t("playground:yours")}</h3>
-              <div className="qn-pg-note">{kind === "canvas" ? t("playground:yours_board") : t("playground:yours_doc")}</div>
+              <div className="qn-pg-note">{kind === "canvas" ? t("playground:yours_board") : kind === "table" ? t("playground:yours_table") : t("playground:yours_doc")}</div>
               <pre className="qn-pg-plain">{shown.body || t("playground:empty")}</pre>
             </section>
             <section aria-label={t("playground:server")}>

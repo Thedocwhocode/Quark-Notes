@@ -1241,11 +1241,16 @@ impl Workspace {
         let Some(update) = update else {
             return Ok(None);
         };
-        Ok(Some(
-            self.store
-                .append_update(id, &update, false, None)?
-                .expect("a fresh random id is new"),
-        ))
+        match self.store.append_update(id, &update, false, None) {
+            Ok(kept) => Ok(Some(kept.expect("a fresh random id is new"))),
+            Err(e) => {
+                // Not stored: the copy in memory already holds the change,
+                // so it goes and is read again from the store. The change
+                // is then gone everywhere and can be made again.
+                self.docs.remove(id);
+                Err(e.into())
+            }
+        }
     }
 
     /// The title, the excerpt and the tidying that follow a stored change.
@@ -1335,6 +1340,7 @@ impl Workspace {
                     all.join("\n"),
                 )
             }
+            NoteKind::Table => crate::table::table_summary(&self.doc(id)?.canvas_elements()),
             NoteKind::Memory => {
                 let body = self.doc(id)?.text();
                 (one_line(&body, 120), String::new(), String::new())

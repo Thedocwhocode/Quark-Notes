@@ -4,6 +4,7 @@
   "none": "No hay invitaciones pendientes.",
   "untitled": "Sin título",
   "canvas_title": "{{title}} (tablero)",
+  "table_title": "{{title}} (tabla)",
   "from": "De: {{name}} · huella digital {{fingerprint}}",
   "unnamed": "persona sin nombre",
   "reader": "Lector",

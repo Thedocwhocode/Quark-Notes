@@ -107,7 +107,13 @@ pub use msg::{
 /// update together because an app before it reads that document as an
 /// empty text note and could save it back as one, dropping the list from
 /// the Tasks tab on every device.
-pub const PROTOCOL_VERSION: u16 = 15;
+///
+/// Protocol 16 (v0.9.73): a new kind of note, `table` (phase 11,
+/// deliverable 1), named only in the encrypted index and in an invite's
+/// encrypted part. Nothing changes on the wire; the server and every device
+/// update together because an app before it reads a table as an empty text
+/// note, where typing would add text the table never shows.
+pub const PROTOCOL_VERSION: u16 = 16;
 /// The message of an [`ErrorCode::AccountClosed`] about the account this
 /// connection logged in as: another device changed the vault's keys and
 /// closed it. The same code with [`OTHER_ACCOUNT_CLOSED`] is about someone

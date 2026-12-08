@@ -4,6 +4,7 @@
   "none": "No pending invitations.",
   "untitled": "Untitled",
   "canvas_title": "{{title}} (board)",
+  "table_title": "{{title}} (table)",
   "from": "From: {{name}} · fingerprint {{fingerprint}}",
   "unnamed": "unnamed person",
   "reader": "Viewer",

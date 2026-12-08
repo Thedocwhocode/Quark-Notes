@@ -179,6 +179,7 @@ Cómo encajan las llaves, qué ve el servidor y cómo se frena cada ataque:
 | **Hoy** | La agenda del día: arrastra una tarea a la cuadrícula de 15 minutos para reservar su hora, tira del borde del bloque para cambiar la duración y mira en una barra si el día aún cabe en las horas planeadas; también por semana. |
 | **Pomodoro** | Enfoque de 25 minutos y pausas de 5 y 15, con tiempos ajustables; vincula un enfoque a una tarea y el tiempo va para ella, frente a la estimación. El reloj corre en la bóveda, así que cerrar la ventana no pierde la cuenta. |
 | **Tareas en las notas** | Cada nota de texto muestra las tareas vinculadas a ella; las casillas `- [ ]` se vuelven tareas en un clic, sin repetir, y también la Lista de tareas del Asistente. En la pestaña Tareas, un clic en el nombre de la nota, junto a la tarea, abre la nota de donde vino. |
+| **Tablas** | Una nota de tabla con columnas de texto, número, fecha, selección y casilla; ordena y filtra sin tocar lo guardado, y dos personas editan celdas distintas a la vez sin perder nada. |
 | **Seguridad** | Bóveda SQLCipher, jerarquía de llaves con Argon2id y HKDF, frase de recuperación BIP39, contraseñas borradas de la memoria. |
 | **Sincronización** | Opcional, por WebSocket, con dispositivos vinculados por frase, revocación y poda del historial. |
 | **Compartir** | Por nota, con roles, contactos verificados y cambio de llave al quitar a alguien. |

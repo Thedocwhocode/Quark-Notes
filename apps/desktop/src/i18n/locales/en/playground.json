@@ -10,6 +10,7 @@
   "yours": "As you see it",
   "yours_doc": "The note's text.",
   "yours_board": "The board's words.",
+  "yours_table": "A text summary of the table: its cells, without repeats and up to a size limit.",
   "empty": "(empty note)",
   "server": "What the server receives",
   "held_read_only": "This note was shared with you to read only: you send nothing for it.",

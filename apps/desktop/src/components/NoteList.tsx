@@ -102,6 +102,9 @@ export function NoteList(props: NoteListProps) {
             <Tooltip title={t("notes:new_canvas_hint")}>
               <IconButton size="small" onClick={() => onCreate("canvas")} label={t("notes:new_canvas")} icon="gesture" />
             </Tooltip>
+            <Tooltip title={t("notes:new_table_hint")}>
+              <IconButton size="small" onClick={() => onCreate("table")} label={t("notes:new_table")} icon="table" />
+            </Tooltip>
           </>
         )}
       </div>
@@ -122,7 +125,9 @@ export function NoteList(props: NoteListProps) {
               {covers?.[n.id] && <CoverThumb cover={covers[n.id]} width={38} />}
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-                  {n.kind === "canvas" && <Icon name="gesture" size={15} style={{ color: "var(--md-sys-color-on-surface-variant)" }} />}
+                  {n.kind !== "doc" && (
+                    <Icon name={n.kind === "table" ? "table" : "gesture"} size={15} style={{ color: "var(--md-sys-color-on-surface-variant)" }} />
+                  )}
                   <p className="qn-text" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: 650, fontSize: 14, flex: 1 }}>
                     {n.title || t("notes:untitled")}
                   </p>

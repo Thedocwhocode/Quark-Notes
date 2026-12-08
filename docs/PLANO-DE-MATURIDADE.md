@@ -947,6 +947,10 @@ que você já usa, sem abrir mão de o cofre continuar cifrado e local.
      execução nenhuma: é para guardar e ler código, não para rodar.
    - **Tabela:** linhas e colunas tipadas (texto, número, data, seleção, caixa de
      marcar), com ordenação e filtro.
+     *Feito na v0.9.73:* colunas tipadas com menu próprio (nome, tipo, opções, mover,
+     remover), células gravadas uma a uma no cofre, ordenação e filtro que só mudam a vista,
+     busca no título, nas colunas e nas células (até 512 KiB de texto por tabela), e a mesclagem célula a célula entre
+     aparelhos (protocolo 16).
    - **Mermaid:** o diagrama desenhado ao lado do texto, renderizado no próprio
      aparelho.
    - **Mapa mental:** nós que se arrastam, com atalhos de teclado para filho e irmão,

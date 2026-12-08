@@ -1,7 +1,9 @@
 // Writes canvas changes to the vault in order, one batch per gesture, and
-// coalesces bursts so a long drag never queues dozens of writes.
+// coalesces bursts so a long drag never queues dozens of writes (see
+// `lib/orderedWriter.ts`).
 import type { CanvasElement, NoteSummary } from "../lib/types";
 import type { CanvasChange } from "./wasm";
+import { OrderedWriter } from "../lib/orderedWriter";
 
 export interface Batch {
   puts: CanvasElement[];
@@ -26,51 +28,12 @@ export function toBatch(changes: CanvasChange[]): Batch {
 
 type Apply = (puts: CanvasElement[], removes: string[]) => Promise<NoteSummary>;
 
-export class Persister {
-  private queued: CanvasChange[] = [];
-  private running: Promise<void> | null = null;
-  private pushes = 0;
-
-  constructor(
-    private readonly apply: Apply,
-    private readonly onSaved: (n: NoteSummary) => void,
-    private readonly onError: (e: unknown) => void,
-  ) {}
-
-  push(changes: CanvasChange[]) {
-    if (changes.length === 0) return;
-    this.pushes++;
-    this.queued.push(...changes);
-    this.running ??= this.drain();
-  }
-
-  /** Resolves once everything pushed so far is stored. */
-  async flush(): Promise<void> {
-    while (this.running) await this.running;
-  }
-
-  get pending(): boolean {
-    return this.running !== null;
-  }
-
-  /** Changes every time something is pushed, so a reader can tell whether
-   * what it read from the vault might already be out of date. */
-  get version(): number {
-    return this.pushes;
-  }
-
-  private async drain() {
-    try {
-      while (this.queued.length > 0) {
-        const { puts, removes } = toBatch(this.queued.splice(0));
-        try {
-          this.onSaved(await this.apply(puts, removes));
-        } catch (e) {
-          this.onError(e);
-        }
-      }
-    } finally {
-      this.running = null;
-    }
+/** The board's writer: each batch keeps only the last state of each element. */
+export class Persister extends OrderedWriter<CanvasChange> {
+  constructor(apply: Apply, onSaved: (n: NoteSummary) => void, onError: (e: unknown) => void) {
+    super(async (changes) => {
+      const { puts, removes } = toBatch(changes);
+      onSaved(await apply(puts, removes));
+    }, onError);
   }
 }

@@ -47,6 +47,15 @@ pub struct Folder {
     pub color: Option<String>,
 }
 
+/// The kinds of the notes a person writes ([`NoteKind::is_note`]), as an SQL
+/// list, so every query that lists, searches or indexes notes names the
+/// same kinds; a test checks it against `is_note`.
+macro_rules! note_kinds {
+    () => {
+        "('doc', 'canvas', 'table')"
+    };
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoteKind {
     Doc,
@@ -59,6 +68,8 @@ pub enum NoteKind {
     /// The account's task list (phase 13): one value per field of each
     /// task. Never listed with the notes.
     Tasks,
+    /// A table (phase 11): typed columns and rows, one value per cell.
+    Table,
 }
 
 impl NoteKind {
@@ -70,6 +81,7 @@ impl NoteKind {
             Self::Chat => "chat",
             Self::Memory => "memory",
             Self::Tasks => "tasks",
+            Self::Table => "table",
         }
     }
 
@@ -80,13 +92,14 @@ impl NoteKind {
             "chat" => Self::Chat,
             "memory" => Self::Memory,
             "tasks" => Self::Tasks,
+            "table" => Self::Table,
             _ => Self::Doc,
         }
     }
 
     /// Notes the user writes: listed, searched, shared and indexed.
     pub fn is_note(self) -> bool {
-        matches!(self, Self::Doc | Self::Canvas)
+        matches!(self, Self::Doc | Self::Canvas | Self::Table)
     }
 }
 
@@ -1507,12 +1520,14 @@ impl Store {
     /// Up to `limit` notes, most recently edited first, whose vectors are
     /// missing, stale, or from another model; each with its fingerprint.
     pub fn semantic_pending(&self, model: &str, limit: u32) -> Result<Vec<(String, String)>> {
-        let mut st = self.conn.prepare(
+        let mut st = self.conn.prepare(concat!(
             "SELECT s.note_id, s.text_hash FROM note_semantic s JOIN notes n ON n.id = s.note_id
-             WHERE n.trashed_at IS NULL AND n.kind IN ('doc', 'canvas')
+             WHERE n.trashed_at IS NULL AND n.kind IN ",
+            note_kinds!(),
+            "
                AND (s.indexed_hash IS NULL OR s.model IS NOT ?1 OR s.indexed_hash <> s.text_hash)
-             ORDER BY n.updated_at DESC LIMIT ?2",
-        )?;
+             ORDER BY n.updated_at DESC LIMIT ?2"
+        ))?;
         let rows = st.query_map(params![model, limit], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -2109,12 +2124,14 @@ impl Store {
         if fts.is_empty() {
             return Ok(Vec::new());
         }
-        let mut st = self.conn.prepare(
+        let mut st = self.conn.prepare(concat!(
             "SELECT f.note_id, snippet(notes_fts, 2, char(1), char(2), '…', 12)
              FROM notes_fts f JOIN notes n ON n.id = f.note_id
-             WHERE notes_fts MATCH ?1 AND n.trashed_at IS NULL AND n.kind IN ('doc', 'canvas')
-             ORDER BY bm25(notes_fts, 4.0, 1.0) LIMIT ?2",
-        )?;
+             WHERE notes_fts MATCH ?1 AND n.trashed_at IS NULL AND n.kind IN ",
+            note_kinds!(),
+            "
+             ORDER BY bm25(notes_fts, 4.0, 1.0) LIMIT ?2"
+        ))?;
         let rows = st.query_map(params![fts, limit], |r| Ok((r.get(0)?, marked(r.get(1)?))))?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
@@ -2124,13 +2141,15 @@ impl Store {
     /// Up to `limit` PDFs, newest first, on notes outside the trash, whose
     /// passages are missing or were made by another model.
     pub fn pdf_semantic_pending(&self, model: &str, limit: u32) -> Result<Vec<String>> {
-        let mut st = self.conn.prepare(
+        let mut st = self.conn.prepare(concat!(
             "SELECT a.id FROM attachments a JOIN notes n ON n.id = a.note_id
              LEFT JOIN attachment_semantic s ON s.attachment_id = a.id
              WHERE a.mime = 'application/pdf' AND n.trashed_at IS NULL
-               AND n.kind IN ('doc', 'canvas') AND (s.model IS NULL OR s.model <> ?1)
-             ORDER BY a.created_at DESC, a.id LIMIT ?2",
-        )?;
+               AND n.kind IN ",
+            note_kinds!(),
+            " AND (s.model IS NULL OR s.model <> ?1)
+             ORDER BY a.created_at DESC, a.id LIMIT ?2"
+        ))?;
         let rows = st.query_map(params![model, limit], |r| r.get(0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -2203,11 +2222,13 @@ impl Store {
     /// Every PDF the vault keeps, as (file id, note id, whether the note
     /// is in the trash).
     pub fn pdfs(&self) -> Result<Vec<(String, String, bool)>> {
-        let mut st = self.conn.prepare(
-            "SELECT a.id, a.note_id, n.trashed_at IS NOT NULL OR n.kind NOT IN ('doc', 'canvas')
+        let mut st = self.conn.prepare(concat!(
+            "SELECT a.id, a.note_id, n.trashed_at IS NOT NULL OR n.kind NOT IN ",
+            note_kinds!(),
+            "
              FROM attachments a JOIN notes n ON n.id = a.note_id
-             WHERE a.mime = 'application/pdf'",
-        )?;
+             WHERE a.mime = 'application/pdf'"
+        ))?;
         let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -2227,7 +2248,7 @@ impl Store {
         // The best passage of each note first, then the limit on notes: a
         // limit on passages would let a few PDFs that repeat a common word
         // in every passage push every other note out.
-        let mut st = self.conn.prepare(
+        let mut st = self.conn.prepare(concat!(
             "WITH m AS (
                SELECT c.attachment_id AS att, a.note_id AS note, c.page AS page,
                       snippet(attachment_fts, 0, char(1), char(2), '…', 12) AS snip,
@@ -2236,14 +2257,16 @@ impl Store {
                JOIN attachment_chunks c ON c.id = f.rowid
                JOIN attachments a ON a.id = c.attachment_id
                JOIN notes n ON n.id = a.note_id
-               WHERE attachment_fts MATCH ?1 AND n.trashed_at IS NULL AND n.kind IN ('doc', 'canvas')
+               WHERE attachment_fts MATCH ?1 AND n.trashed_at IS NULL AND n.kind IN ",
+            note_kinds!(),
+            "
              ), best AS (
                SELECT att, note, page, snip, rank,
                       ROW_NUMBER() OVER (PARTITION BY note ORDER BY rank, att, page) AS k
                FROM m
              )
-             SELECT att, note, page, snip FROM best WHERE k = 1 ORDER BY rank, note LIMIT ?2",
-        )?;
+             SELECT att, note, page, snip FROM best WHERE k = 1 ORDER BY rank, note LIMIT ?2"
+        ))?;
         let rows = st.query_map(params![fts, limit], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, marked(r.get(3)?)))
         })?;
@@ -2253,11 +2276,14 @@ impl Store {
     /// (PDFs indexed by `model`, PDFs that should be), trash excluded.
     pub fn pdf_semantic_progress(&self, model: &str) -> Result<(u64, u64)> {
         Ok(self.conn.query_row(
-            "SELECT COALESCE(SUM(s.model IS ?1), 0), COUNT(*)
+            concat!(
+                "SELECT COALESCE(SUM(s.model IS ?1), 0), COUNT(*)
              FROM attachments a JOIN notes n ON n.id = a.note_id
              LEFT JOIN attachment_semantic s ON s.attachment_id = a.id
              WHERE a.mime = 'application/pdf' AND n.trashed_at IS NULL
-               AND n.kind IN ('doc', 'canvas')",
+               AND n.kind IN ",
+                note_kinds!()
+            ),
             [model],
             |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64)),
         )?)
@@ -2416,8 +2442,8 @@ fn upload_interrupted_key(attachment_id: &str) -> String {
 
 const NOTE_SELECT: &str = "SELECT id, folder_id, kind, title, excerpt, pinned, created_at, updated_at, trashed_at, key_version FROM notes";
 const NOTE_ORDER: &str = "ORDER BY pinned DESC, updated_at DESC";
-/// Leaves out the assistant's conversations and memories.
-const NOTES_ONLY: &str = "kind IN ('doc', 'canvas')";
+/// Leaves out the assistant's conversations, memories and task list.
+const NOTES_ONLY: &str = concat!("kind IN ", note_kinds!());
 
 /// A note row read in the column order of `NOTE_SELECT`; an unknown kind (from a newer
 /// version) reads as a text note.
@@ -2537,5 +2563,25 @@ mod tests {
         let hex: String = raw.iter().map(|b| format!("{b:02x}")).collect();
         let pragma = pragma_key(&Key32::from_bytes(raw));
         assert_eq!(pragma.as_str(), format!("PRAGMA key = \"x'{hex}'\";"));
+    }
+
+    /// Every query that lists or searches notes names exactly the kinds a
+    /// person writes: a new kind of note cannot be left out of one.
+    #[test]
+    fn the_sql_kind_list_matches_is_note() {
+        let all = [
+            NoteKind::Doc,
+            NoteKind::Canvas,
+            NoteKind::Chat,
+            NoteKind::Memory,
+            NoteKind::Tasks,
+            NoteKind::Table,
+        ];
+        let listed: Vec<String> = all
+            .iter()
+            .filter(|k| k.is_note())
+            .map(|k| format!("'{}'", k.as_str()))
+            .collect();
+        assert_eq!(note_kinds!(), format!("({})", listed.join(", ")));
     }
 }
