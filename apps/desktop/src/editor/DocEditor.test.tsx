@@ -13,7 +13,7 @@ function cm(): EditorView {
   return EditorView.findFromDOM(dom)!;
 }
 
-function setup(initial: string, onTranslate?: () => void, onNoteMade?: () => void) {
+function setup(initial: string, onTranslate?: () => void, onNoteMade?: () => void, tasksVersion?: number) {
   const store = { body: initial, version: "v0", n: 0 };
   const api = {
     readNote: vi.fn(async () => ({ note: { id: "n1" }, body: store.body, version: store.version })),
@@ -26,10 +26,12 @@ function setup(initial: string, onTranslate?: () => void, onNoteMade?: () => voi
     noteTool: vi.fn(async () => ({ text: "- Ana envia o relatório.", cut: false })),
     askCancel: vi.fn(async () => undefined),
     onAsk: vi.fn(async () => () => undefined),
+    tasksList: vi.fn(async () => ({ tasks: [], projects: [], focus_min: {}, day: { start: "09:00", end: "17:00" } })),
+    tasksFromNote: vi.fn(async () => ({ added: [], skipped: 1, over: 0 })),
   };
   const view = (remoteVersion: number, noteId = "n1") => (
     <ApiContext.Provider value={api as unknown as Api}>
-      <DocEditor noteId={noteId} catalog={[]} onSummary={() => undefined} initialMode="edit" remoteVersion={remoteVersion} onTranslate={onTranslate} onNoteMade={onNoteMade} />
+      <DocEditor noteId={noteId} catalog={[]} onSummary={() => undefined} initialMode="edit" remoteVersion={remoteVersion} onTranslate={onTranslate} onNoteMade={onNoteMade} tasksVersion={tasksVersion} />
     </ApiContext.Provider>
   );
   const r = render(view(0));
@@ -110,6 +112,24 @@ describe("DocEditor", () => {
     act(() => void undo(cm()));
     expect(cm().state.doc.toString()).toBe("# Pauta\nitem 1\nitem 2");
     await waitFor(() => expect(api.editNote).toHaveBeenCalledTimes(2));
+  });
+
+  it("keeps the task-list draft open when it makes no new task", async () => {
+    const { api } = setup("# Pauta", undefined, () => undefined, 0);
+    await waitFor(() => expect(cm().state.doc.toString()).toBe("# Pauta"));
+    api.noteTool.mockResolvedValueOnce({ text: "- [ ] Ana envia o relatório.", cut: false });
+    fireEvent.click(await shadow.findByShadowRole("button", { name: "Assistente" }));
+    const go = await shadow.findByShadowRole("button", { name: "Escrever" });
+    // The toolbar has a "Lista de tarefas" block button too: pick the dialog's.
+    const kinds = await shadow.findAllByShadowRole("button", { name: "Lista de tarefas" });
+    fireEvent.click(kinds.find((b) => !b.closest('[role="toolbar"]'))!);
+    await waitFor(() => expect(go.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(go);
+    fireEvent.click(await shadow.findByShadowRole("button", { name: "Criar tarefas" }));
+    await waitFor(() => expect(api.tasksFromNote).toHaveBeenCalledTimes(1));
+    // The dialog says why and keeps the draft to fix or insert.
+    expect((await shadow.findByShadowRole("alert")).textContent).toContain("Nenhuma tarefa nova.");
+    expect(shadow.getByShadowRole("button", { name: "Criar tarefas" })).toBeTruthy();
   });
 
   it("a click made while the last edit is on its way is dropped if another note opens first", async () => {

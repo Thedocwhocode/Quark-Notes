@@ -428,6 +428,9 @@ export function DocEditor({
   // draft, for another try.
   const draftToTasks = async (text: string) => {
     const made = await api.tasksFromNote(noteId, text, todayIso(), getLocale());
+    // Nothing new made (no open box, or every box already a task): say why
+    // in the dialog and keep the draft there, as for a failed call.
+    if (made.added.length === 0) throw new Error(madeText(t, made));
     setAssisting(false);
     setTasksMade((n) => n + 1);
     setNotice(madeText(t, made));
