@@ -207,6 +207,22 @@ describe("today tab", () => {
     await waitFor(() => expect(tasksComplete).toHaveBeenCalledWith("Email", TODAY));
   });
 
+  it("keeps a few-minute block open to the mouse and inside the day", async () => {
+    const five = task("Remédio", { due: TODAY, at: "10:00", estimate_min: 5 });
+    const late = task("Fechar", { due: TODAY, at: "23:59", estimate_min: 30 });
+    show(listOf(five, late));
+    // Five minutes are 2 px: no resize edge over them, and a click opens the panel.
+    const line = await screen.findByShadowRole("button", { name: /^Remédio 10:00–10:05/ });
+    const block = line.closest("[draggable]") as HTMLElement;
+    expect(block.querySelector('[data-testid="resize-handle"]')).toBeNull();
+    fireEvent.click(line);
+    expect(await screen.findByShadowRole("button", { name: 'Tirar "Remédio" da grade' })).toBeTruthy();
+    // A block at 23:59 is cut at midnight and drawn no lower than the grid.
+    const lastLine = screen.getByShadowRole("button", { name: /^Fechar 23:59–24:00/ });
+    const lastBlock = lastLine.closest("[draggable]") as HTMLElement;
+    expect(parseFloat(lastBlock.style.top) + parseFloat(lastBlock.style.height)).toBeLessThanOrEqual(24 * 60 * PX);
+  });
+
   it("reopens a done block, which stays on the grid greyed out", async () => {
     // An hour-long block has room for its own checkbox; a short one opens a panel.
     const done = task("Feita", { due: TODAY, at: "08:00", estimate_min: 60, done_on: TODAY });

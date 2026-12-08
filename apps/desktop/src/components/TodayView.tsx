@@ -454,6 +454,10 @@ function useNow(on: boolean): number | null {
 /** Blocks shorter than this many minutes are too low for their controls
  * (a 30-minute block is 22 px high), so they show one line that opens them. */
 const COMPACT_MIN = 60;
+/** Blocks lower than this many pixels get no resize edge: on a few-minute
+ * block the edge would cover the whole line and hide its panel from the
+ * mouse. Their length is changed from the side list, as by keyboard. */
+const HANDLE_MIN_PX = 8;
 
 /** A booked task on the grid: drag it to another slot or day, drag its
  * lower edge to change its length, tick it done or take it off the grid.
@@ -468,6 +472,9 @@ function BlockCard({ block, run, book, end, onResize, minuteAt }: { block: Block
   const resizing = useRef(false);
   const length = end - start;
   const compact = length < COMPACT_MIN;
+  // The block's own time, less a gap, and 2 px at least to stay visible;
+  // never past midnight, so a block at 23:59 keeps inside the grid.
+  const height = Math.min(Math.max(2, length * PX_PER_MIN - 2), (DAY_MIN - start) * PX_PER_MIN);
   // The short block's own line, while its panel is open.
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const time = `${fromMinutes(start)}–${end >= DAY_MIN ? "24:00" : fromMinutes(end)}`;
@@ -493,8 +500,7 @@ function BlockCard({ block, run, book, end, onResize, minuteAt }: { block: Block
       style={{
         position: "absolute",
         top: start * PX_PER_MIN,
-        // The block's own time, less a gap; never taller, so it keeps to its lane.
-        height: Math.max(2, length * PX_PER_MIN - 2),
+        height,
         left: `calc(${(lane / lanes) * 100}% + 2px)`,
         width: `calc(${100 / lanes}% - 4px)`,
         borderRadius: compact ? 4 : 8,
@@ -565,7 +571,7 @@ function BlockCard({ block, run, book, end, onResize, minuteAt }: { block: Block
           <IconButton size="small" icon="close" label={unbookLabel} onClick={unbook} />
         </div>
       )}
-      {!done && (
+      {!done && height >= HANDLE_MIN_PX && (
         // Mouse and touch only: the length choice in the side list is the
         // keyboard's way, so screen readers are not offered a handle they
         // cannot move. Thinner on a one-slot block, to leave it room to grab.

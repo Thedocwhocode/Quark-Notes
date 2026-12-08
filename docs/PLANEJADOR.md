@@ -252,7 +252,8 @@ só documentos cifrados.
   O bloco é cortado à meia-noite: ele não passa para o dia seguinte, e a tarefa mantém a
   estimativa. O bloco tem a altura exata do seu tempo, para não invadir a faixa ao lado;
   um bloco de menos de uma hora mostra título e hora numa linha só, e um clique (ou Enter)
-  nele abre um painel com concluir ou reabrir e tirar da grade.
+  nele abre um painel com concluir ou reabrir e tirar da grade. Um bloco de poucos minutos
+  não tem a borda de puxar (ela cobriria a linha inteira); a duração dele muda pela lista.
 - **Grade de 15 minutos.** Uma tarefa solta sobre a grade ganha aquele dia e a hora do
   espaço de 15 minutos sob o ponteiro, arredondada para baixo. Um bloco arrastado guarda
   o ponto em que foi pego e vai para a borda de espaço mais próxima do seu topo, para
@@ -271,7 +272,8 @@ só documentos cifrados.
   ordem de hora, e por fim as sem hora, na ordem da lista.
 - **O que fica na grade.** Uma tarefa feita continua no seu bloco, apagada em cinza,
   porque aquele tempo foi planejado; ela pode ser reaberta ali. Uma tarefa que se repete
-  é a exceção: concluída, ganha a próxima data, continua aberta e o bloco vai junto. Uma tarefa na lixeira
+  e ainda tem próxima data é a exceção: concluída, ganha essa data, continua aberta e o
+  bloco vai junto; quando a série acaba, ela fica concluída como as outras. Uma tarefa na lixeira
   some da grade. O botão de fechar de um bloco tira só a hora da tarefa.
 - **Blocos que se sobrepõem** dividem a largura: cada um ocupa a primeira faixa livre,
   e todos os blocos de um mesmo grupo de sobreposições ficam com a mesma largura.
