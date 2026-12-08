@@ -151,7 +151,9 @@ impl Workspace {
     /// that was written is never turned into a full focus by a later
     /// retry, and a retry under another time zone keeps the first day.
     /// Writing a loose record also removes the loose records older than
-    /// [`LOOSE_DAYS`] from every list (the home list in the same change).
+    /// [`LOOSE_DAYS`] from every list: the other lists before the record
+    /// is written (so a failed clean is retried with it), the home list in
+    /// the same change as the record.
     fn record_focus(&mut self, lists: &Lists, focused: &Focused, offset_min: i32) -> Result<bool> {
         if recorded(lists, &focused.cycle).is_some() {
             return Ok(false);
@@ -182,11 +184,13 @@ impl Workspace {
             }
         }
         let removes = old.remove(home.as_str()).unwrap_or_default();
-        let key = format!("{FOCUS}{}", focused.cycle);
-        self.write_task_list(&home, &[(key, json)], &removes)?;
+        // The other lists are cleaned first: if one of those writes fails,
+        // the new record is not written yet, so the retry cleans again.
         for (list, removes) in old {
             self.write_task_list(list, &[], &removes)?;
         }
+        let key = format!("{FOCUS}{}", focused.cycle);
+        self.write_task_list(&home, &[(key, json)], &removes)?;
         Ok(true)
     }
 
