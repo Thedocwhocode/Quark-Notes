@@ -13,7 +13,7 @@
   "planned": "Planificado {{planned}} de {{capacity}}",
   "planned_label": "Tiempo reservado en la cuadrícula frente a las horas del día",
   "list_label": "Tareas del día",
-  "empty": "No hay tareas abiertas para este día. Ponles fecha en la pestaña Tareas o arrástralas de aquí a la cuadrícula.",
+  "empty": "No hay tareas abiertas para este día. Ponle esta fecha a una tarea en la pestaña Tareas para planificarla aquí.",
   "late": "Atrasada",
   "time_label": "Hora de \"{{title}}\" en la cuadrícula",
   "length_label": "Duración de \"{{title}}\"",

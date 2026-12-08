@@ -13,7 +13,7 @@
   "planned": "Planned {{planned}} of {{capacity}}",
   "planned_label": "Time booked on the grid against the hours of the day",
   "list_label": "The day's tasks",
-  "empty": "No open tasks for this day. Give one a date in the Tasks tab, or drag from here to the grid.",
+  "empty": "No open tasks for this day. Give a task this date in the Tasks tab to plan it here.",
   "late": "Late",
   "time_label": "Time of \"{{title}}\" on the grid",
   "length_label": "Length of \"{{title}}\"",

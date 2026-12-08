@@ -24,12 +24,14 @@ function show(start: TaskList, extra: Partial<Api> = {}) {
     tasksUpdate: vi.fn((_shown: Task, edited: Task) => Promise.resolve(edited)),
     ...extra,
   });
-  const view = render(
+  /** The tab as sync shows it: `version` changes when sync brought changes. */
+  const tab = (version: number) => (
     <ApiContext.Provider value={api}>
-      <TodayView version={0} />
-    </ApiContext.Provider>,
+      <TodayView version={version} />
+    </ApiContext.Provider>
   );
-  return { api, view, set: (l: TaskList) => (list = l) };
+  const view = render(tab(0));
+  return { api, view, set: (l: TaskList) => (list = l), synced: () => view.rerender(tab(1)) };
 }
 
 const listOf = (...tasks: Task[]): TaskList => ({ tasks, projects: [], day: DAY });
@@ -193,18 +195,74 @@ describe("today tab", () => {
     const free = task("Email", { due: TODAY });
     const tasksComplete = vi.fn(() => Promise.resolve({ kind: "done" } as const));
     const { api } = show(listOf(booked, free), { tasksComplete });
+    // A half-hour block is one line: Enter on it opens its actions.
+    const line = await screen.findByShadowRole("button", { name: /^Reunião 11:00–11:30/ });
+    expect(screen.queryByShadowRole("button", { name: 'Tirar "Reunião" da grade' })).toBeNull();
+    fireEvent.keyDown(line, { key: "Enter" });
+    expect(line.getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(await screen.findByShadowRole("button", { name: 'Tirar "Reunião" da grade' }));
     await waitFor(() => expect(api.tasksUpdate).toHaveBeenCalledWith(booked, { ...booked, at: null }));
+    expect(screen.queryByShadowRole("dialog", { name: "Reunião" })).toBeNull();
     fireEvent.click(screen.getByShadowRole("checkbox", { name: 'Concluir "Email"' }));
     await waitFor(() => expect(tasksComplete).toHaveBeenCalledWith("Email", TODAY));
   });
 
   it("reopens a done block, which stays on the grid greyed out", async () => {
-    const done = task("Feita", { due: TODAY, at: "08:00", done_on: TODAY });
+    // An hour-long block has room for its own checkbox; a short one opens a panel.
+    const done = task("Feita", { due: TODAY, at: "08:00", estimate_min: 60, done_on: TODAY });
+    const short = task("Curta", { due: TODAY, at: "13:00", done_on: TODAY });
     const tasksReopen = vi.fn(() => Promise.resolve());
-    show(listOf(done), { tasksReopen });
+    show(listOf(done, short), { tasksReopen });
     fireEvent.click(await screen.findByShadowRole("checkbox", { name: 'Reabrir "Feita"' }));
     await waitFor(() => expect(tasksReopen).toHaveBeenCalledWith("Feita"));
+    fireEvent.click(screen.getByShadowRole("button", { name: /^Curta 13:00–13:30/ }));
+    fireEvent.click(await screen.findByShadowRole("button", { name: 'Reabrir "Curta"' }));
+    await waitFor(() => expect(tasksReopen).toHaveBeenCalledWith("Curta"));
+  });
+
+  it("writes two quick changes of the same task in order, each over the one before", async () => {
+    const a = task("Escrever", { due: TODAY, at: "09:00" });
+    const { api } = show(listOf(a));
+    await screen.findByShadowText("09:00–09:30");
+    // 10:00, then back to 09:00 before the list is read again: the second
+    // change is made over the first, so putting 09:00 back is written too.
+    setTime('Hora de "Escrever" na grade', "10:00", "enter");
+    setTime('Hora de "Escrever" na grade', "09:00", "enter");
+    await waitFor(() => expect(api.tasksUpdate).toHaveBeenCalledTimes(2));
+    const ten = { ...a, at: "10:00" };
+    expect(vi.mocked(api.tasksUpdate).mock.calls).toEqual([
+      [a, ten],
+      [ten, { ...a, at: "09:00" }],
+    ]);
+  });
+
+  it("shows a time changed by sync once a field left untouched is left", async () => {
+    const a = task("Escrever", { due: TODAY, at: "10:00" });
+    const { set, synced } = show(listOf(a));
+    await screen.findByShadowText("10:00–10:30");
+    const field = screen.getByLabelText('Hora de "Escrever" na grade') as HTMLInputElement;
+    field.focus();
+    set(listOf({ ...a, at: "11:00" }));
+    synced();
+    await screen.findByShadowText("11:00–11:30");
+    // In use, the field is not redrawn under the person; left, it shows the new time.
+    expect(field.value).toBe("10:00");
+    fireEvent.blur(field);
+    expect(field.value).toBe("11:00");
+  });
+
+  it("keeps what was typed after a save that is refused later", async () => {
+    const a = task("Escrever", { due: TODAY });
+    let fail: (e: Error) => void = () => {};
+    const tasksUpdate = vi.fn(() => new Promise<Task>((_, no) => (fail = no)));
+    show(listOf(a), { tasksUpdate });
+    await screen.findByShadowText("Escrever");
+    const field = setTime('Hora de "Escrever" na grade', "10:00", "enter");
+    await waitFor(() => expect(tasksUpdate).toHaveBeenCalledTimes(1));
+    fireEvent.change(field, { target: { value: "11:00" } });
+    fail(new Error("cofre ocupado"));
+    expect(await screen.findByShadowText(/cofre ocupado/)).toBeTruthy();
+    expect(field.value).toBe("11:00");
   });
 
   it("keeps the planned hours of the day and warns when the grid holds more", async () => {
@@ -219,7 +277,10 @@ describe("today tab", () => {
     expect(setTime("Fim do dia planejado", "17:05").value).toBe("17:00");
     expect(tasksSetDay).not.toHaveBeenCalled();
     setTime("Início do dia planejado", "08:00");
-    await waitFor(() => expect(tasksSetDay).toHaveBeenCalledWith({ start: "08:00", end: "17:00" }));
+    // The end changed before the list is read again goes over the new start.
+    setTime("Fim do dia planejado", "18:00");
+    await waitFor(() => expect(tasksSetDay).toHaveBeenCalledTimes(2));
+    expect(tasksSetDay.mock.calls).toEqual([[{ start: "08:00", end: "17:00" }], [{ start: "08:00", end: "18:00" }]]);
   });
 
   it("moves through days and weeks and comes back to today", async () => {

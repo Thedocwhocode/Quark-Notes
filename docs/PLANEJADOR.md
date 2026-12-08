@@ -249,7 +249,10 @@ só documentos cifrados.
 
 - **Bloco.** Uma tarefa com dia e hora aparece na grade daquele dia como um bloco que
   começa na hora marcada e dura a estimativa da tarefa; sem estimativa, dura 30 minutos.
-  O bloco é cortado à meia-noite: ele não passa para o dia seguinte.
+  O bloco é cortado à meia-noite: ele não passa para o dia seguinte, e a tarefa mantém a
+  estimativa. O bloco tem a altura exata do seu tempo, para não invadir a faixa ao lado;
+  um bloco de menos de uma hora mostra título e hora numa linha só, e um clique (ou Enter)
+  nele abre um painel com concluir ou reabrir e tirar da grade.
 - **Grade de 15 minutos.** Uma tarefa solta sobre a grade ganha aquele dia e a hora do
   espaço de 15 minutos sob o ponteiro, arredondada para baixo. Um bloco arrastado guarda
   o ponto em que foi pego e vai para a borda de espaço mais próxima do seu topo, para
@@ -259,13 +262,16 @@ só documentos cifrados.
 - **Sem mouse.** Cada tarefa da lista lateral tem um campo de hora (o do próprio sistema,
   que aceita digitar) e uma escolha de duração. A hora digitada também cai no espaço de
   15 minutos e só é gravada ao sair do campo ou apertar Enter, uma vez; apagar o campo
-  tira a tarefa da grade sem mudar o dia dela. A borda de puxar é só para mouse e toque:
+  tira a tarefa da grade sem mudar o dia dela. Duas mudanças rápidas da mesma tarefa são
+  gravadas em ordem, cada uma sobre o que a anterior deixou, e as duas pontas do dia
+  planejado também. A borda de puxar é só para mouse e toque:
   pelo teclado, a duração vem da escolha na lista.
 - **A lista do dia** mostra as tarefas abertas daquele dia e, quando o dia é hoje,
   também as atrasadas, que vêm primeiro e marcadas. Depois vêm as que têm hora, em
   ordem de hora, e por fim as sem hora, na ordem da lista.
 - **O que fica na grade.** Uma tarefa feita continua no seu bloco, apagada em cinza,
-  porque aquele tempo foi planejado; ela pode ser reaberta ali. Uma tarefa na lixeira
+  porque aquele tempo foi planejado; ela pode ser reaberta ali. Uma tarefa que se repete
+  é a exceção: concluída, ganha a próxima data, continua aberta e o bloco vai junto. Uma tarefa na lixeira
   some da grade. O botão de fechar de um bloco tira só a hora da tarefa.
 - **Blocos que se sobrepõem** dividem a largura: cada um ocupa a primeira faixa livre,
   e todos os blocos de um mesmo grupo de sobreposições ficam com a mesma largura.

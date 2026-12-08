@@ -7,8 +7,8 @@
 // days. Every change goes through the same task list as the Tasks tab, so
 // it is kept in the vault and synced; `version` changes when sync brought
 // changes from another device.
-import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
-import { Alert, Checkbox, IconButton, Progress, Segmented, Select } from "../ui";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { Alert, Button, Checkbox, IconButton, Popover, Progress, Segmented, Select } from "../ui";
 import { useApi } from "../lib/context";
 import { getLocale, useT } from "../i18n";
 import type { DayHours, Task } from "../lib/types";
@@ -39,10 +39,35 @@ const PX_PER_MIN = 0.8;
 /** The lengths offered for a block from the keyboard, in minutes. */
 const LENGTHS = [15, 30, 45, 60, 90, 120, 180, 240];
 
-/** Saves a task with only the given fields changed, over the task as shown. */
-function useBook(run: Run) {
+/** Saves a task with only the given fields changed; true when it was saved. */
+type Book = (task: Task, change: Partial<Task>) => Promise<boolean>;
+
+/** The one way the tab saves a task. The vault writes only the fields that
+ * differ from the task given as shown, so two quick changes of the same task
+ * made over the same read would lose the second when it puts a field back
+ * (10:00, then 09:00 again over a list that still says 09:00). So saves of
+ * one task run one after another, and while the list has not been read
+ * again each starts from what the save before it left: its change when it
+ * was kept, the task as it was when it was refused. */
+function useBook(run: Run): Book {
   const api = useApi();
-  return (task: Task, change: Partial<Task>) => run(() => api.tasksUpdate(task, { ...task, ...change }));
+  // Per task: the copy from the list the last save was asked over, and the
+  // task as stored once that save is over.
+  const pending = useRef(new Map<string, { from: Task; stored: Promise<Task> }>());
+  return useCallback(
+    (task: Task, change: Partial<Task>) => {
+      const prev = pending.current.get(task.id);
+      const after = prev ? prev.stored.then((stored) => (prev.from === task ? stored : task)) : Promise.resolve(task);
+      const job = after.then(async (shown) => {
+        const edited = { ...shown, ...change };
+        const ok = await run(() => api.tasksUpdate(shown, edited));
+        return { ok, stored: ok ? edited : shown };
+      });
+      pending.current.set(task.id, { from: task, stored: job.then((r) => r.stored) });
+      return job.then((r) => r.ok);
+    },
+    [api, run],
+  );
 }
 
 /** The tab. `version` changes when sync brought changes from another device. */
@@ -50,6 +75,7 @@ export function TodayView({ version }: { version: number }) {
   const { t } = useT();
   const api = useApi();
   const { list, error, setError, today, run } = useTaskList(version);
+  const book = useBook(run);
   const [mode, setMode] = useState<"day" | "week">("day");
   // The day being looked at; null follows today, also when the day turns.
   const [picked, setPicked] = useState<string | null>(null);
@@ -71,41 +97,45 @@ export function TodayView({ version }: { version: number }) {
 
   return (
     <div style={{ display: "grid", gridTemplateRows: "auto minmax(0, 1fr)", height: "100%", minWidth: 0 }}>
-      <header style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, padding: "12px 16px", borderBottom: "1px solid var(--md-sys-color-outline-variant)" }}>
-        <h2 className="qn-title" style={{ margin: 0, marginRight: 8 }}>
-          {dayTitle(day, today, t("today:today"))}
-        </h2>
-        {/* Keyed by the view: the Material button keeps its first label in its own
-            shadow, so a new label for the week view draws a new button. */}
-        <IconButton key={`prev-${mode}`} size="small" icon="chevron_left" label={mode === "day" ? t("today:previous_day") : t("today:previous_week")} onClick={() => step(-1)} />
-        <IconButton size="small" icon="today" label={t("today:go_today")} disabled={day === today} onClick={() => setPicked(null)} />
-        <IconButton key={`next-${mode}`} size="small" icon="chevron_right" label={mode === "day" ? t("today:next_day") : t("today:next_week")} onClick={() => step(1)} />
-        <Segmented
-          dense
-          aria-label={t("today:show_as")}
-          value={mode}
-          onChange={setMode}
-          options={[
-            { value: "day", label: t("today:show_day"), text: t("today:show_day") },
-            { value: "week", label: t("today:show_week"), text: t("today:show_week") },
-          ]}
-        />
-        <div style={{ flex: 1 }} />
-        {/* The hours and the bar wait for the first read, so a change made
-            before it never writes the default hours over the saved ones. */}
-        {list && <DayBar hours={list.day} planned={planned} onHours={setHours} />}
-      </header>
-      {error && (
-        <div style={{ padding: "8px 16px 0" }}>
-          <Alert severity="error" onClose={() => setError(null)}>
-            {error}
-          </Alert>
-        </div>
-      )}
+      {/* The header and the error share the first row, so the planner keeps
+          the row that takes the rest of the height while an error shows. */}
+      <div>
+        <header style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, padding: "12px 16px", borderBottom: "1px solid var(--md-sys-color-outline-variant)" }}>
+          <h2 className="qn-title" style={{ margin: 0, marginRight: 8 }}>
+            {dayTitle(day, today, t("today:today"))}
+          </h2>
+          {/* Keyed by the view: the Material button keeps its first label in its own
+              shadow, so a new label for the week view draws a new button. */}
+          <IconButton key={`prev-${mode}`} size="small" icon="chevron_left" label={mode === "day" ? t("today:previous_day") : t("today:previous_week")} onClick={() => step(-1)} />
+          <IconButton size="small" icon="today" label={t("today:go_today")} disabled={day === today} onClick={() => setPicked(null)} />
+          <IconButton key={`next-${mode}`} size="small" icon="chevron_right" label={mode === "day" ? t("today:next_day") : t("today:next_week")} onClick={() => step(1)} />
+          <Segmented
+            dense
+            aria-label={t("today:show_as")}
+            value={mode}
+            onChange={setMode}
+            options={[
+              { value: "day", label: t("today:show_day"), text: t("today:show_day") },
+              { value: "week", label: t("today:show_week"), text: t("today:show_week") },
+            ]}
+          />
+          <div style={{ flex: 1 }} />
+          {/* The hours and the bar wait for the first read, so a change made
+              before it never writes the default hours over the saved ones. */}
+          {list && <DayBar hours={list.day} planned={planned} onHours={setHours} />}
+        </header>
+        {error && (
+          <div style={{ padding: "8px 16px 0" }}>
+            <Alert severity="error" onClose={() => setError(null)}>
+              {error}
+            </Alert>
+          </div>
+        )}
+      </div>
       {list && (
         <div style={{ display: "grid", gridTemplateColumns: "280px minmax(0, 1fr)", minHeight: 0 }}>
-          <SideList day={day} today={today} tasks={side} run={run} />
-          <Grid blocks={blocks} today={today} tasks={tasks} hours={list.day} run={run} onPick={(d) => setPicked(d === today ? null : d)} picked={day} />
+          <SideList day={day} today={today} tasks={side} run={run} book={book} />
+          <Grid blocks={blocks} today={today} tasks={tasks} hours={list.day} run={run} book={book} onPick={(d) => setPicked(d === today ? null : d)} picked={day} />
         </div>
       )}
     </div>
@@ -116,10 +146,32 @@ export function TodayView({ version }: { version: number }) {
 function DayBar({ hours, planned, onHours }: { hours: DayHours; planned: number; onHours: (next: DayHours) => Promise<boolean> }) {
   const { t } = useT();
   const capacity = dayLength(hours);
+  // The pair as last sent, until a new read brings the saved one, and the
+  // saves in order: the vault keeps the whole pair, so a quick change of
+  // both ends must send the second over the first, not over the old pair.
+  const draft = useRef(hours);
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  useEffect(() => {
+    draft.current = hours;
+  }, [hours]);
+  /** Saves one end over the pair as last sent; an end not after the start is refused. */
+  const save = (change: Partial<DayHours>) => {
+    const before = draft.current;
+    const next = { ...before, ...change };
+    if (next.start >= next.end) return false;
+    draft.current = next;
+    const job = queue.current.then(() => onHours(next));
+    queue.current = job;
+    return job.then((ok) => {
+      // Refused: the pair goes back, unless a newer one was sent or read since.
+      if (!ok && draft.current === next) draft.current = before;
+      return ok;
+    });
+  };
   return (
     <>
-      <TimeInput label={t("today:day_start")} value={hours.start} onCommit={(start) => start < hours.end && onHours({ ...hours, start })} />
-      <TimeInput label={t("today:day_end")} value={hours.end} onCommit={(end) => end > hours.start && onHours({ ...hours, end })} />
+      <TimeInput label={t("today:day_start")} value={hours.start} onCommit={(start) => save({ start })} />
+      <TimeInput label={t("today:day_end")} value={hours.end} onCommit={(end) => save({ end })} />
       <div style={{ minWidth: 180 }}>
         <span className="qn-caption" aria-live="polite">
           {t("today:planned", { planned: lengthLabel(planned), capacity: lengthLabel(capacity) })}
@@ -138,10 +190,9 @@ function dayTitle(day: string, today: string, todayWord: string): string {
 
 /** The day's open tasks: each can be dragged onto the grid, or given a time
  * and a length from the keyboard; late ones are marked. */
-function SideList({ day, today, tasks, run }: { day: string; today: string; tasks: Task[]; run: Run }) {
+function SideList({ day, today, tasks, run, book }: { day: string; today: string; tasks: Task[]; run: Run; book: Book }) {
   const { t } = useT();
   const api = useApi();
-  const book = useBook(run);
   return (
     <section aria-label={t("today:list_label")} style={{ borderRight: "1px solid var(--md-sys-color-outline-variant)", overflow: "auto", padding: 8 }}>
       {tasks.length === 0 && <p className="qn-body qn-muted" style={{ margin: 8 }}>{t("today:empty")}</p>}
@@ -192,7 +243,8 @@ function SideList({ day, today, tasks, run }: { day: string; today: string; task
  * once and leaving after Enter writes nothing more; an emptied field clears
  * the time only where `clearable` allows it, and anything refused goes back
  * to the saved value. The field is never redrawn, so focus stays on it
- * after Enter; a new saved value is shown when the field is not in use.
+ * after Enter; a new saved value is shown when the field is not in use, or
+ * when it is left with nothing typed.
  * One plain field per row keeps a long day light, where a list of 96 slots
  * per row would not. */
 function TimeInput({ label, value, clearable, onCommit }: { label: string; value: string; clearable?: boolean; onCommit: (value: string) => false | Promise<boolean> }) {
@@ -200,7 +252,12 @@ function TimeInput({ label, value, clearable, onCommit }: { label: string; value
   // Typed since the last save; and what was last sent, until the saved value catches up.
   const edited = useRef(false);
   const sent = useRef<string | null>(null);
+  // The saved value as of now, for a refusal that comes back later; and a
+  // number per save, so only the latest one may put the field back.
+  const latest = useRef(value);
+  const saves = useRef(0);
   useEffect(() => {
+    latest.current = value;
     sent.current = null;
     const el = field.current;
     if (el && document.activeElement !== el) el.value = value;
@@ -208,7 +265,12 @@ function TimeInput({ label, value, clearable, onCommit }: { label: string; value
 
   /** Saves what the field holds, snapped to its slot, or puts the saved value back. */
   const commit = (el: HTMLInputElement) => {
-    if (!edited.current) return;
+    if (!edited.current) {
+      // Nothing typed: show the saved value, which may have changed (by
+      // sync) while the field was in use.
+      el.value = sent.current ?? value;
+      return;
+    }
     edited.current = false;
     const minutes = toMinutes(el.value);
     const next = minutes === null ? "" : fromMinutes(toSlot(minutes));
@@ -219,11 +281,14 @@ function TimeInput({ label, value, clearable, onCommit }: { label: string; value
     }
     sent.current = next;
     el.value = next;
+    const mine = ++saves.current;
     void Promise.resolve(onCommit(next)).then((ok) => {
-      if (ok !== false) return;
-      // Refused, now or once the save came back: show the saved value again.
+      // Kept, or a later save owns the field now.
+      if (ok !== false || mine !== saves.current) return;
+      // Refused, now or once the save came back: show the saved value again,
+      // unless something new was typed meanwhile.
       sent.current = null;
-      if (field.current) field.current.value = value;
+      if (field.current && !edited.current) field.current.value = latest.current;
     });
   };
   return (
@@ -250,7 +315,7 @@ function withCurrent(lengths: number[], current: number): number[] {
 
 /** One grid column per day, sharing the hour ruler; scrolled to the start
  * of the planned day when it opens. */
-function Grid({ blocks, today, tasks, hours, run, onPick, picked }: { blocks: Map<string, Block[]>; today: string; tasks: Task[]; hours: DayHours; run: Run; onPick: (day: string) => void; picked: string }) {
+function Grid({ blocks, today, tasks, hours, run, book, onPick, picked }: { blocks: Map<string, Block[]>; today: string; tasks: Task[]; hours: DayHours; run: Run; book: Book; onPick: (day: string) => void; picked: string }) {
   const { t } = useT();
   const days = [...blocks.keys()];
   const scroller = useRef<HTMLDivElement>(null);
@@ -294,7 +359,7 @@ function Grid({ blocks, today, tasks, hours, run, onPick, picked }: { blocks: Ma
           ))}
         </div>
         {days.map((d) => (
-          <DayColumn key={d} day={d} today={today} blocks={blocks.get(d) ?? []} tasks={tasks} start={start} end={end} run={run} label={t("today:grid_label", { day: label(d) })} />
+          <DayColumn key={d} day={d} today={today} blocks={blocks.get(d) ?? []} tasks={tasks} start={start} end={end} run={run} book={book} label={t("today:grid_label", { day: label(d) })} />
         ))}
       </div>
     </div>
@@ -304,8 +369,7 @@ function Grid({ blocks, today, tasks, hours, run, onPick, picked }: { blocks: Ma
 /** One day's grid: hour lines, the planned hours shaded, a line at the
  * current time today, and the blocks. A task dropped here is booked at the
  * slot under the pointer (a dragged block keeps where it was grabbed). */
-function DayColumn({ day, today, blocks, tasks, start, end, run, label }: { day: string; today: string; blocks: Block[]; tasks: Task[]; start: number; end: number; run: Run; label: string }) {
-  const book = useBook(run);
+function DayColumn({ day, today, blocks, tasks, start, end, run, book, label }: { day: string; today: string; blocks: Block[]; tasks: Task[]; start: number; end: number; run: Run; book: Book; label: string }) {
   const column = useRef<HTMLDivElement>(null);
   const now = useNow(day === today);
   // While a block's edge is dragged: its id and the end under the pointer.
@@ -351,7 +415,7 @@ function DayColumn({ day, today, blocks, tasks, start, end, run, label }: { day:
     >
       {now !== null && <div aria-hidden style={{ position: "absolute", left: 0, right: 0, top: now * PX_PER_MIN, borderTop: "2px solid var(--md-sys-color-error)", zIndex: 1 }} />}
       {blocks.map((b) => (
-        <BlockCard key={b.task.id} block={b} run={run} end={resize?.id === b.task.id ? resize.end : b.end} onResize={(e) => setResize(e)} minuteAt={minuteAt} />
+        <BlockCard key={b.task.id} block={b} run={run} book={book} end={resize?.id === b.task.id ? resize.end : b.end} onResize={(e) => setResize(e)} minuteAt={minuteAt} />
       ))}
     </div>
   );
@@ -382,15 +446,32 @@ function useNow(on: boolean): number | null {
   return on ? now : null;
 }
 
+/** Blocks shorter than this many minutes are too low for their controls
+ * (a 30-minute block is 22 px high), so they show one line that opens them. */
+const COMPACT_MIN = 60;
+
 /** A booked task on the grid: drag it to another slot or day, drag its
- * lower edge to change its length, tick it done or take it off the grid. */
-function BlockCard({ block, run, end, onResize, minuteAt }: { block: Block; run: Run; end: number; onResize: (r: { id: string; end: number } | null) => void; minuteAt: (clientY: number) => number }) {
+ * lower edge to change its length, tick it done or take it off the grid.
+ * The card is exactly as tall as its time, so blocks side by side never
+ * overlap; a short one shows its title and time on one line, and a click
+ * (or Enter) on it opens a small panel with the same actions. */
+function BlockCard({ block, run, book, end, onResize, minuteAt }: { block: Block; run: Run; book: Book; end: number; onResize: (r: { id: string; end: number } | null) => void; minuteAt: (clientY: number) => number }) {
   const { t } = useT();
   const api = useApi();
-  const book = useBook(run);
   const { task, start, lane, lanes } = block;
   const done = !!task.done_on;
   const resizing = useRef(false);
+  const length = end - start;
+  const compact = length < COMPACT_MIN;
+  // The short block's own line, while its panel is open.
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const time = `${fromMinutes(start)}–${end >= DAY_MIN ? "24:00" : fromMinutes(end)}`;
+  const completeLabel = done ? t("tasks:reopen_label", { title: task.title }) : t("tasks:complete_label", { title: task.title });
+  const unbookLabel = t("today:unbook_label", { title: task.title });
+  /** Ticks the task done, or takes that back. */
+  const toggle = (on: boolean) => void run(() => (on ? api.tasksComplete(task.id, todayIso()) : api.tasksReopen(task.id)));
+  /** Takes the task off the grid, keeping its day. */
+  const unbook = () => void book(task, { at: null });
 
   /** Where the block ends with its lower edge under this pointer height. */
   const edgeEnd = (clientY: number) => resizedEnd(start, minuteAt(clientY));
@@ -407,11 +488,12 @@ function BlockCard({ block, run, end, onResize, minuteAt }: { block: Block; run:
       style={{
         position: "absolute",
         top: start * PX_PER_MIN,
-        height: Math.max(SLOT_MIN, end - start) * PX_PER_MIN - 2,
+        // The block's own time, less a gap; never taller, so it keeps to its lane.
+        height: Math.max(2, length * PX_PER_MIN - 2),
         left: `calc(${(lane / lanes) * 100}% + 2px)`,
         width: `calc(${100 / lanes}% - 4px)`,
-        borderRadius: 8,
-        padding: "2px 4px",
+        borderRadius: compact ? 4 : 8,
+        padding: compact ? "0 4px" : "2px 4px",
         boxSizing: "border-box",
         overflow: "hidden",
         background: done ? "var(--md-sys-color-surface-container-highest)" : "var(--md-sys-color-primary-container)",
@@ -420,24 +502,68 @@ function BlockCard({ block, run, end, onResize, minuteAt }: { block: Block; run:
         zIndex: 1,
       }}
     >
-      <div style={{ display: "flex", alignItems: "flex-start", gap: 2 }}>
-        <Checkbox
-          checked={done}
-          aria-label={done ? t("tasks:reopen_label", { title: task.title }) : t("tasks:complete_label", { title: task.title })}
-          onChange={(on) => void run(() => (on ? api.tasksComplete(task.id, todayIso()) : api.tasksReopen(task.id)))}
-        />
-        <span className="qn-label" style={{ flex: 1, minWidth: 0, textDecoration: done ? "line-through" : undefined, overflowWrap: "anywhere" }}>
-          {task.title}
-          <span className="qn-caption" style={{ display: "block", opacity: 0.8 }}>
-            {fromMinutes(start)}–{end >= DAY_MIN ? "24:00" : fromMinutes(end)}
+      {compact ? (
+        <>
+          <div
+            role="button"
+            tabIndex={0}
+            aria-haspopup="dialog"
+            aria-expanded={!!anchor}
+            title={`${task.title} ${time}`}
+            onClick={(e) => setAnchor(e.currentTarget)}
+            onKeyDown={(e) => {
+              if (e.key !== "Enter" && e.key !== " ") return;
+              e.preventDefault();
+              setAnchor(e.currentTarget);
+            }}
+            style={{ height: "100%", fontSize: 11, lineHeight: "14px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", textDecoration: done ? "line-through" : undefined }}
+          >
+            <span>{task.title}</span> <span style={{ opacity: 0.8 }}>{time}</span>
+          </div>
+          <Popover anchor={anchor} open={!!anchor} onClose={() => setAnchor(null)} aria-label={task.title} width={280}>
+            <div style={{ padding: 12, display: "flex", flexDirection: "column", gap: 8 }}>
+              <span className="qn-body" style={{ overflowWrap: "anywhere" }}>{task.title}</span>
+              <span className="qn-caption qn-muted">{time}</span>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                <Button
+                  autoFocus
+                  icon={done ? "undo" : "check"}
+                  onClick={() => {
+                    setAnchor(null);
+                    toggle(!done);
+                  }}
+                >
+                  {completeLabel}
+                </Button>
+                <Button
+                  icon="close"
+                  onClick={() => {
+                    setAnchor(null);
+                    unbook();
+                  }}
+                >
+                  {unbookLabel}
+                </Button>
+              </div>
+            </div>
+          </Popover>
+        </>
+      ) : (
+        <div style={{ display: "flex", alignItems: "flex-start", gap: 2 }}>
+          <Checkbox checked={done} aria-label={completeLabel} onChange={toggle} />
+          <span className="qn-label" style={{ flex: 1, minWidth: 0, textDecoration: done ? "line-through" : undefined, overflowWrap: "anywhere" }}>
+            {task.title}
+            <span className="qn-caption" style={{ display: "block", opacity: 0.8 }}>
+              {time}
+            </span>
           </span>
-        </span>
-        <IconButton size="small" icon="close" label={t("today:unbook_label", { title: task.title })} onClick={() => void book(task, { at: null })} />
-      </div>
+          <IconButton size="small" icon="close" label={unbookLabel} onClick={unbook} />
+        </div>
+      )}
       {!done && (
         // Mouse and touch only: the length choice in the side list is the
         // keyboard's way, so screen readers are not offered a handle they
-        // cannot move.
+        // cannot move. Thinner on a one-slot block, to leave it room to grab.
         <div
           aria-hidden
           data-testid="resize-handle"
@@ -454,15 +580,15 @@ function BlockCard({ block, run, end, onResize, minuteAt }: { block: Block; run:
           onPointerUp={(e) => {
             if (!resizing.current) return;
             resizing.current = false;
-            const length = edgeEnd(e.clientY) - start;
+            const next = edgeEnd(e.clientY) - start;
             onResize(null);
-            if (length !== blockLength(task)) void book(task, { estimate_min: length });
+            if (next !== blockLength(task)) void book(task, { estimate_min: next });
           }}
           onPointerCancel={() => {
             resizing.current = false;
             onResize(null);
           }}
-          style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 6, cursor: "ns-resize" }}
+          style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: length <= SLOT_MIN ? 3 : 6, cursor: "ns-resize" }}
         />
       )}
     </div>

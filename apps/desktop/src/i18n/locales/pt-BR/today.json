@@ -13,7 +13,7 @@
   "planned": "Planejado {{planned}} de {{capacity}}",
   "planned_label": "Tempo reservado na grade contra as horas do dia",
   "list_label": "Tarefas do dia",
-  "empty": "Nenhuma tarefa aberta para este dia. Dê uma data na aba Tarefas ou arraste daqui para a grade.",
+  "empty": "Nenhuma tarefa aberta para este dia. Dê esta data a uma tarefa na aba Tarefas para planejá-la aqui.",
   "late": "Atrasada",
   "time_label": "Hora de \"{{title}}\" na grade",
   "length_label": "Duração de \"{{title}}\"",
