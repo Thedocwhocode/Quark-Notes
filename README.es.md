@@ -176,6 +176,7 @@ Cómo encajan las llaves, qué ve el servidor y cómo se frena cada ataque:
 | **IA local** | Preguntas a las notas con citas, traducción, Asistente del editor, dictado y transcripción con Whisper, resumen estructurado de artículos. Nube opcional, con tu clave. |
 | **Científico** | Biblioteca por carpeta, PDF cifrado en la bóveda, búsqueda dentro de los PDF, ficha en CSL-JSON, DOI por Crossref u OpenAlex con permiso, GROBID opcional, BibTeX y RIS. |
 | **Tareas** | Entrada rápida de una línea en cuatro idiomas, Entrada, Próximas, proyectos en lista o tablero Kanban, subtareas, repeticiones y papelera de 30 días, todo cifrado y sincronizado. |
+| **Hoy** | La agenda del día: arrastra una tarea a la cuadrícula de 15 minutos para reservar su hora, tira del borde del bloque para cambiar la duración y mira en una barra si el día aún cabe en las horas planeadas; también por semana. |
 | **Seguridad** | Bóveda SQLCipher, jerarquía de llaves con Argon2id y HKDF, frase de recuperación BIP39, contraseñas borradas de la memoria. |
 | **Sincronización** | Opcional, por WebSocket, con dispositivos vinculados por frase, revocación y poda del historial. |
 | **Compartir** | Por nota, con roles, contactos verificados y cambio de llave al quitar a alguien. |

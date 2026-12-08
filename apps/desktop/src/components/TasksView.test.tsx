@@ -4,12 +4,10 @@ import { screen, within } from "shadow-dom-testing-library";
 import { TasksView } from "./TasksView";
 import { todayIso } from "../lib/tasks";
 import { fakeApi } from "../test/app";
+import { drag, task } from "../test/tasks";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
 import type { QuickTask, Task, TaskList } from "../lib/types";
-
-/** A task with only what a test names. */
-const task = (id: string, more: Partial<Task> = {}): Task => ({ id, title: id, priority: "p4", spent_min: 0, ...more });
 
 /** What the planner would read from a line, with nothing but the title. */
 const quick = (title: string, more: Partial<QuickTask> = {}): QuickTask => ({
@@ -47,20 +45,10 @@ function show(start: TaskList, extra: Partial<Api> = {}) {
   return { api, set: (l: TaskList) => (list = l), rerender };
 }
 
-const empty: TaskList = { tasks: [], projects: [] };
+/** The planned hours every fixture list carries. */
+const DAY = { start: "09:00", end: "17:00" };
+const empty: TaskList = { tasks: [], projects: [], day: DAY };
 
-/** A stand-in for the browser's drag data, which the test window does not make. */
-function drag() {
-  const data: Record<string, string> = {};
-  return {
-    get types() {
-      return Object.keys(data);
-    },
-    setData: (type: string, value: string) => (data[type] = value),
-    getData: (type: string) => data[type] ?? "",
-    effectAllowed: "all",
-  };
-}
 
 describe("tasks tab", () => {
   it("shows what the quick entry understood and adds the task to the inbox", async () => {
@@ -75,7 +63,7 @@ describe("tasks tab", () => {
     expect(within(preview).getByShadowText("#Tese")).toBeTruthy();
     expect(within(preview).getByShadowText("@leitura")).toBeTruthy();
     expect(within(preview).getByShadowText("P2")).toBeTruthy();
-    set({ tasks: [task("a", { title: "Ler o artigo" })], projects: [] });
+    set({ tasks: [task("a", { title: "Ler o artigo" })], projects: [], day: DAY });
     fireEvent.click(screen.getByShadowRole("button", { name: "Adicionar" }));
     await waitFor(() =>
       expect(tasksAdd).toHaveBeenCalledWith("Ler o artigo #Tese @leitura p2", todayIso(), "pt-BR", { project: null }),
@@ -109,7 +97,7 @@ describe("tasks tab", () => {
     const tasksComplete = vi.fn(() => Promise.resolve({ kind: "done" as const }));
     const tasksMove = vi.fn(() => Promise.resolve(tasks[0]));
     const tasksTrash = vi.fn(() => Promise.resolve());
-    show({ tasks, projects: [] }, { tasksComplete, tasksMove, tasksTrash });
+    show({ tasks, projects: [], day: DAY }, { tasksComplete, tasksMove, tasksTrash });
     expect(await screen.findByShadowText("1 de 1")).toBeTruthy();
     fireEvent.click(screen.getByShadowRole("checkbox", { name: "Concluir \"Capítulo\"" }));
     await waitFor(() => expect(tasksComplete).toHaveBeenCalledWith("m", todayIso()));
@@ -124,7 +112,7 @@ describe("tasks tab", () => {
   it("edits a task and sends only a time that has a day", async () => {
     const t = task("a", { title: "Ler", at: "09:00" });
     const tasksUpdate = vi.fn((_shown: Task, x: Task) => Promise.resolve(x));
-    show({ tasks: [t], projects: [] }, { tasksUpdate });
+    show({ tasks: [t], projects: [], day: DAY }, { tasksUpdate });
     fireEvent.click(await screen.findByShadowRole("button", { name: "Ler" }));
     const form = await screen.findByRole("form", { name: "Editar \"Ler\"" });
     fireEvent.input(within(form).getByShadowLabelText("Título"), { target: { value: "Ler o capítulo" } });
@@ -138,11 +126,11 @@ describe("tasks tab", () => {
   it("keeps the task as the editor opened it as the base of the edit", async () => {
     const t = task("a", { title: "Ler" });
     const tasksUpdate = vi.fn((_shown: Task, x: Task) => Promise.resolve(x));
-    const { api, set, rerender } = show({ tasks: [t], projects: [] }, { tasksUpdate });
+    const { api, set, rerender } = show({ tasks: [t], projects: [], day: DAY }, { tasksUpdate });
     fireEvent.click(await screen.findByShadowRole("button", { name: "Ler" }));
     const form = await screen.findByRole("form", { name: "Editar \"Ler\"" });
     // Another device raises the priority while the editor is open.
-    set({ tasks: [task("a", { title: "Ler", priority: "p1" })], projects: [] });
+    set({ tasks: [task("a", { title: "Ler", priority: "p1" })], projects: [], day: DAY });
     rerender(1);
     await waitFor(() => expect(api.tasksList).toHaveBeenCalledTimes(2));
     fireEvent.input(within(form).getByShadowLabelText("Título"), { target: { value: "Ler tudo" } });
@@ -154,7 +142,7 @@ describe("tasks tab", () => {
     const tasks = [task("old", { title: "Velha", trashed_on: todayIso() })];
     const tasksRestore = vi.fn(() => Promise.resolve());
     const tasksPurge = vi.fn(() => Promise.resolve());
-    show({ tasks, projects: [] }, { tasksRestore, tasksPurge });
+    show({ tasks, projects: [], day: DAY }, { tasksRestore, tasksPurge });
     fireEvent.click(await screen.findByShadowText("Lixeira"));
     expect(await screen.findByShadowText("30 dias até apagar")).toBeTruthy();
     // No quick entry in the trash.
@@ -199,6 +187,7 @@ describe("tasks tab", () => {
     const list: TaskList = {
       tasks: [task("m", { title: "Capítulo", project: "Tese" }), task("k", { title: "Figuras", project: "Tese", parent: "m" })],
       projects: [{ path: "Tese", board: true, columns: [] }],
+      day: DAY,
     };
     const tasksAdd = vi.fn(() => Promise.resolve(task("n", { title: "Tabelas", parent: "m" })));
     show(list, { tasksAdd });
@@ -215,6 +204,7 @@ describe("tasks tab", () => {
     const list: TaskList = {
       tasks: [task("a", { title: "Ler", project: "Tese" }), task("b", { title: "Fichar", project: "Tese", column: "Lendo" })],
       projects: [{ path: "Tese", board: true, columns: ["Lendo"] }],
+      day: DAY,
     };
     const tasksSetColumns = vi.fn(() => Promise.resolve());
     show(list, { tasksSetColumns });
@@ -232,7 +222,7 @@ describe("tasks tab", () => {
   it("drags a subtask among its siblings without the parent taking the drag", async () => {
     const tasks = [task("m", { title: "Mãe" }), task("c1", { title: "Primeira", parent: "m" }), task("c2", { title: "Segunda", parent: "m" })];
     const tasksMove = vi.fn(() => Promise.resolve(tasks[2]));
-    show({ tasks, projects: [] }, { tasksMove });
+    show({ tasks, projects: [], day: DAY }, { tasksMove });
     const row = (title: string) => (screen.getByShadowText(title).closest("li") as HTMLElement);
     await screen.findByShadowText("Segunda");
     const dataTransfer = drag();
@@ -247,6 +237,7 @@ describe("tasks tab", () => {
     const list: TaskList = {
       tasks: [task("a", { title: "Ler", project: "P" }), task("b", { title: "Fichar", project: "P", column: "Lendo" })],
       projects: [{ path: "P", board: true, columns: ["Lendo"] }],
+      day: DAY,
     };
     const tasksMove = vi.fn(() => Promise.resolve(list.tasks[0]));
     const tasksComplete = vi.fn(() => Promise.resolve({ kind: "done" as const }));
@@ -268,7 +259,7 @@ describe("tasks tab", () => {
   it("drops a task on the strip after the list to send it to the end", async () => {
     const tasks = [task("a", { title: "Primeira" }), task("b", { title: "Segunda" })];
     const tasksMove = vi.fn(() => Promise.resolve(tasks[0]));
-    show({ tasks, projects: [] }, { tasksMove });
+    show({ tasks, projects: [], day: DAY }, { tasksMove });
     const first = (await screen.findByShadowText("Primeira")).closest("li") as HTMLElement;
     const strip = document.querySelector("[data-end-drop]") as HTMLElement;
     const dataTransfer = drag();
@@ -278,7 +269,7 @@ describe("tasks tab", () => {
   });
 
   it("draws a loop of parents once instead of forever", async () => {
-    show({ tasks: [task("x", { title: "Xis", parent: "y" }), task("y", { title: "Ípsilon", parent: "x" })], projects: [] });
+    show({ tasks: [task("x", { title: "Xis", parent: "y" }), task("y", { title: "Ípsilon", parent: "x" })], projects: [], day: DAY });
     expect(await screen.findAllByShadowText("Xis")).toHaveLength(1);
     expect(screen.getAllByShadowText("Ípsilon")).toHaveLength(1);
   });
@@ -286,7 +277,7 @@ describe("tasks tab", () => {
   it("reads the list again when sync brought changes", async () => {
     const { api, set, rerender } = show(empty);
     await screen.findByShadowText("Nada na entrada. Escreva uma tarefa acima.");
-    set({ tasks: [task("s", { title: "Vinda do celular" })], projects: [] });
+    set({ tasks: [task("s", { title: "Vinda do celular" })], projects: [], day: DAY });
     rerender(1);
     expect(await screen.findByShadowText("Vinda do celular")).toBeTruthy();
     expect(api.tasksList).toHaveBeenCalledTimes(2);

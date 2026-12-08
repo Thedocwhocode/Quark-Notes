@@ -241,8 +241,58 @@ só documentos cifrados.
   prioridade, etiquetas e projeto, ganha subtarefas e vai para a lixeira.
 - **Só neste aparelho e no cofre:** nada da aba sai do cofre a não ser cifrado.
 
+## 9. A aba Hoje (entrega 3)
+
+> **Analogia.** A aba Tarefas é a lista de compras; a aba Hoje é a agenda de papel aberta
+> na página do dia. Tirar um item da lista e escrevê-lo às 10h na agenda é reservar a hora
+> dele, e quem olha a página vê de uma vez se o dia ainda cabe na própria página.
+
+- **Bloco.** Uma tarefa com dia e hora aparece na grade daquele dia como um bloco que
+  começa na hora marcada e dura a estimativa da tarefa; sem estimativa, dura 30 minutos.
+  O bloco é cortado à meia-noite: ele não passa para o dia seguinte, e a tarefa mantém a
+  estimativa. O bloco tem a altura exata do seu tempo, para não invadir a faixa ao lado;
+  um bloco de menos de uma hora mostra título e hora numa linha só, e um clique (ou Enter)
+  nele abre um painel com concluir ou reabrir e tirar da grade. Um bloco de poucos minutos
+  não tem a borda de puxar (ela cobriria a linha inteira); a duração dele muda pela lista.
+- **Grade de 15 minutos.** Uma tarefa solta sobre a grade ganha aquele dia e a hora do
+  espaço de 15 minutos sob o ponteiro, arredondada para baixo. Um bloco arrastado guarda
+  o ponto em que foi pego e vai para a borda de espaço mais próxima do seu topo, para
+  cair onde foi solto; um bloco solto onde já estava não grava nada. Puxar a borda de
+  baixo de um bloco muda a estimativa da tarefa de 15 em 15 minutos contados do início
+  do próprio bloco (um bloco às 09:10 cresce para 09:25, 09:40...), com 15 no mínimo.
+- **Sem mouse.** Cada tarefa da lista lateral tem um campo de hora (o do próprio sistema,
+  que aceita digitar) e uma escolha de duração. A hora digitada também cai no espaço de
+  15 minutos e só é gravada ao sair do campo ou apertar Enter, uma vez; apagar o campo
+  tira a tarefa da grade sem mudar o dia dela. Duas mudanças rápidas da mesma tarefa são
+  gravadas em ordem, cada uma sobre o que a anterior deixou, e as duas pontas do dia
+  planejado também, mesmo quando a lista é lida de novo no meio da fila. A borda de puxar é só para mouse e toque:
+  pelo teclado, a duração vem da escolha na lista.
+- **A lista do dia** mostra as tarefas abertas daquele dia e, quando o dia é hoje,
+  também as atrasadas, que vêm primeiro e marcadas. Depois vêm as que têm hora, em
+  ordem de hora, e por fim as sem hora, na ordem da lista.
+- **O que fica na grade.** Uma tarefa feita continua no seu bloco, apagada em cinza,
+  porque aquele tempo foi planejado; ela pode ser reaberta ali. Uma tarefa que se repete
+  e ainda tem próxima data é a exceção: concluída, ganha essa data, continua aberta e o
+  bloco vai junto; quando a série acaba, ela fica concluída como as outras. Uma tarefa na lixeira
+  some da grade. O botão de fechar de um bloco tira só a hora da tarefa.
+- **Blocos que se sobrepõem** dividem a largura: cada um ocupa a primeira faixa livre,
+  e todos os blocos de um mesmo grupo de sobreposições ficam com a mesma largura.
+- **Horas do dia planejado.** Um início e um fim (09:00 a 17:00 se nada foi escolhido)
+  sombreiam a grade, e uma barra mostra o tempo reservado no dia contra essas horas,
+  ficando vermelha quando passa delas. Na semana, a barra é do dia escolhido, o mesmo
+  do título. As horas só aparecem depois da primeira leitura do cofre, para que uma
+  mudança feita antes dela nunca grave as horas padrão por cima das salvas. O fim precisa vir depois do início; um par
+  invertido é recusado na tela e no núcleo. As horas ficam no documento da lista de
+  tarefas, na chave `p:day`, como `{"start":"09:00","end":"17:00"}`, e seguem a regra
+  das outras chaves de configuração da seção 7: a lista de casa recebe a escolha nova e
+  as outras perdem a sua. Um app antigo ignora a chave, então o protocolo não muda.
+- **Semana.** A mesma grade para sete dias, de segunda a domingo; clicar no nome de um
+  dia o escolhe para a lista lateral. As setas andam um dia ou uma semana, e um botão
+  volta para hoje. Uma tarefa que se repete aparece só na data em que está agora: as
+  próximas datas só existem quando a atual é concluída.
+
 ## O que ainda não está aqui
 
-Hoje, os lembretes, o Pomodoro, a ligação com as notas, o QR code e o encurtador são
-as próximas entregas da fase 13, cada uma no seu PR, e cada uma ganha sua seção neste
-texto antes do código.
+Os lembretes (o resto da entrega 3), o Pomodoro, a ligação com as notas, o QR code e o
+encurtador são as próximas entregas da fase 13, cada uma no seu PR, e cada uma ganha sua
+seção neste texto antes do código.

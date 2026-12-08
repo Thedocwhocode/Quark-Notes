@@ -39,6 +39,7 @@ import type {
   QuickTask,
   Task,
   TaskList,
+  DayHours,
   TaskMove,
   CanvasElement,
   Contact,
@@ -243,6 +244,8 @@ export const api = {
   tasksSetView: (path: string, board: boolean) => invoke<void>("tasks_set_view", { path, board }),
   tasksSetColumns: (path: string, columns: string[]) =>
     invoke<void>("tasks_set_columns", { path, columns }),
+  /** The planned hours of the day (the Today tab). */
+  tasksSetDay: (day: DayHours) => invoke<void>("tasks_set_day", { day }),
   memoryList: () => invoke<Fact[]>("memory_list"),
   memoryAdd: (text: string) => invoke<Fact>("memory_add", { text }),
   memoryEdit: (id: string, text: string) => invoke<Fact>("memory_edit", { id, text }),

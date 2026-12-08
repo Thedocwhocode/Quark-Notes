@@ -783,6 +783,11 @@ async fn tasks_set_view(b: B<'_>, path: String, board: bool) -> CmdResult<()> {
 async fn tasks_set_columns(b: B<'_>, path: String, columns: Vec<String>) -> CmdResult<()> {
     blocking(&b, move |b| b.tasks_set_columns(&path, &columns)).await
 }
+/// Sets the planned hours of the day (the Today tab).
+#[tauri::command]
+async fn tasks_set_day(b: B<'_>, day: qn_core::DayHours) -> CmdResult<()> {
+    blocking(&b, move |b| b.tasks_set_day(day)).await
+}
 /// Everything the assistant remembers, newest first.
 #[tauri::command]
 async fn memory_list(b: B<'_>) -> CmdResult<Vec<qn_core::Fact>> {
@@ -1236,6 +1241,7 @@ pub fn run() {
             tasks_move,
             tasks_set_view,
             tasks_set_columns,
+            tasks_set_day,
             memory_list,
             memory_add,
             memory_edit,

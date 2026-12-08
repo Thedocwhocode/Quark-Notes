@@ -804,6 +804,14 @@ export interface ProjectView {
 export interface TaskList {
   tasks: Task[];
   projects: ProjectView[];
+  /** The planned hours of the day the Today tab plans against. */
+  day: DayHours;
+}
+
+/** The planned hours of the day, as "HH:MM"; the end comes after the start. */
+export interface DayHours {
+  start: string;
+  end: string;
 }
 
 /** Where a new task goes when its line does not say. */

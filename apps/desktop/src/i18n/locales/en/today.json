@@ -1,0 +1,23 @@
+{
+  "today": "Today",
+  "previous_day": "Previous day",
+  "next_day": "Next day",
+  "previous_week": "Previous week",
+  "next_week": "Next week",
+  "go_today": "Back to today",
+  "show_as": "Show",
+  "show_day": "Day",
+  "show_week": "Week",
+  "day_start": "Start of the planned day",
+  "day_end": "End of the planned day",
+  "planned": "Planned {{planned}} of {{capacity}}",
+  "planned_label": "Time booked on the grid against the hours of the day",
+  "list_label": "The day's tasks",
+  "empty": "No open tasks for this day. Give a task this date in the Tasks tab to plan it here.",
+  "late": "Late",
+  "time_label": "Time of \"{{title}}\" on the grid",
+  "length_label": "Length of \"{{title}}\"",
+  "grid_label": "Grid for {{day}}",
+  "unbook_label": "Take \"{{title}}\" off the grid",
+  "resize_label": "Drag to change the length of \"{{title}}\""
+}

@@ -28,6 +28,7 @@ import { Sidebar, type Place } from "../components/Sidebar";
 import { NoteList } from "../components/NoteList";
 import { LibraryView } from "../components/LibraryView";
 import { TasksView } from "../components/TasksView";
+import { TodayView } from "../components/TodayView";
 import { NameDialog, ConfirmDialog } from "../components/NameDialog";
 import { ReferencesDialog, type LeftNote } from "../components/ReferencesDialog";
 import { PdfDialog } from "../components/PdfDialog";
@@ -184,8 +185,8 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         apply();
         return true;
       };
-      // The Tasks tab reads its own list; there are no notes to show.
-      if (at.kind === "tasks") return show(() => setNotes([]));
+      // The Tasks and Today tabs read their own list; there are no notes to show.
+      if (at.kind === "tasks" || at.kind === "today") return show(() => setNotes([]));
       try {
         if (at.kind === "search") {
           const hits = await api.search(at.query);
@@ -455,7 +456,9 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
             ? t("workspace:no_folder")
             : place.kind === "tasks"
               ? t("sidebar:tasks")
-              : (folders.find((f) => f.id === place.id)?.name ?? t("workspace:folder"));
+              : place.kind === "today"
+                ? t("sidebar:today")
+                : (folders.find((f) => f.id === place.id)?.name ?? t("workspace:folder"));
 
   const create = async (kind: NoteKind) => {
     try {
@@ -614,9 +617,9 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onSync={() => setSyncOpen(true)}
         onInbox={() => setInboxOpen(true)}
       />
-      {place.kind === "tasks" ? (
+      {place.kind === "tasks" || place.kind === "today" ? (
         <div style={{ gridColumn: "2 / span 2", minWidth: 0, height: "100%", background: "var(--md-sys-color-surface-container-low)" }}>
-          <TasksView version={tasksVersion} />
+          {place.kind === "tasks" ? <TasksView version={tasksVersion} /> : <TodayView version={tasksVersion} />}
         </div>
       ) : (
       <>

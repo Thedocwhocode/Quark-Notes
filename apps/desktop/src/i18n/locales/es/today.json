@@ -1,0 +1,23 @@
+{
+  "today": "Hoy",
+  "previous_day": "Día anterior",
+  "next_day": "Día siguiente",
+  "previous_week": "Semana anterior",
+  "next_week": "Semana siguiente",
+  "go_today": "Volver a hoy",
+  "show_as": "Mostrar",
+  "show_day": "Día",
+  "show_week": "Semana",
+  "day_start": "Inicio del día planificado",
+  "day_end": "Fin del día planificado",
+  "planned": "Planificado {{planned}} de {{capacity}}",
+  "planned_label": "Tiempo reservado en la cuadrícula frente a las horas del día",
+  "list_label": "Tareas del día",
+  "empty": "No hay tareas abiertas para este día. Ponle esta fecha a una tarea en la pestaña Tareas para planificarla aquí.",
+  "late": "Atrasada",
+  "time_label": "Hora de \"{{title}}\" en la cuadrícula",
+  "length_label": "Duración de \"{{title}}\"",
+  "grid_label": "Cuadrícula de {{day}}",
+  "unbook_label": "Quitar \"{{title}}\" de la cuadrícula",
+  "resize_label": "Arrastra para cambiar la duración de \"{{title}}\""
+}

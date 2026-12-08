@@ -3,8 +3,9 @@ import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
-import type { Outline, SummaryField, SummaryMade, SummaryView } from "../lib/types";
+import type { SummaryField, SummaryMade, SummaryView } from "../lib/types";
 import { t } from "../i18n";
+import { pickSelect } from "../test/select";
 import { SummaryPanel, madeText } from "./SummaryPanel";
 
 function field(key: string, text = "", page: number | null = null, quote = "", by_person = false): SummaryField {
@@ -72,18 +73,6 @@ async function makeButton() {
   return b;
 }
 
-/** Picks `value` in the outline select (jsdom has no menu to pick from). */
-async function pick(container: HTMLElement, value: Outline) {
-  const el = container.querySelector("md-outlined-select") as HTMLElement & { value: string; updateComplete: Promise<boolean> };
-  await el.updateComplete;
-  let current = value as string;
-  Object.defineProperty(el, "value", { configurable: true, get: () => current, set: (v: string) => (current = v) });
-  act(() => {
-    el.dispatchEvent(new Event("change", { bubbles: true }));
-  });
-  delete (el as { value?: string }).value;
-}
-
 describe("structured summary panel", () => {
   it("shows nothing without a summary or a PDF to read", async () => {
     const summaryGet = vi.fn().mockResolvedValue(null);
@@ -139,7 +128,7 @@ describe("structured summary panel", () => {
     const summaryMake = vi.fn().mockResolvedValue(made(omrc));
     const { view } = panel({ summaryMake }, { summary: corrected });
     await makeButton();
-    await pick(view.container, "omrc");
+    await pickSelect(view.container, "omrc");
     fireEvent.click(await makeButton());
     const ask = t("summary:discard_ask", { outline: t("summary:outline_omrc"), fields: t("summary:name_population") });
     expect(await screen.findByShadowText(ask)).toBeTruthy();
@@ -158,7 +147,7 @@ describe("structured summary panel", () => {
     const summaryMake = vi.fn().mockResolvedValue(made(picot));
     const { view } = panel({ summaryMake }, { summary: picot });
     await makeButton();
-    await pick(view.container, "peco");
+    await pickSelect(view.container, "peco");
     fireEvent.click(await makeButton());
     await waitFor(() => expect(summaryMake).toHaveBeenCalledWith("n1", "peco", expect.any(Number)));
   });

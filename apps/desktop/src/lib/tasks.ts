@@ -6,6 +6,9 @@ import type { ProjectView, Task, TaskMove } from "./types";
 /** Days a task stays in the trash before it is deleted for good. */
 const TRASH_DAYS = 30;
 
+/** The drag payload's type for a task, so a drop of anything else is ignored. */
+export const DRAG_TYPE = "application/x-quark-task";
+
 /** The views of the tab: the fixed ones and each project. */
 export type TaskView =
   | { kind: "inbox" }
@@ -20,6 +23,12 @@ export function todayIso(now: Date = new Date()): string {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
+/** A "YYYY-MM-DD" day as a local date at midnight, the inverse of `todayIso`. */
+export function parseIso(day: string): Date {
+  const [y, m, d] = day.split("-").map(Number);
+  return new Date(y, m - 1, d);
+}
+
 /** Whole days from `from` to `to`, both "YYYY-MM-DD". */
 export function daysBetween(from: string, to: string): number {
   const ms = (iso: string) => Date.UTC(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10)));
@@ -27,7 +36,7 @@ export function daysBetween(from: string, to: string): number {
 }
 
 /** Neither done nor in the trash. */
-function isOpen(t: Task): boolean {
+export function isOpen(t: Task): boolean {
   return !t.done_on && !t.trashed_on;
 }
 

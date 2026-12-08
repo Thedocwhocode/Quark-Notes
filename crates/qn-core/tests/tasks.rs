@@ -5,7 +5,7 @@
 mod common;
 
 use common::{FAST, PW, fresh};
-use qn_core::planner::{Completion, Date, Lang};
+use qn_core::planner::{Completion, Date, Lang, Time};
 use qn_core::*;
 
 /// A calendar day, for short tests.
@@ -335,4 +335,37 @@ fn an_empty_parent_is_refused() {
     let mut orphan = a.clone();
     orphan.parent = Some(String::new());
     assert!(ws.update_task(a, orphan).is_err());
+}
+
+#[test]
+fn the_planned_hours_of_the_day_are_kept_and_checked() {
+    let dir = tempfile::tempdir().unwrap();
+    let hm = |h, m| Time::from_hm(h, m).unwrap();
+    {
+        let (mut ws, _) = Workspace::create(dir.path(), PW, FAST).unwrap();
+        // Until set, the day is 09:00 to 17:00.
+        assert_eq!(ws.tasks(today()).unwrap().day, DayHours::default());
+        assert_eq!(DayHours::default().start, hm(9, 0));
+        ws.set_day_hours(DayHours {
+            start: hm(8, 30),
+            end: hm(18, 0),
+        })
+        .unwrap();
+        // A day that ends before (or when) it starts is refused, and the
+        // one kept stays.
+        for end in [hm(8, 0), hm(8, 30)] {
+            assert!(matches!(
+                ws.set_day_hours(DayHours {
+                    start: hm(8, 30),
+                    end
+                }),
+                Err(CoreError::Invalid(_))
+            ));
+        }
+        // The hours are not a note either.
+        assert!(ws.notes(None).unwrap().is_empty());
+    }
+    let mut ws = Workspace::unlock(dir.path(), PW).unwrap();
+    let day = ws.tasks(today()).unwrap().day;
+    assert_eq!((day.start, day.end), (hm(8, 30), hm(18, 0)));
 }

@@ -22,11 +22,12 @@
 //! made elsewhere at the same time cannot bring half of it back. Projects
 //! come from the tasks' project paths; a project's way of being shown
 //! (`p:view:<path>`) and its board columns (`p:cols:<path>`) are values of
-//! their own.
+//! their own, and so are the hours of the day planned in the Today tab
+//! (`p:day`, section 9).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use qn_planner::{Completion, Date, Lang, QuickTask, Task, quick, rank};
+use qn_planner::{Completion, Date, Lang, QuickTask, Task, Time, quick, rank};
 use qn_store::NoteKind;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -41,6 +42,8 @@ const GONE: &str = "gone";
 const VIEW: &str = "p:view:";
 /// Prefix of a project's board columns key: `p:cols:<path>`.
 const COLUMNS: &str = "p:cols:";
+/// Key of the planned hours of the day: `p:day`, `{"start": .., "end": ..}`.
+const DAY: &str = "p:day";
 
 /// Longest title, in characters.
 pub const MAX_TASK_TITLE: usize = 500;
@@ -65,7 +68,29 @@ pub struct ProjectView {
     pub columns: Vec<String>,
 }
 
-/// What the Tasks tab shows: every task, in order, and every project.
+/// The hours of the day the Today tab plans against (section 9): the bar
+/// shows the time booked on the grid out of these. Kept in the list, so
+/// every device plans against the same day.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DayHours {
+    /// When the planned day starts.
+    pub start: Time,
+    /// When it ends; always after `start`.
+    pub end: Time,
+}
+
+impl Default for DayHours {
+    /// 09:00 to 17:00, eight hours, until the person sets their own.
+    fn default() -> Self {
+        DayHours {
+            start: Time::from_hm(9, 0).expect("a valid time"),
+            end: Time::from_hm(17, 0).expect("a valid time"),
+        }
+    }
+}
+
+/// What the Tasks and Today tabs show: every task, in order, every project
+/// and the planned hours of the day.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct TaskList {
     /// Every task kept (open, done and in the trash), in list order.
@@ -73,6 +98,8 @@ pub struct TaskList {
     /// Every project: those the tasks name, their parents, and those with
     /// a view of their own, sorted by path.
     pub projects: Vec<ProjectView>,
+    /// The planned hours of the day (the default until set).
+    pub day: DayHours,
 }
 
 /// Where a new task goes when the quick-entry line does not say.
@@ -117,6 +144,8 @@ struct Lists {
     views: BTreeMap<String, bool>,
     /// Project path → board columns.
     columns: BTreeMap<String, Vec<String>>,
+    /// The planned hours of the day, when set.
+    day: Option<DayHours>,
 }
 
 /// What one list document holds, read from its element map.
@@ -128,6 +157,8 @@ struct Read {
     views: BTreeMap<String, bool>,
     /// Project path → board columns.
     columns: BTreeMap<String, Vec<String>>,
+    /// The planned hours of the day, when set (and readable).
+    day: Option<DayHours>,
 }
 
 /// Reads one list document's elements. A field that does not read (from a
@@ -163,6 +194,11 @@ fn read_elements(elements: &[(String, String)]) -> Read {
             && let Some(path) = tidy_path(path)
         {
             out.columns.insert(path, columns);
+        } else if key == DAY
+            && let Ok(day) = serde_json::from_str::<DayHours>(json)
+            && day.start < day.end
+        {
+            out.day = Some(day);
         }
     }
     for (id, map) in fields {
@@ -398,6 +434,7 @@ impl Workspace {
             for (path, columns) in read.columns {
                 out.columns.entry(path).or_insert(columns);
             }
+            out.day = out.day.or(read.day);
         }
         Ok(out)
     }
@@ -551,7 +588,12 @@ impl Workspace {
                 path,
             })
             .collect();
-        Ok(TaskList { tasks, projects })
+        let day = lists.day.unwrap_or_default();
+        Ok(TaskList {
+            tasks,
+            projects,
+            day,
+        })
     }
 
     /// Adds a task from a quick-entry line, at the end of the list. The
@@ -771,6 +813,17 @@ impl Workspace {
         }
         let json = serde_json::to_string(&kept)?;
         self.set_project_key(format!("{COLUMNS}{path}"), json)
+    }
+
+    /// Sets the planned hours of the day (section 9); the end must come
+    /// after the start.
+    pub fn set_day_hours(&mut self, day: DayHours) -> Result<()> {
+        if day.start >= day.end {
+            return Err(CoreError::Invalid(
+                "the planned day must end after it starts".into(),
+            ));
+        }
+        self.set_project_key(DAY.to_owned(), serde_json::to_string(&day)?)
     }
 
     /// Writes a project setting to the home list and takes it out of any
@@ -996,6 +1049,24 @@ mod tests {
         assert_eq!(read.views.get("Tese/Cap 2"), Some(&true));
         assert_eq!(read.views.get("Casa"), Some(&false));
         assert_eq!(read.columns["Tese/Cap 2"], vec!["Lendo", "Escrevendo"]);
+    }
+
+    #[test]
+    fn the_planned_day_is_read_and_a_backwards_one_is_left_out() {
+        let read = read_elements(&[(
+            "p:day".to_owned(),
+            "{\"start\":\"08:30\",\"end\":\"18:00\"}".to_owned(),
+        )]);
+        let day = read.day.unwrap();
+        assert_eq!((day.start.hm(), day.end.hm()), ((8, 30), (18, 0)));
+        // One that ends before it starts, or does not read, is ignored.
+        for json in ["{\"start\":\"18:00\",\"end\":\"08:00\"}", "\"09:00-17:00\""] {
+            assert!(
+                read_elements(&[("p:day".to_owned(), json.to_owned())])
+                    .day
+                    .is_none()
+            );
+        }
     }
 
     #[test]

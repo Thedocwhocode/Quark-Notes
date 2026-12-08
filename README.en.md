@@ -177,6 +177,7 @@ How the keys fit together, what the server sees and how each attack is stopped:
 | **Local AI** | Ask your notes with citations, translation, the editor's Assistant, dictation and transcription with Whisper, structured summaries of papers. Optional cloud, with your key. |
 | **Scientific** | Library per folder, encrypted PDFs in the vault, search inside the PDFs, CSL-JSON records, DOI from Crossref or OpenAlex with permission, optional GROBID, BibTeX and RIS. |
 | **Tasks** | One-line quick entry in four languages, Inbox, Upcoming, projects as a list or a Kanban board, subtasks, repeats and a 30-day trash, all encrypted and synced. |
+| **Today** | The day planner: drag a task onto the 15-minute grid to book its time, pull a block's edge to change its length and see in a bar whether the day still fits your planned hours; also by week. |
 | **Security** | SQLCipher vault, key hierarchy with Argon2id and HKDF, BIP39 recovery phrase, passwords wiped from memory. |
 | **Sync** | Optional, over WebSocket, with devices linked by a phrase, revocation and history pruning. |
 | **Sharing** | Per note, with roles, verified contacts and a key change when someone is removed. |
