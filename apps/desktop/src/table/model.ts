@@ -152,12 +152,21 @@ export function parseCell(col: TableColumn, text: string): CellValue | null | un
   }
 }
 
+/** How many significant digits the shortest form that reads back as `n` has (1 to 21). */
+function significantDigits(n: number): number {
+  if (!Number.isFinite(n)) return 1;
+  // `toExponential()` with no argument gives just enough digits to read back as `n`.
+  const digits = Math.abs(n).toExponential().split("e")[0].replace(".", "").length;
+  return Math.min(21, Math.max(1, digits));
+}
+
 /** How a cell reads, in the person's language. Ticked boxes are drawn, not written. */
 export function cellText(col: TableColumn, v: CellValue | undefined, locale: string): string {
   if (v === undefined || typeof v === "boolean") return "";
-  // Up to 15 significant digits, so 0.1234567 is not cut to 0.123.
+  // As many significant digits as the shortest exact form of the number has (up to
+  // 17 for a double), so 0.1234567 is not cut to 0.123 and 0.1 does not grow tails.
   if (col.type === "number" && typeof v === "number") {
-    return new Intl.NumberFormat(locale, { maximumSignificantDigits: 15 }).format(v);
+    return new Intl.NumberFormat(locale, { maximumSignificantDigits: significantDigits(v) }).format(v);
   }
   if (col.type === "date" && typeof v === "string" && isIsoDate(v)) {
     return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }).format(new Date(`${v}T00:00:00Z`));

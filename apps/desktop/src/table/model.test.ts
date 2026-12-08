@@ -79,6 +79,11 @@ describe("table model", () => {
     expect(cellText(col("d", "date"), "2026-12-08", "pt-BR")).toBe("8 de dez. de 2026");
     expect(cellText(col("k", "check"), true, "pt-BR")).toBe("");
     expect(cellText(col("n", "number"), 0.1234567, "en")).toBe("0.1234567");
+    // 16 and 17 significant digits come back whole, and 0.1 grows no tail.
+    expect(cellText(col("n", "number"), 1.2345678901234567, "en")).toBe("1.2345678901234567");
+    expect(cellText(col("n", "number"), 0.30000000000000004, "en")).toBe("0.30000000000000004");
+    expect(cellText(col("n", "number"), 0.1, "en")).toBe("0.1");
+    expect(cellText(col("n", "number"), 0.0001, "en")).toBe("0.0001");
   });
 
   it("sorts by value with empty cells last, both ways", () => {
