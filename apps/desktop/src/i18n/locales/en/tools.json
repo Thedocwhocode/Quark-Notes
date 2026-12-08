@@ -25,5 +25,6 @@
   "insert": "Insert into note",
   "inserted": "Draft inserted into the note. Ctrl+Z undoes it.",
   "made": "New note created: I opened it.",
-  "made_listed": "New note created: it is in the note list."
+  "made_listed": "New note created: it is in the note list.",
+  "make_tasks": "Make tasks"
 }

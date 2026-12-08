@@ -3,7 +3,8 @@
 // passage the person asks for. The draft is shown first and changes
 // nothing until the person picks where it goes: into the note, as one
 // edit of the editor's own that Ctrl+Z takes back, or into a new note
-// beside this one, which names it on its last line.
+// beside this one, which names it on its last line. A task list can also
+// become real tasks, linked to the note (phase 13, deliverable 5).
 import { useState } from "react";
 import { Alert, Button, Dialog, Segmented, TextField } from "../ui";
 import { useApi } from "../lib/context";
@@ -24,6 +25,7 @@ export function ToolsDialog({
   onClose,
   onInsert,
   onNoteMade,
+  onTasks,
 }: {
   /** The note the tools read; the dialog is open while it is set. */
   noteId: string | null;
@@ -34,6 +36,9 @@ export function ToolsDialog({
   onInsert: (text: string) => void;
   /** A new note was made from the draft. */
   onNoteMade: (made: NoteSummary) => void;
+  /** Turns a task-list draft into real tasks linked to the note; no button without it.
+   * It rejects when nothing was made, and the draft then stays for another try. */
+  onTasks?: (text: string) => Promise<void>;
 }) {
   const api = useApi();
   const { t, locale } = useT();
@@ -63,19 +68,35 @@ export function ToolsDialog({
     );
   };
 
-  const save = async () => {
-    if (!noteId || !draft) return;
+  // Runs one step that takes the draft somewhere, with the buttons locked while it
+  // runs and its error shown here. `still()` says whether the dialog is still the
+  // opening the step started in (closed or reopened since: its answer is dropped).
+  const keep = async (step: (still: () => boolean) => Promise<void>) => {
     const mine = opening.current;
+    const still = () => mounted.current && mine === opening.current;
     setSaving(true);
     setError(null);
     try {
-      const made = await api.noteToolSave(noteId, draft.tool, draft.text, locale);
-      if (mounted.current && mine === opening.current) onNoteMade(made);
+      await step(still);
     } catch (e) {
-      if (mounted.current && mine === opening.current) setError(errorText(e));
+      if (still()) setError(errorText(e));
     } finally {
       if (mounted.current) setSaving(false);
     }
+  };
+
+  const save = () => {
+    if (!noteId || !draft) return;
+    void keep(async (still) => {
+      const made = await api.noteToolSave(noteId, draft.tool, draft.text, locale);
+      if (still()) onNoteMade(made);
+    });
+  };
+
+  // The draft stays if no task could be made, so the person can try again.
+  const makeTasks = () => {
+    if (!onTasks || !draft) return;
+    void keep(() => onTasks(draft.text));
   };
 
   const options = (["summary", "tasks", "passage"] as const).map((v) => ({
@@ -100,9 +121,14 @@ export function ToolsDialog({
             <Button disabled={saving} onClick={() => setDraft(null)}>
               {t("tools:again")}
             </Button>
-            <Button variant="outlined" disabled={saving} onClick={() => void save()}>
+            <Button variant="outlined" disabled={saving} onClick={save}>
               {t("tools:new_note")}
             </Button>
+            {onTasks && draft.tool === "tasks" && (
+              <Button variant="outlined" disabled={saving} onClick={makeTasks}>
+                {t("tools:make_tasks")}
+              </Button>
+            )}
             <Button variant="filled" disabled={saving || !canInsert} onClick={() => onInsert(draft.text)}>
               {t("tools:insert")}
             </Button>

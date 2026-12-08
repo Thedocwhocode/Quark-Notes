@@ -1,0 +1,22 @@
+{
+  "title": "Tareas de la nota",
+  "none": "Aún no hay tareas vinculadas",
+  "summary": "{{done}} de {{total}} hechas",
+  "from_boxes": "Crear de las casillas",
+  "show": "Mostrar las tareas de la nota",
+  "hide": "Ocultar las tareas de la nota",
+  "list_label": "Tareas vinculadas a esta nota",
+  "add_label": "Nueva tarea de esta nota",
+  "made_one": "{{count}} tarea creada.",
+  "made_other": "{{count}} tareas creadas.",
+  "made_none": "Ninguna tarea nueva.",
+  "skipped_one": "{{count}} casilla omitida: ya era tarea de esta nota, no tenía título propio o el título era demasiado largo.",
+  "skipped_other": "{{count}} casillas omitidas: ya eran tareas de esta nota, no tenían título propio o el título era demasiado largo.",
+  "over_one": "{{count}} casilla pasó el límite de 100 a la vez; haz clic de nuevo para ella.",
+  "over_other": "{{count}} casillas pasaron el límite de 100 a la vez; haz clic de nuevo para ellas.",
+  "link_missing": "Nota fuera de la bóveda",
+  "untitled": "Nota sin título",
+  "open_note": "Abrir la nota \"{{title}}\"",
+  "linked_to": "Vinculada a la nota",
+  "unlink": "Desvincular"
+}

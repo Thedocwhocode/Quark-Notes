@@ -359,8 +359,56 @@ só documentos cifrados.
   conhece e não apaga) e a chave `p:pomo` dos tempos, que segue a regra das outras chaves
   de configuração da seção 7. O protocolo não muda.
 
+## 11. Ligação com as notas e com o Assistente (entrega 5)
+
+> **Analogia.** Um post-it colado na página do caderno: a tarefa continua na agenda,
+> mas sabe de que página veio, e a página mostra os post-its que saíram dela. Riscar o
+> quadradinho na página não mexe na agenda, e vice-versa; o que liga os dois é o
+> endereço da página escrito no post-it.
+
+- **O campo `link`.** Uma tarefa pode guardar o id de uma nota (`t:<id>:link`). Uma
+  tarefa liga a uma nota só: a de onde veio. O campo é opcional e gravado à parte, como
+  os outros, então uma versão anterior o ignora ao ler e nunca o apaga. O núcleo só
+  aceita um texto com cara de id (letras, números e hífen, até 64 caracteres).
+- **Ligar só a uma nota do cofre.** Criar uma tarefa ligada, ou trocar a ligação de uma
+  tarefa, pede uma nota que existe neste aparelho, fora da lixeira, e que seja uma nota
+  de texto ou um quadro (nunca uma conversa, uma memória ou a própria lista de
+  tarefas). Uma ligação que já estava lá fica como está ao editar outros campos, mesmo
+  que a nota tenha ido para a lixeira depois, ou ainda não tenha chegado de outro
+  aparelho. A tela diz "Nota fora do cofre" e oferece desligar.
+- **As caixas de uma nota.** Uma caixa aberta é uma linha de lista com `[ ]` logo
+  depois do marcador: `-`, `*`, `+`, ou um número com ponto ou parêntese (até três
+  dígitos), com qualquer recuo. `[x]` e `[X]` são caixas feitas e ficam de fora. Linhas
+  dentro de um bloco de código (entre três crases ou três tis) também ficam de fora,
+  porque ali a caixa é exemplo, não tarefa; como no Markdown, o bloco só fecha numa
+  cerca do mesmo caractere, pelo menos do mesmo tamanho e sem nada depois dela. Caixas sem nenhuma letra ou número, e as
+  repetidas na mesma página, contam uma vez só ou nenhuma. O mesmo leitor serve ao
+  Assistente, que entende uma linha do mesmo jeito.
+- **"Criar das caixas".** O botão no topo da nota manda o texto como está na tela (depois
+  de gravar o que foi digitado) e cria uma tarefa ligada para cada caixa aberta, no fim
+  da lista. Cada caixa é lida como uma linha da entrada rápida, então
+  `- [ ] Ler o capítulo até sexta #Tese` ganha o dia e o projeto. Uma caixa cujo título
+  a nota já tem como tarefa (aberta ou feita) é pulada, e uma na lixeira não conta:
+  apertar duas vezes não cria nada novo. Uma caixa sem título próprio (só uma data, por
+  exemplo) ou com título longo demais também é pulada, sem derrubar as outras. O texto
+  da nota não muda. No máximo 100 tarefas novas de uma vez (as caixas
+  que já são tarefas não contam); a tela diz quantas ficaram, e um novo clique as cria.
+- **O painel da nota.** Acima do texto de cada nota de texto fica "Tarefas da nota", com
+  quantas das tarefas ligadas estão feitas. Aberto, ele lista as tarefas (fora as da
+  lixeira) com a caixa de concluir e reabrir, e tem uma linha para escrever uma tarefa
+  nova já ligada à nota. As mesmas tarefas aparecem nas abas Tarefas e Hoje.
+- **O Assistente.** Um rascunho da **Lista de tarefas** ganha o botão "Criar tarefas",
+  que passa as caixas abertas do rascunho pela mesma regra e as liga à nota de onde o
+  rascunho saiu. As linhas `- [x]` do rascunho (o que a nota já dá como feito) não
+  viram tarefa.
+- **Na aba Tarefas.** Uma tarefa ligada mostra o título da nota; um clique abre a nota
+  em "Todas as notas". No editor da tarefa, "Desligar" tira a ligação na hora. Os
+  títulos das notas só são lidos quando alguma tarefa está ligada.
+- **Versão antiga não mexe.** Um app anterior ignora o campo `link` e o mantém. O
+  protocolo não muda.
+
 ## O que ainda não está aqui
 
-Os lembretes (o resto da entrega 3), a ligação com as notas, o QR code e o encurtador são
-as próximas entregas da fase 13, cada uma no seu PR, e cada uma ganha sua seção neste
+Os lembretes (o resto da entrega 3), o QR code e o encurtador são as próximas entregas da
+fase 13, cada uma no seu PR, e cada uma ganha sua seção neste
 texto antes do código.

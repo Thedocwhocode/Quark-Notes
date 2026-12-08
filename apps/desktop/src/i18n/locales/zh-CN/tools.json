@@ -25,5 +25,6 @@
   "insert": "插入笔记",
   "inserted": "草稿已插入笔记。按 Ctrl+Z 可撤销。",
   "made": "已创建新笔记，并已打开。",
-  "made_listed": "已创建新笔记，它在笔记列表中。"
+  "made_listed": "已创建新笔记，它在笔记列表中。",
+  "make_tasks": "创建任务"
 }

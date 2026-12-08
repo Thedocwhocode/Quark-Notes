@@ -11,6 +11,14 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.72: tasks inside your notes
+
+- **Every text note shows the tasks that came from it.** At the top of every text note there is now "Note tasks", with how many are already done. One click opens the list: you can complete or reopen each task right there and write a new one, which is linked to the note from the start. It is a sticky note on the notebook page: the task lives in your planner, but the page knows which ones came from it.
+- **The note's checkboxes become tasks in one click.** Wrote `- [ ] Read chapter 2` in the note? The "Make from boxes" button turns every open box into a task linked to the note, at the end of the list. Each line is read like quick entry, so "by friday" and "#Thesis" become a date and a project. Pressing it again repeats nothing: a box the note already has as a task is skipped. Ticked boxes (`- [x]`) and those inside a code block are left out, and the note's text never changes. It is like highlighting the to-dos in your notebook and copying them into your planner without tearing out the page.
+- **The Assistant's Task list becomes real tasks.** When the Assistant builds a **Task list** from a note, the draft gets a "Make tasks" button: the open lines become tasks linked to that note, by the same rule, with no copy and paste.
+- **In the Tasks tab, the note is in view.** A linked task shows the title of the note it came from; one click opens the note. In the task editor, "Unlink" removes the link. If the note went to the trash, the task stays and says "Note not in the vault".
+- **Again, no need to update the server and devices together.** The link to the note is a new task field, which an app on v0.9.71 simply ignores and keeps, like a reader skipping a footnote they do not understand. The sync protocol stays at version 15.
+
 ### v0.9.71: the Pomodoro tab, a focus timer tied to your tasks
 
 - **The Pomodoro tab is here, the focus timer.** In the sidebar, just below "Tasks", there is now "Pomodoro". It shows the clock in big numbers, the phase you are in and three buttons: focus 25 minutes, a 5-minute break and a 15-minute long break. The suggested phase stands out (a break after a focus, a focus after a break), and after every four full focuses the suggestion becomes the long break. It is the tomato-shaped kitchen timer the technique is named after.

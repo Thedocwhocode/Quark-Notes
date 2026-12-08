@@ -67,6 +67,8 @@ pub const MAX_TASK_LABELS: usize = 30;
 pub const MAX_TASK_NAME: usize = 200;
 /// Most columns on one project's board.
 pub const MAX_BOARD_COLUMNS: usize = 20;
+/// Longest note id a task may link to, in characters (a UUID has 36).
+const MAX_LINK: usize = 64;
 
 /// How one project is shown.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -128,6 +130,23 @@ pub struct NewTaskPlace {
     pub parent: Option<String>,
     /// The board column it was typed into.
     pub column: Option<String>,
+    /// The note it was typed under (the note's own task panel): the new
+    /// task is linked to it.
+    pub note: Option<String>,
+}
+
+/// What [`Workspace::add_note_tasks`] did with a text's open boxes.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct NoteTasksAdded {
+    /// The tasks made, in the order of the page.
+    pub added: Vec<Task>,
+    /// Boxes left out because the note already has a task with that title
+    /// (open or done), or because the line has no title of its own or one
+    /// too long to keep.
+    pub skipped: usize,
+    /// New boxes past [`qn_planner::checklist::MAX_ITEMS`], left for the
+    /// next press (boxes already tasks do not count toward the cap).
+    pub over: usize,
 }
 
 /// Where a dragged task lands.
@@ -351,6 +370,20 @@ fn clean_project(path: &str) -> Result<Option<String>> {
     clean_name(&tidy_path(path).unwrap_or_default(), "project")
 }
 
+/// A linked note's id trimmed, or an error when it cannot be one (too long,
+/// or with characters a note id never has); empty becomes `None`.
+fn clean_link(link: &str) -> Result<Option<String>> {
+    let link = link.trim();
+    if link.chars().count() > MAX_LINK
+        || !link.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    {
+        return Err(CoreError::Invalid(
+            "a task links to a note by its id".into(),
+        ));
+    }
+    Ok((!link.is_empty()).then(|| link.to_owned()))
+}
+
 /// A task checked and tidied before it is saved: a title, names within
 /// their limits, no empty note, labels without repeats and a valid rank.
 fn clean_task(mut task: Task) -> Result<Task> {
@@ -395,6 +428,10 @@ fn clean_task(mut task: Task) -> Result<Task> {
         None => None,
     };
     task.rank = task.rank.filter(|r| rank::is_valid(r));
+    task.link = match task.link.take() {
+        Some(link) => clean_link(&link)?,
+        None => None,
+    };
     if task.parent.as_deref() == Some(task.id.as_str()) {
         return Err(CoreError::Invalid(
             "a task cannot be its own subtask".into(),
@@ -657,7 +694,8 @@ impl Workspace {
 
     /// Adds a task from a quick-entry line, at the end of the list. The
     /// line's own project wins over the one being shown; a subtask takes
-    /// its parent's project when the line names none.
+    /// its parent's project when the line names none. A task typed under a
+    /// note is linked to it.
     pub fn add_task(
         &mut self,
         line: &str,
@@ -666,6 +704,9 @@ impl Workspace {
         place: NewTaskPlace,
     ) -> Result<Task> {
         let parsed: QuickTask = quick::parse(line, today, lang);
+        if let Some(note) = &place.note {
+            self.linkable_note(note)?;
+        }
         let lists = self.read_task_lists()?;
         let mut task = Task::from_quick(new_id(), parsed);
         if let Some(parent) = &place.parent {
@@ -675,20 +716,9 @@ impl Workspace {
         }
         task.project = task.project.or(place.project);
         task.column = place.column;
-        let last_of = |ranks: &HashMap<String, String>| ranks.values().max().cloned();
-        let mut changes = Vec::new();
-        let valid = valid_ranks(&lists);
-        let mut new_rank = rank::between(last_of(&valid).as_deref(), None);
-        let unranked = lists.tasks.iter().any(|(_, t)| !valid.contains_key(&t.id));
-        if unranked || !rank::has_room(&new_rank) {
-            // The end of the list got long, or a task without a valid rank
-            // (shown last) would end up after the new one: every task gets
-            // a short rank again.
-            let (moved, ranks) = respread(&lists);
-            changes = moved;
-            new_rank = rank::between(last_of(&ranks).as_deref(), None);
-        }
-        task.rank = Some(new_rank);
+        task.link = place.note;
+        let (mut changes, ranks) = end_ranks(&lists, 1);
+        task.rank = ranks.into_iter().next();
         let task = clean_task(task)?;
         let home = self.home_task_list()?;
         changes.push((home, None, task.clone()));
@@ -696,11 +726,94 @@ impl Workspace {
         Ok(task)
     }
 
+    /// Turns the open boxes of `text` (`- [ ] ...` lines, see
+    /// [`qn_planner::checklist`]) into tasks linked to note `note`, at the
+    /// end of the list, each line read like a quick-entry line (so
+    /// "- [ ] Ler até sexta" gets its day). `text` is the note as the
+    /// editor shows it, or an "Assistente" task list made from it.
+    ///
+    /// A box whose title the note already has as a task (open or done; one
+    /// in the trash does not count) is skipped, so pressing the button
+    /// twice makes nothing new. The note's text is left as it is.
+    pub fn add_note_tasks(
+        &mut self,
+        note: &str,
+        text: &str,
+        today: Date,
+        lang: Lang,
+    ) -> Result<NoteTasksAdded> {
+        self.linkable_note(note)?;
+        let items = qn_planner::checklist::open_items(text);
+        let lists = self.read_task_lists()?;
+        let mut titles: HashSet<String> = lists
+            .tasks
+            .iter()
+            .filter(|(_, t)| t.link.as_deref() == Some(note) && t.trashed_on.is_none())
+            .map(|(_, t)| t.title.clone())
+            .collect();
+        let mut fresh = Vec::new();
+        let (mut skipped, mut over) = (0, 0);
+        for item in &items {
+            let mut task = Task::from_quick(new_id(), quick::parse(item, today, lang));
+            task.link = Some(note.to_owned());
+            // A box with no title of its own (only a date, say) or one too
+            // long to keep is left out rather than failing the whole page.
+            // The cap counts only new tasks, so a second press makes the rest.
+            match clean_task(task) {
+                Ok(task) if titles.insert(task.title.clone()) => {
+                    if fresh.len() < qn_planner::checklist::MAX_ITEMS {
+                        fresh.push(task);
+                    } else {
+                        over += 1;
+                    }
+                }
+                _ => skipped += 1,
+            }
+        }
+        if fresh.is_empty() {
+            return Ok(NoteTasksAdded {
+                added: fresh,
+                skipped,
+                over,
+            });
+        }
+        let (mut changes, ranks) = end_ranks(&lists, fresh.len());
+        let home = self.home_task_list()?;
+        for (task, rank) in fresh.iter_mut().zip(ranks) {
+            task.rank = Some(rank);
+            changes.push((home.clone(), None, task.clone()));
+        }
+        self.save_tasks(&changes)?;
+        Ok(NoteTasksAdded {
+            added: fresh,
+            skipped,
+            over,
+        })
+    }
+
+    /// Checks that `id` is a note a task can link to: one that exists, is
+    /// not in the trash, and is a note the person writes (not a chat, a
+    /// memory or the task list itself).
+    fn linkable_note(&self, id: &str) -> Result<()> {
+        let row = match self.store.note(id) {
+            Err(qn_store::StoreError::NotFound(_)) => {
+                return Err(CoreError::NotFound(format!("note {id}")));
+            }
+            other => other?,
+        };
+        if row.trashed_at.is_some() || !matches!(row.kind, NoteKind::Doc | NoteKind::Canvas) {
+            return Err(CoreError::Invalid(
+                "a task links only to a note in the vault".into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Saves a task as edited in the tab: only the fields that differ
     /// between `shown` (the task as the editor opened it) and `edited` are
     /// changed, over the task as it is now, so a completion, a move or a
     /// change from another device made meanwhile is kept. Its parent must be
-    /// another task that is not below it.
+    /// another task that is not below it, and a new link a note in the vault.
     pub fn update_task(&mut self, shown: Task, edited: Task) -> Result<Task> {
         if shown.id != edited.id {
             return Err(CoreError::Invalid("an edit must keep the task's id".into()));
@@ -735,6 +848,13 @@ impl Workspace {
                     "a task cannot go under one of its own subtasks".into(),
                 ));
             }
+        }
+        // A new link must name a note here; one kept from before (maybe a
+        // note another device has and this one not yet) stays as it is.
+        if let Some(link) = &task.link
+            && old.link.as_ref() != Some(link)
+        {
+            self.linkable_note(link)?;
         }
         self.save_tasks(&[(list, Some(old), task.clone())])?;
         Ok(task)
@@ -904,6 +1024,32 @@ impl Workspace {
         }
         Ok(())
     }
+}
+
+/// `n` ranks for new tasks at the end of the list, in order, and the tasks
+/// that must get a short rank again first. That happens when the end of
+/// the list got long, or when a task without a valid rank (shown last)
+/// would end up after the new ones.
+fn end_ranks(lists: &Lists, n: usize) -> (Vec<Change>, Vec<String>) {
+    let chain = |last: Option<String>| {
+        let mut prev = last;
+        (0..n)
+            .map(|_| {
+                let next = rank::between(prev.as_deref(), None);
+                prev = Some(next.clone());
+                next
+            })
+            .collect::<Vec<_>>()
+    };
+    let last_of = |ranks: &HashMap<String, String>| ranks.values().max().cloned();
+    let valid = valid_ranks(lists);
+    let unranked = lists.tasks.iter().any(|(_, t)| !valid.contains_key(&t.id));
+    let ranks = chain(last_of(&valid));
+    if !unranked && ranks.iter().all(|r| rank::has_room(r)) {
+        return (Vec::new(), ranks);
+    }
+    let (moved, spread) = respread(lists);
+    (moved, chain(last_of(&spread)))
 }
 
 /// Each task's valid rank, by id.

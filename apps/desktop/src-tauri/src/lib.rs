@@ -726,6 +726,17 @@ async fn tasks_add(
 ) -> CmdResult<qn_core::planner::Task> {
     blocking(&b, move |b| b.tasks_add(&line, &today, &lang, place)).await
 }
+/// Turns a note's open boxes into tasks linked to it.
+#[tauri::command]
+async fn tasks_from_note(
+    b: B<'_>,
+    note: String,
+    text: String,
+    today: String,
+    lang: String,
+) -> CmdResult<qn_core::NoteTasksAdded> {
+    blocking(&b, move |b| b.tasks_from_note(&note, &text, &today, &lang)).await
+}
 /// Saves a task as edited.
 #[tauri::command]
 async fn tasks_update(
@@ -1267,6 +1278,7 @@ pub fn run() {
             tasks_parse,
             tasks_list,
             tasks_add,
+            tasks_from_note,
             tasks_update,
             tasks_complete,
             tasks_reopen,

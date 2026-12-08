@@ -3,6 +3,7 @@
 // changed through `run`, which reads again after each change. Shared, so
 // both tabs follow the same rules for stale reads and errors.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { getLocale, useT } from "../i18n";
 import { useApi } from "./context";
 import { useAlive } from "./alive";
 import { errorText } from "./api";
@@ -79,4 +80,20 @@ export function useTaskList(version: number) {
   const reload = useCallback(() => load(), [load]);
 
   return { list, error, setError, today, run, reload };
+}
+
+/** A day as the person reads it: "hoje", "amanhã" or a short date in their language. */
+export function useDayLabel() {
+  const { t } = useT();
+  return useCallback(
+    (day: string, today: string) => {
+      if (day === today) return t("tasks:today");
+      const [y, m, d] = day.split("-").map(Number);
+      const date = new Date(y, m - 1, d);
+      const tomorrow = new Date(Number(today.slice(0, 4)), Number(today.slice(5, 7)) - 1, Number(today.slice(8, 10)) + 1);
+      if (date.getTime() === tomorrow.getTime()) return t("tasks:tomorrow");
+      return new Intl.DateTimeFormat(getLocale(), { weekday: "short", day: "numeric", month: "short" }).format(date);
+    },
+    [t],
+  );
 }

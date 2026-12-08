@@ -340,32 +340,11 @@ fn tasks(text: &str) -> std::result::Result<Option<String>, String> {
 }
 
 /// One line of a list: whether it is ticked, and its words. A line with no
-/// list mark (a title, a remark) is not a task.
+/// list mark (a title, a remark) is not a task; a list line without a box
+/// is an open one. The planner reads note checklists with the same reader.
 fn task_line(line: &str) -> Option<(bool, &str)> {
-    let t = line.trim();
-    let rest = if let Some(r) = t
-        .strip_prefix("- ")
-        .or_else(|| t.strip_prefix("* "))
-        .or_else(|| t.strip_prefix("+ "))
-    {
-        r
-    } else {
-        let digits = t.chars().take_while(char::is_ascii_digit).count();
-        let after = &t[digits..];
-        if digits == 0 || digits > 3 {
-            return None;
-        }
-        after
-            .strip_prefix(". ")
-            .or_else(|| after.strip_prefix(") "))?
-    };
-    let rest = rest.trim_start();
-    for (box_, done) in [("[ ]", false), ("[x]", true), ("[X]", true)] {
-        if let Some(r) = rest.strip_prefix(box_) {
-            return Some((done, r.trim()));
-        }
-    }
-    Some((false, rest.trim()))
+    let (mark, words) = qn_core::planner::checklist::list_item(line)?;
+    Some((mark == qn_core::planner::checklist::Mark::Done, words))
 }
 
 /// Asks the model for this tool and gives the reply, cut to `REPLY_BYTES`, with

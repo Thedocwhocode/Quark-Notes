@@ -1,0 +1,22 @@
+{
+  "title": "Tarefas da nota",
+  "none": "Nenhuma tarefa ligada ainda",
+  "summary": "{{done}} de {{total}} feitas",
+  "from_boxes": "Criar das caixas",
+  "show": "Mostrar as tarefas da nota",
+  "hide": "Esconder as tarefas da nota",
+  "list_label": "Tarefas ligadas a esta nota",
+  "add_label": "Nova tarefa desta nota",
+  "made_one": "{{count}} tarefa criada.",
+  "made_other": "{{count}} tarefas criadas.",
+  "made_none": "Nenhuma tarefa nova.",
+  "skipped_one": "{{count}} caixa pulada: já era tarefa desta nota, não tinha título próprio ou o título era longo demais.",
+  "skipped_other": "{{count}} caixas puladas: já eram tarefas desta nota, não tinham título próprio ou o título era longo demais.",
+  "over_one": "{{count}} caixa passou do limite de 100 de uma vez; clique de novo para ela.",
+  "over_other": "{{count}} caixas passaram do limite de 100 de uma vez; clique de novo para elas.",
+  "link_missing": "Nota fora do cofre",
+  "untitled": "Nota sem título",
+  "open_note": "Abrir a nota \"{{title}}\"",
+  "linked_to": "Ligada à nota",
+  "unlink": "Desligar"
+}

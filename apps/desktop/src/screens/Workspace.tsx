@@ -551,6 +551,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onNoteMade={(made) =>
           showMade(made.id, made.folder_id, (opened) => (opened ? t("tools:made") : t("tools:made_listed")))
         }
+        tasksVersion={listVersion}
         attach={
           <>
             <CoverButton noteId={n.id} readOnly={!!readOnly[n.id]} onChanged={coversChanged} />
@@ -586,15 +587,25 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         setNotice(notice(opened));
       });
     } else {
-      const all: Place = { kind: "all" };
-      const was = selectedRef.current;
-      go(all);
-      void loadNotes(all).then((listed) => {
-        const opened = listed && placeRef.current === all && selectedRef.current === was;
-        if (opened) setSelected(id);
-        setNotice(notice(opened));
-      });
+      void openFromAll(id).then((opened) => setNotice(notice(opened)));
     }
+  }
+
+  // Opens note `id` from all notes; true when it opened. Picking another
+  // note or place meanwhile wins (the answer is then false).
+  function openFromAll(id: string): Promise<boolean> {
+    const all: Place = { kind: "all" };
+    const was = selectedRef.current;
+    go(all);
+    return loadNotes(all).then((listed) => {
+      const opened = listed && placeRef.current === all && selectedRef.current === was;
+      if (opened) {
+        setSelected(id);
+        // The note may already be the selected one, which does not close the library.
+        setLibrary(false);
+      }
+      return opened;
+    });
   }
 
   return (
@@ -631,7 +642,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
       {place.kind === "tasks" || place.kind === "today" || place.kind === "pomodoro" ? (
         <div style={{ gridColumn: "2 / span 2", minWidth: 0, height: "100%", background: "var(--md-sys-color-surface-container-low)" }}>
           {place.kind === "tasks" ? (
-            <TasksView version={listVersion} />
+            <TasksView version={listVersion} onOpenNote={(id) => void openFromAll(id)} />
           ) : place.kind === "today" ? (
             <TodayView version={listVersion} />
           ) : (

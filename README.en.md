@@ -179,6 +179,7 @@ How the keys fit together, what the server sees and how each attack is stopped:
 | **Tasks** | One-line quick entry in four languages, Inbox, Upcoming, projects as a list or a Kanban board, subtasks, repeats and a 30-day trash, all encrypted and synced. |
 | **Today** | The day planner: drag a task onto the 15-minute grid to book its time, pull a block's edge to change its length and see in a bar whether the day still fits your planned hours; also by week. |
 | **Pomodoro** | 25-minute focus and 5- and 15-minute breaks, with adjustable times; link a focus to a task and the time goes to it, against the estimate. The clock runs in the vault, so closing the window loses nothing. |
+| **Tasks in notes** | Every text note shows the tasks linked to it; `- [ ]` boxes become tasks in one click, without repeats, and so does the Assistant's Task list. In the Tasks tab, one click on the note's name next to a task opens the note it came from. |
 | **Security** | SQLCipher vault, key hierarchy with Argon2id and HKDF, BIP39 recovery phrase, passwords wiped from memory. |
 | **Sync** | Optional, over WebSocket, with devices linked by a phrase, revocation and history pruning. |
 | **Sharing** | Per note, with roles, verified contacts and a key change when someone is removed. |

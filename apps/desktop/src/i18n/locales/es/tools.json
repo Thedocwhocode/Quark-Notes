@@ -25,5 +25,6 @@
   "insert": "Insertar en la nota",
   "inserted": "Borrador insertado en la nota. Ctrl+Z lo deshace.",
   "made": "Nota nueva creada: la abrí.",
-  "made_listed": "Nota nueva creada: está en la lista de notas."
+  "made_listed": "Nota nueva creada: está en la lista de notas.",
+  "make_tasks": "Crear tareas"
 }

@@ -40,6 +40,8 @@ import {
 } from "./commands";
 import { AssistantButton, PlaygroundButton, ShareButton, TranslateButton } from "../components/ShareButton";
 import { ToolsDialog } from "../components/ToolsDialog";
+import { madeText, NoteTasks } from "../components/NoteTasks";
+import { todayIso } from "../lib/tasks";
 import { placeBlock } from "./insert";
 import { VoiceButtons } from "../components/VoiceButtons";
 import { FunctionBar, type ViewMode } from "../components/FunctionBar";
@@ -49,7 +51,7 @@ import type { CatalogEntry } from "../lib/catalog";
 import type { Diagnostic, NoteSummary, Rendered } from "../lib/types";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
-import { useT, type I18n } from "../i18n";
+import { getLocale, useT, type I18n } from "../i18n";
 
 /** Marks transactions that come from the store, so they are not sent back to it. */
 const fromStore = Annotation.define<boolean>();
@@ -81,6 +83,12 @@ export interface DocEditorProps {
   onNoteMade?: (made: NoteSummary) => void;
   /** A button for the note's attachments, shown beside the share button. */
   attach?: ReactNode;
+  /**
+   * The task list's version (it goes up when sync or another tab changed
+   * it). With it, the note's linked tasks show above the text and an
+   * "Assistente" task list can become tasks; without it, neither.
+   */
+  tasksVersion?: number;
 }
 
 /** The extensions that make the editor read-only (or editable again), swapped in a compartment. */
@@ -111,6 +119,7 @@ export function DocEditor({
   onPlayground,
   onNoteMade,
   attach,
+  tasksVersion,
 }: DocEditorProps) {
   const api = useApi();
   const i18n = useT();
@@ -411,6 +420,22 @@ export function DocEditor({
     });
   };
 
+  // Tasks made here (from an "Assistente" list) bump the panel's version,
+  // so it reads the list again without waiting for sync.
+  const [tasksMade, setTasksMade] = useState(0);
+  const readText = useCallback(() => viewRef.current?.state.doc.toString() ?? "", []);
+  // The dialog closes only once the tasks were made; a failure stays in it with the
+  // draft, for another try.
+  const draftToTasks = async (text: string) => {
+    const made = await api.tasksFromNote(noteId, text, todayIso(), getLocale());
+    // Nothing new made (no open box, or every box already a task): say why
+    // in the dialog and keep the draft there, as for a failed call.
+    if (made.added.length === 0) throw new Error(madeText(t, made));
+    setAssisting(false);
+    setTasksMade((n) => n + 1);
+    setNotice(madeText(t, made));
+  };
+
   const diagnostics: Diagnostic[] = rendered?.diagnostics ?? [];
   const showEditor = mode !== "preview";
   const showPreview = mode !== "edit";
@@ -444,6 +469,10 @@ export function DocEditor({
         }
         readOnly={readOnly}
       />
+      {/* Only once the text is in: before that the boxes would read as none. */}
+      {tasksVersion !== undefined && loaded && (
+        <NoteTasks noteId={noteId} version={tasksVersion + tasksMade} readText={readText} flush={afterFlush} />
+      )}
       <div style={{ flex: 1, display: "flex", minHeight: 0, position: "relative" }}
         ref={area}>
         {!loaded && (
@@ -506,6 +535,7 @@ export function DocEditor({
             setAssisting(false);
             onNoteMade(made);
           }}
+          onTasks={tasksVersion === undefined ? undefined : draftToTasks}
         />
       )}
       <Snackbar open={!!notice} autoHideDuration={6000} onClose={() => setNotice(null)}>
