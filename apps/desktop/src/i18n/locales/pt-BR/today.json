@@ -1,0 +1,23 @@
+{
+  "today": "Hoje",
+  "previous_day": "Dia anterior",
+  "next_day": "Próximo dia",
+  "previous_week": "Semana anterior",
+  "next_week": "Próxima semana",
+  "go_today": "Voltar para hoje",
+  "show_as": "Mostrar",
+  "show_day": "Dia",
+  "show_week": "Semana",
+  "day_start": "Início do dia planejado",
+  "day_end": "Fim do dia planejado",
+  "planned": "Planejado {{planned}} de {{capacity}}",
+  "planned_label": "Tempo reservado na grade contra as horas do dia",
+  "list_label": "Tarefas do dia",
+  "empty": "Nenhuma tarefa aberta para este dia. Dê uma data na aba Tarefas ou arraste daqui para a grade.",
+  "late": "Atrasada",
+  "time_label": "Hora de \"{{title}}\" na grade",
+  "length_label": "Duração de \"{{title}}\"",
+  "grid_label": "Grade de {{day}}",
+  "unbook_label": "Tirar \"{{title}}\" da grade",
+  "resize_label": "Arraste para mudar a duração de \"{{title}}\""
+}

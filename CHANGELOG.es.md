@@ -11,6 +11,17 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.70: llega la pestaña Hoy, la agenda del día
+
+- **Nace la pestaña Hoy, la agenda del día.** En la barra lateral, justo encima de "Tareas", está "Hoy". A un lado aparecen las tareas abiertas del día (las atrasadas primero, marcadas en rojo); al otro, la cuadrícula del día en espacios de 15 minutos, con una línea en la hora actual. Es la agenda de papel abierta en la página de hoy, junto a la lista de la compra.
+- **Arrastrar para reservar la hora.** Arrastra una tarea de la lista a la cuadrícula y recibe ese día y esa hora; el bloque dura la estimación de la tarea, o media hora si no tiene. Un bloque ya puesto se puede arrastrar a otra hora u otro día y cae en el espacio de 15 minutos más cercano a donde lo sueltas. Es como anotar una cita a lápiz en la agenda: se puede borrar y pasar a otra línea.
+- **Tirar del borde cambia la duración.** Tira del borde inferior de un bloque y la estimación de la tarea cambia con él, de 15 en 15 minutos. Los bloques que caen a la misma hora comparten el ancho lado a lado, como dos reuniones anotadas en la misma línea de la agenda.
+- **Todo también con el teclado.** Cada tarea de la lista tiene un campo de hora y una elección de duración. La hora escrita se ajusta a los 15 minutos y se guarda al salir del campo o pulsar Enter; borrar la hora saca la tarea de la cuadrícula sin cambiar su día.
+- **Una barra dice si el día todavía cabe.** Eliges el inicio y el fin de tu jornada (09:00 a 17:00 hasta que elijas otra), la cuadrícula sombrea ese tramo y la barra muestra, por ejemplo, "Planificado 6h30 de 8h", y se pone roja cuando se pasa. Es la maleta con el peso a la vista: ves antes de cerrarla si va a reventar. La elección se guarda en la bóveda y viaja a tus otros dispositivos.
+- **Toda la semana en una pantalla.** El botón "Día / Semana" muestra la misma cuadrícula para siete días, de lunes a domingo, con el mismo arrastre. Las flechas avanzan un día o una semana, y un botón vuelve a hoy. Una tarea hecha sigue en su bloque, en gris, porque ese tiempo estaba planificado, y se puede reabrir ahí.
+- **Esta vez no hace falta actualizar servidor y dispositivos a la vez.** Las horas del día van en un campo nuevo de la lista de tareas, que una app en la v0.9.69 simplemente ignora, como un lector que se salta una página escrita en un idioma que no conoce. El protocolo de sincronización sigue en la versión 15.
+- **La pestaña Tareas quedó más ligera por dentro.** La lectura de la lista de tareas ahora es la misma para las pestañas Tareas y Hoy, así que ambas siguen las mismas reglas, como dos salas que comparten el mismo reloj de pared en vez de poner cada una el suyo en hora.
+
 ### v0.9.69: llega la pestaña Tareas, con la entrada rápida de una línea
 
 - **Nace la pestaña Tareas, con la entrada rápida de una línea.** En la barra lateral, debajo de "Todas las notas", está "Tareas". Escribes "Leer el artículo mañana 14h #Tesis @lectura p2" y, mientras escribes, la app muestra lo que entendió (el día, la hora, el proyecto, la etiqueta y la prioridad) antes de guardar. Si falta el título o la fecha no existe, lo avisa ahí mismo. Es el motor de la versión anterior puesto por fin en el coche: quien conduce ahora ve el tablero.

@@ -14,6 +14,7 @@ import borderColor from "@material-symbols/svg-400/outlined/border_color.svg?raw
 import check from "@material-symbols/svg-400/outlined/check.svg?raw";
 import checkCircle from "@material-symbols/svg-400/outlined/check_circle.svg?raw";
 import checklist from "@material-symbols/svg-400/outlined/checklist.svg?raw";
+import chevronLeft from "@material-symbols/svg-400/outlined/chevron_left.svg?raw";
 import chevronRight from "@material-symbols/svg-400/outlined/chevron_right.svg?raw";
 import close from "@material-symbols/svg-400/outlined/close.svg?raw";
 import cloud from "@material-symbols/svg-400/outlined/cloud.svg?raw";
@@ -76,6 +77,7 @@ import search from "@material-symbols/svg-400/outlined/search.svg?raw";
 import stopFill from "@material-symbols/svg-400/outlined/stop-fill.svg?raw";
 import tableChart from "@material-symbols/svg-400/outlined/table_chart.svg?raw";
 import textFields from "@material-symbols/svg-400/outlined/text_fields.svg?raw";
+import today from "@material-symbols/svg-400/outlined/today.svg?raw";
 import translate from "@material-symbols/svg-400/outlined/translate.svg?raw";
 import undo from "@material-symbols/svg-400/outlined/undo.svg?raw";
 import verticalSplit from "@material-symbols/svg-400/outlined/vertical_split.svg?raw";
@@ -97,6 +99,7 @@ export const icons = {
   "check": check,
   "check_circle": checkCircle,
   "checklist": checklist,
+  "chevron_left": chevronLeft,
   "chevron_right": chevronRight,
   "close": close,
   "cloud": cloud,
@@ -159,6 +162,7 @@ export const icons = {
   "stop_fill": stopFill,
   "table_chart": tableChart,
   "text_fields": textFields,
+  "today": today,
   "translate": translate,
   "undo": undo,
   "vertical_split": verticalSplit,

@@ -324,8 +324,16 @@ fn the_tasks_tab_round_trip_and_the_shapes_the_window_reads() {
     b.tasks_restore(&t.id).unwrap();
     b.tasks_set_view("Tese", true).unwrap();
     b.tasks_set_columns("Tese", &["Lendo".into()]).unwrap();
+    // The Today tab's planned hours come from and go back as "HH:MM".
+    let day: qn_core::DayHours =
+        serde_json::from_value(serde_json::json!({ "start": "08:00", "end": "16:30" })).unwrap();
+    b.tasks_set_day(day).unwrap();
     let list = b.tasks_list("2026-12-07").unwrap();
     let json = serde_json::to_value(&list).unwrap();
+    assert_eq!(
+        json["day"],
+        serde_json::json!({ "start": "08:00", "end": "16:30" })
+    );
     assert_eq!(json["tasks"][0]["title"], "Backup");
     assert_eq!(json["projects"][0]["path"], "Tese");
     assert_eq!(json["projects"][0]["board"], true);

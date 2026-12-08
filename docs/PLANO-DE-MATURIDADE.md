@@ -1227,6 +1227,10 @@ Postgres), na VPS da fase 0, com domínio próprio.
    ordem por arrastar. A lista vive num documento cifrado do cofre, campo a campo, e
    sincroniza (protocolo 15). O texto está nas seções 6 a 8 de [PLANEJADOR.md](PLANEJADOR.md).
 3. Aba Hoje (grade do dia e da semana) e lembretes.
+   *Grade feita na v0.9.70:* a aba Hoje tem a lista do dia, a grade de 15 minutos com
+   arrastar e puxar a borda, as horas do dia planejado com a barra, e a semana. O texto
+   está na seção 9 de [PLANEJADOR.md](PLANEJADOR.md). Os lembretes ficam para um PR
+   próprio, porque pedem o plugin de avisos do Tauri, uma dependência nova.
 4. Aba Pomodoro e o registro de foco nas tarefas.
 5. Ligação com as notas e com o Assistente.
 6. Gerador de QR code.

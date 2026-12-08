@@ -72,8 +72,8 @@ pub use sync::{
     SyncSession, check_server_url, parse_share_code, share_code,
 };
 pub use tasks::{
-    MAX_BOARD_COLUMNS, MAX_TASK_LABELS, MAX_TASK_NAME, MAX_TASK_NOTE, MAX_TASK_TITLE, NewTaskPlace,
-    ProjectView, TaskList, TaskMove,
+    DayHours, MAX_BOARD_COLUMNS, MAX_TASK_LABELS, MAX_TASK_NAME, MAX_TASK_NOTE, MAX_TASK_TITLE,
+    NewTaskPlace, ProjectView, TaskList, TaskMove,
 };
 pub use workspace::{NoteContent, NoteSummary, SearchHit, Workspace};
 

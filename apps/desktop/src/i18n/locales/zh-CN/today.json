@@ -1,0 +1,23 @@
+{
+  "today": "今天",
+  "previous_day": "前一天",
+  "next_day": "后一天",
+  "previous_week": "上一周",
+  "next_week": "下一周",
+  "go_today": "回到今天",
+  "show_as": "显示",
+  "show_day": "日",
+  "show_week": "周",
+  "day_start": "计划日开始",
+  "day_end": "计划日结束",
+  "planned": "已计划 {{planned}} / {{capacity}}",
+  "planned_label": "网格上已预留的时间与当天计划时长的对比",
+  "list_label": "当天的任务",
+  "empty": "这一天没有未完成的任务。在“任务”标签页设置日期，或从这里拖到网格上。",
+  "late": "已逾期",
+  "time_label": "“{{title}}”在网格上的时间",
+  "length_label": "“{{title}}”的时长",
+  "grid_label": "{{day}} 的网格",
+  "unbook_label": "把“{{title}}”从网格移除",
+  "resize_label": "拖动以更改“{{title}}”的时长"
+}

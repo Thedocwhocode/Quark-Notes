@@ -5,6 +5,7 @@ import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
 import type { Folder, LibraryRow, PdfHit, ReferenceView, StudyType } from "../lib/types";
 import { t } from "../i18n";
+import { pickSelect } from "../test/select";
 import { LIBRARY_TITLE_MIN, LibraryView, authorsText, filterRows, fold, sortRows, type LibraryFilter } from "./LibraryView";
 
 function row(id: string, r: Partial<ReferenceView>, extra: { folder?: string | null; pdfs?: number } = {}): LibraryRow {
@@ -153,17 +154,6 @@ function view(
 
 const titles = () => screen.queryAllByTestId("library-row").map((tr) => tr.querySelector("button")?.textContent);
 
-/** Picks `value` in the study select (jsdom has no menu to pick from). */
-async function pick(container: HTMLElement, value: string) {
-  const el = container.querySelector("md-outlined-select") as HTMLElement & { value: string; updateComplete: Promise<boolean> };
-  await el.updateComplete;
-  let current = value;
-  Object.defineProperty(el, "value", { configurable: true, get: () => current, set: (v: string) => (current = v) });
-  act(() => {
-    el.dispatchEvent(new Event("change", { bubbles: true }));
-  });
-  delete (el as { value?: string }).value;
-}
 
 describe("library view", () => {
   it("lists the folder's articles, newest first, and opens one by its title", async () => {
@@ -210,10 +200,10 @@ describe("library view", () => {
     expect(screen.getByRole("status").textContent).toBe("1 de 3 artigos");
 
     fireEvent.input(await screen.findByShadowLabelText(FILTER), { target: { value: "" } });
-    await pick(v.container, "qualitative");
+    await pickSelect(v.container, "qualitative");
     await waitFor(() => expect(titles()).toEqual(["Ação da telessaúde rural"]));
 
-    await pick(v.container, "all");
+    await pickSelect(v.container, "all");
     fireEvent.input(await screen.findByShadowLabelText("Ano, de"), { target: { value: "2020" } });
     await waitFor(() => expect(titles()).toEqual(["Vasopressina precoce no choque"]));
     fireEvent.input(await screen.findByShadowLabelText("Ano, até"), { target: { value: "2019" } });

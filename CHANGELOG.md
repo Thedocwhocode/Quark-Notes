@@ -9,6 +9,40 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.70] - 2026-12-08
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Nasceu a aba Hoje, a agenda do dia.** Na barra lateral, logo acima de "Tarefas", fica "Hoje". De um lado aparecem as tarefas abertas do dia (as atrasadas primeiro, marcadas em vermelho); do outro, a grade do dia em espaços de 15 minutos, com uma linha na hora atual. É a agenda de papel aberta na página de hoje, ao lado da lista de compras.
+- **Arrastar para reservar a hora.** Arraste uma tarefa da lista para a grade e ela ganha aquele dia e aquela hora; o bloco dura a estimativa da tarefa, ou meia hora se ela não tiver uma. Um bloco já posto pode ser arrastado para outra hora ou outro dia e cai no espaço de 15 minutos mais perto de onde você o solta. É como escrever um compromisso a lápis na agenda: dá para apagar e passar para outra linha.
+- **Puxar a borda muda a duração.** Puxe a borda de baixo de um bloco e a estimativa da tarefa muda junto, de 15 em 15 minutos. Blocos que caem no mesmo horário dividem a largura lado a lado, como duas reuniões marcadas na mesma linha da agenda.
+- **Tudo também pelo teclado.** Cada tarefa da lista tem um campo de hora e uma escolha de duração. A hora digitada é ajustada aos 15 minutos e salva quando você sai do campo ou aperta Enter; apagar a hora tira a tarefa da grade sem mudar o dia dela.
+- **Uma barra diz se o dia ainda cabe.** Você escolhe o início e o fim do seu dia de trabalho (09:00 às 17:00 até escolher outro), a grade sombreia esse trecho e a barra mostra, por exemplo, "Planejado 6h30 de 8h", ficando vermelha quando passa. É a mala de viagem com o peso à vista: você vê antes de fechar se ela vai estourar. Essa escolha é guardada no cofre e viaja para os outros aparelhos.
+- **A semana inteira numa tela.** O botão "Dia / Semana" mostra a mesma grade para sete dias, de segunda a domingo, com o mesmo arrastar. As setas andam um dia ou uma semana, e um botão volta para hoje. Uma tarefa feita continua no seu bloco, em cinza, porque aquele tempo foi planejado, e pode ser reaberta ali.
+
+#### Mudado
+
+- **Desta vez não é preciso atualizar servidor e aparelhos juntos.** As horas do dia vão num campo novo da lista de tarefas, que um app na v0.9.69 apenas ignora, como um leitor que pula uma página escrita numa língua que não conhece. O protocolo de sincronização continua na versão 15.
+- **A aba Tarefas ficou mais leve por dentro.** A leitura da lista de tarefas agora é uma só para as abas Tarefas e Hoje, então as duas seguem as mesmas regras, como duas salas que usam o mesmo relógio de parede em vez de cada uma acertar o seu.
+
+### Adicionado
+
+- `crates/qn-core/src/tasks.rs`: `DayHours { start, end }` (padrão 09:00 a 17:00) guardado em `p:day` como JSON; `TaskList.day`; `Workspace::set_day_hours`, que recusa fim igual ou anterior ao início e grava pela mesma regra das outras chaves de configuração (a lista de casa recebe, as outras perdem). Um par invertido vindo de outro aparelho é ignorado ao ler; a primeira lista lida vence.
+- Comando Tauri `tasks_set_day` e `tasksSetDay` em `api.ts`; `DayHours` em `types.ts`.
+- `src/lib/today.ts`: as regras da aba, puras (tempo em minutos, espaço de 15 minutos sob o ponteiro ou na borda mais próxima, fim do bloco ao puxar contado do próprio início, semana de segunda a domingo, tarefas do dia com atrasadas primeiro, blocos com faixas para sobreposições, minutos planejados, duração do dia, rótulos de duração). `src/lib/tasks.ts` ganha `parseIso` e exporta `isOpen`, usados pelas duas abas.
+- `src/lib/taskList.ts`: `useTaskList`, a leitura numerada da lista com descarte de leituras velhas, e `Run`, tirados de `TasksView` para servir às duas abas.
+- `src/components/TodayView.tsx`: lista lateral com campo de hora nativo (salva uma vez ao sair ou com Enter, mantém o foco, recusa e volta ao valor salvo) e duração; grade de dia e de semana com régua de horas, horas planejadas sombreadas, linha da hora atual acertada na virada de cada minuto, soltar no espaço sob o ponteiro guardando o ponto de pega (sem gravar quando nada muda), blocos com concluir ou reabrir, tirar da grade e borda de baixo para mudar a estimativa; blocos de cada dia calculados uma vez por lista; cabeçalho com setas, Dia / Semana, e as horas do dia com a barra depois da primeira leitura. O lugar `today` na barra lateral e no `Workspace.tsx`; o espaço de nomes `today` nos quatro idiomas.
+- `docs/PLANEJADOR.md`: seção 9 (a aba Hoje).
+- Testes: um de unidade e um de integração do dia planejado no núcleo (padrão, gravado e lido depois de reabrir, par invertido recusado), a ida e volta de `tasks_set_day` em `src-tauri/tests/backend.rs`, 7 das regras em `src/lib/today.test.ts` e 14 da aba em `TodayView.test.tsx` (horas só depois da leitura, vazio, atrasadas, marcar hora pelo teclado e com Enter gravando uma vez, limpar a hora, duração, soltar na grade, mover guardando o ponto de pega, deslize menor que meio espaço sem gravar, soltar sem tarefa, puxar a borda, tirar da grade, concluir e reabrir, horas do dia com par invertido recusado, dias e semanas). Ajudantes de teste compartilhados em `src/test/tasks.ts` (`task`, `drag`) e `src/test/select.ts` (`pickSelect`), agora usados também pelos testes de Tarefas, Biblioteca e Resumo, o que baixou a linha de base de duplicação.
+
+### Mudado
+
+- `TasksView.tsx` usa `useTaskList` em vez da sua própria leitura; `DRAG_TYPE` passou para `src/lib/tasks.ts`, compartilhado com a aba Hoje.
+- `docs/PLANO-DE-MATURIDADE.md`: a grade da entrega 3 da fase 13 marcada como feita; os lembretes ficam para um PR próprio.
+- READMEs nos quatro idiomas: a linha Hoje na tabela do que já funciona.
+
 ## [v0.9.69] - 2026-12-07
 
 ### Em linguagem simples

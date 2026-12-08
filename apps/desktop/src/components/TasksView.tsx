@@ -7,14 +7,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type DragEvent, type FormEvent, type ReactNode, type SetStateAction } from "react";
 import { Alert, Button, Checkbox, Chip, IconButton, Segmented, Select, TextField } from "../ui";
 import { useApi } from "../lib/context";
-import { useAlive } from "../lib/alive";
-import { errorText } from "../lib/api";
+import { type Run, useTaskList } from "../lib/taskList";
 import { getLocale, useT } from "../i18n";
-import type { NewTaskPlace, Priority, ProjectView, QuickTask, Task, TaskList, TaskMove } from "../lib/types";
+import type { NewTaskPlace, Priority, ProjectView, QuickTask, Task, TaskMove } from "../lib/types";
 import {
   boardColumns,
   childrenMap,
   type Children,
+  DRAG_TYPE,
   dropBefore,
   isOverdue,
   progress,
@@ -35,24 +35,6 @@ const MAX_NOTE = 20_000;
 const PRIORITIES: Priority[] = ["p1", "p2", "p3", "p4"];
 /** How long the preview waits after a key before reading the line again. */
 const PREVIEW_DELAY_MS = 150;
-/** The drag payload's type, so a drop of anything else is ignored. */
-const DRAG_TYPE = "application/x-quark-task";
-
-/** Today's date, made again just after local midnight, so the day labels, the groups and
- * the trash counts turn over even when nothing else redraws the tab. */
-function useToday(): string {
-  const [today, setToday] = useState(() => todayIso());
-  useEffect(() => {
-    const now = new Date();
-    const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 1);
-    const timer = setTimeout(() => setToday(todayIso()), next.getTime() - now.getTime());
-    return () => clearTimeout(timer);
-  }, [today]);
-  return today;
-}
-
-/** What a change in the tab hands back: run it, then read the list again. */
-type Run = (change: () => Promise<unknown>) => Promise<boolean>;
 
 /** Shared by every row: the whole list, the day, and how to change things. */
 interface Ctx {
@@ -90,56 +72,12 @@ function useDayLabel() {
 export function TasksView({ version }: { version: number }) {
   const api = useApi();
   const { t } = useT();
-  const [list, setList] = useState<TaskList | null>(null);
+  const { list, error, today, run } = useTaskList(version);
   const [view, setView] = useState<TaskView>({ kind: "inbox" });
-  const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [addingTo, setAddingTo] = useState<string | null>(null);
   const [newProject, setNewProject] = useState<string | null>(null);
   const dragging = useRef<string | null>(null);
-  const today = useToday();
-
-  // Each read takes a number, and so does each change: a read that comes
-  // back under an older number shows a list from before the change and is
-  // dropped (as in the memory panel).
-  const reads = useRef(0);
-  const alive = useAlive();
-  const load = useCallback(
-    async (keepError = false) => {
-      const read = ++reads.current;
-      try {
-        const l = await api.tasksList(todayIso());
-        if (!alive.current || read !== reads.current) return;
-        setList(l);
-        if (!keepError) setError(null);
-      } catch (e) {
-        if (alive.current && read === reads.current) setError(errorText(e));
-      }
-    },
-    [api, alive],
-  );
-  // Read again when the vault changes and when the day turns (the trash counts days).
-  useEffect(() => {
-    void load();
-  }, [load, version, today]);
-
-  const run: Run = useCallback(
-    async (change) => {
-      reads.current++;
-      try {
-        await change();
-        if (!alive.current) return false;
-        await load();
-        return true;
-      } catch (e) {
-        if (!alive.current) return false;
-        setError(errorText(e));
-        await load(true);
-        return false;
-      }
-    },
-    [alive, load],
-  );
 
   // Kept the same between renders until the list changes, so what depends on it is not redone.
   const tasks = useMemo(() => list?.tasks ?? [], [list]);

@@ -92,4 +92,9 @@ impl Backend {
     pub fn tasks_set_columns(&self, path: &str, columns: &[String]) -> CmdResult<()> {
         self.change(|ws| ws.set_project_columns(path, columns))
     }
+
+    /// Sets the planned hours of the day the Today tab plans against.
+    pub fn tasks_set_day(&self, day: qn_core::DayHours) -> CmdResult<()> {
+        self.change(|ws| ws.set_day_hours(day))
+    }
 }
