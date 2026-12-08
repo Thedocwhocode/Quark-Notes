@@ -29,6 +29,7 @@ mod scrub_merge;
 mod semantic;
 mod summary;
 mod sync;
+mod table;
 mod tasks;
 mod workspace;
 
@@ -70,6 +71,10 @@ pub use sync::{
     ACCOUNT_CLOSED_TEXT, CarryLeft, Contact, DeviceView, IncomingHandover, IncomingShare, Member,
     OLD_ACCOUNT_KEY_FOREIGN, OLD_ACCOUNT_LEFT_OPEN, OldAccountNotice, SyncChanges, SyncConfig,
     SyncSession, check_server_url, parse_share_code, share_code,
+};
+pub use table::{
+    ColumnType, MAX_CELL_TEXT, MAX_COLUMN_NAME, MAX_COLUMN_OPTIONS, MAX_TABLE_COLUMNS,
+    MAX_TABLE_OPS, MAX_TABLE_ROWS, MAX_TABLE_TITLE, TableColumn, TableOp, TableRow, TableView,
 };
 pub use tasks::{
     DayHours, FocusDay, MAX_BOARD_COLUMNS, MAX_TASK_LABELS, MAX_TASK_NAME, MAX_TASK_NOTE,

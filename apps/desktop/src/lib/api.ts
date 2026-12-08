@@ -7,6 +7,8 @@ import { isAppMessage, messageText } from "../i18n";
 import { vaultLocks } from "./session";
 import type {
   AskAnswer,
+  TableOp,
+  TableView,
   AskEvent,
   AskStatus,
   CloudStatus,
@@ -363,6 +365,11 @@ export const api = {
     invoke<CanvasElement[]>("canvas_elements", { id }),
   canvasApply: (id: string, puts: CanvasElement[], removes: string[]) =>
     invoke<NoteSummary>("canvas_apply", { id, puts, removes }),
+
+  /** Table note `id` as the editor shows it (phase 11). */
+  tableRead: (id: string) => invoke<TableView>("table_read", { id }),
+  /** Saves `ops` on table note `id` in order, as one change; a refused op saves none. */
+  tableApply: (id: string, ops: TableOp[]) => invoke<NoteSummary>("table_apply", { id, ops }),
 
   functions: () => invoke<FunctionInfo[]>("engine_functions"),
   render: (source: string, doctype?: string) =>

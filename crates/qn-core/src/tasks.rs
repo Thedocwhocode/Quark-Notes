@@ -801,7 +801,7 @@ impl Workspace {
             }
             other => other?,
         };
-        if row.trashed_at.is_some() || !matches!(row.kind, NoteKind::Doc | NoteKind::Canvas) {
+        if row.trashed_at.is_some() || !row.kind.is_note() {
             return Err(CoreError::Invalid(
                 "a task links only to a note in the vault".into(),
             ));

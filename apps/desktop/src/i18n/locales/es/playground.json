@@ -10,6 +10,7 @@
   "yours": "Como tú la ves",
   "yours_doc": "El texto de la nota.",
   "yours_board": "Las palabras del tablero.",
+  "yours_table": "Las celdas de la tabla.",
   "empty": "(nota vacía)",
   "server": "Lo que recibe el servidor",
   "held_read_only": "Esta nota se compartió contigo solo para leer: no envías nada por ella.",

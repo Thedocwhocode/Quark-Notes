@@ -9,6 +9,40 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.73] - 2026-12-08
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Chegou a nota de Tabela.** "Nova tabela", na lista de notas, abre uma planilha simples dentro do cofre: colunas com nome e tipo (texto, número, data, seleção ou caixa de marcar) e quantas linhas precisar. Clique numa célula para escrever; Enter grava. Um número aceita vírgula ("3,5"), uma data mostra o dia no seu idioma e uma caixa de marcar muda num clique. É o caderno quadriculado ao lado do pautado: a mesma tranca, outro jeito de anotar, bom para fichar leituras, controlar experimentos ou listar fontes.
+- **Ordenar e filtrar sem mexer no que foi guardado.** O botão de cada coluna ordena para cima ou para baixo (células vazias sempre no fim), e a caixa "Filtrar" mostra só as linhas que têm o que você digitou, sem ligar para acento ou maiúscula. É como apontar uma lanterna para uma parte da estante: os livros continuam no lugar.
+- **Cada coluna se ajusta pelo próprio menu.** Ali se renomeia, troca o tipo, escreve as opções de uma seleção, muda a coluna de lugar ou a remove (com uma confirmação). Trocar o tipo não apaga nada: um valor que não serve no tipo novo some da vista, mas volta se o tipo antigo voltar, como uma etiqueta que se cobre e se descobre.
+- **A tabela entra na busca e nas listas como qualquer nota.** O título, os nomes das colunas e o texto e os números das células podem ser buscados; a lista mostra o nome das colunas como resumo.
+
+#### Mudado
+
+- **Desta vez, servidor e aparelhos precisam ser atualizados juntos.** Um app antigo leria a tabela como uma nota de texto vazia e poderia escrever por cima dela, então o protocolo de sincronização sobe para a versão 16 e um aparelho antigo deixa de sincronizar até ser atualizado. É como trocar a fechadura da casa toda de uma vez: a chave velha não abre mais a porta, mas também não estraga a nova.
+- **Duas pessoas na mesma tabela não se atropelam.** Cada célula é guardada em separado, então editar células diferentes em dois aparelhos ao mesmo tempo mantém as duas mudanças, e uma linha ou coluna removida não volta porque o outro aparelho ainda escrevia nela.
+
+### Adicionado
+
+- `crates/qn-store`: `NoteKind::Table` ("table"); a macro `note_kinds!` monta a lista de tipos de nota de todas as consultas SQL (busca, pendências semânticas, PDFs e anexos), e o teste `the_sql_kind_list_matches_is_note` confere que ela bate com `NoteKind::is_note`.
+- `crates/qn-core/src/table.rs`: a tabela guardada no mesmo mapa Loro `elements` do quadro, um valor JSON por campo (`title`, `c:<col>:name|type|opts|rank`, `r:<row>:rank`, `v:<row>:<col>` e as lápides `c:<col>:gone` e `r:<row>:gone`, que impedem um id removido de voltar); `ColumnType`, `TableColumn`, `TableRow`, `TableView` e `TableOp` (`setTitle`, `addColumn`, `setColumn`, `moveColumn`, `removeColumn`, `addRow`, `moveRow`, `removeRow`, `setCell`); `Workspace::table_read` e `Workspace::table_apply`, que confere cada operação contra o estado já alterado pelas anteriores e grava tudo ou nada; posições pelas regras de `qn_planner::rank`, com nova distribuição quando o espaço entre duas acaba; limites de 50 colunas, 10.000 linhas, 5.000 caracteres por célula, 50 opções e 20.000 operações por pedido; `table_summary` dá o título, o resumo e o texto de busca (até 512 KiB).
+- Comandos Tauri `table_read` e `table_apply`, `api.tableRead` e `api.tableApply`, e os tipos `TableView`, `TableColumn`, `TableRow`, `CellValue`, `ColumnType` e `TableOp` em `types.ts`.
+- `src/table/model.ts` (ids, a operação aplicada na tela como o cofre a guardará, leitura e escrita de cada tipo, ordenação, filtro e opções) e `src/table/TableEditor.tsx` (título, cabeçalhos com menu, células editáveis, caixa de marcar, filtro, 200 linhas por vez e "Mostrar mais"; uma falha mostra o motivo e relê a tabela).
+- `src/lib/orderedWriter.ts`: a fila de gravações em ordem que o quadro já usava, agora genérica; `canvas/persist.ts` passou a estendê-la.
+- O espaço de nomes `table` nos quatro idiomas, `notes:new_table`, `playground:yours_table`, `inbox:table_title` e o ícone `table`.
+- Testes: 9 de unidade em `table.rs`, 4 de integração em `crates/qn-core/tests/table.rs` (listada, buscada e mantida depois de reabrir; pedido recusado não grava nada; só nota de tabela aceita operações de tabela; dois aparelhos ao mesmo tempo mantêm as duas mudanças e a linha removida não volta), 1 do comando em `backend.rs`, 8 em `model.test.ts` e 9 em `TableEditor.test.tsx`.
+
+### Mudado
+
+- `PROTOCOL_VERSION` sobe para 16 em `qn-sync-proto`.
+- `qn-core`: `summarize`, a sincronização de notas compartilhadas, `tasks.rs` e o playground tratam a tabela como nota (`NoteKind::is_note`).
+- `Workspace.tsx`, `NoteList.tsx` ("Nova tabela"), `PlaygroundDialog.tsx` e `InboxDialog.tsx` conhecem o tipo novo.
+- `docs/PLANO-DE-MATURIDADE.md`: a Tabela da entrega 1 da fase 11 marcada como feita.
+- READMEs nos quatro idiomas: a linha "Tabelas" na tabela do que já funciona.
+
 ## [v0.9.72] - 2026-12-08
 
 ### Em linguagem simples

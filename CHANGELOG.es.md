@@ -11,6 +11,15 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.73: notas de tabla
+
+- **Llegó la nota de Tabla.** "Nueva tabla", en la lista de notas, abre una hoja de cálculo sencilla dentro de la bóveda: columnas con nombre y tipo (texto, número, fecha, selección o casilla) y tantas filas como necesites. Haz clic en una celda para escribir; Enter guarda. Un número acepta coma decimal ("3,5"), una fecha muestra el día en tu idioma y una casilla cambia con un clic. Es el cuaderno cuadriculado junto al rayado: el mismo candado, otra forma de anotar, útil para fichar lecturas, controlar experimentos o listar fuentes.
+- **Ordenar y filtrar sin tocar lo guardado.** El botón de cada columna ordena hacia arriba o hacia abajo (las celdas vacías siempre al final), y la caja "Filtrar" muestra solo las filas que tienen lo que escribiste, sin importar tildes ni mayúsculas. Es como apuntar una linterna a una parte del estante: los libros siguen en su sitio.
+- **Cada columna se ajusta desde su propio menú.** Allí se renombra, se cambia el tipo, se escriben las opciones de una selección, se mueve o se elimina (con una confirmación). Cambiar el tipo no borra nada: un valor que no encaja en el tipo nuevo sale de la vista, pero vuelve si vuelve el tipo anterior, como una etiqueta que se tapa y se destapa.
+- **La tabla aparece en la búsqueda y en las listas como cualquier nota.** El título, los nombres de las columnas y el texto y los números de las celdas se pueden buscar; la lista muestra los nombres de las columnas como resumen.
+- **Esta vez, actualiza el servidor y todos los dispositivos juntos.** Una app antigua leería la tabla como una nota de texto vacía y podría escribir encima, así que el protocolo de sincronización sube a la versión 16 y un dispositivo antiguo deja de sincronizar hasta actualizarse. Es como cambiar las cerraduras de toda la casa a la vez: la llave vieja ya no abre la puerta, pero tampoco daña la nueva.
+- **Dos personas en la misma tabla no se pisan.** Cada celda se guarda por separado, así que editar celdas distintas en dos dispositivos a la vez conserva ambos cambios, y una fila o columna eliminada no vuelve porque el otro dispositivo aún escribía en ella.
+
 ### v0.9.72: tareas dentro de tus notas
 
 - **Cada nota de texto muestra las tareas que salieron de ella.** Arriba de toda nota de texto ahora está "Tareas de la nota", con cuántas ya están hechas. Un clic abre la lista: puedes completar o reabrir cada tarea ahí mismo y escribir una nueva, que nace vinculada a la nota. Es el pósit pegado en la página del cuaderno: la tarea vive en la agenda, pero la página sabe cuáles salieron de ella.

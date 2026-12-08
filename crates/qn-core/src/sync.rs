@@ -6859,11 +6859,11 @@ impl Workspace {
             }
             self.unpark_wanted = true;
         } else if self.store.note(&note_id).is_err() {
-            let kind = if meta.kind == "canvas" {
-                qn_store::NoteKind::Canvas
-            } else {
-                qn_store::NoteKind::Doc
-            };
+            // Only kinds a person writes can be shared; anything else (or a
+            // kind from a newer version) reads as a text note.
+            let kind = Some(qn_store::NoteKind::parse(&meta.kind))
+                .filter(|k| k.is_note())
+                .unwrap_or(qn_store::NoteKind::Doc);
             self.add_shared_note(&note_id, kind, &key, &row.sender, &meta.title)?;
         } else if key.version > self.newest_key_version(&note_id)? {
             // Invited again (after a removal): a newer key. The note may be

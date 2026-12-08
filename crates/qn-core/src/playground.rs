@@ -114,7 +114,12 @@ impl Workspace {
     /// sync server would store for a full copy of it, sealed and signed
     /// the way an edit is, then checked. Nothing is sent.
     pub fn playground(&mut self, id: &str) -> Result<Playground> {
-        let content = self.read_note(id)?;
+        let mut content = self.read_note(id)?;
+        // A table keeps no body text: what it holds is its cells, shown
+        // the way the search index reads them.
+        if content.note.kind == qn_store::NoteKind::Table.as_str() {
+            content.body = crate::table::table_summary(&self.doc(id)?.canvas_elements()).2;
+        }
         let (doc, _) = self.note_doc(id)?;
         let mut out = Playground {
             note_id: id.to_owned(),

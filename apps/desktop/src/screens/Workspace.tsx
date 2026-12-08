@@ -56,6 +56,7 @@ import { PlaygroundDialog } from "../components/PlaygroundDialog";
 const CanvasEditor = lazy(() =>
   import("../canvas/CanvasEditor").then((m) => ({ default: m.CanvasEditor })),
 );
+const TableEditor = lazy(() => import("../table/TableEditor").then((m) => ({ default: m.TableEditor })));
 
 type Dialog =
   | { kind: "new-folder"; parentId: string | null }
@@ -525,7 +526,19 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   const canShare = (n: NoteSummary) => !!sync?.enabled && !readOnly[n.id];
 
   const editorBody = (n: NoteSummary) =>
-    n.kind === "canvas" ? (
+    n.kind === "table" ? (
+      <Suspense fallback={<Progress kind="circular" size={24} aria-label={t("workspace:loading")} style={{ margin: "auto" }} />}>
+        <TableEditor
+          key={n.id}
+          noteId={n.id}
+          onSummary={onSummary}
+          remoteVersion={remote[n.id] ?? 0}
+          readOnly={!!readOnly[n.id]}
+          onShare={canShare(n) ? () => setSharing(n) : undefined}
+          onPlayground={() => setPeeking(n)}
+        />
+      </Suspense>
+    ) : n.kind === "canvas" ? (
       <Suspense fallback={<Progress kind="circular" size={24} aria-label={t("workspace:loading")} style={{ margin: "auto" }} />}>
         <CanvasEditor
           key={n.id}

@@ -4,6 +4,7 @@
   "none": "Nenhum convite pendente.",
   "untitled": "Sem título",
   "canvas_title": "{{title}} (quadro)",
+  "table_title": "{{title}} (tabela)",
   "from": "De: {{name}} · impressão digital {{fingerprint}}",
   "unnamed": "pessoa sem nome",
   "reader": "Só leitura",

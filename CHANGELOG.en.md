@@ -11,6 +11,15 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.73: table notes
+
+- **Table notes are here.** "New table", in the note list, opens a simple spreadsheet inside your vault: columns with a name and a type (text, number, date, select or checkbox) and as many rows as you need. Click a cell to write; Enter saves. A number takes a decimal comma ("3,5"), a date shows the day in your language and a checkbox flips with one click. It is the squared notebook next to the lined one: the same lock, another way to take notes, good for logging readings, tracking experiments or listing sources.
+- **Sort and filter without touching what is stored.** Each column's button sorts up or down (empty cells always last), and the "Filter" box shows only the rows holding what you typed, ignoring accents and case. It is like pointing a flashlight at one part of the shelf: the books stay where they are.
+- **Each column is adjusted from its own menu.** There you rename it, change its type, write a select's options, move it or remove it (with a confirmation). Changing the type erases nothing: a value that does not fit the new type leaves the view but returns if the old type does, like a label you cover and uncover.
+- **Tables show up in search and lists like any note.** The title, the column names and the text and numbers in cells can be searched; the list shows the column names as the summary.
+- **This time, update the server and all devices together.** An old app would read a table as an empty text note and could write over it, so the sync protocol moves to version 16 and an old device stops syncing until it is updated. It is like changing the locks on the whole house at once: the old key no longer opens the door, but it cannot damage the new one either.
+- **Two people in the same table do not trip over each other.** Each cell is saved on its own, so editing different cells on two devices at once keeps both changes, and a removed row or column does not come back because the other device was still writing in it.
+
 ### v0.9.72: tasks inside your notes
 
 - **Every text note shows the tasks that came from it.** At the top of every text note there is now "Note tasks", with how many are already done. One click opens the list: you can complete or reopen each task right there and write a new one, which is linked to the note from the start. It is a sticky note on the notebook page: the task lives in your planner, but the page knows which ones came from it.

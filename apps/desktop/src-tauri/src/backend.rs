@@ -393,11 +393,12 @@ impl Backend {
         self.with(|ws| ws.trashed())
     }
 
-    /// A new empty note of `kind`, "doc" or "canvas"; any other kind is refused.
+    /// A new empty note of `kind`, "doc", "canvas" or "table"; any other kind is refused.
     pub fn create_note(&self, folder_id: Option<&str>, kind: &str) -> CmdResult<NoteSummary> {
         let kind = match kind {
             "doc" => NoteKind::Doc,
             "canvas" => NoteKind::Canvas,
+            "table" => NoteKind::Table,
             other => return Err(Msg::new("unknown_note_kind").with("kind", other)),
         };
         self.change(|ws| ws.create_note(folder_id, kind))
@@ -535,6 +536,18 @@ impl Backend {
     ) -> CmdResult<NoteSummary> {
         let puts: Vec<(String, String)> = puts.into_iter().map(|e| (e.id, e.json)).collect();
         self.change(|ws| ws.canvas_apply(id, &puts, &removes))
+    }
+
+    /// Table note `id` as the editor shows it: columns and rows in order,
+    /// each cell read as its column's type.
+    pub fn table_read(&self, id: &str) -> CmdResult<qn_core::TableView> {
+        self.with(|ws| ws.table_read(id))
+    }
+
+    /// Checks `ops` in order and saves them on table note `id` as one
+    /// change; a refused op saves none of them.
+    pub fn table_apply(&self, id: &str, ops: Vec<qn_core::TableOp>) -> CmdResult<NoteSummary> {
+        self.change(|ws| ws.table_apply(id, &ops))
     }
 
     /// One request to the engine, as it is.

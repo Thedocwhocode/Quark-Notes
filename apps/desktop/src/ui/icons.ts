@@ -80,6 +80,7 @@ import redo from "@material-symbols/svg-400/outlined/redo.svg?raw";
 import remove from "@material-symbols/svg-400/outlined/remove.svg?raw";
 import search from "@material-symbols/svg-400/outlined/search.svg?raw";
 import stopFill from "@material-symbols/svg-400/outlined/stop-fill.svg?raw";
+import tableIcon from "@material-symbols/svg-400/outlined/table.svg?raw";
 import tableChart from "@material-symbols/svg-400/outlined/table_chart.svg?raw";
 import taskAlt from "@material-symbols/svg-400/outlined/task_alt.svg?raw";
 import textFields from "@material-symbols/svg-400/outlined/text_fields.svg?raw";
@@ -172,6 +173,7 @@ export const icons = {
   "remove": remove,
   "search": search,
   "stop_fill": stopFill,
+  "table": tableIcon,
   "table_chart": tableChart,
   "task_alt": taskAlt,
   "text_fields": textFields,

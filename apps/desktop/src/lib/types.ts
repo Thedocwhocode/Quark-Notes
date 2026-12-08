@@ -13,7 +13,47 @@ export interface Folder {
   color: string | null;
 }
 
-export type NoteKind = "doc" | "canvas";
+export type NoteKind = "doc" | "canvas" | "table";
+
+/** What a column of a table note holds (phase 11). */
+export type ColumnType = "text" | "number" | "date" | "select" | "check";
+
+/** One column of a table note; `options` are a select column's choices. */
+export interface TableColumn {
+  id: string;
+  name: string;
+  type: ColumnType;
+  options: string[];
+}
+
+/** A cell's value: text (also a select's choice and a `YYYY-MM-DD` date), a number, or a ticked box. */
+export type CellValue = string | number | boolean;
+
+/** One row of a table note: its cells that hold a value, by column id. */
+export interface TableRow {
+  id: string;
+  cells: Record<string, CellValue>;
+}
+
+/** A whole table note, columns and rows in their order. */
+export interface TableView {
+  title: string;
+  columns: TableColumn[];
+  rows: TableRow[];
+}
+
+/** One change to a table note. `after` places a column or row after the one it names
+ * (first when absent); a `null` value clears a cell. */
+export type TableOp =
+  | { op: "setTitle"; title: string }
+  | { op: "addColumn"; id: string; name: string; type: ColumnType; after?: string }
+  | { op: "setColumn"; id: string; name?: string; type?: ColumnType; options?: string[] }
+  | { op: "moveColumn"; id: string; after?: string }
+  | { op: "removeColumn"; id: string }
+  | { op: "addRow"; id: string; after?: string }
+  | { op: "moveRow"; id: string; after?: string }
+  | { op: "removeRow"; id: string }
+  | { op: "setCell"; row: string; col: string; value: CellValue | null };
 
 export interface NoteSummary {
   id: string;

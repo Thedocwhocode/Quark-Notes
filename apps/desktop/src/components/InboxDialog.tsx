@@ -102,7 +102,7 @@ export function InboxDialog({
           {shares.map((s) => (
             <div role="listitem" className="qn-row" key={s.id} style={{ alignItems: "flex-start" }}>
               <div className="qn-row-main">
-                <span>{s.kind === "canvas" ? t("inbox:canvas_title", { title: s.title || t("inbox:untitled") }) : s.title || t("inbox:untitled")}</span>
+                <span>{s.kind === "canvas" || s.kind === "table" ? t(`inbox:${s.kind}_title`, { title: s.title || t("inbox:untitled") }) : s.title || t("inbox:untitled")}</span>
                 <div className="qn-row-meta" style={{ flexDirection: "column", alignItems: "flex-start", gap: 4 }}>
                   <span>
                     {tr("inbox:from", {
