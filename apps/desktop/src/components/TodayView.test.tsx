@@ -283,6 +283,26 @@ describe("today tab", () => {
     expect(tasksSetDay.mock.calls).toEqual([[{ start: "08:00", end: "17:00" }], [{ start: "08:00", end: "18:00" }]]);
   });
 
+  it("keeps a queued end when the start changes again after a read", async () => {
+    let release: () => void = () => {};
+    const tasksSetDay = vi
+      .fn((_hours: { start: string; end: string }) => Promise.resolve())
+      .mockImplementationOnce(() => Promise.resolve())
+      .mockImplementationOnce(() => new Promise<void>((resolve) => (release = resolve)));
+    const { set } = show(listOf(), { tasksSetDay });
+    expect(await screen.findByShadowText("Planejado 0min de 8h")).toBeTruthy();
+    set({ tasks: [], projects: [], day: { start: "08:00", end: "17:00" } });
+    setTime("Início do dia planejado", "08:00");
+    setTime("Fim do dia planejado", "18:00");
+    // The first save comes back and the list is read while the end still waits.
+    expect(await screen.findByShadowText("Planejado 0min de 9h")).toBeTruthy();
+    setTime("Início do dia planejado", "07:00");
+    set({ tasks: [], projects: [], day: { start: "07:00", end: "18:00" } });
+    release();
+    await waitFor(() => expect(tasksSetDay).toHaveBeenCalledTimes(3));
+    expect(tasksSetDay.mock.calls[2]).toEqual([{ start: "07:00", end: "18:00" }]);
+  });
+
   it("moves through days and weeks and comes back to today", async () => {
     const tomorrow = addDays(TODAY, 1);
     show(listOf(task("Amanhã", { due: tomorrow }), task("Hoje mesmo", { due: TODAY })));

@@ -264,7 +264,7 @@ só documentos cifrados.
   15 minutos e só é gravada ao sair do campo ou apertar Enter, uma vez; apagar o campo
   tira a tarefa da grade sem mudar o dia dela. Duas mudanças rápidas da mesma tarefa são
   gravadas em ordem, cada uma sobre o que a anterior deixou, e as duas pontas do dia
-  planejado também. A borda de puxar é só para mouse e toque:
+  planejado também, mesmo quando a lista é lida de novo no meio da fila. A borda de puxar é só para mouse e toque:
   pelo teclado, a duração vem da escolha na lista.
 - **A lista do dia** mostra as tarefas abertas daquele dia e, quando o dia é hoje,
   também as atrasadas, que vêm primeiro e marcadas. Depois vêm as que têm hora, em

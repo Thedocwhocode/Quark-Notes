@@ -146,13 +146,16 @@ export function TodayView({ version }: { version: number }) {
 function DayBar({ hours, planned, onHours }: { hours: DayHours; planned: number; onHours: (next: DayHours) => Promise<boolean> }) {
   const { t } = useT();
   const capacity = dayLength(hours);
-  // The pair as last sent, until a new read brings the saved one, and the
-  // saves in order: the vault keeps the whole pair, so a quick change of
-  // both ends must send the second over the first, not over the old pair.
+  // The pair as last sent, and the saves in order: the vault keeps the
+  // whole pair, so a quick change of both ends must send the second over
+  // the first, not over the old pair. A read only replaces the draft once no
+  // save is waiting: a read between two saves holds the first but not the
+  // second, and a third change made over it would drop the second.
   const draft = useRef(hours);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const pending = useRef(0);
   useEffect(() => {
-    draft.current = hours;
+    if (pending.current === 0) draft.current = hours;
   }, [hours]);
   /** Saves one end over the pair as last sent; an end not after the start is refused. */
   const save = (change: Partial<DayHours>) => {
@@ -160,10 +163,12 @@ function DayBar({ hours, planned, onHours }: { hours: DayHours; planned: number;
     const next = { ...before, ...change };
     if (next.start >= next.end) return false;
     draft.current = next;
+    pending.current += 1;
     const job = queue.current.then(() => onHours(next));
     queue.current = job;
     return job.then((ok) => {
-      // Refused: the pair goes back, unless a newer one was sent or read since.
+      pending.current -= 1;
+      // Refused: the pair goes back, unless a newer one was sent since.
       if (!ok && draft.current === next) draft.current = before;
       return ok;
     });
