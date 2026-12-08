@@ -77,6 +77,9 @@ export function TableEditor({
   const [menu, setMenu] = useState<{ col: string; el: HTMLElement } | null>(null);
   const writer = useRef<OrderedWriter<TableOp> | null>(null);
   const alive = useRef(true);
+  // The row just added, scrolled into view once it is drawn, then forgotten.
+  const reveal = useRef<string | null>(null);
+  const tableRef = useRef<HTMLTableElement>(null);
 
   // Reads the table from the vault once every change made here is stored;
   // a change made while it was read sends it back for another read, so an
@@ -137,6 +140,17 @@ export function TableEditor({
     return sortRows(filterRows(view.rows, view.columns, query, locale), view.columns, sort, locale);
   }, [view, query, sort, locale]);
 
+  useEffect(() => {
+    // Once the new row is drawn, bring it into sight, even at the end of a long table.
+    const id = reveal.current;
+    if (!id) return;
+    const drawn = tableRef.current?.querySelectorAll<HTMLElement>("tr[data-row]") ?? [];
+    const tr = Array.from(drawn).find((e) => e.dataset.row === id);
+    if (!tr) return;
+    reveal.current = null;
+    tr.scrollIntoView?.({ block: "nearest" });
+  }, [view, shown]);
+
   if (!view) {
     return error ? (
       <Alert severity="error" style={{ margin: 16 }}>
@@ -159,7 +173,9 @@ export function TableEditor({
     // It is also brought into the shown page, which may have been cut short.
     setQuery("");
     setShown((s) => Math.max(s, view.rows.length + 1));
-    write([{ op: "addRow", id: newId(), after: lastRow }]);
+    const id = newId();
+    reveal.current = id;
+    write([{ op: "addRow", id, after: lastRow }]);
   };
 
   return (
@@ -198,7 +214,7 @@ export function TableEditor({
         </div>
       ) : (
         <div className="qn-table-scroll">
-          <table className="qn-table" aria-label={view.title || t("table:untitled")}>
+          <table ref={tableRef} className="qn-table" aria-label={view.title || t("table:untitled")}>
             <thead>
               <tr>
                 {columns.map((c) => (
@@ -232,7 +248,7 @@ export function TableEditor({
             </thead>
             <tbody>
               {rows.slice(0, shown).map((r) => (
-                <tr key={r.id}>
+                <tr key={r.id} data-row={r.id}>
                   {columns.map((c) => (
                     <Cell
                       key={c.id}

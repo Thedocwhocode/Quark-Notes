@@ -124,6 +124,49 @@ describe("table note editor", () => {
     );
   });
 
+  it("brings a newly added row into sight", async () => {
+    const scroll = vi.fn();
+    const before = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scroll;
+    try {
+      show();
+      await screen.findByShadowText("Popper");
+      fireEvent.click(screen.getByShadowRole("button", { name: "Adicionar linha" }));
+      await waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: "nearest" }));
+      const row = scroll.mock.contexts[0] as HTMLElement;
+      expect(row.tagName).toBe("TR");
+      expect(row.dataset.row).not.toMatch(/^r[12]$/);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = before;
+    }
+  });
+
+  it("saves nothing when another device renames a column while its menu is open", async () => {
+    const renamed: TableView = {
+      ...TABLE,
+      columns: TABLE.columns.map((c) => (c.id === "a" ? { ...c, name: "Autor(a)" } : c)),
+    };
+    const tableRead = vi.fn().mockResolvedValueOnce(TABLE).mockResolvedValue(renamed);
+    const tableApply = vi.fn((_id: string, _ops: TableOp[]) => Promise.resolve(summary));
+    const api = fakeApi({ tableRead, tableApply });
+    const onSummary = vi.fn();
+    const view = (remoteVersion: number) => (
+      <ApiContext.Provider value={api}>
+        <TableEditor noteId="t1" onSummary={onSummary} readOnly={false} remoteVersion={remoteVersion} />
+      </ApiContext.Provider>
+    );
+    const { rerender } = render(view(0));
+    await screen.findByShadowText("Popper");
+    fireEvent.click(screen.getByShadowRole("button", { name: "Opções da coluna Autor" }));
+    const name = await screen.findByShadowRole("textbox", { name: "Nome da coluna" });
+    // The other device's rename arrives while the menu is still open.
+    rerender(view(1));
+    expect(await screen.findByShadowRole("button", { name: "Opções da coluna Autor(a)" })).toBeTruthy();
+    fireEvent.keyDown(name, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByShadowRole("textbox", { name: "Nome da coluna" })).toBeNull());
+    expect(tableApply).not.toHaveBeenCalled();
+  });
+
   it("asks twice before removing a column for good", async () => {
     const { tableApply } = show();
     await screen.findByShadowText("Popper");
