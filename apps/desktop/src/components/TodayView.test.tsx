@@ -223,6 +223,15 @@ describe("today tab", () => {
     expect(parseFloat(lastBlock.style.top) + parseFloat(lastBlock.style.height)).toBeLessThanOrEqual(24 * 60 * PX);
   });
 
+  it("draws back-to-back one-minute blocks without one covering the next", async () => {
+    show(listOf(task("Um", { due: TODAY, at: "09:00", estimate_min: 1 }), task("Dois", { due: TODAY, at: "09:01", estimate_min: 1 })));
+    const first = (await screen.findByShadowRole("button", { name: /^Um 09:00–09:01/ })).closest("[draggable]") as HTMLElement;
+    const second = screen.getByShadowRole("button", { name: /^Dois 09:01–09:02/ }).closest("[draggable]") as HTMLElement;
+    // Back to back, so they share a lane: the first ends where the second starts.
+    expect(first.style.left).toBe(second.style.left);
+    expect(parseFloat(first.style.top) + parseFloat(first.style.height)).toBeLessThanOrEqual(parseFloat(second.style.top) + 1e-9);
+  });
+
   it("reopens a done block, which stays on the grid greyed out", async () => {
     // An hour-long block has room for its own checkbox; a short one opens a panel.
     const done = task("Feita", { due: TODAY, at: "08:00", estimate_min: 60, done_on: TODAY });

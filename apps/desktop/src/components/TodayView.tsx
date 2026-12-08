@@ -472,9 +472,12 @@ function BlockCard({ block, run, book, end, onResize, minuteAt }: { block: Block
   const resizing = useRef(false);
   const length = end - start;
   const compact = length < COMPACT_MIN;
-  // The block's own time, less a gap, and 2 px at least to stay visible;
-  // never past midnight, so a block at 23:59 keeps inside the grid.
-  const height = Math.min(Math.max(2, length * PX_PER_MIN - 2), (DAY_MIN - start) * PX_PER_MIN);
+  // The block's own time, less a gap, and 2 px at least to stay visible, but
+  // never taller than its time: a one-minute block at 09:00 must not cover
+  // one at 09:01 in the same lane, nor one at 23:59 run past midnight (its
+  // length is already cut there).
+  const exact = length * PX_PER_MIN;
+  const height = Math.min(exact, Math.max(2, exact - 2));
   // The short block's own line, while its panel is open.
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const time = `${fromMinutes(start)}–${end >= DAY_MIN ? "24:00" : fromMinutes(end)}`;
