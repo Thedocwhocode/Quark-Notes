@@ -26,6 +26,7 @@ import contentCopy from "@material-symbols/svg-400/outlined/content_copy.svg?raw
 import createNewFolder from "@material-symbols/svg-400/outlined/create_new_folder.svg?raw";
 import cropSquare from "@material-symbols/svg-400/outlined/crop_square.svg?raw";
 import deleteIcon from "@material-symbols/svg-400/outlined/delete.svg?raw";
+import description from "@material-symbols/svg-400/outlined/description.svg?raw";
 import east from "@material-symbols/svg-400/outlined/east.svg?raw";
 import download from "@material-symbols/svg-400/outlined/download.svg?raw";
 import edit from "@material-symbols/svg-400/outlined/edit.svg?raw";
@@ -56,7 +57,9 @@ import inkEraser from "@material-symbols/svg-400/outlined/ink_eraser.svg?raw";
 import keepFill from "@material-symbols/svg-400/outlined/keep-fill.svg?raw";
 import key from "@material-symbols/svg-400/outlined/key.svg?raw";
 import keyboardArrowDown from "@material-symbols/svg-400/outlined/keyboard_arrow_down.svg?raw";
+import keyboardArrowUp from "@material-symbols/svg-400/outlined/keyboard_arrow_up.svg?raw";
 import link from "@material-symbols/svg-400/outlined/link.svg?raw";
+import linkOff from "@material-symbols/svg-400/outlined/link_off.svg?raw";
 import lock from "@material-symbols/svg-400/outlined/lock.svg?raw";
 import lockOpen from "@material-symbols/svg-400/outlined/lock_open.svg?raw";
 import lockReset from "@material-symbols/svg-400/outlined/lock_reset.svg?raw";
@@ -78,6 +81,7 @@ import remove from "@material-symbols/svg-400/outlined/remove.svg?raw";
 import search from "@material-symbols/svg-400/outlined/search.svg?raw";
 import stopFill from "@material-symbols/svg-400/outlined/stop-fill.svg?raw";
 import tableChart from "@material-symbols/svg-400/outlined/table_chart.svg?raw";
+import taskAlt from "@material-symbols/svg-400/outlined/task_alt.svg?raw";
 import textFields from "@material-symbols/svg-400/outlined/text_fields.svg?raw";
 import timer from "@material-symbols/svg-400/outlined/timer.svg?raw";
 import today from "@material-symbols/svg-400/outlined/today.svg?raw";
@@ -114,6 +118,7 @@ export const icons = {
   "create_new_folder": createNewFolder,
   "crop_square": cropSquare,
   "delete": deleteIcon,
+  "description": description,
   "east": east,
   "download": download,
   "edit": edit,
@@ -144,7 +149,9 @@ export const icons = {
   "keep_fill": keepFill,
   "key": key,
   "keyboard_arrow_down": keyboardArrowDown,
+  "keyboard_arrow_up": keyboardArrowUp,
   "link": link,
+  "link_off": linkOff,
   "lock": lock,
   "lock_open": lockOpen,
   "lock_reset": lockReset,
@@ -166,6 +173,7 @@ export const icons = {
   "search": search,
   "stop_fill": stopFill,
   "table_chart": tableChart,
+  "task_alt": taskAlt,
   "text_fields": textFields,
   "timer": timer,
   "today": today,

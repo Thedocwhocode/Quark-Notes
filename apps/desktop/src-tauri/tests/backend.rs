@@ -6,6 +6,22 @@ mod common;
 use common::new_backend as backend;
 use qn_core::TextEdit;
 
+/// A fresh vault, unlocked, with one empty note of `kind` ("doc" or
+/// "canvas"); the folder lives as long as the first value.
+fn vault_with_note(
+    kind: &str,
+) -> (
+    tempfile::TempDir,
+    std::sync::Arc<quark_notes_desktop::backend::Backend>,
+    qn_core::NoteSummary,
+) {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    b.create("pão de queijo às três da tarde").unwrap();
+    let n = b.create_note(None, kind).unwrap();
+    (tmp, b, n)
+}
+
 #[test]
 fn vault_lifecycle_and_user_facing_errors() {
     let tmp = tempfile::tempdir().unwrap();
@@ -91,10 +107,7 @@ fn notes_folders_search_and_render() {
 
 #[test]
 fn canvas_elements_round_trip() {
-    let tmp = tempfile::tempdir().unwrap();
-    let b = backend(tmp.path());
-    b.create("pão de queijo às três da tarde").unwrap();
-    let n = b.create_note(None, "canvas").unwrap();
+    let (_tmp, b, n) = vault_with_note("canvas");
     b.canvas_put(&n.id, "e1", r#"{"type":"rect","x":1}"#)
         .unwrap();
     assert!(b.canvas_put(&n.id, "e2", "não é json").is_err());
@@ -107,10 +120,7 @@ fn canvas_elements_round_trip() {
 
 #[test]
 fn an_edit_made_on_an_older_text_lands_where_the_user_typed_it() {
-    let tmp = tempfile::tempdir().unwrap();
-    let b = backend(tmp.path());
-    b.create("pão de queijo às três da tarde").unwrap();
-    let n = b.create_note(None, "doc").unwrap();
+    let (_tmp, b, n) = vault_with_note("doc");
     b.set_note_text(&n.id, "abc def").unwrap();
     let seen = b.read_note(&n.id).unwrap().version;
 
@@ -339,6 +349,38 @@ fn the_tasks_tab_round_trip_and_the_shapes_the_window_reads() {
     assert_eq!(json["projects"][0]["board"], true);
     // Notes stay free of the list.
     assert!(b.notes(None).unwrap().is_empty());
+}
+
+#[test]
+fn a_notes_boxes_become_tasks_in_the_shape_the_window_reads() {
+    let (_tmp, b, n) = vault_with_note("doc");
+    let made = b
+        .tasks_from_note(
+            &n.id,
+            "- [ ] Ler amanhã\n- [x] Feito",
+            "2026-12-07",
+            "pt-BR",
+        )
+        .unwrap();
+    let json = serde_json::to_value(&made).unwrap();
+    assert_eq!(json["added"][0]["title"], "Ler");
+    assert_eq!(json["added"][0]["link"], n.id);
+    assert_eq!(json["skipped"], 0);
+    assert_eq!(json["over"], 0);
+    // A second press skips the box; a note that is not there is refused.
+    let again = b
+        .tasks_from_note(&n.id, "- [ ] Ler amanhã", "2026-12-07", "pt-BR")
+        .unwrap();
+    assert_eq!(again.skipped, 1);
+    assert!(
+        b.tasks_from_note(
+            "00000000-0000-4000-8000-000000000000",
+            "- [ ] Ler",
+            "2026-12-07",
+            "pt-BR"
+        )
+        .is_err()
+    );
 }
 
 #[test]

@@ -8,6 +8,7 @@
 //! Sala limpa: as funções vêm da descrição em palavras nossas em
 //! `docs/PLANEJADOR.md`, nunca de código de outro gerenciador de tarefas.
 //!
+//! - [`checklist`]: as caixas `- [ ]` de uma nota, para virarem tarefas.
 //! - [`date`]: datas e horas do calendário, sem biblioteca externa.
 //! - [`model`]: tarefa, prioridade e o que acontece ao concluir.
 //! - [`repeat`]: regras de repetição e a próxima data de cada uma.
@@ -18,6 +19,7 @@
 //! - [`pomodoro`]: o relógio do Pomodoro, que guarda instantes e não
 //!   segundos contados, e o registro de cada foco.
 
+pub mod checklist;
 pub mod date;
 pub mod filter;
 pub mod model;

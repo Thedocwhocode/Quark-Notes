@@ -9,6 +9,39 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.72] - 2026-12-08
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Cada nota mostra as tarefas que saíram dela.** No topo de toda nota de texto fica agora "Tarefas da nota", com quantas delas já estão feitas. Um clique abre a lista: dá para concluir ou reabrir cada tarefa ali mesmo e escrever uma nova, que já nasce ligada à nota. É o post-it colado na página do caderno: a tarefa vive na agenda, mas a página sabe quais saíram dela.
+- **As caixinhas da nota viram tarefas num clique.** Escreveu `- [ ] Ler o capítulo 2` na nota? O botão "Criar das caixas" transforma cada caixa aberta em uma tarefa ligada à nota, no fim da lista. A linha é lida como a entrada rápida, então "até sexta" e "#Tese" já viram data e projeto. Apertar de novo não repete nada: uma caixa que a nota já tem como tarefa é pulada. Caixas marcadas (`- [x]`) e as que estão dentro de um bloco de código ficam de fora, e o texto da nota nunca muda. É como passar um marca-texto nas pendências do caderno e copiá-las para a agenda, sem rasgar a página.
+- **A Lista de tarefas do Assistente vira tarefas de verdade.** Quando o Assistente monta uma **Lista de tarefas** de uma nota, o rascunho ganha o botão "Criar tarefas": as linhas abertas viram tarefas ligadas àquela nota, pela mesma regra, sem copiar e colar.
+- **Na aba Tarefas, a nota fica à vista.** Uma tarefa ligada mostra o título da nota de onde veio; um clique abre a nota. No editor da tarefa, "Desligar" tira a ligação. Se a nota foi para a lixeira, a tarefa continua e avisa "Nota fora do cofre".
+
+#### Mudado
+
+- **De novo, não é preciso atualizar servidor e aparelhos juntos.** A ligação com a nota é um campo novo da tarefa, que um app na v0.9.71 apenas ignora e mantém, como um leitor que pula uma nota de rodapé que não entende. O protocolo de sincronização continua na versão 15.
+
+### Adicionado
+
+- `crates/qn-planner/src/checklist.rs`: `Mark`, `list_item` (marcadores `-`, `*`, `+`, `1.` e `1)` com até três dígitos; caixas `[ ]`, `[x]`, `[X]`) e `open_items` (só caixas abertas, fora de blocos de código com crases ou tis, sem repetidas nem vazias, teto `MAX_ITEMS` de 100 e quantas passaram). `Task.link` em `model.rs`.
+- `crates/qn-core/src/tasks.rs`: o campo `t:<id>:link` (só letras, números e hífen, até 64 caracteres); `NewTaskPlace.note` liga a tarefa digitada; `Workspace::add_note_tasks` cria as tarefas das caixas abertas de uma nota, ligadas a ela, pulando um título que a nota já tem (aberto ou feito; lixeira não conta) e uma caixa que a entrada rápida recusa, e devolve `NoteTasksAdded { added, skipped, over }`; `linkable_note` aceita só nota de texto ou quadro do cofre fora da lixeira, ao criar ou trocar a ligação (uma ligação mantida não é conferida, porque a nota pode estar chegando de outro aparelho); `end_ranks` dá as posições do fim da lista para várias tarefas de uma vez.
+- Comando Tauri `tasks_from_note`, `api.tasksFromNote` e os tipos `Task.link`, `NewTaskPlace.note` e `NoteTasksAdded`.
+- `src/components/NoteTasks.tsx`: o painel "Tarefas da nota" (resumo, "Criar das caixas" depois de gravar o que foi digitado, lista com concluir e reabrir, linha para nova tarefa ligada, resultado em região viva); `madeText` monta a frase do resultado. `DocEditor.tsx` mostra o painel e liga o botão "Criar tarefas" do `ToolsDialog.tsx`, que só aparece num rascunho da **Lista de tarefas**.
+- `TasksView.tsx`: o chip da nota ligada (abre a nota; "Nota fora do cofre" quando ela não está mais lá) e "Desligar" no editor; os títulos das notas só são lidos quando alguma tarefa está ligada. `Workspace.tsx`: `openFromAll` abre a nota em "Todas as notas".
+- O espaço de nomes `notetasks` nos quatro idiomas, `tools:make_tasks` e os ícones `description`, `keyboard_arrow_up`, `link_off` e `task_alt`.
+- `docs/PLANEJADOR.md`: seção 11 (ligação com as notas e com o Assistente).
+- Testes: 4 do leitor de caixas em `qn-planner`, 5 de integração no núcleo (caixas viram tarefas uma vez só, caixa sem título pulada sem derrubar as outras, só nota do cofre pode ser ligada, tarefa digitada sob a nota e desligada, ligação a nota que foi para a lixeira mantida depois de reabrir o cofre), 1 do formato do comando em `backend.rs`, 4 do painel em `NoteTasks.test.tsx`, 1 do botão do Assistente em `ToolsDialog.test.tsx` e 2 da aba Tarefas (chip, abrir e desligar; nenhuma leitura de notas sem ligação).
+
+### Mudado
+
+- `crates/qn-ask/src/tools.rs`: `task_line` passou a usar o leitor de `qn-planner`, para a nota e o Assistente entenderem uma linha do mesmo jeito.
+- `src/lib/taskList.ts`: `useDayLabel` saiu de `TasksView.tsx` para ser usado também pelo painel da nota.
+- `docs/PLANO-DE-MATURIDADE.md`: a entrega 5 da fase 13 marcada como feita.
+- READMEs nos quatro idiomas: a linha "Tarefas nas notas" na tabela do que já funciona.
+
 ## [v0.9.71] - 2026-12-08
 
 ### Em linguagem simples

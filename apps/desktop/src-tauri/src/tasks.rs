@@ -13,7 +13,7 @@
 
 use qn_core::planner::pomodoro::{Phase, Settings};
 use qn_core::planner::{Completion, Date, Lang, QuickTask, Task, quick};
-use qn_core::{NewTaskPlace, PomodoroView, TaskList, TaskMove, now_ms};
+use qn_core::{NewTaskPlace, NoteTasksAdded, PomodoroView, TaskList, TaskMove, now_ms};
 
 use crate::backend::{Backend, CmdResult};
 use crate::msg::Msg;
@@ -49,6 +49,20 @@ impl Backend {
     ) -> CmdResult<Task> {
         let today = day(today)?;
         self.change(|ws| ws.add_task(line, today, Lang::from_tag(lang), place))
+    }
+
+    /// Turns the open boxes of `text` (the note on screen, or an
+    /// "Assistente" task list) into tasks linked to note `note`; boxes the
+    /// note already has as tasks are skipped.
+    pub fn tasks_from_note(
+        &self,
+        note: &str,
+        text: &str,
+        today: &str,
+        lang: &str,
+    ) -> CmdResult<NoteTasksAdded> {
+        let today = day(today)?;
+        self.change(|ws| ws.add_note_tasks(note, text, today, Lang::from_tag(lang)))
     }
 
     /// Saves a task as edited in the tab: `shown` is the task as the editor

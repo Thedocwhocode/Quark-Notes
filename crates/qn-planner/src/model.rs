@@ -90,6 +90,11 @@ pub struct Task {
     /// primeira.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub column: Option<String>,
+    /// A nota a que a tarefa está ligada (o id dela), quando há uma. Uma
+    /// versão antiga que não conhece o campo o ignora ao ler e nunca o
+    /// apaga, porque cada campo é gravado à parte.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
 }
 
 /// O que aconteceu ao concluir uma tarefa. Vai para a tela como

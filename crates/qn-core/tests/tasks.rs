@@ -5,7 +5,7 @@
 mod common;
 
 use common::{FAST, PW, fresh};
-use qn_core::planner::{Completion, Date, Lang, Time};
+use qn_core::planner::{self, Completion, Date, Lang, Time};
 use qn_core::*;
 
 /// A calendar day, for short tests.
@@ -368,4 +368,183 @@ fn the_planned_hours_of_the_day_are_kept_and_checked() {
     let mut ws = Workspace::unlock(dir.path(), PW).unwrap();
     let day = ws.tasks(today()).unwrap().day;
     assert_eq!((day.start, day.end), (hm(8, 30), hm(18, 0)));
+}
+
+// ── Links to notes (deliverable 5) ──────────────────────────────────────
+
+/// The tasks linked to `note`, by title, in list order.
+fn linked(ws: &mut Workspace, note: &str) -> Vec<String> {
+    ws.tasks(today())
+        .unwrap()
+        .tasks
+        .into_iter()
+        .filter(|t| t.link.as_deref() == Some(note))
+        .map(|t| t.title)
+        .collect()
+}
+
+#[test]
+fn a_notes_open_boxes_become_linked_tasks_once() {
+    let (_d, mut ws) = fresh();
+    let note = ws.create_note(None, NoteKind::Doc).unwrap().id;
+    add(&mut ws, "Antes");
+    let text = "# Plano\n- [ ] Ler o capítulo até sexta\n- [x] Marcar a banca\n\
+                ```\n- [ ] exemplo\n```\n- [ ] Escrever #Tese";
+    let made = ws.add_note_tasks(&note, text, today(), Lang::Pt).unwrap();
+    assert_eq!(made.added.len(), 2);
+    assert_eq!((made.skipped, made.over), (0, 0));
+    // Each box is read like a quick-entry line, and lands after the list.
+    assert_eq!(made.added[0].title, "Ler o capítulo");
+    assert_eq!(made.added[0].due, Some(day(2026, 12, 11)));
+    assert_eq!(made.added[1].project.as_deref(), Some("Tese"));
+    let all: Vec<String> = ws
+        .tasks(today())
+        .unwrap()
+        .tasks
+        .into_iter()
+        .map(|t| t.title)
+        .collect();
+    assert_eq!(all, vec!["Antes", "Ler o capítulo", "Escrever"]);
+    // Pressing again makes nothing new, even after one is done; a new box
+    // is the only one added.
+    ws.complete_task(&made.added[0].id, today()).unwrap();
+    let again = ws
+        .add_note_tasks(&note, &format!("{text}\n- [ ] Revisar"), today(), Lang::Pt)
+        .unwrap();
+    assert_eq!(again.added.len(), 1);
+    assert_eq!(again.skipped, 2);
+    assert_eq!(
+        linked(&mut ws, &note),
+        vec!["Ler o capítulo", "Escrever", "Revisar"]
+    );
+    // One in the trash no longer counts: its box makes a task again.
+    ws.trash_task(&again.added[0].id, today()).unwrap();
+    let back = ws
+        .add_note_tasks(&note, "- [ ] Revisar", today(), Lang::Pt)
+        .unwrap();
+    assert_eq!(back.added.len(), 1);
+}
+
+#[test]
+fn a_full_page_of_boxes_lands_in_order_up_to_the_cap() {
+    let (_d, mut ws) = fresh();
+    let note = ws.create_note(None, NoteKind::Doc).unwrap().id;
+    add(&mut ws, "Antes");
+    let text: String = (0..planner::checklist::MAX_ITEMS + 3)
+        .map(|i| format!("- [ ] Item {i:03}\n"))
+        .collect();
+    let made = ws.add_note_tasks(&note, &text, today(), Lang::Pt).unwrap();
+    assert_eq!(made.added.len(), planner::checklist::MAX_ITEMS);
+    assert_eq!(made.over, 3);
+    // Every new task is ranked after the one before it, in page order, and
+    // the ranks stay short enough to drag between later.
+    let titles: Vec<String> = ws
+        .tasks(today())
+        .unwrap()
+        .tasks
+        .into_iter()
+        .map(|t| t.title)
+        .collect();
+    let mut want = vec!["Antes".to_owned()];
+    want.extend((0..planner::checklist::MAX_ITEMS).map(|i| format!("Item {i:03}")));
+    assert_eq!(titles, want);
+    assert!(made.added.windows(2).all(|w| w[0].rank < w[1].rank));
+    assert!(
+        made.added
+            .iter()
+            .all(|t| planner::rank::has_room(t.rank.as_deref().unwrap()))
+    );
+}
+
+#[test]
+fn a_box_without_a_title_is_skipped_not_fatal() {
+    let (_d, mut ws) = fresh();
+    let note = ws.create_note(None, NoteKind::Doc).unwrap().id;
+    let long = "x".repeat(MAX_TASK_TITLE + 1);
+    let text = format!("- [ ] amanhã p1\n- [ ] {long}\n- [ ] Ler");
+    let made = ws.add_note_tasks(&note, &text, today(), Lang::Pt).unwrap();
+    assert_eq!(made.added.len(), 1);
+    assert_eq!(made.skipped, 2);
+    // A text with no open box adds nothing and writes nothing.
+    let none = ws
+        .add_note_tasks(&note, "Só texto", today(), Lang::Pt)
+        .unwrap();
+    assert!(none.added.is_empty());
+}
+
+#[test]
+fn only_a_note_in_the_vault_can_be_linked() {
+    let (_d, mut ws) = fresh();
+    let missing = "00000000-0000-4000-8000-000000000000";
+    assert!(matches!(
+        ws.add_note_tasks(missing, "- [ ] Ler", today(), Lang::Pt),
+        Err(CoreError::NotFound(_))
+    ));
+    let gone = ws.create_note(None, NoteKind::Doc).unwrap().id;
+    ws.trash_note(&gone).unwrap();
+    assert!(matches!(
+        ws.add_note_tasks(&gone, "- [ ] Ler", today(), Lang::Pt),
+        Err(CoreError::Invalid(_))
+    ));
+    let place = NewTaskPlace {
+        note: Some("../não é um id".into()),
+        ..NewTaskPlace::default()
+    };
+    assert!(ws.add_task("Ler", today(), Lang::Pt, place).is_err());
+    assert!(ws.tasks(today()).unwrap().tasks.is_empty());
+}
+
+#[test]
+fn a_task_typed_under_a_note_is_linked_and_can_be_unlinked() {
+    let (_d, mut ws) = fresh();
+    let note = ws.create_note(None, NoteKind::Doc).unwrap().id;
+    let place = NewTaskPlace {
+        note: Some(note.clone()),
+        ..NewTaskPlace::default()
+    };
+    let t = ws.add_task("Ler amanhã", today(), Lang::Pt, place).unwrap();
+    assert_eq!(t.link.as_deref(), Some(note.as_str()));
+    // Linking to another note checks that note; unlinking always works.
+    let other = ws.create_note(None, NoteKind::Doc).unwrap().id;
+    let moved = qn_core::planner::Task {
+        link: Some(other.clone()),
+        ..t.clone()
+    };
+    let moved = ws.update_task(t, moved).unwrap();
+    assert_eq!(moved.link.as_deref(), Some(other.as_str()));
+    let bad = qn_core::planner::Task {
+        link: Some("00000000-0000-4000-8000-000000000000".into()),
+        ..moved.clone()
+    };
+    assert!(ws.update_task(moved.clone(), bad).is_err());
+    let free = qn_core::planner::Task {
+        link: None,
+        ..moved.clone()
+    };
+    assert_eq!(ws.update_task(moved, free).unwrap().link, None);
+    assert!(linked(&mut ws, &other).is_empty());
+}
+
+#[test]
+fn a_link_to_a_note_trashed_later_is_kept_and_survives_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let note;
+    {
+        let (mut ws, _) = Workspace::create(dir.path(), PW, FAST).unwrap();
+        note = ws.create_note(None, NoteKind::Doc).unwrap().id;
+        ws.add_note_tasks(&note, "- [ ] Ler", today(), Lang::Pt)
+            .unwrap();
+        // The note goes to the trash: the task keeps its link (the screen
+        // says the note is gone and offers to unlink), and edits that do
+        // not touch the link still save.
+        ws.trash_note(&note).unwrap();
+        let t = ws.tasks(today()).unwrap().tasks.remove(0);
+        let edited = qn_core::planner::Task {
+            title: "Ler tudo".into(),
+            ..t.clone()
+        };
+        ws.update_task(t, edited).unwrap();
+    }
+    let mut ws = Workspace::unlock(dir.path(), PW).unwrap();
+    assert_eq!(linked(&mut ws, &note), vec!["Ler tudo"]);
 }

@@ -3,7 +3,8 @@
 // passage the person asks for. The draft is shown first and changes
 // nothing until the person picks where it goes: into the note, as one
 // edit of the editor's own that Ctrl+Z takes back, or into a new note
-// beside this one, which names it on its last line.
+// beside this one, which names it on its last line. A task list can also
+// become real tasks, linked to the note (phase 13, deliverable 5).
 import { useState } from "react";
 import { Alert, Button, Dialog, Segmented, TextField } from "../ui";
 import { useApi } from "../lib/context";
@@ -24,6 +25,7 @@ export function ToolsDialog({
   onClose,
   onInsert,
   onNoteMade,
+  onTasks,
 }: {
   /** The note the tools read; the dialog is open while it is set. */
   noteId: string | null;
@@ -34,6 +36,8 @@ export function ToolsDialog({
   onInsert: (text: string) => void;
   /** A new note was made from the draft. */
   onNoteMade: (made: NoteSummary) => void;
+  /** Turns a task-list draft into real tasks linked to the note; no button without it. */
+  onTasks?: (text: string) => void;
 }) {
   const api = useApi();
   const { t, locale } = useT();
@@ -103,6 +107,11 @@ export function ToolsDialog({
             <Button variant="outlined" disabled={saving} onClick={() => void save()}>
               {t("tools:new_note")}
             </Button>
+            {onTasks && draft.tool === "tasks" && (
+              <Button variant="outlined" disabled={saving} onClick={() => onTasks(draft.text)}>
+                {t("tools:make_tasks")}
+              </Button>
+            )}
             <Button variant="filled" disabled={saving || !canInsert} onClick={() => onInsert(draft.text)}>
               {t("tools:insert")}
             </Button>

@@ -1239,6 +1239,12 @@ Postgres), na VPS da fase 0, com domínio próprio.
    ligados a uma tarefa somam no tempo gasto contra a estimativa, e os sem tarefa contam só
    para o dia. O texto está na seção 10 de [PLANEJADOR.md](PLANEJADOR.md).
 5. Ligação com as notas e com o Assistente.
+   *Feito na v0.9.72:* uma tarefa pode ser ligada a uma nota; cada nota mostra no topo as
+   tarefas ligadas, com concluir e uma linha para criar mais; "Criar das caixas"
+   transforma as caixas `- [ ]` da nota em tarefas ligadas num clique, sem repetir as
+   que já existem; a **Lista de tarefas** do Assistente vira tarefas com "Criar tarefas";
+   a aba Tarefas mostra a nota ligada, abre a nota e desliga. O texto está na seção 11 de
+   [PLANEJADOR.md](PLANEJADOR.md).
 6. Gerador de QR code.
 7. Encurtador de link (`qn-link`) e a página que abre o link cifrado; entra depois da
    fase 0, porque precisa da VPS e de um domínio.

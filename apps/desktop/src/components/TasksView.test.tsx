@@ -7,7 +7,7 @@ import { fakeApi } from "../test/app";
 import { drag, task } from "../test/tasks";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
-import type { QuickTask, Task, TaskList } from "../lib/types";
+import type { NoteSummary, QuickTask, Task, TaskList } from "../lib/types";
 
 /** What the planner would read from a line, with nothing but the title. */
 const quick = (title: string, more: Partial<QuickTask> = {}): QuickTask => ({
@@ -24,7 +24,7 @@ const quick = (title: string, more: Partial<QuickTask> = {}): QuickTask => ({
 });
 
 /** Shows the tab over a list that the given calls can change. */
-function show(start: TaskList, extra: Partial<Api> = {}) {
+function show(start: TaskList, extra: Partial<Api> = {}, onOpenNote?: (id: string) => void) {
   let list = start;
   const api = fakeApi({
     tasksList: vi.fn(() => Promise.resolve(list)),
@@ -33,13 +33,13 @@ function show(start: TaskList, extra: Partial<Api> = {}) {
   });
   const view = render(
     <ApiContext.Provider value={api}>
-      <TasksView version={0} />
+      <TasksView version={0} onOpenNote={onOpenNote} />
     </ApiContext.Provider>,
   );
   const rerender = (version: number) =>
     view.rerender(
       <ApiContext.Provider value={api}>
-        <TasksView version={version} />
+        <TasksView version={version} onOpenNote={onOpenNote} />
       </ApiContext.Provider>,
     );
   return { api, set: (l: TaskList) => (list = l), rerender };
@@ -297,5 +297,40 @@ describe("tasks tab", () => {
     expect(screen.getByShadowText("25 minutos gastos")).toBeTruthy();
     // Over the estimate.
     expect(screen.getByShadowText("15 de 10 min")).toBeTruthy();
+  });
+
+  it("names a task's linked note, opens it and unlinks it", async () => {
+    const t = task("a", { title: "Ler", link: "n1" });
+    const gone = task("b", { title: "Outra", link: "n9" });
+    const tasksUpdate = vi.fn((_shown: Task, x: Task) => Promise.resolve(x));
+    const notes = vi.fn(() => Promise.resolve([{ id: "n1", title: "Capítulo 2" } as NoteSummary]));
+    const onOpenNote = vi.fn();
+    show({ tasks: [t, gone], projects: [], focus_min: {}, day: DAY }, { tasksUpdate, notes }, onOpenNote);
+    // The click lands on the chip's inner button, as a real one does.
+    const chip = await screen.findByShadowRole("button", { name: "Capítulo 2" });
+    chip.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, composed: true }));
+    expect(onOpenNote).toHaveBeenCalledWith("n1");
+    expect(notes).toHaveBeenCalledWith(null);
+    // A note that is not in the vault is named as such, with nothing to open.
+    expect(screen.getByShadowText("Nota fora do cofre")).toBeTruthy();
+    fireEvent.click(screen.getByShadowRole("button", { name: "Ler" }));
+    const form = await screen.findByRole("form", { name: "Editar \"Ler\"" });
+    fireEvent.click(within(form).getByShadowRole("button", { name: "Desligar" }));
+    await waitFor(() => expect(tasksUpdate).toHaveBeenCalledWith(t, { ...t, link: null }));
+  });
+
+  it("calls no link missing when the note titles could not be read", async () => {
+    const notes = vi.fn(() => Promise.reject(new Error("offline")));
+    show({ tasks: [task("a", { title: "Ler", link: "n1" })], projects: [], focus_min: {}, day: DAY }, { notes });
+    await screen.findByShadowText("Ler");
+    await waitFor(() => expect(notes).toHaveBeenCalled());
+    expect(screen.queryByShadowText("Nota fora do cofre")).toBeNull();
+  });
+
+  it("does not read the notes while no task is linked", async () => {
+    const notes = vi.fn(() => Promise.resolve([] as NoteSummary[]));
+    show({ tasks: [task("a", { title: "Ler" })], projects: [], focus_min: {}, day: DAY }, { notes });
+    await screen.findByShadowText("Ler");
+    expect(notes).not.toHaveBeenCalled();
   });
 });

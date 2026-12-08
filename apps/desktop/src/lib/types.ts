@@ -772,6 +772,8 @@ export interface Task {
   rank?: string | null;
   /** Board column within its project; none means the first column. */
   column?: string | null;
+  /** The note it is linked to, by id. */
+  link?: string | null;
 }
 
 /** A warning about the quick-entry line, shown under the field. */
@@ -860,6 +862,18 @@ export interface NewTaskPlace {
   project?: string | null;
   parent?: string | null;
   column?: string | null;
+  /** The note it was typed under: the task is linked to it. */
+  note?: string | null;
+}
+
+/** What turning a text's open boxes into tasks did (`qn_core::NoteTasksAdded`). */
+export interface NoteTasksAdded {
+  /** The tasks made, in the order of the page. */
+  added: Task[];
+  /** Boxes the note already had as tasks, or with no title of their own. */
+  skipped: number;
+  /** Open boxes past the cap of 100, not read. */
+  over: number;
 }
 
 /** Where a dragged task lands. */

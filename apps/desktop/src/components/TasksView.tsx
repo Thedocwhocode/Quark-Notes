@@ -4,10 +4,10 @@
 // board, subtasks with their progress, and drag to reorder (with "up" and
 // "down" for the keyboard). Everything is kept in the vault, encrypted, and
 // reaches the other devices through sync; `version` changes when it did.
-import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type DragEvent, type FormEvent, type ReactNode, type SetStateAction } from "react";
+import { useEffect, useMemo, useRef, useState, type Dispatch, type DragEvent, type FormEvent, type ReactNode, type SetStateAction } from "react";
 import { Alert, Button, Checkbox, Chip, IconButton, Segmented, Select, TextField } from "../ui";
 import { useApi } from "../lib/context";
-import { type Run, useTaskList } from "../lib/taskList";
+import { type Run, useDayLabel, useTaskList } from "../lib/taskList";
 import { getLocale, useT } from "../i18n";
 import type { NewTaskPlace, Priority, ProjectView, QuickTask, Task, TaskMove } from "../lib/types";
 import {
@@ -52,26 +52,37 @@ interface Ctx {
   dragging: { current: string | null };
   /** Minutes the Pomodoro focused on each task, added to its own time spent. */
   focus: Record<string, number>;
+  /** The title of each note in the vault (not in the trash), for linked tasks; null
+   * until they were read, so a link is not called missing before that. */
+  noteTitles: Map<string, string> | null;
+  /** Opens a linked note; no button without it. */
+  onOpenNote?: (id: string) => void;
 }
 
-/** A day as the person reads it: "hoje", "amanhã" or a short date in their language. */
-function useDayLabel() {
-  const { t } = useT();
-  return useCallback(
-    (day: string, today: string) => {
-      if (day === today) return t("tasks:today");
-      const [y, m, d] = day.split("-").map(Number);
-      const date = new Date(y, m - 1, d);
-      const tomorrow = new Date(Number(today.slice(0, 4)), Number(today.slice(5, 7)) - 1, Number(today.slice(8, 10)) + 1);
-      if (date.getTime() === tomorrow.getTime()) return t("tasks:tomorrow");
-      return new Intl.DateTimeFormat(getLocale(), { weekday: "short", day: "numeric", month: "short" }).format(date);
-    },
-    [t],
-  );
+/** The titles of the notes in the vault, by id, read only while some task is linked to
+ * a note (and again when `version` changes). A note in the trash or deleted is missing:
+ * its tasks say so and offer to unlink. Null until a read succeeded, so a slow or failed
+ * read never calls every link missing. */
+function useNoteTitles(needed: boolean, version: number): Map<string, string> | null {
+  const api = useApi();
+  const [titles, setTitles] = useState<Map<string, string> | null>(null);
+  useEffect(() => {
+    if (!needed) return;
+    let alive = true;
+    api.notes(null).then(
+      (notes) => alive && setTitles(new Map(notes.map((n) => [n.id, n.title]))),
+      () => undefined,
+    );
+    return () => {
+      alive = false;
+    };
+  }, [api, needed, version]);
+  return titles;
 }
 
-/** The tab. `version` changes when sync brought changes from another device. */
-export function TasksView({ version }: { version: number }) {
+/** The tab. `version` changes when sync brought changes from another device;
+ * `onOpenNote` opens a task's linked note. */
+export function TasksView({ version, onOpenNote }: { version: number; onOpenNote?: (id: string) => void }) {
   const api = useApi();
   const { t } = useT();
   const { list, error, today, run } = useTaskList(version);
@@ -85,7 +96,8 @@ export function TasksView({ version }: { version: number }) {
   const tasks = useMemo(() => list?.tasks ?? [], [list]);
   const kids = useMemo(() => childrenMap(tasks), [tasks]);
   const focus = useMemo(() => list?.focus_min ?? {}, [list]);
-  const ctx: Ctx = { tasks, kids, today, run, editing, setEditing, addingTo, setAddingTo, dragging, focus };
+  const noteTitles = useNoteTitles(tasks.some((task) => !!task.link), version);
+  const ctx: Ctx = { tasks, kids, today, run, editing, setEditing, addingTo, setAddingTo, dragging, focus, noteTitles, onOpenNote };
   const project = view.kind === "project" ? (list?.projects.find((p) => p.path === view.path) ?? { path: view.path, board: false, columns: [] }) : null;
 
   const title =
@@ -352,6 +364,7 @@ function TaskLine({ ctx, task, siblings, onStep }: { ctx: Ctx; task: Task; sibli
         {(task.labels ?? []).map((l) => (
           <Chip key={l} label={`@${l}`} outlined />
         ))}
+        {task.link && <LinkChip ctx={ctx} link={task.link} />}
         {spent > 0 && (
           <Chip
             label={task.estimate_min ? t("tasks:spent_of", { spent, estimate: task.estimate_min }) : t("tasks:spent", { count: spent })}
@@ -384,6 +397,22 @@ function TaskLine({ ctx, task, siblings, onStep }: { ctx: Ctx; task: Task; sibli
         </div>
       )}
     </div>
+  );
+}
+
+/** The note a task is linked to: its title, a click opens it. A note not in the vault
+ * (in the trash, deleted, or not here yet from another device) is named as such. */
+function LinkChip({ ctx, link }: { ctx: Ctx; link: string }) {
+  const { t } = useT();
+  // The titles not read yet: say nothing rather than a warning that may be wrong.
+  if (!ctx.noteTitles) return null;
+  const title = ctx.noteTitles.get(link);
+  if (title === undefined) return <Chip icon="description" label={t("notetasks:link_missing")} tone="warning" outlined />;
+  const label = title.trim() || t("notetasks:untitled");
+  return ctx.onOpenNote ? (
+    <Chip icon="description" label={label} title={t("notetasks:open_note", { title: label })} onClick={() => ctx.onOpenNote?.(link)} outlined />
+  ) : (
+    <Chip icon="description" label={label} outlined />
   );
 }
 
@@ -541,6 +570,17 @@ function TaskEditor({ ctx, task: live }: { ctx: Ctx; task: Task }) {
           options={PRIORITIES.map((p) => ({ value: p, label: t(`tasks:priority_${p}`) }))}
         />
       </div>
+      {live.link && (
+        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <span className="qn-caption qn-muted">{t("notetasks:linked_to")}</span>
+          <LinkChip ctx={ctx} link={live.link} />
+          {/* Unlinking saves at once; the draft keeps its own base, where the
+              link is unchanged, so saving it later does not link it again. */}
+          <Button icon="link_off" onClick={() => void ctx.run(() => api.tasksUpdate(live, { ...live, link: null }))}>
+            {t("notetasks:unlink")}
+          </Button>
+        </div>
+      )}
       <div style={{ display: "flex", gap: 8 }}>
         <TextField label={t("tasks:field_labels")} value={draft.labels} onValue={set("labels")} style={{ flex: 1 }} />
         <TextField label={t("tasks:field_project")} value={draft.project} onValue={set("project")} maxLength={200} style={{ flex: 1 }} />

@@ -25,5 +25,6 @@
   "insert": "Inserir na nota",
   "inserted": "Rascunho inserido na nota. Ctrl+Z desfaz.",
   "made": "Nota nova criada: abri a nota.",
-  "made_listed": "Nota nova criada: ela está na lista de notas."
+  "made_listed": "Nota nova criada: ela está na lista de notas.",
+  "make_tasks": "Criar tarefas"
 }

@@ -19,7 +19,10 @@ const made: NoteSummary = {
   trashed: false,
 };
 
-function show(noteTool: Api["noteTool"], { canInsert = true, status = ready, extra = {} as Partial<Api> } = {}) {
+function show(
+  noteTool: Api["noteTool"],
+  { canInsert = true, status = ready, extra = {} as Partial<Api>, onTasks = undefined as ((text: string) => void) | undefined } = {},
+) {
   let emit: (e: AskEvent) => void = () => {};
   const onInsert = vi.fn();
   const onNoteMade = vi.fn();
@@ -37,7 +40,7 @@ function show(noteTool: Api["noteTool"], { canInsert = true, status = ready, ext
   } as unknown as Api;
   render(
     <ApiContext.Provider value={api}>
-      <ToolsDialog noteId="n1" canInsert={canInsert} onClose={onClose} onInsert={onInsert} onNoteMade={onNoteMade} />
+      <ToolsDialog noteId="n1" canInsert={canInsert} onClose={onClose} onInsert={onInsert} onNoteMade={onNoteMade} onTasks={onTasks} />
     </ApiContext.Provider>,
   );
   return { api, onInsert, onNoteMade, onClose, emit: (e: AskEvent) => act(() => emit(e)) };
@@ -77,6 +80,23 @@ describe("assistant dialog", () => {
     await waitFor(() => expect(onNoteMade).toHaveBeenCalledWith(made));
     expect(api.noteToolSave).toHaveBeenCalledWith("n1", "tasks", "- [ ] Enviar", "pt-BR");
     expect(onInsert).not.toHaveBeenCalled();
+  });
+
+  it("turns a task list into tasks only from a task-list draft", async () => {
+    const noteTool = vi.fn((_id: string, tool: string) =>
+      Promise.resolve({ text: tool === "tasks" ? "- [ ] Enviar\n- [x] Feito" : "Um resumo.", cut: false }),
+    );
+    const onTasks = vi.fn();
+    show(noteTool, { onTasks });
+    // A summary draft has no such button.
+    fireEvent.click(await writeButton());
+    await screen.findByShadowText("Um resumo.");
+    expect(screen.queryByShadowRole("button", { name: "Criar tarefas" })).toBeNull();
+    fireEvent.click(screen.getByShadowRole("button", { name: "Refazer" }));
+    fireEvent.click(screen.getByShadowRole("button", { name: "Lista de tarefas" }));
+    fireEvent.click(await writeButton());
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Criar tarefas" }));
+    expect(onTasks).toHaveBeenCalledWith("- [ ] Enviar\n- [x] Feito");
   });
 
   it("a passage waits for a request of the right size, sent on one go", async () => {

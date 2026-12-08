@@ -36,6 +36,7 @@ import type {
   Fact,
   Completion,
   NewTaskPlace,
+  NoteTasksAdded,
   QuickTask,
   Task,
   TaskList,
@@ -236,6 +237,9 @@ export const api = {
   tasksList: (today: string) => invoke<TaskList>("tasks_list", { today }),
   tasksAdd: (line: string, today: string, lang: string, place: NewTaskPlace) =>
     invoke<Task>("tasks_add", { line, today, lang, place }),
+  /** Turns the open boxes ("- [ ] ...") of `text` into tasks linked to `note`; boxes the note already has as tasks are skipped. */
+  tasksFromNote: (note: string, text: string, today: string, lang: string) =>
+    invoke<NoteTasksAdded>("tasks_from_note", { note, text, today, lang }),
   /** Saves an edit: `shown` is the task as the editor opened it, so only the changed fields are written. */
   tasksUpdate: (shown: Task, edited: Task) => invoke<Task>("tasks_update", { shown, edited }),
   /** A repeating task comes back with its next date instead of done. */

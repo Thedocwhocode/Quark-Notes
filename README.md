@@ -176,6 +176,7 @@ Como as chaves se encaixam, o que o servidor vê e como cada ataque é barrado:
 | **Tarefas** | Entrada rápida de uma linha nos quatro idiomas, Entrada, Próximos, projetos em lista ou quadro Kanban, subtarefas, repetições e lixeira de 30 dias, tudo cifrado e sincronizado. |
 | **Hoje** | A agenda do dia: arraste uma tarefa para a grade de 15 minutos para reservar a hora, puxe a borda do bloco para mudar a duração e veja numa barra se o dia ainda cabe nas horas planejadas; também em semana. |
 | **Pomodoro** | Foco de 25 minutos e pausas de 5 e 15, com tempos ajustáveis; ligue um foco a uma tarefa e o tempo vai para ela, contra a estimativa. O relógio roda no cofre, então fechar a janela não perde a conta. |
+| **Tarefas nas notas** | Cada nota mostra as tarefas ligadas a ela; as caixas `- [ ]` viram tarefas num clique, sem repetir, e a Lista de tarefas do Assistente também. Na aba Tarefas, um clique na tarefa abre a nota de onde ela veio. |
 | **Segurança** | Cofre SQLCipher, hierarquia de chaves com Argon2id e HKDF, frase de recuperação BIP39, senhas apagadas da memória. |
 | **Sincronização** | Opcional, por WebSocket, com aparelhos vinculados por frase, revogação e poda do histórico. |
 | **Compartilhamento** | Por nota, com papéis, contatos verificados e troca de chave ao remover alguém. |

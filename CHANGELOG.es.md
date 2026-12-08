@@ -11,6 +11,14 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.72: tareas dentro de tus notas
+
+- **Cada nota muestra las tareas que salieron de ella.** Arriba de toda nota de texto ahora está "Tareas de la nota", con cuántas ya están hechas. Un clic abre la lista: puedes completar o reabrir cada tarea ahí mismo y escribir una nueva, que nace vinculada a la nota. Es el pósit pegado en la página del cuaderno: la tarea vive en la agenda, pero la página sabe cuáles salieron de ella.
+- **Las casillas de la nota se vuelven tareas en un clic.** ¿Escribiste `- [ ] Leer el capítulo 2` en la nota? El botón "Crear de las casillas" convierte cada casilla abierta en una tarea vinculada a la nota, al final de la lista. Cada línea se lee como la entrada rápida, así que "hasta el viernes" y "#Tesis" se vuelven fecha y proyecto. Pulsarlo otra vez no repite nada: una casilla que la nota ya tiene como tarea se salta. Las casillas marcadas (`- [x]`) y las que están dentro de un bloque de código quedan fuera, y el texto de la nota nunca cambia. Es como resaltar los pendientes del cuaderno y copiarlos a la agenda sin arrancar la página.
+- **La Lista de tareas del Asistente se vuelve tareas de verdad.** Cuando el Asistente arma una **Lista de tareas** de una nota, el borrador gana el botón "Crear tareas": las líneas abiertas se vuelven tareas vinculadas a esa nota, con la misma regla, sin copiar y pegar.
+- **En la pestaña Tareas, la nota queda a la vista.** Una tarea vinculada muestra el título de la nota de donde vino; un clic abre la nota. En el editor de la tarea, "Desvincular" quita el vínculo. Si la nota fue a la papelera, la tarea sigue y avisa "Nota fuera de la bóveda".
+- **Otra vez, no hace falta actualizar servidor y dispositivos a la vez.** El vínculo con la nota es un campo nuevo de la tarea, que una app en la v0.9.71 simplemente ignora y conserva, como un lector que se salta una nota al pie que no entiende. El protocolo de sincronización sigue en la versión 15.
+
 ### v0.9.71: la pestaña Pomodoro, un temporizador de enfoque ligado a tus tareas
 
 - **Llegó la pestaña Pomodoro, el temporizador de enfoque.** En la barra lateral, justo debajo de "Tareas", ahora está "Pomodoro". Muestra el reloj en números grandes, la fase en la que estás y tres botones: enfocar 25 minutos, pausa de 5 y pausa larga de 15. El botón de la fase sugerida se destaca (pausa después de un enfoque, enfoque después de una pausa), y cada cuatro enfoques completos la sugerencia pasa a ser la pausa larga. Es el temporizador de cocina con forma de tomate que da nombre a la técnica.

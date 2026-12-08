@@ -73,7 +73,8 @@ pub use sync::{
 };
 pub use tasks::{
     DayHours, FocusDay, MAX_BOARD_COLUMNS, MAX_TASK_LABELS, MAX_TASK_NAME, MAX_TASK_NOTE,
-    MAX_TASK_TITLE, NewTaskPlace, PomodoroView, ProjectView, TaskList, TaskMove, TimerView,
+    MAX_TASK_TITLE, NewTaskPlace, NoteTasksAdded, PomodoroView, ProjectView, TaskList, TaskMove,
+    TimerView,
 };
 pub use workspace::{NoteContent, NoteSummary, SearchHit, Workspace};
 
