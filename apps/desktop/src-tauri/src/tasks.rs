@@ -5,9 +5,15 @@
 //!
 //! The window passes "today" as its own calendar day: the planner reads no
 //! clock, so a day is the day of whoever is typing, wherever they are.
+//!
+//! The Pomodoro (deliverable 4) is the one place the system clock is read:
+//! here, at each call, so the window's clock never decides how much was
+//! focused. The window only passes its time zone, for the day a focus
+//! lands on.
 
+use qn_core::planner::pomodoro::{Phase, Settings};
 use qn_core::planner::{Completion, Date, Lang, QuickTask, Task, quick};
-use qn_core::{NewTaskPlace, TaskList, TaskMove};
+use qn_core::{NewTaskPlace, PomodoroView, TaskList, TaskMove, now_ms};
 
 use crate::backend::{Backend, CmdResult};
 use crate::msg::Msg;
@@ -96,5 +102,42 @@ impl Backend {
     /// Sets the planned hours of the day the Today tab plans against.
     pub fn tasks_set_day(&self, day: qn_core::DayHours) -> CmdResult<()> {
         self.change(|ws| ws.set_day_hours(day))
+    }
+
+    /// The Pomodoro now; a phase that ended is closed and its focus
+    /// recorded. `offset_min` is the window's time zone, minutes east of
+    /// UTC.
+    pub fn pomodoro(&self, offset_min: i32) -> CmdResult<PomodoroView> {
+        self.change(|ws| ws.pomodoro(now_ms(), offset_min))
+    }
+
+    /// Starts a phase, a focus optionally on an open task.
+    pub fn pomodoro_start(
+        &self,
+        phase: Phase,
+        task: Option<String>,
+        offset_min: i32,
+    ) -> CmdResult<PomodoroView> {
+        self.change(|ws| ws.pomodoro_start(phase, task, now_ms(), offset_min))
+    }
+
+    /// Pauses the phase running.
+    pub fn pomodoro_pause(&self, offset_min: i32) -> CmdResult<PomodoroView> {
+        self.change(|ws| ws.pomodoro_pause(now_ms(), offset_min))
+    }
+
+    /// Resumes the phase paused.
+    pub fn pomodoro_resume(&self, offset_min: i32) -> CmdResult<PomodoroView> {
+        self.change(|ws| ws.pomodoro_resume(now_ms(), offset_min))
+    }
+
+    /// Stops the phase; a focus keeps the whole minutes already focused.
+    pub fn pomodoro_stop(&self, offset_min: i32) -> CmdResult<PomodoroView> {
+        self.change(|ws| ws.pomodoro_stop(now_ms(), offset_min))
+    }
+
+    /// Sets the Pomodoro's times (each clamped into its range).
+    pub fn pomodoro_set(&self, settings: Settings) -> CmdResult<()> {
+        self.change(|ws| ws.set_pomodoro_settings(settings))
     }
 }

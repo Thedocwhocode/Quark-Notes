@@ -29,6 +29,8 @@ import { NoteList } from "../components/NoteList";
 import { LibraryView } from "../components/LibraryView";
 import { TasksView } from "../components/TasksView";
 import { TodayView } from "../components/TodayView";
+import { PomodoroView } from "../components/PomodoroView";
+import { usePomodoro } from "../lib/pomodoro";
 import { NameDialog, ConfirmDialog } from "../components/NameDialog";
 import { ReferencesDialog, type LeftNote } from "../components/ReferencesDialog";
 import { PdfDialog } from "../components/PdfDialog";
@@ -144,6 +146,12 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   // chosen or removed there.
   const [askClosed, setAskClosed] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
+  // The Pomodoro lives here, not in its tab, so a phase that ends while
+  // another tab is open still closes on time and is announced.
+  const pomodoro = usePomodoro(tasksVersion, (phase) => setNotice(t(`pomodoro:ended_${phase}`)));
+  // The task lists on screen read again after sync and after a focus was
+  // written to a task here (the time spent on its row changes).
+  const listVersion = tasksVersion + pomodoro.recorded;
   const [devices, setDevices] = useState<DeviceView[] | null>(null);
   // The account's room on the sync server, as the server last said.
   const [usage, setUsage] = useState<SyncUsage | null>(null);
@@ -185,8 +193,8 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         apply();
         return true;
       };
-      // The Tasks and Today tabs read their own list; there are no notes to show.
-      if (at.kind === "tasks" || at.kind === "today") return show(() => setNotes([]));
+      // The planning tabs read their own list; there are no notes to show.
+      if (at.kind === "tasks" || at.kind === "today" || at.kind === "pomodoro") return show(() => setNotes([]));
       try {
         if (at.kind === "search") {
           const hits = await api.search(at.query);
@@ -458,7 +466,9 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
               ? t("sidebar:tasks")
               : place.kind === "today"
                 ? t("sidebar:today")
-                : (folders.find((f) => f.id === place.id)?.name ?? t("workspace:folder"));
+                : place.kind === "pomodoro"
+                  ? t("sidebar:pomodoro")
+                  : (folders.find((f) => f.id === place.id)?.name ?? t("workspace:folder"));
 
   const create = async (kind: NoteKind) => {
     try {
@@ -616,10 +626,17 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         inboxCount={shares.length + handovers.length}
         onSync={() => setSyncOpen(true)}
         onInbox={() => setInboxOpen(true)}
+        pomodoro={pomodoro.countdown}
       />
-      {place.kind === "tasks" || place.kind === "today" ? (
+      {place.kind === "tasks" || place.kind === "today" || place.kind === "pomodoro" ? (
         <div style={{ gridColumn: "2 / span 2", minWidth: 0, height: "100%", background: "var(--md-sys-color-surface-container-low)" }}>
-          {place.kind === "tasks" ? <TasksView version={tasksVersion} /> : <TodayView version={tasksVersion} />}
+          {place.kind === "tasks" ? (
+            <TasksView version={listVersion} />
+          ) : place.kind === "today" ? (
+            <TodayView version={listVersion} />
+          ) : (
+            <PomodoroView pomodoro={pomodoro} version={listVersion} />
+          )}
         </div>
       ) : (
       <>

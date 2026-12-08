@@ -72,13 +72,13 @@ pub use sync::{
     SyncSession, check_server_url, parse_share_code, share_code,
 };
 pub use tasks::{
-    DayHours, MAX_BOARD_COLUMNS, MAX_TASK_LABELS, MAX_TASK_NAME, MAX_TASK_NOTE, MAX_TASK_TITLE,
-    NewTaskPlace, ProjectView, TaskList, TaskMove,
+    DayHours, FocusDay, MAX_BOARD_COLUMNS, MAX_TASK_LABELS, MAX_TASK_NAME, MAX_TASK_NOTE,
+    MAX_TASK_TITLE, NewTaskPlace, PomodoroView, ProjectView, TaskList, TaskMove, TimerView,
 };
 pub use workspace::{NoteContent, NoteSummary, SearchHit, Workspace};
 
 /// Milliseconds since the Unix epoch, or 0 if the clock is before it.
-pub(crate) fn now_ms() -> i64 {
+pub fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)

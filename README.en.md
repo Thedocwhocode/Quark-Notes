@@ -178,6 +178,7 @@ How the keys fit together, what the server sees and how each attack is stopped:
 | **Scientific** | Library per folder, encrypted PDFs in the vault, search inside the PDFs, CSL-JSON records, DOI from Crossref or OpenAlex with permission, optional GROBID, BibTeX and RIS. |
 | **Tasks** | One-line quick entry in four languages, Inbox, Upcoming, projects as a list or a Kanban board, subtasks, repeats and a 30-day trash, all encrypted and synced. |
 | **Today** | The day planner: drag a task onto the 15-minute grid to book its time, pull a block's edge to change its length and see in a bar whether the day still fits your planned hours; also by week. |
+| **Pomodoro** | 25-minute focus and 5- and 15-minute breaks, with adjustable times; link a focus to a task and the time goes to it, against the estimate. The clock runs in the vault, so closing the window loses nothing. |
 | **Security** | SQLCipher vault, key hierarchy with Argon2id and HKDF, BIP39 recovery phrase, passwords wiped from memory. |
 | **Sync** | Optional, over WebSocket, with devices linked by a phrase, revocation and history pruning. |
 | **Sharing** | Per note, with roles, verified contacts and a key change when someone is removed. |

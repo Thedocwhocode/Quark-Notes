@@ -65,7 +65,9 @@ import mic from "@material-symbols/svg-400/outlined/mic.svg?raw";
 import moreHoriz from "@material-symbols/svg-400/outlined/more_horiz.svg?raw";
 import nearMe from "@material-symbols/svg-400/outlined/near_me.svg?raw";
 import notes from "@material-symbols/svg-400/outlined/notes.svg?raw";
+import pause from "@material-symbols/svg-400/outlined/pause.svg?raw";
 import panTool from "@material-symbols/svg-400/outlined/pan_tool.svg?raw";
+import playArrow from "@material-symbols/svg-400/outlined/play_arrow.svg?raw";
 import pictureAsPdf from "@material-symbols/svg-400/outlined/picture_as_pdf.svg?raw";
 import personAdd from "@material-symbols/svg-400/outlined/person_add.svg?raw";
 import personRemove from "@material-symbols/svg-400/outlined/person_remove.svg?raw";
@@ -77,6 +79,7 @@ import search from "@material-symbols/svg-400/outlined/search.svg?raw";
 import stopFill from "@material-symbols/svg-400/outlined/stop-fill.svg?raw";
 import tableChart from "@material-symbols/svg-400/outlined/table_chart.svg?raw";
 import textFields from "@material-symbols/svg-400/outlined/text_fields.svg?raw";
+import timer from "@material-symbols/svg-400/outlined/timer.svg?raw";
 import today from "@material-symbols/svg-400/outlined/today.svg?raw";
 import translate from "@material-symbols/svg-400/outlined/translate.svg?raw";
 import undo from "@material-symbols/svg-400/outlined/undo.svg?raw";
@@ -151,7 +154,9 @@ export const icons = {
   "near_me": nearMe,
   "notes": notes,
   "pan_tool": panTool,
+  "pause": pause,
   "picture_as_pdf": pictureAsPdf,
+  "play_arrow": playArrow,
   "person_add": personAdd,
   "person_remove": personRemove,
   "radio_button_unchecked": radioButtonUnchecked,
@@ -162,6 +167,7 @@ export const icons = {
   "stop_fill": stopFill,
   "table_chart": tableChart,
   "text_fields": textFields,
+  "timer": timer,
   "today": today,
   "translate": translate,
   "undo": undo,

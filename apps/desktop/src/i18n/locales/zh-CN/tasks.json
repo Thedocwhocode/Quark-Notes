@@ -59,5 +59,7 @@
   "add_column": "新建列",
   "remove_column": "删除“{{name}}”列",
   "days_left_other": "还剩 {{count}} 天",
-  "estimate_other": "{{count}} 分钟"
+  "estimate_other": "{{count}} 分钟",
+  "spent_other": "已用 {{count}} 分钟",
+  "spent_of": "{{spent}} / {{estimate}} 分钟"
 }

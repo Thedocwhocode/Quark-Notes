@@ -25,5 +25,8 @@
   "export_references": "Export references…",
   "folder_style": "Icon and color…",
   "add_pdf": "Add PDF…",
-  "rotate_keys": "Change the master key"
+  "rotate_keys": "Change the master key",
+  "pomodoro": "Pomodoro",
+  "pomodoro_left": "Pomodoro: {{left}} left",
+  "pomodoro_paused": "Pomodoro paused: {{left}} left"
 }

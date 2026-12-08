@@ -11,6 +11,16 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.71: the Pomodoro tab, a focus timer tied to your tasks
+
+- **The Pomodoro tab is here, the focus timer.** In the sidebar, just below "Tasks", there is now "Pomodoro". It shows the clock in big numbers, the phase you are in and three buttons: focus 25 minutes, a 5-minute break and a 15-minute long break. The suggested phase stands out (a break after a focus, a focus after a break), and after every four full focuses the suggestion becomes the long break. It is the tomato-shaped kitchen timer the technique is named after.
+- **Link the focus to a task and the time goes to it.** Before starting, you can pick an open task (or focus without one, and the time counts for the day only). The minutes focused add up in the task's time spent, and the Tasks tab now shows, for example, "25 of 30 min" next to it, standing out when it runs past the estimate. It is a time card that stamps itself on the right task.
+- **Pause, resume and stop.** Stopping before the end keeps the minutes already focused on the task and the day, but does not count as a full pomodoro, like an interrupted run that still counts for the kilometres covered. The tab also shows how many full pomodoros and how many minutes of focus you did today.
+- **The clock does not stop when the window closes.** Time is counted in the vault, from saved moments, not on screen. Close the app or let the computer sleep: when you come back the clock is right, and a focus that ended in the meantime is recorded on the day it ended (if the computer's time zone changes while the app is closed, the new zone is used). It is the difference between writing down when the cake went into the oven and counting the seconds in your head.
+- **A notice and a short sound at the end of each phase**, in any tab, and the time left shows next to the Pomodoro item in the sidebar. The sound is made on the spot, with no file and no internet. System notifications, outside the app, come with reminders.
+- **Times your way.** Focus, short break, long break and how many focuses come before the long break change in the tab itself and travel to your other devices. A phase already under way keeps the length it started with.
+- **No need to update the server and devices together this time either.** The running clock stays on this device only, so two devices never count the same focus. Recorded focuses go to the task list as new fields, which an app on v0.9.70 simply ignores, like a reader skipping a footnote they do not understand. The sync protocol stays at version 15.
+
 ### v0.9.70: the Today tab arrives, a planner for the day
 
 - **The Today tab is here, the day's planner.** In the sidebar, just above "Tasks", there is now "Today". On one side are the day's open tasks (overdue first, marked in red); on the other, the day's grid in 15-minute slots, with a line at the current time. It is the paper diary open on today's page, next to the shopping list.

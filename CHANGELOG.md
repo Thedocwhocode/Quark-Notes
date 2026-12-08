@@ -9,6 +9,40 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.71] - 2026-12-08
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Chegou a aba Pomodoro, o timer de foco.** Na barra lateral, logo abaixo de "Tarefas", fica "Pomodoro". Ela mostra o relógio em números grandes, a fase em que você está e três botões: focar 25 minutos, pausa de 5 e pausa longa de 15. O botão da fase sugerida fica destacado (pausa depois de um foco, foco depois de uma pausa), e a cada quatro focos completos a sugestão vira a pausa longa. É o timer de cozinha em forma de tomate que dá nome à técnica.
+- **Ligue o foco a uma tarefa e o tempo vai para ela.** Antes de começar, você pode escolher uma tarefa aberta (ou focar sem nenhuma, e o tempo conta só para o dia). Os minutos focados somam no tempo gasto da tarefa, e a aba Tarefas passa a mostrar, por exemplo, "25 de 30 min" ao lado dela, destacando quando passa da estimativa. É o cartão de ponto que se carimba sozinho na tarefa certa.
+- **Pausar, retomar e parar.** Parar antes do fim guarda os minutos já focados na tarefa e no dia, mas não conta como pomodoro completo, como uma corrida interrompida que ainda vale pelos quilômetros feitos. A aba também mostra quantos pomodoros completos e quantos minutos de foco você fez hoje.
+- **O relógio não para quando a janela fecha.** O tempo é contado no cofre, por horários guardados, e não na tela. Feche o app ou deixe o computador dormir: ao voltar, o relógio está certo, e um foco que acabou nesse meio-tempo é registrado com o dia em que terminou (se o fuso do computador mudar com o app fechado, vale o fuso novo). É a diferença entre anotar a hora em que pôs o bolo no forno e ficar contando os segundos de cabeça.
+- **Um aviso e um som curto no fim de cada fase**, em qualquer aba, e o tempo que falta aparece ao lado do item Pomodoro na barra lateral. O som é gerado na hora, sem arquivo e sem internet. Os avisos do sistema, fora do app, chegam com os lembretes.
+- **Tempos do seu jeito.** Foco, pausa curta, pausa longa e a cada quantos focos vem a pausa longa mudam na própria aba e viajam para os outros aparelhos. Uma fase já em andamento mantém a duração com que começou.
+
+#### Mudado
+
+- **Desta vez também não é preciso atualizar servidor e aparelhos juntos.** O relógio em andamento fica só neste aparelho, para que dois aparelhos nunca contem o mesmo foco. Os focos registrados vão para a lista de tarefas como campos novos, que um app na v0.9.70 apenas ignora, como um leitor que pula uma nota de rodapé que não entende. O protocolo de sincronização continua na versão 15.
+
+### Adicionado
+
+- `crates/qn-planner/src/pomodoro.rs`: `Phase`, `Settings` (25/5/15, pausa longa a cada 4; `clamped` para 1–180, 1–60, 1–120 e 2–12), `Timer` por instantes (`started_ms`, `paused_ms`, `paused_at`), `Clock` com `start` (recusa com outra fase no relógio), `pause`/`resume` idempotentes, `stop` (minutos inteiros, foco incompleto) e `settle` (fecha a fase vencida, sequência e próxima fase), `Focused` e `FocusRecord { day, min, full }`. `Date::local(ms, offset_min)` em `date.rs`.
+- `crates/qn-core/src/tasks/pomodoro.rs`: relógio na configuração local `pomodoro_clock` (nunca sincroniza); `Workspace::pomodoro`, `pomodoro_start` (só tarefa aberta; pausa não leva tarefa), `pomodoro_pause`, `pomodoro_resume`, `pomodoro_stop` e `set_pomodoro_settings` (`p:pomo`, regra das chaves de configuração). Cada chamada fecha antes a fase vencida, e tudo o que pode falhar (gravar o registro e ler as listas de novo) vem antes de guardar o relógio. Cada ciclo é gravado uma vez só (`record_focus` não regrava um ciclo já registrado em nenhuma lista), e um relógio que ficou correndo depois de uma parada já registrada é parado do mesmo jeito na leitura seguinte. Registros `t:<id>:f:<ciclo>` na tarefa (saem com a purga) ou `f:<ciclo>` soltos na lista de casa (os de mais de 30 dias saem de todas as listas ao gravar um novo); o mesmo ciclo lido de duas listas conta uma vez. `TaskList.focus_min` soma os minutos por tarefa; `PomodoroView`, `TimerView` e `FocusDay`. `qn_core::now_ms` passou a ser público.
+- Comandos Tauri `pomodoro`, `pomodoro_start`, `pomodoro_pause`, `pomodoro_resume`, `pomodoro_stop` e `pomodoro_set`, com o fuso da janela em minutos a leste de UTC; os métodos correspondentes em `api.ts` e os tipos em `types.ts`.
+- `src/lib/pomodoro.ts`: `usePomodoro` (lê ao abrir, ao sincronizar, ao voltar para a frente e quando o dia local vira; pede ao núcleo que feche a fase no fim, com até 5 novas tentativas se a leitura falhar; respostas numeradas para uma leitura lenta não desfazer uma ação, mas o fim de uma fase é avisado mesmo numa resposta atrasada; recusa mostrada e relógio lido de novo; `recorded` sobe quando um foco termina ou é parado, e as listas de tarefas na tela leem de novo), `useMsLeft`, `formatClock` e o som por WebAudio.
+- `src/components/PomodoroView.tsx`: relógio, fase, barra de progresso, escolha da tarefa aberta, botões com a fase sugerida em destaque, pausar/retomar/parar (um clique por vez), resumo do dia e da sequência, os quatro tempos validados antes de salvar (travados enquanto salvam) e o erro de leitura das tarefas mostrado à parte, com "Tentar de novo". O lugar `pomodoro` na barra lateral (com o tempo que falta) e no `Workspace.tsx`, que guarda o relógio e mostra o aviso de fim; ícones `timer`, `play_arrow` e `pause`; o espaço de nomes `pomodoro` nos quatro idiomas.
+- `taskList.ts`: `useToday` exportado e `reload` para ler a lista de novo.
+- `TasksView.tsx`: o tempo gasto (o da tarefa mais o de foco) ao lado da estimativa, destacado quando passa dela.
+- `docs/PLANEJADOR.md`: seção 10 (a aba Pomodoro).
+- Testes: 9 do relógio em `qn-planner`, 1 do dia local, 2 de unidade e 9 de integração do Pomodoro no núcleo (conta uma vez, sobrevive a reabrir, parada no meio, parada gravada antes de uma falha ao guardar o relógio, uma fase por vez e só tarefa aberta, registro que fica na edição e na lixeira e sai na purga, tarefa apagada no meio do foco, dia local e limpeza dos soltos, tempos ajustados), 1 do formato dos comandos em `backend.rs`, 10 do gancho em `pomodoro.test.ts`, 8 da aba em `PomodoroView.test.tsx`, 1 da barra lateral e 1 do tempo gasto na aba Tarefas.
+
+### Mudado
+
+- `docs/PLANO-DE-MATURIDADE.md`: a entrega 4 da fase 13 marcada como feita.
+- READMEs nos quatro idiomas: a linha Pomodoro na tabela do que já funciona.
+
 ## [v0.9.70] - 2026-12-08
 
 ### Em linguagem simples

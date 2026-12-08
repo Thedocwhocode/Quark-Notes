@@ -788,6 +788,41 @@ async fn tasks_set_columns(b: B<'_>, path: String, columns: Vec<String>) -> CmdR
 async fn tasks_set_day(b: B<'_>, day: qn_core::DayHours) -> CmdResult<()> {
     blocking(&b, move |b| b.tasks_set_day(day)).await
 }
+/// The Pomodoro now (a phase that ended is closed and recorded).
+#[tauri::command]
+async fn pomodoro(b: B<'_>, offset_min: i32) -> CmdResult<qn_core::PomodoroView> {
+    blocking(&b, move |b| b.pomodoro(offset_min)).await
+}
+/// Starts a Pomodoro phase, a focus optionally on an open task.
+#[tauri::command]
+async fn pomodoro_start(
+    b: B<'_>,
+    phase: qn_core::planner::pomodoro::Phase,
+    task: Option<String>,
+    offset_min: i32,
+) -> CmdResult<qn_core::PomodoroView> {
+    blocking(&b, move |b| b.pomodoro_start(phase, task, offset_min)).await
+}
+/// Pauses the Pomodoro phase running.
+#[tauri::command]
+async fn pomodoro_pause(b: B<'_>, offset_min: i32) -> CmdResult<qn_core::PomodoroView> {
+    blocking(&b, move |b| b.pomodoro_pause(offset_min)).await
+}
+/// Resumes the Pomodoro phase paused.
+#[tauri::command]
+async fn pomodoro_resume(b: B<'_>, offset_min: i32) -> CmdResult<qn_core::PomodoroView> {
+    blocking(&b, move |b| b.pomodoro_resume(offset_min)).await
+}
+/// Stops the Pomodoro phase before its end.
+#[tauri::command]
+async fn pomodoro_stop(b: B<'_>, offset_min: i32) -> CmdResult<qn_core::PomodoroView> {
+    blocking(&b, move |b| b.pomodoro_stop(offset_min)).await
+}
+/// Sets the Pomodoro's times.
+#[tauri::command]
+async fn pomodoro_set(b: B<'_>, settings: qn_core::planner::pomodoro::Settings) -> CmdResult<()> {
+    blocking(&b, move |b| b.pomodoro_set(settings)).await
+}
 /// Everything the assistant remembers, newest first.
 #[tauri::command]
 async fn memory_list(b: B<'_>) -> CmdResult<Vec<qn_core::Fact>> {
@@ -1242,6 +1277,12 @@ pub fn run() {
             tasks_set_view,
             tasks_set_columns,
             tasks_set_day,
+            pomodoro,
+            pomodoro_start,
+            pomodoro_pause,
+            pomodoro_resume,
+            pomodoro_stop,
+            pomodoro_set,
             memory_list,
             memory_add,
             memory_edit,

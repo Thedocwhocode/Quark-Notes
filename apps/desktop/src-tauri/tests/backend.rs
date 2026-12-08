@@ -340,3 +340,57 @@ fn the_tasks_tab_round_trip_and_the_shapes_the_window_reads() {
     // Notes stay free of the list.
     assert!(b.notes(None).unwrap().is_empty());
 }
+
+#[test]
+fn the_pomodoro_shapes_the_window_reads() {
+    use qn_core::planner::pomodoro::{Phase, Settings};
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    assert_eq!(b.pomodoro(0).unwrap_err().code, "vault_locked");
+    b.create("pão de queijo às três da tarde").unwrap();
+    let t = b
+        .tasks_add(
+            "Ler",
+            "2026-12-07",
+            "pt-BR",
+            qn_core::NewTaskPlace::default(),
+        )
+        .unwrap();
+    let view = b
+        .pomodoro_start(Phase::Focus, Some(t.id.clone()), -180)
+        .unwrap();
+    let json = serde_json::to_value(&view).unwrap();
+    assert_eq!(json["timer"]["phase"], "focus");
+    assert_eq!(json["timer"]["task"], t.id);
+    assert_eq!(json["timer"]["length_min"], 25);
+    assert_eq!(json["timer"]["paused"], false);
+    assert_eq!(json["next"], "focus");
+    assert_eq!(
+        json["today"],
+        serde_json::json!({ "count": 0, "minutes": 0 })
+    );
+    assert_eq!(json["finished"], serde_json::Value::Null);
+    assert_eq!(json["settings"]["focus_min"], 25);
+    // A second phase while one runs is refused by name.
+    assert_eq!(
+        b.pomodoro_start(Phase::Short, None, -180).unwrap_err().code,
+        "invalid_input"
+    );
+    let paused = b.pomodoro_pause(-180).unwrap();
+    assert!(paused.timer.unwrap().paused);
+    b.pomodoro_resume(-180).unwrap();
+    // Stopped in the first minute: nothing to record.
+    let stopped = b.pomodoro_stop(-180).unwrap();
+    assert!(stopped.timer.is_none());
+    assert_eq!(stopped.today.minutes, 0);
+    let wanted = Settings {
+        focus_min: 50,
+        short_min: 10,
+        long_min: 20,
+        long_every: 3,
+    };
+    b.pomodoro_set(wanted).unwrap();
+    assert_eq!(b.pomodoro(-180).unwrap().settings, wanted);
+    let list = serde_json::to_value(b.tasks_list("2026-12-07").unwrap()).unwrap();
+    assert_eq!(list["focus_min"], serde_json::json!({}));
+}

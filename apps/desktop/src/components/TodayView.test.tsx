@@ -34,7 +34,7 @@ function show(start: TaskList, extra: Partial<Api> = {}) {
   return { api, view, set: (l: TaskList) => (list = l), synced: () => view.rerender(tab(1)) };
 }
 
-const listOf = (...tasks: Task[]): TaskList => ({ tasks, projects: [], day: DAY });
+const listOf = (...tasks: Task[]): TaskList => ({ tasks, projects: [], focus_min: {}, day: DAY });
 
 
 /** Types a time in the field with this name and leaves it, which saves it. */
@@ -74,7 +74,7 @@ describe("today tab", () => {
     const tasksList = vi.fn(() => new Promise<TaskList>((ok) => (answer = ok)));
     show(listOf(), { tasksList });
     expect(screen.queryByLabelText("Início do dia planejado")).toBeNull();
-    answer({ tasks: [], projects: [], day: { start: "06:00", end: "14:00" } });
+    answer({ tasks: [], projects: [], focus_min: {}, day: { start: "06:00", end: "14:00" } });
     expect(((await screen.findByLabelText("Início do dia planejado")) as HTMLInputElement).value).toBe("06:00");
   });
 
@@ -293,7 +293,7 @@ describe("today tab", () => {
   it("keeps the planned hours of the day and warns when the grid holds more", async () => {
     const tasksSetDay = vi.fn(() => Promise.resolve());
     const long = task("Maratona", { due: TODAY, at: "08:00", estimate_min: 600 });
-    show({ tasks: [long], projects: [], day: DAY }, { tasksSetDay });
+    show({ tasks: [long], projects: [], focus_min: {}, day: DAY }, { tasksSetDay });
     expect(await screen.findByShadowText("Planejado 10h de 8h")).toBeTruthy();
     // An end before the start is refused and the field goes back.
     const end = setTime("Fim do dia planejado", "08:30");
@@ -316,13 +316,13 @@ describe("today tab", () => {
       .mockImplementationOnce(() => new Promise<void>((resolve) => (release = resolve)));
     const { set } = show(listOf(), { tasksSetDay });
     expect(await screen.findByShadowText("Planejado 0min de 8h")).toBeTruthy();
-    set({ tasks: [], projects: [], day: { start: "08:00", end: "17:00" } });
+    set({ tasks: [], projects: [], focus_min: {}, day: { start: "08:00", end: "17:00" } });
     setTime("Início do dia planejado", "08:00");
     setTime("Fim do dia planejado", "18:00");
     // The first save comes back and the list is read while the end still waits.
     expect(await screen.findByShadowText("Planejado 0min de 9h")).toBeTruthy();
     setTime("Início do dia planejado", "07:00");
-    set({ tasks: [], projects: [], day: { start: "07:00", end: "18:00" } });
+    set({ tasks: [], projects: [], focus_min: {}, day: { start: "07:00", end: "18:00" } });
     release();
     await waitFor(() => expect(tasksSetDay).toHaveBeenCalledTimes(3));
     expect(tasksSetDay.mock.calls[2]).toEqual([{ start: "07:00", end: "18:00" }]);

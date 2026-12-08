@@ -155,4 +155,12 @@ describe("Sidebar language", () => {
     expect(names).toContain("Lock");
     expect(names).not.toContain("Trancar");
   });
+
+  it("shows the time left on the Pomodoro beside its item", async () => {
+    const onPlace = vi.fn();
+    render(<Sidebar folders={[]} place={{ kind: "all" }} onPlace={onPlace} onNewFolder={vi.fn()} onRenameFolder={vi.fn()} onDeleteFolder={vi.fn()} onLock={vi.fn()} pomodoro={{ pausedLeft: 90_000 }} />);
+    expect(await screen.findByLabelText("Pomodoro pausado: faltam 01:30")).toBeTruthy();
+    fireEvent.click(screen.getByShadowText("Pomodoro"));
+    expect(onPlace).toHaveBeenCalledWith({ kind: "pomodoro" });
+  });
 });

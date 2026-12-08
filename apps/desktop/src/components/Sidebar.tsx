@@ -5,9 +5,11 @@ import { syncLabel } from "./SyncDialog";
 import { LanguageMenu } from "./LanguagePicker";
 import { getLocale, useT } from "../i18n";
 import { FolderIcon } from "./FolderIcon";
+import { type Countdown, formatClock, useMsLeft } from "../lib/pomodoro";
 
-/** What the middle and right columns show: a list of notes, or the Tasks tab. */
-export type Place = { kind: "all" } | { kind: "root" } | { kind: "folder"; id: string } | { kind: "trash" } | { kind: "search"; query: string } | { kind: "tasks" } | { kind: "today" };
+/** What the middle and right columns show: a list of notes, or one of the
+ * planning tabs (Today, Tasks, Pomodoro). */
+export type Place = { kind: "all" } | { kind: "root" } | { kind: "folder"; id: string } | { kind: "trash" } | { kind: "search"; query: string } | { kind: "tasks" } | { kind: "today" } | { kind: "pomodoro" };
 
 export interface TreeNode {
   folder: Folder;
@@ -56,6 +58,20 @@ export interface SidebarProps {
   inboxCount?: number;
   onSync?: () => void;
   onInbox?: () => void;
+  /** The Pomodoro's phase on the clock, shown as time left by its item. */
+  pomodoro?: Countdown;
+}
+
+/** Time left on the Pomodoro's clock, beside its item, ticking while it runs. */
+function ClockLeft({ countdown }: { countdown: Countdown }) {
+  const { t } = useT();
+  const left = formatClock(useMsLeft(countdown));
+  const paused = !!countdown && "pausedLeft" in countdown;
+  return (
+    <span className="qn-caption qn-muted" style={{ fontVariantNumeric: "tabular-nums" }} aria-label={paused ? t("sidebar:pomodoro_paused", { left }) : t("sidebar:pomodoro_left", { left })}>
+      {left}
+    </span>
+  );
 }
 
 /** The cloud icon that says how sync stands: off, online, connecting or offline. */
@@ -68,7 +84,7 @@ function SyncIcon({ info }: { info: SyncInfo | null | undefined }) {
 
 /** The left column: search, all notes and the trash, the folder tree with each
  * folder's menu, and the menus for sync, the assistant's tools and the vault's security. */
-export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, onDeleteFolder, onFolderStyle, onImportReferences, onExportReferences, onAddPdf, onLock, onChangePassword, onRotateKeys, onSemantic, onAsk, onVoice, sync, inboxCount = 0, onSync, onInbox }: SidebarProps) {
+export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, onDeleteFolder, onFolderStyle, onImportReferences, onExportReferences, onAddPdf, onLock, onChangePassword, onRotateKeys, onSemantic, onAsk, onVoice, sync, inboxCount = 0, onSync, onInbox, pomodoro = null }: SidebarProps) {
   const { t, locale } = useT();
   const tree = useMemo(() => buildTree(folders, locale), [folders, locale]);
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -197,6 +213,7 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
         <ListItem selected={place.kind === "all"} onClick={() => onPlace({ kind: "all" })} start={<Icon name="notes" />} headline={t("sidebar:all_notes")} />
         <ListItem selected={place.kind === "today"} onClick={() => onPlace({ kind: "today" })} start={<Icon name="today" />} headline={t("sidebar:today")} />
         <ListItem selected={place.kind === "tasks"} onClick={() => onPlace({ kind: "tasks" })} start={<Icon name="checklist" />} headline={t("sidebar:tasks")} />
+        <ListItem selected={place.kind === "pomodoro"} onClick={() => onPlace({ kind: "pomodoro" })} start={<Icon name="timer" />} headline={t("sidebar:pomodoro")} end={pomodoro ? <ClockLeft countdown={pomodoro} /> : undefined} />
       </List>
       <div style={{ display: "flex", alignItems: "center", paddingLeft: 16, paddingRight: 16, marginTop: 8 }}>
         <p className="qn-caption" style={{ flex: 1, color: "var(--md-sys-color-on-surface-variant)", fontSize: 11 }}>

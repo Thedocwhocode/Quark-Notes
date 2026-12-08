@@ -11,6 +11,16 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.71: la pestaña Pomodoro, un temporizador de enfoque ligado a tus tareas
+
+- **Llegó la pestaña Pomodoro, el temporizador de enfoque.** En la barra lateral, justo debajo de "Tareas", ahora está "Pomodoro". Muestra el reloj en números grandes, la fase en la que estás y tres botones: enfocar 25 minutos, pausa de 5 y pausa larga de 15. El botón de la fase sugerida se destaca (pausa después de un enfoque, enfoque después de una pausa), y cada cuatro enfoques completos la sugerencia pasa a ser la pausa larga. Es el temporizador de cocina con forma de tomate que da nombre a la técnica.
+- **Vincula el enfoque a una tarea y el tiempo va para ella.** Antes de empezar, puedes elegir una tarea abierta (o enfocarte sin ninguna, y el tiempo cuenta solo para el día). Los minutos de enfoque se suman al tiempo dedicado de la tarea, y la pestaña Tareas ahora muestra, por ejemplo, "25 de 30 min" junto a ella, destacando cuando pasa de la estimación. Es la tarjeta de fichar que se sella sola en la tarea correcta.
+- **Pausar, reanudar y detener.** Detener antes del final guarda los minutos ya enfocados en la tarea y en el día, pero no cuenta como pomodoro completo, como una carrera interrumpida que aún vale por los kilómetros hechos. La pestaña también muestra cuántos pomodoros completos y cuántos minutos de enfoque hiciste hoy.
+- **El reloj no se detiene al cerrar la ventana.** El tiempo se cuenta en la bóveda, a partir de horas guardadas, no en la pantalla. Cierra la app o deja que el ordenador duerma: al volver, el reloj está bien, y un enfoque que terminó entretanto queda registrado con el día en que terminó (si la zona horaria del ordenador cambia con la app cerrada, se usa la nueva). Es la diferencia entre anotar a qué hora metiste el pastel en el horno y contar los segundos de memoria.
+- **Un aviso y un sonido corto al final de cada fase**, en cualquier pestaña, y el tiempo que falta aparece junto al elemento Pomodoro en la barra lateral. El sonido se genera en el momento, sin archivo y sin internet. Los avisos del sistema, fuera de la app, llegan con los recordatorios.
+- **Tiempos a tu manera.** Enfoque, pausa corta, pausa larga y cada cuántos enfoques llega la pausa larga se cambian en la propia pestaña y viajan a tus otros dispositivos. Una fase ya en curso mantiene la duración con la que empezó.
+- **Esta vez tampoco hace falta actualizar servidor y dispositivos a la vez.** El reloj en marcha se queda solo en este dispositivo, para que dos dispositivos nunca cuenten el mismo enfoque. Los enfoques registrados van a la lista de tareas como campos nuevos, que una app en la v0.9.70 simplemente ignora, como un lector que se salta una nota al pie que no entiende. El protocolo de sincronización sigue en la versión 15.
+
 ### v0.9.70: llega la pestaña Hoy, la agenda del día
 
 - **Nace la pestaña Hoy, la agenda del día.** En la barra lateral, justo encima de "Tareas", está "Hoy". A un lado aparecen las tareas abiertas del día (las atrasadas primero, marcadas en rojo); al otro, la cuadrícula del día en espacios de 15 minutos, con una línea en la hora actual. Es la agenda de papel abierta en la página de hoy, junto a la lista de la compra.

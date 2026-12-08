@@ -15,10 +15,13 @@
 //! - [`quick`]: a entrada rápida em linguagem natural, em quatro idiomas.
 //! - [`rank`]: a posição de cada tarefa ao arrastar; normalmente só a
 //!   arrastada muda, e a lista é redistribuída quando o vão se esgota.
+//! - [`pomodoro`]: o relógio do Pomodoro, que guarda instantes e não
+//!   segundos contados, e o registro de cada foco.
 
 pub mod date;
 pub mod filter;
 pub mod model;
+pub mod pomodoro;
 pub mod quick;
 pub mod rank;
 pub mod repeat;
@@ -27,6 +30,7 @@ mod words;
 pub use date::{Date, Time, Weekday};
 pub use filter::{Filter, FilterError};
 pub use model::{Completion, Priority, Task};
+pub use pomodoro::{Clock, FocusRecord, Phase, PomodoroError};
 pub use quick::{Issue, QuickTask};
 pub use repeat::{Every, Repeat};
 
