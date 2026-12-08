@@ -53,7 +53,7 @@ describe("note tasks panel", () => {
     await waitFor(() => expect(tasksFromNote).toHaveBeenCalledWith("n1", "- [ ] Ler\n- [ ] Já era", todayIso(), "pt-BR"));
     expect(flush).toHaveBeenCalled();
     expect(
-      await screen.findByShadowText("1 tarefa criada. 2 caixas já eram tarefas desta nota ou não tinham título."),
+      await screen.findByShadowText("1 tarefa criada. 2 caixas puladas: já eram tarefas desta nota, não tinham título próprio ou o título era longo demais."),
     ).toBeTruthy();
     // The new task shows at once: the list opens when something was made.
     expect(await screen.findByShadowText("Ler")).toBeTruthy();
@@ -69,6 +69,25 @@ describe("note tasks panel", () => {
     await waitFor(() => expect(tasksAdd).toHaveBeenCalledWith("Revisar amanhã", todayIso(), "pt-BR", { note: "n1" }));
     fireEvent.click(screen.getByShadowRole("checkbox", { name: "Concluir \"Ler\"" }));
     await waitFor(() => expect(tasksComplete).toHaveBeenCalledWith("a", todayIso()));
+  });
+
+  it("sends one new task at a time and keeps what was typed meanwhile", async () => {
+    let finish: (t: ReturnType<typeof task>) => void = () => {};
+    const tasksAdd = vi.fn(() => new Promise<ReturnType<typeof task>>((done) => (finish = done)));
+    show(listOf([]), { tasksAdd });
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Mostrar as tarefas da nota" }));
+    const field = await screen.findByShadowLabelText("Nova tarefa desta nota");
+    fireEvent.input(field, { target: { value: "Revisar" } });
+    const form = document.querySelector("form")!;
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    await waitFor(() => expect(tasksAdd).toHaveBeenCalledTimes(1));
+    // The person goes on typing while the first one is saved.
+    fireEvent.input(field, { target: { value: "Enviar" } });
+    finish(task("y", { title: "Revisar", link: "n1" }));
+    await waitFor(() => expect(screen.getByShadowRole("button", { name: "Adicionar" }).hasAttribute("disabled")).toBe(false));
+    expect((field as HTMLInputElement).value).toBe("Enviar");
+    expect(tasksAdd).toHaveBeenCalledTimes(1);
   });
 
   it("shows why the boxes could not become tasks", async () => {

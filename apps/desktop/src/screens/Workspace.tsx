@@ -599,7 +599,11 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
     go(all);
     return loadNotes(all).then((listed) => {
       const opened = listed && placeRef.current === all && selectedRef.current === was;
-      if (opened) setSelected(id);
+      if (opened) {
+        setSelected(id);
+        // The note may already be the selected one, which does not close the library.
+        setLibrary(false);
+      }
       return opened;
     });
   }

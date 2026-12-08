@@ -178,7 +178,7 @@ Cómo encajan las llaves, qué ve el servidor y cómo se frena cada ataque:
 | **Tareas** | Entrada rápida de una línea en cuatro idiomas, Entrada, Próximas, proyectos en lista o tablero Kanban, subtareas, repeticiones y papelera de 30 días, todo cifrado y sincronizado. |
 | **Hoy** | La agenda del día: arrastra una tarea a la cuadrícula de 15 minutos para reservar su hora, tira del borde del bloque para cambiar la duración y mira en una barra si el día aún cabe en las horas planeadas; también por semana. |
 | **Pomodoro** | Enfoque de 25 minutos y pausas de 5 y 15, con tiempos ajustables; vincula un enfoque a una tarea y el tiempo va para ella, frente a la estimación. El reloj corre en la bóveda, así que cerrar la ventana no pierde la cuenta. |
-| **Tareas en las notas** | Cada nota muestra las tareas vinculadas a ella; las casillas `- [ ]` se vuelven tareas en un clic, sin repetir, y también la Lista de tareas del Asistente. En la pestaña Tareas, un clic en la tarea abre la nota de donde vino. |
+| **Tareas en las notas** | Cada nota de texto muestra las tareas vinculadas a ella; las casillas `- [ ]` se vuelven tareas en un clic, sin repetir, y también la Lista de tareas del Asistente. En la pestaña Tareas, un clic en el nombre de la nota, junto a la tarea, abre la nota de donde vino. |
 | **Seguridad** | Bóveda SQLCipher, jerarquía de llaves con Argon2id y HKDF, frase de recuperación BIP39, contraseñas borradas de la memoria. |
 | **Sincronización** | Opcional, por WebSocket, con dispositivos vinculados por frase, revocación y poda del historial. |
 | **Compartir** | Por nota, con roles, contactos verificados y cambio de llave al quitar a alguien. |

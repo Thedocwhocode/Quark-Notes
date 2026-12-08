@@ -9,7 +9,7 @@
 // The tasks live in the vault's task list like any other, so they also
 // show in the Tasks and Today tabs; `version` changes when sync or another
 // part of the window changed that list.
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Alert, Button, Checkbox, Chip, Icon, IconButton, TextField } from "../ui";
 import { useApi } from "../lib/context";
 import { useDayLabel, useTaskList } from "../lib/taskList";
@@ -54,6 +54,9 @@ export function NoteTasks({
   const [line, setLine] = useState("");
   const [result, setResult] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // One new task at a time: a second Enter while the first is saved would make two.
+  const adding = useRef(false);
+  const [saving, setSaving] = useState(false);
 
   // Only the open list: a task in the trash is no longer the note's.
   const linked = (list?.tasks ?? []).filter((task) => task.link === noteId && !task.trashed_on);
@@ -77,9 +80,16 @@ export function NoteTasks({
 
   const add = async (e: FormEvent) => {
     e.preventDefault();
-    const text = line.trim();
-    if (!text) return;
-    if (await run(() => api.tasksAdd(text, todayIso(), getLocale(), { note: noteId }))) setLine("");
+    const sent = line;
+    const text = sent.trim();
+    if (!text || adding.current) return;
+    adding.current = true;
+    setSaving(true);
+    const ok = await run(() => api.tasksAdd(text, todayIso(), getLocale(), { note: noteId }));
+    adding.current = false;
+    setSaving(false);
+    // What was typed while it saved is kept; only the line that was sent is cleared.
+    if (ok) setLine((now) => (now === sent ? "" : now));
   };
 
   return (
@@ -143,7 +153,7 @@ export function NoteTasks({
               maxLength={MAX_TITLE}
               style={{ flex: 1 }}
             />
-            <Button type="submit" disabled={!line.trim()}>
+            <Button type="submit" disabled={saving || !line.trim()}>
               {t("tasks:add")}
             </Button>
           </form>

@@ -9,9 +9,10 @@
 //! abertas) e ao Assistente (a **Lista de tarefas**, que responde em
 //! linhas `- [ ]`), para que os dois entendam uma linha do mesmo jeito.
 
-/// O máximo de caixas lidas de um texto de uma vez. Uma nota com mais que
-/// isso cria as primeiras e diz quantas ficaram; serve de teto para um
-/// texto enorme não virar milhares de tarefas num clique.
+/// O máximo de tarefas criadas das caixas de um texto de uma vez. Uma nota
+/// com mais caixas novas que isso cria as primeiras e diz quantas ficaram,
+/// que um novo clique cria; serve de teto para um texto enorme não virar
+/// milhares de tarefas num clique.
 pub const MAX_ITEMS: usize = 100;
 
 /// A caixa de uma linha de lista.
@@ -60,44 +61,57 @@ pub fn list_item(line: &str) -> Option<(Mark, &str)> {
     Some((Mark::Plain, rest.trim()))
 }
 
-/// Se a linha abre ou fecha um bloco de código (três crases ou três tis).
-fn is_fence(line: &str) -> bool {
+/// Uma cerca de bloco de código: o caractere (crase ou til), quantos são
+/// (três ou mais) e o que vem depois deles na linha.
+fn fence(line: &str) -> Option<(u8, usize, &str)> {
     let t = line.trim_start();
-    t.starts_with("```") || t.starts_with("~~~")
+    let mark = *t.as_bytes().first()?;
+    if mark != b'`' && mark != b'~' {
+        return None;
+    }
+    let len = t.bytes().take_while(|&c| c == mark).count();
+    (len >= 3).then(|| (mark, len, &t[len..]))
 }
 
 /// As tarefas abertas de um texto: as palavras de cada linha `- [ ]`, na
-/// ordem da página, sem as repetidas, sem as que não têm letra nem número
-/// e no máximo [`MAX_ITEMS`]. Linhas dentro de um bloco de código ficam de
-/// fora, porque ali a caixa é exemplo, não tarefa.
+/// ordem da página, sem as repetidas e sem as que não têm letra nem número.
+/// Linhas dentro de um bloco de código ficam de fora, porque ali a caixa é
+/// exemplo, não tarefa. Como no Markdown, o bloco só fecha numa cerca do
+/// mesmo caractere, pelo menos do mesmo tamanho e sem nada depois; um bloco
+/// que não fecha vai até o fim do texto.
 ///
-/// Devolve também quantas caixas abertas passaram do teto, para a tela
-/// dizer que nem todas viraram tarefa.
-pub fn open_items(text: &str) -> (Vec<String>, usize) {
+/// Não há teto aqui: quem cria as tarefas aplica [`MAX_ITEMS`] depois de
+/// tirar as que já existem, para um novo clique pegar as que ficaram.
+pub fn open_items(text: &str) -> Vec<String> {
     let mut items: Vec<String> = Vec::new();
-    let mut over = 0;
-    let mut in_code = false;
+    let mut seen = std::collections::HashSet::new();
+    // O bloco de código aberto, se há um: o caractere e o tamanho da cerca.
+    let mut code: Option<(u8, usize)> = None;
     for line in text.lines() {
-        if is_fence(line) {
-            in_code = !in_code;
-            continue;
+        if let Some((mark, len, rest)) = fence(line) {
+            match code {
+                None => {
+                    code = Some((mark, len));
+                    continue;
+                }
+                Some((m, l)) if m == mark && len >= l && rest.trim().is_empty() => {
+                    code = None;
+                    continue;
+                }
+                Some(_) => {}
+            }
         }
-        if in_code {
+        if code.is_some() {
             continue;
         }
         let Some((Mark::Open, words)) = list_item(line) else {
             continue;
         };
-        if !words.chars().any(char::is_alphanumeric) || items.iter().any(|i| i == words) {
-            continue;
-        }
-        if items.len() == MAX_ITEMS {
-            over += 1;
-        } else {
+        if words.chars().any(char::is_alphanumeric) && seen.insert(words) {
             items.push(words.to_owned());
         }
     }
-    (items, over)
+    items
 }
 
 #[cfg(test)]
@@ -120,24 +134,28 @@ mod tests {
     fn open_items_skips_done_code_repeats_and_empty_boxes() {
         let text = "# Plano\n- [ ] Ler o capítulo\n- [x] Marcar a banca\n```\n- [ ] exemplo\n```\n\
                     - [ ] Ler o capítulo\n- [ ]   \n- [ ] ...\n1. [ ] Escrever\nTexto solto";
-        let (items, over) = open_items(text);
-        assert_eq!(items, vec!["Ler o capítulo", "Escrever"]);
-        assert_eq!(over, 0);
+        assert_eq!(open_items(text), vec!["Ler o capítulo", "Escrever"]);
     }
 
     #[test]
     fn an_unclosed_fence_hides_the_rest() {
-        let (items, _) = open_items("- [ ] Antes\n~~~\n- [ ] Dentro");
-        assert_eq!(items, vec!["Antes"]);
+        assert_eq!(open_items("- [ ] Antes\n~~~\n- [ ] Dentro"), vec!["Antes"]);
     }
 
     #[test]
-    fn stops_at_the_cap_and_counts_the_rest() {
+    fn only_a_matching_fence_closes_the_block() {
+        // A shorter fence, the other mark, or a fence with words after it
+        // stays inside the block.
+        let text = "````\n```\n- [ ] a\n~~~~\n- [ ] b\n```` fim\n- [ ] c\n`````\n- [ ] Fora";
+        assert_eq!(open_items(text), vec!["Fora"]);
+        assert_eq!(open_items("~~~ rust\n- [ ] x\n~~~\n- [ ] y"), vec!["y"]);
+    }
+
+    #[test]
+    fn reads_every_box_without_a_cap() {
         let text: String = (0..MAX_ITEMS + 3)
             .map(|i| format!("- [ ] t{i}\n"))
             .collect();
-        let (items, over) = open_items(&text);
-        assert_eq!(items.len(), MAX_ITEMS);
-        assert_eq!(over, 3);
+        assert_eq!(open_items(&text).len(), MAX_ITEMS + 3);
     }
 }

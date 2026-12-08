@@ -144,7 +144,8 @@ pub struct NoteTasksAdded {
     /// (open or done), or because the line has no title of its own or one
     /// too long to keep.
     pub skipped: usize,
-    /// Open boxes past [`qn_planner::checklist::MAX_ITEMS`], not read.
+    /// New boxes past [`qn_planner::checklist::MAX_ITEMS`], left for the
+    /// next press (boxes already tasks do not count toward the cap).
     pub over: usize,
 }
 
@@ -742,7 +743,7 @@ impl Workspace {
         lang: Lang,
     ) -> Result<NoteTasksAdded> {
         self.linkable_note(note)?;
-        let (items, over) = qn_planner::checklist::open_items(text);
+        let items = qn_planner::checklist::open_items(text);
         let lists = self.read_task_lists()?;
         let mut titles: HashSet<String> = lists
             .tasks
@@ -751,14 +752,21 @@ impl Workspace {
             .map(|(_, t)| t.title.clone())
             .collect();
         let mut fresh = Vec::new();
-        let mut skipped = 0;
+        let (mut skipped, mut over) = (0, 0);
         for item in &items {
             let mut task = Task::from_quick(new_id(), quick::parse(item, today, lang));
             task.link = Some(note.to_owned());
             // A box with no title of its own (only a date, say) or one too
             // long to keep is left out rather than failing the whole page.
+            // The cap counts only new tasks, so a second press makes the rest.
             match clean_task(task) {
-                Ok(task) if titles.insert(task.title.clone()) => fresh.push(task),
+                Ok(task) if titles.insert(task.title.clone()) => {
+                    if fresh.len() < qn_planner::checklist::MAX_ITEMS {
+                        fresh.push(task);
+                    } else {
+                        over += 1;
+                    }
+                }
                 _ => skipped += 1,
             }
         }

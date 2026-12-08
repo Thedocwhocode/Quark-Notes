@@ -21,7 +21,7 @@ const made: NoteSummary = {
 
 function show(
   noteTool: Api["noteTool"],
-  { canInsert = true, status = ready, extra = {} as Partial<Api>, onTasks = undefined as ((text: string) => void) | undefined } = {},
+  { canInsert = true, status = ready, extra = {} as Partial<Api>, onTasks = undefined as ((text: string) => Promise<void>) | undefined } = {},
 ) {
   let emit: (e: AskEvent) => void = () => {};
   const onInsert = vi.fn();
@@ -86,7 +86,7 @@ describe("assistant dialog", () => {
     const noteTool = vi.fn((_id: string, tool: string) =>
       Promise.resolve({ text: tool === "tasks" ? "- [ ] Enviar\n- [x] Feito" : "Um resumo.", cut: false }),
     );
-    const onTasks = vi.fn();
+    const onTasks = vi.fn(() => Promise.resolve());
     show(noteTool, { onTasks });
     // A summary draft has no such button.
     fireEvent.click(await writeButton());
@@ -97,6 +97,19 @@ describe("assistant dialog", () => {
     fireEvent.click(await writeButton());
     fireEvent.click(await screen.findByShadowRole("button", { name: "Criar tarefas" }));
     expect(onTasks).toHaveBeenCalledWith("- [ ] Enviar\n- [x] Feito");
+  });
+
+  it("keeps the task-list draft when its tasks could not be made", async () => {
+    const noteTool = vi.fn(() => Promise.resolve({ text: "- [ ] Enviar", cut: false }));
+    const onTasks = vi.fn(() => Promise.reject({ code: "invalid_input", vars: { detail: "x" } }));
+    show(noteTool, { onTasks });
+    fireEvent.click(screen.getByShadowRole("button", { name: "Lista de tarefas" }));
+    fireEvent.click(await writeButton());
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Criar tarefas" }));
+    expect(await screen.findByShadowRole("alert")).toBeTruthy();
+    // The draft is still there to try again.
+    expect(screen.getByShadowText("- [ ] Enviar")).toBeTruthy();
+    expect(screen.getByShadowRole("button", { name: "Criar tarefas" }).hasAttribute("disabled")).toBe(false);
   });
 
   it("a passage waits for a request of the right size, sent on one go", async () => {

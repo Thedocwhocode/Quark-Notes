@@ -380,7 +380,8 @@ só documentos cifrados.
   depois do marcador: `-`, `*`, `+`, ou um número com ponto ou parêntese (até três
   dígitos), com qualquer recuo. `[x]` e `[X]` são caixas feitas e ficam de fora. Linhas
   dentro de um bloco de código (entre três crases ou três tis) também ficam de fora,
-  porque ali a caixa é exemplo, não tarefa. Caixas sem nenhuma letra ou número, e as
+  porque ali a caixa é exemplo, não tarefa; como no Markdown, o bloco só fecha numa
+  cerca do mesmo caractere, pelo menos do mesmo tamanho e sem nada depois dela. Caixas sem nenhuma letra ou número, e as
   repetidas na mesma página, contam uma vez só ou nenhuma. O mesmo leitor serve ao
   Assistente, que entende uma linha do mesmo jeito.
 - **"Criar das caixas".** O botão no topo da nota manda o texto como está na tela (depois
@@ -390,8 +391,8 @@ só documentos cifrados.
   a nota já tem como tarefa (aberta ou feita) é pulada, e uma na lixeira não conta:
   apertar duas vezes não cria nada novo. Uma caixa sem título próprio (só uma data, por
   exemplo) ou com título longo demais também é pulada, sem derrubar as outras. O texto
-  da nota não muda. No máximo 100 caixas de uma vez; a tela diz quantas ficaram para um
-  novo clique.
+  da nota não muda. No máximo 100 tarefas novas de uma vez (as caixas
+  que já são tarefas não contam); a tela diz quantas ficaram, e um novo clique as cria.
 - **O painel da nota.** Acima do texto de cada nota de texto fica "Tarefas da nota", com
   quantas das tarefas ligadas estão feitas. Aberto, ele lista as tarefas (fora as da
   lixeira) com a caixa de concluir e reabrir, e tem uma linha para escrever uma tarefa

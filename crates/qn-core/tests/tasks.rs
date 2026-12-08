@@ -454,6 +454,17 @@ fn a_full_page_of_boxes_lands_in_order_up_to_the_cap() {
             .iter()
             .all(|t| planner::rank::has_room(t.rank.as_deref().unwrap()))
     );
+    // A second press makes the three that were left, after the first 100.
+    let rest = ws.add_note_tasks(&note, &text, today(), Lang::Pt).unwrap();
+    assert_eq!(rest.added.len(), 3);
+    assert_eq!(
+        (rest.skipped, rest.over),
+        (planner::checklist::MAX_ITEMS, 0)
+    );
+    assert_eq!(
+        rest.added[0].title,
+        format!("Item {:03}", planner::checklist::MAX_ITEMS)
+    );
 }
 
 #[test]

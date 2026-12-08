@@ -424,14 +424,13 @@ export function DocEditor({
   // so it reads the list again without waiting for sync.
   const [tasksMade, setTasksMade] = useState(0);
   const readText = useCallback(() => viewRef.current?.state.doc.toString() ?? "", []);
+  // The dialog closes only once the tasks were made; a failure stays in it with the
+  // draft, for another try.
   const draftToTasks = async (text: string) => {
-    try {
-      const made = await api.tasksFromNote(noteId, text, todayIso(), getLocale());
-      setTasksMade((n) => n + 1);
-      setNotice(madeText(t, made));
-    } catch (e) {
-      setError(errorText(e));
-    }
+    const made = await api.tasksFromNote(noteId, text, todayIso(), getLocale());
+    setAssisting(false);
+    setTasksMade((n) => n + 1);
+    setNotice(madeText(t, made));
   };
 
   const diagnostics: Diagnostic[] = rendered?.diagnostics ?? [];
@@ -467,7 +466,8 @@ export function DocEditor({
         }
         readOnly={readOnly}
       />
-      {tasksVersion !== undefined && (
+      {/* Only once the text is in: before that the boxes would read as none. */}
+      {tasksVersion !== undefined && loaded && (
         <NoteTasks noteId={noteId} version={tasksVersion + tasksMade} readText={readText} flush={afterFlush} />
       )}
       <div style={{ flex: 1, display: "flex", minHeight: 0, position: "relative" }}
@@ -532,14 +532,7 @@ export function DocEditor({
             setAssisting(false);
             onNoteMade(made);
           }}
-          onTasks={
-            tasksVersion === undefined
-              ? undefined
-              : (text) => {
-                  setAssisting(false);
-                  void draftToTasks(text);
-                }
-          }
+          onTasks={tasksVersion === undefined ? undefined : draftToTasks}
         />
       )}
       <Snackbar open={!!notice} autoHideDuration={6000} onClose={() => setNotice(null)}>
