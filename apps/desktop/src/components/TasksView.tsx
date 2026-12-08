@@ -50,6 +50,8 @@ interface Ctx {
   setAddingTo: (id: string | null) => void;
   /** The id being dragged, known at once (the drag events carry no state). */
   dragging: { current: string | null };
+  /** Minutes the Pomodoro focused on each task, added to its own time spent. */
+  focus: Record<string, number>;
 }
 
 /** A day as the person reads it: "hoje", "amanhã" or a short date in their language. */
@@ -82,7 +84,8 @@ export function TasksView({ version }: { version: number }) {
   // Kept the same between renders until the list changes, so what depends on it is not redone.
   const tasks = useMemo(() => list?.tasks ?? [], [list]);
   const kids = useMemo(() => childrenMap(tasks), [tasks]);
-  const ctx: Ctx = { tasks, kids, today, run, editing, setEditing, addingTo, setAddingTo, dragging };
+  const focus = useMemo(() => list?.focus_min ?? {}, [list]);
+  const ctx: Ctx = { tasks, kids, today, run, editing, setEditing, addingTo, setAddingTo, dragging, focus };
   const project = view.kind === "project" ? (list?.projects.find((p) => p.path === view.path) ?? { path: view.path, board: false, columns: [] }) : null;
 
   const title =
@@ -320,6 +323,9 @@ function TaskLine({ ctx, task, siblings, onStep }: { ctx: Ctx; task: Task; sibli
   const done = !!task.done_on;
   const p = progress(ctx.kids, task.id);
   const i = siblings?.findIndex((s) => s.id === task.id) ?? -1;
+  // Time spent is the task's own plus what the Pomodoro focused on it,
+  // shown against the estimate when there is one.
+  const spent = task.spent_min + (ctx.focus[task.id] ?? 0);
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 8px", borderRadius: 12, background: "var(--md-sys-color-surface-container)" }}>
       {!inTrash && (
@@ -346,6 +352,13 @@ function TaskLine({ ctx, task, siblings, onStep }: { ctx: Ctx; task: Task; sibli
         {(task.labels ?? []).map((l) => (
           <Chip key={l} label={`@${l}`} outlined />
         ))}
+        {spent > 0 && (
+          <Chip
+            label={task.estimate_min ? t("tasks:spent_of", { spent, estimate: task.estimate_min }) : t("tasks:spent", { count: spent })}
+            tone={task.estimate_min && spent > task.estimate_min ? "warning" : undefined}
+            outlined
+          />
+        )}
         {p.total > 0 && <Chip label={t("tasks:progress", { done: p.done, total: p.total })} tone={p.done === p.total ? "success" : undefined} />}
         {inTrash && (
           <span className="qn-caption qn-muted">{t("tasks:days_left", { count: trashDaysLeft(task, ctx.today) })}</span>

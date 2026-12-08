@@ -61,5 +61,8 @@
   "days_left_one": "{{count}} day left",
   "days_left_other": "{{count}} days left",
   "estimate_one": "{{count}} minute",
-  "estimate_other": "{{count}} minutes"
+  "estimate_other": "{{count}} minutes",
+  "spent_one": "{{count}} minute spent",
+  "spent_other": "{{count}} minutes spent",
+  "spent_of": "{{spent}} of {{estimate}} min"
 }

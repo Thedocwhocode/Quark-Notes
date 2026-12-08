@@ -806,6 +806,47 @@ export interface TaskList {
   projects: ProjectView[];
   /** The planned hours of the day the Today tab plans against. */
   day: DayHours;
+  /** Minutes focused in the Pomodoro, by task id; a task's time spent is
+   * its own `spent_min` plus these. Tasks without a focus are left out. */
+  focus_min: Record<string, number>;
+}
+
+/** The Pomodoro's three phases. */
+export type PomodoroPhase = "focus" | "short" | "long";
+
+/** The Pomodoro's times, in minutes, kept in the task list (so the same on
+ * every device): focus 1–180, short break 1–60, long break 1–120, and full
+ * focuses until the long break 2–12. */
+export interface PomodoroSettings {
+  focus_min: number;
+  short_min: number;
+  long_min: number;
+  long_every: number;
+}
+
+/** The phase on this device's clock. */
+interface PomodoroTimer {
+  phase: PomodoroPhase;
+  /** The task linked to the focus, if any. */
+  task: string | null;
+  /** What was left when the vault answered, in milliseconds. */
+  left_ms: number;
+  length_min: number;
+  paused: boolean;
+}
+
+/** What the Pomodoro tab shows (`qn_core::PomodoroView`). */
+export interface PomodoroView {
+  settings: PomodoroSettings;
+  timer: PomodoroTimer | null;
+  /** Full focuses since the last long break. */
+  streak: number;
+  /** The phase suggested next. */
+  next: PomodoroPhase;
+  /** What was focused today: full focuses, and minutes (stopped ones too). */
+  today: { count: number; minutes: number };
+  /** The phase that ended in this very call, to tell the person once. */
+  finished: PomodoroPhase | null;
 }
 
 /** The planned hours of the day, as "HH:MM"; the end comes after the start. */

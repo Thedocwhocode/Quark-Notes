@@ -175,6 +175,16 @@ impl Date {
             .unwrap_or(Date { days: MAX_DAYS })
     }
 
+    /// O dia local de um instante: `ms` em milissegundos desde 1970 (UTC)
+    /// e `offset_min` em minutos a leste de UTC (Brasília é -180). Um fuso
+    /// fora de ±14 h é trazido para dentro, e um instante fora do
+    /// calendário aceito para no primeiro ou no último dia.
+    pub fn local(ms: i64, offset_min: i32) -> Date {
+        let offset = i64::from(offset_min.clamp(-14 * 60, 14 * 60)) * 60_000;
+        let day = ms.saturating_add(offset).div_euclid(86_400_000);
+        Date { days: 0 }.add_days(day)
+    }
+
     /// Como [`Date::add_months`], mas `None` quando o mês cai depois de
     /// dezembro de 9999, em vez de parar no último dia.
     pub(crate) fn checked_add_months(self, months: u32, day: u32) -> Option<Date> {
@@ -313,6 +323,19 @@ mod tests {
     use super::*;
     use crate::test_day as d;
     use proptest::prelude::*;
+
+    #[test]
+    fn a_moment_falls_on_its_local_day() {
+        // 2026-12-08 02:30 UTC ainda é dia 7 em Brasília (-03:00).
+        let ms = 1_796_697_000_000;
+        assert_eq!(Date::local(ms, 0), d(2026, 12, 8));
+        assert_eq!(Date::local(ms, -180), d(2026, 12, 7));
+        assert_eq!(Date::local(ms, 9 * 60), d(2026, 12, 8));
+        // Antes de 1970 também, e um fuso absurdo é trazido para ±14 h.
+        assert_eq!(Date::local(-1, 0), d(1969, 12, 31));
+        assert_eq!(Date::local(ms, i32::MIN), Date::local(ms, -14 * 60));
+        assert_eq!(Date::local(i64::MAX, 0), d(9999, 12, 31));
+    }
 
     #[test]
     fn known_dates_and_weekdays() {

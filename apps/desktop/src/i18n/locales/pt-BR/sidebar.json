@@ -25,5 +25,8 @@
   "export_references": "Exportar referências…",
   "folder_style": "Ícone e cor…",
   "add_pdf": "Adicionar PDF…",
-  "rotate_keys": "Trocar a chave mestra"
+  "rotate_keys": "Trocar a chave mestra",
+  "pomodoro": "Pomodoro",
+  "pomodoro_left": "Pomodoro: faltam {{left}}",
+  "pomodoro_paused": "Pomodoro pausado: faltam {{left}}"
 }

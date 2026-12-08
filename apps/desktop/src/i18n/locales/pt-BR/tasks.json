@@ -61,5 +61,8 @@
   "days_left_one": "{{count}} dia até apagar",
   "days_left_other": "{{count}} dias até apagar",
   "estimate_one": "{{count}} minuto",
-  "estimate_other": "{{count}} minutos"
+  "estimate_other": "{{count}} minutos",
+  "spent_one": "{{count}} minuto gasto",
+  "spent_other": "{{count}} minutos gastos",
+  "spent_of": "{{spent}} de {{estimate}} min"
 }

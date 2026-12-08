@@ -24,5 +24,8 @@
   "export_references": "导出参考文献…",
   "folder_style": "图标和颜色…",
   "add_pdf": "添加 PDF…",
-  "rotate_keys": "更换主密钥"
+  "rotate_keys": "更换主密钥",
+  "pomodoro": "番茄钟",
+  "pomodoro_left": "番茄钟：剩余 {{left}}",
+  "pomodoro_paused": "番茄钟已暂停：剩余 {{left}}"
 }

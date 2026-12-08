@@ -291,8 +291,66 @@ só documentos cifrados.
   volta para hoje. Uma tarefa que se repete aparece só na data em que está agora: as
   próximas datas só existem quando a atual é concluída.
 
+## 10. A aba Pomodoro (entrega 4)
+
+> **Analogia.** O timer de cozinha fica na bancada deste aparelho; a folha onde cada
+> tomate terminado é riscado fica no caderno compartilhado. Fechar a cozinha não para o
+> timer, e dois aparelhos nunca riscam o mesmo tomate duas vezes.
+
+- **Fases.** Foco de 25 minutos, pausa curta de 5 e pausa longa de 15, com uma pausa
+  longa a cada 4 focos completos. Os quatro números mudam na própria aba: foco de 1 a
+  180 minutos, pausa curta de 1 a 60, pausa longa de 1 a 120, e pausa longa a cada 2 a
+  12 focos. Um número fora da faixa é recusado na tela e trazido para dentro dela no
+  núcleo. A fase em andamento mantém a duração com que começou.
+- **Uma fase por vez.** Começar uma fase com outra no relógio, rodando ou pausada, é
+  recusado. A aba sugere a próxima (pausa depois de um foco completo, foco depois de
+  uma pausa), destacando o botão dela, mas qualquer uma pode ser escolhida.
+- **O relógio é do núcleo, não da tela.** O núcleo guarda instantes, não segundos
+  contados: quando a fase começou, quanto tempo ficou pausada e desde quando está
+  pausada. O que falta é calculado na hora de cada leitura, então fechar a janela ou
+  deixar o computador dormir não perde nada. A tela só conta para baixo a partir do que
+  o núcleo disse, e no fim pede ao núcleo que feche a fase; ao voltar para a frente, lê
+  o relógio de novo.
+- **Fechar a fase.** Toda leitura começa perguntando se a fase já acabou. Uma fase que
+  terminou com o app fechado é fechada na próxima vez que qualquer coisa olhar, com o dia
+  em que terminou. A janela mostra um aviso e toca um som curto (gerado na hora, sem
+  arquivo e sem rede) uma vez por fase, em qualquer aba. Os avisos do sistema, fora do
+  app, chegam junto com os lembretes.
+- **Pausar e parar.** Pausar e retomar podem ser repetidos sem efeito extra. Parar antes
+  do fim guarda os minutos inteiros já focados (com um minuto ou mais) como um foco que
+  não foi até o fim: contam no tempo da tarefa e do dia, mas não no número de pomodoros
+  completos. Parar uma pausa longa também zera a sequência de focos.
+- **Ligado a uma tarefa.** Um foco pode ser ligado a uma tarefa aberta (não feita e fora
+  da lixeira); pausas não levam tarefa. Se a tarefa for apagada de vez no meio do foco,
+  o foco conta só para o dia.
+- **O relógio fica no aparelho.** O relógio em andamento mora nas configurações locais
+  do cofre (`pomodoro_clock`) e nunca sincroniza. Assim dois aparelhos nunca registram o
+  mesmo foco.
+- **O registro vai para a lista de tarefas, e sincroniza.** Cada foco é um registro
+  próprio no documento de tarefas: `t:<id>:f:<ciclo>` na tarefa, ou `f:<ciclo>` sem
+  tarefa, com o dia local em que terminou, os minutos e se foi completo
+  (`{"day":"2026-12-07","min":25,"full":true}`). Um registro por foco, e não uma soma
+  num campo, para que dois aparelhos focando na mesma tarefa ao mesmo tempo guardem os
+  dois (uma soma ficaria só com a última escrita). Gravar o mesmo ciclo duas vezes grava
+  a mesma chave, então uma nova tentativa nunca conta duas vezes; o mesmo ciclo lido de
+  duas listas também conta uma vez. O registro é gravado antes do relógio: uma falha no
+  meio deixa o relógio como estava, e a próxima leitura grava o mesmo registro de novo.
+- **O registro segue a tarefa.** Editar, mandar para a lixeira e restaurar mantêm os
+  registros; apagar de vez leva junto, como os outros campos da tarefa. Registros sem
+  tarefa com mais de 30 dias são apagados quando um novo é gravado: eles só contam para
+  o próprio dia.
+- **Estimado contra gasto.** O tempo gasto de uma tarefa é o que ela já tinha mais os
+  minutos de foco registrados nela; a aba Tarefas mostra esse total ao lado da estimativa
+  ("25 de 30 min") e destaca quando passa dela.
+- **O dia.** A aba mostra os pomodoros completos e os minutos de foco do dia, com o dia
+  contado no fuso da janela. A lateral mostra o tempo que falta ao lado do item
+  Pomodoro, em qualquer aba.
+- **Versão antiga não mexe.** Um app anterior ignora os registros (são campos que ele não
+  conhece e não apaga) e a chave `p:pomo` dos tempos, que segue a regra das outras chaves
+  de configuração da seção 7. O protocolo não muda.
+
 ## O que ainda não está aqui
 
-Os lembretes (o resto da entrega 3), o Pomodoro, a ligação com as notas, o QR code e o
-encurtador são as próximas entregas da fase 13, cada uma no seu PR, e cada uma ganha sua
-seção neste texto antes do código.
+Os lembretes (o resto da entrega 3), a ligação com as notas, o QR code e o encurtador são
+as próximas entregas da fase 13, cada uma no seu PR, e cada uma ganha sua seção neste
+texto antes do código.

@@ -40,6 +40,9 @@ import type {
   Task,
   TaskList,
   DayHours,
+  PomodoroPhase,
+  PomodoroSettings,
+  PomodoroView,
   TaskMove,
   CanvasElement,
   Contact,
@@ -74,6 +77,9 @@ import type {
   TextEdit,
   VaultStatus,
 } from "./types";
+
+/** The window's time zone, in minutes east of UTC (Brasília is -180). */
+const offsetMin = () => -new Date().getTimezoneOffset();
 
 /** Headers for a PDF upload: names are URI-encoded, since headers carry
  *  only ASCII and a file or folder name may not. */
@@ -246,6 +252,18 @@ export const api = {
     invoke<void>("tasks_set_columns", { path, columns }),
   /** The planned hours of the day (the Today tab). */
   tasksSetDay: (day: DayHours) => invoke<void>("tasks_set_day", { day }),
+  // The Pomodoro (phase 13, deliverable 4). The vault reads the system
+  // clock itself; the window only sends its time zone, for the day a focus
+  // lands on. Every call first closes a phase that has ended.
+  pomodoro: () => invoke<PomodoroView>("pomodoro", { offsetMin: offsetMin() }),
+  /** A focus can be linked to an open task; a break takes none. */
+  pomodoroStart: (phase: PomodoroPhase, task: string | null) =>
+    invoke<PomodoroView>("pomodoro_start", { phase, task, offsetMin: offsetMin() }),
+  pomodoroPause: () => invoke<PomodoroView>("pomodoro_pause", { offsetMin: offsetMin() }),
+  pomodoroResume: () => invoke<PomodoroView>("pomodoro_resume", { offsetMin: offsetMin() }),
+  /** A focus stopped early keeps the whole minutes already focused. */
+  pomodoroStop: () => invoke<PomodoroView>("pomodoro_stop", { offsetMin: offsetMin() }),
+  pomodoroSet: (settings: PomodoroSettings) => invoke<void>("pomodoro_set", { settings }),
   memoryList: () => invoke<Fact[]>("memory_list"),
   memoryAdd: (text: string) => invoke<Fact>("memory_add", { text }),
   memoryEdit: (id: string, text: string) => invoke<Fact>("memory_edit", { id, text }),

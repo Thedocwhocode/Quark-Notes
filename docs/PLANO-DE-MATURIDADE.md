@@ -1232,6 +1232,11 @@ Postgres), na VPS da fase 0, com domínio próprio.
    está na seção 9 de [PLANEJADOR.md](PLANEJADOR.md). Os lembretes ficam para um PR
    próprio, porque pedem o plugin de avisos do Tauri, uma dependência nova.
 4. Aba Pomodoro e o registro de foco nas tarefas.
+   *Feito na v0.9.71:* a aba Pomodoro tem foco e pausas com tempos ajustáveis, pausar,
+   retomar e parar, um foco ligado a uma tarefa aberta e o resumo do dia; a lateral mostra
+   o tempo que falta. O relógio roda no núcleo por instantes guardados no aparelho, e cada
+   foco vira um registro na lista de tarefas, que sincroniza e soma no tempo gasto contra a
+   estimativa. O texto está na seção 10 de [PLANEJADOR.md](PLANEJADOR.md).
 5. Ligação com as notas e com o Assistente.
 6. Gerador de QR code.
 7. Encurtador de link (`qn-link`) e a página que abre o link cifrado; entra depois da

@@ -23,16 +23,23 @@
 //! come from the tasks' project paths; a project's way of being shown
 //! (`p:view:<path>`) and its board columns (`p:cols:<path>`) are values of
 //! their own, and so are the hours of the day planned in the Today tab
-//! (`p:day`, section 9).
+//! (`p:day`, section 9) and the Pomodoro's times (`p:pomo`, section 10).
+//! Each finished focus is a record of its own: `t:<id>:f:<cycle>` on the
+//! task it was linked to, or `f:<cycle>` when it had none (see
+//! [`pomodoro`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use qn_planner::pomodoro::{FocusRecord, Settings};
 use qn_planner::{Completion, Date, Lang, QuickTask, Task, Time, quick, rank};
 use qn_store::NoteKind;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::{CoreError, Result, Workspace, new_id};
+
+mod pomodoro;
+pub use pomodoro::{FocusDay, PomodoroView, TimerView};
 
 /// Prefix of a task's field keys: `t:<id>:<field>`.
 const TASK: &str = "t:";
@@ -44,6 +51,11 @@ const VIEW: &str = "p:view:";
 const COLUMNS: &str = "p:cols:";
 /// Key of the planned hours of the day: `p:day`, `{"start": .., "end": ..}`.
 const DAY: &str = "p:day";
+/// Key of the Pomodoro's times: `p:pomo` (section 10).
+const POMO: &str = "p:pomo";
+/// Prefix of a focus record: `f:<cycle>` alone, or after a task's prefix
+/// (`t:<id>:f:<cycle>`) when the focus was linked to it.
+const FOCUS: &str = "f:";
 
 /// Longest title, in characters.
 pub const MAX_TASK_TITLE: usize = 500;
@@ -100,6 +112,10 @@ pub struct TaskList {
     pub projects: Vec<ProjectView>,
     /// The planned hours of the day (the default until set).
     pub day: DayHours,
+    /// Minutes focused in the Pomodoro, by task id: a task's time spent is
+    /// its own `spent_min` plus these (section 10). Tasks without a focus
+    /// are left out.
+    pub focus_min: BTreeMap<String, u32>,
 }
 
 /// Where a new task goes when the quick-entry line does not say.
@@ -135,6 +151,10 @@ type Edits = (Vec<(String, String)>, Vec<String>);
 /// how it is now.
 type Change = (String, Option<Task>, Task);
 
+/// One focus record read: the task it was linked to (none for a loose
+/// one), its cycle and the record.
+type Focus = (Option<String>, String, FocusRecord);
+
 /// What the lists hold, read: each task with the list it lives in.
 #[derive(Default)]
 struct Lists {
@@ -146,6 +166,10 @@ struct Lists {
     columns: BTreeMap<String, Vec<String>>,
     /// The planned hours of the day, when set.
     day: Option<DayHours>,
+    /// The Pomodoro's times, when set.
+    pomo: Option<Settings>,
+    /// Every focus record, each with the list it lives in.
+    focus: Vec<(String, Focus)>,
 }
 
 /// What one list document holds, read from its element map.
@@ -159,6 +183,10 @@ struct Read {
     columns: BTreeMap<String, Vec<String>>,
     /// The planned hours of the day, when set (and readable).
     day: Option<DayHours>,
+    /// The Pomodoro's times, when set (and readable), already clamped.
+    pomo: Option<Settings>,
+    /// Its focus records; those of a task deleted for good are left out.
+    focus: Vec<Focus>,
 }
 
 /// Reads one list document's elements. A field that does not read (from a
@@ -177,6 +205,13 @@ fn read_elements(elements: &[(String, String)]) -> Read {
             }
             if field == GONE {
                 gone.insert(id);
+            } else if let Some(cycle) = field.strip_prefix(FOCUS) {
+                // A focus record rides on the task's prefix, so deleting
+                // the task for good takes it along; it is not a field.
+                if let Some(record) = focus_record(cycle, json) {
+                    out.focus
+                        .push((Some(id.to_owned()), cycle.to_owned(), record));
+                }
             } else if let Ok(value) = serde_json::from_str::<Value>(json) {
                 fields
                     .entry(id)
@@ -199,8 +234,18 @@ fn read_elements(elements: &[(String, String)]) -> Read {
             && day.start < day.end
         {
             out.day = Some(day);
+        } else if key == POMO
+            && let Ok(pomo) = serde_json::from_str::<Settings>(json)
+        {
+            out.pomo = Some(pomo.clamped());
+        } else if let Some(cycle) = key.strip_prefix(FOCUS)
+            && let Some(record) = focus_record(cycle, json)
+        {
+            out.focus.push((None, cycle.to_owned(), record));
         }
     }
+    out.focus
+        .retain(|(task, _, _)| task.as_deref().is_none_or(|id| !gone.contains(id)));
     for (id, map) in fields {
         if gone.contains(id) {
             continue;
@@ -213,6 +258,15 @@ fn read_elements(elements: &[(String, String)]) -> Read {
         }
     }
     out
+}
+
+/// A focus record read from its key's cycle and its JSON, or `None` when
+/// either is empty or does not read.
+fn focus_record(cycle: &str, json: &str) -> Option<FocusRecord> {
+    if cycle.is_empty() {
+        return None;
+    }
+    serde_json::from_str(json).ok()
 }
 
 /// Builds a task from its fields, or `None` without a readable title (half
@@ -435,6 +489,9 @@ impl Workspace {
                 out.columns.entry(path).or_insert(columns);
             }
             out.day = out.day.or(read.day);
+            out.pomo = out.pomo.or(read.pomo);
+            out.focus
+                .extend(read.focus.into_iter().map(|f| (list.clone(), f)));
         }
         Ok(out)
     }
@@ -589,10 +646,12 @@ impl Workspace {
             })
             .collect();
         let day = lists.day.unwrap_or_default();
+        let focus_min = pomodoro::minutes_by_task(&lists.focus, &tasks);
         Ok(TaskList {
             tasks,
             projects,
             day,
+            focus_min,
         })
     }
 
@@ -1067,6 +1126,41 @@ mod tests {
                     .is_none()
             );
         }
+    }
+
+    #[test]
+    fn focus_records_and_pomodoro_times_are_read_beside_the_tasks() {
+        let rec = r#"{"day":"2026-12-07","min":25,"full":true}"#.to_owned();
+        let read = read_elements(&[
+            ("t:a:title".to_owned(), "\"Ler\"".to_owned()),
+            ("t:a:f:c1".to_owned(), rec.clone()),
+            ("f:c2".to_owned(), rec.clone()),
+            // Those of a task deleted for good, damaged or without a cycle
+            // are left out.
+            ("t:b:f:c3".to_owned(), rec.clone()),
+            ("t:b:gone".to_owned(), "true".to_owned()),
+            ("f:c4".to_owned(), "\"25\"".to_owned()),
+            ("f:".to_owned(), rec),
+            (
+                "p:pomo".to_owned(),
+                r#"{"focus_min":0,"long_every":99}"#.to_owned(),
+            ),
+        ]);
+        // The record is not a field: the task reads whole.
+        assert_eq!(read.tasks.len(), 1);
+        assert_eq!(read.tasks[0].title, "Ler");
+        let cycles: Vec<(Option<&str>, &str)> = read
+            .focus
+            .iter()
+            .map(|(task, cycle, _)| (task.as_deref(), cycle.as_str()))
+            .collect();
+        assert_eq!(cycles, [(Some("a"), "c1"), (None, "c2")]);
+        assert_eq!(read.focus[0].2.min, 25);
+        let pomo = read.pomo.unwrap();
+        assert_eq!(
+            (pomo.focus_min, pomo.short_min, pomo.long_every),
+            (1, 5, 12)
+        );
     }
 
     #[test]
