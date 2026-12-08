@@ -124,29 +124,36 @@ describe("table note editor", () => {
     );
   });
 
-  it("brings a newly added row into sight", async () => {
+  it("brings a newly added row into sight at the end of a long table", async () => {
+    // 250 rows: only the first 200 are drawn until the new row widens the page.
+    const long: TableView = {
+      ...TABLE,
+      rows: Array.from({ length: 250 }, (_, i) => ({ id: `r${i + 1}`, cells: { a: `Autor ${i + 1}` } })),
+    };
     const scroll = vi.fn();
     const before = HTMLElement.prototype.scrollIntoView;
     HTMLElement.prototype.scrollIntoView = scroll;
     try {
-      show();
-      await screen.findByShadowText("Popper");
+      const { tableApply } = show({}, false, long);
+      await screen.findByShadowText("Autor 1");
+      expect(screen.queryByShadowText("Autor 250")).toBeNull();
       fireEvent.click(screen.getByShadowRole("button", { name: "Adicionar linha" }));
       await waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: "nearest" }));
+      const [added] = tableApply.mock.calls[0][1];
+      expect(added).toMatchObject({ op: "addRow", after: "r250" });
       const row = scroll.mock.contexts[0] as HTMLElement;
       expect(row.tagName).toBe("TR");
-      expect(row.dataset.row).not.toMatch(/^r[12]$/);
+      expect(row.dataset.row).toBe((added as { id: string }).id);
+      expect(screen.getByShadowText("Autor 250")).toBeTruthy();
     } finally {
       HTMLElement.prototype.scrollIntoView = before;
     }
   });
 
-  it("saves nothing when another device renames a column while its menu is open", async () => {
-    const renamed: TableView = {
-      ...TABLE,
-      columns: TABLE.columns.map((c) => (c.id === "a" ? { ...c, name: "Autor(a)" } : c)),
-    };
-    const tableRead = vi.fn().mockResolvedValueOnce(TABLE).mockResolvedValue(renamed);
+  /** Opens the menu of column `name`, lets another device's change land, closes the
+   * menu with Escape without typing, and checks that nothing was saved. */
+  async function remoteChangeWithMenuOpen(table: TableView, changed: TableView, name: string, landed: () => Promise<unknown>) {
+    const tableRead = vi.fn().mockResolvedValueOnce(table).mockResolvedValue(changed);
     const tableApply = vi.fn((_id: string, _ops: TableOp[]) => Promise.resolve(summary));
     const api = fakeApi({ tableRead, tableApply });
     const onSummary = vi.fn();
@@ -156,15 +163,37 @@ describe("table note editor", () => {
       </ApiContext.Provider>
     );
     const { rerender } = render(view(0));
-    await screen.findByShadowText("Popper");
-    fireEvent.click(screen.getByShadowRole("button", { name: "Opções da coluna Autor" }));
-    const name = await screen.findByShadowRole("textbox", { name: "Nome da coluna" });
-    // The other device's rename arrives while the menu is still open.
+    fireEvent.click(await screen.findByShadowRole("button", { name: `Opções da coluna ${name}` }));
+    const field = await screen.findByShadowRole("textbox", { name: "Nome da coluna" });
+    // The other device's change arrives while the menu is still open.
     rerender(view(1));
-    expect(await screen.findByShadowRole("button", { name: "Opções da coluna Autor(a)" })).toBeTruthy();
-    fireEvent.keyDown(name, { key: "Escape" });
+    await landed();
+    fireEvent.keyDown(field, { key: "Escape" });
     await waitFor(() => expect(screen.queryByShadowRole("textbox", { name: "Nome da coluna" })).toBeNull());
     expect(tableApply).not.toHaveBeenCalled();
+  }
+
+  it("saves nothing when another device renames a column while its menu is open", async () => {
+    const renamed: TableView = {
+      ...TABLE,
+      columns: TABLE.columns.map((c) => (c.id === "a" ? { ...c, name: "Autor(a)" } : c)),
+    };
+    await remoteChangeWithMenuOpen(TABLE, renamed, "Autor", () =>
+      screen.findByShadowRole("button", { name: "Opções da coluna Autor(a)" }),
+    );
+  });
+
+  it("saves nothing when another device changes a select's options while its menu is open", async () => {
+    const phase = (options: string[]): TableView => ({
+      ...TABLE,
+      columns: [...TABLE.columns, { id: "s", name: "Fase", type: "select", options }],
+    });
+    await remoteChangeWithMenuOpen(phase(["lida", "a ler"]), phase(["lida", "a ler", "citada"]), "Fase", () =>
+      waitFor(() => expect(screen.getByShadowRole("textbox", { name: "Opções (uma por linha)" })).toHaveProperty(
+        "value",
+        "lida\na ler\ncitada",
+      )),
+    );
   });
 
   it("asks twice before removing a column for good", async () => {

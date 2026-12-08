@@ -518,6 +518,10 @@ function ColumnMenu({
   // the column or change its options while the menu is open, and an
   // untouched field must not write the old value back over that.
   const [touched, setTouched] = useState({ name: false, options: false });
+  // An untouched field shows the column as it is now, so a change from another
+  // device appears in the open menu instead of an old copy the person could edit.
+  const nameShown = touched.name ? name : column.name;
+  const optionsShown = touched.options ? options : column.options.join("\n");
   const [confirm, setConfirm] = useState(false);
   const at = columns.findIndex((c) => c.id === column.id);
   const sorted = sort?.col === column.id;
@@ -544,7 +548,7 @@ function ColumnMenu({
           <>
             <label>
               {t("table:name")}
-              <input value={name} maxLength={MAX_NAME} onChange={(e) => {
+              <input value={nameShown} maxLength={MAX_NAME} onChange={(e) => {
                   setName(e.target.value);
                   setTouched((t0) => ({ ...t0, name: true }));
                 }}
@@ -568,7 +572,7 @@ function ColumnMenu({
                 {t("table:options")}
                 <textarea
                   rows={4}
-                  value={options}
+                  value={optionsShown}
                   onChange={(e) => {
                     setOptions(e.target.value);
                     setTouched((t0) => ({ ...t0, options: true }));
