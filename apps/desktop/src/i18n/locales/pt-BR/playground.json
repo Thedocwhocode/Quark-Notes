@@ -10,7 +10,7 @@
   "yours": "Como você vê",
   "yours_doc": "O texto da nota.",
   "yours_board": "As palavras do quadro.",
-  "yours_table": "As células da tabela.",
+  "yours_table": "Um resumo em texto da tabela: suas células, sem repetições e até um limite de tamanho.",
   "empty": "(nota vazia)",
   "server": "O que o servidor recebe",
   "held_read_only": "Esta nota foi compartilhada com você só para leitura: você não envia nada por ela.",

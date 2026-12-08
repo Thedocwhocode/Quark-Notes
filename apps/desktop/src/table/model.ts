@@ -32,14 +32,15 @@ function placed<T extends { id: string }>(list: T[], item: T, after?: string): T
   return [...rest.slice(0, at), item, ...rest.slice(at)];
 }
 
-/** A value read as column type `type`, the way the vault reads a cell after
- * a type change; `undefined` when it does not fit. */
-export function coerce(type: ColumnType, v: CellValue): CellValue | undefined {
+/** A value read as a column of type `type` with `options`, the way the vault
+ * reads a cell after a type or options change; `undefined` when it does not
+ * fit, as a select value that is not one of the options. */
+export function coerce(type: ColumnType, options: string[], v: CellValue): CellValue | undefined {
   switch (type) {
     case "text":
       return typeof v === "number" ? String(v) : typeof v === "string" && v !== "" ? v : undefined;
     case "select":
-      return typeof v === "string" && v !== "" ? v : undefined;
+      return typeof v === "string" && options.includes(v) ? v : undefined;
     case "number": {
       const n = typeof v === "number" ? v : typeof v === "string" ? Number(v.trim()) : NaN;
       return typeof v !== "boolean" && v !== "" && Number.isFinite(n) ? n : undefined;
@@ -60,9 +61,9 @@ function withCells(rows: TableRow[], f: (cells: Record<string, CellValue>) => vo
   });
 }
 
-/** The table after `op`, as the vault will keep it. A type change reads the
- * cells already shown as the new type; the editor reloads afterwards, since
- * the vault keeps values this view no longer has. */
+/** The table after `op`, as the vault will keep it. A type or options change
+ * reads the cells already shown as the new column; the editor reloads
+ * afterwards, since the vault keeps values this view no longer has. */
 export function applyOp(v: TableView, op: TableOp): TableView {
   switch (op.op) {
     case "setTitle":
@@ -75,14 +76,14 @@ export function applyOp(v: TableView, op: TableOp): TableView {
           ? c
           : { ...c, name: op.name ?? c.name, type: op.type ?? c.type, options: op.options ?? c.options },
       );
-      const type = op.type;
+      const col = columns.find((c) => c.id === op.id);
       const rows =
-        type === undefined
+        !col || (op.type === undefined && op.options === undefined)
           ? v.rows
           : withCells(v.rows, (cells) => {
               const old = cells[op.id];
               if (old === undefined) return;
-              const now = coerce(type, old);
+              const now = coerce(col.type, col.options, old);
               if (now === undefined) delete cells[op.id];
               else cells[op.id] = now;
             });
@@ -112,7 +113,8 @@ export function applyOp(v: TableView, op: TableOp): TableView {
         rows: v.rows.map((r) => {
           if (r.id !== op.row) return r;
           const cells = { ...r.cells };
-          if (op.value === null) delete cells[op.col];
+          // An unticked box is no value, as the vault keeps it.
+          if (op.value === null || op.value === false) delete cells[op.col];
           else cells[op.col] = op.value;
           return { ...r, cells };
         }),
@@ -135,7 +137,8 @@ export function parseCell(col: TableColumn, text: string): CellValue | null | un
   if (s === "") return null;
   switch (col.type) {
     case "text":
-      return s.length <= MAX_TEXT ? s : undefined;
+      // Counted by character, as the vault counts.
+      return Array.from(s).length <= MAX_TEXT ? s : undefined;
     case "number": {
       const n = Number(/^-?\d+,\d+$/.test(s) ? s.replace(",", ".") : s);
       return Number.isFinite(n) ? n : undefined;
@@ -152,7 +155,10 @@ export function parseCell(col: TableColumn, text: string): CellValue | null | un
 /** How a cell reads, in the person's language. Ticked boxes are drawn, not written. */
 export function cellText(col: TableColumn, v: CellValue | undefined, locale: string): string {
   if (v === undefined || typeof v === "boolean") return "";
-  if (col.type === "number" && typeof v === "number") return new Intl.NumberFormat(locale).format(v);
+  // Up to 15 significant digits, so 0.1234567 is not cut to 0.123.
+  if (col.type === "number" && typeof v === "number") {
+    return new Intl.NumberFormat(locale, { maximumSignificantDigits: 15 }).format(v);
+  }
   if (col.type === "date" && typeof v === "string" && isIsoDate(v)) {
     return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }).format(new Date(`${v}T00:00:00Z`));
   }
@@ -208,7 +214,8 @@ export function filterRows(rows: TableRow[], columns: TableColumn[], query: stri
 export function parseOptions(text: string): string[] {
   const out: string[] = [];
   for (const raw of text.split(/[\n,]/)) {
-    const o = raw.trim().slice(0, MAX_NAME);
+    // Cut by character, as the vault counts, so no emoji is split in half.
+    const o = Array.from(raw.trim()).slice(0, MAX_NAME).join("");
     if (o !== "" && !out.includes(o)) out.push(o);
   }
   return out.slice(0, MAX_OPTIONS);

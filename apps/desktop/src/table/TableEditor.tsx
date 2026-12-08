@@ -83,7 +83,9 @@ export function TableEditor({
   // older table is never shown over a newer one.
   const load = useCallback(async () => {
     try {
-      for (let tries = 0; tries < 5; tries++) {
+      // Repeats until a read lands with no change made during it; each pass
+      // first waits for the queued changes, so it ends once typing pauses.
+      for (;;) {
         const w = writer.current;
         await w?.flush();
         const before = w?.version;
@@ -104,8 +106,8 @@ export function TableEditor({
     writer.current = new OrderedWriter<TableOp>(
       async (ops) => {
         onSummary(await api.tableApply(noteId, ops));
-        // The vault keeps values a type change hid from this view.
-        if (ops.some((o) => o.op === "setColumn" && o.type !== undefined)) void load();
+        // The vault keeps values a type or options change hid from this view.
+        if (ops.some((o) => o.op === "setColumn" && (o.type !== undefined || o.options !== undefined))) void load();
       },
       (e) => {
         setError(errorText(e));
@@ -154,7 +156,9 @@ export function TableEditor({
     write([{ op: "addColumn", id: newId(), name: t("table:new_column"), type: "text", after: lastColumn }]);
   const addRow = () => {
     // A new row at the table's end, clear of any filter, so it can be filled in.
+    // It is also brought into the shown page, which may have been cut short.
     setQuery("");
+    setShown((s) => Math.max(s, view.rows.length + 1));
     write([{ op: "addRow", id: newId(), after: lastRow }]);
   };
 
@@ -293,12 +297,19 @@ function TitleField({ title, readOnly, onCommit }: { title: string; readOnly: bo
   const { t } = useT();
   const [draft, setDraft] = useState(title);
   const focused = useRef(false);
+  // Set by Escape just before the field loses focus, so that blur keeps
+  // nothing of what was typed.
+  const cancelled = useRef(false);
   // Another device's new title shows unless the person is typing one.
   useEffect(() => {
     if (!focused.current) setDraft(title);
   }, [title]);
   const commit = () => {
     focused.current = false;
+    if (cancelled.current) {
+      cancelled.current = false;
+      return;
+    }
     if (draft !== title) onCommit(draft);
   };
   return (
@@ -316,7 +327,7 @@ function TitleField({ title, readOnly, onCommit }: { title: string; readOnly: bo
         if (e.key === "Enter") e.currentTarget.blur();
         if (e.key === "Escape") {
           setDraft(title);
-          focused.current = false;
+          cancelled.current = true;
           e.currentTarget.blur();
         }
       }}
@@ -487,6 +498,10 @@ function ColumnMenu({
   const { t } = useT();
   const [name, setName] = useState(column.name);
   const [options, setOptions] = useState(column.options.join("\n"));
+  // Only fields the person typed in are saved: another device may rename
+  // the column or change its options while the menu is open, and an
+  // untouched field must not write the old value back over that.
+  const [touched, setTouched] = useState({ name: false, options: false });
   const [confirm, setConfirm] = useState(false);
   const at = columns.findIndex((c) => c.id === column.id);
   const sorted = sort?.col === column.id;
@@ -494,9 +509,9 @@ function ColumnMenu({
   /** Saves the name and options as typed, if they changed, then closes. */
   const close = () => {
     const ops: TableOp[] = [];
-    if (!readOnly && name !== column.name) ops.push({ op: "setColumn", id: column.id, name });
+    if (!readOnly && touched.name && name !== column.name) ops.push({ op: "setColumn", id: column.id, name });
     const opts = parseOptions(options);
-    if (!readOnly && column.type === "select" && opts.join("\n") !== column.options.join("\n")) {
+    if (!readOnly && touched.options && column.type === "select" && opts.join("\n") !== column.options.join("\n")) {
       ops.push({ op: "setColumn", id: column.id, options: opts });
     }
     onWrite(ops);
@@ -513,7 +528,11 @@ function ColumnMenu({
           <>
             <label>
               {t("table:name")}
-              <input value={name} maxLength={MAX_NAME} onChange={(e) => setName(e.target.value)} data-autofocus />
+              <input value={name} maxLength={MAX_NAME} onChange={(e) => {
+                  setName(e.target.value);
+                  setTouched((t0) => ({ ...t0, name: true }));
+                }}
+                data-autofocus />
             </label>
             <label>
               {t("table:type")}
@@ -531,7 +550,14 @@ function ColumnMenu({
             {column.type === "select" && (
               <label>
                 {t("table:options")}
-                <textarea rows={4} value={options} onChange={(e) => setOptions(e.target.value)} />
+                <textarea
+                  rows={4}
+                  value={options}
+                  onChange={(e) => {
+                    setOptions(e.target.value);
+                    setTouched((t0) => ({ ...t0, options: true }));
+                  }}
+                />
               </label>
             )}
           </>

@@ -38,10 +38,27 @@ describe("table model", () => {
   it("reads cells as a changed type the way the vault does", () => {
     const v = applyOp(base, { op: "setColumn", id: "a", type: "number" });
     expect(v.rows.map((r) => r.cells.a)).toEqual([undefined, undefined, undefined]);
-    expect(coerce("number", "42")).toBe(42);
-    expect(coerce("text", 3)).toBe("3");
-    expect(coerce("date", "2026-02-30")).toBeUndefined();
-    expect(coerce("check", "true")).toBeUndefined();
+    expect(coerce("number", [], "42")).toBe(42);
+    expect(coerce("text", [], 3)).toBe("3");
+    expect(coerce("date", [], "2026-02-30")).toBeUndefined();
+    expect(coerce("check", [], "true")).toBeUndefined();
+    expect(coerce("select", ["Sim"], "Sim")).toBe("Sim");
+    expect(coerce("select", ["Sim"], "Não")).toBeUndefined();
+  });
+
+  it("hides select values the new options leave out, and clears unticked boxes", () => {
+    const sel: TableView = {
+      title: "",
+      columns: [col("s", "select", ["Lido", "A ler"]), col("k", "check")],
+      rows: [
+        { id: "r1", cells: { s: "Lido", k: true } },
+        { id: "r2", cells: { s: "A ler" } },
+      ],
+    };
+    const v = applyOp(sel, { op: "setColumn", id: "s", options: ["Lido"] });
+    expect(v.rows.map((r) => r.cells.s)).toEqual(["Lido", undefined]);
+    const u = applyOp(sel, { op: "setCell", row: "r1", col: "k", value: false });
+    expect("k" in u.rows[0].cells).toBe(false);
   });
 
   it("parses typed values for each column type", () => {
@@ -61,6 +78,7 @@ describe("table model", () => {
     expect(cellText(col("n", "number"), 1234.5, "pt-BR")).toBe("1.234,5");
     expect(cellText(col("d", "date"), "2026-12-08", "pt-BR")).toBe("8 de dez. de 2026");
     expect(cellText(col("k", "check"), true, "pt-BR")).toBe("");
+    expect(cellText(col("n", "number"), 0.1234567, "en")).toBe("0.1234567");
   });
 
   it("sorts by value with empty cells last, both ways", () => {
@@ -81,5 +99,7 @@ describe("table model", () => {
 
   it("reads options one per line or by commas, without repeats", () => {
     expect(parseOptions("Lido, A ler\nLido\n\n  Abandonado ")).toEqual(["Lido", "A ler", "Abandonado"]);
+    const long = parseOptions("😀".repeat(200))[0];
+    expect(Array.from(long).every((c) => c === "😀")).toBe(true);
   });
 });

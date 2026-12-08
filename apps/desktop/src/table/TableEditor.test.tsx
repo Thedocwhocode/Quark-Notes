@@ -100,6 +100,30 @@ describe("table note editor", () => {
     expect(tableApply.mock.calls[1][1][0]).toMatchObject({ op: "addColumn", name: "Coluna", type: "text", after: "k" });
   });
 
+  it("keeps the old title when Escape is pressed", async () => {
+    const { tableApply } = show();
+    await screen.findByShadowText("Popper");
+    const title = screen.getByShadowRole("textbox", { name: "Título da tabela" });
+    fireEvent.focus(title);
+    fireEvent.change(title, { target: { value: "Rascunho" } });
+    fireEvent.keyDown(title, { key: "Escape" });
+    fireEvent.blur(title);
+    expect((title as HTMLInputElement).value).toBe("Leituras");
+    expect(tableApply).not.toHaveBeenCalled();
+  });
+
+  it("saves only the column name the person typed", async () => {
+    const { tableApply } = show();
+    await screen.findByShadowText("Popper");
+    fireEvent.click(screen.getByShadowRole("button", { name: "Opções da coluna Autor" }));
+    const name = await screen.findByShadowRole("textbox", { name: "Nome da coluna" });
+    fireEvent.change(name, { target: { value: "Autora" } });
+    fireEvent.keyDown(name, { key: "Escape" });
+    await waitFor(() =>
+      expect(tableApply).toHaveBeenCalledWith("t1", [{ op: "setColumn", id: "a", name: "Autora" }]),
+    );
+  });
+
   it("asks twice before removing a column for good", async () => {
     const { tableApply } = show();
     await screen.findByShadowText("Popper");

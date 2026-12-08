@@ -243,15 +243,16 @@ fn check_options(options: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// Reads `value` as column type `kind`, for display: a value that does not
-/// fit reads as empty (`None`). Numbers and dates in text cells are read
-/// the way a person typed them, so a text column turned into a number or
-/// date column keeps every value that already looked like one.
-fn coerce(kind: ColumnType, value: &Value) -> Option<Value> {
-    match (kind, value) {
-        (ColumnType::Text | ColumnType::Select, Value::String(s)) if !s.is_empty() => {
-            Some(value.clone())
-        }
+/// Reads `value` as a cell of `col`, for display: a value that does not
+/// fit reads as empty (`None`), and stays stored, so turning the column
+/// back brings it back. Numbers and dates in text cells are read the way a
+/// person typed them, so a text column turned into a number or date column
+/// keeps every value that already looked like one. A select cell shows
+/// only a value among the column's options.
+fn coerce(col: &TableColumn, value: &Value) -> Option<Value> {
+    match (col.kind, value) {
+        (ColumnType::Text, Value::String(s)) if !s.is_empty() => Some(value.clone()),
+        (ColumnType::Select, Value::String(s)) if col.options.contains(s) => Some(value.clone()),
         (ColumnType::Text, Value::Number(n)) => Some(Value::String(n.to_string())),
         (ColumnType::Number, Value::Number(_)) | (ColumnType::Check, Value::Bool(true)) => {
             Some(value.clone())
@@ -444,7 +445,7 @@ impl Model {
                     .iter()
                     .filter_map(|c| {
                         let raw = self.cells.get(&(row.clone(), c.id.clone()))?;
-                        Some((c.id.clone(), coerce(c.kind, raw)?))
+                        Some((c.id.clone(), coerce(c, raw)?))
                     })
                     .collect();
                 TableRow { id: row, cells }
@@ -666,18 +667,22 @@ pub(crate) fn table_summary(elements: &[(String, String)]) -> (String, String, S
     let title: String = title.chars().take(80).collect();
     let excerpt: String = names.join(" · ").chars().take(160).collect();
     let mut index = format!("{}\n{}", view.title, names.join("\n"));
-    'rows: for row in &view.rows {
+    // Each distinct text once, so a column that repeats a few values
+    // (a status, a year) costs its values once, not once per row. A cell
+    // that no longer fits is skipped, and smaller ones after it still go
+    // in, until the cap (`MAX_INDEX`, stated in the changelog).
+    let mut seen: HashSet<String> = HashSet::new();
+    for row in &view.rows {
         for v in row.cells.values() {
             let text = match v {
                 Value::String(s) => s.clone(),
                 Value::Number(n) => n.to_string(),
                 _ => continue,
             };
-            if index.len() + text.len() + 1 > MAX_INDEX {
-                break 'rows;
+            if index.len() + text.len() < MAX_INDEX && seen.insert(text.clone()) {
+                index.push('\n');
+                index.push_str(&text);
             }
-            index.push('\n');
-            index.push_str(&text);
         }
     }
     (title, excerpt, index)
@@ -857,6 +862,19 @@ mod tests {
         };
         assert_eq!(to(&mut m, &mut e, ColumnType::Number), Some(42.0.into()));
         assert_eq!(to(&mut m, &mut e, ColumnType::Check), None);
+        // A select cell shows only one of the column's options.
+        assert_eq!(to(&mut m, &mut e, ColumnType::Select), None);
+        m.apply(
+            &TableOp::SetColumn {
+                id: "a".into(),
+                name: None,
+                kind: None,
+                options: Some(vec!["42".into()]),
+            },
+            &mut e,
+        )
+        .unwrap();
+        assert_eq!(m.view().rows[0].cells["a"], Value::from("42"));
         assert_eq!(to(&mut m, &mut e, ColumnType::Text), Some("42".into()));
         assert_eq!(e.get("v:r:a"), Some(&Some("\"42\"".to_string())));
     }
@@ -1012,5 +1030,59 @@ mod tests {
         let mut titled = stored(&e);
         titled.push(("title".into(), "\"Leituras\"".into()));
         assert_eq!(table_summary(&titled).0, "Leituras");
+    }
+
+    /// A repeated value goes into the search text once, and a cell too big
+    /// for what is left of the cap does not keep smaller ones out.
+    #[test]
+    fn the_search_text_skips_repeats_and_keeps_going_past_a_big_cell() {
+        let mut ops = vec![col("a", ColumnType::Text, None)];
+        let big = "x".repeat(MAX_CELL_TEXT - 3);
+        let mut last = None;
+        for i in 0..120 {
+            let id = format!("r{i}");
+            ops.push(row(&id, last.as_deref()));
+            let text = if i < 110 {
+                format!("{big}{i}")
+            } else {
+                "Lakatos".into()
+            };
+            ops.push(cell(&id, "a", text.into()));
+            last = Some(id);
+        }
+        ops.push(row("z", last.as_deref()));
+        ops.push(cell("z", "a", "Lakatos".into()));
+        let (_, e) = built(&ops).unwrap();
+        let (_, _, index) = table_summary(&stored(&e));
+        assert!(index.len() <= MAX_INDEX);
+        assert_eq!(index.matches("Lakatos").count(), 1);
+    }
+
+    /// A change the store could not keep is gone from memory too, so the
+    /// same change can be made again once the store takes writes.
+    #[test]
+    fn a_change_the_store_refused_can_be_made_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut ws, _) = Workspace::create(
+            dir.path(),
+            "correct horse battery staple 42",
+            qn_crypto::KdfParams::insecure_fast(),
+        )
+        .unwrap();
+        let id = ws.create_note(None, NoteKind::Table).unwrap().id;
+        ws.table_apply(&id, &[row("r", None)]).unwrap();
+        ws.store
+            .run_sql_for_tests(
+                "CREATE TEMP TRIGGER no_updates BEFORE INSERT ON note_updates \
+                 BEGIN SELECT RAISE(ABORT, 'full'); END;",
+            )
+            .unwrap();
+        assert!(ws.table_apply(&id, &[row("s", Some("r"))]).is_err());
+        assert_eq!(ws.table_read(&id).unwrap().rows.len(), 1);
+        ws.store
+            .run_sql_for_tests("DROP TRIGGER no_updates;")
+            .unwrap();
+        ws.table_apply(&id, &[row("s", Some("r"))]).unwrap();
+        assert_eq!(ws.table_read(&id).unwrap().rows.len(), 2);
     }
 }
