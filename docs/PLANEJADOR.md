@@ -340,9 +340,10 @@ só documentos cifrados.
   conta duas vezes nem troca um foco parado por um completo; o mesmo ciclo lido de duas
   listas também conta uma vez. Tudo o que pode falhar vem antes de guardar o relógio: uma
   falha no meio deixa o relógio como estava, e a próxima leitura fecha a mesma fase de
-  novo (e avisa a janela) sem regravar o registro. Se o que ficou gravado foi um foco
-  parado, a próxima leitura para o relógio do mesmo jeito, em vez de deixá-lo correr até
-  virar um foco completo.
+  novo sem regravar o registro; se a fase tinha terminado sozinha, essa leitura avisa a
+  janela. Se o que ficou gravado foi um foco parado, a próxima leitura para o relógio do
+  mesmo jeito, sem aviso nem som (como uma parada), em vez de deixá-lo correr até virar
+  um foco completo.
 - **O registro segue a tarefa.** Editar, mandar para a lixeira e restaurar mantêm os
   registros; apagar de vez leva junto, como os outros campos da tarefa. Registros sem
   tarefa com mais de 30 dias são apagados de todas as listas quando um novo é gravado:
