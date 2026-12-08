@@ -4,7 +4,7 @@
 // board, subtasks with their progress, and drag to reorder (with "up" and
 // "down" for the keyboard). Everything is kept in the vault, encrypted, and
 // reaches the other devices through sync; `version` changes when it did.
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type DragEvent, type FormEvent, type ReactNode, type SetStateAction } from "react";
 import { Alert, Button, Checkbox, Chip, IconButton, Segmented, Select, TextField } from "../ui";
 import { useApi } from "../lib/context";
 import { useAlive } from "../lib/alive";
@@ -38,6 +38,19 @@ const PREVIEW_DELAY_MS = 150;
 /** The drag payload's type, so a drop of anything else is ignored. */
 const DRAG_TYPE = "application/x-quark-task";
 
+/** Today's date, made again just after local midnight, so the day labels, the groups and
+ * the trash counts turn over even when nothing else redraws the tab. */
+function useToday(): string {
+  const [today, setToday] = useState(() => todayIso());
+  useEffect(() => {
+    const now = new Date();
+    const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 1);
+    const timer = setTimeout(() => setToday(todayIso()), next.getTime() - now.getTime());
+    return () => clearTimeout(timer);
+  }, [today]);
+  return today;
+}
+
 /** What a change in the tab hands back: run it, then read the list again. */
 type Run = (change: () => Promise<unknown>) => Promise<boolean>;
 
@@ -49,7 +62,7 @@ interface Ctx {
   today: string;
   run: Run;
   editing: string | null;
-  setEditing: (id: string | null) => void;
+  setEditing: Dispatch<SetStateAction<string | null>>;
   /** The task whose subtask line is open. */
   addingTo: string | null;
   setAddingTo: (id: string | null) => void;
@@ -84,7 +97,7 @@ export function TasksView({ version }: { version: number }) {
   const [addingTo, setAddingTo] = useState<string | null>(null);
   const [newProject, setNewProject] = useState<string | null>(null);
   const dragging = useRef<string | null>(null);
-  const today = todayIso();
+  const today = useToday();
 
   // Each read takes a number, and so does each change: a read that comes
   // back under an older number shows a list from before the change and is
@@ -105,9 +118,10 @@ export function TasksView({ version }: { version: number }) {
     },
     [api, alive],
   );
+  // Read again when the vault changes and when the day turns (the trash counts days).
   useEffect(() => {
     void load();
-  }, [load, version]);
+  }, [load, version, today]);
 
   const run: Run = useCallback(
     async (change) => {
@@ -374,7 +388,7 @@ function TaskLine({ ctx, task, siblings, onStep }: { ctx: Ctx; task: Task; sibli
         <Checkbox
           checked={done}
           aria-label={done ? t("tasks:reopen_label", { title: task.title }) : t("tasks:complete_label", { title: task.title })}
-          onChange={(on) => void ctx.run(() => (on ? api.tasksComplete(task.id, ctx.today) : api.tasksReopen(task.id)))}
+          onChange={(on) => void ctx.run(() => (on ? api.tasksComplete(task.id, todayIso()) : api.tasksReopen(task.id)))}
         />
       )}
       <div style={{ flex: 1, minWidth: 0, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
@@ -415,7 +429,7 @@ function TaskLine({ ctx, task, siblings, onStep }: { ctx: Ctx; task: Task; sibli
             </>
           )}
           {!done && <IconButton size="small" icon="add" label={t("tasks:add_subtask", { title: task.title })} onClick={() => ctx.setAddingTo(task.id)} />}
-          <IconButton size="small" icon="delete" tone="error" label={t("tasks:trash_label", { title: task.title })} onClick={() => void ctx.run(() => api.tasksTrash(task.id, ctx.today))} />
+          <IconButton size="small" icon="delete" tone="error" label={t("tasks:trash_label", { title: task.title })} onClick={() => void ctx.run(() => api.tasksTrash(task.id, todayIso()))} />
         </div>
       )}
     </div>
@@ -431,19 +445,28 @@ function QuickEntry({ place, run, compact = false, onDone }: { place: NewTaskPla
   const { t } = useT();
   const dayLabel = useDayLabel();
   const [line, setLine] = useState("");
-  const [preview, setPreview] = useState<QuickTask | null>(null);
+  // The preview with the line it was read for: only a preview of the line as it is
+  // now may stop a save.
+  const [read, setRead] = useState<{ line: string; quick: QuickTask } | null>(null);
+  const preview = read?.quick ?? null;
   const today = todayIso();
   // A preview read for an older line is dropped when it comes back late.
   const asked = useRef(0);
+  // The line as typed now, for a save that ends after more was typed.
+  const typed = useRef(line);
+  typed.current = line;
+  // One save at a time: a second click or Enter while one runs would add the task twice.
+  const saving = useRef(false);
+  const [busy, setBusy] = useState(false);
   useEffect(() => {
     const n = ++asked.current;
     if (!line.trim()) {
-      setPreview(null);
+      setRead(null);
       return;
     }
     const timer = setTimeout(() => {
       api.tasksParse(line, today, getLocale()).then(
-        (q) => n === asked.current && setPreview(q),
+        (quick) => n === asked.current && setRead({ line, quick }),
         () => undefined,
       );
     }, PREVIEW_DELAY_MS);
@@ -452,11 +475,23 @@ function QuickEntry({ place, run, compact = false, onDone }: { place: NewTaskPla
 
   const add = async (e: FormEvent) => {
     e.preventDefault();
-    const text = line.trim();
-    if (!text || preview?.issues.some((i) => i.kind === "no_title")) return;
-    if (await run(() => api.tasksAdd(text, today, getLocale(), place))) {
-      setLine("");
-      onDone?.();
+    const sent = line;
+    const text = sent.trim();
+    const untitled = read?.line === sent && read.quick.issues.some((i) => i.kind === "no_title");
+    if (!text || untitled || saving.current) return;
+    saving.current = true;
+    setBusy(true);
+    try {
+      if (await run(() => api.tasksAdd(text, todayIso(), getLocale(), place))) {
+        // What was typed after pressing Add stays, to be added next.
+        if (typed.current === sent) {
+          setLine("");
+          onDone?.();
+        }
+      }
+    } finally {
+      saving.current = false;
+      setBusy(false);
     }
   };
 
@@ -483,7 +518,7 @@ function QuickEntry({ place, run, compact = false, onDone }: { place: NewTaskPla
           style={{ flex: 1 }}
         />
         {onDone && <Button onClick={onDone}>{t("tasks:cancel")}</Button>}
-        <Button type="submit" variant="filled" disabled={!line.trim()}>
+        <Button type="submit" variant="filled" disabled={!line.trim() || busy}>
           {t("tasks:add")}
         </Button>
       </div>
@@ -505,10 +540,14 @@ function QuickEntry({ place, run, compact = false, onDone }: { place: NewTaskPla
 }
 
 /** A task's editor, open under its line: title, note, day, time, priority, labels and
- * project. Saving sends the whole task; the vault keeps only the fields that changed. */
-function TaskEditor({ ctx, task }: { ctx: Ctx; task: Task }) {
+ * project. Saving sends the task as the editor opened it and as edited; the vault keeps
+ * only the fields that differ, so a change that came in while it was open stays. */
+function TaskEditor({ ctx, task: live }: { ctx: Ctx; task: Task }) {
   const api = useApi();
   const { t } = useT();
+  // The task as the editor opened it: a refresh while it is open must not move the base
+  // of the edit, or a field changed elsewhere would read as changed here and be undone.
+  const [task] = useState(live);
   const [draft, setDraft] = useState({
     title: task.title,
     note: task.note ?? "",
@@ -533,7 +572,8 @@ function TaskEditor({ ctx, task }: { ctx: Ctx; task: Task }) {
       labels: draft.labels.split(",").map((l) => l.trim()).filter(Boolean),
       project: draft.project.trim() || null,
     };
-    if (await ctx.run(() => api.tasksUpdate(task, next))) ctx.setEditing(null);
+    // Closes only this editor: another one opened while saving stays, with its draft.
+    if (await ctx.run(() => api.tasksUpdate(task, next))) ctx.setEditing((open) => (open === task.id ? null : open));
   };
   return (
     <form onSubmit={save} aria-label={t("tasks:edit_label", { title: task.title })} style={{ display: "flex", flexDirection: "column", gap: 8, padding: "8px 8px 12px 48px" }}>
@@ -592,7 +632,8 @@ function Board({ ctx, project, open }: { ctx: Ctx; project: ProjectView; open: T
 
   const dropOn = (column: string | null, cards: Task[], target: string | null) => {
     const id = ctx.dragging.current;
-    if (!id) return;
+    // A card dropped on itself stays where it is.
+    if (!id || (id === target && cards.some((c) => c.id === id))) return;
     const move = dropBefore(cards, id, target);
     void ctx.run(() => api.tasksMove(id, { ...move, set_column: true, column }));
   };
@@ -624,7 +665,7 @@ function Board({ ctx, project, open }: { ctx: Ctx; project: ProjectView; open: T
         title={t("tasks:column_done")}
         onDrop={() => {
           const id = ctx.dragging.current;
-          if (id) void ctx.run(() => api.tasksComplete(id, ctx.today));
+          if (id) void ctx.run(() => api.tasksComplete(id, todayIso()));
         }}
       >
         {done.map((card) => (
@@ -700,6 +741,28 @@ function Card({ ctx, task }: { ctx: Ctx; task: Task }) {
     >
       <TaskLine ctx={ctx} task={task} siblings={null} onStep={() => undefined} />
       {ctx.editing === task.id && <TaskEditor ctx={ctx} task={task} />}
+      <CardSubtasks ctx={ctx} task={task} above={[task.id]} />
+      {ctx.addingTo === task.id && <QuickEntry place={{ parent: task.id }} run={ctx.run} compact onDone={() => ctx.setAddingTo(null)} />}
     </div>
+  );
+}
+
+/** A card's subtasks, under it, so the board shows every task the list shows. They go
+ * with the card when it is dragged (a drag that starts on one of them moves the card);
+ * their order is changed in the list view. `above` stops a loop of parents. */
+function CardSubtasks({ ctx, task, above }: { ctx: Ctx; task: Task; above: string[] }) {
+  const kids = (ctx.kids.get(task.id) ?? []).filter((k) => !above.includes(k.id));
+  if (kids.length === 0) return null;
+  return (
+    <ul style={{ listStyle: "none", margin: 0, paddingLeft: 16 }}>
+      {kids.map((kid) => (
+        <li key={kid.id}>
+          <TaskLine ctx={ctx} task={kid} siblings={null} onStep={() => undefined} />
+          {ctx.editing === kid.id && <TaskEditor ctx={ctx} task={kid} />}
+          <CardSubtasks ctx={ctx} task={kid} above={[...above, kid.id]} />
+          {ctx.addingTo === kid.id && <QuickEntry place={{ parent: kid.id }} run={ctx.run} compact onDone={() => ctx.setAddingTo(null)} />}
+        </li>
+      ))}
+    </ul>
   );
 }

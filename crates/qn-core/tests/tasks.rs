@@ -297,4 +297,42 @@ fn projects_keep_their_view_and_columns_even_without_tasks() {
     let too_many: Vec<String> = (0..=MAX_BOARD_COLUMNS).map(|i| format!("c{i}")).collect();
     assert!(ws.set_project_columns("Leituras", &too_many).is_err());
     assert!(ws.set_project_view(" / ", true).is_err());
+    // A project with only settings still brings its parents.
+    ws.set_project_view("Tese/Cap2", true).unwrap();
+    let paths: Vec<String> = ws
+        .tasks(today())
+        .unwrap()
+        .projects
+        .into_iter()
+        .map(|p| p.path)
+        .collect();
+    assert!(paths.contains(&"Tese".to_owned()) && paths.contains(&"Tese/Cap2".to_owned()));
+}
+
+#[test]
+fn a_new_task_goes_after_one_that_lost_its_rank() {
+    let (_d, mut ws) = fresh();
+    add(&mut ws, "A");
+    let b = add(&mut ws, "B");
+    let mut unranked = b.clone();
+    unranked.rank = None;
+    ws.update_task(b, unranked).unwrap();
+    add(&mut ws, "C");
+    let titles: Vec<String> = ws
+        .tasks(today())
+        .unwrap()
+        .tasks
+        .into_iter()
+        .map(|t| t.title)
+        .collect();
+    assert_eq!(titles, ["A", "B", "C"]);
+}
+
+#[test]
+fn an_empty_parent_is_refused() {
+    let (_d, mut ws) = fresh();
+    let a = add(&mut ws, "A");
+    let mut orphan = a.clone();
+    orphan.parent = Some(String::new());
+    assert!(ws.update_task(a, orphan).is_err());
 }

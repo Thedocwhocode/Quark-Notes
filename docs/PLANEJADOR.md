@@ -219,13 +219,16 @@ só documentos cifrados.
   vez só.
 - **Editar grava só o que mudou no formulário**, por cima da tarefa como ela está
   agora: se outro aparelho a concluiu ou moveu enquanto o editor estava aberto, isso
-  fica.
+  fica. A base da comparação é a tarefa como o editor a abriu, e não a que uma
+  releitura trouxe depois.
 - **A vista e as colunas de um projeto** são gravadas na lista principal e apagadas
   das outras listas (as criadas sem rede), para que a escolha mais nova seja a lida.
 - **Gravação em mais de uma lista.** Quando uma mudança toca tarefas de duas listas
   (só acontece depois que listas criadas sem rede se juntam), cada lista é gravada à
-  parte; uma falha no meio pode deixar a primeira gravada e a segunda não, e a
-  próxima ação refaz o que faltar.
+  parte, e a lista da mudança principal vai por último: a da tarefa nova, ou a da
+  tarefa de cima numa ida ou volta da lixeira. Assim uma falha no meio nunca cria a
+  tarefa duas vezes, e repetir a ação termina o que faltou. Uma mudança conta como
+  salva quando fica guardada; o título e o resumo refeitos depois são só arrumação.
 
 ## 8. A aba Tarefas
 

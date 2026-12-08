@@ -68,7 +68,19 @@ export function progress(kids: Children, id: string): { done: number; total: num
  * which only a bad sync could make, so that no task of the view is ever hidden. */
 function topLevel(kids: Children, picked: Task[]): Task[] {
   const ids = new Set(picked.map((t) => t.id));
-  const top = new Set(picked.filter((t) => !t.parent || !ids.has(t.parent)).map((t) => t.id));
+  const parentOf = new Map<string, string>();
+  for (const [parent, list] of kids) for (const k of list) parentOf.set(k.id, parent);
+  // A task the rows already draw under a shown ancestor (even through a done task in
+  // between, which the rows draw too) is not drawn again on its own line.
+  const underShown = (t: Task) => {
+    const seen = new Set([t.id]);
+    for (let up = parentOf.get(t.id); up && !seen.has(up); up = parentOf.get(up)) {
+      if (ids.has(up)) return true;
+      seen.add(up);
+    }
+    return false;
+  };
+  const top = new Set(picked.filter((t) => !underShown(t)).map((t) => t.id));
   const reached = new Set<string>();
   // Marks what the tab draws under `t` (the same subtasks the rows draw), each task once.
   const reach = (t: Task) => {
@@ -152,9 +164,19 @@ export function boardColumns(project: ProjectView, open: Task[]): BoardColumn[] 
   return [{ name: null, tasks: first }, ...named];
 }
 
-/** Projects as a tree for the side list: each with its depth, parents first. */
+/** Projects as a tree for the side list: each with its depth, parents first and each
+ * project's subprojects right under it ("A/B" before "A-Other", which plain text order
+ * would put between them). */
 export function projectTree(projects: ProjectView[]): { project: ProjectView; depth: number; name: string }[] {
-  return projects.map((project) => {
+  const bySegments = (a: ProjectView, b: ProjectView) => {
+    const x = a.path.split("/");
+    const y = b.path.split("/");
+    for (let i = 0; i < Math.min(x.length, y.length); i++) {
+      if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1;
+    }
+    return x.length - y.length;
+  };
+  return [...projects].sort(bySegments).map((project) => {
     const parts = project.path.split("/");
     return { project, depth: parts.length - 1, name: parts[parts.length - 1] };
   });
@@ -163,6 +185,9 @@ export function projectTree(projects: ProjectView[]): { project: ProjectView; de
 /** Where a task dropped on `target` lands among `siblings` (in order): just before it.
  * Without a target, at the end. The dragged task itself is left out of the count. */
 export function dropBefore(siblings: Task[], dragged: string, target: string | null): TaskMove {
+  // Dropped on itself: its own neighbours, so it stays where it is.
+  const self = target === dragged ? siblings.findIndex((t) => t.id === dragged) : -1;
+  if (self >= 0) return { after: siblings[self - 1]?.id ?? null, before: siblings[self + 1]?.id ?? null };
   const rest = siblings.filter((t) => t.id !== dragged);
   const at = target === null ? rest.length : rest.findIndex((t) => t.id === target);
   const i = at < 0 ? rest.length : at;

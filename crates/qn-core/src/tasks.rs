@@ -325,15 +325,22 @@ fn list_order(a: &Task, b: &Task) -> std::cmp::Ordering {
 
 /// `id` and every task below it (subtasks, theirs, and so on), `id` first.
 /// A loop of parents (from a damaged list) stops at the first repeat.
+/// The children are indexed once, so a large subtree costs one pass.
 fn with_descendants(tasks: &[(String, Task)], id: &str) -> Vec<String> {
+    let mut kids: HashMap<&str, Vec<&str>> = HashMap::new();
+    for (_, t) in tasks {
+        if let Some(parent) = t.parent.as_deref() {
+            kids.entry(parent).or_default().push(&t.id);
+        }
+    }
     let mut out = vec![id.to_owned()];
     let mut seen: HashSet<String> = out.iter().cloned().collect();
     let mut i = 0;
     while i < out.len() {
-        let parent = out[i].clone();
-        for (_, t) in tasks {
-            if t.parent.as_deref() == Some(parent.as_str()) && seen.insert(t.id.clone()) {
-                out.push(t.id.clone());
+        let below = kids.get(out[i].as_str()).cloned().unwrap_or_default();
+        for kid in below {
+            if seen.insert(kid.to_owned()) {
+                out.push(kid.to_owned());
             }
         }
         i += 1;
@@ -395,9 +402,12 @@ impl Workspace {
         Ok(out)
     }
 
-    /// Writes element changes to one list as one stored change. On a
-    /// failure the list is dropped from memory, so the next read comes
-    /// from what was kept and not from the change that was not.
+    /// Writes element changes to one list as one stored change. The change
+    /// counts as saved once it is stored: the title, excerpt and tidying
+    /// after it are best effort, so a caller never repeats (and doubles) a
+    /// change that was kept. On a failure before that, the list is dropped
+    /// from memory, so the next read comes from what was kept and not from
+    /// the change that was not.
     fn write_task_list(
         &mut self,
         list: &str,
@@ -407,15 +417,38 @@ impl Workspace {
         if puts.is_empty() && removes.is_empty() {
             return Ok(());
         }
-        let written = self.canvas_apply(list, puts, removes);
-        if written.is_err() {
-            self.docs.remove(list);
+        let stored = self.store_task_list(list, puts, removes);
+        match stored {
+            Ok(true) => self.after_stored_change(list),
+            Ok(false) => {}
+            Err(_) => {
+                self.docs.remove(list);
+            }
         }
-        written.map(|_| ())
+        stored.map(|_| ())
+    }
+
+    /// The part of [`Self::write_task_list`] that can fail: checks, merges
+    /// and stores. Returns whether there was anything to store.
+    fn store_task_list(
+        &mut self,
+        list: &str,
+        puts: &[(String, String)],
+        removes: &[String],
+    ) -> Result<bool> {
+        self.ensure_writable(list)?;
+        for (_, json) in puts {
+            serde_json::from_str::<serde_json::Value>(json)?;
+        }
+        let update = self.doc(list)?.canvas_apply(puts, removes)?;
+        Ok(self.store_change(list, update)?.is_some())
     }
 
     /// Saves changed tasks, `(list, as read, as now)`, one stored change
-    /// per list.
+    /// per list. The list of the last change is written last: callers put
+    /// there the change that makes the rest count (a new task, the parent
+    /// of a restore), so a failure halfway leaves something a retry
+    /// finishes, never a task made twice or half a restore it cannot see.
     fn save_tasks(&mut self, changes: &[Change]) -> Result<()> {
         let mut by_list: BTreeMap<&str, Edits> = BTreeMap::new();
         for (list, old, new) in changes {
@@ -424,7 +457,8 @@ impl Workspace {
             entry.0.extend(puts);
             entry.1.extend(removes);
         }
-        for (list, (puts, removes)) in by_list {
+        let last = changes.last().map(|(list, _, _)| list.as_str());
+        for (list, (puts, removes)) in last_written_last(by_list, last) {
             self.write_task_list(list, &puts, &removes)?;
         }
         Ok(())
@@ -440,8 +474,17 @@ impl Workspace {
         Ok(out)
     }
 
-    /// Deletes tasks for good: every field goes and a tombstone stays.
+    /// Deletes tasks for good: every field goes and a tombstone stays. The
+    /// list of the last id is written last (see `save_tasks`): a purge cut
+    /// short keeps the top task, and doing it again erases what is left.
     fn erase_tasks(&mut self, lists: &Lists, ids: &[String]) -> Result<()> {
+        let last = ids.last().and_then(|id| {
+            lists
+                .tasks
+                .iter()
+                .find(|(_, t)| &t.id == id)
+                .map(|(list, _)| list.as_str())
+        });
         let ids: HashSet<&String> = ids.iter().collect();
         let mut by_list: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         for (list, task) in &lists.tasks {
@@ -449,7 +492,7 @@ impl Workspace {
                 by_list.entry(list.as_str()).or_default().push(&task.id);
             }
         }
-        for (list, ids) in by_list {
+        for (list, ids) in last_written_last(by_list, last) {
             let prefixes: Vec<String> = ids.iter().map(|id| format!("{TASK}{id}:")).collect();
             // Every field, those of a newer version too.
             let removes: Vec<String> = self
@@ -480,14 +523,21 @@ impl Workspace {
             .filter(|(_, t)| t.purge_due(today))
             .map(|(_, t)| t.id.clone())
             .collect();
-        if !due.is_empty() && self.erase_tasks(&lists, &due).is_ok() {
-            let due: HashSet<&String> = due.iter().collect();
-            lists.tasks.retain(|(_, t)| !due.contains(&t.id));
+        if !due.is_empty() {
+            if self.erase_tasks(&lists, &due).is_ok() {
+                let due: HashSet<&String> = due.iter().collect();
+                lists.tasks.retain(|(_, t)| !due.contains(&t.id));
+            } else if let Ok(kept) = self.read_task_lists() {
+                // Cut short: some lists may be erased already, so show
+                // what was kept (the rest is tried again next time).
+                lists = kept;
+            }
         }
         let mut tasks: Vec<Task> = lists.tasks.into_iter().map(|(_, t)| t).collect();
         tasks.sort_by(list_order);
-        let mut paths: BTreeSet<String> = lists.views.keys().cloned().collect();
-        paths.extend(lists.columns.keys().cloned());
+        // A project and its parents, whether it has tasks or only settings.
+        let named = lists.views.keys().chain(lists.columns.keys());
+        let mut paths: BTreeSet<String> = named.flat_map(|p| with_parents(p)).collect();
         for task in &tasks {
             if let Some(p) = &task.project {
                 paths.extend(with_parents(p));
@@ -526,9 +576,13 @@ impl Workspace {
         task.column = place.column;
         let last_of = |ranks: &HashMap<String, String>| ranks.values().max().cloned();
         let mut changes = Vec::new();
-        let mut new_rank = rank::between(last_of(&valid_ranks(&lists)).as_deref(), None);
-        if new_rank.len() > rank::TOO_LONG {
-            // The end of the list got long: every task gets a short rank again.
+        let valid = valid_ranks(&lists);
+        let mut new_rank = rank::between(last_of(&valid).as_deref(), None);
+        let unranked = lists.tasks.iter().any(|(_, t)| !valid.contains_key(&t.id));
+        if unranked || !rank::has_room(&new_rank) {
+            // The end of the list got long, or a task without a valid rank
+            // (shown last) would end up after the new one: every task gets
+            // a short rank again.
             let (moved, ranks) = respread(&lists);
             changes = moved;
             new_rank = rank::between(last_of(&ranks).as_deref(), None);
@@ -572,7 +626,7 @@ impl Workspace {
             .ok_or_else(|| CoreError::Invalid("a task needs a title".into()))?;
         let task = clean_task(merged)?;
         if let Some(parent) = &task.parent
-            && parent != old.parent.as_ref().unwrap_or(&String::new())
+            && old.parent.as_ref() != Some(parent)
         {
             find_task(&lists, parent)?;
             if with_descendants(&lists.tasks, &task.id).contains(parent) {
@@ -607,7 +661,7 @@ impl Workspace {
             |t| ids.contains(&t.id) && t.trashed_on.is_none(),
             |t| t.trash(today),
         );
-        self.save_tasks(&changes)
+        self.save_tasks(&root_last(changes, id))
     }
 
     /// Takes a task out of the trash, with the subtasks that went in with
@@ -624,7 +678,7 @@ impl Workspace {
             |t| ids.contains(&t.id) && (t.id == id || t.trashed_on == Some(day)),
             Task::restore,
         );
-        self.save_tasks(&changes)
+        self.save_tasks(&root_last(changes, id))
     }
 
     /// Deletes a task in the trash for good, with its subtasks that are in
@@ -639,12 +693,13 @@ impl Workspace {
             ));
         }
         let below: HashSet<String> = with_descendants(&lists.tasks, id).into_iter().collect();
-        let ids: Vec<String> = lists
+        let mut ids: Vec<String> = lists
             .tasks
             .iter()
-            .filter(|(_, t)| below.contains(&t.id) && t.trashed_on.is_some())
+            .filter(|(_, t)| t.id != id && below.contains(&t.id) && t.trashed_on.is_some())
             .map(|(_, t)| t.id.clone())
             .collect();
+        ids.push(id.to_owned());
         self.erase_tasks(&lists, &ids)
     }
 
@@ -665,7 +720,7 @@ impl Workspace {
             };
             let (after, before) = (rank_of(&to.after)?, rank_of(&to.before)?);
             let rank = rank::between(after, before);
-            let roomy = !(after.is_some() && after == before) && rank.len() <= rank::TOO_LONG;
+            let roomy = !(after.is_some() && after == before) && rank::has_room(&rank);
             Some((rank, roomy))
         };
         let mut changes = Vec::new();
@@ -787,6 +842,27 @@ fn changed_where(
             (list.clone(), Some(t.clone()), new)
         })
         .collect()
+}
+
+/// The entries of `by_list` in id order, with the one for `last` moved to
+/// the end, so that list is written after the others.
+fn last_written_last<'a, T>(
+    mut by_list: BTreeMap<&'a str, T>,
+    last: Option<&str>,
+) -> Vec<(&'a str, T)> {
+    let tail = last.and_then(|list| by_list.remove_entry(list));
+    by_list.into_iter().chain(tail).collect()
+}
+
+/// Puts the change to task `id` last, so its list is written last (see
+/// `save_tasks`): a trash or restore cut short leaves the top task as it
+/// was, and doing it again picks up the subtasks still to change.
+fn root_last(mut changes: Vec<Change>, id: &str) -> Vec<Change> {
+    if let Some(at) = changes.iter().position(|(_, _, t)| t.id == id) {
+        let root = changes.remove(at);
+        changes.push(root);
+    }
+    changes
 }
 
 /// A task and the list it lives in, or not found.
@@ -939,6 +1015,24 @@ mod tests {
         let mut own = task("a", "x");
         own.parent = Some("a".into());
         assert!(clean_task(own).is_err());
+    }
+
+    #[test]
+    fn the_top_task_is_saved_last() {
+        let change = |list: &str, id: &str| (list.to_owned(), None, task(id, id));
+        let changes = vec![
+            change("L1", "top"),
+            change("L2", "kid"),
+            change("L1", "kid2"),
+        ];
+        let order: Vec<String> = root_last(changes, "top")
+            .into_iter()
+            .map(|(_, _, t)| t.id)
+            .collect();
+        assert_eq!(order, ["kid", "kid2", "top"]);
+        // A task not among the changes leaves the order alone.
+        let kept = root_last(vec![change("L1", "a")], "zzz");
+        assert_eq!(kept[0].2.id, "a");
     }
 
     #[test]

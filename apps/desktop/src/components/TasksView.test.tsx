@@ -135,6 +135,21 @@ describe("tasks tab", () => {
     );
   });
 
+  it("keeps the task as the editor opened it as the base of the edit", async () => {
+    const t = task("a", { title: "Ler" });
+    const tasksUpdate = vi.fn((_shown: Task, x: Task) => Promise.resolve(x));
+    const { api, set, rerender } = show({ tasks: [t], projects: [] }, { tasksUpdate });
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Ler" }));
+    const form = await screen.findByRole("form", { name: "Editar \"Ler\"" });
+    // Another device raises the priority while the editor is open.
+    set({ tasks: [task("a", { title: "Ler", priority: "p1" })], projects: [] });
+    rerender(1);
+    await waitFor(() => expect(api.tasksList).toHaveBeenCalledTimes(2));
+    fireEvent.input(within(form).getByShadowLabelText("Título"), { target: { value: "Ler tudo" } });
+    fireEvent.click(within(form).getByShadowRole("button", { name: "Salvar" }));
+    await waitFor(() => expect(tasksUpdate).toHaveBeenCalledWith(t, expect.objectContaining({ title: "Ler tudo", priority: "p4" })));
+  });
+
   it("restores and deletes for good from the trash", async () => {
     const tasks = [task("old", { title: "Velha", trashed_on: todayIso() })];
     const tasksRestore = vi.fn(() => Promise.resolve());
@@ -148,6 +163,52 @@ describe("tasks tab", () => {
     await waitFor(() => expect(tasksRestore).toHaveBeenCalledWith("old"));
     fireEvent.click(screen.getByShadowRole("button", { name: "Apagar de vez" }));
     await waitFor(() => expect(tasksPurge).toHaveBeenCalledWith("old"));
+  });
+
+  it("adds once on a double click and keeps what was typed after pressing Add", async () => {
+    let finish: (t: Task) => void = () => undefined;
+    const tasksAdd = vi.fn(() => new Promise<Task>((resolve) => (finish = resolve)));
+    show(empty, { tasksAdd });
+    const field = await screen.findByShadowLabelText("Nova tarefa");
+    fireEvent.input(field, { target: { value: "Primeira" } });
+    const button = screen.getByShadowRole("button", { name: "Adicionar" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    fireEvent.input(field, { target: { value: "Segunda" } });
+    finish(task("a", { title: "Primeira" }));
+    await waitFor(() => expect(tasksAdd).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect((screen.getByShadowLabelText("Nova tarefa") as HTMLInputElement).value).toBe("Segunda"));
+  });
+
+  it("does not let the preview of an older line stop a save", async () => {
+    const tasksParse = vi.fn((line: string) =>
+      Promise.resolve(line.startsWith("#") ? quick("", { issues: [{ kind: "no_title" }] }) : quick(line)),
+    );
+    const tasksAdd = vi.fn(() => Promise.resolve(task("a", { title: "Ler" })));
+    show(empty, { tasksParse, tasksAdd });
+    const field = await screen.findByShadowLabelText("Nova tarefa");
+    fireEvent.input(field, { target: { value: "#Tese" } });
+    expect(await screen.findByShadowText("Falta o título da tarefa.")).toBeTruthy();
+    // Saved before the new line's preview comes back.
+    fireEvent.input(field, { target: { value: "Ler #Tese" } });
+    fireEvent.click(screen.getByShadowRole("button", { name: "Adicionar" }));
+    await waitFor(() => expect(tasksAdd).toHaveBeenCalledWith("Ler #Tese", todayIso(), "pt-BR", { project: null }));
+  });
+
+  it("shows subtasks on a board card and adds one there", async () => {
+    const list: TaskList = {
+      tasks: [task("m", { title: "Capítulo", project: "Tese" }), task("k", { title: "Figuras", project: "Tese", parent: "m" })],
+      projects: [{ path: "Tese", board: true, columns: [] }],
+    };
+    const tasksAdd = vi.fn(() => Promise.resolve(task("n", { title: "Tabelas", parent: "m" })));
+    show(list, { tasksAdd });
+    fireEvent.click(await screen.findByShadowText("Tese"));
+    const first = await screen.findByRole("region", { name: "A fazer" });
+    expect(within(first).getByShadowText("Figuras")).toBeTruthy();
+    fireEvent.click(within(first).getByShadowRole("button", { name: "Adicionar subtarefa a \"Capítulo\"" }));
+    fireEvent.input(await within(first).findByShadowLabelText("Nova subtarefa"), { target: { value: "Tabelas" } });
+    fireEvent.click(within(first).getAllByShadowRole("button", { name: "Adicionar" })[0]);
+    await waitFor(() => expect(tasksAdd).toHaveBeenCalledWith("Tabelas", todayIso(), "pt-BR", { parent: "m" }));
   });
 
   it("shows a project as a board with its columns and adds one", async () => {

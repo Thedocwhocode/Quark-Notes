@@ -22,6 +22,14 @@ const MAX_LEN: usize = 256;
 /// redistribuir as encurta de novo.
 pub const TOO_LONG: usize = 32;
 
+/// Se uma posição nova ainda cabe sem redistribuir. Quando o vão entre
+/// duas posições se esgota, [`between`] devolve um texto maior que
+/// [`TOO_LONG`] (no limite, maior até que o aceito na leitura), e quem
+/// chama redistribui a lista com [`spread`] antes de gravar.
+pub fn has_room(rank: &str) -> bool {
+    rank.len() <= TOO_LONG
+}
+
 /// O valor de um dígito, ou `None` para um caractere de fora.
 fn value(c: u8) -> Option<usize> {
     DIGITS.iter().position(|&d| d == c)
@@ -41,7 +49,7 @@ pub fn is_valid(rank: &str) -> bool {
 /// fim da lista). Posições mal formadas contam como ausentes. Se as duas
 /// vierem trocadas, são destrocadas; se forem iguais (duas tarefas que
 /// ganharam a mesma posição em aparelhos diferentes), a nova vai logo
-/// depois delas.
+/// depois delas. Confira com [`has_room`] antes de gravar o resultado.
 pub fn between(before: Option<&str>, after: Option<&str>) -> String {
     let mut a = before.filter(|r| is_valid(r)).unwrap_or("");
     let mut b = after.filter(|r| is_valid(r));
@@ -180,6 +188,18 @@ mod tests {
         assert_eq!(between(Some("V0"), Some("ü")), "V");
         assert!(!is_valid(""));
         assert!(!is_valid(&"V".repeat(MAX_LEN + 1)));
+    }
+
+    #[test]
+    fn an_exhausted_gap_is_reported_as_having_no_room() {
+        // O vão logo antes de "000…01" (256 dígitos) não tem espaço.
+        let tight = format!("{}1", "0".repeat(255));
+        let squeezed = between(None, Some(&tight));
+        assert!(!has_room(&squeezed));
+        assert!(squeezed < tight);
+        // Depois de 256 "z" também não.
+        assert!(!has_room(&between(Some(&"z".repeat(256)), None)));
+        assert!(has_room(&between(Some("V"), None)));
     }
 
     #[test]

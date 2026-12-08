@@ -54,6 +54,11 @@ describe("task views", () => {
     expect(viewTasks(tasks, { kind: "inbox" }).map((t) => t.id)).toEqual(["k"]);
   });
 
+  it("draws a task under an open ancestor once, even through a done task in between", () => {
+    const tasks = [task("a"), task("b", { parent: "a", done_on: "2026-12-06" }), task("c", { parent: "b" })];
+    expect(viewTasks(tasks, { kind: "inbox" }).map((t) => t.id)).toEqual(["a"]);
+  });
+
   it("shows one task of a loop of parents, so the others show under it", () => {
     const tasks = [task("x", { parent: "y" }), task("y", { parent: "x" }), task("z")];
     expect(viewTasks(tasks, { kind: "inbox" }).map((t) => t.id)).toEqual(["x", "z"]);
@@ -84,6 +89,9 @@ describe("task views", () => {
       ["Tese", 0],
       ["Cap2", 1],
     ]);
+    // Each project's subprojects right under it, not after a sibling with a longer name.
+    const sorted = projectTree(["A", "A-Outro", "A/B"].map((path) => ({ path, board: false, columns: [] })));
+    expect(sorted.map((n) => n.project.path)).toEqual(["A", "A/B", "A-Outro"]);
   });
 });
 
@@ -94,6 +102,8 @@ describe("moving tasks", () => {
     expect(dropBefore(list, "c", "a")).toEqual({ after: null, before: "a" });
     expect(dropBefore(list, "a", "c")).toEqual({ after: "b", before: "c" });
     expect(dropBefore(list, "a", null)).toEqual({ after: "c", before: null });
+    // Dropped on itself, it stays.
+    expect(dropBefore(list, "a", "a")).toEqual({ after: null, before: "b" });
   });
 
   it("steps up and down, and not past either end", () => {
