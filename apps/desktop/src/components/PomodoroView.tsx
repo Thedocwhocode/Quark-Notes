@@ -61,7 +61,7 @@ function minutesOf(s: PomodoroSettings, phase: PomodoroPhase): number {
 export function PomodoroView({ pomodoro, version }: { pomodoro: Pomodoro; version: number }) {
   const { t } = useT();
   const { view, countdown, error, setError, start, pause, resume, stop, saveSettings } = pomodoro;
-  const { list } = useTaskList(version);
+  const { list, error: listError, reload } = useTaskList(version);
   const left = useMsLeft(countdown);
   const [task, setTask] = useState("");
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -92,7 +92,9 @@ export function PomodoroView({ pomodoro, version }: { pomodoro: Pomodoro; versio
   const clock = timer ? left : length;
   const linked = timer?.task ? open.find((x) => x.id === timer.task)?.title : undefined;
 
-  /** Runs one press at a time, so a double click never sends two starts. */
+  /** Runs one press at a time, so a double click never sends two starts.
+   * The times' fields are locked meanwhile, so nothing typed during a save
+   * is lost when the save clears the draft. */
   const press = async (action: () => Promise<boolean>) => {
     if (busy) return;
     setBusy(true);
@@ -121,6 +123,16 @@ export function PomodoroView({ pomodoro, version }: { pomodoro: Pomodoro; versio
       {error && (
         <Alert severity="error" onClose={() => setError(null)}>
           {error}
+        </Alert>
+      )}
+      {/* The tasks to focus on could not be read: said apart from the clock,
+          so an empty list is never mistaken for no open tasks. */}
+      {listError && (
+        <Alert severity="warning">
+          <span style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            {t("pomodoro:tasks_failed", { error: listError })}
+            <Button onClick={() => void reload()}>{t("pomodoro:tasks_retry")}</Button>
+          </span>
         </Alert>
       )}
 
@@ -193,6 +205,7 @@ export function PomodoroView({ pomodoro, version }: { pomodoro: Pomodoro; versio
               label={t(`pomodoro:${key}`)}
               helperText={t("pomodoro:range", { min, max })}
               value={shown[key]}
+              disabled={busy}
               onValue={(v) => setDraft({ ...shown, [key]: v })}
             />
           ))}

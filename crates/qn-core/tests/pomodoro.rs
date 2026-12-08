@@ -28,6 +28,14 @@ fn add(ws: &mut Workspace, line: &str) -> String {
         .id
 }
 
+/// Adds a task and starts a focus on it at [`T0`]; returns its id.
+fn focus_on(ws: &mut Workspace, line: &str) -> String {
+    let id = add(ws, line);
+    ws.pomodoro_start(Phase::Focus, Some(id.clone()), T0, BRT)
+        .unwrap();
+    id
+}
+
 /// Minutes focused on a task, as the Tasks tab reads them.
 fn focused(ws: &mut Workspace, id: &str) -> u32 {
     ws.tasks(today())
@@ -114,9 +122,7 @@ fn the_clock_survives_a_restart() {
 #[test]
 fn stopping_early_keeps_the_minutes_on_the_task_but_not_the_count() {
     let (_d, mut ws) = fresh();
-    let id = add(&mut ws, "Escrever");
-    ws.pomodoro_start(Phase::Focus, Some(id.clone()), T0, BRT)
-        .unwrap();
+    let id = focus_on(&mut ws, "Escrever");
     let view = ws.pomodoro_stop(T0 + 12 * MIN + 30_000, BRT).unwrap();
     assert_eq!(view.timer, None);
     assert_eq!(
@@ -136,6 +142,32 @@ fn stopping_early_keeps_the_minutes_on_the_task_but_not_the_count() {
             minutes: 12
         }
     );
+}
+
+#[test]
+fn a_stop_written_before_a_failed_clock_save_is_kept_as_a_stop() {
+    let (_d, mut ws) = fresh();
+    let id = focus_on(&mut ws, "Revisar");
+    // The clock as it was kept before the stop.
+    let before = ws.store().meta("pomodoro_clock").unwrap().unwrap();
+    ws.pomodoro_stop(T0 + 12 * MIN, BRT).unwrap();
+    // As if keeping the clock had failed after the record was written:
+    // the old, running clock is back.
+    ws.store().set_meta("pomodoro_clock", &before).unwrap();
+    // Read long after the phase would have ended: the stop stands, it
+    // does not become a full focus, and nothing is announced.
+    let view = ws.pomodoro(T0 + 60 * MIN, BRT).unwrap();
+    assert_eq!(view.timer, None);
+    assert_eq!(view.finished, None);
+    assert_eq!(view.next, Phase::Focus);
+    assert_eq!(
+        view.today,
+        FocusDay {
+            count: 0,
+            minutes: 12
+        }
+    );
+    assert_eq!(focused(&mut ws, &id), 12);
 }
 
 #[test]
@@ -171,9 +203,7 @@ fn one_phase_at_a_time_and_only_on_an_open_task() {
 #[test]
 fn a_record_stays_through_edits_and_the_trash_and_goes_with_a_purge() {
     let (_d, mut ws) = fresh();
-    let id = add(&mut ws, "Revisar");
-    ws.pomodoro_start(Phase::Focus, Some(id.clone()), T0, BRT)
-        .unwrap();
+    let id = focus_on(&mut ws, "Revisar");
     ws.pomodoro(T0 + 25 * MIN, BRT).unwrap();
     let shown = ws.tasks(today()).unwrap().tasks.remove(0);
     let mut edited = shown.clone();
@@ -192,9 +222,7 @@ fn a_record_stays_through_edits_and_the_trash_and_goes_with_a_purge() {
 #[test]
 fn a_focus_whose_task_is_gone_counts_for_the_day_only() {
     let (_d, mut ws) = fresh();
-    let id = add(&mut ws, "Some no meio");
-    ws.pomodoro_start(Phase::Focus, Some(id.clone()), T0, BRT)
-        .unwrap();
+    let id = focus_on(&mut ws, "Some no meio");
     ws.trash_task(&id, today()).unwrap();
     ws.purge_task(&id).unwrap();
     let view = ws.pomodoro(T0 + 25 * MIN, BRT).unwrap();

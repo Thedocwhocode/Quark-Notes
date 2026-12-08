@@ -12,6 +12,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useApi } from "./context";
 import { useAlive } from "./alive";
 import { errorText } from "./api";
+import { useToday } from "./taskList";
 import type { PomodoroPhase, PomodoroSettings, PomodoroView } from "./types";
 
 /** A moment the window counts down to (`Date.now()` time) with what was
@@ -87,16 +88,26 @@ function chime(): void {
  * close it, so the vault's clock is surely past the end too. */
 const SETTLE_GRACE_MS = 300;
 
+/** How many times a failed read at the end of a phase is tried again, and
+ * the wait before the first retry (each next one waits that much longer). */
+const SETTLE_RETRIES = 5;
+const SETTLE_RETRY_MS = 2000;
+
 /** The Pomodoro for the whole window: read when the vault opens, when sync
- * brought changes (`version`) and when the window comes back to the front;
- * asked again at the end of a running phase. `onFinished` is told once per
- * phase that ended, whatever tab is showing. */
+ * brought changes (`version`), when the window comes back to the front and
+ * when the local day turns (so "today" never shows yesterday); asked again
+ * at the end of a running phase, retrying a few times if that read fails.
+ * `onFinished` is told once per phase that ended, whatever tab is showing.
+ * `recorded` goes up each time a focus may have been written to a task
+ * (one ended or was stopped), so task lists on screen read again. */
 export function usePomodoro(version: number, onFinished: (phase: PomodoroPhase) => void) {
   const api = useApi();
   const alive = useAlive();
   const [view, setView] = useState<PomodoroView | null>(null);
   const [countdown, setCountdown] = useState<Countdown>(null);
   const [error, setError] = useState<string | null>(null);
+  const [recorded, setRecorded] = useState(0);
+  const today = useToday();
   const told = useRef(onFinished);
   told.current = onFinished;
   // Each answer takes a number; one that comes back under an older number
@@ -106,30 +117,37 @@ export function usePomodoro(version: number, onFinished: (phase: PomodoroPhase) 
 
   const take = useCallback(
     (seq: number, next: PomodoroView) => {
-      if (!alive.current || seq < shown.current) return;
-      shown.current = seq;
-      setView(next);
-      setCountdown(countdownOf(next));
+      if (!alive.current) return;
+      // A phase ended in this very answer is told even when a newer
+      // answer already came back: the vault says it only once.
       if (next.finished) {
         chime();
         told.current(next.finished);
+        if (next.finished === "focus") setRecorded((n) => n + 1);
       }
+      if (seq < shown.current) return;
+      shown.current = seq;
+      setView(next);
+      setCountdown(countdownOf(next));
     },
     [alive],
   );
 
+  /** Reads the clock; true when the read worked. */
   const load = useCallback(async () => {
     const seq = ++asked.current;
     try {
       take(seq, await api.pomodoro());
+      return true;
     } catch (e) {
       if (alive.current && seq >= shown.current) setError(errorText(e));
+      return false;
     }
   }, [api, alive, take]);
 
   useEffect(() => {
     void load();
-  }, [load, version]);
+  }, [load, version, today]);
 
   // After sleep or a long time in the background, read the clock again.
   useEffect(() => {
@@ -144,12 +162,25 @@ export function usePomodoro(version: number, onFinished: (phase: PomodoroPhase) 
     };
   }, [load]);
 
-  // At the end of a running phase, ask the vault to close it.
+  // At the end of a running phase, ask the vault to close it. A failed
+  // read is tried again a few times, waiting longer each time, so the
+  // clock never sits at 00:00 because of one hiccup; a read that works
+  // changes the countdown, which ends these tries.
   useEffect(() => {
     if (!countdown || !("endsAt" in countdown)) return;
-    const wait = Math.max(0, countdown.endsAt - Date.now()) + SETTLE_GRACE_MS;
-    const timer = setTimeout(() => void load(), wait);
-    return () => clearTimeout(timer);
+    let gone = false;
+    let tries = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    const attempt = async () => {
+      if (gone || (await load()) || gone || tries >= SETTLE_RETRIES) return;
+      tries++;
+      timer = setTimeout(() => void attempt(), SETTLE_RETRY_MS * tries);
+    };
+    timer = setTimeout(() => void attempt(), Math.max(0, countdown.endsAt - Date.now()) + SETTLE_GRACE_MS);
+    return () => {
+      gone = true;
+      clearTimeout(timer);
+    };
   }, [countdown, load]);
 
   /** Runs an action; true when it worked. A refusal is shown and the clock
@@ -176,7 +207,13 @@ export function usePomodoro(version: number, onFinished: (phase: PomodoroPhase) 
   );
   const pause = useCallback(() => act(() => api.pomodoroPause()), [act, api]);
   const resume = useCallback(() => act(() => api.pomodoroResume()), [act, api]);
-  const stop = useCallback(() => act(() => api.pomodoroStop()), [act, api]);
+  // A stopped focus may have left its whole minutes on a task.
+  const stop = useCallback(async () => {
+    const focusing = view?.timer?.phase === "focus";
+    const ok = await act(() => api.pomodoroStop());
+    if (ok && focusing && alive.current) setRecorded((n) => n + 1);
+    return ok;
+  }, [act, alive, api, view]);
   const saveSettings = useCallback(
     (settings: PomodoroSettings) =>
       act(async () => {
@@ -186,7 +223,7 @@ export function usePomodoro(version: number, onFinished: (phase: PomodoroPhase) 
     [act, api],
   );
 
-  return { view, countdown, error, setError, start, pause, resume, stop, saveSettings };
+  return { view, countdown, error, setError, recorded, start, pause, resume, stop, saveSettings };
 }
 
 /** What `usePomodoro` hands the tab and the sidebar. */

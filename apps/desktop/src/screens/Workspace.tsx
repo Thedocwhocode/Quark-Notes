@@ -149,6 +149,9 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   // The Pomodoro lives here, not in its tab, so a phase that ends while
   // another tab is open still closes on time and is announced.
   const pomodoro = usePomodoro(tasksVersion, (phase) => setNotice(t(`pomodoro:ended_${phase}`)));
+  // The task lists on screen read again after sync and after a focus was
+  // written to a task here (the time spent on its row changes).
+  const listVersion = tasksVersion + pomodoro.recorded;
   const [devices, setDevices] = useState<DeviceView[] | null>(null);
   // The account's room on the sync server, as the server last said.
   const [usage, setUsage] = useState<SyncUsage | null>(null);
@@ -628,11 +631,11 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
       {place.kind === "tasks" || place.kind === "today" || place.kind === "pomodoro" ? (
         <div style={{ gridColumn: "2 / span 2", minWidth: 0, height: "100%", background: "var(--md-sys-color-surface-container-low)" }}>
           {place.kind === "tasks" ? (
-            <TasksView version={tasksVersion} />
+            <TasksView version={listVersion} />
           ) : place.kind === "today" ? (
-            <TodayView version={tasksVersion} />
+            <TodayView version={listVersion} />
           ) : (
-            <PomodoroView pomodoro={pomodoro} version={tasksVersion} />
+            <PomodoroView pomodoro={pomodoro} version={listVersion} />
           )}
         </div>
       ) : (

@@ -22,7 +22,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use qn_planner::pomodoro::{Clock, Focused, Phase, PomodoroError, Settings};
+use qn_planner::pomodoro::{Clock, FocusRecord, Focused, Phase, PomodoroError, Settings};
 use qn_planner::{Date, Task};
 use serde::Serialize;
 
@@ -115,6 +115,15 @@ fn focus_day(records: &[(String, Focus)], day: Date) -> FocusDay {
     out
 }
 
+/// The record already written for `cycle`, in any list.
+fn recorded<'a>(lists: &'a Lists, cycle: &str) -> Option<&'a FocusRecord> {
+    lists
+        .focus
+        .iter()
+        .find(|(_, (_, c, _))| c == cycle)
+        .map(|(_, (_, _, r))| r)
+}
+
 /// A refusal of the clock as the error the window shows.
 fn refused(e: PomodoroError) -> CoreError {
     CoreError::Invalid(e.to_string())
@@ -136,10 +145,17 @@ impl Workspace {
     }
 
     /// Writes a focus record: on its task when the task still exists in
-    /// `lists` (read in the same call), loose in the home list otherwise
-    /// (removing loose records older than [`LOOSE_DAYS`] from that list in
-    /// the same change).
-    fn record_focus(&mut self, lists: &Lists, focused: &Focused, offset_min: i32) -> Result<()> {
+    /// `lists` (read in the same call), loose in the home list otherwise.
+    /// A cycle is written once: when `lists` already holds a record of
+    /// it, that record stands and nothing is written (false). So a stop
+    /// that was written is never turned into a full focus by a later
+    /// retry, and a retry under another time zone keeps the first day.
+    /// Writing a loose record also removes the loose records older than
+    /// [`LOOSE_DAYS`] from every list (the home list in the same change).
+    fn record_focus(&mut self, lists: &Lists, focused: &Focused, offset_min: i32) -> Result<bool> {
+        if recorded(lists, &focused.cycle).is_some() {
+            return Ok(false);
+        }
         let record = focused.record(offset_min);
         let json = serde_json::to_string(&record)?;
         let owner = focused.task.as_ref().and_then(|id| {
@@ -151,26 +167,38 @@ impl Workspace {
         });
         if let Some((list, id)) = owner {
             let key = format!("{TASK}{id}:{FOCUS}{}", focused.cycle);
-            return self.write_task_list(&list, &[(key, json)], &[]);
+            self.write_task_list(&list, &[(key, json)], &[])?;
+            return Ok(true);
         }
         let home = self.home_task_list()?;
         let oldest = record.day.add_days(-LOOSE_DAYS);
-        let removes: Vec<String> = lists
-            .focus
-            .iter()
-            .filter(|(list, (task, _, r))| *list == home && task.is_none() && r.day < oldest)
-            .map(|(_, (_, cycle, _))| format!("{FOCUS}{cycle}"))
-            .collect();
+        // The old loose records, by the list that holds them.
+        let mut old: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+        for (list, (task, cycle, r)) in &lists.focus {
+            if task.is_none() && r.day < oldest {
+                old.entry(list.as_str())
+                    .or_default()
+                    .push(format!("{FOCUS}{cycle}"));
+            }
+        }
+        let removes = old.remove(home.as_str()).unwrap_or_default();
         let key = format!("{FOCUS}{}", focused.cycle);
-        self.write_task_list(&home, &[(key, json)], &removes)
+        self.write_task_list(&home, &[(key, json)], &removes)?;
+        for (list, removes) in old {
+            self.write_task_list(list, &[], &removes)?;
+        }
+        Ok(true)
     }
 
     /// Runs `change` on this device's clock after settling it, records a
     /// focus that ended or was stopped, keeps the clock and returns the
     /// view. The task lists are read once, and once more only when a record
-    /// was written. The record is written before the clock is kept: a
-    /// failure in between leaves the clock as it was, and the next call
-    /// writes the same record again (same key, counted once).
+    /// was written. Everything that can fail is done before the clock is
+    /// kept: a failure leaves the clock as it was, so the next call settles
+    /// the same phase again (and tells the window it ended), while the
+    /// record already written stands (a cycle is written once). A stop
+    /// whose record was written but whose clock was not kept is closed as
+    /// that record says, never left running to become a full focus.
     ///
     /// At most one record comes out of a call: a phase that ended is closed
     /// by the settling, so `change` then finds no phase to stop.
@@ -184,19 +212,27 @@ impl Workspace {
         let settings = lists.pomo.unwrap_or_default();
         let kept = self.pomodoro_clock()?;
         let mut clock = kept.clone();
+        let stopped_before = clock
+            .timer
+            .as_ref()
+            .and_then(|t| recorded(&lists, &t.cycle))
+            .is_some_and(|r| !r.full);
+        if stopped_before {
+            clock.stop(now);
+        }
         let finished = clock.settle(settings, now);
         let ended = finished.as_ref().and_then(|f| f.focused.clone());
         let stopped = change(&mut clock, settings, &lists)?;
-        let wrote = ended.is_some() || stopped.is_some();
+        let mut wrote = false;
         for focused in ended.iter().chain(stopped.iter()) {
-            self.record_focus(&lists, focused, offset_min)?;
+            wrote |= self.record_focus(&lists, focused, offset_min)?;
+        }
+        if wrote {
+            lists = self.read_task_lists()?;
         }
         // A plain look changes nothing: only a changed clock is written.
         if clock != kept {
             self.save_pomodoro_clock(&clock)?;
-        }
-        if wrote {
-            lists = self.read_task_lists()?;
         }
         let records = lists.focus;
         Ok(PomodoroView {
@@ -283,7 +319,6 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use qn_planner::pomodoro::FocusRecord;
 
     fn rec(day: Date, min: u32, full: bool) -> FocusRecord {
         FocusRecord { day, min, full }

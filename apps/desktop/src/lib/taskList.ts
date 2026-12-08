@@ -11,7 +11,7 @@ import type { TaskList } from "./types";
 
 /** Today's date, made again just after local midnight, so day labels,
  * groups and trash counts turn over even when nothing else redraws. */
-function useToday(): string {
+export function useToday(): string {
   const [today, setToday] = useState(() => todayIso());
   useEffect(() => {
     const now = new Date();
@@ -75,5 +75,8 @@ export function useTaskList(version: number) {
     [alive, load],
   );
 
-  return { list, error, setError, today, run };
+  /** Reads the list again, e.g. after a read failed. */
+  const reload = useCallback(() => load(), [load]);
+
+  return { list, error, setError, today, run, reload };
 }

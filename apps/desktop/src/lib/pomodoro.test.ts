@@ -89,6 +89,59 @@ describe("usePomodoro", () => {
     expect(result.current.view?.timer?.phase).toBe("focus");
   });
 
+  it("tells a phase that ended even when its answer came back late", async () => {
+    let first: (v: PomodoroView) => void = () => {};
+    const pomodoro = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise<PomodoroView>((r) => (first = r)))
+      .mockResolvedValue(pomodoroView());
+    const { result, rerender, onFinished } = follow({ pomodoro });
+    // A second read, asked later, comes back first.
+    rerender({ v: 1 });
+    await waitFor(() => expect(result.current.view).not.toBeNull());
+    // The first read closed the focus but comes back last: it is still told.
+    await act(async () => first(pomodoroView({ finished: "focus" })));
+    expect(onFinished).toHaveBeenCalledWith("focus");
+    expect(result.current.recorded).toBe(1);
+  });
+
+  it("tries again when the read at the end of a phase fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const pomodoro = vi
+      .fn()
+      .mockResolvedValueOnce(running(1000))
+      .mockRejectedValueOnce(new Error("busy"))
+      .mockResolvedValue(pomodoroView({ finished: "focus" }));
+    const { result, onFinished } = follow({ pomodoro });
+    await waitFor(() => expect(result.current.countdown).not.toBeNull());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(result.current.error).toContain("busy");
+    expect(onFinished).not.toHaveBeenCalled();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2500);
+    });
+    await waitFor(() => expect(onFinished).toHaveBeenCalledWith("focus"));
+    expect(result.current.countdown).toBeNull();
+  });
+
+  it("counts a stopped focus as maybe recorded, not a stopped break", async () => {
+    const pomodoro = vi.fn().mockResolvedValue(running(60_000));
+    const pomodoroStop = vi.fn(() => Promise.resolve(pomodoroView()));
+    const { result } = follow({ pomodoro, pomodoroStop });
+    await waitFor(() => expect(result.current.view?.timer).toBeTruthy());
+    await act(async () => {
+      await result.current.stop();
+    });
+    expect(result.current.recorded).toBe(1);
+    // Nothing on the clock: stopping again records nothing.
+    await act(async () => {
+      await result.current.stop();
+    });
+    expect(result.current.recorded).toBe(1);
+  });
+
   it("shows a refusal and reads the clock again", async () => {
     const pomodoro = vi.fn().mockResolvedValueOnce(pomodoroView()).mockResolvedValue(running(60_000));
     const pomodoroStart = vi.fn(() => Promise.reject(new Error("a phase is already on the clock")));

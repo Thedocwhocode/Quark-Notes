@@ -309,20 +309,24 @@ só documentos cifrados.
   contados: quando a fase começou, quanto tempo ficou pausada e desde quando está
   pausada. O que falta é calculado na hora de cada leitura, então fechar a janela ou
   deixar o computador dormir não perde nada. A tela só conta para baixo a partir do que
-  o núcleo disse, e no fim pede ao núcleo que feche a fase; ao voltar para a frente, lê
-  o relógio de novo.
+  o núcleo disse, e no fim pede ao núcleo que feche a fase (tentando de novo algumas
+  vezes, com esperas crescentes, se essa leitura falhar); ao voltar para a frente e
+  quando o dia local vira, lê o relógio de novo.
 - **Fechar a fase.** Toda leitura começa perguntando se a fase já acabou. Uma fase que
   terminou com o app fechado é fechada na próxima vez que qualquer coisa olhar, com o dia
-  em que terminou. A janela mostra um aviso e toca um som curto (gerado na hora, sem
+  em que terminou, contado no fuso da janela dessa leitura (se o fuso do computador mudou
+  com o app fechado, vale o fuso novo). A janela mostra um aviso e toca um som curto (gerado na hora, sem
   arquivo e sem rede) uma vez por fase, em qualquer aba. Os avisos do sistema, fora do
   app, chegam junto com os lembretes.
 - **Pausar e parar.** Pausar e retomar podem ser repetidos sem efeito extra. Parar antes
   do fim guarda os minutos inteiros já focados (com um minuto ou mais) como um foco que
   não foi até o fim: contam no tempo da tarefa e do dia, mas não no número de pomodoros
-  completos. Parar uma pausa longa também zera a sequência de focos.
+  completos. Parar uma pausa longa também zera a sequência de focos. Um foco parado
+  antes de um minuto não deixa registro.
 - **Ligado a uma tarefa.** Um foco pode ser ligado a uma tarefa aberta (não feita e fora
-  da lixeira); pausas não levam tarefa. Se a tarefa for apagada de vez no meio do foco,
-  o foco conta só para o dia.
+  da lixeira); pausas não levam tarefa. Ligar é opcional: um foco sem tarefa conta só
+  para o dia. Se a tarefa for concluída no meio do foco, os minutos ainda vão para ela;
+  se for apagada de vez, o foco conta só para o dia.
 - **O relógio fica no aparelho.** O relógio em andamento mora nas configurações locais
   do cofre (`pomodoro_clock`) e nunca sincroniza. Assim dois aparelhos nunca registram o
   mesmo foco.
@@ -331,17 +335,22 @@ só documentos cifrados.
   tarefa, com o dia local em que terminou, os minutos e se foi completo
   (`{"day":"2026-12-07","min":25,"full":true}`). Um registro por foco, e não uma soma
   num campo, para que dois aparelhos focando na mesma tarefa ao mesmo tempo guardem os
-  dois (uma soma ficaria só com a última escrita). Gravar o mesmo ciclo duas vezes grava
-  a mesma chave, então uma nova tentativa nunca conta duas vezes; o mesmo ciclo lido de
-  duas listas também conta uma vez. O registro é gravado antes do relógio: uma falha no
-  meio deixa o relógio como estava, e a próxima leitura grava o mesmo registro de novo.
+  dois (uma soma ficaria só com a última escrita). Cada ciclo é gravado uma vez só: se já
+  há registro dele em qualquer lista, ele fica como está, então uma nova tentativa nunca
+  conta duas vezes nem troca um foco parado por um completo; o mesmo ciclo lido de duas
+  listas também conta uma vez. Tudo o que pode falhar vem antes de guardar o relógio: uma
+  falha no meio deixa o relógio como estava, e a próxima leitura fecha a mesma fase de
+  novo (e avisa a janela) sem regravar o registro. Se o que ficou gravado foi um foco
+  parado, a próxima leitura para o relógio do mesmo jeito, em vez de deixá-lo correr até
+  virar um foco completo.
 - **O registro segue a tarefa.** Editar, mandar para a lixeira e restaurar mantêm os
   registros; apagar de vez leva junto, como os outros campos da tarefa. Registros sem
-  tarefa com mais de 30 dias são apagados quando um novo é gravado: eles só contam para
-  o próprio dia.
+  tarefa com mais de 30 dias são apagados de todas as listas quando um novo é gravado:
+  eles só contam para o próprio dia.
 - **Estimado contra gasto.** O tempo gasto de uma tarefa é o que ela já tinha mais os
   minutos de foco registrados nela; a aba Tarefas mostra esse total ao lado da estimativa
-  ("25 de 30 min") e destaca quando passa dela.
+  ("25 de 30 min") e destaca quando passa dela. As listas na tela são lidas de novo
+  quando um foco termina ou é parado neste aparelho.
 - **O dia.** A aba mostra os pomodoros completos e os minutos de foco do dia, com o dia
   contado no fuso da janela. A lateral mostra o tempo que falta ao lado do item
   Pomodoro, em qualquer aba.

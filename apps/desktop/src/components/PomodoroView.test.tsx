@@ -1,6 +1,6 @@
 // The Pomodoro tab: it shows the vault's clock and sends what was pressed.
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
 import { PomodoroView, settingsOf } from "./PomodoroView";
 import { usePomodoro } from "../lib/pomodoro";
@@ -98,6 +98,30 @@ describe("PomodoroView", () => {
     await waitFor(() => expect(save().disabled).toBe(false));
     fireEvent.click(save());
     await waitFor(() => expect(pomodoroSet).toHaveBeenCalledWith({ focus_min: 50, short_min: 5, long_min: 15, long_every: 4 }));
+  });
+
+  it("says apart when the tasks could not be read, and reads them again", async () => {
+    const tasksList = vi.fn().mockRejectedValueOnce(new Error("locked")).mockResolvedValue(list);
+    const { view } = show(pomodoroView(), { tasksList });
+    expect(await screen.findByShadowText(/Não deu para ler suas tarefas/)).toBeTruthy();
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Tentar de novo" }));
+    await waitFor(() => expect(view.container.querySelectorAll("md-select-option")).toHaveLength(2));
+    expect(screen.queryByShadowText(/Não deu para ler suas tarefas/)).toBeNull();
+  });
+
+  it("locks the times while a save is on its way", async () => {
+    let done: () => void = () => {};
+    const pomodoroSet = vi.fn(() => new Promise<void>((r) => (done = r)));
+    show(pomodoroView(), { pomodoroSet });
+    const focus = (await screen.findByShadowLabelText("Foco (min)")) as HTMLInputElement;
+    fireEvent.input(focus, { target: { value: "50" } });
+    const save = () => screen.getByShadowRole("button", { name: "Salvar tempos" }) as HTMLButtonElement;
+    await waitFor(() => expect(save().disabled).toBe(false));
+    fireEvent.click(save());
+    await waitFor(() => expect(pomodoroSet).toHaveBeenCalled());
+    const field = focus.closest("md-outlined-text-field") ?? focus;
+    await waitFor(() => expect((field as HTMLInputElement).disabled).toBe(true));
+    await act(async () => done());
   });
 
   it("reads the times from the fields", () => {
