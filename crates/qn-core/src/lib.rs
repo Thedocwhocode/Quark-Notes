@@ -29,6 +29,7 @@ mod scrub_merge;
 mod semantic;
 mod summary;
 mod sync;
+mod tasks;
 mod workspace;
 
 pub use ask::{MAX_PASSAGES, Passage};
@@ -57,6 +58,7 @@ pub use password::{
 pub use pdf_search::{PDF_INDEX_CHARS, PDF_INDEX_PAGES, PdfHit, pdf_passages};
 pub use playground::{CIPHER_HEAD, Checks, Held, Playground, Sealed};
 pub use qn_crypto::{KdfParams, PublicIdentity, RecoveryPhrase};
+pub use qn_planner as planner;
 pub use qn_store::{Folder, NoteKind};
 pub use qn_sync_proto as proto;
 pub use semantic::{QueryVector, SemanticJob};
@@ -68,6 +70,10 @@ pub use sync::{
     ACCOUNT_CLOSED_TEXT, CarryLeft, Contact, DeviceView, IncomingHandover, IncomingShare, Member,
     OLD_ACCOUNT_KEY_FOREIGN, OLD_ACCOUNT_LEFT_OPEN, OldAccountNotice, SyncChanges, SyncConfig,
     SyncSession, check_server_url, parse_share_code, share_code,
+};
+pub use tasks::{
+    MAX_BOARD_COLUMNS, MAX_TASK_LABELS, MAX_TASK_NAME, MAX_TASK_NOTE, MAX_TASK_TITLE, NewTaskPlace,
+    ProjectView, TaskList, TaskMove,
 };
 pub use workspace::{NoteContent, NoteSummary, SearchHit, Workspace};
 

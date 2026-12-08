@@ -324,6 +324,73 @@ async fn the_assistant_s_memory_travels_and_forgetting_it_reaches_every_device()
     b.stop().await;
 }
 
+/// The titles and completion days of a device's tasks, sorted by title.
+fn task_titles(d: &Dev, today: qn_core::planner::Date) -> Vec<(String, bool)> {
+    let mut all: Vec<(String, bool)> = d.with(|w| {
+        w.tasks(today)
+            .unwrap()
+            .tasks
+            .into_iter()
+            .map(|t| (t.title, t.done_on.is_some()))
+            .collect()
+    });
+    all.sort();
+    all
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tasks_travel_and_two_devices_editing_one_task_keep_both_changes() {
+    use qn_core::NewTaskPlace;
+    use qn_core::planner::{Date, Lang};
+    let today = Date::from_ymd(2026, 12, 7).unwrap();
+    let addr = serve().await;
+    let (mut a, mut b) = Dev::pair(addr).await;
+    // Both offline, each makes its first task: each makes its own list.
+    a.stop().await;
+    b.stop().await;
+    let add = |d: &Dev, line: &str| {
+        d.with(|w| {
+            w.add_task(line, today, Lang::Pt, NewTaskPlace::default())
+                .unwrap()
+        })
+    };
+    add(&a, "Do A");
+    let from_b = add(&b, "Do B");
+    a.start(addr).await;
+    b.start(addr).await;
+    a.poke();
+    b.poke();
+    let both = vec![("Do A".to_string(), false), ("Do B".to_string(), false)];
+    for d in [&a, &b] {
+        d.until("both lists joined", |d| task_titles(d, today) == both)
+            .await;
+    }
+    // Still not notes on either device.
+    assert!(b.with(|w| w.notes(None).unwrap().is_empty()));
+
+    // B goes offline and completes B's task while A renames it.
+    b.stop().await;
+    let mut renamed = from_b.clone();
+    renamed.title = "Do B, revisto".into();
+    a.with(|w| w.update_task(from_b.clone(), renamed).unwrap());
+    b.with(|w| w.complete_task(&from_b.id, today).unwrap());
+    b.start(addr).await;
+    a.poke();
+    b.poke();
+    let merged = vec![
+        ("Do A".to_string(), false),
+        ("Do B, revisto".to_string(), true),
+    ];
+    for d in [&a, &b] {
+        d.until("the rename and the completion", |d| {
+            task_titles(d, today) == merged
+        })
+        .await;
+    }
+    a.stop().await;
+    b.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn edits_made_offline_go_out_once_on_reconnect() {
     let addr = serve().await;

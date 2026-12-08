@@ -100,7 +100,14 @@ pub use msg::{
 /// everything the server may have lost since the backup. An app before it
 /// would keep its place past the restored log's end and miss everything
 /// written after the restore until the log grew back past that place.
-pub const PROTOCOL_VERSION: u16 = 14;
+///
+/// Protocol 15 (v0.9.69): the account keeps its tasks in a document of a
+/// new kind, `tasks`, named only in its encrypted index (phase 13,
+/// deliverable 2). Nothing changes on the wire; the server and every device
+/// update together because an app before it reads that document as an
+/// empty text note and could save it back as one, dropping the list from
+/// the Tasks tab on every device.
+pub const PROTOCOL_VERSION: u16 = 15;
 /// The message of an [`ErrorCode::AccountClosed`] about the account this
 /// connection logged in as: another device changed the vault's keys and
 /// closed it. The same code with [`OTHER_ACCOUNT_CLOSED`] is about someone

@@ -34,6 +34,12 @@ import type {
   NoteCover,
   ChatSummary,
   Fact,
+  Completion,
+  NewTaskPlace,
+  QuickTask,
+  Task,
+  TaskList,
+  TaskMove,
   CanvasElement,
   Contact,
   Folder,
@@ -216,6 +222,27 @@ export const api = {
   askConversations: () => invoke<ChatSummary[]>("ask_conversations"),
   askConversation: (id: string) => invoke<ChatMessage[]>("ask_conversation", { id }),
   askDeleteConversation: (id: string) => invoke<void>("ask_delete_conversation", { id }),
+  /** What a quick-entry line means, read as it is typed; nothing is kept. */
+  tasksParse: (line: string, today: string, lang: string) =>
+    invoke<QuickTask>("tasks_parse", { line, today, lang }),
+  /** Every task and project; the trash older than 30 days is emptied first. */
+  tasksList: (today: string) => invoke<TaskList>("tasks_list", { today }),
+  tasksAdd: (line: string, today: string, lang: string, place: NewTaskPlace) =>
+    invoke<Task>("tasks_add", { line, today, lang, place }),
+  /** Saves an edit: `shown` is the task as the editor opened it, so only the changed fields are written. */
+  tasksUpdate: (shown: Task, edited: Task) => invoke<Task>("tasks_update", { shown, edited }),
+  /** A repeating task comes back with its next date instead of done. */
+  tasksComplete: (id: string, today: string) => invoke<Completion>("tasks_complete", { id, today }),
+  tasksReopen: (id: string) => invoke<void>("tasks_reopen", { id }),
+  /** Takes the task's subtasks along. */
+  tasksTrash: (id: string, today: string) => invoke<void>("tasks_trash", { id, today }),
+  tasksRestore: (id: string) => invoke<void>("tasks_restore", { id }),
+  /** Only for a task in the trash; for good, with its subtasks. */
+  tasksPurge: (id: string) => invoke<void>("tasks_purge", { id }),
+  tasksMove: (id: string, to: TaskMove) => invoke<Task>("tasks_move", { id, to }),
+  tasksSetView: (path: string, board: boolean) => invoke<void>("tasks_set_view", { path, board }),
+  tasksSetColumns: (path: string, columns: string[]) =>
+    invoke<void>("tasks_set_columns", { path, columns }),
   memoryList: () => invoke<Fact[]>("memory_list"),
   memoryAdd: (text: string) => invoke<Fact>("memory_add", { text }),
   memoryEdit: (id: string, text: string) => invoke<Fact>("memory_edit", { id, text }),

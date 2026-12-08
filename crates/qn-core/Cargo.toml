@@ -14,6 +14,7 @@ qn-cite = { path = "../qn-cite" }
 qn-leitor = { path = "../qn-leitor" }
 qn-semantic = { path = "../qn-semantic" }
 qn-sync-proto = { path = "../qn-sync-proto" }
+qn-planner = { path = "../qn-planner" }
 serde_bytes = "0.11.19"
 base64.workspace = true
 loro.workspace = true

@@ -1,0 +1,294 @@
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, waitFor } from "@testing-library/react";
+import { screen, within } from "shadow-dom-testing-library";
+import { TasksView } from "./TasksView";
+import { todayIso } from "../lib/tasks";
+import { fakeApi } from "../test/app";
+import { ApiContext } from "../lib/context";
+import type { Api } from "../lib/api";
+import type { QuickTask, Task, TaskList } from "../lib/types";
+
+/** A task with only what a test names. */
+const task = (id: string, more: Partial<Task> = {}): Task => ({ id, title: id, priority: "p4", spent_min: 0, ...more });
+
+/** What the planner would read from a line, with nothing but the title. */
+const quick = (title: string, more: Partial<QuickTask> = {}): QuickTask => ({
+  title,
+  project: null,
+  labels: [],
+  priority: "p4",
+  due: null,
+  at: null,
+  repeat: null,
+  estimate_min: null,
+  issues: [],
+  ...more,
+});
+
+/** Shows the tab over a list that the given calls can change. */
+function show(start: TaskList, extra: Partial<Api> = {}) {
+  let list = start;
+  const api = fakeApi({
+    tasksList: vi.fn(() => Promise.resolve(list)),
+    tasksParse: vi.fn((line: string) => Promise.resolve(quick(line))),
+    ...extra,
+  });
+  const view = render(
+    <ApiContext.Provider value={api}>
+      <TasksView version={0} />
+    </ApiContext.Provider>,
+  );
+  const rerender = (version: number) =>
+    view.rerender(
+      <ApiContext.Provider value={api}>
+        <TasksView version={version} />
+      </ApiContext.Provider>,
+    );
+  return { api, set: (l: TaskList) => (list = l), rerender };
+}
+
+const empty: TaskList = { tasks: [], projects: [] };
+
+/** A stand-in for the browser's drag data, which the test window does not make. */
+function drag() {
+  const data: Record<string, string> = {};
+  return {
+    get types() {
+      return Object.keys(data);
+    },
+    setData: (type: string, value: string) => (data[type] = value),
+    getData: (type: string) => data[type] ?? "",
+    effectAllowed: "all",
+  };
+}
+
+describe("tasks tab", () => {
+  it("shows what the quick entry understood and adds the task to the inbox", async () => {
+    const tasksParse = vi.fn(() =>
+      Promise.resolve(quick("Ler o artigo", { project: "Tese", labels: ["leitura"], priority: "p2" })),
+    );
+    const tasksAdd = vi.fn(() => Promise.resolve(task("a", { title: "Ler o artigo" })));
+    const { set } = show(empty, { tasksParse, tasksAdd });
+    await screen.findByShadowText("Nada na entrada. Escreva uma tarefa acima.");
+    fireEvent.input(screen.getByShadowLabelText("Nova tarefa"), { target: { value: "Ler o artigo #Tese @leitura p2" } });
+    const preview = await screen.findByLabelText("O que foi entendido");
+    expect(within(preview).getByShadowText("#Tese")).toBeTruthy();
+    expect(within(preview).getByShadowText("@leitura")).toBeTruthy();
+    expect(within(preview).getByShadowText("P2")).toBeTruthy();
+    set({ tasks: [task("a", { title: "Ler o artigo" })], projects: [] });
+    fireEvent.click(screen.getByShadowRole("button", { name: "Adicionar" }));
+    await waitFor(() =>
+      expect(tasksAdd).toHaveBeenCalledWith("Ler o artigo #Tese @leitura p2", todayIso(), "pt-BR", { project: null }),
+    );
+    expect(await screen.findByShadowText("Ler o artigo")).toBeTruthy();
+  });
+
+  it("keeps the line and shows the warning when the planner finds no title", async () => {
+    const tasksParse = vi.fn(() => Promise.resolve(quick("", { issues: [{ kind: "no_title" }] })));
+    const tasksAdd = vi.fn();
+    show(empty, { tasksParse, tasksAdd });
+    const field = await screen.findByShadowLabelText("Nova tarefa");
+    fireEvent.input(field, { target: { value: "amanhã p1" } });
+    expect(await screen.findByShadowText("Falta o título da tarefa.")).toBeTruthy();
+    fireEvent.click(screen.getByShadowRole("button", { name: "Adicionar" }));
+    expect(tasksAdd).not.toHaveBeenCalled();
+  });
+
+  it("shows a failed save and keeps what was typed", async () => {
+    const tasksAdd = vi.fn().mockRejectedValue("o cofre está trancado");
+    show(empty, { tasksAdd });
+    const field = await screen.findByShadowLabelText("Nova tarefa");
+    fireEvent.input(field, { target: { value: "Revisar" } });
+    fireEvent.click(screen.getByShadowRole("button", { name: "Adicionar" }));
+    expect(await screen.findByShadowText(/trancado/)).toBeTruthy();
+    expect((screen.getByShadowLabelText("Nova tarefa") as HTMLInputElement).value).toBe("Revisar");
+  });
+
+  it("completes, steps down, sends to the trash and shows subtask progress", async () => {
+    const tasks = [task("m", { title: "Capítulo" }), task("x", { title: "Figuras", parent: "m", done_on: "2026-12-06" }), task("b", { title: "Outra" })];
+    const tasksComplete = vi.fn(() => Promise.resolve({ kind: "done" as const }));
+    const tasksMove = vi.fn(() => Promise.resolve(tasks[0]));
+    const tasksTrash = vi.fn(() => Promise.resolve());
+    show({ tasks, projects: [] }, { tasksComplete, tasksMove, tasksTrash });
+    expect(await screen.findByShadowText("1 de 1")).toBeTruthy();
+    fireEvent.click(screen.getByShadowRole("checkbox", { name: "Concluir \"Capítulo\"" }));
+    await waitFor(() => expect(tasksComplete).toHaveBeenCalledWith("m", todayIso()));
+    fireEvent.click(screen.getByShadowRole("button", { name: "Descer \"Capítulo\"" }));
+    await waitFor(() => expect(tasksMove).toHaveBeenCalledWith("m", { after: "b", before: null }));
+    // The first one cannot go up.
+    expect(screen.getByShadowRole("button", { name: "Subir \"Capítulo\"" }).hasAttribute("disabled")).toBe(true);
+    fireEvent.click(screen.getByShadowRole("button", { name: "Mandar \"Outra\" para a lixeira" }));
+    await waitFor(() => expect(tasksTrash).toHaveBeenCalledWith("b", todayIso()));
+  });
+
+  it("edits a task and sends only a time that has a day", async () => {
+    const t = task("a", { title: "Ler", at: "09:00" });
+    const tasksUpdate = vi.fn((_shown: Task, x: Task) => Promise.resolve(x));
+    show({ tasks: [t], projects: [] }, { tasksUpdate });
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Ler" }));
+    const form = await screen.findByRole("form", { name: "Editar \"Ler\"" });
+    fireEvent.input(within(form).getByShadowLabelText("Título"), { target: { value: "Ler o capítulo" } });
+    fireEvent.input(within(form).getByShadowLabelText("Etiquetas (separadas por vírgula)"), { target: { value: "leitura, tese ," } });
+    fireEvent.click(within(form).getByShadowRole("button", { name: "Salvar" }));
+    await waitFor(() =>
+      expect(tasksUpdate).toHaveBeenCalledWith(t, expect.objectContaining({ id: "a", title: "Ler o capítulo", labels: ["leitura", "tese"], at: null })),
+    );
+  });
+
+  it("keeps the task as the editor opened it as the base of the edit", async () => {
+    const t = task("a", { title: "Ler" });
+    const tasksUpdate = vi.fn((_shown: Task, x: Task) => Promise.resolve(x));
+    const { api, set, rerender } = show({ tasks: [t], projects: [] }, { tasksUpdate });
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Ler" }));
+    const form = await screen.findByRole("form", { name: "Editar \"Ler\"" });
+    // Another device raises the priority while the editor is open.
+    set({ tasks: [task("a", { title: "Ler", priority: "p1" })], projects: [] });
+    rerender(1);
+    await waitFor(() => expect(api.tasksList).toHaveBeenCalledTimes(2));
+    fireEvent.input(within(form).getByShadowLabelText("Título"), { target: { value: "Ler tudo" } });
+    fireEvent.click(within(form).getByShadowRole("button", { name: "Salvar" }));
+    await waitFor(() => expect(tasksUpdate).toHaveBeenCalledWith(t, expect.objectContaining({ title: "Ler tudo", priority: "p4" })));
+  });
+
+  it("restores and deletes for good from the trash", async () => {
+    const tasks = [task("old", { title: "Velha", trashed_on: todayIso() })];
+    const tasksRestore = vi.fn(() => Promise.resolve());
+    const tasksPurge = vi.fn(() => Promise.resolve());
+    show({ tasks, projects: [] }, { tasksRestore, tasksPurge });
+    fireEvent.click(await screen.findByShadowText("Lixeira"));
+    expect(await screen.findByShadowText("30 dias até apagar")).toBeTruthy();
+    // No quick entry in the trash.
+    expect(screen.queryByShadowLabelText("Nova tarefa")).toBeNull();
+    fireEvent.click(screen.getByShadowRole("button", { name: "Restaurar" }));
+    await waitFor(() => expect(tasksRestore).toHaveBeenCalledWith("old"));
+    fireEvent.click(screen.getByShadowRole("button", { name: "Apagar de vez" }));
+    await waitFor(() => expect(tasksPurge).toHaveBeenCalledWith("old"));
+  });
+
+  it("adds once on a double click and keeps what was typed after pressing Add", async () => {
+    let finish: (t: Task) => void = () => undefined;
+    const tasksAdd = vi.fn(() => new Promise<Task>((resolve) => (finish = resolve)));
+    show(empty, { tasksAdd });
+    const field = await screen.findByShadowLabelText("Nova tarefa");
+    fireEvent.input(field, { target: { value: "Primeira" } });
+    const button = screen.getByShadowRole("button", { name: "Adicionar" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    fireEvent.input(field, { target: { value: "Segunda" } });
+    finish(task("a", { title: "Primeira" }));
+    await waitFor(() => expect(tasksAdd).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect((screen.getByShadowLabelText("Nova tarefa") as HTMLInputElement).value).toBe("Segunda"));
+  });
+
+  it("does not let the preview of an older line stop a save", async () => {
+    const tasksParse = vi.fn((line: string) =>
+      Promise.resolve(line.startsWith("#") ? quick("", { issues: [{ kind: "no_title" }] }) : quick(line)),
+    );
+    const tasksAdd = vi.fn(() => Promise.resolve(task("a", { title: "Ler" })));
+    show(empty, { tasksParse, tasksAdd });
+    const field = await screen.findByShadowLabelText("Nova tarefa");
+    fireEvent.input(field, { target: { value: "#Tese" } });
+    expect(await screen.findByShadowText("Falta o título da tarefa.")).toBeTruthy();
+    // Saved before the new line's preview comes back.
+    fireEvent.input(field, { target: { value: "Ler #Tese" } });
+    fireEvent.click(screen.getByShadowRole("button", { name: "Adicionar" }));
+    await waitFor(() => expect(tasksAdd).toHaveBeenCalledWith("Ler #Tese", todayIso(), "pt-BR", { project: null }));
+  });
+
+  it("shows subtasks on a board card and adds one there", async () => {
+    const list: TaskList = {
+      tasks: [task("m", { title: "Capítulo", project: "Tese" }), task("k", { title: "Figuras", project: "Tese", parent: "m" })],
+      projects: [{ path: "Tese", board: true, columns: [] }],
+    };
+    const tasksAdd = vi.fn(() => Promise.resolve(task("n", { title: "Tabelas", parent: "m" })));
+    show(list, { tasksAdd });
+    fireEvent.click(await screen.findByShadowText("Tese"));
+    const first = await screen.findByRole("region", { name: "A fazer" });
+    expect(within(first).getByShadowText("Figuras")).toBeTruthy();
+    fireEvent.click(within(first).getByShadowRole("button", { name: "Adicionar subtarefa a \"Capítulo\"" }));
+    fireEvent.input(await within(first).findByShadowLabelText("Nova subtarefa"), { target: { value: "Tabelas" } });
+    fireEvent.click(within(first).getAllByShadowRole("button", { name: "Adicionar" })[0]);
+    await waitFor(() => expect(tasksAdd).toHaveBeenCalledWith("Tabelas", todayIso(), "pt-BR", { parent: "m" }));
+  });
+
+  it("shows a project as a board with its columns and adds one", async () => {
+    const list: TaskList = {
+      tasks: [task("a", { title: "Ler", project: "Tese" }), task("b", { title: "Fichar", project: "Tese", column: "Lendo" })],
+      projects: [{ path: "Tese", board: true, columns: ["Lendo"] }],
+    };
+    const tasksSetColumns = vi.fn(() => Promise.resolve());
+    show(list, { tasksSetColumns });
+    fireEvent.click(await screen.findByShadowText("Tese"));
+    const first = await screen.findByRole("region", { name: "A fazer" });
+    expect(within(first).getByShadowText("Ler")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Lendo" })).getByShadowText("Fichar")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Feitas" })).toBeTruthy();
+    fireEvent.click(screen.getByShadowRole("button", { name: "Nova coluna" }));
+    fireEvent.input(await screen.findByShadowLabelText("Nome da coluna"), { target: { value: "Revisando" } });
+    fireEvent.click(screen.getByShadowRole("button", { name: "Criar" }));
+    await waitFor(() => expect(tasksSetColumns).toHaveBeenCalledWith("Tese", ["Lendo", "Revisando"]));
+  });
+
+  it("drags a subtask among its siblings without the parent taking the drag", async () => {
+    const tasks = [task("m", { title: "Mãe" }), task("c1", { title: "Primeira", parent: "m" }), task("c2", { title: "Segunda", parent: "m" })];
+    const tasksMove = vi.fn(() => Promise.resolve(tasks[2]));
+    show({ tasks, projects: [] }, { tasksMove });
+    const row = (title: string) => (screen.getByShadowText(title).closest("li") as HTMLElement);
+    await screen.findByShadowText("Segunda");
+    const dataTransfer = drag();
+    fireEvent.dragStart(row("Segunda"), { dataTransfer });
+    fireEvent.dragOver(row("Primeira"), { dataTransfer });
+    fireEvent.drop(row("Primeira"), { dataTransfer });
+    await waitFor(() => expect(tasksMove).toHaveBeenCalledTimes(1));
+    expect(tasksMove).toHaveBeenCalledWith("c2", { after: null, before: "c1" });
+  });
+
+  it("moves a card to another board column, before the card it lands on", async () => {
+    const list: TaskList = {
+      tasks: [task("a", { title: "Ler", project: "P" }), task("b", { title: "Fichar", project: "P", column: "Lendo" })],
+      projects: [{ path: "P", board: true, columns: ["Lendo"] }],
+    };
+    const tasksMove = vi.fn(() => Promise.resolve(list.tasks[0]));
+    const tasksComplete = vi.fn(() => Promise.resolve({ kind: "done" as const }));
+    show(list, { tasksMove, tasksComplete });
+    fireEvent.click(await screen.findByShadowText("P"));
+    const card = (await screen.findByShadowText("Ler")).closest("[draggable]") as HTMLElement;
+    const target = screen.getByShadowText("Fichar").closest("[draggable]") as HTMLElement;
+    const dataTransfer = drag();
+    fireEvent.dragStart(card, { dataTransfer });
+    fireEvent.drop(target, { dataTransfer });
+    await waitFor(() =>
+      expect(tasksMove).toHaveBeenCalledWith("a", { after: null, before: "b", set_column: true, column: "Lendo" }),
+    );
+    fireEvent.dragStart(card, { dataTransfer });
+    fireEvent.drop(screen.getByRole("region", { name: "Feitas" }), { dataTransfer });
+    await waitFor(() => expect(tasksComplete).toHaveBeenCalledWith("a", todayIso()));
+  });
+
+  it("drops a task on the strip after the list to send it to the end", async () => {
+    const tasks = [task("a", { title: "Primeira" }), task("b", { title: "Segunda" })];
+    const tasksMove = vi.fn(() => Promise.resolve(tasks[0]));
+    show({ tasks, projects: [] }, { tasksMove });
+    const first = (await screen.findByShadowText("Primeira")).closest("li") as HTMLElement;
+    const strip = document.querySelector("[data-end-drop]") as HTMLElement;
+    const dataTransfer = drag();
+    fireEvent.dragStart(first, { dataTransfer });
+    fireEvent.drop(strip, { dataTransfer });
+    await waitFor(() => expect(tasksMove).toHaveBeenCalledWith("a", { after: "b", before: null }));
+  });
+
+  it("draws a loop of parents once instead of forever", async () => {
+    show({ tasks: [task("x", { title: "Xis", parent: "y" }), task("y", { title: "Ípsilon", parent: "x" })], projects: [] });
+    expect(await screen.findAllByShadowText("Xis")).toHaveLength(1);
+    expect(screen.getAllByShadowText("Ípsilon")).toHaveLength(1);
+  });
+
+  it("reads the list again when sync brought changes", async () => {
+    const { api, set, rerender } = show(empty);
+    await screen.findByShadowText("Nada na entrada. Escreva uma tarefa acima.");
+    set({ tasks: [task("s", { title: "Vinda do celular" })], projects: [] });
+    rerender(1);
+    expect(await screen.findByShadowText("Vinda do celular")).toBeTruthy();
+    expect(api.tasksList).toHaveBeenCalledTimes(2);
+  });
+});
