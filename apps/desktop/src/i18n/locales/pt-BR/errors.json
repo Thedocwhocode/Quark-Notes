@@ -166,5 +166,6 @@
   "zotero_not_running": "O Zotero não respondeu neste computador. Abra o Zotero (versão 7 ou mais nova) e tente de novo, ou use um arquivo exportado.",
   "zotero_disabled": "O Zotero está aberto, mas não deixa outros aplicativos lerem a biblioteca. Ligue \"Permitir que outros aplicativos neste computador se comuniquem com o Zotero\" em Configurações → Avançado e tente de novo.",
   "zotero_unrecognized": "A resposta do Zotero veio num formato que o app não reconhece (talvez outra versão). Nada foi mudado; exporte as coleções em BibTeX ou CSL-JSON e escolha o arquivo.",
-  "zotero_over_limit": "As coleções escolhidas têm mais de {{max}} itens. Escolha menos coleções por vez."
+  "zotero_over_limit": "As coleções escolhidas têm mais de {{max}} itens, o máximo de uma importação. Escolha menos coleções por vez; se uma só coleção for desse tamanho, divida-a em coleções menores no Zotero ou exporte-a em partes (cada arquivo também aceita até {{max}} referências).",
+  "zotero_collections_over_limit": "Sua biblioteca do Zotero tem mais de {{max}} coleções, mais do que a lista mostra. Exporte as coleções que quiser em BibTeX ou CSL-JSON e escolha o arquivo."
 }

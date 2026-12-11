@@ -42,14 +42,16 @@ impl ZoteroSource for StandIn {
 }
 
 /// An item as the reader hands it over.
-fn item(key: &str, version: u64, title: &str) -> Reference {
+fn item(key: &str, edit: u64, title: &str) -> Reference {
     let mut r = Reference {
         title: title.into(),
         ..Default::default()
     };
     r.extra.insert(qn_core::ZOTERO_KEY.into(), json!(key));
-    r.extra
-        .insert(qn_core::ZOTERO_VERSION.into(), json!(version));
+    r.extra.insert(
+        qn_core::ZOTERO_SOURCE.into(),
+        json!(format!("fingerprint-{edit}")),
+    );
     r
 }
 
@@ -93,7 +95,7 @@ fn the_picked_collections_become_notes_and_a_second_import_updates_them() {
     let (z, _) = stand_in(vec![item("EF67GH89", 2, "Sono no plantão (revisto)")], None);
     b.use_zotero(z);
     let again = b.zotero_import(Some(&folder.id), &keys).unwrap();
-    assert_eq!((again.added.len(), again.updated), (0, 1));
+    assert_eq!((again.added.len(), again.updated.len()), (0, 1));
     let rows = b.library_list(Some(&folder.id)).unwrap();
     assert_eq!(rows.len(), 1);
 }
@@ -105,6 +107,10 @@ fn each_problem_reaches_the_window_by_its_own_message() {
         (ZoteroProblem::Disabled, "zotero_disabled"),
         (ZoteroProblem::Unrecognized, "zotero_unrecognized"),
         (ZoteroProblem::TooMany, "zotero_over_limit"),
+        (
+            ZoteroProblem::TooManyCollections,
+            "zotero_collections_over_limit",
+        ),
     ] {
         let tmp = tempfile::tempdir().unwrap();
         let b = backend(tmp.path());

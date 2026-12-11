@@ -318,7 +318,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   // A note's article record was filled: its open editor reads the new text,
   // as after a change from another device, and the list its new title.
   const recordChanged = useCallback((id: string) => {
-    setRemote((r) => ({ ...r, [id]: (r[id] ?? 0) + 1 }));
+    setRemote((r) => bumped(r, [id]));
     void loadNotesRef.current();
   }, []);
   // The inbox is read on opening, when the server says it changed and after
@@ -390,30 +390,15 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           readShares().catch(() => undefined);
           readHandovers().catch(() => undefined);
         }
-        if (e.notes.length > 0)
-          setRemote((r) => {
-            const n = { ...r };
-            for (const id of e.notes) n[id] = (n[id] ?? 0) + 1;
-            return n;
-          });
+        if (e.notes.length > 0) setRemote((r) => bumped(r, e.notes));
         // A file that came from another device, or was removed there: the
         // note's list of attachments (and its record, which offers reading
         // the PDF) is read again.
-        if (e.attachments.length > 0)
-          setAttached((m) => {
-            const n = { ...m };
-            for (const id of e.attachments) n[id] = (n[id] ?? 0) + 1;
-            return n;
-          });
+        if (e.attachments.length > 0) setAttached((m) => bumped(m, e.attachments));
         // A PDF on its way moved on, or its upload was left unfinished: only
         // the row of attachments reads again. The record is left alone, so a
         // filling under way there is not cut short by a piece arriving.
-        if (e.incoming.length > 0)
-          setArriving((m) => {
-            const n = { ...m };
-            for (const id of e.incoming) n[id] = (n[id] ?? 0) + 1;
-            return n;
-          });
+        if (e.incoming.length > 0) setArriving((m) => bumped(m, e.incoming));
         if (e.errors.length > 0)
           setError(
             i18n.t("workspace:sync_unreadable", { detail: e.errors[0] }),
@@ -620,7 +605,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
               noteId={n.id}
               disabled={!!readOnly[n.id]}
               onDone={(r, text) => {
-                setAttached((m) => ({ ...m, [r.note.id]: (m[r.note.id] ?? 0) + 1 }));
+                setAttached((m) => bumped(m, [r.note.id]));
                 setNotice(text);
               }}
               onError={setError}
@@ -874,7 +859,12 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         folder={references?.folder ?? null}
         onClose={() => setReferences(null)}
         onImported={() => void loadNotes()}
-        onChanged={() => void loadNotes()}
+        onChanged={(updated) => {
+          // Notes Zotero updated: their open editors read the new record,
+          // as after a change from another device.
+          if (updated?.length) setRemote((r) => bumped(r, updated));
+          void loadNotes();
+        }}
         left={references ? (leftBehind[references.folder.id] ?? []) : []}
         onLeft={(folderId, more) =>
           setLeftBehind((m) => {
@@ -899,7 +889,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         folder={addingPdf}
         onClose={() => setAddingPdf(null)}
         onAdded={(r) => {
-          setAttached((m) => ({ ...m, [r.note.id]: (m[r.note.id] ?? 0) + 1 }));
+          setAttached((m) => bumped(m, [r.note.id]));
           if (r.new_note) void loadNotes();
         }}
         onChanged={() => void loadNotes()}
@@ -1054,6 +1044,14 @@ export function withSummary(list: NoteSummary[], n: NoteSummary): NoteSummary[] 
   const pinned = rest.filter((x) => x.pinned);
   const others = rest.filter((x) => !x.pinned);
   return n.pinned ? [n, ...pinned, ...others] : [...pinned, n, ...others];
+}
+
+/** `counts` with each of `ids` one higher: a note's counter moving tells its
+ * open editor (or record panel) to read the note again. */
+function bumped(counts: Record<string, number>, ids: readonly string[]): Record<string, number> {
+  const n = { ...counts };
+  for (const id of ids) n[id] = (n[id] ?? 0) + 1;
+  return n;
 }
 
 /** The lists of notes left by imports, without the note `id`; the same object when

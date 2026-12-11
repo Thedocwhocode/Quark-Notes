@@ -204,7 +204,7 @@ impl Workspace {
             .into_iter()
             .map(|(_, mut r)| {
                 // The app's own bookkeeping, not part of the work.
-                for key in [TITLE_FROM_FILE, crate::ZOTERO_KEY, crate::ZOTERO_VERSION] {
+                for key in [TITLE_FROM_FILE, crate::ZOTERO_KEY, crate::ZOTERO_SOURCE] {
                     r.extra.remove(key);
                 }
                 r

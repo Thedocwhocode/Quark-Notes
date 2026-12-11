@@ -136,19 +136,24 @@ pub(crate) fn serve_http(
 
 /// A server on this computer that takes one connection and says nothing
 /// for `hold` before closing it, to test giving up on a slow answer.
-/// Gives back its address ("http://127.0.0.1:port").
+/// Gives back its address ("http://127.0.0.1:port") and a channel that
+/// gets a word once the connection was taken: a test that waits on it
+/// knows the client did reach the server and gave up on the wait, rather
+/// than failing to connect at all.
 #[cfg(feature = "consulta")]
-pub(crate) fn silent_server(hold: std::time::Duration) -> String {
+pub(crate) fn silent_server(hold: std::time::Duration) -> (String, std::sync::mpsc::Receiver<()>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
+    let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let Ok((c, _)) = listener.accept() else {
-            return;
-        };
+        let (c, _) = listener
+            .accept()
+            .expect("the stand-in server takes the connection");
+        let _ = tx.send(());
         std::thread::sleep(hold);
         drop(c);
     });
-    base
+    (base, rx)
 }
 
 /// The address ("http://127.0.0.1:port") of a port on this computer that

@@ -18,7 +18,7 @@ const col = (key: string, name: string, parent: string | null = null, items = 1)
 /** What Rust answers for the folder: the collections, and those ticked last time. */
 const library = (collections: ZoteroCollection[], picked: string[] = []): ZoteroLibrary => ({ collections, picked });
 
-const empty: ZoteroReport = { added: [], updated: 0, unchanged: 0, duplicates: 0, read_only: 0 };
+const empty: ZoteroReport = { added: [], updated: [], unchanged: 0, duplicates: 0, read_only: 0 };
 
 function show(extra: Partial<Api>) {
   const onChanged = vi.fn();
@@ -30,6 +30,16 @@ function show(extra: Partial<Api>) {
     </ApiContext.Provider>,
   );
   return { onChanged, onLeft, onBusy };
+}
+
+/** Reads one collection ("Tese"), ticks it and imports it, the import failing with `error`. */
+async function failImport(error: unknown) {
+  const zoteroCollections = vi.fn().mockResolvedValue(library([col("AB23CD45", "Tese")]));
+  const shown = show({ zoteroCollections, zoteroImport: vi.fn().mockRejectedValue(error) });
+  fireEvent.click(screen.getByShadowText(t("references:zotero_read")));
+  fireEvent.click(await screen.findByShadowRole("checkbox", { name: t("references:zotero_collection", { name: "Tese", count: 1 }) }));
+  fireEvent.click(screen.getByShadowText(t("references:zotero_import", { count: 1 })));
+  return shown;
 }
 
 afterEach(() => vi.restoreAllMocks());
@@ -57,7 +67,7 @@ describe("zotero import", () => {
     const zoteroCollections = vi
       .fn()
       .mockResolvedValue(library([col("AB23CD45", "Tese", null, 12), col("EF67GH89", "Capítulo 2", "AB23CD45", 3)]));
-    const zoteroImport = vi.fn().mockResolvedValue({ ...empty, added: [note("a")], updated: 2, unchanged: 1 });
+    const zoteroImport = vi.fn().mockResolvedValue({ ...empty, added: [note("a")], updated: ["n7", "n8"], unchanged: 1 });
     const { onChanged } = show({ zoteroCollections, zoteroImport });
     fireEvent.click(screen.getByShadowText(t("references:zotero_read")));
     const second = await screen.findByShadowRole("checkbox", {
@@ -65,7 +75,8 @@ describe("zotero import", () => {
     });
     fireEvent.click(second);
     fireEvent.click(screen.getByShadowText(t("references:zotero_import", { count: 1 })));
-    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+    // The updated notes are named, so their open editors read them again.
+    await waitFor(() => expect(onChanged).toHaveBeenCalledWith(["n7", "n8"]));
     expect(zoteroCollections).toHaveBeenCalledWith("f1");
     expect(zoteroImport).toHaveBeenCalledWith("f1", ["EF67GH89"]);
     expect(await screen.findByShadowText(/1 referência importada\. 2 fichas atualizadas/)).toBeTruthy();
@@ -94,14 +105,17 @@ describe("zotero import", () => {
 
   it("hands on the notes a failed import left behind", async () => {
     const notes = [{ id: "n1", title: "Deixada" }];
-    const zoteroCollections = vi.fn().mockResolvedValue(library([col("AB23CD45", "Tese")]));
-    const zoteroImport = vi.fn().mockRejectedValue({ code: "import_left_notes", params: { count: 1 }, cause: { code: "not_found", params: { detail: "pasta" } }, notes });
-    const { onChanged, onLeft } = show({ zoteroCollections, zoteroImport });
-    fireEvent.click(screen.getByShadowText(t("references:zotero_read")));
-    fireEvent.click(await screen.findByShadowRole("checkbox", { name: t("references:zotero_collection", { name: "Tese", count: 1 }) }));
-    fireEvent.click(screen.getByShadowText(t("references:zotero_import", { count: 1 })));
+    const { onChanged, onLeft } = await failImport({ code: "import_left_notes", params: { count: 1 }, cause: { code: "not_found", params: { detail: "pasta" } }, notes });
     await waitFor(() => expect(onLeft).toHaveBeenCalledWith(notes));
     expect(onChanged).toHaveBeenCalled();
+  });
+
+  it("reloads the folder after any failed import, even with no notes left behind", async () => {
+    // A write failed after some notes were already brought up to date.
+    const { onChanged, onLeft } = await failImport({ code: "engine" });
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+    expect(onLeft).not.toHaveBeenCalled();
+    expect(await screen.findByShadowText(t("errors:engine"))).toBeTruthy();
   });
 
   it("says when Zotero has no collections", async () => {

@@ -293,7 +293,7 @@ mod tests {
 
     #[test]
     fn a_reply_too_slow_is_given_up() {
-        let base = crate::test_support::silent_server(Duration::from_millis(1500));
+        let (base, accepted) = crate::test_support::silent_server(Duration::from_millis(1500));
         let server = qn_core::parse_grobid_url(&base).unwrap();
         let started = Instant::now();
         let got = Grobid::new(&server)
@@ -301,6 +301,9 @@ mod tests {
             .header(b"%PDF");
         assert_eq!(got.unwrap_err(), GrobidProblem::Unreachable);
         assert!(started.elapsed() < Duration::from_millis(1200));
+        accepted
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the request reached the server before it was given up");
     }
 
     #[test]

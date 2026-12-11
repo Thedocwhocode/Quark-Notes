@@ -4,13 +4,15 @@
 //! notes up to date.
 //!
 //! Each record brought from Zotero carries the item's key
-//! ([`ZOTERO_KEY`]) and the version Zotero gave it ([`ZOTERO_VERSION`]).
-//! A later import finds the note by that key. While Zotero's version is
-//! the one kept, the note is left as it is, so what the person filled in
-//! the app stays. When the version moved, Zotero's record takes over,
-//! with three things kept from the note: its citation key (every `.cite`
-//! in the person's texts must still find it), the app's own fields (the
-//! kind of study) and any field Zotero left empty that the note had.
+//! ([`ZOTERO_KEY`]) and a fingerprint of the record as Zotero gave it
+//! ([`ZOTERO_SOURCE`]). A later import finds the note by that key. While
+//! Zotero gives the same record, the note is left as it is, so what the
+//! person filled in the app stays. When the record changed, Zotero's takes
+//! over, with three things kept from the note: its citation key (every
+//! `.cite` in the person's texts must still find it), the app's own fields
+//! (the kind of study) and any field Zotero left empty that the note had.
+//! The fingerprint, not Zotero's item version, tells a change: that
+//! version moves only when Zotero syncs.
 //!
 //! The bridge only reads: nothing goes back to Zotero, and an item that
 //! left Zotero leaves its note alone.
@@ -29,8 +31,9 @@ use crate::{
 /// A key of the record: the Zotero item it was read from (eight letters
 /// and digits, as Zotero writes them).
 pub const ZOTERO_KEY: &str = "quark-zotero-key";
-/// A key of the record: the version of that item when it was read.
-pub const ZOTERO_VERSION: &str = "quark-zotero-version";
+/// A key of the record: the fingerprint of the record Zotero gave when it
+/// was read (`qn_ask::zotero` makes it).
+pub const ZOTERO_SOURCE: &str = "quark-zotero-source";
 /// The local setting (inside the vault, on this device only, never synced)
 /// that keeps, per folder, the Zotero collections last imported into it.
 const PICKED: &str = "zotero_picked:";
@@ -41,13 +44,14 @@ pub struct ZoteroReport {
     /// The notes made, one per item the vault did not have, in Zotero's
     /// order.
     pub added: Vec<NoteSummary>,
-    /// Notes already brought from Zotero whose record Zotero changed since.
-    pub updated: usize,
+    /// Ids of the notes already brought from Zotero whose record Zotero
+    /// changed since, brought up to date: their open editors reread them.
+    pub updated: Vec<String>,
     /// Notes already brought from Zotero that Zotero has not changed.
     pub unchanged: usize,
     /// Items left out: the vault had the work from another source (same
-    /// DOI, or same title, year and first author), or its note is in the
-    /// trash, where the person put it.
+    /// DOI, or same title, year and first author), or its note (from
+    /// Zotero or from a file) is in the trash, where the person put it.
     pub duplicates: usize,
     /// Notes Zotero changed that this device may not change (shared with
     /// it to read only).
@@ -88,14 +92,18 @@ impl Workspace {
                 linked.entry(k).or_insert((id.as_str(), r));
             }
         }
-        let trashed = self.trashed_zotero_keys()?;
+        let trashed = self.trashed_references()?;
+        let trashed_keys: HashSet<&str> = trashed.iter().filter_map(zotero_key).collect();
 
         let mut report = ZoteroReport::default();
         let mut fresh = Vec::new();
+        // The records written, by note: the new items are checked against
+        // the vault as it is after those writes.
+        let mut written: HashMap<&str, Reference> = HashMap::new();
         for r in incoming {
             let key = zotero_key(&r).unwrap_or_default();
             if let Some(&(id, old)) = linked.get(key) {
-                if old.extra.get(ZOTERO_VERSION) == r.extra.get(ZOTERO_VERSION) {
+                if old.extra.get(ZOTERO_SOURCE) == r.extra.get(ZOTERO_SOURCE) {
                     report.unchanged += 1;
                     continue;
                 }
@@ -106,9 +114,10 @@ impl Workspace {
                     report.read_only += 1;
                 } else {
                     self.replace_reference(id, old, &new)?;
-                    report.updated += 1;
+                    written.insert(id, new);
+                    report.updated.push(id.to_owned());
                 }
-            } else if trashed.contains(key) {
+            } else if trashed_keys.contains(key) {
                 report.duplicates += 1;
             } else {
                 fresh.push(r);
@@ -116,9 +125,15 @@ impl Workspace {
         }
 
         // The new ones go by the file import's rules: the vault's works
-        // (from any source) and repeats among them are left out, and each
-        // gets a citation key no other reference has.
-        let refs: Vec<Reference> = existing.into_iter().map(|(_, r)| r).collect();
+        // (from any source, as they are now) and repeats among them are
+        // left out, and each gets a citation key no other reference has.
+        // The trash's works are left out too: a work the person threw away
+        // does not come back because Zotero still has it.
+        let mut refs: Vec<Reference> = existing
+            .iter()
+            .map(|(id, r)| written.remove(id.as_str()).unwrap_or_else(|| r.clone()))
+            .collect();
+        refs.extend(trashed.iter().cloned());
         let (added, left_out) = self.add_new_references(folder_id, &refs, fresh)?;
         report.added = added;
         report.duplicates += left_out;
@@ -133,15 +148,6 @@ impl Workspace {
         let text = untouched.then(|| reference_text(new));
         self.canvas_put_with_text(id, CSL_ELEMENT, &qn_cite::to_csl_item(new), text.as_deref())?;
         Ok(())
-    }
-
-    /// The Zotero keys of the references in the trash.
-    fn trashed_zotero_keys(&mut self) -> Result<HashSet<String>> {
-        Ok(self
-            .trashed_references()?
-            .iter()
-            .filter_map(|r| zotero_key(r).map(str::to_owned))
-            .collect())
     }
 }
 
@@ -184,8 +190,9 @@ pub fn zotero_key(r: &Reference) -> Option<&str> {
 }
 
 /// Zotero's record `new` for a note whose record is `old`: the note's
-/// citation key, the app's own fields and what Zotero left empty come
-/// from `old`, everything else from Zotero.
+/// citation key, the app's own fields and what Zotero left empty (named
+/// fields and the other CSL fields, such as the edition) come from `old`,
+/// everything else from Zotero.
 fn merged(old: &Reference, mut new: Reference) -> Reference {
     new.id.clone_from(&old.id);
     match old.extra.get("citation-key") {
@@ -197,12 +204,21 @@ fn merged(old: &Reference, mut new: Reference) -> Reference {
         }
     }
     for (k, v) in &old.extra {
-        let app_field = k.starts_with("quark-")
-            && k != ZOTERO_KEY
-            && k != ZOTERO_VERSION
-            && k != TITLE_FROM_FILE;
-        if app_field {
-            new.extra.entry(k.clone()).or_insert_with(|| v.clone());
+        // Zotero's marks come from the new record; a title taken from a
+        // file name gives way to Zotero's title; the citation key was
+        // settled above and a date in words goes with the date below.
+        let settled = [
+            ZOTERO_KEY,
+            ZOTERO_SOURCE,
+            TITLE_FROM_FILE,
+            "citation-key",
+            "issued",
+        ];
+        if settled.contains(&k.as_str()) || is_blank(v) {
+            continue;
+        }
+        if new.extra.get(k).is_none_or(is_blank) {
+            new.extra.insert(k.clone(), v.clone());
         }
     }
     keep_if_empty(&mut new.title, &old.title);
@@ -234,6 +250,15 @@ fn merged(old: &Reference, mut new: Reference) -> Reference {
         }
     }
     new
+}
+
+/// Whether a CSL field holds nothing: missing value, or blank text.
+fn is_blank(v: &Value) -> bool {
+    match v {
+        Value::Null => true,
+        Value::String(s) => s.trim().is_empty(),
+        _ => false,
+    }
 }
 
 /// Puts `old` in `field` when Zotero left it blank.

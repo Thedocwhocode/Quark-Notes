@@ -53,8 +53,12 @@ export function ReferencesDialog({
   onImported: (report: ImportReport) => void;
   /** Opens a note the dialog names (one an import could not trash). */
   onOpenNote?: (id: string) => void;
-  /** After an import that failed but left notes in the folder. */
-  onChanged?: () => void;
+  /**
+   * After an import that changed the folder without adding notes to show:
+   * one that failed but left notes, or a Zotero import. `updated` names the
+   * notes whose text changed, so their open editors reread them.
+   */
+  onChanged?: (updated?: string[]) => void;
   /**
    * The notes failed imports left in this folder and nobody has trashed
    * yet. The workspace keeps them, so they are still listed after the
@@ -231,7 +235,7 @@ export function ReferencesDialog({
               folder={folder}
               disabled={busy}
               onBusy={setZoteroBusy}
-              onChanged={() => onChanged?.()}
+              onChanged={(updated) => onChanged?.(updated)}
               onLeft={(notes) => onLeft?.(folder.id, notes)}
             />
           )}

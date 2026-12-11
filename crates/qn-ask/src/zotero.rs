@@ -6,9 +6,19 @@
 //! answers only on this computer, at port 23119, and only to reads. This
 //! module asks it for two things: the list of collections, and the items
 //! of the collections the person picked, each with its record in CSL-JSON
-//! (which [`qn_cite::from_csl_json`] already reads) and its key and
-//! version, so a second import can bring the notes up to date
-//! ([`qn_core::Workspace::import_from_zotero`]).
+//! (which [`qn_cite::from_csl_json`] already reads) and its key, marked
+//! with a fingerprint of that record, so a second import can tell which
+//! notes Zotero changed and bring them up to date
+//! ([`qn_core::Workspace::import_from_zotero`]). Zotero's own item version
+//! is no use for that: it moves only when Zotero syncs, so an item edited
+//! in a library that never syncs keeps version 0.
+//!
+//! The items are read in two steps, so an edit made in Zotero while they
+//! are read cannot make one be skipped: first the keys of each
+//! collection's items (one short answer), then the records by those keys.
+//! Reading the records page by page instead would follow Zotero's order,
+//! which is the time of the last edit, and an item edited between two
+//! pages would move to a page already read.
 //!
 //! Nothing leaves the computer: the address is fixed to 127.0.0.1, no
 //! proxy is used and no redirect is followed. Zotero's code is AGPL, so
@@ -19,18 +29,22 @@
 use std::time::Duration;
 
 use qn_cite::Reference;
-use qn_core::{MAX_IMPORT_REFS, ZOTERO_KEY, ZOTERO_VERSION};
+use qn_core::{MAX_IMPORT_REFS, ZOTERO_KEY, ZOTERO_SOURCE};
 use serde::Serialize;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 /// Where Zotero's local API answers.
 pub const LOCAL_API: &str = "http://127.0.0.1:23119/api";
 /// The longest wait for one page: Zotero answers from its own database on
 /// this computer, but a page of a large collection takes a moment.
 const TIMEOUT: Duration = Duration::from_secs(30);
-/// Items or collections asked for per page (the Web API's largest page;
-/// the local API takes it too).
+/// Collections asked for per page (the Web API's largest page; the local
+/// API takes it too).
 const PAGE: usize = 100;
+/// Item keys asked for at once (the Web API's limit for `itemKey`, which
+/// keeps the address short).
+const BATCH: usize = 50;
 /// The largest page read. A hundred records with abstracts are well under
 /// this.
 const MAX_BYTES: u64 = 16 << 20;
@@ -53,6 +67,8 @@ pub enum ZoteroProblem {
     Unrecognized,
     /// The chosen collections hold more items than one import takes.
     TooMany,
+    /// The library has more collections than the picker lists.
+    TooManyCollections,
 }
 
 /// One collection, as the picker lists it.
@@ -106,61 +122,86 @@ impl Zotero {
     }
 
     /// Every collection of the person's library, in Zotero's order.
+    /// Refused whole when the library has more than [`MAX_COLLECTIONS`]:
+    /// a list cut short would hide collections without saying so.
     pub fn collections(&self) -> Result<Vec<ZoteroCollection>, ZoteroProblem> {
         let mut out = Vec::new();
-        for start in (0..MAX_COLLECTIONS).step_by(PAGE) {
-            let page = self.page(&format!(
+        let mut start = 0;
+        loop {
+            let page = self.json(&format!(
                 "/users/0/collections?format=json&limit={PAGE}&start={start}"
             ))?;
             let n = page.len();
             for c in page {
                 out.push(collection(&c).ok_or(ZoteroProblem::Unrecognized)?);
             }
-            if n < PAGE {
-                break;
+            if out.len() > MAX_COLLECTIONS {
+                return Err(ZoteroProblem::TooManyCollections);
             }
+            if n < PAGE {
+                return Ok(out);
+            }
+            start += PAGE;
         }
-        Ok(out)
     }
 
     /// The items at the top of each collection in `keys` (not the notes and
     /// files under them, and not the items of collections inside), each
-    /// once, as records marked with their Zotero key and version. Refused
-    /// whole when they are more than one import takes.
+    /// once, in the collections' order, as records marked with their
+    /// Zotero key and the fingerprint of their record. Refused whole when
+    /// they are more than one import takes. An item deleted in Zotero
+    /// while they are read is simply not among them.
     pub fn items(&self, keys: &[String]) -> Result<Vec<Reference>, ZoteroProblem> {
         if keys.iter().any(|k| !is_key(k)) {
             return Err(ZoteroProblem::Unrecognized);
         }
+        // First the keys, each once: what an edit in Zotero cannot reorder.
         let mut seen = std::collections::HashSet::new();
-        let mut out = Vec::new();
+        let mut wanted = Vec::new();
         for key in keys {
-            let mut start = 0;
-            loop {
-                let page = self.page(&format!(
-                    "/users/0/collections/{key}/items/top?format=json&include=data,csljson&limit={PAGE}&start={start}"
-                ))?;
-                let n = page.len();
-                for v in page {
-                    if let Some(r) = record(&v)?
-                        && seen.insert(r.extra[ZOTERO_KEY].clone())
-                    {
-                        out.push(r);
-                    }
+            let text = self.text(&format!("/users/0/collections/{key}/items/top?format=keys"))?;
+            for k in text.lines().map(str::trim).filter(|k| !k.is_empty()) {
+                if !is_key(k) {
+                    return Err(ZoteroProblem::Unrecognized);
                 }
-                if out.len() > MAX_IMPORT_REFS {
-                    return Err(ZoteroProblem::TooMany);
+                if seen.insert(k.to_owned()) {
+                    wanted.push(k.to_owned());
                 }
-                if n < PAGE {
-                    break;
+            }
+        }
+        // Then the records, by key, put back in the keys' order.
+        let mut out = Vec::new();
+        for batch in wanted.chunks(BATCH) {
+            let page = self.json(&format!(
+                "/users/0/items?format=json&include=data,csljson&itemKey={}",
+                batch.join(",")
+            ))?;
+            let mut found = std::collections::HashMap::new();
+            for v in page {
+                let (key, r) = record(&v)?;
+                if !batch.contains(&key) {
+                    return Err(ZoteroProblem::Unrecognized);
                 }
-                start += PAGE;
+                found.insert(key, r);
+            }
+            out.extend(batch.iter().filter_map(|k| found.remove(k).flatten()));
+            if out.len() > MAX_IMPORT_REFS {
+                return Err(ZoteroProblem::TooMany);
             }
         }
         Ok(out)
     }
 
-    /// One page of a list: a JSON array.
-    fn page(&self, path: &str) -> Result<Vec<Value>, ZoteroProblem> {
+    /// One answer that must be a JSON array.
+    fn json(&self, path: &str) -> Result<Vec<Value>, ZoteroProblem> {
+        match serde_json::from_str(&self.text(path)?) {
+            Ok(Value::Array(items)) => Ok(items),
+            _ => Err(ZoteroProblem::Unrecognized),
+        }
+    }
+
+    /// One answer's text.
+    fn text(&self, path: &str) -> Result<String, ZoteroProblem> {
         let mut resp = self
             .agent
             .get(format!("{}{path}", self.base))
@@ -176,16 +217,11 @@ impl Zotero {
             _ => return Err(ZoteroProblem::Unrecognized),
         }
         // The global timeout above bounds the body too.
-        let text = resp
-            .body_mut()
+        resp.body_mut()
             .with_config()
             .limit(MAX_BYTES)
             .read_to_string()
-            .map_err(|_| ZoteroProblem::Unrecognized)?;
-        match serde_json::from_str(&text) {
-            Ok(Value::Array(items)) => Ok(items),
-            _ => Err(ZoteroProblem::Unrecognized),
-        }
+            .map_err(|_| ZoteroProblem::Unrecognized)
     }
 }
 
@@ -220,38 +256,49 @@ fn collection(v: &Value) -> Option<ZoteroCollection> {
     })
 }
 
-/// The record of one item, marked with its key and version; `None` for a
-/// note or a file at the top of a collection, which is no work to cite.
-/// An item not shaped as the API documents it stops the import, since the
-/// rest may not be read right either.
-fn record(v: &Value) -> Result<Option<Reference>, ZoteroProblem> {
+/// One item's key and its record, marked with that key and the record's
+/// fingerprint; no record for a note or a file at the top of a
+/// collection, which is no work to cite. An item not shaped as the API
+/// documents it stops the import, since the rest may not be read right
+/// either.
+fn record(v: &Value) -> Result<(String, Option<Reference>), ZoteroProblem> {
     let bad = ZoteroProblem::Unrecognized;
     let key = v
         .get("key")
         .and_then(Value::as_str)
         .filter(|k| is_key(k))
-        .ok_or(bad)?;
-    let version = v.get("version").and_then(Value::as_u64).ok_or(bad)?;
+        .ok_or(bad)?
+        .to_owned();
     let kind = v
         .get("data")
         .and_then(|d| d.get("itemType"))
         .and_then(Value::as_str)
         .ok_or(bad)?;
     if matches!(kind, "note" | "attachment" | "annotation") {
-        return Ok(None);
+        return Ok((key, None));
     }
-    let csl = v.get("csljson").filter(|c| c.is_object()).ok_or(bad)?;
-    let mut r = qn_cite::from_csl_json(&csl.to_string())
-        .map_err(|_| bad)?
-        .pop()
-        .ok_or(bad)?;
+    // Zotero writes the CSL-JSON export as text (an array of one item).
+    let csl = v.get("csljson").and_then(Value::as_str).ok_or(bad)?;
+    let mut items = qn_cite::from_csl_json(csl).map_err(|_| bad)?;
+    if items.len() != 1 {
+        return Err(bad);
+    }
+    let mut r = items.remove(0);
     // Zotero's own id ("1/AB23CD45") is no citation key; the vault makes
     // one, unless the item has a citation key of its own.
     r.id.clear();
+    let source = fingerprint(&r);
     r.extra
-        .insert(ZOTERO_KEY.into(), Value::String(key.to_owned()));
-    r.extra.insert(ZOTERO_VERSION.into(), Value::from(version));
-    Ok(Some(r))
+        .insert(ZOTERO_KEY.into(), Value::String(key.clone()));
+    r.extra.insert(ZOTERO_SOURCE.into(), Value::String(source));
+    Ok((key, Some(r)))
+}
+
+/// A fingerprint of the record as Zotero gave it (SHA-256 of its CSL-JSON
+/// as the vault would keep it): the same record gives the same
+/// fingerprint, and any change to what it says gives another.
+fn fingerprint(r: &Reference) -> String {
+    crate::model::hex(&Sha256::digest(qn_cite::to_csl_item(r).as_bytes()))
 }
 
 #[cfg(test)]

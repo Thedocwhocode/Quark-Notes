@@ -164,7 +164,7 @@ pub fn sha256_file(path: &Path) -> Result<String> {
 }
 
 /// Bytes as lower-case hex.
-fn hex(b: &[u8]) -> String {
+pub(crate) fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 

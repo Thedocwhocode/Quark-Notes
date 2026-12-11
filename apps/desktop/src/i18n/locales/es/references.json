@@ -29,7 +29,7 @@
   "left_notes_still_one": "La otra nota que dejó la importación sigue en la lista de Importar referencias, en el menú de la carpeta.",
   "left_notes_still_other": "Las otras {{count}} notas que dejó la importación siguen en la lista de Importar referencias, en el menú de la carpeta.",
   "zotero_title": "Desde el Zotero instalado",
-  "zotero_body": "Con Zotero abierto y la opción \"Permitir que otras aplicaciones de este equipo se comuniquen con Zotero\" activada (Configuración → Avanzado), las colecciones marcadas se convierten en notas en \"{{folder}}\". Importar de nuevo actualiza las fichas que cambiaron en Zotero. Solo lectura: nada vuelve a Zotero y nada sale de este equipo.",
+  "zotero_body": "Con Zotero abierto y la opción \"Permitir que otras aplicaciones de este equipo se comuniquen con Zotero\" activada (Configuración → Avanzado), las colecciones marcadas se convierten en notas en \"{{folder}}\". Importar de nuevo actualiza las fichas que cambiaron en Zotero. Solo lectura: nada vuelve a Zotero. Zotero se lee solo en este equipo; si la bóveda se sincroniza, las notas creadas se sincronizan como el resto.",
   "zotero_read": "Leer colecciones de Zotero",
   "zotero_reading": "Leyendo Zotero…",
   "zotero_empty": "Zotero no tiene ninguna colección. Cree una en Zotero o use un archivo exportado.",

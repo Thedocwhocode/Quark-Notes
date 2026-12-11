@@ -52,6 +52,9 @@ fn problem(p: ZoteroProblem) -> Msg {
         ZoteroProblem::TooMany => {
             Msg::new("zotero_over_limit").with("max", qn_core::MAX_IMPORT_REFS.to_string())
         }
+        ZoteroProblem::TooManyCollections => {
+            Msg::new("zotero_collections_over_limit").with("max", MAX_COLLECTIONS.to_string())
+        }
     }
 }
 

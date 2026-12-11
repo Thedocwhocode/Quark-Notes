@@ -29,7 +29,7 @@
   "left_notes_still_one": "The other note the import left is still listed under Import references, in the folder’s menu.",
   "left_notes_still_other": "The other {{count}} notes the import left are still listed under Import references, in the folder’s menu.",
   "zotero_title": "From the installed Zotero",
-  "zotero_body": "With Zotero open and \"Allow other applications on this computer to communicate with Zotero\" turned on (Settings → Advanced), the ticked collections become notes in \"{{folder}}\". Importing again updates the records that changed in Zotero. Read only: nothing goes back to Zotero and nothing leaves this computer.",
+  "zotero_body": "With Zotero open and \"Allow other applications on this computer to communicate with Zotero\" turned on (Settings → Advanced), the ticked collections become notes in \"{{folder}}\". Importing again updates the records that changed in Zotero. Read only: nothing goes back to Zotero. Zotero is read only on this computer; if the vault syncs, the notes made sync like the rest of it.",
   "zotero_read": "Read Zotero collections",
   "zotero_reading": "Reading Zotero…",
   "zotero_empty": "Zotero has no collections. Create one in Zotero or use an exported file.",

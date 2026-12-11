@@ -57,8 +57,12 @@ export function ZoteroImport({
   disabled: boolean;
   /** Tells the dialog when Zotero is being read, so it is not closed meanwhile. */
   onBusy: (busy: boolean) => void;
-  /** After an import that added or changed notes, or failed but left notes. */
-  onChanged: () => void;
+  /**
+   * After an import that added or changed notes, or that failed (it may have
+   * written some notes before it stopped). `updated` names the notes whose
+   * text changed, so their open editors reread them.
+   */
+  onChanged: (updated?: string[]) => void;
   /** Notes a failed import could not trash, as the file import hands them on. */
   onLeft?: (notes: LeftNote[]) => void;
 }) {
@@ -113,16 +117,15 @@ export function ZoteroImport({
     setReport(null);
     try {
       const r = await api.zoteroImport(folder.id, keys);
-      if (r.added.length > 0 || r.updated > 0) onChanged();
+      if (r.added.length > 0 || r.updated.length > 0) onChanged(r.updated);
       if (mine === opening.current) setReport(r);
     } catch (e) {
-      // Notes a failed import could not trash are named by the error; they
-      // are handed on and the folder is reloaded so they show.
+      // A failed import may have written notes before it stopped, so the
+      // folder is reloaded whatever the error. Notes it could not trash are
+      // named by the error and handed on.
       const notes = isAppMessage(e) ? (e.notes ?? []) : [];
-      if (notes.length > 0) {
-        onLeft?.(notes);
-        onChanged();
-      }
+      if (notes.length > 0) onLeft?.(notes);
+      onChanged();
       if (mine === opening.current) setError(errorText(e));
     } finally {
       if (mine === opening.current) setBusy(null);
@@ -167,7 +170,7 @@ export function ZoteroImport({
         </>
       )}
       {report && (
-        <Alert severity={report.added.length > 0 || report.updated > 0 ? "success" : "info"}>
+        <Alert severity={report.added.length > 0 || report.updated.length > 0 ? "success" : "info"}>
           {zoteroSummary(report, t)}
         </Alert>
       )}
@@ -180,7 +183,7 @@ export function ZoteroImport({
 export function zoteroSummary(r: ZoteroReport, t: ReturnType<typeof useT>["t"]): string {
   const parts: string[] = [];
   if (r.added.length > 0) parts.push(t("references:imported", { count: r.added.length }));
-  if (r.updated > 0) parts.push(t("references:zotero_updated", { count: r.updated }));
+  if (r.updated.length > 0) parts.push(t("references:zotero_updated", { count: r.updated.length }));
   if (r.unchanged > 0) parts.push(t("references:zotero_unchanged", { count: r.unchanged }));
   if (r.duplicates > 0) parts.push(t("references:duplicates", { count: r.duplicates }));
   if (r.read_only > 0) parts.push(t("references:zotero_read_only", { count: r.read_only }));

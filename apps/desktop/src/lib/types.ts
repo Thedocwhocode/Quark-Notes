@@ -251,8 +251,8 @@ export interface ZoteroLibrary {
 export interface ZoteroReport {
   /** One new note per item the vault did not have. */
   added: NoteSummary[];
-  /** Notes brought from Zotero before that Zotero has changed since. */
-  updated: number;
+  /** Ids of the notes brought from Zotero before that Zotero has changed since, brought up to date. */
+  updated: string[];
   /** Notes brought from Zotero before that Zotero has not changed. */
   unchanged: number;
   /** Items the vault had from another source, or whose note is in the trash. */
