@@ -15,5 +15,5 @@
   "cite_busy": "Buscando en {{service}}",
   "cite_done": "Citado: {{key}}.",
   "cite_added": "La referencia {{key}} entró en la biblioteca y fue citada.",
-  "cite_moved": "La referencia {{key}} está lista, pero la cita no pudo entrar en el texto. Escribe {{cite}} donde quieras citarla."
+  "cite_moved": "La referencia {{key}} está lista, pero la cita no pudo entrar en el texto. Escribe {{cite}} donde quieras citarla cuando la nota se pueda editar."
 }

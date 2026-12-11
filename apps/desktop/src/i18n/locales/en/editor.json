@@ -15,5 +15,5 @@
   "cite_busy": "Looking up in {{service}}",
   "cite_done": "Cited: {{key}}.",
   "cite_added": "Reference {{key}} was added to the library and cited.",
-  "cite_moved": "Reference {{key}} is ready, but the citation could not be placed in the text. Type {{cite}} where you want to cite it."
+  "cite_moved": "Reference {{key}} is ready, but the citation could not be placed in the text. Type {{cite}} where you want to cite it once the note can be edited."
 }
