@@ -6,6 +6,7 @@ import {
   useState,
   lazy,
   Suspense,
+  type ReactNode,
 } from "react";
 import { Alert, Progress, Snackbar } from "../ui";
 import { useApi } from "../lib/context";
@@ -62,6 +63,7 @@ const MindmapEditor = lazy(() => import("../mindmap/MindmapEditor").then((m) => 
 const DashboardEditor = lazy(() =>
   import("../dashboard/DashboardEditor").then((m) => ({ default: m.DashboardEditor })),
 );
+const CodeEditor = lazy(() => import("../code/CodeEditor").then((m) => ({ default: m.CodeEditor })));
 
 type Dialog =
   | { kind: "new-folder"; parentId: string | null }
@@ -536,7 +538,14 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   // again when it goes up.
   const remoteTotal = Object.values(remote).reduce((sum, v) => sum + v, 0);
 
-  // What the editors of keyed notes (table, mind map, dashboard) all take.
+  // An editor that loads its code on first use, with a spinner meanwhile.
+  const lazily = (editor: ReactNode) => (
+    <Suspense fallback={<Progress kind="circular" size={24} aria-label={t("workspace:loading")} style={{ margin: "auto" }} />}>
+      {editor}
+    </Suspense>
+  );
+
+  // What the editors of keyed notes (table, mind map, dashboard, code) all take.
   const keyedProps = (n: NoteSummary) => ({
     noteId: n.id,
     onSummary,
@@ -548,11 +557,11 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
 
   const editorBody = (n: NoteSummary) =>
     n.kind === "table" ? (
-      <Suspense fallback={<Progress kind="circular" size={24} aria-label={t("workspace:loading")} style={{ margin: "auto" }} />}>
-        <TableEditor key={n.id} {...keyedProps(n)} />
-      </Suspense>
+      lazily(<TableEditor key={n.id} {...keyedProps(n)} />)
+    ) : n.kind === "code" ? (
+      lazily(<CodeEditor key={n.id} {...keyedProps(n)} />)
     ) : n.kind === "mindmap" ? (
-      <Suspense fallback={<Progress kind="circular" size={24} aria-label={t("workspace:loading")} style={{ margin: "auto" }} />}>
+      lazily(
         <MindmapEditor
           key={n.id}
           {...keyedProps(n)}
@@ -565,19 +574,19 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
               if (made) showMade(made.id, made.folder_id, (opened) => (opened ? t("tools:made") : t("tools:made_listed")), still);
             });
           }}
-        />
-      </Suspense>
+        />,
+      )
     ) : n.kind === "dashboard" ? (
-      <Suspense fallback={<Progress kind="circular" size={24} aria-label={t("workspace:loading")} style={{ margin: "auto" }} />}>
+      lazily(
         <DashboardEditor
           key={n.id}
           {...keyedProps(n)}
           dataVersion={listVersion + remoteTotal}
           onOpenNote={(id) => void openFromAll(id)}
-        />
-      </Suspense>
+        />,
+      )
     ) : n.kind === "canvas" ? (
-      <Suspense fallback={<Progress kind="circular" size={24} aria-label={t("workspace:loading")} style={{ margin: "auto" }} />}>
+      lazily(
         <CanvasEditor
           key={n.id}
           noteId={n.id}
@@ -585,8 +594,8 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           remoteVersion={remote[n.id] ?? 0}
           onShare={canShare(n) ? () => setSharing(n) : undefined}
           onPlayground={() => setPeeking(n)}
-        />
-      </Suspense>
+        />,
+      )
     ) : (
       <DocEditor
         key={n.id}

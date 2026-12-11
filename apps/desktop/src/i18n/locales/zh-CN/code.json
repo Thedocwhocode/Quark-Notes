@@ -1,0 +1,16 @@
+{
+  "loading": "正在打开代码笔记…",
+  "title_placeholder": "未命名代码",
+  "title_label": "代码笔记名称",
+  "lang_label": "语言",
+  "lang_plain": "纯文本",
+  "text_label": "代码",
+  "placeholder": "在此输入或粘贴代码",
+  "copy": "复制代码",
+  "copied": "代码已复制",
+  "copy_failed": "无法复制：{{error}}",
+  "save_failed": "代码未保存（{{error}}）。笔记已恢复为已保存的内容。",
+  "refused": "名称或语言的更改未保存，笔记已恢复为已保存的内容。关闭此提示以继续。",
+  "no_run": "Quark Notes 保存代码并为其着色，但从不运行它。",
+  "lines_other": "{{count}} 行"
+}

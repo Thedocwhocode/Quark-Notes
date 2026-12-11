@@ -182,6 +182,7 @@ Como as chaves se encaixam, o que o servidor vê e como cada ataque é barrado:
 | **Tabelas** | Uma nota de tabela com colunas de texto, número, data, seleção e caixa de marcar; ordene e filtre sem mexer no que foi guardado, e duas pessoas editam células diferentes ao mesmo tempo sem perder nada. |
 | **Mapas mentais** | A ideia central à esquerda e os ramos à direita; Tab cria filha, Enter cria irmã, arraste para reorganizar, recolha ramos e transforme o mapa em tópicos com um clique. |
 | **Painéis** | Uma página montada com blocos numa grade de 12 colunas: uma nota, as notas recentes, as tarefas da semana e contadores, tudo atualizado sozinho e organizável pelo teclado. |
+| **Notas de código** | Trechos de código com cores para 142 linguagens (Python, R, Julia, SQL, LaTeX e outras no topo), números de linha e "Copiar código"; o app guarda e colore, nunca executa. |
 | **Segurança** | Cofre SQLCipher, hierarquia de chaves com Argon2id e HKDF, frase de recuperação BIP39, senhas apagadas da memória. |
 | **Sincronização** | Opcional, por WebSocket, com aparelhos vinculados por frase, revogação e poda do histórico. |
 | **Compartilhamento** | Por nota, com papéis, contatos verificados e troca de chave ao remover alguém. |

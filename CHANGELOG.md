@@ -9,6 +9,36 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.78] - 2026-12-11
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Chegou a nota de código.** "Nova nota de código", na lista de notas, abre uma folha para guardar um trecho de código: o script de análise do capítulo 3, a consulta SQL do banco de dados da pesquisa, a macro do LaTeX que você sempre esquece. É a ficha de receita num fichário: em cima, o nome do prato e a cozinha; embaixo, a receita como foi escrita.
+- **Cores por linguagem.** Escolha a linguagem na lista e o código ganha cores: palavras-chave, textos, números e comentários, cada um num tom que acompanha o tema claro ou escuro. As mais usadas na pesquisa vêm primeiro (Python, R, Julia, SQL, LaTeX, Octave, SAS, Shell) e depois as outras, 142 no total. "Texto simples" deixa tudo sem cor.
+- **Um editor feito para código.** Números de linha, recuo com Tab, colchetes e aspas que se fecham sozinhos, o par do colchete realçado, Ctrl+F para buscar e a contagem de linhas no rodapé. "Copiar código" põe o código inteiro na área de transferência, pronto para colar no RStudio, no terminal ou no Overleaf.
+
+#### Mudado
+
+- **O Quark Notes nunca executa o código.** A nota guarda e colore, só isso; o rodapé lembra disso. Um script colado de um site fica parado na nota, sem chance de rodar no seu computador.
+- **Busca e lista conhecem o código.** O nome da nota vira o título (sem nome, vale a primeira linha de código), o trecho mostra a linguagem e o começo do código, e a busca acha palavras do nome, da linguagem e do código.
+- **Dois aparelhos editando ao mesmo tempo não perdem nada.** O código é gravado tecla a tecla, como uma nota de texto, e as mudanças dos dois lados se juntam; o nome e a linguagem são gravados à parte, então trocar a linguagem num aparelho enquanto se digita no outro mantém as duas coisas.
+- **Todos os aparelhos e o servidor precisam desta versão para sincronizar** (protocolo 19), porque uma versão anterior não reconheceria o novo tipo de nota.
+
+### Adicionado
+
+- `crates/qn-core/src/code.rs`: nota de código com o texto no `NoteDoc` (o mesmo de uma nota de texto) e o nome e a linguagem no mapa `elements` do Loro, chaves `title` e `lang`. `CodeOp` (`setTitle`, `setLang`), checado em lote e gravado tudo ou nada por `Workspace::code_apply`; `code_read` devolve o `CodeView` (nome, linguagem, código e a versão em que as edições se baseiam). O código passa por `edit_note_at`, como o de uma nota de texto. Limites: nome com 200 caracteres, linguagem com 32 (letras e números ASCII e ` +#.-_()`; uma linguagem estragada é lida como texto simples), 16 operações por lote. Resumo: título pelo nome ou pela primeira linha de código, trecho "Linguagem · código", e nome, linguagem e código na busca. 4 testes de unidade e 3 de integração (`tests/code.rs`: lista, busca e reabertura; lote recusado não grava nada; código digitado num aparelho e linguagem trocada no outro ficam os dois).
+- `qn-store`: tipo de nota `code` (entra em `note_kinds!` e em `is_note`; o teste-guarda da lista SQL inclui o tipo novo). `qn-sync-proto`: protocolo 19.
+- Desktop: `backend::code_read`/`code_apply` e os comandos de mesmo nome; `note_create` aceita `code`. 1 teste no backend.
+- Janela: `code/CodeEditor.tsx` (nome, seletor de linguagem, CodeMirror com números de linha, recuo, pares de colchetes, busca, "Copiar código" e contagem de linhas; somente leitura numa nota compartilhada só para ler), `code/languages.ts` (lista com as mais usadas na pesquisa primeiro, filtrada pela mesma regra do Rust, e a gramática carregada só quando usada) e `code/theme.ts` (cores das partes do código pelas variáveis do tema). Botão "Nova nota de código" e ícone na lista, texto em "O que o servidor vê" e na caixa de entrada. Frases em `code.json` nos quatro idiomas. 8 testes do editor e 1 em `Workspace.test.tsx`.
+- Dependência nova da janela: `@codemirror/language-data` 6.5.2 (MIT), a lista de linguagens do CodeMirror com as gramáticas em pedaços separados. Cinco subpacotes lançados há menos de duas semanas ficaram presos em versões anteriores por `pnpm.overrides` no `package.json` da raiz (`@codemirror/lang-java` 6.0.2, `@lezer/go` 1.0.1, `@lezer/java` 1.2.1, `@lezer/python` 1.1.20, `@lezer/xml` 1.0.6). Os 29 pacotes novos são MIT; `docs/LICENCAS.md` refeito.
+
+### Mudado
+
+- Código dividido: `editor/syncedText.ts` reúne o que a nota de texto e a nota de código compartilham (a fila que manda as edições com a versão mostrada, a releitura quando uma edição é recusada, a mesclagem da mudança de outro aparelho só pela diferença, o modo somente leitura e as frases do editor); `DocEditor.tsx` passa a usá-lo. `keyed.rs` ganha `check_label`, antes só do painel. Na lista de notas, os botões de criar saem de uma lista só, e em `Workspace.tsx` os editores carregados sob demanda dividem o mesmo aviso de carregando.
+- `docs/PLANO-DE-MATURIDADE.md`: a nota de código da entrega 1 da fase 11 marcada como feita. READMEs nos quatro idiomas: a linha "Notas de código".
+
 ## [v0.9.77] - 2026-12-11
 
 ### Em linguagem simples

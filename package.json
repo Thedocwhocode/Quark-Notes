@@ -10,5 +10,14 @@
   "devDependencies": {
     "jscpd": "5.4.3",
     "knip": "6.51.1"
+  },
+  "pnpm": {
+    "overrides": {
+      "@codemirror/lang-java": "6.0.2",
+      "@lezer/go": "1.0.1",
+      "@lezer/java": "1.2.1",
+      "@lezer/python": "1.1.20",
+      "@lezer/xml": "1.0.6"
+    }
   }
 }

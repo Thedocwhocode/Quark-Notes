@@ -14,6 +14,21 @@ import { noteSaves } from "./noteSaves";
 import { OrderedWriter } from "./orderedWriter";
 import type { NoteSummary } from "./types";
 
+/** What every editor of a keyed note (table, mind map, dashboard, code)
+ * takes from the workspace. */
+export interface KeyedEditorProps {
+  noteId: string;
+  onSummary: (n: NoteSummary) => void;
+  /** Goes up when another device changed the note. */
+  remoteVersion?: number;
+  /** A shared note you may only read. */
+  readOnly?: boolean;
+  /** Opens the share dialog; no button without it. */
+  onShare?: () => void;
+  /** Opens "O que o servidor vê"; no button without it. */
+  onPlayground?: () => void;
+}
+
 /** `read` and `apply` must keep their identity between renders (wrap them in
  * `useCallback`), or the note is read again on every render. */
 export interface OrderedViewOptions<V, Op> {

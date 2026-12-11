@@ -19,9 +19,10 @@ import { focusTarget } from "../ui/Feedback";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import { newId } from "../lib/newId";
-import { useOrderedView } from "../lib/useOrderedView";
+import { useOrderedView, type KeyedEditorProps } from "../lib/useOrderedView";
 import { useT } from "../i18n";
-import { PlaygroundButton, ShareButton } from "../components/ShareButton";
+import { NoteShareButtons } from "../components/ShareButton";
+import { KeyedNotices } from "../components/KeyedNotices";
 import type { MindmapOp, MindmapView, NoteSummary } from "../lib/types";
 import {
   MAX_DEPTH,
@@ -54,13 +55,7 @@ export function MindmapEditor({
   onShare,
   onPlayground,
   makeNote,
-}: {
-  noteId: string;
-  onSummary: (n: NoteSummary) => void;
-  remoteVersion?: number;
-  readOnly?: boolean;
-  onShare?: () => void;
-  onPlayground?: () => void;
+}: KeyedEditorProps & {
   makeNote?: (make: () => Promise<NoteSummary | null>) => Promise<void>;
 }) {
   const api = useApi();
@@ -302,22 +297,16 @@ export function MindmapEditor({
             <IconButton size="small" icon="note_add" label={t("mindmap:to_note")} onClick={() => void toNote()} />
           </Tooltip>
         )}
-        {onPlayground && <PlaygroundButton onClick={onPlayground} />}
-        {onShare && <ShareButton onClick={onShare} />}
+        <NoteShareButtons onShare={onShare} onPlayground={onPlayground} />
       </div>
       <p className="qn-mindmap-hint">{readOnly ? t("mindmap:hint_read") : t("mindmap:hint")}</p>
-      {error && (
-        <Alert severity="error" onClose={() => setError(null)}>
-          {error}
-        </Alert>
-      )}
-      {/* Stays until closed, whatever other message comes and goes, since
-          closing it is how the person discards the refused change. */}
-      {refused && (
-        <Alert severity="warning" onClose={() => void discard()}>
-          {t("mindmap:refused")}
-        </Alert>
-      )}
+      <KeyedNotices
+        error={error}
+        onClose={() => setError(null)}
+        refused={refused}
+        refusedText={t("mindmap:refused")}
+        onDiscard={() => void discard()}
+      />
       {notice && (
         <Alert severity="success" onClose={() => setNotice(null)}>
           {notice}

@@ -12,14 +12,15 @@
 // card; sorting or filtering only shuffles the cards in your hands, not in
 // the drawer.
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { Alert, Button, Icon, IconButton, Popover, Tooltip } from "../ui";
+import { Button, Icon, IconButton, Popover, Tooltip } from "../ui";
 import { NoteLoading } from "../components/NoteLoading";
 import { useApi } from "../lib/context";
 import { newId } from "../lib/newId";
-import { useOrderedView } from "../lib/useOrderedView";
+import { useOrderedView, type KeyedEditorProps } from "../lib/useOrderedView";
 import { getLocale, useT } from "../i18n";
-import { PlaygroundButton, ShareButton } from "../components/ShareButton";
-import type { CellValue, ColumnType, NoteSummary, TableColumn, TableOp, TableRow, TableView } from "../lib/types";
+import { NoteShareButtons } from "../components/ShareButton";
+import { KeyedNotices } from "../components/KeyedNotices";
+import type { CellValue, ColumnType, TableColumn, TableOp, TableRow, TableView } from "../lib/types";
 import {
   MAX_COLUMNS,
   MAX_NAME,
@@ -63,14 +64,7 @@ export function TableEditor({
   readOnly = false,
   onShare,
   onPlayground,
-}: {
-  noteId: string;
-  onSummary: (n: NoteSummary) => void;
-  remoteVersion?: number;
-  readOnly?: boolean;
-  onShare?: () => void;
-  onPlayground?: () => void;
-}) {
+}: KeyedEditorProps) {
   const api = useApi();
   const { t } = useT();
   const locale = getLocale();
@@ -156,14 +150,9 @@ export function TableEditor({
             }}
           />
         </label>
-        {onPlayground && <PlaygroundButton onClick={onPlayground} />}
-        {onShare && <ShareButton onClick={onShare} />}
+        <NoteShareButtons onShare={onShare} onPlayground={onPlayground} />
       </div>
-      {error && (
-        <Alert severity="error" onClose={() => setError(null)}>
-          {error}
-        </Alert>
-      )}
+      <KeyedNotices error={error} onClose={() => setError(null)} />
       {columns.length === 0 ? (
         <div className="qn-table-empty">
           <p className="qn-text">{t("table:empty")}</p>

@@ -164,7 +164,7 @@ async fn notes_list(b: B<'_>, folder: Option<String>) -> CmdResult<Vec<NoteSumma
 async fn notes_trashed(b: B<'_>) -> CmdResult<Vec<NoteSummary>> {
     blocking(&b, |b| b.trashed()).await
 }
-/// A new empty note of `kind` ("doc", "canvas", "table", "mindmap" or "dashboard") in
+/// A new empty note of `kind` ("doc", "canvas", "table", "mindmap", "dashboard" or "code") in
 /// `folder_id`; any other kind is refused.
 #[tauri::command]
 async fn note_create(b: B<'_>, folder_id: Option<String>, kind: String) -> CmdResult<NoteSummary> {
@@ -1055,6 +1055,17 @@ async fn dashboard_apply(
 ) -> CmdResult<NoteSummary> {
     blocking(&b, move |b| b.dashboard_apply(&id, ops)).await
 }
+/// Code note `id` as the editor opens it (phase 11): name, language, code and version.
+#[tauri::command]
+async fn code_read(b: B<'_>, id: String) -> CmdResult<qn_core::CodeView> {
+    blocking(&b, move |b| b.code_read(&id)).await
+}
+/// Saves the editor's changes to code note `id`'s name and language as one change, and
+/// tells sync to push. The code itself is saved with `note_edit`, as a text note's is.
+#[tauri::command]
+async fn code_apply(b: B<'_>, id: String, ops: Vec<qn_core::CodeOp>) -> CmdResult<NoteSummary> {
+    blocking(&b, move |b| b.code_apply(&id, ops)).await
+}
 /// What the sync screen shows: on or off, the server, the connection state and its
 /// error, this vault's share code and fingerprint, and whether the account was closed.
 #[tauri::command]
@@ -1476,6 +1487,8 @@ pub fn run() {
             mindmap_to_note,
             dashboard_read,
             dashboard_apply,
+            code_read,
+            code_apply,
             engine_functions,
             engine_render,
             sync_info,

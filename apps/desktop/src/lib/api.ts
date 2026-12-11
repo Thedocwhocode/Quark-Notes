@@ -12,6 +12,8 @@ import type {
   MindmapView,
   DashboardOp,
   DashboardView,
+  CodeOp,
+  CodeView,
   AskAnswer,
   TableOp,
   TableView,
@@ -404,6 +406,11 @@ export const api = {
   dashboardRead: (id: string) => invoke<DashboardView>("dashboard_read", { id }),
   /** Saves `ops` on dashboard note `id` in order, as one change; a refused op saves none. */
   dashboardApply: (id: string, ops: DashboardOp[]) => invoke<NoteSummary>("dashboard_apply", { id, ops }),
+  /** Code note `id`: its name, language and code (phase 11). */
+  codeRead: (id: string) => invoke<CodeView>("code_read", { id }),
+  /** Saves `ops` on code note `id`'s name and language in order, as one
+   * change; a refused op saves none. The code goes through `editNote`. */
+  codeApply: (id: string, ops: CodeOp[]) => invoke<NoteSummary>("code_apply", { id, ops }),
 
   functions: () => invoke<FunctionInfo[]>("engine_functions"),
   render: (source: string, doctype?: string) =>

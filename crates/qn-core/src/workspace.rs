@@ -1345,6 +1345,10 @@ impl Workspace {
             NoteKind::Dashboard => {
                 crate::dashboard::dashboard_summary(&self.doc(id)?.canvas_elements())
             }
+            NoteKind::Code => {
+                let doc = self.doc(id)?;
+                crate::code::code_summary(&doc.canvas_elements(), &doc.text())
+            }
             NoteKind::Memory => {
                 let body = self.doc(id)?.text();
                 (one_line(&body, 120), String::new(), String::new())

@@ -44,6 +44,23 @@ pub(crate) fn too_long(s: &str, max: usize) -> bool {
     s.chars().count() > max
 }
 
+/// Refuses a name or label of a note of kind `name` (as "dashboard") that
+/// is longer than `max` characters or holds a line break or another
+/// control character: names and labels show on one line.
+pub(crate) fn check_label(name: &str, text: &str, max: usize, what: &str) -> Result<()> {
+    if too_long(text, max) {
+        return Err(CoreError::Invalid(format!(
+            "{name}: {what} longer than {max} characters"
+        )));
+    }
+    if text.chars().any(char::is_control) {
+        return Err(CoreError::Invalid(format!(
+            "{name}: {what} holds a line break or control character"
+        )));
+    }
+    Ok(())
+}
+
 /// A JSON string value, as stored.
 pub(crate) fn json_str(s: &str) -> String {
     Value::String(s.to_owned()).to_string()
@@ -91,7 +108,8 @@ pub(crate) fn place(
 /// What every keyed note's module uses, in one import.
 pub(crate) mod prelude {
     pub(crate) use super::{
-        Edits, KeyedNote, SearchText, entries, json_str, ordered, place, too_long, valid_id,
+        Edits, KeyedNote, SearchText, check_label, entries, json_str, ordered, place, too_long,
+        valid_id,
     };
     pub(crate) use crate::{CoreError, NoteSummary, Result, Workspace};
     pub(crate) use qn_planner::rank;

@@ -11,6 +11,16 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.78: notas de código
+
+- **Llegó la nota de código.** "Nueva nota de código", en la lista de notas, abre una hoja para guardar un fragmento de código: el script de análisis del capítulo 3, la consulta SQL de la base de datos de la investigación, la macro de LaTeX que siempre olvidas. Es la ficha de receta en un fichero: arriba, el nombre del plato y la cocina; abajo, la receta tal como se escribió.
+- **Colores por lenguaje.** Elige el lenguaje en la lista y el código toma colores: palabras clave, textos, números y comentarios, cada uno en un tono que sigue el tema claro u oscuro. Los más usados en la investigación van primero (Python, R, Julia, SQL, LaTeX, Octave, SAS, Shell) y después los demás, 142 en total. "Texto simple" lo deja sin color.
+- **Un editor hecho para código.** Números de línea, sangría con Tab, corchetes y comillas que se cierran solos, el par del corchete resaltado, Ctrl+F para buscar y el conteo de líneas al pie. "Copiar código" pone todo el código en el portapapeles, listo para pegar en RStudio, en la terminal o en Overleaf.
+- **Quark Notes nunca ejecuta el código.** La nota lo guarda y lo colorea, nada más; el pie lo recuerda. Un script pegado de un sitio web se queda quieto en la nota, sin forma de correr en tu computadora.
+- **La búsqueda y la lista conocen el código.** El nombre de la nota se vuelve su título (sin nombre, vale la primera línea de código), el extracto muestra el lenguaje y el comienzo del código, y la búsqueda encuentra palabras del nombre, del lenguaje y del código.
+- **Dos dispositivos editando a la vez no pierden nada.** El código se guarda tecla a tecla, como una nota de texto, y los cambios de ambos lados se juntan; el nombre y el lenguaje se guardan aparte, así que cambiar el lenguaje en un dispositivo mientras se escribe en el otro conserva las dos cosas.
+- **Todos los dispositivos y el servidor necesitan esta versión para sincronizar** (protocolo 19), porque una versión anterior no reconocería el nuevo tipo de nota.
+
 ### v0.9.77: notas de panel
 
 - **Llegaron las notas de panel.** "Nuevo panel", en la lista de notas, abre una página en blanco donde arma su central: bloques lado a lado en una cuadrícula de 12 columnas, como fichas clavadas en un tablero de corcho sobre el escritorio. Cada bloque muestra una cosa y usted elige su ancho (1 a 12 columnas) y su alto (1 a 6 filas).

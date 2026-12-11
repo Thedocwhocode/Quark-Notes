@@ -945,6 +945,12 @@ que você já usa, sem abrir mão de o cofre continuar cifrado e local.
 1. **Novos tipos de nota**, cada um guardado cifrado como as notas de hoje:
    - **Código:** editor com realce por linguagem (o CodeMirror já está no app) e
      execução nenhuma: é para guardar e ler código, não para rodar.
+     *Feito na v0.9.78:* nome, linguagem e código; 142 linguagens com as mais usadas na
+     pesquisa no topo (Python, R, Julia, SQL, LaTeX, Octave, SAS, Shell…), cada gramática
+     baixada só quando uma nota a usa; números de linha, recuo, pares de colchetes e
+     "Copiar código"; o código é gravado tecla a tecla como uma nota de texto e mesclado
+     entre aparelhos, e nome e linguagem são gravados à parte; nada é executado
+     (protocolo 19).
    - **Tabela:** linhas e colunas tipadas (texto, número, data, seleção, caixa de
      marcar), com ordenação e filtro.
      *Feito na v0.9.73:* colunas tipadas com menu próprio (nome, tipo, opções, mover,
