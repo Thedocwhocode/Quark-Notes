@@ -97,10 +97,25 @@ describe("glass on floating surfaces", () => {
   });
 
   it("puts only floating surfaces on glass", () => {
-    const users = [...css.matchAll(/([^{}]+)\{[^}]*var\(--qn-float(?:-high)?\)/g)].map((m) => m[1].trim().split("\n").pop()!.trim());
-    expect(users.sort()).toEqual(
-      ["md-dialog", "md-menu", ".qn-popover", ".qn-floating-menu", ".qn-snackbar .qn-alert:not(.qn-alert-filled)"].sort(),
+    // Comments out first, so each match's text before "{" is the selector alone.
+    const bare = css.replace(/\/\*[\s\S]*?\*\//g, "");
+    const users = [...bare.matchAll(/([^{}]+)\{[^}]*var\(--qn-float(?:-high|-filter|-edge)?\)/g)].map((m) =>
+      m[1].trim().replace(/\s+/g, " "),
     );
+    expect(users.sort()).toEqual(
+      [
+        "md-dialog[data-qn-glass]",
+        "md-menu[data-qn-glass]",
+        ".qn-popover",
+        ".qn-floating-menu",
+        ".qn-snackbar .qn-alert:not(.qn-alert-filled)",
+      ].sort(),
+    );
+  });
+
+  it("keeps dialogs and menus solid until glass.ts marks them", () => {
+    expect(css).toContain("md-dialog { --md-dialog-container-color: var(--md-sys-color-surface-container-high); }");
+    expect(css).toMatch(/md-menu \{ --md-menu-container-color: var\(--md-sys-color-surface-container\);/);
   });
 });
 
@@ -140,6 +155,8 @@ describe("addGlass", () => {
     expect(text).toContain("backdrop-filter:var(--qn-float-filter,none)");
     expect(text).toContain(".container");
     expect(text).toContain(".items");
+    expect(a.el.hasAttribute("data-qn-glass")).toBe(true);
+    expect(b.el.hasAttribute("data-qn-glass")).toBe(true);
   });
 
   it("keeps the sheets the element already had", async () => {
@@ -168,5 +185,16 @@ describe("addGlass", () => {
     const a = host();
     addGlass(a.el);
     expect(a.root.adoptedStyleSheets).toHaveLength(0);
+    expect(a.el.hasAttribute("data-qn-glass")).toBe(false);
+  });
+
+  it("leaves the element unmarked when its shadow root cannot adopt sheets", async () => {
+    vi.stubGlobal("CSSStyleSheet", FakeSheet);
+    const { addGlass } = await import("./glass");
+    const el = document.createElement("div");
+    // A shadow root without adoptedStyleSheets, like an old WebView's.
+    Object.defineProperty(el, "shadowRoot", { value: {} });
+    addGlass(el);
+    expect(el.hasAttribute("data-qn-glass")).toBe(false);
   });
 });

@@ -88,14 +88,19 @@ md-filled-button, md-filled-tonal-button, md-outlined-button, md-text-button {
 md-icon svg { display: block; }
 
 /* Dialogs: widths of the old xs/sm/md sizes, full width up to that. */
-md-dialog { --md-dialog-container-color: var(--qn-float-high); }
+/* Dialogs and menus paint their surface inside their shadow roots, so they go
+   glassy only once glass.ts has carried the blur in there and marked them
+   with data-qn-glass; until then (or where it cannot) they stay solid. */
+md-dialog { --md-dialog-container-color: var(--md-sys-color-surface-container-high); }
+md-dialog[data-qn-glass] { --md-dialog-container-color: var(--qn-float-high); }
 md-dialog.qn-dialog-xs { width: min(444px, calc(100% - 48px)); max-width: none; }
 md-dialog.qn-dialog-sm { width: min(600px, calc(100% - 48px)); max-width: none; }
 md-dialog.qn-dialog-md { width: min(900px, calc(100% - 48px)); max-width: none; }
 .qn-dialog-content { display: flex; flex-direction: column; gap: 12px; font: var(--md-sys-typescale-body-medium-font, inherit); }
 /* Tabs take the color of what holds them (a dialog, a panel). */
 md-tabs { --md-primary-tab-container-color: transparent; }
-md-menu { --md-menu-container-color: var(--qn-float); min-width: 180px; }
+md-menu { --md-menu-container-color: var(--md-sys-color-surface-container); min-width: 180px; }
+md-menu[data-qn-glass] { --md-menu-container-color: var(--qn-float); }
 md-menu-item { --md-menu-item-one-line-container-height: 40px; }
 
 /* The chosen row, segment or tab: a soft tint of the brand color under the
