@@ -11,6 +11,7 @@ mod bibtex;
 mod check;
 mod csl;
 mod doi;
+mod format;
 mod name;
 mod pdf;
 mod registry;
@@ -20,6 +21,10 @@ pub use bibtex::{from_bibtex, to_bibtex};
 pub use check::{CiteUse, Field, bad_doi, cite_uses, missing_fields};
 pub use csl::{from_csl_json, to_csl_item, to_csl_json};
 pub use doi::{find_doi, find_dois, normalize_doi};
+pub use format::{
+    Cite, Entry, FormatError, Formatted, MAX_STYLE_ATTRIBUTES, MAX_STYLE_BYTES, Run, Style,
+    bibliography, citation,
+};
 pub use name::Name;
 pub use pdf::{
     DoiSource, PdfDetails, clean_pdf, first_pages_pdf, first_pages_text, first_pages_texts,

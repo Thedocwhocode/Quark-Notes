@@ -42,11 +42,10 @@ ignore = [
     { id = "RUSTSEC-2026-0582", reason = "heapless 0.7: só Vec/String em uso (Loro via postcard)" },
     # Sem manutenção, mas sem falha conhecida. atomic-polyfill vem do
     # mesmo heapless 0.7 e só entra em chips sem operações atômicas (não é o
-    # caso de nenhuma plataforma do app). paste é macro de compilação do
-    # candle (busca semântica). chrono vem do zxcvbn (força da senha).
+    # caso de nenhuma plataforma do app). chrono vem do zxcvbn (força da
+    # senha). (O paste saiu em 11/12/2026: compat/paste o troca pelo pastey.)
     # Revisar quando houver versão madura das dependências sem eles.
     { id = "RUSTSEC-2023-0089", reason = "atomic-polyfill: só em alvos sem atômicos, não usados" },
-    { id = "RUSTSEC-2024-0436", reason = "paste: macro de compilação do candle, sem falha conhecida" },
     { id = "RUSTSEC-2026-0543", reason = "chrono: via zxcvbn, sem falha conhecida" },
     # zvariant, zvariant_derive e zbus_names viraram partes do próprio zbus
     # a partir da versão 6 (aviso de 10/12/2026), sem falha conhecida. O
@@ -56,6 +55,17 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "zvariant: via zbus 5 do plugin de avisos, sem falha conhecida" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names: via zbus 5 do plugin de avisos, sem falha conhecida" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: via zbus 5 do plugin de avisos, sem falha conhecida" },
+    # quick-xml 0.38 (via citationberg 0.7, o leitor de estilos CSL do
+    # hayagriva, motor da lista ABNT): dois avisos de 29/06/2026. Um tag com
+    # muitos atributos repetidos custa tempo quadrático e declarações de
+    # espaço de nomes sem fim gastam memória sem limite. A correção (0.41)
+    # não cabe no citationberg 0.7, que pede 0.38. Só lemos XML de estilos:
+    # o ABNT embutido e, no futuro, um arquivo do próprio usuário, que
+    # Style::from_csl recusa antes de ler se passar de 512 KiB ou se algum
+    # tag tiver mais de 32 atributos (os xmlns contam), o que tira os dois
+    # caminhos. Sai quando o citationberg usar quick-xml 0.41 ou mais novo.
+    { id = "RUSTSEC-2026-0194", reason = "quick-xml 0.38 via hayagriva: estilos limitados a 32 atributos por tag" },
+    { id = "RUSTSEC-2026-0195", reason = "quick-xml 0.38 via hayagriva: xmlns contam no limite de 32 atributos" },
     # pin-project-lite: todas as versões 0.2.7 a 0.2.18 foram retiradas em
     # 2/12/2026 por um erro da macro que aceitava sintaxe que deveria
     # recusar (o código das nossas dependências não usa essa sintaxe). A

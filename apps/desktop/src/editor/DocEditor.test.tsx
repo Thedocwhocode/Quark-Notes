@@ -168,6 +168,8 @@ describe("DocEditor", () => {
       shared: [],
       incomplete: [{ note: "ref1", key: "silva2021", title: "Sono", missing: ["pages"], bad_doi: false }],
       uncited: [],
+      formatted: [],
+      format_error: null,
     }));
     const full = { ...api, checkCitations, folders: vi.fn(async () => []) };
     render(

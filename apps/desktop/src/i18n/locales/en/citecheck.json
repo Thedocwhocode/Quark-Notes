@@ -38,5 +38,11 @@
   "field_publisher": "publisher or institution",
   "field_genre": "kind of work (thesis, dissertation)",
   "field_address": "address or DOI",
-  "field_accessed": "access date"
+  "field_accessed": "access date",
+  "list": "Reference list (ABNT)",
+  "list_intro": "The works cited, in the order and form the ABNT asks for. Keys that are missing or shared are left out until fixed.",
+  "list_copy": "Copy list",
+  "list_copied": "List copied. Paste it at the end of the text.",
+  "list_copy_failed": "Could not copy the list.",
+  "list_error": "Could not write the list: {{error}}"
 }

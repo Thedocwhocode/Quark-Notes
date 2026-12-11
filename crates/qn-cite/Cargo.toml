@@ -11,6 +11,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 unicode-normalization.workspace = true
 lopdf.workspace = true
+hayagriva.workspace = true
 
 [lints]
 workspace = true

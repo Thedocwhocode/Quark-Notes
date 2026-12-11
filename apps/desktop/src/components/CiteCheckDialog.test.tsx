@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
-import { CiteCheckDialog, folderPaths } from "./CiteCheckDialog";
+import { CiteCheckDialog, copyList, folderPaths } from "./CiteCheckDialog";
 import { fakeApi } from "../test/app";
 import { pickSelect } from "../test/select";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
-import type { CitationCheck, Folder } from "../lib/types";
+import type { CitationCheck, Folder, FormattedRef } from "../lib/types";
 
 const folder = (id: string, name: string, parent_id: string | null = null): Folder => ({
   id,
@@ -17,7 +17,16 @@ const folder = (id: string, name: string, parent_id: string | null = null): Fold
   color: null,
 });
 
-const empty: CitationCheck = { uses: 0, keys: 0, unknown: [], shared: [], incomplete: [], uncited: [] };
+const empty: CitationCheck = {
+  uses: 0,
+  keys: 0,
+  unknown: [],
+  shared: [],
+  incomplete: [],
+  uncited: [],
+  formatted: [],
+  format_error: null,
+};
 
 const found: CitationCheck = {
   uses: 5,
@@ -38,6 +47,8 @@ const found: CitationCheck = {
     { note: "n-c", key: "silva2021", title: "Sono e exercício", missing: ["pages", "accessed"], bad_doi: true },
   ],
   uncited: [],
+  formatted: [],
+  format_error: null,
 };
 
 /** The dialog over a fake library whose check answers with `answer`. */
@@ -174,5 +185,117 @@ describe("check references dialog", () => {
 
     show(() => Promise.reject(new Error("cofre trancado")));
     expect(await screen.findByShadowText(/cofre trancado/)).toBeTruthy();
+  });
+});
+
+/** Two entries as the core writes them (our own invented works). */
+const list: FormattedRef[] = [
+  {
+    note: "n-l",
+    key: "lima2019",
+    text: "LIMA, Pedro. Manual de pesquisa. São Paulo: Atlas, 2019.",
+    html: "LIMA, Pedro. <b>Manual de pesquisa</b>. São Paulo: Atlas, 2019.",
+    runs: [{ text: "LIMA, Pedro. " }, { text: "Manual de pesquisa", bold: true }, { text: ". São Paulo: Atlas, 2019." }],
+  },
+  {
+    note: "n-s",
+    key: "silva2021",
+    text: "SILVA, Ana. Sono. Revista, v. 1, 2021.",
+    html: "SILVA, Ana. Sono. <b>Revista</b>, v. 1, 2021.",
+    runs: [{ text: "SILVA, Ana. Sono. " }, { text: "Revista", bold: true }, { text: ", v. 1, 2021." }],
+  },
+];
+
+describe("ABNT reference list", () => {
+  it("shows the cited works with their highlighted titles", async () => {
+    show(() => Promise.resolve({ ...empty, uses: 2, keys: 2, formatted: list }));
+    expect(await screen.findByShadowText("Lista de referências (ABNT)")).toBeTruthy();
+    const title = screen.getByShadowText("Manual de pesquisa");
+    expect((title as HTMLElement).style.fontWeight).toBe("700");
+    expect(screen.getByShadowText("LIMA, Pedro.", { exact: false })).toBeTruthy();
+  });
+
+  it("shows why the list is missing without hiding the check", async () => {
+    show(() => Promise.resolve({ ...found, format_error: "estilo quebrado" }));
+    expect(await screen.findByShadowText("Não foi possível montar a lista: estilo quebrado")).toBeTruthy();
+    expect(screen.getByShadowText("Lima2019")).toBeTruthy();
+    expect(screen.queryByShadowRole("button", { name: "Copiar lista" })).toBeNull();
+  });
+
+  it("leaves the section out when nothing cited could be listed", async () => {
+    show(() => Promise.resolve(found));
+    expect(await screen.findByShadowText("Lima2019")).toBeTruthy();
+    expect(screen.queryByShadowText("Lista de referências (ABNT)")).toBeNull();
+  });
+
+  it("copies the list as formatted and plain text, and says so", async () => {
+    const write = vi.fn(() => Promise.resolve());
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { write, writeText } });
+    const made: Record<string, Blob>[] = [];
+    vi.stubGlobal(
+      "ClipboardItem",
+      class {
+        constructor(parts: Record<string, Blob>) {
+          made.push(parts);
+        }
+      },
+    );
+    try {
+      show(() => Promise.resolve({ ...empty, uses: 2, keys: 2, formatted: list }));
+      fireEvent.click(await screen.findByShadowRole("button", { name: "Copiar lista" }));
+      expect(await screen.findByShadowText("Lista copiada. Cole no fim do texto.")).toBeTruthy();
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(writeText).not.toHaveBeenCalled();
+      expect(await made[0]["text/html"].text()).toBe(`<p>${list[0].html}</p><p>${list[1].html}</p>`);
+      expect(await made[0]["text/plain"].text()).toBe(`${list[0].text}\n${list[1].text}`);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("falls back to plain text when the clipboard refuses formatted text", async () => {
+    const write = vi.fn(() => Promise.reject(new Error("no html")));
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { write, writeText } });
+    vi.stubGlobal("ClipboardItem", class {});
+    try {
+      await copyList(list);
+      expect(writeText).toHaveBeenCalledWith(`${list[0].text}\n${list[1].text}`);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("forgets the copy notice once a new check comes in", async () => {
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText: vi.fn(() => Promise.resolve()) } });
+    vi.stubGlobal("ClipboardItem", undefined);
+    try {
+      const { view } = show(
+        (f) => Promise.resolve({ ...empty, uses: 2, keys: 2, formatted: f === null ? list : list.slice(1) }),
+        [folder("t", "Tese")],
+      );
+      fireEvent.click(await screen.findByShadowRole("button", { name: "Copiar lista" }));
+      expect(await screen.findByShadowText("Lista copiada. Cole no fim do texto.")).toBeTruthy();
+      await waitFor(() => expect(view.container.ownerDocument.querySelectorAll("md-select-option")).toHaveLength(3));
+      await pickSelect(view.container.ownerDocument.body, "t");
+      await waitFor(() => expect(screen.queryByShadowText("Manual de pesquisa")).toBeNull());
+      expect(screen.queryByShadowText("Lista copiada. Cole no fim do texto.")).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("says when the list could not be copied at all", async () => {
+    const writeText = vi.fn(() => Promise.reject(new Error("denied")));
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    vi.stubGlobal("ClipboardItem", undefined);
+    try {
+      show(() => Promise.resolve({ ...empty, uses: 2, keys: 2, formatted: list }));
+      fireEvent.click(await screen.findByShadowRole("button", { name: "Copiar lista" }));
+      expect(await screen.findByShadowText("Não foi possível copiar a lista.")).toBeTruthy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

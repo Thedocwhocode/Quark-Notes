@@ -9,6 +9,9 @@
 //! or holding something in their DOI field that is no DOI, and, only when
 //! a folder is chosen, the references in it the text never cites. The
 //! rules per kind of work live in `qn_cite::missing_fields`.
+//!
+//! It also writes the reference list of the works cited, in ABNT (phase
+//! 15, deliverable 1), ready to copy into the manuscript.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -64,6 +67,39 @@ pub struct IncompleteRef {
     pub bad_doi: bool,
 }
 
+/// One stretch of a formatted reference with one look (see `qn_cite::Run`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct FormattedRun {
+    pub text: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub bold: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub italic: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub small_caps: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub underline: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub sup: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub sub: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+}
+
+/// One entry of the reference list for the works the text cites.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct FormattedRef {
+    /// The note that holds the record.
+    pub note: String,
+    pub key: String,
+    /// The entry as plain text and as escaped HTML (for the clipboard).
+    pub text: String,
+    pub html: String,
+    /// The entry as styled stretches, for the screen.
+    pub runs: Vec<FormattedRun>,
+}
+
 /// What the checker found in one text.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct CitationCheck {
@@ -77,6 +113,13 @@ pub struct CitationCheck {
     /// The references in the chosen folder (and the folders inside it)
     /// the text never cites; empty when no folder was chosen.
     pub uncited: Vec<RefNote>,
+    /// The reference list, in ABNT, of the cited keys that name exactly one
+    /// reference (unknown and shared keys are listed above instead), in the
+    /// order the style sorts them.
+    pub formatted: Vec<FormattedRef>,
+    /// Why the list could not be written, when it could not; the rest of
+    /// the check still stands.
+    pub format_error: Option<String>,
 }
 
 impl Workspace {
@@ -164,6 +207,21 @@ impl Workspace {
             }
         }
 
+        // The cited references with a key of their own, keyed by it so each
+        // list entry finds its note; the list is written in one go so the
+        // style can sort it and tell same-author works of a year apart.
+        let cited: Vec<(&str, &str, &Reference)> = order
+            .iter()
+            .filter_map(|key| match by_key.get(key).map(Vec::as_slice) {
+                Some([(note, r)]) => Some((key.as_str(), note.as_str(), r)),
+                _ => None,
+            })
+            .collect();
+        match formatted_list(&cited) {
+            Ok(list) => out.formatted = list,
+            Err(e) => out.format_error = Some(e.to_string()),
+        }
+
         if folder.is_some() {
             // The records were all read above; only which notes sit in the
             // folder is asked of the store. `by_key` keeps the list in key order.
@@ -182,6 +240,50 @@ impl Workspace {
             }
         }
         Ok(out)
+    }
+}
+
+/// The ABNT list for these (key, note, record) triples. Each record goes in
+/// with its cite key as id, so the entries come back keyed by it.
+fn formatted_list(
+    cited: &[(&str, &str, &Reference)],
+) -> std::result::Result<Vec<FormattedRef>, qn_cite::FormatError> {
+    let records: Vec<Reference> = cited
+        .iter()
+        .map(|(key, _, r)| Reference {
+            id: (*key).to_owned(),
+            ..(*r).clone()
+        })
+        .collect();
+    let notes: HashMap<&str, &str> = cited.iter().map(|(k, n, _)| (*k, *n)).collect();
+    let entries = qn_cite::bibliography(&qn_cite::Style::abnt(), &records)?;
+    Ok(entries
+        .into_iter()
+        .map(|e| FormattedRef {
+            note: notes
+                .get(e.key.as_str())
+                .copied()
+                .unwrap_or_default()
+                .to_owned(),
+            text: e.formatted.text,
+            html: e.formatted.html,
+            runs: e.formatted.runs.into_iter().map(run_out).collect(),
+            key: e.key,
+        })
+        .collect())
+}
+
+/// One run of `qn_cite` as the result sends it.
+fn run_out(r: qn_cite::Run) -> FormattedRun {
+    FormattedRun {
+        text: r.text,
+        bold: r.bold,
+        italic: r.italic,
+        small_caps: r.small_caps,
+        underline: r.underline,
+        sup: r.sup,
+        sub: r.sub,
+        link: r.link,
     }
 }
 
@@ -298,6 +400,39 @@ De novo .cite {silva2021}.
 
         let uncited: Vec<_> = check.uncited.iter().map(|u| u.key.as_str()).collect();
         assert_eq!(uncited, ["nunca2015"]);
+    }
+
+    #[test]
+    fn writes_the_abnt_list_of_the_works_cited_once() {
+        let (_d, mut ws) = ws();
+        ws.import_references(None, LIBRARY).unwrap();
+        let text = "Ver .cite {silva2021}, .cite {lima2019} e .cite {silva2021}; \
+                    .cite {faltando} fica de fora.";
+        let check = ws.check_citations(text, None).unwrap();
+        assert_eq!(check.format_error, None);
+        let keys: Vec<_> = check.formatted.iter().map(|f| f.key.as_str()).collect();
+        // Sorted by author, as the style says, each cited work once.
+        assert_eq!(keys, ["lima2019", "silva2021"]);
+        let lima = &check.formatted[0];
+        assert_eq!(
+            lima.text,
+            "LIMA, Pedro. Manual de pesquisa. São Paulo: Atlas, 2019."
+        );
+        assert!(lima.html.contains("<b>Manual de pesquisa</b>"));
+        assert_eq!(lima.runs.iter().filter(|r| r.bold).count(), 1);
+        let note = ws
+            .references(None)
+            .unwrap()
+            .into_iter()
+            .find(|(_, r)| r.id == "lima2019")
+            .unwrap()
+            .0;
+        assert_eq!(lima.note, note);
+        let json = serde_json::to_value(lima).unwrap();
+        assert_eq!(
+            json["runs"][0],
+            serde_json::json!({ "text": "LIMA, Pedro. " })
+        );
     }
 
     #[test]

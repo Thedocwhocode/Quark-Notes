@@ -34,5 +34,11 @@
   "field_publisher": "出版者或机构",
   "field_genre": "作品类型（博士论文、硕士论文）",
   "field_address": "网址或 DOI",
-  "field_accessed": "访问日期"
+  "field_accessed": "访问日期",
+  "list": "参考文献列表（ABNT）",
+  "list_intro": "按 ABNT 要求的顺序和格式列出所引作品。缺失或重复的键在修正前不列入。",
+  "list_copy": "复制列表",
+  "list_copied": "列表已复制，可粘贴到正文末尾。",
+  "list_copy_failed": "无法复制列表。",
+  "list_error": "无法生成列表：{{error}}"
 }
