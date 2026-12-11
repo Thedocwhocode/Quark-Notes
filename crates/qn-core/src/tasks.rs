@@ -862,7 +862,14 @@ impl Workspace {
         {
             self.linkable_note(link)?;
         }
+        // A reminder set (or moved by a new day or time) counts from now:
+        // one whose moment is already past never fires.
+        let reminder_moved = task.remind.is_some()
+            && (old.remind, old.due, old.at) != (task.remind, task.due, task.at);
         self.save_tasks(&[(list, Some(old), task.clone())])?;
+        if reminder_moved {
+            self.arm_reminder(&task.id, crate::now_ms())?;
+        }
         Ok(task)
     }
 

@@ -1227,6 +1227,7 @@ pub fn run() {
             });
             let shown = app.handle().clone();
             let window = app.handle().clone();
+            let settled = app.handle().clone();
             backend.set_notice_sink(
                 move |n| {
                     use tauri_plugin_notification::NotificationExt;
@@ -1243,6 +1244,9 @@ pub fn run() {
                         .get_webview_window("main")
                         .and_then(|w| w.is_focused().ok())
                         .unwrap_or(false)
+                },
+                move |view| {
+                    let _ = settled.emit("pomodoro", view);
                 },
             );
             backend.start_notices();

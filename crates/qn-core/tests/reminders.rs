@@ -221,3 +221,39 @@ fn the_pomodoro_end_is_read_without_settling_the_clock() {
     let view = ws.pomodoro(T0 + 28 * MIN, BRT).unwrap();
     assert_eq!(view.finished, Some(Phase::Focus));
 }
+
+#[test]
+fn a_change_of_time_zone_never_fires_the_same_reminder_twice() {
+    let (_d, mut ws) = fresh();
+    assert!(fired(&mut ws, T0).is_empty());
+    add(&mut ws, "Reunião hoje 10h", Reminder::Before(15));
+    assert_eq!(fired(&mut ws, T0 + 45 * MIN), ["Reunião"]);
+    // The window moves one hour west: 09:45 there is an hour later in UTC,
+    // still within the look, but it is the same reminder.
+    let look = ws.reminders_due(T0 + 106 * MIN, BRT - 60).unwrap();
+    assert!(look.due.is_empty());
+}
+
+#[test]
+fn a_reminder_set_after_its_moment_never_fires_even_inside_the_look() {
+    let (_d, mut ws) = fresh();
+    // Real time here: the edit marks when the reminder was set with the
+    // system clock. The last look was ten minutes ago.
+    let now = now_ms();
+    assert!(ws.reminders_due(now - 10 * MIN, 0).unwrap().due.is_empty());
+    // Saved now for a moment five minutes ago, between that look and now.
+    let at_ms = now - 5 * MIN;
+    let day = Date::local(at_ms, 0);
+    let minute = u32::try_from(at_ms.rem_euclid(1_440 * MIN) / MIN).unwrap();
+    let task = ws
+        .add_task("Ligar", day, Lang::Pt, NewTaskPlace::default())
+        .unwrap();
+    let edited = Task {
+        due: Some(day),
+        at: Some(hm(minute / 60, minute % 60)),
+        remind: Some(Reminder::Before(0)),
+        ..task.clone()
+    };
+    ws.update_task(task, edited).unwrap();
+    assert!(ws.reminders_due(now + 1_000, 0).unwrap().due.is_empty());
+}

@@ -160,7 +160,11 @@ describe("tasks tab", () => {
     const form = await screen.findByRole("form", { name: "Editar \"Prova\"" });
     await waitFor(() => expect(form.querySelectorAll('md-outlined-select[aria-label="Lembrete"] md-select-option')).toHaveLength(5));
     await pickSelect(form, "d1", 'md-outlined-select[aria-label="Lembrete"]');
-    fireEvent.input(await within(form).findByLabelText("Hora do lembrete"), { target: { value: "07:30" } });
+    // A cleared time is not saved as some other time: the editor waits for one.
+    fireEvent.input(await within(form).findByLabelText("Hora do lembrete"), { target: { value: "" } });
+    expect(await within(form).findByShadowText("Escolha a hora do lembrete.")).toBeTruthy();
+    await waitFor(() => expect((within(form).getByShadowRole("button", { name: "Salvar" }).getRootNode() as ShadowRoot).host).toHaveProperty("disabled", true));
+    fireEvent.input(within(form).getByLabelText("Hora do lembrete"), { target: { value: "07:30" } });
     // Clearing the day leaves the reminder nothing to count from.
     fireEvent.input(within(form).getByLabelText("Data"), { target: { value: "" } });
     expect(await within(form).findByShadowText("O lembrete só vale com uma data.")).toBeTruthy();

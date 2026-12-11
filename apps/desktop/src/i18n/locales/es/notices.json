@@ -4,7 +4,7 @@
   "intro": "Los recordatorios de tareas y el fin de una fase del Pomodoro aparecen como avisos del sistema en este dispositivo, incluso con la ventana minimizada. La elección vale solo para este dispositivo.",
   "on": "Mostrar avisos del sistema",
   "private": "Ocultar el texto de la tarea",
-  "private_hint": "El aviso dice solo el día y la hora; útil cuando otras personas ven la pantalla.",
+  "private_hint": "El aviso oculta el título y el proyecto de la tarea: un aviso muestra solo el día y la hora, y un aviso de varias tareas muestra solo cuántas son. Útil cuando otras personas ven la pantalla.",
   "test": "Probar aviso",
   "tested": "Aviso enviado. Si no apareció, revisa los permisos de notificación del sistema.",
   "close": "Cerrar"

@@ -73,5 +73,6 @@
   "remind_time": "提醒时间",
   "remind_needs_time": "此提醒从任务的时间算起：请选择一个时间才能生效。",
   "remind_needs_day": "提醒需要日期才能生效。",
+  "remind_time_empty": "请选择提醒的时间。",
   "remind_chip": "提醒：{{text}}"
 }

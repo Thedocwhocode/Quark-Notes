@@ -9,13 +9,19 @@
 //! text.
 //!
 //! Each look fires what fell between that mark and now, and moves the mark
-//! first, so a reminder set for a moment already past never fires, a
-//! notice is never shown twice, and opening the app after a while shows
-//! only what fell in the last 24 hours.
+//! first, so opening the app after a while shows only what fell in the last
+//! 24 hours. Two more local records close the gaps a single mark leaves:
+//! the reminders already fired (`reminders_fired`, by task, local day and
+//! minute, so a change of time zone or a clock set back never fires the
+//! same one twice), and when each reminder was set on this device
+//! (`reminders_armed`, so one set for a moment already past never fires,
+//! even when the look that follows the save still reaches that moment).
 //!
 //! Analogy: a bedside alarm that only rings for what is ahead. Setting the
 //! clock at 10 for an 8 o'clock meeting does not wake the house with a late
 //! alarm.
+
+use std::collections::{BTreeMap, HashSet};
 
 use qn_planner::reminder::utc_ms;
 use qn_planner::{Date, Time};
@@ -28,6 +34,13 @@ use crate::{Result, Workspace};
 const SEEN: &str = "reminders_seen";
 /// The local setting that holds this device's choices.
 const PREFS: &str = "reminders_prefs";
+/// The local setting that holds the reminders already fired: the key
+/// `task|day|minute` (the local moment, whatever the time zone) and the
+/// moment it fell, in milliseconds since 1970.
+const FIRED: &str = "reminders_fired";
+/// The local setting that holds, per task, when its reminder (or the day
+/// and time it counts from) was last set on this device.
+const ARMED: &str = "reminders_armed";
 /// How far back a look reaches when the app was closed (or the vault
 /// locked): 24 hours. Older reminders are left out.
 pub const CATCH_UP_MS: i64 = 24 * 60 * 60 * 1000;
@@ -95,7 +108,43 @@ fn look_from(kept: Option<i64>, now: i64) -> i64 {
     }
 }
 
+/// The key of one reminder's moment: the same whatever the time zone, and a
+/// new one for each day a repeating task comes back.
+fn fired_key(task: &str, day: Date, minute: u32) -> String {
+    format!("{task}|{day}|{minute}")
+}
+
+/// Whether a reminder that fell at `moment` was set on this device only
+/// after it (so it never fires). A mark ahead of `now` (the clock went back)
+/// says nothing and is left out.
+fn set_too_late(armed: Option<i64>, moment: i64, now: i64) -> bool {
+    armed.is_some_and(|at| at <= now && at > moment)
+}
+
 impl Workspace {
+    /// A small JSON map kept in the local settings; missing or unreadable
+    /// is empty.
+    fn local_map(&self, key: &str) -> Result<BTreeMap<String, i64>> {
+        Ok(self
+            .store
+            .meta(key)?
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default())
+    }
+
+    /// Keeps a small JSON map in the local settings.
+    fn set_local_map(&self, key: &str, map: &BTreeMap<String, i64>) -> Result<()> {
+        Ok(self.store.set_meta(key, &serde_json::to_vec(map)?)?)
+    }
+
+    /// Notes that a task's reminder was set (or the day or time it counts
+    /// from changed) at `now`: a moment already past then never fires.
+    pub(crate) fn arm_reminder(&self, task: &str, now: i64) -> Result<()> {
+        let mut armed = self.local_map(ARMED)?;
+        armed.insert(task.to_owned(), now);
+        self.set_local_map(ARMED, &armed)
+    }
+
     /// This device's choices; missing or unreadable ones are the defaults.
     pub fn reminder_prefs(&self) -> Result<ReminderPrefs> {
         Ok(self
@@ -126,6 +175,10 @@ impl Workspace {
         let from = look_from(kept, now);
         let prefs = self.reminder_prefs()?;
         let lists = self.read_task_lists()?;
+        let mut fired = self.local_map(FIRED)?;
+        let mut armed = self.local_map(ARMED)?;
+        let fired_before = fired.clone();
+        let armed_before = armed.clone();
         let mut due = Vec::new();
         let mut next_ms: Option<i64> = None;
         for (_, task) in &lists.tasks {
@@ -139,9 +192,19 @@ impl Workspace {
                 continue;
             };
             let moment = utc_ms(on, minute, offset_min);
+            let key = fired_key(&task.id, on, minute);
             if moment > now {
                 next_ms = Some(next_ms.map_or(moment, |n| n.min(moment)));
-            } else if moment > from && prefs.on {
+            } else if moment > from
+                && !fired.contains_key(&key)
+                && !set_too_late(armed.get(&task.id).copied(), moment, now)
+            {
+                // Recorded as fired even with the notices off, so turning
+                // them back on does not pour it out.
+                fired.insert(key, moment);
+                if !prefs.on {
+                    continue;
+                }
                 due.push(DueReminder {
                     task: task.id.clone(),
                     title: task.title.clone(),
@@ -153,8 +216,22 @@ impl Workspace {
             }
         }
         due.sort_by(|a, b| a.moment_ms.cmp(&b.moment_ms).then(a.task.cmp(&b.task)));
+        // Fired moments older than two days can no longer come back (a look
+        // reaches one day back), and tasks gone need no mark.
+        let keep_after = now.saturating_sub(2 * CATCH_UP_MS);
+        fired.retain(|_, at| *at > keep_after);
+        let ids: HashSet<&str> = lists.tasks.iter().map(|(_, t)| t.id.as_str()).collect();
+        armed.retain(|id, _| ids.contains(id.as_str()));
+        // The mark first: if keeping it fails, nothing was kept and the next
+        // look sees the same reminders again.
         self.store
             .set_meta(SEEN, from.max(now).to_string().as_bytes())?;
+        if fired != fired_before {
+            self.set_local_map(FIRED, &fired)?;
+        }
+        if armed != armed_before {
+            self.set_local_map(ARMED, &armed)?;
+        }
         Ok(RemindersDue {
             due,
             next_ms,
@@ -177,5 +254,14 @@ mod tests {
         assert_eq!(look_from(Some(now + 5000), now), now + 5000);
         // More than a day ahead starts over.
         assert_eq!(look_from(Some(now + CATCH_UP_MS + 1), now), now);
+    }
+
+    #[test]
+    fn a_reminder_set_after_its_moment_is_too_late_unless_the_mark_is_ahead() {
+        assert!(set_too_late(Some(100), 50, 200));
+        assert!(!set_too_late(Some(40), 50, 200));
+        assert!(!set_too_late(None, 50, 200));
+        // Set "later than now" (the clock went back since): says nothing.
+        assert!(!set_too_late(Some(300), 50, 200));
     }
 }

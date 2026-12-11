@@ -435,7 +435,15 @@ só documentos cifrados.
   nas últimas 24 horas; o que é mais antigo fica de fora. Na primeira vez num cofre o
   marco começa agora. O marco é gravado antes de mostrar o aviso: uma falha no meio
   perde um aviso, nunca mostra o mesmo duas vezes. Com o cofre trancado nada é lido; ao
-  destrancar, o que caiu nas últimas 24 horas toca.
+  destrancar, o que caiu nas últimas 24 horas toca. A leitura e a exibição correm sob a
+  trava do cofre, então trancar ou ligar "Esconder o texto da tarefa" espera os avisos
+  daquela volta, e nenhum título sai depois disso.
+- **Nunca duas vezes, nem tarde demais.** Duas anotações locais completam o marco, também
+  sem sincronizar. `reminders_fired` guarda cada lembrete que já tocou pelo dia e minuto
+  locais (as últimas 48 horas): se o fuso muda e a mesma hora volta a cair na janela, ele
+  não toca de novo. `reminders_armed` guarda quando o lembrete, o dia ou a hora de cada
+  tarefa foi mudado neste aparelho: um lembrete marcado depois do seu momento não toca,
+  mesmo que o momento ainda esteja dentro da janela que o marco vai olhar.
 - **Que tarefas.** Só tarefas abertas, com dia marcado e lembrete. Uma tarefa que repete
   lembra da próxima data, porque concluir já a remarca. O relógio do sistema que volta
   para trás não toca nada até alcançar o marco.
@@ -452,8 +460,11 @@ só documentos cifrados.
   "Testar aviso" mostra um aviso de exemplo. As duas escolhas são deste aparelho.
 - **O Pomodoro.** Quando uma fase acaba e a janela do app não está em foco, sai também um
   aviso do sistema ("Foco concluído" ou "Pausa concluída"). Com a janela em foco, ficam o
-  aviso e o som da própria aba, como antes. Uma fase que terminou com o app fechado não
-  gera aviso do sistema: a aba avisa ao abrir.
+  aviso e o som da própria aba, como antes. Quem fecha a fase sem foco é o laço dos avisos,
+  e ele manda à janela o evento `pomodoro` com o estado novo, para a lista de tarefas
+  mostrar o foco gravado sem fechar a fase de novo nem tocar o som. Uma fase que terminou
+  com o app fechado é fechada ao abrir: se a janela abrir sem foco, o aviso do sistema
+  sai nesse momento, atrasado; com a janela em foco, a aba avisa como de costume.
 - **No editor e na lista.** O editor da tarefa tem "Lembrete": com hora, na hora, 5, 15 ou
   30 minutos, 1 ou 2 horas ou 1 dia antes; sem hora, no dia, 1 ou 2 dias antes ou uma
   semana antes, numa hora escolhida (9h até a pessoa mudar). Um lembrete que veio de

@@ -116,12 +116,13 @@ export function usePomodoro(version: number, onFinished: (phase: PomodoroPhase) 
   const shown = useRef(0);
 
   const take = useCallback(
-    (seq: number, next: PomodoroView) => {
+    (seq: number, next: PomodoroView, quiet = false) => {
       if (!alive.current) return;
       // A phase ended in this very answer is told even when a newer
-      // answer already came back: the vault says it only once.
+      // answer already came back: the vault says it only once. `quiet`
+      // when the system's notice already rang for it.
       if (next.finished) {
-        chime();
+        if (!quiet) chime();
         told.current(next.finished);
         if (next.finished === "focus") setRecorded((n) => n + 1);
       }
@@ -148,6 +149,24 @@ export function usePomodoro(version: number, onFinished: (phase: PomodoroPhase) 
   useEffect(() => {
     void load();
   }, [load, version, today]);
+
+  // A phase the notices' thread closed while the window was out of focus:
+  // shown like one closed here (its focus recorded, so task lists read
+  // again), without a second chime.
+  useEffect(() => {
+    let off: (() => void) | null = null;
+    let gone = false;
+    api
+      .onPomodoro((next) => take(++asked.current, next, true))
+      .then(
+        (stop) => (gone ? stop() : (off = stop)),
+        () => undefined,
+      );
+    return () => {
+      gone = true;
+      off?.();
+    };
+  }, [api, take]);
 
   // After sleep or a long time in the background, read the clock again.
   useEffect(() => {

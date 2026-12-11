@@ -79,5 +79,6 @@
   "remind_time": "Reminder time",
   "remind_needs_time": "This reminder counts from the task's time: pick a time for it to work.",
   "remind_needs_day": "The reminder only works with a date.",
+  "remind_time_empty": "Pick the reminder's time.",
   "remind_chip": "Reminder: {{text}}"
 }

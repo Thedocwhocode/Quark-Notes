@@ -79,5 +79,6 @@
   "remind_time": "Hora do lembrete",
   "remind_needs_time": "Este lembrete conta a partir da hora da tarefa: escolha uma hora para ele valer.",
   "remind_needs_day": "O lembrete só vale com uma data.",
+  "remind_time_empty": "Escolha a hora do lembrete.",
   "remind_chip": "Lembrete: {{text}}"
 }

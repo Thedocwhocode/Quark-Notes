@@ -79,5 +79,6 @@
   "remind_time": "Hora del recordatorio",
   "remind_needs_time": "Este recordatorio cuenta desde la hora de la tarea: elige una hora para que funcione.",
   "remind_needs_day": "El recordatorio solo funciona con una fecha.",
+  "remind_time_empty": "Elige la hora del recordatorio.",
   "remind_chip": "Recordatorio: {{text}}"
 }

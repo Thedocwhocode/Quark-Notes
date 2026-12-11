@@ -18,6 +18,11 @@ export function NoticesDialog({ open, onClose }: { open: boolean; onClose: () =>
   const [prefs, setPrefs] = useState<ReminderPrefs | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tested, setTested] = useState(false);
+  // While a choice is being kept, the switches wait: each save sends the
+  // whole record, so a second change built on the old one would undo the
+  // first. Likewise one test at a time, so its answer is the one shown.
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
 
   // Read again at each opening: another window or a restore may have changed them.
   useEffect(() => {
@@ -36,19 +41,30 @@ export function NoticesDialog({ open, onClose }: { open: boolean; onClose: () =>
 
   /** Keeps a change; the switch shows it only once the vault took it. */
   const keep = (next: ReminderPrefs) => {
+    if (saving) return;
     setError(null);
-    api.noticesSetPrefs(next).then(
-      () => setPrefs(next),
-      (e) => setError(errorText(e)),
-    );
+    setSaving(true);
+    api
+      .noticesSetPrefs(next)
+      .then(
+        () => setPrefs(next),
+        (e) => setError(errorText(e)),
+      )
+      .finally(() => setSaving(false));
   };
+  /** Sends a sample notice; its answer is either "sent" or the refusal. */
   const test = () => {
+    if (testing) return;
     setError(null);
     setTested(false);
-    api.noticesTest().then(
-      () => setTested(true),
-      (e) => setError(errorText(e)),
-    );
+    setTesting(true);
+    api
+      .noticesTest()
+      .then(
+        () => setTested(true),
+        (e) => setError(errorText(e)),
+      )
+      .finally(() => setTesting(false));
   };
 
   return (
@@ -59,13 +75,13 @@ export function NoticesDialog({ open, onClose }: { open: boolean; onClose: () =>
         </p>
         {prefs && (
           <>
-            <Switch checked={prefs.on} label={t("notices:on")} onChange={(on) => keep({ ...prefs, on })} />
-            <Switch checked={prefs.private} disabled={!prefs.on} label={t("notices:private")} onChange={(p) => keep({ ...prefs, private: p })} />
+            <Switch checked={prefs.on} disabled={saving} label={t("notices:on")} onChange={(on) => keep({ ...prefs, on })} />
+            <Switch checked={prefs.private} disabled={saving || !prefs.on} label={t("notices:private")} onChange={(p) => keep({ ...prefs, private: p })} />
             <p className="qn-caption qn-muted" style={{ margin: 0 }}>
               {t("notices:private_hint")}
             </p>
             <div>
-              <Button icon="notifications" onClick={test}>
+              <Button icon="notifications" disabled={testing} onClick={test}>
                 {t("notices:test")}
               </Button>
             </div>

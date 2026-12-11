@@ -49,6 +49,8 @@ pub struct Notice {
 type Sink = dyn Fn(&Notice) -> Result<(), String> + Send + Sync;
 /// Whether the app's window is in focus.
 type Focus = dyn Fn() -> bool + Send + Sync;
+/// Tells the window that the thread closed a Pomodoro phase.
+type Settled = dyn Fn(&PomodoroView) + Send + Sync;
 
 /// What the notices need from the app and the window.
 #[derive(Default)]
@@ -57,6 +59,7 @@ pub struct NoticeState {
     zone: Option<(i32, Lang)>,
     sink: Option<Arc<Sink>>,
     focused: Option<Arc<Focus>>,
+    settled: Option<Arc<Settled>>,
     /// Whether the thread was started.
     worker: bool,
 }
@@ -249,16 +252,19 @@ impl Backend {
         self.notices.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Hands in how to show a notice and how to tell whether the window is
-    /// in focus.
+    /// Hands in how to show a notice, how to tell whether the window is in
+    /// focus, and how to tell the window that the thread closed a Pomodoro
+    /// phase.
     pub fn set_notice_sink(
         &self,
         sink: impl Fn(&Notice) -> Result<(), String> + Send + Sync + 'static,
         focused: impl Fn() -> bool + Send + Sync + 'static,
+        settled: impl Fn(&PomodoroView) + Send + Sync + 'static,
     ) {
         let mut st = self.notice_state();
         st.sink = Some(Arc::new(sink));
         st.focused = Some(Arc::new(focused));
+        st.settled = Some(Arc::new(settled));
     }
 
     /// The window's time zone (minutes east of UTC) and language, which the
@@ -277,8 +283,9 @@ impl Backend {
         self.with(|ws| ws.set_reminder_prefs(prefs))
     }
 
-    /// Shows a sample notice, so the person sees how one looks and the
-    /// system can ask for its permission. Fails when the system refused.
+    /// Shows a sample notice, so the person sees how one looks. When nothing
+    /// shows, the system's notification permission for the app is the place
+    /// to look. Fails when the system refused.
     pub fn notices_test(&self) -> CmdResult<()> {
         let lang = self.notice_state().zone.map_or(Lang::Pt, |(_, l)| l);
         self.show(&Notice {
@@ -326,23 +333,35 @@ impl Backend {
         let Some((offset, lang)) = self.notice_state().zone else {
             return ROUND;
         };
-        let mut next = match self.with(|ws| ws.reminders_due(now, offset)) {
-            Ok(look) => {
-                let today = Date::local(now, offset);
-                for notice in compose(&look.due, today, lang, look.prefs.private) {
-                    let _ = self.show(&notice);
-                }
-                look.next_ms
+        // Read and shown under the vault's lock, in one step: locking the
+        // vault or changing the private choice waits for these notices, so
+        // a title never shows once the vault is locked, and the batch is
+        // written with the choice read in the same look.
+        let looked = self.with(|ws| {
+            let look = ws.reminders_due(now, offset)?;
+            let today = Date::local(now, offset);
+            for notice in compose(&look.due, today, lang, look.prefs.private) {
+                let _ = self.show(&notice);
             }
-            // Locked or unreadable: nothing to show this round.
-            Err(_) => None,
-        };
+            Ok(look.next_ms)
+        });
+        // Locked or unreadable: nothing to show this round.
+        let mut next = looked.unwrap_or(None);
         if let Ok(Some((_, end))) = self.with(|ws| ws.pomodoro_end()) {
             if end > now {
                 next = Some(next.map_or(end, |n| n.min(end)));
             } else if !self.window_focused() {
                 // The window's own timer may be slowed while it is hidden.
-                let _ = self.pomodoro(offset);
+                // The window is told, so its task list shows the focus just
+                // recorded without closing the phase a second time.
+                if let Ok(view) = self.pomodoro(offset)
+                    && view.finished.is_some()
+                {
+                    let settled = self.notice_state().settled.clone();
+                    if let Some(settled) = settled {
+                        settled(&view);
+                    }
+                }
             } else {
                 // In focus, the window closes it; look again shortly in case
                 // the person leaves the window first.

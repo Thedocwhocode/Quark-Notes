@@ -416,6 +416,10 @@ export const api = {
   handoversIncoming: () => invoke<IncomingHandover[]>("handovers_incoming"),
   handoverAccept: (id: number) => invoke<void>("handover_accept", { id }),
   handoverDecline: (id: number) => invoke<void>("handover_decline", { id }),
+  /** A Pomodoro phase the vault closed while the window was out of focus,
+   * pushed from Rust. Returns an unsubscribe function. */
+  onPomodoro: async (cb: (view: PomodoroView) => void): Promise<() => void> =>
+    listen<PomodoroView>("pomodoro", (e) => cb(e.payload)),
   /** Sync status and remote changes, pushed from Rust. Returns an unsubscribe function. */
   onSync: async (cb: (e: SyncEvent) => void): Promise<() => void> =>
     listen<SyncEvent>("sync", (e) => cb(e.payload)),

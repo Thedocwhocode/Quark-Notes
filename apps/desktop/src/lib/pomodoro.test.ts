@@ -105,6 +105,25 @@ describe("usePomodoro", () => {
     expect(result.current.recorded).toBe(1);
   });
 
+  it("takes a phase the vault closed while the window was out of focus", async () => {
+    let push: (v: PomodoroView) => void = () => {};
+    const off = vi.fn();
+    const onPomodoro = vi.fn((cb: (v: PomodoroView) => void) => {
+      push = cb;
+      return Promise.resolve(off);
+    });
+    const pomodoro = vi.fn().mockResolvedValue(running(60_000));
+    const { result, onFinished, unmount } = follow({ pomodoro, onPomodoro });
+    await waitFor(() => expect(onPomodoro).toHaveBeenCalled());
+    await waitFor(() => expect(result.current.view?.timer).toBeTruthy());
+    await act(async () => push(pomodoroView({ finished: "focus" })));
+    expect(onFinished).toHaveBeenCalledWith("focus");
+    expect(result.current.recorded).toBe(1);
+    expect(result.current.view?.timer).toBeNull();
+    unmount();
+    expect(off).toHaveBeenCalled();
+  });
+
   it("tries again when the read at the end of a phase fails", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const pomodoro = vi

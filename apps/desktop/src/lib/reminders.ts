@@ -33,15 +33,20 @@ export function choiceOf(r: Reminder | null | undefined, hasTime: boolean): Remi
   return (DAY_PRESETS as readonly number[]).includes(days) ? `d${days}` : "kept";
 }
 
-/** The reminder a choice stands for; `at` is the time of a day reminder. "kept" gives
- * back `kept`, the reminder the editor opened with. */
+/** The reminder a choice stands for; `at` is the time of a day reminder (see
+ * [`timeMissing`]: an empty one is not saved). "kept" gives back `kept`, the reminder
+ * the editor opened with. */
 export function reminderOf(choice: ReminderChoice, at: string, kept: Reminder | null): Reminder | null {
   if (choice === "none") return null;
   if (choice === "kept") return kept;
   const n = Number(choice.slice(1));
   if (choice.startsWith("b")) return { before: n };
-  return n > 0 ? { at: at || DEFAULT_REMIND_AT, days: n } : { at: at || DEFAULT_REMIND_AT };
+  return n > 0 ? { at, days: n } : { at };
 }
+
+/** Whether a day reminder is chosen with its time cleared: the editor then waits for
+ * a time rather than saving one the person did not pick. */
+export const timeMissing = (choice: ReminderChoice, at: string) => choice.startsWith("d") && !at;
 
 /** Whether a reminder can fire for a task: a day is needed, and a "before" reminder
  * also needs the task's time. */

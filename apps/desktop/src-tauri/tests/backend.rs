@@ -482,6 +482,7 @@ fn the_notices_show_a_reminder_once_and_follow_the_choices() {
                 Ok(())
             },
             || false,
+            |_| {},
         );
     }
     b.create("pão de queijo às três da tarde").unwrap();

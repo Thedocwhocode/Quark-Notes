@@ -18,6 +18,7 @@ import {
   DEFAULT_REMIND_AT,
   isBefore,
   reminderOf,
+  timeMissing,
   type ReminderChoice,
   sameReminder,
 } from "../lib/reminders";
@@ -480,7 +481,13 @@ function ReminderField({
   // elsewhere stays shown, so the field never reads empty.
   if (!choices.includes(choice)) choices.push(choice);
   const reminder = reminderOf(choice, at, kept);
-  const hint = reminder && !canFire(reminder, due, time) ? (due ? t("tasks:remind_needs_time") : t("tasks:remind_needs_day")) : null;
+  const hint = timeMissing(choice, at)
+    ? t("tasks:remind_time_empty")
+    : reminder && !canFire(reminder, due, time)
+      ? due
+        ? t("tasks:remind_needs_time")
+        : t("tasks:remind_needs_day")
+      : null;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
@@ -646,6 +653,8 @@ function TaskEditor({ ctx, task: live }: { ctx: Ctx; task: Task }) {
       labels: draft.labels.split(",").map((l) => l.trim()).filter(Boolean),
       project: draft.project.trim() || null,
     };
+    // A day reminder waits for its time (the save button says so too).
+    if (timeMissing(draft.remind, draft.remindAt)) return;
     // An unchanged reminder is sent as it came, so the vault sees no edit of it.
     const remind = reminderOf(draft.remind, draft.remindAt, task.remind ?? null);
     next.remind = sameReminder(remind, task.remind) ? task.remind : remind;
@@ -693,7 +702,7 @@ function TaskEditor({ ctx, task: live }: { ctx: Ctx; task: Task }) {
       </div>
       <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
         <Button onClick={() => ctx.setEditing(null)}>{t("tasks:cancel")}</Button>
-        <Button type="submit" variant="filled" disabled={!draft.title.trim()}>
+        <Button type="submit" variant="filled" disabled={!draft.title.trim() || timeMissing(draft.remind, draft.remindAt)}>
           {t("tasks:save")}
         </Button>
       </div>
