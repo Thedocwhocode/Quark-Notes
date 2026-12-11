@@ -3,6 +3,7 @@ import { applyTokens, DarkContext, Progress } from "./ui";
 import type { Api } from "./lib/api";
 import { ApiContext } from "./lib/context";
 import { useT } from "./i18n";
+import { useNoticeZone } from "./lib/reminders";
 import type { VaultStatus } from "./lib/types";
 import { CreateVault, LinkDevice, Recover, Unlock } from "./screens/Vault";
 import { WorkspaceScreen } from "./screens/Workspace";
@@ -23,8 +24,9 @@ function usePrefersDark(): boolean {
 /** The app's root: picks the screen from the vault's status (create or link, unlock or
  * recover, or the workspace) and gives every screen the API and the theme. */
 export function App({ api }: { api: Api }) {
-  const { t } = useT();
+  const { t, locale } = useT();
   const dark = usePrefersDark();
+  useNoticeZone(api, locale);
   const [status, setStatus] = useState<VaultStatus | null>(null);
   const [recovering, setRecovering] = useState(false);
   const [linking, setLinking] = useState(false);

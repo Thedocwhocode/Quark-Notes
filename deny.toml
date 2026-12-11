@@ -48,6 +48,14 @@ ignore = [
     { id = "RUSTSEC-2023-0089", reason = "atomic-polyfill: só em alvos sem atômicos, não usados" },
     { id = "RUSTSEC-2024-0436", reason = "paste: macro de compilação do candle, sem falha conhecida" },
     { id = "RUSTSEC-2026-0543", reason = "chrono: via zxcvbn, sem falha conhecida" },
+    # zvariant, zvariant_derive e zbus_names viraram partes do próprio zbus
+    # a partir da versão 6 (aviso de 10/12/2026), sem falha conhecida. O
+    # plugin de avisos do Tauri (tauri-plugin-notification 2.8.1, a mais
+    # nova estável) ainda usa o zbus 5 no Linux, para tocar o som do aviso.
+    # Sai quando o plugin passar para o zbus 6.
+    { id = "RUSTSEC-2026-0370", reason = "zvariant: via zbus 5 do plugin de avisos, sem falha conhecida" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names: via zbus 5 do plugin de avisos, sem falha conhecida" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: via zbus 5 do plugin de avisos, sem falha conhecida" },
     # pin-project-lite: todas as versões 0.2.7 a 0.2.18 foram retiradas em
     # 2/12/2026 por um erro da macro que aceitava sintaxe que deveria
     # recusar (o código das nossas dependências não usa essa sintaxe). A

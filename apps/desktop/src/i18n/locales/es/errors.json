@@ -159,5 +159,6 @@
   "reference_grobid_unreachable": "No se pudo hablar con GROBID en {{server}}. Comprueba que esté funcionando en esa dirección. No se cambió nada.",
   "reference_grobid_busy": "GROBID en {{server}} está ocupado con otros archivos. Vuelve a intentarlo en un momento.",
   "reference_grobid_nothing": "GROBID en {{server}} no encontró la cabecera del artículo en esas páginas. No se cambió nada.",
-  "reference_grobid_unreadable": "La respuesta de GROBID en {{server}} no se pudo leer. No se cambió nada."
+  "reference_grobid_unreadable": "La respuesta de GROBID en {{server}} no se pudo leer. No se cambió nada.",
+  "notice_failed": "El sistema no mostró el aviso: {{detail}}"
 }

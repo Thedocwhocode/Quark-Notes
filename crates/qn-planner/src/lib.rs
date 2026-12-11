@@ -18,6 +18,7 @@
 //!   arrastada muda, e a lista é redistribuída quando o vão se esgota.
 //! - [`pomodoro`]: o relógio do Pomodoro, que guarda instantes e não
 //!   segundos contados, e o registro de cada foco.
+//! - [`reminder`]: o lembrete de uma tarefa e o instante em que toca.
 
 pub mod checklist;
 pub mod date;
@@ -26,6 +27,7 @@ pub mod model;
 pub mod pomodoro;
 pub mod quick;
 pub mod rank;
+pub mod reminder;
 pub mod repeat;
 mod words;
 
@@ -34,6 +36,7 @@ pub use filter::{Filter, FilterError};
 pub use model::{Completion, Priority, Task};
 pub use pomodoro::{Clock, FocusRecord, Phase, PomodoroError};
 pub use quick::{Issue, QuickTask};
+pub use reminder::Reminder;
 pub use repeat::{Every, Repeat};
 
 /// Idioma de quem escreve. Decide só duas coisas: a ordem do dia e do mês

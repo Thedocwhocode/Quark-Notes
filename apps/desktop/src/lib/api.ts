@@ -46,6 +46,7 @@ import type {
   PomodoroPhase,
   PomodoroSettings,
   PomodoroView,
+  ReminderPrefs,
   TaskMove,
   CanvasElement,
   Contact,
@@ -270,6 +271,12 @@ export const api = {
   /** A focus stopped early keeps the whole minutes already focused. */
   pomodoroStop: () => invoke<PomodoroView>("pomodoro_stop", { offsetMin: offsetMin() }),
   pomodoroSet: (settings: PomodoroSettings) => invoke<void>("pomodoro_set", { settings }),
+  /** The window's time zone and language, which the system notices use. */
+  noticesZone: (lang: string) => invoke<void>("notices_zone", { offsetMin: offsetMin(), lang }),
+  noticesPrefs: () => invoke<ReminderPrefs>("notices_prefs"),
+  noticesSetPrefs: (prefs: ReminderPrefs) => invoke<void>("notices_set_prefs", { prefs }),
+  /** Shows a sample notice; rejects when the system refused it. */
+  noticesTest: () => invoke<void>("notices_test"),
   memoryList: () => invoke<Fact[]>("memory_list"),
   memoryAdd: (text: string) => invoke<Fact>("memory_add", { text }),
   memoryEdit: (id: string, text: string) => invoke<Fact>("memory_edit", { id, text }),
@@ -409,6 +416,10 @@ export const api = {
   handoversIncoming: () => invoke<IncomingHandover[]>("handovers_incoming"),
   handoverAccept: (id: number) => invoke<void>("handover_accept", { id }),
   handoverDecline: (id: number) => invoke<void>("handover_decline", { id }),
+  /** A Pomodoro phase the vault closed while the window was out of focus,
+   * pushed from Rust. Returns an unsubscribe function. */
+  onPomodoro: async (cb: (view: PomodoroView) => void): Promise<() => void> =>
+    listen<PomodoroView>("pomodoro", (e) => cb(e.payload)),
   /** Sync status and remote changes, pushed from Rust. Returns an unsubscribe function. */
   onSync: async (cb: (e: SyncEvent) => void): Promise<() => void> =>
     listen<SyncEvent>("sync", (e) => cb(e.payload)),

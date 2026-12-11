@@ -5,6 +5,7 @@ import { TasksView } from "./TasksView";
 import { todayIso } from "../lib/tasks";
 import { fakeApi } from "../test/app";
 import { drag, task } from "../test/tasks";
+import { pickSelect } from "../test/select";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
 import type { NoteSummary, QuickTask, Task, TaskList } from "../lib/types";
@@ -136,6 +137,66 @@ describe("tasks tab", () => {
     fireEvent.input(within(form).getByShadowLabelText("Título"), { target: { value: "Ler tudo" } });
     fireEvent.click(within(form).getByShadowRole("button", { name: "Salvar" }));
     await waitFor(() => expect(tasksUpdate).toHaveBeenCalledWith(t, expect.objectContaining({ title: "Ler tudo", priority: "p4" })));
+  });
+
+  it("sets a reminder fit for the task and shows it with a bell", async () => {
+    const t = task("a", { title: "Banca", due: "2026-12-20", at: "14:00" });
+    const tasksUpdate = vi.fn((_shown: Task, x: Task) => Promise.resolve(x));
+    show({ tasks: [t], projects: [], focus_min: {}, day: DAY }, { tasksUpdate });
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Banca" }));
+    const form = await screen.findByRole("form", { name: "Editar \"Banca\"" });
+    // A task with a time is offered minutes before it.
+    await waitFor(() => expect(form.querySelectorAll('md-outlined-select[aria-label="Lembrete"] md-select-option')).toHaveLength(8));
+    await pickSelect(form, "b15", 'md-outlined-select[aria-label="Lembrete"]');
+    fireEvent.click(within(form).getByShadowRole("button", { name: "Salvar" }));
+    await waitFor(() => expect(tasksUpdate).toHaveBeenCalledWith(t, expect.objectContaining({ remind: { before: 15 } })));
+  });
+
+  it("offers a day reminder at a time for a task with only a day, and warns when it cannot fire", async () => {
+    const t = task("a", { title: "Prova", due: "2026-12-20" });
+    const tasksUpdate = vi.fn((_shown: Task, x: Task) => Promise.resolve(x));
+    show({ tasks: [t], projects: [], focus_min: {}, day: DAY }, { tasksUpdate });
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Prova" }));
+    const form = await screen.findByRole("form", { name: "Editar \"Prova\"" });
+    await waitFor(() => expect(form.querySelectorAll('md-outlined-select[aria-label="Lembrete"] md-select-option')).toHaveLength(5));
+    await pickSelect(form, "d1", 'md-outlined-select[aria-label="Lembrete"]');
+    // A cleared time is not saved as some other time: the editor waits for one.
+    fireEvent.input(await within(form).findByLabelText("Hora do lembrete"), { target: { value: "" } });
+    expect(await within(form).findByShadowText("Escolha a hora do lembrete.")).toBeTruthy();
+    await waitFor(() => expect((within(form).getByShadowRole("button", { name: "Salvar" }).getRootNode() as ShadowRoot).host).toHaveProperty("disabled", true));
+    fireEvent.input(within(form).getByLabelText("Hora do lembrete"), { target: { value: "07:30" } });
+    // Clearing the day leaves the reminder nothing to count from.
+    fireEvent.input(within(form).getByLabelText("Data"), { target: { value: "" } });
+    expect(await within(form).findByShadowText("O lembrete só vale com uma data.")).toBeTruthy();
+    fireEvent.input(within(form).getByLabelText("Data"), { target: { value: "2026-12-20" } });
+    fireEvent.click(within(form).getByShadowRole("button", { name: "Salvar" }));
+    await waitFor(() => expect(tasksUpdate).toHaveBeenCalledWith(t, expect.objectContaining({ remind: { at: "07:30", days: 1 } })));
+  });
+
+  it("keeps a reminder set elsewhere and sends it unchanged", async () => {
+    const remind = { before: 45 };
+    const t = task("a", { title: "Ler", due: "2026-12-20", remind });
+    const tasksUpdate = vi.fn((_shown: Task, x: Task) => Promise.resolve(x));
+    show({ tasks: [t], projects: [], focus_min: {}, day: DAY }, { tasksUpdate });
+    // Minutes before a time the task lacks: no bell, since it cannot fire.
+    await screen.findByShadowRole("button", { name: "Ler" });
+    expect(screen.queryByShadowLabelText("Lembrete: 45 minutos antes")).toBeNull();
+    fireEvent.click(screen.getByShadowRole("button", { name: "Ler" }));
+    const form = await screen.findByRole("form", { name: "Editar \"Ler\"" });
+    expect(await within(form).findByShadowText("Este lembrete conta a partir da hora da tarefa: escolha uma hora para ele valer.")).toBeTruthy();
+    fireEvent.input(within(form).getByShadowLabelText("Título"), { target: { value: "Ler mais" } });
+    fireEvent.click(within(form).getByShadowRole("button", { name: "Salvar" }));
+    await waitFor(() => expect(tasksUpdate).toHaveBeenCalledWith(t, expect.objectContaining({ title: "Ler mais" })));
+    expect(tasksUpdate.mock.calls[0][1].remind).toBe(remind);
+  });
+
+  it("shows a reminder that can fire as a bell chip and opens the notice choices", async () => {
+    const noticesPrefs = vi.fn(() => Promise.resolve({ on: true, private: false }));
+    show({ tasks: [task("a", { title: "Banca", due: "2026-12-20", at: "14:00", remind: { before: 120 } }), task("b", { title: "Prova", due: "2026-12-21", remind: { at: "09:00", days: 1 } })], projects: [], focus_min: {}, day: DAY }, { noticesPrefs });
+    expect(await screen.findByShadowText("2 horas antes")).toBeTruthy();
+    expect(screen.getByShadowText("1 dia antes, às 09:00")).toBeTruthy();
+    fireEvent.click(screen.getByShadowRole("button", { name: "Avisos do sistema" }));
+    expect(await screen.findByShadowRole("switch", { name: "Mostrar avisos do sistema" })).toBeTruthy();
   });
 
   it("restores and deletes for good from the trash", async () => {

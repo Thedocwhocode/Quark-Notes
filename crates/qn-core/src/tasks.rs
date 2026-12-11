@@ -27,6 +27,10 @@
 //! Each finished focus is a record of its own: `t:<id>:f:<cycle>` on the
 //! task it was linked to, or `f:<cycle>` when it had none (see
 //! [`pomodoro`]).
+//!
+//! A task's reminder is one more field (`t:<id>:remind`); what fires it,
+//! and the mark of what was already shown, stay on the device (see
+//! [`reminders`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -39,7 +43,9 @@ use serde_json::{Map, Value};
 use crate::{CoreError, Result, Workspace, new_id};
 
 mod pomodoro;
+mod reminders;
 pub use pomodoro::{FocusDay, PomodoroView, TimerView};
+pub use reminders::{CATCH_UP_MS, DueReminder, ReminderPrefs, RemindersDue};
 
 /// Prefix of a task's field keys: `t:<id>:<field>`.
 const TASK: &str = "t:";
@@ -856,7 +862,14 @@ impl Workspace {
         {
             self.linkable_note(link)?;
         }
+        // A reminder set (or moved by a new day or time) counts from now:
+        // one whose moment is already past never fires.
+        let reminder_moved = task.remind.is_some()
+            && (old.remind, old.due, old.at) != (task.remind, task.due, task.at);
         self.save_tasks(&[(list, Some(old), task.clone())])?;
+        if reminder_moved {
+            self.arm_reminder(&task.id, crate::now_ms())?;
+        }
         Ok(task)
     }
 

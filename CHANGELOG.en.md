@@ -11,6 +11,15 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.74: task reminders
+
+- **A task can now remind you.** The task editor has a "Reminder" field. If the task has a time, choose at the time, 5, 15 or 30 minutes before, 1 or 2 hours before, or 1 day before. If it has only a date, choose on the day, 1 or 2 days before or 1 week before, at a time of day (09:00 unless you change it). The notice comes from the system itself, like any other program's, even with the window minimized and offline. It is the bedside alarm next to the planner: the planner keeps the appointment, the alarm rings at the right time.
+- **A bell shows which tasks will remind you.** In the list, a task with a reminder gets a bell with "15 minutes before" or "1 day before, at 09:00". A reminder that cannot ring, such as "minutes before" on a task with no time, gets no bell, and the editor explains what is missing.
+- **The end of a Pomodoro phase notifies you even with the window hidden.** If you are in another program when a focus or break ends, a system notice arrives ("Focus done. Time for a break."). With the window in focus, only the tab's own notice remains.
+- **Notices are set per device.** The bell at the top of the Tasks tab opens "System notices": turn notices off, hide the task's text (the notice drops the title and project: it shows only the day and time, or, for several tasks, only how many; handy when others see your screen) and "Test notice", which shows a sample. If the sample does not appear, check Quark Notes' notification permission in the system settings. The choice applies only to this device.
+- **No notice arrives twice, and no flood after days closed.** Each device notes how far it has already notified. Opening the app after a while closed brings only the last 24 hours of reminders, and more than three at once become one notice ("5 reminders"). It is the night porter checking the list each round and knocking only on the doors that came due since the last one.
+- **No need to update the server and devices together.** The reminder is a new task field that an app on v0.9.73 simply ignores and keeps. The sync protocol stays at version 16.
+
 ### v0.9.73: table notes
 
 - **Table notes are here.** "New table", in the note list, opens a simple spreadsheet inside your vault: columns with a name and a type (text, number, date, select or checkbox) and up to 10,000 rows and 50 columns per table. Click a cell to write; Enter saves. A number takes a decimal comma ("3,5"), a date shows the day in your language and a checkbox flips with one click. It is the squared notebook next to the lined one: the same lock, another way to take notes, good for logging readings, tracking experiments or listing sources.

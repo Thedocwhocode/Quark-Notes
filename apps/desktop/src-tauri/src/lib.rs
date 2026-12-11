@@ -9,6 +9,7 @@ pub mod locale;
 #[cfg(feature = "microfone")]
 mod mic;
 pub mod msg;
+pub mod notices;
 pub mod semantic;
 pub mod sync;
 pub mod tasks;
@@ -834,6 +835,27 @@ async fn pomodoro_stop(b: B<'_>, offset_min: i32) -> CmdResult<qn_core::Pomodoro
 async fn pomodoro_set(b: B<'_>, settings: qn_core::planner::pomodoro::Settings) -> CmdResult<()> {
     blocking(&b, move |b| b.pomodoro_set(settings)).await
 }
+/// The window's time zone and language, for the system notices
+/// (`notices.rs`); the window says it when it opens, each minute and on focus.
+#[tauri::command]
+fn notices_zone(b: B<'_>, offset_min: i32, lang: String) {
+    b.notices_zone(offset_min, &lang);
+}
+/// This device's choices for the system notices.
+#[tauri::command]
+async fn notices_prefs(b: B<'_>) -> CmdResult<qn_core::ReminderPrefs> {
+    blocking(&b, |b| b.notices_prefs()).await
+}
+/// Keeps this device's choices for the system notices.
+#[tauri::command]
+async fn notices_set_prefs(b: B<'_>, prefs: qn_core::ReminderPrefs) -> CmdResult<()> {
+    blocking(&b, move |b| b.notices_set_prefs(prefs)).await
+}
+/// Shows a sample system notice.
+#[tauri::command]
+async fn notices_test(b: B<'_>) -> CmdResult<()> {
+    blocking(&b, |b| b.notices_test()).await
+}
 /// Everything the assistant remembers, newest first.
 #[tauri::command]
 async fn memory_list(b: B<'_>) -> CmdResult<Vec<qn_core::Fact>> {
@@ -1173,6 +1195,9 @@ pub fn run() {
     // nosemgrep: rust.lang.security.current-exe.current-exe
     qn_leitor::use_helper(std::env::current_exe().unwrap_or_default());
     tauri::Builder::default()
+        // System notices are shown only from Rust (`notices.rs`); the window
+        // has no notification permission of its own.
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let dir: std::path::PathBuf = match std::env::var_os("QUARK_NOTES_DIR") {
                 Some(d) => d.into(),
@@ -1200,6 +1225,31 @@ pub fn run() {
             backend.set_ask_notifier(move |e| {
                 let _ = handle.emit("pergunta", e);
             });
+            let shown = app.handle().clone();
+            let window = app.handle().clone();
+            let settled = app.handle().clone();
+            backend.set_notice_sink(
+                move |n| {
+                    use tauri_plugin_notification::NotificationExt;
+                    shown
+                        .notification()
+                        .builder()
+                        .title(&n.title)
+                        .body(&n.body)
+                        .show()
+                        .map_err(|e| e.to_string())
+                },
+                move || {
+                    window
+                        .get_webview_window("main")
+                        .and_then(|w| w.is_focused().ok())
+                        .unwrap_or(false)
+                },
+                move |view| {
+                    let _ = settled.emit("pomodoro", view);
+                },
+            );
+            backend.start_notices();
             app.manage(backend);
             Ok(())
         })
@@ -1306,6 +1356,10 @@ pub fn run() {
             pomodoro_resume,
             pomodoro_stop,
             pomodoro_set,
+            notices_zone,
+            notices_prefs,
+            notices_set_prefs,
+            notices_test,
             memory_list,
             memory_add,
             memory_edit,

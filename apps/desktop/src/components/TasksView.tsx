@@ -8,8 +8,21 @@ import { useEffect, useMemo, useRef, useState, type Dispatch, type DragEvent, ty
 import { Alert, Button, Checkbox, Chip, IconButton, Segmented, Select, TextField } from "../ui";
 import { useApi } from "../lib/context";
 import { type Run, useDayLabel, useTaskList } from "../lib/taskList";
-import { getLocale, useT } from "../i18n";
-import type { NewTaskPlace, Priority, ProjectView, QuickTask, Task, TaskMove } from "../lib/types";
+import { getLocale, type I18n, useT } from "../i18n";
+import type { NewTaskPlace, Priority, ProjectView, QuickTask, Reminder, Task, TaskMove } from "../lib/types";
+import {
+  BEFORE_PRESETS,
+  canFire,
+  choiceOf,
+  DAY_PRESETS,
+  DEFAULT_REMIND_AT,
+  isBefore,
+  reminderOf,
+  timeMissing,
+  type ReminderChoice,
+  sameReminder,
+} from "../lib/reminders";
+import { NoticesDialog } from "./NoticesDialog";
 import {
   boardColumns,
   childrenMap,
@@ -90,6 +103,7 @@ export function TasksView({ version, onOpenNote }: { version: number; onOpenNote
   const [editing, setEditing] = useState<string | null>(null);
   const [addingTo, setAddingTo] = useState<string | null>(null);
   const [newProject, setNewProject] = useState<string | null>(null);
+  const [notices, setNotices] = useState(false);
   const dragging = useRef<string | null>(null);
 
   // Kept the same between renders until the list changes, so what depends on it is not redone.
@@ -163,7 +177,9 @@ export function TasksView({ version, onOpenNote }: { version: number; onOpenNote
               ]}
             />
           )}
+          <IconButton icon="notifications" label={t("notices:open")} onClick={() => setNotices(true)} />
         </div>
+        <NoticesDialog open={notices} onClose={() => setNotices(false)} />
         {view.kind !== "done" && view.kind !== "trash" && <QuickEntry place={place} run={run} />}
         {error && <Alert severity="error">{error}</Alert>}
         {list && <Body ctx={ctx} view={view} project={project} />}
@@ -360,6 +376,9 @@ function TaskLine({ ctx, task, siblings, onStep }: { ctx: Ctx; task: Task; sibli
         {task.due && <Chip label={dayLabel(task.due, ctx.today) + (task.at ? ` ${task.at}` : "")} tone={isOverdue(task, ctx.today) ? "error" : undefined} />}
         {task.priority !== "p4" && <Chip label={task.priority.toUpperCase()} tone={task.priority === "p1" ? "error" : task.priority === "p2" ? "warning" : "primary"} />}
         {task.repeat && <Chip label={t("tasks:repeats")} />}
+        {task.remind && !done && !inTrash && canFire(task.remind, task.due, task.at) && (
+          <ReminderChip reminder={task.remind} />
+        )}
         {task.project && <Chip label={`#${task.project}`} outlined />}
         {(task.labels ?? []).map((l) => (
           <Chip key={l} label={`@${l}`} outlined />
@@ -396,6 +415,86 @@ function TaskLine({ ctx, task, siblings, onStep }: { ctx: Ctx; task: Task; sibli
           <IconButton size="small" icon="delete" tone="error" label={t("tasks:trash_label", { title: task.title })} onClick={() => void ctx.run(() => api.tasksTrash(task.id, todayIso()))} />
         </div>
       )}
+    </div>
+  );
+}
+
+/** A task's reminder, with a bell: "15 minutes before", "1 day before, at 09:00". */
+function ReminderChip({ reminder }: { reminder: Reminder }) {
+  const { t } = useT();
+  const text = useReminderText()(reminder);
+  return <Chip icon="notifications" label={text} title={t("tasks:remind_chip", { text })} aria-label={t("tasks:remind_chip", { text })} outlined />;
+}
+
+/** How a reminder reads: "At the time", "2 hours before", "On the day, at 09:00". */
+function useReminderText(): (r: Reminder) => string {
+  const { t } = useT();
+  return (r) => {
+    if (isBefore(r)) {
+      const n = r.before;
+      if (n === 0) return t("tasks:remind_at_time");
+      if (n % 1440 === 0) return t("tasks:remind_days", { count: n / 1440 });
+      if (n % 60 === 0) return t("tasks:remind_hours", { count: n / 60 });
+      return t("tasks:remind_minutes", { count: n });
+    }
+    return t("tasks:remind_with_time", { when: dayWords(t, r.days ?? 0), at: r.at });
+  };
+}
+
+/** "On the day" or "N days before". */
+const dayWords = (t: I18n["t"], days: number) =>
+  days === 0 ? t("tasks:remind_on_day") : t("tasks:remind_days", { count: days });
+
+/** The editor's reminder: a list fit for the task (minutes before its time, or a time
+ * some days before its day), the time of a day reminder, and a hint when the reminder
+ * cannot fire as the task stands. A reminder from another device that is not on the
+ * list shows as it is and is kept unless changed. */
+function ReminderField({
+  choice,
+  at,
+  kept,
+  due,
+  time,
+  onChoice,
+  onAt,
+}: {
+  choice: ReminderChoice;
+  at: string;
+  /** The reminder the editor opened with. */
+  kept: Reminder | null;
+  due: string;
+  time: string;
+  onChoice: (c: ReminderChoice) => void;
+  onAt: (at: string) => void;
+}) {
+  const { t } = useT();
+  const text = useReminderText();
+  const label = (c: ReminderChoice): string => {
+    if (c === "none") return t("tasks:remind_none");
+    if (c === "kept") return kept ? text(kept) : t("tasks:remind_none");
+    const n = Number(c.slice(1));
+    return c.startsWith("b") ? text({ before: n }) : dayWords(t, n);
+  };
+  const presets: ReminderChoice[] = time ? BEFORE_PRESETS.map((n) => `b${n}` as const) : DAY_PRESETS.map((n) => `d${n}` as const);
+  const choices: ReminderChoice[] = ["none", ...presets];
+  // A choice of the other list (the time was just set or cleared) or one kept from
+  // elsewhere stays shown, so the field never reads empty.
+  if (!choices.includes(choice)) choices.push(choice);
+  const reminder = reminderOf(choice, at, kept);
+  const hint = timeMissing(choice, at)
+    ? t("tasks:remind_time_empty")
+    : reminder && !canFire(reminder, due, time)
+      ? due
+        ? t("tasks:remind_needs_time")
+        : t("tasks:remind_needs_day")
+      : null;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+        <Select dense aria-label={t("tasks:remind_label")} value={choice} onChange={onChoice} options={choices.map((c) => ({ value: c, label: label(c) }))} />
+        {choice.startsWith("d") && <NativeField label={t("tasks:remind_time")} type="time" value={at} onValue={onAt} />}
+      </div>
+      {hint && <span className="qn-caption qn-muted">{hint}</span>}
     </div>
   );
 }
@@ -536,6 +635,8 @@ function TaskEditor({ ctx, task: live }: { ctx: Ctx; task: Task }) {
     priority: task.priority,
     labels: (task.labels ?? []).join(", "),
     project: task.project ?? "",
+    remind: choiceOf(task.remind, !!task.at),
+    remindAt: task.remind && !isBefore(task.remind) ? task.remind.at : DEFAULT_REMIND_AT,
   });
   const set = (field: keyof typeof draft) => (value: string) => setDraft((d) => ({ ...d, [field]: value }));
   const save = async (e: FormEvent) => {
@@ -552,6 +653,11 @@ function TaskEditor({ ctx, task: live }: { ctx: Ctx; task: Task }) {
       labels: draft.labels.split(",").map((l) => l.trim()).filter(Boolean),
       project: draft.project.trim() || null,
     };
+    // A day reminder waits for its time (the save button says so too).
+    if (timeMissing(draft.remind, draft.remindAt)) return;
+    // An unchanged reminder is sent as it came, so the vault sees no edit of it.
+    const remind = reminderOf(draft.remind, draft.remindAt, task.remind ?? null);
+    next.remind = sameReminder(remind, task.remind) ? task.remind : remind;
     // Closes only this editor: another one opened while saving stays, with its draft.
     if (await ctx.run(() => api.tasksUpdate(task, next))) ctx.setEditing((open) => (open === task.id ? null : open));
   };
@@ -570,6 +676,15 @@ function TaskEditor({ ctx, task: live }: { ctx: Ctx; task: Task }) {
           options={PRIORITIES.map((p) => ({ value: p, label: t(`tasks:priority_${p}`) }))}
         />
       </div>
+      <ReminderField
+        choice={draft.remind}
+        at={draft.remindAt}
+        kept={task.remind ?? null}
+        due={draft.due}
+        time={draft.due ? draft.at : ""}
+        onChoice={(c) => setDraft((d) => ({ ...d, remind: c }))}
+        onAt={set("remindAt")}
+      />
       {live.link && (
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
           <span className="qn-caption qn-muted">{t("notetasks:linked_to")}</span>
@@ -587,7 +702,7 @@ function TaskEditor({ ctx, task: live }: { ctx: Ctx; task: Task }) {
       </div>
       <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
         <Button onClick={() => ctx.setEditing(null)}>{t("tasks:cancel")}</Button>
-        <Button type="submit" variant="filled" disabled={!draft.title.trim()}>
+        <Button type="submit" variant="filled" disabled={!draft.title.trim() || timeMissing(draft.remind, draft.remindAt)}>
           {t("tasks:save")}
         </Button>
       </div>

@@ -159,5 +159,6 @@
   "reference_grobid_unreachable": "Could not reach GROBID at {{server}}. Check that it is running at that address. Nothing was changed.",
   "reference_grobid_busy": "GROBID at {{server}} is busy with other files. Try again in a moment.",
   "reference_grobid_nothing": "GROBID at {{server}} found no article header in those pages. Nothing was changed.",
-  "reference_grobid_unreadable": "The answer from GROBID at {{server}} could not be read. Nothing was changed."
+  "reference_grobid_unreadable": "The answer from GROBID at {{server}} could not be read. Nothing was changed.",
+  "notice_failed": "The system did not show the notice: {{detail}}"
 }

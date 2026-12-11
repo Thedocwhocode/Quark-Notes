@@ -122,7 +122,7 @@ impl Backend {
     /// recorded. `offset_min` is the window's time zone, minutes east of
     /// UTC.
     pub fn pomodoro(&self, offset_min: i32) -> CmdResult<PomodoroView> {
-        self.change(|ws| ws.pomodoro(now_ms(), offset_min))
+        self.seen(self.change(|ws| ws.pomodoro(now_ms(), offset_min)))
     }
 
     /// Starts a phase, a focus optionally on an open task.
@@ -132,22 +132,32 @@ impl Backend {
         task: Option<String>,
         offset_min: i32,
     ) -> CmdResult<PomodoroView> {
-        self.change(|ws| ws.pomodoro_start(phase, task, now_ms(), offset_min))
+        self.seen(self.change(|ws| ws.pomodoro_start(phase, task, now_ms(), offset_min)))
     }
 
     /// Pauses the phase running.
     pub fn pomodoro_pause(&self, offset_min: i32) -> CmdResult<PomodoroView> {
-        self.change(|ws| ws.pomodoro_pause(now_ms(), offset_min))
+        self.seen(self.change(|ws| ws.pomodoro_pause(now_ms(), offset_min)))
     }
 
     /// Resumes the phase paused.
     pub fn pomodoro_resume(&self, offset_min: i32) -> CmdResult<PomodoroView> {
-        self.change(|ws| ws.pomodoro_resume(now_ms(), offset_min))
+        self.seen(self.change(|ws| ws.pomodoro_resume(now_ms(), offset_min)))
     }
 
     /// Stops the phase; a focus keeps the whole minutes already focused.
     pub fn pomodoro_stop(&self, offset_min: i32) -> CmdResult<PomodoroView> {
-        self.change(|ws| ws.pomodoro_stop(now_ms(), offset_min))
+        self.seen(self.change(|ws| ws.pomodoro_stop(now_ms(), offset_min)))
+    }
+
+    /// Passes a Pomodoro view on, first showing a system notice for a
+    /// phase that ended in that call (see `notices.rs`). Whoever closes the
+    /// phase, the window or the notices' thread, the notice comes once.
+    fn seen(&self, view: CmdResult<PomodoroView>) -> CmdResult<PomodoroView> {
+        if let Ok(v) = &view {
+            self.after_pomodoro(v);
+        }
+        view
     }
 
     /// Sets the Pomodoro's times (each clamped into its range).

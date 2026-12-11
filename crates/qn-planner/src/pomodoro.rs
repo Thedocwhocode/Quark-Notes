@@ -128,7 +128,7 @@ impl Timer {
     }
 
     /// O instante em que termina, se não for pausada de novo.
-    fn ends_ms(&self) -> i64 {
+    pub fn ends_ms(&self) -> i64 {
         self.started_ms
             .saturating_add(self.paused_ms.max(0))
             .saturating_add(self.length_ms())

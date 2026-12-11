@@ -68,6 +68,7 @@ import mic from "@material-symbols/svg-400/outlined/mic.svg?raw";
 import moreHoriz from "@material-symbols/svg-400/outlined/more_horiz.svg?raw";
 import nearMe from "@material-symbols/svg-400/outlined/near_me.svg?raw";
 import notes from "@material-symbols/svg-400/outlined/notes.svg?raw";
+import notifications from "@material-symbols/svg-400/outlined/notifications.svg?raw";
 import pause from "@material-symbols/svg-400/outlined/pause.svg?raw";
 import panTool from "@material-symbols/svg-400/outlined/pan_tool.svg?raw";
 import playArrow from "@material-symbols/svg-400/outlined/play_arrow.svg?raw";
@@ -161,6 +162,7 @@ export const icons = {
   "more_horiz": moreHoriz,
   "near_me": nearMe,
   "notes": notes,
+  "notifications": notifications,
   "pan_tool": panTool,
   "pause": pause,
   "picture_as_pdf": pictureAsPdf,

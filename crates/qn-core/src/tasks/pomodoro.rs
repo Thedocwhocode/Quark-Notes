@@ -139,6 +139,19 @@ impl Workspace {
             .unwrap_or_default())
     }
 
+    /// When the phase running on this device's clock ends, with the phase,
+    /// or `None` when no phase runs or it is paused. Only reads: nothing is
+    /// settled or recorded, so the reminder clock (`docs/PLANEJADOR.md`,
+    /// section 12) can tell the system the phase ended without taking that
+    /// over from the window.
+    pub fn pomodoro_end(&self) -> Result<Option<(Phase, i64)>> {
+        Ok(self
+            .pomodoro_clock()?
+            .timer
+            .filter(|t| t.paused_at.is_none())
+            .map(|t| (t.phase, t.ends_ms())))
+    }
+
     /// Keeps this device's clock.
     fn save_pomodoro_clock(&self, clock: &Clock) -> Result<()> {
         Ok(self.store.set_meta(CLOCK, &serde_json::to_vec(clock)?)?)
