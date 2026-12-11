@@ -230,6 +230,45 @@ export interface ImportReport {
   duplicates: number;
 }
 
+/** One reference of the library, as "Conferir referências" names it. */
+export interface CiteRef {
+  /** The note that holds the record. */
+  note: string;
+  /** The key a `.cite` uses for it. */
+  key: string;
+  title: string;
+}
+
+/** A field the ABNT asks for, as the checker names it. */
+export type CiteField =
+  | "title"
+  | "container"
+  | "issued"
+  | "volume_or_issue"
+  | "pages"
+  | "place"
+  | "publisher"
+  | "genre"
+  | "address"
+  | "accessed";
+
+/** What "Conferir referências" found in a note's text (phase 15, deliverable 2). */
+export interface CitationCheck {
+  /** `.cite` keys in the text, repeats included. */
+  uses: number;
+  /** Different keys. */
+  keys: number;
+  /** Keys no reference of the vault has; `suggestion` is the one key that
+   * differs only in case or accents. Lines are capped, `uses` is not. */
+  unknown: { key: string; lines: number[]; uses: number; suggestion: string | null }[];
+  /** Keys two or more references share. */
+  shared: { key: string; lines: number[]; uses: number; notes: CiteRef[] }[];
+  /** Cited references missing ABNT fields, or with no DOI in their DOI field. */
+  incomplete: (CiteRef & { missing: CiteField[]; bad_doi: boolean })[];
+  /** References of the chosen folder the text never cites. */
+  uncited: CiteRef[];
+}
+
 export interface NoteContent {
   note: NoteSummary;
   body: string;

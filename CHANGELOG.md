@@ -9,6 +9,28 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.80] - 2026-12-11
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Conferir referências antes de entregar.** Na barra de uma nota de texto, o botão "Conferir referências" lê cada `.cite {chave}` do texto e compara com a sua biblioteca. É o orientador que lê o rascunho com a lista de referências ao lado: aponta a chave que não existe (com a linha onde ela está), a chave usada por duas referências, e a referência citada que está sem o que a ABNT pede (páginas de um artigo, editora e local de um livro, tipo de trabalho de uma tese, data de acesso de uma página da internet) ou com um DOI que não é DOI. Quando a chave só difere em maiúsculas ou acentos ("Lima2019" no lugar de "lima2019"), ele sugere a certa.
+- **O que ficou de fora.** Escolha uma pasta na janela e ela lista também as referências dessa pasta (e das pastas dentro dela) que o texto nunca cita.
+- **Um clique abre a referência.** Cada referência da lista abre a nota dela, para você completar o que falta.
+- **Só lê.** A conferência não muda o texto nem a biblioteca, não usa a internet (o DOI é conferido só pelo formato) e não muda nada na sincronização.
+
+### Adicionado
+
+- `crates/qn-cite/src/check.rs`: `cite_uses` acha cada chave de `.cite {a, b}` com a linha, fora de blocos de código cercados (``` e ~~~; só uma cerca do mesmo caractere e pelo menos do mesmo tamanho fecha o bloco), de código em linha (uma crase sozinha não abre código, como no CommonMark), de `\.cite` escapado e de `.cite` colado a uma palavra; `.citeall` não conta. `missing_fields` diz os campos que faltam por tipo de obra, pelos elementos essenciais da NBR 6023 resumidos por nós (a norma não é copiada): título sempre; data para tudo menos página da internet (uma data escrita como texto, "no prelo", vale); artigo: periódico, volume ou número, páginas; livro e relatório: local e editora; capítulo: livro, local, editora e páginas; tese: tipo (`genre`), instituição e local; evento: nome do evento (ou `event-title`) e páginas; página, preprint e conjunto de dados: endereço ou DOI; quem tem endereço precisa da data de acesso. Autoria não é exigida: obra sem autor entra pelo título. Tipos CSL sem nome próprio contam pelo mais próximo (`article-magazine` como artigo). `bad_doi` marca um campo DOI preenchido que não é DOI. 12 testes.
+- `crates/qn-core/src/refcheck.rs`: `Workspace::check_citations(texto, pasta)` junta as chaves do texto com as referências do cofre (sem a lixeira) pela chave que um `.cite` usaria (a `citation-key` CSL, senão a própria): chaves desconhecidas (com até 20 linhas, o total de usos e a sugestão quando uma única chave difere só em maiúsculas ou acentos), chaves repetidas entre referências, referências citadas incompletas ou com DOI ruim e, com pasta, as não citadas dela e das pastas dentro. 4 testes, entre eles um manuscrito com nove referências e erros plantados (chave com erro de digitação, outra caixa, inexistente, citações em código, escapadas e coladas, artigo sem páginas, livro sem editora, página sem data de acesso, capítulo com DOI quebrado, referência nunca citada): todos achados, nenhum falso.
+- Comando `references_check` (`backend.rs`, `lib.rs`) e `api.checkCitations`.
+- `components/CiteCheckDialog.tsx`: a janela, com a pasta para comparar (pelo caminho, "Tese / Capítulo 2"; um ciclo de pastas para o caminho), só o resultado do pedido mais novo, e cada referência abrindo a nota dela. Botão `CiteCheckButton` na barra do editor de texto, presente quando a tela sabe abrir uma nota (`onOpenNote`). Frases em `citecheck.json` nos quatro idiomas. 5 testes da janela e 2 do editor.
+
+### Mudado
+
+- `crates/qn-core/src/library.rs`: `doc_notes_under` (as notas de texto de uma pasta e das pastas dentro dela) sai de `library`, que a usa, e serve ao verificador para saber quais referências estão na pasta sem ler os registros de novo. O `ws()` dos testes da biblioteca é compartilhado com os do verificador.
+
 ## [v0.9.79] - 2026-12-11
 
 ### Em linguagem simples

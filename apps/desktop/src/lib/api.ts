@@ -65,6 +65,7 @@ import type {
   AttachmentInfo,
   IncomingAttachment,
   ImportReport,
+  CitationCheck,
   PdfAdded,
   IncomingShare,
   IncomingHandover,
@@ -159,6 +160,10 @@ export const api = {
   /** The folder's references in a format, as text. */
   exportReferences: (folder: string | null, format: ReferenceFormat) =>
     invoke<string>("references_export", { folder, format }),
+  /** The `.cite` calls of `text` checked against the library; with `folder`
+   * ("" for the notes outside any folder), also its references never cited. */
+  checkCitations: (text: string, folder: string | null) =>
+    invoke<CitationCheck>("references_check", { text, folder }),
   /** Saves the export in the Downloads folder; resolves to the file's path. */
   saveReferences: (folder: string | null, format: ReferenceFormat, name: string) =>
     invoke<string>("references_save", { folder, format, name }),

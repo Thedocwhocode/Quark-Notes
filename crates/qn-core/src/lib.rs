@@ -28,6 +28,7 @@ mod mindmap;
 mod password;
 mod pdf_search;
 mod playground;
+mod refcheck;
 mod rotation;
 mod scrub_merge;
 mod semantic;
@@ -75,6 +76,9 @@ pub use qn_crypto::{KdfParams, PublicIdentity, RecoveryPhrase};
 pub use qn_planner as planner;
 pub use qn_store::{Folder, NoteKind};
 pub use qn_sync_proto as proto;
+pub use refcheck::{
+    CitationCheck, IncompleteRef, MAX_LINES_PER_KEY, RefNote, SharedKey, UnknownKey,
+};
 pub use semantic::{QueryVector, SemanticJob};
 pub use summary::{
     MAX_FIELD_TEXT, MAX_PAGE, MAX_QUOTE, Outline, SUMMARY_ELEMENT, Summary, SummaryField, mine_key,

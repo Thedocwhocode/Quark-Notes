@@ -8,6 +8,7 @@
 //! for import and export.
 
 mod bibtex;
+mod check;
 mod csl;
 mod doi;
 mod name;
@@ -16,6 +17,7 @@ mod registry;
 mod ris;
 
 pub use bibtex::{from_bibtex, to_bibtex};
+pub use check::{CiteUse, Field, bad_doi, cite_uses, missing_fields};
 pub use csl::{from_csl_json, to_csl_item, to_csl_json};
 pub use doi::{find_doi, find_dois, normalize_doi};
 pub use name::Name;

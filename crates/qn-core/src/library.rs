@@ -230,20 +230,9 @@ impl Workspace {
     /// each one has. Notes in the trash are left out; the order is the
     /// list's, the window sorts by its own columns.
     pub fn library(&mut self, folder: Option<&str>) -> Result<Vec<LibraryEntry>> {
-        let rows = match folder.filter(|f| !f.is_empty()) {
-            None => self.store.notes(folder)?,
-            Some(top) => {
-                self.require_folder(top)?;
-                let inside = self.folder_and_inside(top)?;
-                let mut rows = Vec::new();
-                for f in &inside {
-                    rows.extend(self.store.notes(Some(f))?);
-                }
-                rows
-            }
-        };
+        let rows = self.doc_notes_under(folder)?;
         let mut out = Vec::new();
-        for row in rows.into_iter().filter(|n| n.kind == NoteKind::Doc) {
+        for row in rows {
             let Some(reference) = self.reference(&row.id)? else {
                 continue;
             };
@@ -260,6 +249,31 @@ impl Workspace {
             });
         }
         Ok(out)
+    }
+
+    /// The text notes in `folder` and in every folder inside it (`Some("")`
+    /// for the notes outside any folder, `None` for the whole vault), the
+    /// trash left out, in the list's order.
+    pub(crate) fn doc_notes_under(
+        &mut self,
+        folder: Option<&str>,
+    ) -> Result<Vec<qn_store::NoteRow>> {
+        let rows = match folder.filter(|f| !f.is_empty()) {
+            None => self.store.notes(folder)?,
+            Some(top) => {
+                self.require_folder(top)?;
+                let inside = self.folder_and_inside(top)?;
+                let mut rows = Vec::new();
+                for f in &inside {
+                    rows.extend(self.store.notes(Some(f))?);
+                }
+                rows
+            }
+        };
+        Ok(rows
+            .into_iter()
+            .filter(|n| n.kind == NoteKind::Doc)
+            .collect())
     }
 
     /// `top` and the ids of every folder inside it, at any depth, `top`
@@ -611,11 +625,12 @@ fn escape_at(s: &str, starts_line: bool) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::KdfParams;
 
-    fn ws() -> (tempfile::TempDir, Workspace) {
+    /// A new vault in a temporary folder, with the fast test key settings.
+    pub(crate) fn ws() -> (tempfile::TempDir, Workspace) {
         let dir = tempfile::tempdir().unwrap();
         let (ws, _) = Workspace::create(
             dir.path(),

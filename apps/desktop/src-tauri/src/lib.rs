@@ -210,6 +210,16 @@ async fn references_import(
 async fn references_export(b: B<'_>, folder: Option<String>, format: String) -> CmdResult<String> {
     blocking(&b, move |b| b.export_references(folder.as_deref(), &format)).await
 }
+/// "Conferir referências": the `.cite` calls of a note's text checked
+/// against the library, with the references of `folder` never cited.
+#[tauri::command]
+async fn references_check(
+    b: B<'_>,
+    text: String,
+    folder: Option<String>,
+) -> CmdResult<qn_core::CitationCheck> {
+    blocking(&b, move |b| b.check_citations(&text, folder.as_deref())).await
+}
 /// Saves the export as a file in the Downloads folder, under a name not
 /// taken there, and says where it went.
 #[tauri::command]
@@ -1382,6 +1392,7 @@ pub fn run() {
             note_edit,
             references_import,
             references_export,
+            references_check,
             references_save,
             qr_svg,
             qr_png,

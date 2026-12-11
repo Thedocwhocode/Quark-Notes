@@ -33,7 +33,14 @@ import {
   TEMPLATES,
   toggleWrap,
 } from "./commands";
-import { AssistantButton, PlaygroundButton, ShareButton, TranslateButton } from "../components/ShareButton";
+import {
+  AssistantButton,
+  CiteCheckButton,
+  PlaygroundButton,
+  ShareButton,
+  TranslateButton,
+} from "../components/ShareButton";
+import { CiteCheckDialog } from "../components/CiteCheckDialog";
 import { ToolsDialog } from "../components/ToolsDialog";
 import { madeText, NoteTasks } from "../components/NoteTasks";
 import { todayIso } from "../lib/tasks";
@@ -82,6 +89,11 @@ export interface DocEditorProps {
    * "Assistente" task list can become tasks; without it, neither.
    */
   tasksVersion?: number;
+  /**
+   * Opens another note by its id. With it, the toolbar has "Conferir
+   * referências", whose results open the cited references' notes.
+   */
+  onOpenNote?: (id: string) => void;
 }
 
 /** The editor's own phrases, swapped in place when the language changes. */
@@ -104,6 +116,7 @@ export function DocEditor({
   onNoteMade,
   attach,
   tasksVersion,
+  onOpenNote,
 }: DocEditorProps) {
   const api = useApi();
   const i18n = useT();
@@ -361,6 +374,8 @@ export function DocEditor({
   // Tasks made here (from an "Assistente" list) bump the panel's version,
   // so it reads the list again without waiting for sync.
   const [tasksMade, setTasksMade] = useState(0);
+  // "Conferir referências" is open.
+  const [checking, setChecking] = useState(false);
   const readText = useCallback(() => viewRef.current?.state.doc.toString() ?? "", []);
   // The dialog closes only once the tasks were made; a failure stays in it with the
   // draft, for another try.
@@ -400,6 +415,7 @@ export function DocEditor({
             {onNoteMade && (
               <AssistantButton onClick={() => afterFlush(() => setAssisting(true))} />
             )}
+            {onOpenNote && <CiteCheckButton onClick={() => setChecking(true)} />}
             {onPlayground && <PlaygroundButton onClick={() => afterFlush(onPlayground)} />}
             {attach}
             {onShare && <ShareButton onClick={onShare} />}
@@ -475,6 +491,14 @@ export function DocEditor({
             onNoteMade(made);
           }}
           onTasks={tasksVersion === undefined ? undefined : draftToTasks}
+        />
+      )}
+      {onOpenNote && (
+        <CiteCheckDialog
+          open={checking}
+          onClose={() => setChecking(false)}
+          readText={readText}
+          onOpenNote={onOpenNote}
         />
       )}
       <Snackbar open={!!notice} autoHideDuration={6000} onClose={() => setNotice(null)}>

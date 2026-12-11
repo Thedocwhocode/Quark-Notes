@@ -1792,6 +1792,14 @@ importação e exportação de BibTeX e RIS, DOI com permissão).
 1. Motor de citações e estilo ABNT conferido contra as NBR (depois da aprovação da
    `hayagriva`).
 2. Verificador de referências.
+   *Feito na v0.9.80:* "Conferir referências" na barra da nota de texto lê cada
+   `.cite {chave}` (fora de código, de citação escapada e de chamada colada a uma
+   palavra) e aponta chave sem referência (com a linha e a chave certa quando só
+   maiúsculas ou acentos diferem), chave repetida entre duas referências, campo que a
+   ABNT exige e falta (por tipo de obra, resumido por nós da NBR 6023) e DOI malformado;
+   com uma pasta escolhida, lista as referências dela nunca citadas. O manuscrito de
+   teste com erros plantados tem todos achados e nenhum falso. Conferir na rede se o
+   DOI existe fica para quando a busca da fase 9 entrar no verificador.
 3. Ponte com o Zotero.
 4. Citar por identificador.
 5. Alerta de retratação.
