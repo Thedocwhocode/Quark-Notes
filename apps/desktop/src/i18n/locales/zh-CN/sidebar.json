@@ -27,5 +27,6 @@
   "rotate_keys": "更换主密钥",
   "pomodoro": "番茄钟",
   "pomodoro_left": "番茄钟：剩余 {{left}}",
-  "pomodoro_paused": "番茄钟已暂停：剩余 {{left}}"
+  "pomodoro_paused": "番茄钟已暂停：剩余 {{left}}",
+  "qr": "二维码"
 }

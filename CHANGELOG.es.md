@@ -11,6 +11,15 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.76: códigos QR
+
+- **Llegó la pestaña Código QR.** En la barra lateral, debajo del Pomodoro, la pestaña "Código QR" convierte un enlace o un texto en un código que cualquier cámara de teléfono lee. El dibujo aparece mientras escribe, como un sello tallado al momento a partir de lo que hay en el campo.
+- **Copiar o guardar, lo que sea más útil.** "Copiar imagen" pone el código QR en el portapapeles para pegarlo en una diapositiva, un correo o un documento. "Guardar PNG" y "Guardar SVG" guardan el archivo en la carpeta Descargas: el PNG sirve en cualquier programa, y el SVG queda nítido a cualquier tamaño, bueno para pósteres e impresión.
+- **Elija cuánto aguanta el código.** "Corrección de errores" va de Baja (7%, el dibujo más simple) a Máxima (30%, el código se lee aunque esté sucio, doblado o con una parte tapada). Más corrección hace un dibujo más denso, como una letra escrita con trazos de más para que se lea de lejos.
+- **Todo sucede en este equipo.** El propio app hace el código, en Rust; no se envía ni se guarda nada en la bóveda. Un aviso bajo el campo recuerda que quien lee el código lee el texto entero, así que contraseñas y datos sensibles no deben ir en él.
+- **El nombre del archivo guardado no revela el texto.** Siempre se llama qrcode.png o qrcode.svg (con un número si ya existe), para que un enlace privado no aparezca en la lista de Descargas.
+- **Un texto demasiado largo recibe una explicación.** El código QR más grande admite 2.953 bytes; por encima de eso, o cuando la corrección elegida deja menos espacio, la pestaña dice por qué en vez de mostrar un código roto.
+
 ### v0.9.75: notas de mapa mental
 
 - **Llegó la nota de mapa mental.** El botón "Nuevo mapa mental", en la lista de notas, abre una hoja con la idea central a la izquierda y las ramas creciendo hacia la derecha, unidas por curvas. Cada idea es una tarjeta de una línea; el editor deja crecer un mapa hasta 2.000 ideas en hasta 64 niveles (dos dispositivos que añaden ideas a la vez pueden pasarse un poco, sin perder nada). Es el tablero de corcho junto al cuaderno: en lugar de escribir en renglones, clavas tarjetas unas debajo de otras y ves todo el tema de una vez, bueno para planear un capítulo, organizar una revisión de literatura o estudiar para un examen.

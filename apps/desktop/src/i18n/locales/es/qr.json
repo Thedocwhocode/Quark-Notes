@@ -1,0 +1,19 @@
+{
+  "title": "Código QR",
+  "text": "Enlace o texto",
+  "privacy": "Quien lee el código QR lee el texto entero: no ponga contraseñas ni datos sensibles en él.",
+  "level": "Corrección de errores",
+  "level_low": "Baja (7%): dibujo más simple",
+  "level_medium": "Media (15%): la predeterminada",
+  "level_quartile": "Alta (25%)",
+  "level_high": "Máxima (30%): resiste suciedad y dobleces",
+  "preview": "Vista previa del código QR",
+  "preview_alt": "Código QR del texto escrito",
+  "empty": "Escriba un enlace o un texto para ver su código QR. Se hace en este equipo y no se envía nada.",
+  "copy": "Copiar imagen",
+  "save_png": "Guardar PNG",
+  "save_svg": "Guardar SVG",
+  "copied": "Imagen copiada. Péguela donde quiera.",
+  "copy_failed": "Este sistema no permitió copiar la imagen. Use \"Guardar PNG\".",
+  "saved": "Guardado en {{path}}"
+}

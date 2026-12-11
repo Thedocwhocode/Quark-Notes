@@ -652,6 +652,32 @@ pub fn save_pdf(dir: &Path, name: &str, bytes: &[u8]) -> CmdResult<PathBuf> {
     save_export_with(dir, &name, "artigo.pdf", |f| f.write_all(bytes))
 }
 
+/// The QR code of `text` at the correction level the window names ("low",
+/// "medium", "quartile" or "high"; phase 13 deliverable 6). Nothing is
+/// stored or sent: the same text always gives the same drawing.
+pub fn qr_code(text: &str, level: &str) -> CmdResult<qn_qr::Qr> {
+    let level = qn_qr::Level::from_name(level)
+        .ok_or_else(|| Msg::internal(format!("unknown QR level {level:?}")))?;
+    qn_qr::Qr::new(text, level).map_err(|e| match e {
+        qn_qr::QrError::Empty => Msg::new("qr_empty"),
+        qn_qr::QrError::TooLong => Msg::new("qr_too_long").with("max", qn_qr::MAX_BYTES),
+    })
+}
+
+/// Saves `qr` in `dir` as "qrcode.svg" or "qrcode.png" (`format` is "svg"
+/// or "png"), under a name not taken there. The name is fixed, never taken
+/// from the text, so what the code holds does not show in the folder and no
+/// name can pass for a program.
+pub fn save_qr(dir: &Path, qr: &qn_qr::Qr, format: &str) -> CmdResult<PathBuf> {
+    use std::io::Write;
+    let (name, bytes) = match format {
+        "svg" => ("qrcode.svg", qr.svg().into_bytes()),
+        "png" => ("qrcode.png", qr.png()),
+        _ => return Err(Msg::internal(format!("unknown QR format {format:?}"))),
+    };
+    save_export_with(dir, name, name, |f| f.write_all(&bytes))
+}
+
 /// The antivirus found on this computer, as the save dialog shows it
 /// (phase 14 deliverable 6).
 #[derive(Serialize, Debug, PartialEq, Eq)]
@@ -1001,8 +1027,8 @@ pub fn engine_path() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::{
-        Antivirus, SaveOutcome, check_copy, header_text, save_export, save_export_with, save_pdf,
-        stop_for, user_error,
+        Antivirus, SaveOutcome, check_copy, header_text, qr_code, save_export, save_export_with,
+        save_pdf, save_qr, stop_for, user_error,
     };
     use qn_core::{AttachmentError, CoreError, LeftNote};
     use std::path::Path;
@@ -1203,10 +1229,41 @@ mod tests {
         for p in [
             save_pdf(dir.path(), "Laudo.pdf", b"%PDF-1").unwrap(),
             save_export(dir.path(), "Artigos.bib", "@article{a}").unwrap(),
+            save_qr(dir.path(), &qr_code("x", "low").unwrap(), "png").unwrap(),
         ] {
             let mode = std::fs::metadata(&p).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, 0o600, "{}", p.display());
         }
+    }
+
+    #[test]
+    fn a_qr_code_is_saved_under_a_fixed_name_that_never_shows_its_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let qr = qr_code("senha-que-nao-deve-aparecer.exe", "medium").unwrap();
+        let svg = save_qr(dir.path(), &qr, "svg").unwrap();
+        let png = save_qr(dir.path(), &qr, "png").unwrap();
+        let again = save_qr(dir.path(), &qr, "png").unwrap();
+        let names: Vec<_> = [&svg, &png, &again]
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["qrcode.svg", "qrcode.png", "qrcode (2).png"]);
+        assert_eq!(std::fs::read_to_string(&svg).unwrap(), qr.svg());
+        assert_eq!(std::fs::read(&png).unwrap(), qr.png());
+        assert_eq!(
+            save_qr(dir.path(), &qr, "exe").unwrap_err().code,
+            "internal"
+        );
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 3);
+    }
+
+    #[test]
+    fn a_qr_code_says_why_a_text_cannot_become_one() {
+        assert_eq!(qr_code("  ", "low").unwrap_err().code, "qr_empty");
+        let long = qr_code(&"a".repeat(qn_qr::MAX_BYTES + 1), "low").unwrap_err();
+        assert_eq!(long.code, "qr_too_long");
+        assert_eq!(long.param("max"), Some("2953"));
+        assert_eq!(qr_code("a", "best").unwrap_err().code, "internal");
     }
 
     #[test]

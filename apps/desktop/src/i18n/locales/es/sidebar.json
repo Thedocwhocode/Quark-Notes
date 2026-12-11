@@ -28,5 +28,6 @@
   "rotate_keys": "Cambiar la clave maestra",
   "pomodoro": "Pomodoro",
   "pomodoro_left": "Pomodoro: faltan {{left}}",
-  "pomodoro_paused": "Pomodoro en pausa: faltan {{left}}"
+  "pomodoro_paused": "Pomodoro en pausa: faltan {{left}}",
+  "qr": "Código QR"
 }

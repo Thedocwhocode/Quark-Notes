@@ -160,5 +160,7 @@
   "reference_grobid_busy": "O GROBID em {{server}} está ocupado com outros arquivos. Tente de novo daqui a pouco.",
   "reference_grobid_nothing": "O GROBID em {{server}} não achou o cabeçalho do artigo nessas páginas. Nada foi mudado.",
   "reference_grobid_unreadable": "A resposta do GROBID em {{server}} não pôde ser lida. Nada foi mudado.",
-  "notice_failed": "O sistema não mostrou o aviso: {{detail}}"
+  "notice_failed": "O sistema não mostrou o aviso: {{detail}}",
+  "qr_empty": "Escreva um link ou um texto para fazer o QR code.",
+  "qr_too_long": "O texto não cabe num QR code: o máximo é {{max}} bytes, menos com mais correção de erros."
 }

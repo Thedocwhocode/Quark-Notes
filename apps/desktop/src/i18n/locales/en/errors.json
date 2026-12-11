@@ -160,5 +160,7 @@
   "reference_grobid_busy": "GROBID at {{server}} is busy with other files. Try again in a moment.",
   "reference_grobid_nothing": "GROBID at {{server}} found no article header in those pages. Nothing was changed.",
   "reference_grobid_unreadable": "The answer from GROBID at {{server}} could not be read. Nothing was changed.",
-  "notice_failed": "The system did not show the notice: {{detail}}"
+  "notice_failed": "The system did not show the notice: {{detail}}",
+  "qr_empty": "Type a link or a text to make the QR code.",
+  "qr_too_long": "The text does not fit in a QR code: the most is {{max}} bytes, fewer with more error correction."
 }

@@ -9,6 +9,32 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.76] - 2026-12-11
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Chegou a aba QR code.** Na barra lateral, abaixo do Pomodoro, a aba "QR code" transforma um link ou um texto num código que qualquer celular lê com a câmera. O desenho aparece enquanto você escreve, como um carimbo talhado na hora a partir do que está no campo.
+- **Copiar ou salvar, do jeito que for mais útil.** "Copiar imagem" põe o QR code na área de transferência para colar num slide, num e-mail ou num documento. "Salvar PNG" e "Salvar SVG" guardam o arquivo na pasta Downloads: o PNG serve para qualquer programa, e o SVG fica nítido em qualquer tamanho, bom para pôster e impressão.
+- **Escolha quanto o código aguenta.** "Correção de erros" vai de Baixa (7%, desenho mais simples) a Máxima (30%, o código ainda é lido mesmo sujo, dobrado ou com um pedaço coberto). Mais correção deixa o desenho mais denso, como uma letra escrita com mais traços para continuar legível de longe.
+
+#### Mudado
+
+- **Tudo acontece neste computador.** O QR code é feito pelo próprio app, em Rust; nada é enviado nem guardado no cofre. Um aviso abaixo do campo lembra que quem lê o código lê o texto inteiro, então senha ou dado sensível não devem ir nele.
+- **O arquivo salvo não revela o texto pelo nome.** Ele sempre se chama qrcode.png ou qrcode.svg (com um número se já existir), para que um link privado não apareça na lista de Downloads.
+- **Um texto grande demais recebe uma explicação.** O maior QR code cabe 2.953 bytes; acima disso, ou quando a correção escolhida deixa menos espaço, a aba diz por quê em vez de mostrar um código quebrado.
+
+### Adicionado
+
+- `crates/qn-qr`: a matriz do QR code vem de `qrcodegen` 1.8.0 (Project Nayuki, MIT, sem dependências); o SVG (um caminho só, com as corridas horizontais de módulos escuros) e o PNG (1 bit em tons de cinza, deflate em blocos guardados, CRC-32 e Adler-32 escritos aqui) são feitos pelo crate, sem outra biblioteca. `Qr::new` recusa texto vazio e texto acima de 2.953 bytes antes de chamar o `qrcodegen`; o PNG busca 512 px de lado, com no máximo 16 px por módulo, então um código pequeno fica abaixo disso (o texto `a` no nível baixo sai com 464 px). 9 testes, com um leitor de PNG só de teste que confere os CRCs, o Adler e cada módulo.
+- Desktop: `backend::qr_code` e `backend::save_qr` (nome fixo `qrcode.svg`/`qrcode.png` por `save_export_with`) e os comandos `qr_svg`, `qr_png` (bytes crus por `tauri::ipc::Response`) e `qr_save`, todos em `spawn_blocking`. Erros `qr_empty` e `qr_too_long` (com `max`) nos quatro idiomas.
+- Janela: `components/QrView.tsx` (prévia com 250 ms de pausa na digitação e só a resposta mais nova na tela; cópia como `image/png` por `ClipboardItem`, com uma frase que aponta para "Salvar PNG" quando o sistema recusa; o resultado de uma cópia ou de um salvamento some quando o texto muda). A aba entra em `Sidebar.tsx` (`{ kind: "qr" }`) e em `Workspace.tsx`. Frases em `qr.json` nos quatro idiomas. 5 testes em `QrView.test.tsx` e 2 no backend.
+
+### Mudado
+
+- `docs/LICENCAS.md` regenerado com o `qrcodegen`. `docs/PLANO-DE-MATURIDADE.md`: a entrega 6 da fase 13 marcada como feita. READMEs nos quatro idiomas: a linha "QR code".
+
 ## [v0.9.75] - 2026-12-11
 
 ### Em linguagem simples

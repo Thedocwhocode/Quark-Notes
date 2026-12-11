@@ -37,6 +37,8 @@ qn-ask = { path = "../../../crates/qn-ask", features = ["llm", "baixar", "nuvem"
 qn-canvas = { path = "../../../crates/qn-canvas" }
 # The article record's fields, for the reference panel.
 qn-cite = { path = "../../../crates/qn-cite" }
+# The QR code maker (phase 13, deliverable 6): text in, SVG or PNG out.
+qn-qr = { path = "../../../crates/qn-qr" }
 qn-leitor = { path = "../../../crates/qn-leitor" }
 # The optional check with the computer's own antivirus before a copy is saved.
 qn-antivirus = { path = "../../../crates/qn-antivirus" }

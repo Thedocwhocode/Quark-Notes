@@ -1279,7 +1279,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -1662,7 +1662,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -5291,6 +5291,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "qn-qr"
+version = "0.1.0"
+dependencies = [
+ "qrcodegen",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "qn-semantic"
 version = "0.1.0"
 dependencies = [
@@ -5389,6 +5397,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "qrcodegen"
+version = "1.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4339fc7a1021c9c1621d87f5e3505f2805c8c105420ba2f2a4df86814590c142"
+
+[[package]]
 name = "quark-notes-desktop"
 version = "0.1.0"
 dependencies = [
@@ -5403,6 +5417,7 @@ dependencies = [
  "qn-crypto",
  "qn-engine-client",
  "qn-leitor",
+ "qn-qr",
  "qn-semantic",
  "qn-store",
  "qn-sync-client",
