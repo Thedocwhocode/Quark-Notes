@@ -15,16 +15,6 @@ export const MAX_NAME = 80;
 const MAX_TEXT = 5_000;
 const MAX_OPTIONS = 50;
 
-const ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789";
-
-/** A fresh id for a column or row: 12 lowercase letters and digits, the
- * only characters the vault takes in an id. */
-export function newId(): string {
-  const bytes = new Uint8Array(12);
-  crypto.getRandomValues(bytes);
-  return Array.from(bytes, (b) => ID_CHARS[b % ID_CHARS.length]).join("");
-}
-
 /** `list` with `item` placed after the entry whose id is `after` (first when absent). */
 function placed<T extends { id: string }>(list: T[], item: T, after?: string): T[] {
   const rest = list.filter((x) => x.id !== item.id);

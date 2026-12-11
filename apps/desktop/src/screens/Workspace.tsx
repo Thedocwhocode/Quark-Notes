@@ -57,6 +57,7 @@ const CanvasEditor = lazy(() =>
   import("../canvas/CanvasEditor").then((m) => ({ default: m.CanvasEditor })),
 );
 const TableEditor = lazy(() => import("../table/TableEditor").then((m) => ({ default: m.TableEditor })));
+const MindmapEditor = lazy(() => import("../mindmap/MindmapEditor").then((m) => ({ default: m.MindmapEditor })));
 
 type Dialog =
   | { kind: "new-folder"; parentId: string | null }
@@ -525,17 +526,29 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   // Sharing needs sync; a note you may only read is not yours to share.
   const canShare = (n: NoteSummary) => !!sync?.enabled && !readOnly[n.id];
 
+  // What the editors of keyed notes (table, mind map) all take.
+  const keyedProps = (n: NoteSummary) => ({
+    noteId: n.id,
+    onSummary,
+    remoteVersion: remote[n.id] ?? 0,
+    readOnly: !!readOnly[n.id],
+    onShare: canShare(n) ? () => setSharing(n) : undefined,
+    onPlayground: () => setPeeking(n),
+  });
+
   const editorBody = (n: NoteSummary) =>
     n.kind === "table" ? (
       <Suspense fallback={<Progress kind="circular" size={24} aria-label={t("workspace:loading")} style={{ margin: "auto" }} />}>
-        <TableEditor
+        <TableEditor key={n.id} {...keyedProps(n)} />
+      </Suspense>
+    ) : n.kind === "mindmap" ? (
+      <Suspense fallback={<Progress kind="circular" size={24} aria-label={t("workspace:loading")} style={{ margin: "auto" }} />}>
+        <MindmapEditor
           key={n.id}
-          noteId={n.id}
-          onSummary={onSummary}
-          remoteVersion={remote[n.id] ?? 0}
-          readOnly={!!readOnly[n.id]}
-          onShare={canShare(n) ? () => setSharing(n) : undefined}
-          onPlayground={() => setPeeking(n)}
+          {...keyedProps(n)}
+          onCreated={(made) =>
+            showMade(made.id, made.folder_id, (opened) => (opened ? t("tools:made") : t("tools:made_listed")))
+          }
         />
       </Suspense>
     ) : n.kind === "canvas" ? (

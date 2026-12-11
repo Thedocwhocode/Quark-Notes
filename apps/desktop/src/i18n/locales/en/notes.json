@@ -4,6 +4,8 @@
   "new_canvas_hint": "New board (canvas)",
   "new_table": "New table",
   "new_table_hint": "New table (typed columns)",
+  "new_mindmap": "New mind map",
+  "new_mindmap_hint": "New mind map (ideas in branches)",
   "untitled": "Untitled",
   "by_meaning": "by meaning",
   "in_pdf_page": "in the PDF, p. {{page}}",

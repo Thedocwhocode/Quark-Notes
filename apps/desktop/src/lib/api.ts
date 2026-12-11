@@ -6,6 +6,8 @@ import { listen } from "@tauri-apps/api/event";
 import { isAppMessage, messageText } from "../i18n";
 import { vaultLocks } from "./session";
 import type {
+  MindmapOp,
+  MindmapView,
   AskAnswer,
   TableOp,
   TableView,
@@ -377,6 +379,14 @@ export const api = {
   tableRead: (id: string) => invoke<TableView>("table_read", { id }),
   /** Saves `ops` on table note `id` in order, as one change; a refused op saves none. */
   tableApply: (id: string, ops: TableOp[]) => invoke<NoteSummary>("table_apply", { id, ops }),
+  /** Mind map note `id` as the editor shows it (phase 11). */
+  mindmapRead: (id: string) => invoke<MindmapView>("mindmap_read", { id }),
+  /** Saves `ops` on mind map note `id` in order, as one change; a refused op saves none. */
+  mindmapApply: (id: string, ops: MindmapOp[]) => invoke<NoteSummary>("mindmap_apply", { id, ops }),
+  /** Mind map `id` as a Markdown outline, to copy. */
+  mindmapOutline: (id: string) => invoke<string>("mindmap_outline", { id }),
+  /** A new text note in the map's folder holding mind map `id` as an outline. */
+  mindmapToNote: (id: string) => invoke<NoteSummary>("mindmap_to_note", { id }),
 
   functions: () => invoke<FunctionInfo[]>("engine_functions"),
   render: (source: string, doctype?: string) =>

@@ -164,7 +164,7 @@ async fn notes_list(b: B<'_>, folder: Option<String>) -> CmdResult<Vec<NoteSumma
 async fn notes_trashed(b: B<'_>) -> CmdResult<Vec<NoteSummary>> {
     blocking(&b, |b| b.trashed()).await
 }
-/// A new empty note of `kind` ("doc", "canvas" or "table") in `folder_id`; any other kind is refused.
+/// A new empty note of `kind` ("doc", "canvas", "table" or "mindmap") in `folder_id`; any other kind is refused.
 #[tauri::command]
 async fn note_create(b: B<'_>, folder_id: Option<String>, kind: String) -> CmdResult<NoteSummary> {
     blocking(&b, move |b| b.create_note(folder_id.as_deref(), &kind)).await
@@ -971,6 +971,31 @@ async fn table_read(b: B<'_>, id: String) -> CmdResult<qn_core::TableView> {
 async fn table_apply(b: B<'_>, id: String, ops: Vec<qn_core::TableOp>) -> CmdResult<NoteSummary> {
     blocking(&b, move |b| b.table_apply(&id, ops)).await
 }
+/// Mind map note `id` as the editor shows it (phase 11, deliverable 2).
+#[tauri::command]
+async fn mindmap_read(b: B<'_>, id: String) -> CmdResult<qn_core::MindmapView> {
+    blocking(&b, move |b| b.mindmap_read(&id)).await
+}
+/// Saves the editor's changes to mind map note `id`, in order, as one change, and
+/// tells sync to push.
+#[tauri::command]
+async fn mindmap_apply(
+    b: B<'_>,
+    id: String,
+    ops: Vec<qn_core::MindmapOp>,
+) -> CmdResult<NoteSummary> {
+    blocking(&b, move |b| b.mindmap_apply(&id, ops)).await
+}
+/// Mind map `id` as a Markdown outline, to copy.
+#[tauri::command]
+async fn mindmap_outline(b: B<'_>, id: String) -> CmdResult<String> {
+    blocking(&b, move |b| b.mindmap_outline(&id)).await
+}
+/// Makes a text note holding mind map `id` as an outline, in the map's folder.
+#[tauri::command]
+async fn mindmap_to_note(b: B<'_>, id: String) -> CmdResult<NoteSummary> {
+    blocking(&b, move |b| b.mindmap_to_note(&id)).await
+}
 /// What the sync screen shows: on or off, the server, the connection state and its
 /// error, this vault's share code and fingerprint, and whether the account was closed.
 #[tauri::command]
@@ -1383,6 +1408,10 @@ pub fn run() {
             canvas_apply,
             table_read,
             table_apply,
+            mindmap_read,
+            mindmap_apply,
+            mindmap_outline,
+            mindmap_to_note,
             engine_functions,
             engine_render,
             sync_info,

@@ -13,7 +13,7 @@ export interface Folder {
   color: string | null;
 }
 
-export type NoteKind = "doc" | "canvas" | "table";
+export type NoteKind = "doc" | "canvas" | "table" | "mindmap";
 
 /** What a column of a table note holds (phase 11). */
 export type ColumnType = "text" | "number" | "date" | "select" | "check";
@@ -54,6 +54,30 @@ export type TableOp =
   | { op: "moveRow"; id: string; after?: string }
   | { op: "removeRow"; id: string }
   | { op: "setCell"; row: string; col: string; value: CellValue | null };
+
+/** One node of a mind map; `parent` is null only for the central idea. */
+export interface MindNode {
+  id: string;
+  parent: string | null;
+  text: string;
+  /** Whether its branches are folded away. */
+  fold: boolean;
+}
+
+/** A mind map: the central idea first, then every node after its parent
+ * and its older siblings (depth first). */
+export interface MindmapView {
+  nodes: MindNode[];
+}
+
+/** One change to a mind map; `after` places a node after that sibling
+ * (first among its siblings when absent). */
+export type MindmapOp =
+  | { op: "setText"; id: string; text: string }
+  | { op: "addNode"; id: string; parent: string; after?: string; text?: string }
+  | { op: "moveNode"; id: string; parent: string; after?: string }
+  | { op: "removeNode"; id: string }
+  | { op: "setFold"; id: string; fold: boolean };
 
 export interface NoteSummary {
   id: string;

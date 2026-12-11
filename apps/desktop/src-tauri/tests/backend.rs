@@ -139,6 +139,25 @@ fn a_table_note_takes_the_editors_changes() {
 }
 
 #[test]
+fn a_mind_map_takes_the_editors_changes_and_becomes_an_outline() {
+    let (_tmp, b, n) = vault_with_note("mindmap");
+    assert_eq!(n.kind, "mindmap");
+    let ops: Vec<qn_core::MindmapOp> = serde_json::from_str(
+        r#"[{"op":"setText","id":"root","text":"Pesquisa"},
+            {"op":"addNode","id":"a","parent":"root","text":"Hipóteses"}]"#,
+    )
+    .unwrap();
+    assert_eq!(b.mindmap_apply(&n.id, ops).unwrap().title, "Pesquisa");
+    assert_eq!(b.mindmap_read(&n.id).unwrap().nodes[1].text, "Hipóteses");
+    let text = b.mindmap_outline(&n.id).unwrap();
+    assert_eq!(text, "# Pesquisa\n\n- Hipóteses\n");
+    let outline = b.mindmap_to_note(&n.id).unwrap();
+    assert_eq!(b.read_note(&outline.id).unwrap().body, text);
+    // A text note takes no map change.
+    assert!(b.mindmap_read(&outline.id).is_err());
+}
+
+#[test]
 fn an_edit_made_on_an_older_text_lands_where_the_user_typed_it() {
     let (_tmp, b, n) = vault_with_note("doc");
     b.set_note_text(&n.id, "abc def").unwrap();

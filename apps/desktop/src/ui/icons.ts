@@ -51,6 +51,7 @@ import functionIcon from "@material-symbols/svg-400/outlined/function.svg?raw";
 import gesture from "@material-symbols/svg-400/outlined/gesture.svg?raw";
 import horizontalRule from "@material-symbols/svg-400/outlined/horizontal_rule.svg?raw";
 import image from "@material-symbols/svg-400/outlined/image.svg?raw";
+import hub from "@material-symbols/svg-400/outlined/hub.svg?raw";
 import inbox from "@material-symbols/svg-400/outlined/inbox.svg?raw";
 import info from "@material-symbols/svg-400/outlined/info.svg?raw";
 import inkEraser from "@material-symbols/svg-400/outlined/ink_eraser.svg?raw";
@@ -67,6 +68,7 @@ import manageSearch from "@material-symbols/svg-400/outlined/manage_search.svg?r
 import mic from "@material-symbols/svg-400/outlined/mic.svg?raw";
 import moreHoriz from "@material-symbols/svg-400/outlined/more_horiz.svg?raw";
 import nearMe from "@material-symbols/svg-400/outlined/near_me.svg?raw";
+import noteAdd from "@material-symbols/svg-400/outlined/note_add.svg?raw";
 import notes from "@material-symbols/svg-400/outlined/notes.svg?raw";
 import notifications from "@material-symbols/svg-400/outlined/notifications.svg?raw";
 import pause from "@material-symbols/svg-400/outlined/pause.svg?raw";
@@ -81,6 +83,7 @@ import redo from "@material-symbols/svg-400/outlined/redo.svg?raw";
 import remove from "@material-symbols/svg-400/outlined/remove.svg?raw";
 import search from "@material-symbols/svg-400/outlined/search.svg?raw";
 import stopFill from "@material-symbols/svg-400/outlined/stop-fill.svg?raw";
+import subdirectoryArrowRight from "@material-symbols/svg-400/outlined/subdirectory_arrow_right.svg?raw";
 import tableIcon from "@material-symbols/svg-400/outlined/table.svg?raw";
 import tableChart from "@material-symbols/svg-400/outlined/table_chart.svg?raw";
 import taskAlt from "@material-symbols/svg-400/outlined/task_alt.svg?raw";
@@ -144,6 +147,7 @@ export const icons = {
   "function": functionIcon,
   "gesture": gesture,
   "horizontal_rule": horizontalRule,
+  "hub": hub,
   "image": image,
   "inbox": inbox,
   "info": info,
@@ -161,6 +165,7 @@ export const icons = {
   "mic": mic,
   "more_horiz": moreHoriz,
   "near_me": nearMe,
+  "note_add": noteAdd,
   "notes": notes,
   "notifications": notifications,
   "pan_tool": panTool,
@@ -175,6 +180,7 @@ export const icons = {
   "remove": remove,
   "search": search,
   "stop_fill": stopFill,
+  "subdirectory_arrow_right": subdirectoryArrowRight,
   "table": tableIcon,
   "table_chart": tableChart,
   "task_alt": taskAlt,

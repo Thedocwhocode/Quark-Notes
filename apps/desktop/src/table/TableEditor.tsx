@@ -14,8 +14,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Alert, Button, Icon, IconButton, Popover, Progress, Tooltip } from "../ui";
 import { useApi } from "../lib/context";
-import { errorText } from "../lib/api";
-import { OrderedWriter } from "../lib/orderedWriter";
+import { newId } from "../lib/newId";
+import { useOrderedView } from "../lib/useOrderedView";
 import { getLocale, useT } from "../i18n";
 import { PlaygroundButton, ShareButton } from "../components/ShareButton";
 import type { CellValue, ColumnType, NoteSummary, TableColumn, TableOp, TableRow, TableView } from "../lib/types";
@@ -27,7 +27,6 @@ import {
   applyOp,
   cellText,
   filterRows,
-  newId,
   parseCell,
   parseOptions,
   sortRows,
@@ -47,6 +46,11 @@ const TYPE_ICON = {
   select: "format_list_bulleted",
   check: "check_circle",
 } as const;
+
+/** Whether a saved batch changed a column's type or options: the vault keeps
+ * values that change hid from this view, so the table is read again. */
+const typeOrOptionsChanged = (ops: TableOp[]) =>
+  ops.some((o) => o.op === "setColumn" && (o.type !== undefined || o.options !== undefined));
 
 /** The table of note `noteId`. Another device's change comes in when `remoteVersion`
  * goes up; `readOnly` shows it without letting anything change. */
@@ -68,72 +72,25 @@ export function TableEditor({
   const api = useApi();
   const { t } = useT();
   const locale = getLocale();
-  const [view, setView] = useState<TableView | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const read = useCallback((id: string) => api.tableRead(id), [api]);
+  const apply = useCallback((id: string, ops: TableOp[]) => api.tableApply(id, ops), [api]);
+  const { view, error, setError, write } = useOrderedView<TableView, TableOp>({
+    noteId,
+    read,
+    apply,
+    applyOp,
+    onSummary,
+    remoteVersion,
+    reloadAfter: typeOrOptionsChanged,
+  });
   const [sort, setSort] = useState<SortBy | null>(null);
   const [query, setQuery] = useState("");
   const [shown, setShown] = useState(PAGE);
   const [editing, setEditing] = useState<{ row: string; col: string } | null>(null);
   const [menu, setMenu] = useState<{ col: string; el: HTMLElement } | null>(null);
-  const writer = useRef<OrderedWriter<TableOp> | null>(null);
-  const alive = useRef(true);
   // The row just added, scrolled into view once it is drawn, then forgotten.
   const reveal = useRef<string | null>(null);
   const tableRef = useRef<HTMLTableElement>(null);
-
-  // Reads the table from the vault once every change made here is stored;
-  // a change made while it was read sends it back for another read, so an
-  // older table is never shown over a newer one.
-  const load = useCallback(async () => {
-    try {
-      // Repeats until a read lands with no change made during it; each pass
-      // first waits for the queued changes, so it ends once typing pauses.
-      for (;;) {
-        const w = writer.current;
-        await w?.flush();
-        const before = w?.version;
-        const table = await api.tableRead(noteId);
-        if (!alive.current) return;
-        if (!w || (!w.pending && w.version === before)) {
-          setView(table);
-          return;
-        }
-      }
-    } catch (e) {
-      if (alive.current) setError(errorText(e));
-    }
-  }, [api, noteId]);
-
-  useEffect(() => {
-    alive.current = true;
-    writer.current = new OrderedWriter<TableOp>(
-      async (ops) => {
-        onSummary(await api.tableApply(noteId, ops));
-        // The vault keeps values a type or options change hid from this view.
-        if (ops.some((o) => o.op === "setColumn" && (o.type !== undefined || o.options !== undefined))) void load();
-      },
-      (e) => {
-        setError(errorText(e));
-        void load();
-      },
-    );
-    void load();
-    return () => {
-      alive.current = false;
-    };
-  }, [api, noteId, onSummary, load]);
-
-  useEffect(() => {
-    if (remoteVersion > 0) void load();
-  }, [remoteVersion, load]);
-
-  /** Shows `ops` at once and queues them for the vault, in order. */
-  const write = useCallback((ops: TableOp[]) => {
-    if (ops.length === 0) return;
-    setError(null);
-    setView((v) => (v ? ops.reduce(applyOp, v) : v));
-    writer.current?.push(ops);
-  }, []);
 
   const rows = useMemo(() => {
     if (!view) return [];

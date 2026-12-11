@@ -5,6 +5,7 @@
   "untitled": "无标题",
   "canvas_title": "{{title}}（画板）",
   "table_title": "{{title}}（表格）",
+  "mindmap_title": "{{title}}（思维导图）",
   "from": "来自：{{name}} · 指纹 {{fingerprint}}",
   "unnamed": "未命名的联系人",
   "reader": "只读",

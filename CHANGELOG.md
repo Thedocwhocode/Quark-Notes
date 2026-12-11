@@ -9,6 +9,37 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.75] - 2026-12-11
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Chegou a nota de mapa mental.** O botão "Novo mapa mental", na lista de notas, abre uma folha com a ideia central à esquerda e os ramos crescendo para a direita, ligados por curvas. Cada ideia é um cartão de uma linha; o mapa guarda até 2.000 ideias em até 64 níveis. É o quadro de cortiça ao lado do caderno: em vez de escrever em linhas, você prende cartões uns sob os outros e vê o assunto inteiro de uma vez, bom para planejar um capítulo, organizar a revisão de literatura ou estudar para uma prova.
+- **O teclado faz quase tudo.** Tab cria uma ideia filha, Enter cria uma irmã logo abaixo, F2 (ou dois cliques) edita o texto, Delete exclui a ideia com os ramos dela, Espaço recolhe ou abre um ramo, as setas andam pela árvore e Alt com seta para cima ou para baixo muda a ideia de lugar entre as irmãs. Esc sai do mapa para a barra de cima. A dica dos atalhos fica sempre à vista sob o título.
+- **Dá para arrastar uma ideia.** Solte sobre a borda de cima de outra para ela ir antes, sobre a borda de baixo para ir depois, ou sobre o meio para virar filha. Uma ideia nunca cai dentro do próprio ramo, e um ramo que ficaria fundo demais não é aceito.
+- **O mapa vira tópicos.** "Copiar como tópicos" põe o mapa na área de transferência como uma lista em Markdown (a ideia central como título, os ramos como itens recuados), pronta para colar numa nota ou em outro programa. "Criar nota de texto com os tópicos" faz uma nota nova, na mesma pasta, com essa lista; o mapa continua como estava.
+- **Busca e lista conhecem o mapa.** A ideia central vira o título da nota, os primeiros ramos aparecem como resumo na lista, e a busca acha qualquer ideia do mapa.
+
+#### Mudado
+
+- **Desta vez, servidor e aparelhos precisam ser atualizados juntos.** Um app antigo leria o mapa mental como uma nota de texto vazia, então o protocolo de sincronização sobe para a versão 17 e um aparelho antigo deixa de sincronizar até ser atualizado. É a mesma troca de fechadura da v0.9.73: a chave velha para de abrir, mas não estraga a porta nova.
+- **Dois aparelhos editando o mesmo mapa não perdem ramos.** Se um aparelho apaga uma ideia enquanto outro cria uma filha dela, a filha sobe para o ancestral vivo mais próximo em vez de sumir. Se dois aparelhos movem ideias de um jeito que formaria um laço, o laço é cortado e o ramo volta a pender da ideia central. Nada se perde, só muda de galho.
+
+### Adicionado
+
+- `crates/qn-core/src/mindmap.rs`: o mapa mental como mapa de elementos com as chaves `n:<id>:text|parent|rank|fold|gone` e o nó fixo `root` (o título). `MindmapOp` (`setText`, `addNode`, `moveNode`, `removeNode`, `setFold`), conferidos um a um e gravados juntos ou nenhum; limites de 2.000 nós, 1.000 caracteres por nó (sem quebras de linha nem caracteres de controle), 64 níveis e 5.000 mudanças por gravação. Um nó apagado guarda o pai, para que uma filha criada ao mesmo tempo em outro aparelho suba ao ancestral vivo mais próximo; um laço separado da raiz é cortado no menor id, que passa a pender da raiz. `mindmap_read`, `mindmap_apply`, `mindmap_outline` (Markdown com `# ideia central` e itens recuados de 2 espaços; um caractere que o Markdown leria como marca no começo do texto é escapado) e `mindmap_to_note` (uma nota de texto na mesma pasta). Resumo: título é a ideia central (80 caracteres), resumo são os primeiros ramos unidos por " · " (160), e o índice de busca leva cada texto uma vez.
+- `crates/qn-core/src/keyed.rs`: o que a tabela e o mapa mental dividem, tirado de `table.rs`: `valid_id`, `too_long`, `json_str`, `ordered`, `place`, `entries` (as chaves já separadas, com o JSON lido), `SearchText`, o traço `KeyedNote` (`from_elements`, `check`, `KIND`, `NAME`, `MAX_OPS`) e `Workspace::read_keyed`, `apply_keyed`, `save_edits` e `ensure_kind`, com um `prelude` para os dois módulos.
+- `qn-store`: o tipo de nota `mindmap`. Desktop: os comandos `mindmap_read`, `mindmap_apply`, `mindmap_outline` e `mindmap_to_note`, e `create_note` aceita `mindmap`.
+- Janela: `mindmap/MindmapEditor.tsx` (árvore com `role="tree"`, cada ideia um `treeitem` com nível, posição, seleção e ramo aberto ou recolhido, foco que acompanha o teclado, linhas em SVG, arrastar com três zonas, edição no próprio cartão), `mindmap/model.ts` (mudança mostrada na hora, desenho, setas, zona de soltura, `dropOp` que recusa laços e ramos fundos demais, `shiftOp`), `lib/useOrderedView.ts` (o leitor e escritor em ordem tirado de `TableEditor`, agora dividido com o mapa), `lib/newId.ts`, o botão "Novo mapa mental", o ícone na lista, o nome na caixa de entrada e no Playground, o espaço de nomes `mindmap` nos quatro idiomas e os ícones `hub`, `note_add` e `subdirectory_arrow_right`.
+- Testes: 13 de unidade em `mindmap.rs`, 3 em `keyed.rs`, 4 de integração em `crates/qn-core/tests/mindmap.rs` (listado, buscado e mantido após reabrir; uma mudança recusada não grava nada do lote e uma nota de texto recusa mudanças de mapa; uma filha criada sob uma ideia apagada sobe à raiz; tópicos numa nota da mesma pasta), 1 do comando em `backend.rs`, 8 em `mindmap/model.test.ts`, 13 em `mindmap/MindmapEditor.test.tsx` e 1 em `lib/newId.test.ts`.
+
+### Mudado
+
+- Protocolo de sincronização 17 (`qn-sync-proto`): nada muda na rede; servidor e aparelhos sobem juntos porque um app anterior leria o mapa como texto vazio.
+- `crates/qn-core/src/table.rs` usa o que foi para `keyed.rs`; `reorder` junta o mover de coluna e de linha. `TableEditor` usa `useOrderedView`. `Workspace.tsx` passa as mesmas propriedades aos editores de tabela e de mapa por `keyedProps`.
+- `docs/PLANO-DE-MATURIDADE.md`: o mapa mental da entrega 1 da fase 11 marcado como feito. READMEs nos quatro idiomas: a linha "Mapas mentais".
+
 ## [v0.9.74] - 2026-12-11
 
 ### Em linguagem simples

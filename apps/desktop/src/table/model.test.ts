@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyOp, cellText, coerce, filterRows, isIsoDate, newId, parseCell, parseOptions, sortRows } from "./model";
+import { applyOp, cellText, coerce, filterRows, isIsoDate, parseCell, parseOptions, sortRows } from "./model";
 import type { TableColumn, TableView } from "../lib/types";
 
 const col = (id: string, type: TableColumn["type"], options: string[] = []): TableColumn => ({ id, name: id, type, options });
@@ -15,10 +15,6 @@ const base: TableView = {
 };
 
 describe("table model", () => {
-  it("makes ids the vault takes", () => {
-    for (let i = 0; i < 50; i++) expect(newId()).toMatch(/^[a-z0-9]{12}$/);
-  });
-
   it("places, moves and removes columns and rows like the vault", () => {
     let v = applyOp(base, { op: "addColumn", id: "d", name: "Data", type: "date", after: "a" });
     expect(v.columns.map((c) => c.id)).toEqual(["a", "d", "n"]);
