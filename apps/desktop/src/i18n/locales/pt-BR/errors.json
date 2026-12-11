@@ -162,5 +162,9 @@
   "reference_grobid_unreadable": "A resposta do GROBID em {{server}} não pôde ser lida. Nada foi mudado.",
   "notice_failed": "O sistema não mostrou o aviso: {{detail}}",
   "qr_empty": "Escreva um link ou um texto para fazer o QR code.",
-  "qr_too_long": "O texto não cabe num QR code: o máximo é {{max}} bytes, menos com mais correção de erros."
+  "qr_too_long": "O texto não cabe num QR code: o máximo é {{max}} bytes, menos com mais correção de erros.",
+  "zotero_not_running": "O Zotero não respondeu neste computador. Abra o Zotero (versão 7 ou mais nova) e tente de novo, ou use um arquivo exportado.",
+  "zotero_disabled": "O Zotero está aberto, mas não deixa outros aplicativos lerem a biblioteca. Ligue \"Permitir que outros aplicativos neste computador se comuniquem com o Zotero\" em Configurações → Avançado e tente de novo.",
+  "zotero_unrecognized": "A resposta do Zotero veio num formato que o app não reconhece (talvez outra versão). Nada foi mudado; exporte as coleções em BibTeX ou CSL-JSON e escolha o arquivo.",
+  "zotero_over_limit": "As coleções escolhidas têm mais de {{max}} itens. Escolha menos coleções por vez."
 }

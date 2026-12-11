@@ -92,3 +92,69 @@ impl Llm for Replies {
         })
     }
 }
+
+/// A server on this computer that answers each request in turn with the
+/// next `(status line, body)` of `replies`, `delay` after reading it, with
+/// `headers` (each ending in "\r\n") between the status line and the
+/// length. Gives back its address ("http://127.0.0.1:port") and each
+/// request's first line and headers as it read them.
+#[cfg(feature = "consulta")]
+pub(crate) fn serve_http(
+    replies: Vec<(String, String)>,
+    delay: std::time::Duration,
+    headers: &'static str,
+) -> (String, std::sync::mpsc::Receiver<String>) {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for (head, body) in replies {
+            let Ok((mut c, _)) = listener.accept() else {
+                return;
+            };
+            let mut reader = BufReader::new(c.try_clone().unwrap());
+            let mut request = String::new();
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                request.push_str(&line);
+            }
+            let _ = tx.send(request);
+            std::thread::sleep(delay);
+            let _ = write!(
+                c,
+                "{head}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    (base, rx)
+}
+
+/// A server on this computer that takes one connection and says nothing
+/// for `hold` before closing it, to test giving up on a slow answer.
+/// Gives back its address ("http://127.0.0.1:port").
+#[cfg(feature = "consulta")]
+pub(crate) fn silent_server(hold: std::time::Duration) -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let Ok((c, _)) = listener.accept() else {
+            return;
+        };
+        std::thread::sleep(hold);
+        drop(c);
+    });
+    base
+}
+
+/// The address ("http://127.0.0.1:port") of a port on this computer that
+/// nothing listens on: it was taken and let go.
+#[cfg(feature = "consulta")]
+pub(crate) fn dead_address() -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    format!("http://{}", listener.local_addr().unwrap())
+}

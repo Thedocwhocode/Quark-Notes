@@ -47,7 +47,7 @@ O ditado e a transcrição de áudio locais já estão no app desde a v0.3.1. Fa
 ### 4. Busca semântica e citações
 
 - Embeddings locais: feito na v0.3.0, com multilingual-e5-small rodando em Rust puro (candle) e o índice guardado dentro do cofre cifrado. Falta oferecer modelos maiores (bge-m3) como opção.
-- Citações com **[`hayagriva`](https://github.com/typst/hayagriva)** (BibTeX, YAML e mais de 2.600 estilos CSL) e importação do Zotero pela API local ou pela Web API.
+- Citações com **[`hayagriva`](https://github.com/typst/hayagriva)**: lista ABNT feita na v0.9.82; falta a tela para escolher outros estilos CSL. Importação do Zotero pela API local feita na v0.9.83; a Web API (biblioteca na nuvem do Zotero) fica para depois.
 
 ### Outras funcionalidades que a pesquisa sugere
 

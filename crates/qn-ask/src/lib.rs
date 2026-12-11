@@ -38,6 +38,8 @@ pub mod summary;
 mod test_support;
 pub mod tools;
 pub mod translate;
+#[cfg(feature = "consulta")]
+pub mod zotero;
 
 use std::ops::ControlFlow;
 

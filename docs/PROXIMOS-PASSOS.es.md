@@ -47,7 +47,7 @@ El dictado y la transcripción de audio locales ya están en la app desde la v0.
 ### 4. Búsqueda semántica y citas
 
 - Embeddings locales con **[`fastembed`](https://github.com/Anush008/fastembed-rs) 7.8** y modelos multilingües (multilingual-e5, bge-m3), con el índice guardado dentro de la bóveda cifrada.
-- Citas con **[`hayagriva`](https://github.com/typst/hayagriva)** (BibTeX, YAML y más de 2600 estilos CSL) e importación desde Zotero por la API local o por la Web API.
+- Citas con **[`hayagriva`](https://github.com/typst/hayagriva)**: lista ABNT hecha en la v0.9.82; falta la pantalla para elegir otros estilos CSL. Importación desde Zotero por la API local hecha en la v0.9.83; la Web API (la biblioteca en la nube de Zotero) queda para después.
 
 ### Otras funcionalidades que sugiere la investigación
 

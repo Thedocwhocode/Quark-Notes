@@ -89,6 +89,8 @@ import type {
   PasswordCheck,
   TextEdit,
   VaultStatus,
+  ZoteroCollection,
+  ZoteroReport,
 } from "./types";
 
 /** The window's time zone, in minutes east of UTC (Brasília is -180). */
@@ -157,6 +159,11 @@ export const api = {
   /** Reads a BibTeX, RIS or CSL-JSON file into one note per reference. */
   importReferences: (folderId: string | null, text: string) =>
     invoke<ImportReport>("references_import", { folderId, text }),
+  /** The collections of the Zotero on this computer (its local API, which the person turns on). */
+  zoteroCollections: () => invoke<ZoteroCollection[]>("zotero_collections"),
+  /** Imports the picked Zotero collections into the folder, or updates the notes made from them. */
+  zoteroImport: (folderId: string | null, keys: string[]) =>
+    invoke<ZoteroReport>("zotero_import", { folderId, keys }),
   /** The folder's references in a format, as text. */
   exportReferences: (folder: string | null, format: ReferenceFormat) =>
     invoke<string>("references_export", { folder, format }),

@@ -1,0 +1,210 @@
+//! The vault's side of the Zotero bridge, with invented items.
+
+use qn_cite::{Date, Name, Reference};
+use serde_json::{Value, json};
+
+use super::*;
+use crate::STUDY_KEY;
+use crate::library::tests::ws;
+
+/// An item as the reader hands it over: its record, marked with the
+/// Zotero key and version.
+fn item(key: &str, version: u64, title: &str, doi: &str) -> Reference {
+    let mut r = Reference {
+        title: title.into(),
+        doi: doi.into(),
+        container: "Revista de Exemplo".into(),
+        authors: vec![Name {
+            family: "Prado".into(),
+            given: "Lia".into(),
+            ..Default::default()
+        }],
+        issued: Date::parse("2022"),
+        ..Default::default()
+    };
+    r.extra.insert(ZOTERO_KEY.into(), json!(key));
+    r.extra.insert(ZOTERO_VERSION.into(), json!(version));
+    r
+}
+
+#[test]
+fn a_first_import_makes_notes_marked_with_their_zotero_item() {
+    let (_d, mut ws) = ws();
+    let folder = ws.create_folder("Zotero", None).unwrap();
+    let report = ws
+        .import_from_zotero(
+            Some(&folder.id),
+            vec![
+                item("AB23CD45", 7, "Sono no plantão", "10.5555/sono"),
+                item("EF67GH89", 3, "Café e vigília", ""),
+            ],
+        )
+        .unwrap();
+    assert_eq!(report.added.len(), 2);
+    assert_eq!(
+        (report.updated, report.unchanged, report.duplicates),
+        (0, 0, 0)
+    );
+    let refs = ws.references(Some(&folder.id)).unwrap();
+    assert_eq!(zotero_key(&refs[0].1), Some("AB23CD45"));
+    assert_eq!(refs[0].1.extra.get(ZOTERO_VERSION), Some(&json!(7)));
+    // Both got a citation key of their own.
+    assert!(!refs[0].1.id.is_empty() && refs[0].1.id != refs[1].1.id);
+}
+
+#[test]
+fn the_same_version_again_changes_nothing_not_even_what_the_app_filled() {
+    let (_d, mut ws) = ws();
+    let report = ws
+        .import_from_zotero(None, vec![item("AB23CD45", 7, "Sono no plantão", "")])
+        .unwrap();
+    let id = report.added[0].id.clone();
+    // The person found the DOI in the app.
+    let found = Reference {
+        doi: "10.5555/achado".into(),
+        ..Default::default()
+    };
+    ws.fill_reference(&id, &found, None).unwrap();
+
+    let again = ws
+        .import_from_zotero(None, vec![item("AB23CD45", 7, "Sono no plantão", "")])
+        .unwrap();
+    assert_eq!(again.unchanged, 1);
+    assert!(again.added.is_empty());
+    assert_eq!(ws.reference(&id).unwrap().unwrap().doi, "10.5555/achado");
+}
+
+#[test]
+fn a_new_version_takes_zoteros_record_and_keeps_the_key_and_the_apps_fields() {
+    let (_d, mut ws) = ws();
+    let mut first = item("AB23CD45", 7, "Sono no plantao", "10.5555/sono");
+    first.pages = "10-20".into();
+    let report = ws.import_from_zotero(None, vec![first]).unwrap();
+    let id = report.added[0].id.clone();
+    let key = ws.reference(&id).unwrap().unwrap().id;
+    // The app's own field, set in the app.
+    ws.fill_reference(&id, &Reference::default(), Some("observational"))
+        .unwrap();
+
+    // In Zotero the title was fixed and the pages field emptied.
+    let fixed = item("AB23CD45", 9, "Sono no plantão", "10.5555/sono");
+    let again = ws.import_from_zotero(None, vec![fixed]).unwrap();
+    assert_eq!((again.updated, again.unchanged), (1, 0));
+
+    let r = ws.reference(&id).unwrap().unwrap();
+    assert_eq!(r.title, "Sono no plantão");
+    assert_eq!(r.id, key, "every .cite still finds it");
+    assert_eq!(r.extra.get(STUDY_KEY), Some(&json!("observational")));
+    assert_eq!(r.pages, "10-20", "what Zotero left empty stays");
+    assert_eq!(r.extra.get(ZOTERO_VERSION), Some(&json!(9)));
+    // The text was still the one made from the record, so it follows.
+    assert!(
+        ws.read_note(&id)
+            .unwrap()
+            .body
+            .starts_with("# Sono no plantão\n")
+    );
+}
+
+#[test]
+fn a_text_the_person_wrote_stays_when_the_record_is_updated() {
+    let (_d, mut ws) = ws();
+    let report = ws
+        .import_from_zotero(None, vec![item("AB23CD45", 1, "Antigo", "")])
+        .unwrap();
+    let id = report.added[0].id.clone();
+    ws.set_note_text(&id, "# Minhas notas\n\nO que achei do artigo.")
+        .unwrap();
+    ws.import_from_zotero(None, vec![item("AB23CD45", 2, "Novo", "")])
+        .unwrap();
+    assert_eq!(ws.reference(&id).unwrap().unwrap().title, "Novo");
+    assert_eq!(
+        ws.read_note(&id).unwrap().body,
+        "# Minhas notas\n\nO que achei do artigo."
+    );
+}
+
+#[test]
+fn a_work_the_vault_has_from_a_file_or_in_the_trash_is_not_added_again() {
+    let (_d, mut ws) = ws();
+    ws.import_references(
+        None,
+        "@article{prado2022, author = {Prado, Lia}, title = {Do arquivo}, year = {2022}, doi = {10.5555/SONO}}\n",
+    )
+    .unwrap();
+    let report = ws
+        .import_from_zotero(None, vec![item("EF67GH89", 1, "Café e vigília", "")])
+        .unwrap();
+    ws.trash_note(&report.added[0].id).unwrap();
+
+    let again = ws
+        .import_from_zotero(
+            None,
+            vec![
+                item("AB23CD45", 1, "Sono no plantão", "10.5555/sono"),
+                item("EF67GH89", 2, "Café e vigília", ""),
+            ],
+        )
+        .unwrap();
+    assert!(again.added.is_empty());
+    assert_eq!(again.duplicates, 2);
+    assert_eq!(ws.references(None).unwrap().len(), 1);
+}
+
+#[test]
+fn an_item_in_two_chosen_collections_makes_one_note() {
+    let (_d, mut ws) = ws();
+    let report = ws
+        .import_from_zotero(
+            None,
+            vec![
+                item("AB23CD45", 1, "Sono no plantão", ""),
+                item("AB23CD45", 1, "Sono no plantão", ""),
+            ],
+        )
+        .unwrap();
+    assert_eq!(report.added.len(), 1);
+    assert_eq!(report.duplicates, 0);
+}
+
+#[test]
+fn a_record_without_a_zotero_key_is_ignored() {
+    let (_d, mut ws) = ws();
+    let mut loose = item("", 1, "Sem chave", "");
+    loose.extra.remove(ZOTERO_KEY);
+    let report = ws
+        .import_from_zotero(None, vec![loose, item("", 1, "Chave vazia", "")])
+        .unwrap();
+    assert_eq!(report, ZoteroReport::default());
+}
+
+#[test]
+fn too_many_items_are_refused_before_any_note() {
+    let (_d, mut ws) = ws();
+    let many: Vec<Reference> = (0..=MAX_IMPORT_REFS)
+        .map(|i| item(&format!("K{i:07}"), 1, &format!("Obra {i}"), ""))
+        .collect();
+    assert!(ws.import_from_zotero(None, many).is_err());
+    assert!(ws.references(None).unwrap().is_empty());
+}
+
+#[test]
+fn an_export_leaves_the_zotero_marks_out() {
+    let (_d, mut ws) = ws();
+    ws.import_from_zotero(None, vec![item("AB23CD45", 4, "Sono no plantão", "")])
+        .unwrap();
+    let out = ws.export_references(None, "csl-json").unwrap();
+    let v: Value = serde_json::from_str(&out).unwrap();
+    let first = &v[0];
+    assert!(first.get(ZOTERO_KEY).is_none(), "{out}");
+    assert!(first.get(ZOTERO_VERSION).is_none(), "{out}");
+    assert_eq!(first["title"], json!("Sono no plantão"));
+}
+
+#[test]
+fn the_merge_takes_zoteros_values_where_it_has_them() {
+    let old = item("AB23CD45", 1, "Antigo", "");
+    let new = merged(&old, item("AB23CD45", 2, "Novo", ""));
+    assert_eq!(new.title, "Novo");
+    assert_eq!(new.extra.get(ZOTERO_VERSION), Some(&json!(2)));
+}

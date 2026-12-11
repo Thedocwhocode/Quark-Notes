@@ -22,5 +22,17 @@
   "open_note": "打开",
   "open_note_label": "打开“{{title}}”",
   "left_hint_other": "之前的一次导入未能从文件夹中删除这 {{count}} 条笔记。请手动删除。",
-  "left_notes_still_other": "导入留下的其余 {{count}} 条笔记仍列在文件夹菜单的“导入参考文献”中。"
+  "left_notes_still_other": "导入留下的其余 {{count}} 条笔记仍列在文件夹菜单的“导入参考文献”中。",
+  "zotero_title": "从已安装的 Zotero 导入",
+  "zotero_body": "打开 Zotero，并在“设置 → 高级”中开启“允许此计算机上的其他应用程序与 Zotero 通信”，勾选的集合就会成为“{{folder}}”中的笔记。再次导入会更新在 Zotero 中有改动的条目。只读：不会写回 Zotero，也不会离开这台电脑。",
+  "zotero_read": "读取 Zotero 集合",
+  "zotero_reading": "正在读取 Zotero…",
+  "zotero_empty": "Zotero 中没有任何集合。请在 Zotero 中创建一个，或使用导出的文件。",
+  "zotero_collection_other": "{{name}}（{{count}} 个条目）",
+  "zotero_unnamed": "未命名",
+  "zotero_import_other": "导入 {{count}} 个集合",
+  "zotero_updated_other": "{{count}} 条记录已按 Zotero 中的改动更新。",
+  "zotero_unchanged_other": "{{count}} 条已是最新。",
+  "zotero_read_only_other": "{{count}} 条在 Zotero 中有改动，但对应笔记是以只读方式共享给你的，保持不变。",
+  "zotero_nothing": "所选集合中没有可引用的条目。"
 }

@@ -27,5 +27,22 @@
   "left_hint_one": "Uma importação anterior não conseguiu apagar esta nota da pasta. Apague-a à mão.",
   "left_hint_other": "Uma importação anterior não conseguiu apagar estas {{count}} notas da pasta. Apague-as à mão.",
   "left_notes_still_one": "A outra nota que a importação deixou continua listada em Importar referências, no menu da pasta.",
-  "left_notes_still_other": "As outras {{count}} notas que a importação deixou continuam listadas em Importar referências, no menu da pasta."
+  "left_notes_still_other": "As outras {{count}} notas que a importação deixou continuam listadas em Importar referências, no menu da pasta.",
+  "zotero_title": "Do Zotero instalado",
+  "zotero_body": "Com o Zotero aberto e a opção \"Permitir que outros aplicativos neste computador se comuniquem com o Zotero\" ligada (Configurações → Avançado), as coleções marcadas viram notas em \"{{folder}}\". Importar de novo atualiza as fichas que mudaram no Zotero. Só leitura: nada volta para o Zotero e nada sai deste computador.",
+  "zotero_read": "Ler coleções do Zotero",
+  "zotero_reading": "Lendo o Zotero…",
+  "zotero_empty": "O Zotero não tem nenhuma coleção. Crie uma no Zotero ou use um arquivo exportado.",
+  "zotero_collection_one": "{{name}} ({{count}} item)",
+  "zotero_collection_other": "{{name}} ({{count}} itens)",
+  "zotero_unnamed": "Sem nome",
+  "zotero_import_one": "Importar {{count}} coleção",
+  "zotero_import_other": "Importar {{count}} coleções",
+  "zotero_updated_one": "{{count}} ficha atualizada com o que mudou no Zotero.",
+  "zotero_updated_other": "{{count}} fichas atualizadas com o que mudou no Zotero.",
+  "zotero_unchanged_one": "{{count}} já estava em dia.",
+  "zotero_unchanged_other": "{{count}} já estavam em dia.",
+  "zotero_read_only_one": "{{count}} mudou no Zotero, mas a nota foi compartilhada só para leitura e ficou como estava.",
+  "zotero_read_only_other": "{{count}} mudaram no Zotero, mas as notas foram compartilhadas só para leitura e ficaram como estavam.",
+  "zotero_nothing": "As coleções escolhidas não têm itens para citar."
 }

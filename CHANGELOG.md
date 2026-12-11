@@ -9,6 +9,34 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.83] - 2026-12-11
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **A biblioteca do Zotero entra sem exportar nada.** Na janela "Importar referências" aparece a seção "Do Zotero instalado". Com o Zotero 7 aberto e a opção "Permitir que outros aplicativos neste computador se comuniquem com o Zotero" ligada (Configurações → Avançado, no Zotero), o botão "Ler coleções do Zotero" mostra as suas coleções, com as subcoleções recuadas debaixo de cada uma; você marca as que quer e cada obra vira uma nota com a ficha completa na pasta aberta. É a ponte entre duas estantes da mesma casa: os livros passam de uma para a outra sem caixa de mudança no meio.
+- **Importar de novo atualiza as fichas.** As mesmas coleções importadas outra vez trazem só o que mudou no Zotero (um título corrigido, um DOI acrescentado), sem criar nota repetida. A chave de citação da ficha não muda, então as citações que você já fez continuam valendo; o que você preencheu no app e o Zotero não tem fica como estava; e uma nota em que você já escreveu não tem o texto reescrito, só a ficha. As coleções marcadas ficam lembradas para a próxima vez, neste aparelho.
+- **Só leitura e só neste computador.** O app só lê: nada volta para o Zotero. A conversa é com o próprio computador (o Zotero só responde a ele), sem internet e sem conta. Uma obra que já está no cofre, vinda de um arquivo ou de outra coleção, não é importada de novo, nem a que está na lixeira.
+- **Quando o Zotero não responde, a janela diz o porquê:** fechado, aberto mas com a opção desligada (e onde ligá-la), resposta num formato desconhecido (e o caminho do arquivo exportado), ou coleções com mais de 2.000 obras de uma vez. Nada muda na sincronização e nenhum pacote novo entra no app.
+
+#### Limites conhecidos
+
+- Marcar uma coleção não traz as subcoleções dela: marque cada uma que quiser. Notas, anexos e anotações do Zotero não vêm, só as obras.
+- Os PDFs que o Zotero guarda não vêm junto; importe-os pela biblioteca de PDFs.
+
+### Adicionado
+
+- `crates/qn-core/src/zotero.rs`: `Workspace::import_from_zotero(pasta, obras)`. Cada obra traz a chave e a versão do item no Zotero em `quark-zotero-key` e `quark-zotero-version` (campos extras da ficha, que a exportação tira). Uma obra repetida entre coleções conta uma vez; uma ficha já ligada ao mesmo item (a mais antiga, se houver duas) fica como está se a versão não mudou e, se mudou, recebe a ficha do Zotero mesclada com a antiga (`merged`: ficam o id, a chave de citação, os campos `quark-*` do app e todo campo que o Zotero deixou vazio); uma nota compartilhada só para leitura não é tocada e entra na conta `read_only`. O texto só é refeito enquanto ainda é o texto gerado da ficha antiga (`replace_reference`), na mesma gravação da ficha. Um item que está na lixeira conta como repetido. As obras novas seguem a regra da importação por arquivo (`add_new_references`, agora compartilhada com `import_references`): fora as que o cofre já tem pela impressão digital e as repetidas entre si, cada uma com uma chave livre, todas ou nenhuma. 10 testes.
+- `crates/qn-ask/src/zotero.rs` (recurso `consulta`): `Zotero::local()` lê a API local do Zotero 7 em `http://127.0.0.1:23119/api`, sem proxy, sem seguir redirecionamento, com 30 s de prazo e até 16 MiB por página. `collections()` pagina `users/0/collections` (100 por vez, até 5.000); `items(chaves)` confere cada chave (8 caracteres do alfabeto do Zotero) antes de pedir, pagina `collections/{chave}/items/top` com `include=data,csljson`, pula notas, anexos e anotações, lê o CSL-JSON de cada item, junta os repetidos e para com `TooMany` ao passar de 2.000. Sem resposta é `NotRunning`, 403 é `Disabled`, qualquer outro status ou corpo é `Unrecognized`. 10 testes contra um servidor de mentira no próprio computador, com itens inventados no formato documentado da API.
+- `apps/desktop/src-tauri/src/zotero.rs` e `lib.rs`: comandos `zotero_collections` e `zotero_import(folder_id, keys)` (o cofre precisa estar aberto; de 1 a 5.000 coleções; o Zotero é lido com o cofre solto), atrás do traço `ZoteroSource`, que os testes trocam por um substituto. Mensagens `zotero_not_running`, `zotero_disabled`, `zotero_unrecognized` e `zotero_over_limit`. 3 testes.
+- `components/ZoteroImport.tsx`, dentro do `ReferencesDialog` no modo importar: lê as coleções, mostra a árvore (`treeOrder`, sem laço mesmo com pai que falta ou ciclo), lembra as marcadas por pasta (`localStorage`, protegido para janela privada), importa na ordem da lista e resume o resultado (`zoteroSummary`). Enquanto o Zotero é lido, a janela não fecha. Textos nos quatro idiomas. 8 testes.
+
+### Mudado
+
+- `crates/qn-ask/src/test_support.rs`: `serve_http`, `silent_server` e `dead_address`, os servidores de mentira que os testes do DOI, do GROBID e do Zotero repetiam, agora num lugar só.
+- `src/test/references.ts`: a pasta e a nota de exemplo dos testes das janelas de referências, antes copiadas em cada arquivo.
+
 ## [v0.9.82] - 2026-12-11
 
 ### Em linguagem simples

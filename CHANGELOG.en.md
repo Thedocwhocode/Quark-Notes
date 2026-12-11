@@ -11,6 +11,14 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.83: the Zotero bridge
+
+- **Your Zotero library comes in without exporting anything.** The "Import references" window gains a "From the installed Zotero" section. With Zotero 7 open and "Allow other applications on this computer to communicate with Zotero" turned on (Settings → Advanced, in Zotero), "Read Zotero collections" shows your collections, with subcollections indented under each one; you tick the ones you want and each work becomes a note with its full record in the open folder. It's a bridge between two bookshelves in the same house: the books move across without packing boxes in between.
+- **Importing again updates the records.** The same collections imported again bring only what changed in Zotero (a corrected title, an added DOI), without duplicate notes. The citation key stays the same, so citations you've already written keep working; what you filled in the app and Zotero doesn't have stays; and a note you've already written in keeps its text, only the record changes. The ticked collections are remembered for next time, on this device.
+- **Read-only and on this computer only.** The app only reads: nothing goes back to Zotero. It talks to your own computer (Zotero only answers it), with no internet and no account. A work already in the vault, from a file or another collection, isn't imported again, nor one in the trash.
+- **When Zotero doesn't answer, the window says why:** closed, open with the option off (and where to turn it on), an answer in an unknown format (and the exported-file route), or collections with more than 2,000 works at once. Nothing changes in sync and no new package joins the app.
+- **Known limits.** Ticking a collection doesn't bring its subcollections: tick each one you want. Zotero notes, attachments and annotations don't come, only the works, and neither do the PDFs Zotero keeps; import those through the PDF library.
+
 ### v0.9.82: the ABNT reference list
 
 - **The reference list in ABNT, ready to use.** The "Check references" window now ends with the list of the works your text cites, already in ABNT format: surname in capitals, in bold the title the norm highlights (the book's own, or the book's or journal's for a chapter or an article), "In:" for a chapter, "Disponível em:" and "Acesso em:" for a web page, [S. l.] and [s. n.] when a book or chapter has no place or publisher, [s. d.] when the date is missing, and 2021a and 2021b when one author has two works in the same year. It's the style reviewer who hands back your draft with the list written out clean: you only check it and paste it.

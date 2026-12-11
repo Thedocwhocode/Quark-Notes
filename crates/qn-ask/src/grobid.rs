@@ -283,9 +283,7 @@ mod tests {
 
     #[test]
     fn a_server_that_is_not_running_is_unreachable() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        drop(listener);
+        let base = crate::test_support::dead_address();
         let server = qn_core::parse_grobid_url(&base).unwrap();
         assert_eq!(
             Grobid::new(&server).header(b"%PDF").unwrap_err(),
@@ -295,15 +293,7 @@ mod tests {
 
     #[test]
     fn a_reply_too_slow_is_given_up() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        thread::spawn(move || {
-            let Ok((c, _)) = listener.accept() else {
-                return;
-            };
-            thread::sleep(Duration::from_millis(1500));
-            drop(c);
-        });
+        let base = crate::test_support::silent_server(Duration::from_millis(1500));
         let server = qn_core::parse_grobid_url(&base).unwrap();
         let started = Instant::now();
         let got = Grobid::new(&server)

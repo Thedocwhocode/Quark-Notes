@@ -37,6 +37,7 @@ mod sync;
 mod table;
 mod tasks;
 mod workspace;
+mod zotero;
 
 pub use ask::{MAX_PASSAGES, Passage};
 pub use attachment::{
@@ -100,6 +101,7 @@ pub use tasks::{
     ProjectView, ReminderPrefs, RemindersDue, TaskList, TaskMove, TimerView,
 };
 pub use workspace::{NoteContent, NoteSummary, SearchHit, Workspace};
+pub use zotero::{ZOTERO_KEY, ZOTERO_VERSION, ZoteroReport, zotero_key};
 
 /// Milliseconds since the Unix epoch, or 0 if the clock is before it.
 pub fn now_ms() -> i64 {

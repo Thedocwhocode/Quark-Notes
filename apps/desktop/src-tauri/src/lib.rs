@@ -14,6 +14,7 @@ pub mod semantic;
 pub mod sync;
 pub mod tasks;
 pub mod voice;
+pub mod zotero;
 
 use std::sync::Arc;
 
@@ -727,6 +728,21 @@ async fn reference_grobid(
     host: Option<String>,
 ) -> CmdResult<ask::ReferenceFilled> {
     blocking(&b, move |b| b.reference_grobid(&id, host.as_deref())).await
+}
+/// The collections of the Zotero on this computer ("Importar do Zotero").
+#[tauri::command]
+async fn zotero_collections(b: B<'_>) -> CmdResult<Vec<qn_ask::zotero::ZoteroCollection>> {
+    blocking(&b, move |b| b.zotero_collections()).await
+}
+/// Imports the picked Zotero collections into `folder_id`, or brings up to
+/// date the notes made from them before.
+#[tauri::command]
+async fn zotero_import(
+    b: B<'_>,
+    folder_id: Option<String>,
+    keys: Vec<String>,
+) -> CmdResult<qn_core::ZoteroReport> {
+    blocking(&b, move |b| b.zotero_import(folder_id.as_deref(), &keys)).await
 }
 /// Keeps a text tool's draft as a new note beside note `id`, with a first and a last
 /// line in `locale` saying which tool wrote it and from which note.
@@ -1442,6 +1458,8 @@ pub fn run() {
             summary_correct,
             grobid_get,
             grobid_set,
+            zotero_collections,
+            zotero_import,
             ask_conversations,
             ask_conversation,
             ask_delete_conversation,
