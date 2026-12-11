@@ -36,7 +36,7 @@ pub struct ManifestFolder {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ManifestNote {
     pub id: String,
-    /// `"doc"`, `"canvas"`, `"table"`, `"chat"`, `"memory"` or `"tasks"` (older versions read
+    /// `"doc"`, `"canvas"`, `"table"`, `"mindmap"`, `"chat"`, `"memory"` or `"tasks"` (older versions read
     /// a kind they do not know as `"doc"`).
     pub kind: String,
     pub folder: Option<String>,

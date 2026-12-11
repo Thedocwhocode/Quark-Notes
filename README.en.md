@@ -182,6 +182,7 @@ How the keys fit together, what the server sees and how each attack is stopped:
 | **Reminders** | Choose when each task reminds you (at the time, minutes before, or days before at a set hour) and the notice comes from the system itself, even with the window minimized; so does the end of a focus. Works offline and can hide the task's text. |
 | **Tasks in notes** | Every text note shows the tasks linked to it; `- [ ]` boxes become tasks in one click, without repeats, and so does the Assistant's Task list. In the Tasks tab, one click on the note's name next to a task opens the note it came from. |
 | **Tables** | A table note with text, number, date, select and checkbox columns; sort and filter without touching what is stored, and two people can edit different cells at once without losing anything. |
+| **Mind maps** | The central idea on the left and branches to the right; Tab adds a child, Enter a sibling, drag to rearrange, fold branches and turn the map into an outline in one click. |
 | **Security** | SQLCipher vault, key hierarchy with Argon2id and HKDF, BIP39 recovery phrase, passwords wiped from memory. |
 | **Sync** | Optional, over WebSocket, with devices linked by a phrase, revocation and history pruning. |
 | **Sharing** | Per note, with roles, verified contacts and a key change when someone is removed. |

@@ -1341,6 +1341,7 @@ impl Workspace {
                 )
             }
             NoteKind::Table => crate::table::table_summary(&self.doc(id)?.canvas_elements()),
+            NoteKind::Mindmap => crate::mindmap::mindmap_summary(&self.doc(id)?.canvas_elements()),
             NoteKind::Memory => {
                 let body = self.doc(id)?.text();
                 (one_line(&body, 120), String::new(), String::new())

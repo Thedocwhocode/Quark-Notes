@@ -281,16 +281,18 @@ impl Backend {
         f(ws).map_err(user_error)
     }
 
-    /// Like `with`, for calls that change the vault: on success the sync
-    /// client is told to push.
+    /// Like `with`, for calls that change the vault. The sync client is told
+    /// to push afterwards even when the call failed: a call can fail after
+    /// writing part of its work (a note made and then sent to the trash,
+    /// as in a failed mind map conversion or reference import), and those
+    /// writes must reach the other devices too. A poke with nothing new
+    /// only schedules a look at what is waiting to be sent.
     pub(crate) fn change<T>(
         &self,
         f: impl FnOnce(&mut Workspace) -> qn_core::Result<T>,
     ) -> CmdResult<T> {
         let out = self.with(f);
-        if out.is_ok() {
-            self.poke();
-        }
+        self.poke();
         out
     }
 
@@ -396,12 +398,13 @@ impl Backend {
         self.with(|ws| ws.trashed())
     }
 
-    /// A new empty note of `kind`, "doc", "canvas" or "table"; any other kind is refused.
+    /// A new empty note of `kind`, "doc", "canvas", "table" or "mindmap"; any other kind is refused.
     pub fn create_note(&self, folder_id: Option<&str>, kind: &str) -> CmdResult<NoteSummary> {
         let kind = match kind {
             "doc" => NoteKind::Doc,
             "canvas" => NoteKind::Canvas,
             "table" => NoteKind::Table,
+            "mindmap" => NoteKind::Mindmap,
             other => return Err(Msg::new("unknown_note_kind").with("kind", other)),
         };
         self.change(|ws| ws.create_note(folder_id, kind))
@@ -551,6 +554,28 @@ impl Backend {
     /// change; a refused op saves none of them.
     pub fn table_apply(&self, id: &str, ops: Vec<qn_core::TableOp>) -> CmdResult<NoteSummary> {
         self.change(|ws| ws.table_apply(id, &ops))
+    }
+
+    /// Mind map note `id` as the editor shows it: the central idea first,
+    /// then every node after its parent, siblings in their order.
+    pub fn mindmap_read(&self, id: &str) -> CmdResult<qn_core::MindmapView> {
+        self.with(|ws| ws.mindmap_read(id))
+    }
+
+    /// Checks `ops` in order and saves them on mind map note `id` as one
+    /// change; a refused op saves none of them.
+    pub fn mindmap_apply(&self, id: &str, ops: Vec<qn_core::MindmapOp>) -> CmdResult<NoteSummary> {
+        self.change(|ws| ws.mindmap_apply(id, &ops))
+    }
+
+    /// Mind map `id` as a Markdown outline, to copy.
+    pub fn mindmap_outline(&self, id: &str) -> CmdResult<String> {
+        self.with(|ws| ws.mindmap_outline(id))
+    }
+
+    /// A new text note in the map's folder holding mind map `id` as an outline.
+    pub fn mindmap_to_note(&self, id: &str) -> CmdResult<NoteSummary> {
+        self.change(|ws| ws.mindmap_to_note(id))
     }
 
     /// One request to the engine, as it is.

@@ -423,11 +423,11 @@ impl Workspace {
 }
 
 /// Fills a note just made; when that fails, the note goes to the trash,
-/// since a note without its record would look imported and export as
-/// nothing. When even that fails, the error names the note as it is in
+/// since a half-made note (a reference without its record, an outline
+/// without its text) would look finished and export as nothing. When even that fails, the error names the note as it is in
 /// the folder now: with its own title, which may still be empty, as the
 /// text was never written.
-fn fill_or_trash(
+pub(crate) fn fill_or_trash(
     ws: &mut Workspace,
     note: &NoteSummary,
     fill: impl FnOnce(&mut Workspace, &str) -> Result<NoteSummary>,
@@ -579,7 +579,7 @@ fn escape(s: &str) -> String {
 
 /// `escape` for text that starts a line of the note, where a leading
 /// number followed by "." or ")" would start a numbered list.
-fn escape_line(s: &str) -> String {
+pub(crate) fn escape_line(s: &str) -> String {
     escape_at(s, true)
 }
 

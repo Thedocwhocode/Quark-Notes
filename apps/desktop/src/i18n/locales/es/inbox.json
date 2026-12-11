@@ -5,6 +5,7 @@
   "untitled": "Sin título",
   "canvas_title": "{{title}} (tablero)",
   "table_title": "{{title}} (tabla)",
+  "mindmap_title": "{{title}} (mapa mental)",
   "from": "De: {{name}} · huella digital {{fingerprint}}",
   "unnamed": "persona sin nombre",
   "reader": "Lector",

@@ -17,6 +17,20 @@ export interface PlaygroundDialogProps {
   onClose: () => void;
 }
 
+/** What "how you see it" says for each kind of note; a text note by default. */
+function yours(t: I18n["t"], kind: string): string {
+  switch (kind) {
+    case "canvas":
+      return t("playground:yours_board");
+    case "table":
+      return t("playground:yours_table");
+    case "mindmap":
+      return t("playground:yours_mindmap");
+    default:
+      return t("playground:yours_doc");
+  }
+}
+
 /** Hex as byte pairs with a space between, so a long run wraps and reads in bytes. */
 export function spacedHex(hex: string): string {
   return (hex.match(/.{1,2}/g) ?? []).join(" ");
@@ -153,7 +167,7 @@ export function PlaygroundDialog({ noteId, kind, onClose }: PlaygroundDialogProp
           <div className="qn-pg-grid">
             <section aria-label={t("playground:yours")}>
               <h3>{t("playground:yours")}</h3>
-              <div className="qn-pg-note">{kind === "canvas" ? t("playground:yours_board") : kind === "table" ? t("playground:yours_table") : t("playground:yours_doc")}</div>
+              <div className="qn-pg-note">{yours(t, kind)}</div>
               <pre className="qn-pg-plain">{shown.body || t("playground:empty")}</pre>
             </section>
             <section aria-label={t("playground:server")}>

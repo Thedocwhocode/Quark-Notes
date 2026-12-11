@@ -129,7 +129,7 @@ export const useDark = () => useContext(DarkContext);
 const FOCUSABLE = "button, input, select, textarea, a[href], [tabindex]";
 
 /** The element that actually takes focus: the control itself, or the one inside a Material element's shadow root. */
-function focusTarget(anchor: HTMLElement): HTMLElement | null {
+export function focusTarget(anchor: HTMLElement): HTMLElement | null {
   for (const el of anchor.querySelectorAll<HTMLElement>("*")) {
     if (el.matches(FOCUSABLE)) return el;
     // An icon has no control inside; a Material control does once rendered.

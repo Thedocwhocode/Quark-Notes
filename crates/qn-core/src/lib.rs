@@ -16,11 +16,13 @@ pub mod folder_style;
 mod grobid;
 mod guard;
 mod history;
+mod keyed;
 mod library;
 mod manifest;
 #[cfg(test)]
 mod medida;
 mod memory;
+mod mindmap;
 mod password;
 mod pdf_search;
 mod playground;
@@ -52,6 +54,10 @@ pub use library::{
 };
 pub use memory::{
     ChatMessage, ChatSource, ChatSummary, Fact, MAX_FACT_CHARS, MAX_FACTS, MAX_MESSAGE_CHARS, Role,
+};
+pub use mindmap::{
+    MAX_MINDMAP_DEPTH, MAX_MINDMAP_NODES, MAX_MINDMAP_OPS, MAX_NODE_TEXT, MINDMAP_ROOT, MindNode,
+    MindmapOp, MindmapView,
 };
 pub use password::{
     MAX_PASSWORD_BYTES, MIN_PASSWORD_CHARS, MIN_SCORE, PasswordCheck, WeakPassword, check_password,

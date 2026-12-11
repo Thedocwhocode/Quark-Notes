@@ -4,6 +4,8 @@
   "new_canvas_hint": "新建画板（画布）",
   "new_table": "新建表格",
   "new_table_hint": "新建表格（带类型的列）",
+  "new_mindmap": "新建思维导图",
+  "new_mindmap_hint": "新建思维导图（分支中的想法）",
   "untitled": "无标题",
   "by_meaning": "按语义",
   "in_pdf_page": "PDF 第 {{page}} 页",

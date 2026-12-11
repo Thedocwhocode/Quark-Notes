@@ -24,6 +24,22 @@ const made: NoteSummary = { ...note, id: "n2", title: "Agenda" };
 const folderB: Folder = { id: "fb", parent_id: null, name: "Pasta B", sort: 0, icon: null, color: null };
 const inB: NoteSummary = { ...note, id: "nb", title: "Nota da pasta B", folder_id: "fb" };
 
+/** The calls every unlocked vault here answers the same way. */
+const unlocked: Partial<Api> = {
+  vaultStatus: () => Promise.resolve("unlocked"),
+  functions: () => Promise.resolve([]),
+  folders: () => Promise.resolve([folderB]),
+  search: () => Promise.resolve([{ note, snippet: "", meaning: false }]),
+  syncInfo: () => Promise.resolve(off),
+  sharesIncoming: () => Promise.resolve([]),
+  handoversIncoming: () => Promise.resolve([]),
+  onSync: () => Promise.resolve(() => undefined),
+  render: () => Promise.resolve({ html: "", css: "", diagnostics: [] } as never),
+  askStatus: () => Promise.resolve(ready),
+  onAsk: () => Promise.resolve(() => undefined),
+  askCancel: () => Promise.resolve(),
+};
+
 /**
  * An unlocked vault with one note, and a translation that makes "Agenda".
  * `listed` answers each read of a list made after the translation.
@@ -37,20 +53,9 @@ function vault(listed: (folder: string | null) => Promise<NoteSummary[]>) {
     Promise.resolve({ note: id === "n2" ? made : note, body: "Consulta em março", version: "v0" }),
   );
   const api = fakeApi({
-    vaultStatus: () => Promise.resolve("unlocked"),
-    functions: () => Promise.resolve([]),
-    folders: () => Promise.resolve([folderB]),
+    ...unlocked,
     notes,
-    search: () => Promise.resolve([{ note, snippet: "", meaning: false }]),
-    syncInfo: () => Promise.resolve(off),
-    sharesIncoming: () => Promise.resolve([]),
-    handoversIncoming: () => Promise.resolve([]),
-    onSync: () => Promise.resolve(() => undefined),
     readNote,
-    render: () => Promise.resolve({ html: "", css: "", diagnostics: [] } as never),
-    askStatus: () => Promise.resolve(ready),
-    onAsk: () => Promise.resolve(() => undefined),
-    askCancel: () => Promise.resolve(),
     noteTranslate: () => {
       translated = true;
       return Promise.resolve({ note_id: "n2", kept: 0 });
@@ -112,6 +117,71 @@ describe("a translation done in the workspace", () => {
     await translatePauta();
     expect(await screen.findByShadowText(OPENED)).toBeTruthy();
     await waitFor(() => expect(readNote).toHaveBeenCalledWith("n2"));
+  });
+});
+
+describe("a mind map made into a text note", () => {
+  /** Map "Mapa da tese" in folder B: renames its central idea, asks for a
+   * text note while that save waits, lets `meanwhile` act, then lets the
+   * save through. Returns the reads to check. */
+  async function convertWhile(meanwhile: (reads: { readNote: ReturnType<typeof vi.fn>; notes: ReturnType<typeof vi.fn> }) => Promise<void>) {
+    const map: NoteSummary = { ...note, id: "mm", title: "Mapa da tese", kind: "mindmap", folder_id: "fb" };
+    const outline: NoteSummary = { ...note, id: "n9", title: "Tópicos da tese", folder_id: "fb" };
+    let converted = false;
+    let stored: () => void = () => undefined;
+    const readNote = vi.fn((id: string) => Promise.resolve({ note: id === "n9" ? outline : id === "mm" ? map : note, body: "", version: "v0" }));
+    const mindmapToNote = vi.fn(() => {
+      converted = true;
+      return Promise.resolve(outline);
+    });
+    const inFolder = () => (converted ? [outline, map] : [map]);
+    const notes = vi.fn((folder: string | null) => Promise.resolve(folder === "fb" ? inFolder() : [...inFolder(), note]));
+    const api = fakeApi({
+      ...unlocked,
+      notes,
+      readNote,
+      mindmapRead: () => Promise.resolve({ nodes: [{ id: "root", parent: null, text: "Tese", fold: false }] }),
+      // The edit's save waits until the test lets it through.
+      mindmapApply: vi.fn(() => new Promise<NoteSummary>((ok) => (stored = () => ok(map)))),
+      mindmapToNote,
+    });
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("Mapa da tese"));
+    fireEvent.keyDown(await screen.findByShadowRole("treeitem", { name: "Tese" }), { key: "F2" });
+    const field = screen.getByShadowRole("textbox", { name: "Texto da ideia" });
+    fireEvent.change(field, { target: { value: "Tese revista" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    fireEvent.click(screen.getByShadowRole("button", { name: "Criar nota de texto com os tópicos" }));
+    await meanwhile({ readNote, notes });
+    expect(mindmapToNote).not.toHaveBeenCalled();
+    await act(async () => stored());
+    expect(await screen.findByShadowText("Nota nova criada: ela está na lista de notas.")).toBeTruthy();
+    expect(mindmapToNote).toHaveBeenCalledWith("mm");
+    return { readNote, notes };
+  }
+
+  it("keeps the new note listed, not opened, when another note is picked while a save waits", async () => {
+    const { readNote } = await convertWhile(async (reads) => {
+      fireEvent.click(screen.getByShadowText("Pauta"));
+      await waitFor(() => expect(reads.readNote).toHaveBeenCalledWith("n1"));
+    });
+    expect(await screen.findByShadowText("Tópicos da tese")).toBeTruthy();
+    expect(readNote).not.toHaveBeenCalledWith("n9");
+  });
+
+  it("lists the new note in the folder the person opened while a save waited", async () => {
+    let listsBefore = 0;
+    const { readNote, notes } = await convertWhile(async (reads) => {
+      // The sidebar's row comes first; the list may show the name too.
+      fireEvent.click((await screen.findAllByShadowText("Pasta B"))[0]);
+      await waitFor(() => expect(reads.notes).toHaveBeenLastCalledWith("fb"));
+      listsBefore = reads.notes.mock.calls.length;
+    });
+    expect(notes.mock.calls.length).toBeGreaterThan(listsBefore);
+    // The list read after the conversion is folder B's, the place now shown.
+    await waitFor(() => expect(notes).toHaveBeenLastCalledWith("fb"));
+    expect(await screen.findByShadowText("Tópicos da tese")).toBeTruthy();
+    expect(readNote).not.toHaveBeenCalledWith("n9");
   });
 });
 

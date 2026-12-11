@@ -26,12 +26,9 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use qn_planner::{Date, rank};
-use qn_store::NoteKind;
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use qn_planner::Date;
 
-use crate::{CoreError, NoteSummary, Result, Workspace};
+use crate::keyed::prelude::*;
 
 /// Most columns a table holds.
 pub const MAX_TABLE_COLUMNS: usize = 50;
@@ -47,13 +44,6 @@ pub const MAX_CELL_TEXT: usize = 5_000;
 pub const MAX_COLUMN_OPTIONS: usize = 50;
 /// Most changes one save may carry (a large paste fits).
 pub const MAX_TABLE_OPS: usize = 20_000;
-/// Longest id of a column or row: lowercase letters and digits only, so an
-/// id can never hold the `:` that separates the parts of a key.
-const MAX_ID: usize = 24;
-/// The most text of a table the search index takes, in bytes: enough for
-/// any table read by a person, and a bound for one of 10 000 full rows.
-const MAX_INDEX: usize = 512 * 1024;
-
 /// What a column holds. An unknown type (written by a newer version)
 /// reads as text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -182,10 +172,6 @@ struct Column {
     rank: String,
 }
 
-/// The keys to write (with their JSON) or remove (`None`) in one save; the
-/// last change to a key wins.
-type Edits = BTreeMap<String, Option<String>>;
-
 /// A table read from its element map, changed op by op while a save is
 /// checked, so every op sees the ones before it.
 #[derive(Debug, Default)]
@@ -202,23 +188,25 @@ struct Model {
     cells: HashMap<(String, String), Value>,
 }
 
-/// Whether `id` may name a column or row.
-fn valid_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= MAX_ID
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-}
-
 /// Refuses an op with a short reason, the same way for every check.
 fn bad(why: &str) -> CoreError {
-    CoreError::Invalid(format!("table: {why}"))
+    CoreError::Invalid(format!("{}: {why}", Model::NAME))
+}
+
+/// New ranks for moving `id` after `after` (first when `None`) in `order`,
+/// which may still hold `id` itself.
+fn reorder(
+    order: Vec<(String, String)>,
+    id: &str,
+    after: Option<&str>,
+) -> Result<Vec<(String, String)>> {
+    let rest: Vec<_> = order.into_iter().filter(|(o, _)| o != id).collect();
+    place(&rest, id, after).ok_or_else(|| bad("unknown place"))
 }
 
 /// Refuses a text longer than `max` characters.
 fn check_len(s: &str, max: usize, what: &str) -> Result<()> {
-    if s.chars().count() > max {
+    if too_long(s, max) {
         return Err(bad(&format!("{what} longer than {max} characters")));
     }
     Ok(())
@@ -298,52 +286,6 @@ fn check_value(col: &Column, value: &Value) -> Result<Option<Value>> {
     }
 }
 
-/// A JSON string value, as stored.
-fn json_str(s: &str) -> String {
-    Value::String(s.to_owned()).to_string()
-}
-
-/// Ids in their order: by rank, then by id when two ranks are equal.
-fn ordered<'a>(items: impl Iterator<Item = (&'a String, &'a String)>) -> Vec<(String, String)> {
-    let mut v: Vec<(String, String)> = items.map(|(id, r)| (id.clone(), r.clone())).collect();
-    v.sort_by(|a, b| (&a.1, &a.0).cmp(&(&b.1, &b.0)));
-    v
-}
-
-/// New ranks for placing `id` after `after` (first when `None`) in `order`
-/// (ids and ranks, `id` already left out or not there yet). Returns the
-/// rank keys to write: usually one, or every item's when the gap between
-/// the neighbors ran out and the list is spread anew.
-fn place(
-    order: &[(String, String)],
-    id: &str,
-    after: Option<&str>,
-) -> Result<Vec<(String, String)>> {
-    let at = match after {
-        None => 0,
-        Some(a) => {
-            order
-                .iter()
-                .position(|(o, _)| o == a)
-                .ok_or_else(|| bad("unknown place"))?
-                + 1
-        }
-    };
-    let prev = at.checked_sub(1).map(|i| order[i].1.as_str());
-    let next = order.get(at).map(|(_, r)| r.as_str());
-    let fresh = rank::between(prev, next);
-    if prev != next && rank::has_room(&fresh) {
-        return Ok(vec![(id.to_owned(), fresh)]);
-    }
-    let mut ids: Vec<&str> = order.iter().map(|(o, _)| o.as_str()).collect();
-    ids.insert(at, id);
-    Ok(ids
-        .into_iter()
-        .map(str::to_owned)
-        .zip(rank::spread(order.len() + 1))
-        .collect())
-}
-
 impl Model {
     /// Reads a table from its element map. Anything malformed (a bad id, a
     /// bad rank, JSON that is not what the key holds) is left out, so a
@@ -354,11 +296,7 @@ impl Model {
         let mut kinds: HashMap<String, ColumnType> = HashMap::new();
         let mut opts: HashMap<String, Vec<String>> = HashMap::new();
         let mut col_ranks: HashMap<String, String> = HashMap::new();
-        for (key, json) in elements {
-            let Ok(value) = serde_json::from_str::<Value>(json) else {
-                continue;
-            };
-            let parts: Vec<&str> = key.split(':').collect();
+        for (parts, value) in entries(elements) {
             match (parts.as_slice(), &value) {
                 (["title"], Value::String(s)) => m.title.clone_from(s),
                 (["c", id, field], _) if valid_id(id) => {
@@ -524,7 +462,8 @@ impl Model {
                     return Err(bad("too many columns"));
                 }
                 check_len(name, MAX_COLUMN_NAME, "column name")?;
-                let ranks = place(&self.column_order(), id, after.as_deref())?;
+                let ranks = place(&self.column_order(), id, after.as_deref())
+                    .ok_or_else(|| bad("unknown place"))?;
                 self.columns.insert(
                     id.clone(),
                     Column {
@@ -576,12 +515,7 @@ impl Model {
                 if after.as_deref() == Some(id.as_str()) {
                     return Err(bad("a column cannot follow itself"));
                 }
-                let order: Vec<_> = self
-                    .column_order()
-                    .into_iter()
-                    .filter(|(o, _)| o != id)
-                    .collect();
-                let ranks = place(&order, id, after.as_deref())?;
+                let ranks = reorder(self.column_order(), id, after.as_deref())?;
                 self.set_column_ranks(ranks, edits);
             }
             TableOp::RemoveColumn { id } => {
@@ -600,7 +534,8 @@ impl Model {
                 if self.rows.len() >= MAX_TABLE_ROWS {
                     return Err(bad("too many rows"));
                 }
-                let ranks = place(&self.row_order(), id, after.as_deref())?;
+                let ranks = place(&self.row_order(), id, after.as_deref())
+                    .ok_or_else(|| bad("unknown place"))?;
                 self.set_row_ranks(ranks, edits);
             }
             TableOp::MoveRow { id, after } => {
@@ -610,12 +545,7 @@ impl Model {
                 if after.as_deref() == Some(id.as_str()) {
                     return Err(bad("a row cannot follow itself"));
                 }
-                let order: Vec<_> = self
-                    .row_order()
-                    .into_iter()
-                    .filter(|(o, _)| o != id)
-                    .collect();
-                let ranks = place(&order, id, after.as_deref())?;
+                let ranks = reorder(self.row_order(), id, after.as_deref())?;
                 self.set_row_ranks(ranks, edits);
             }
             TableOp::RemoveRow { id } => {
@@ -666,80 +596,56 @@ pub(crate) fn table_summary(elements: &[(String, String)]) -> (String, String, S
     };
     let title: String = title.chars().take(80).collect();
     let excerpt: String = names.join(" · ").chars().take(160).collect();
-    let mut index = format!("{}\n{}", view.title, names.join("\n"));
-    // Each distinct text once, so a column that repeats a few values
-    // (a status, a year) costs its values once, not once per row. A cell
-    // that no longer fits is skipped, and smaller ones after it still go
-    // in, until the cap (`MAX_INDEX`, stated in the changelog).
-    let mut seen: HashSet<String> = HashSet::new();
+    let mut index = SearchText::new(format!("{}\n{}", view.title, names.join("\n")));
     for row in &view.rows {
         for v in row.cells.values() {
-            let text = match v {
-                Value::String(s) => s.clone(),
-                Value::Number(n) => n.to_string(),
-                _ => continue,
-            };
-            if index.len() + text.len() < MAX_INDEX && seen.insert(text.clone()) {
-                index.push('\n');
-                index.push_str(&text);
+            match v {
+                Value::String(s) => index.add(s),
+                Value::Number(n) => index.add(&n.to_string()),
+                _ => {}
             }
         }
     }
-    (title, excerpt, index)
+    (title, excerpt, index.finish())
+}
+
+impl KeyedNote for Model {
+    type Op = TableOp;
+    const KIND: NoteKind = NoteKind::Table;
+    const NAME: &'static str = "table";
+    const MAX_OPS: usize = MAX_TABLE_OPS;
+
+    fn from_elements(elements: &[(String, String)]) -> Self {
+        Model::read(elements)
+    }
+
+    fn check(&mut self, op: &TableOp, edits: &mut Edits) -> Result<()> {
+        self.apply(op, edits)
+    }
 }
 
 impl Workspace {
-    /// Refuses a note that is not a table.
-    fn ensure_table(&self, id: &str) -> Result<()> {
-        if self.store.note(id)?.kind != NoteKind::Table {
-            return Err(CoreError::Invalid(format!("note {id} is not a table")));
-        }
-        Ok(())
-    }
-
     /// A table note as the editor shows it: columns and rows in order, each
     /// cell read as its column's type.
     pub fn table_read(&mut self, id: &str) -> Result<TableView> {
-        self.ensure_table(id)?;
-        Ok(Model::read(&self.doc(id)?.canvas_elements()).view())
+        Ok(self.read_keyed::<Model>(id)?.view())
     }
 
     /// Checks `ops` in order against the table and saves them all as one
     /// change, or none of them: a refused op keeps the table as it was.
     pub fn table_apply(&mut self, id: &str, ops: &[TableOp]) -> Result<NoteSummary> {
-        self.ensure_table(id)?;
-        if ops.len() > MAX_TABLE_OPS {
-            return Err(bad("too many changes at once"));
-        }
-        let mut model = Model::read(&self.doc(id)?.canvas_elements());
-        let mut edits = Edits::new();
-        for op in ops {
-            model.apply(op, &mut edits)?;
-        }
-        let mut puts = Vec::new();
-        let mut removes = Vec::new();
-        for (key, value) in edits {
-            match value {
-                Some(json) => puts.push((key, json)),
-                None => removes.push(key),
-            }
-        }
-        self.canvas_apply(id, &puts, &removes)
+        self.apply_keyed::<Model>(id, ops)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keyed::stored;
 
     /// A model read from nothing, with the given ops applied.
     fn built(ops: &[TableOp]) -> Result<(Model, Edits)> {
-        let mut m = Model::read(&[]);
-        let mut e = Edits::new();
-        for op in ops {
-            m.apply(op, &mut e)?;
-        }
-        Ok((m, e))
+        crate::keyed::built(ops)
     }
 
     /// Adds a column of `kind`.
@@ -767,14 +673,6 @@ mod tests {
             col: col.into(),
             value,
         }
-    }
-
-    /// The stored elements a save would leave, from nothing.
-    fn stored(edits: &Edits) -> Vec<(String, String)> {
-        edits
-            .iter()
-            .filter_map(|(k, v)| v.clone().map(|v| (k.clone(), v)))
-            .collect()
     }
 
     #[test]
@@ -945,7 +843,14 @@ mod tests {
     fn bad_ids_options_and_limits_are_refused() {
         assert!(built(&[col("A", ColumnType::Text, None)]).is_err());
         assert!(built(&[col("a:b", ColumnType::Text, None)]).is_err());
-        assert!(built(&[col(&"a".repeat(MAX_ID + 1), ColumnType::Text, None)]).is_err());
+        assert!(
+            built(&[col(
+                &"a".repeat(crate::keyed::MAX_ID + 1),
+                ColumnType::Text,
+                None
+            )])
+            .is_err()
+        );
         assert!(
             built(&[
                 col("a", ColumnType::Text, None),
@@ -1054,7 +959,7 @@ mod tests {
         ops.push(cell("z", "a", "Lakatos".into()));
         let (_, e) = built(&ops).unwrap();
         let (_, _, index) = table_summary(&stored(&e));
-        assert!(index.len() <= MAX_INDEX);
+        assert!(index.len() <= crate::keyed::MAX_INDEX);
         assert_eq!(index.matches("Lakatos").count(), 1);
     }
 

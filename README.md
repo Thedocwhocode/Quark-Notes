@@ -179,6 +179,7 @@ Como as chaves se encaixam, o que o servidor vê e como cada ataque é barrado:
 | **Lembretes** | Escolha quando cada tarefa avisa (na hora, minutos antes ou dias antes num horário) e o aviso chega pelo próprio sistema, mesmo com a janela minimizada; o fim de um foco também. Funciona sem internet e pode esconder o texto da tarefa. |
 | **Tarefas nas notas** | Cada nota de texto mostra as tarefas ligadas a ela; as caixas `- [ ]` viram tarefas num clique, sem repetir, e a Lista de tarefas do Assistente também. Na aba Tarefas, um clique no nome da nota, ao lado da tarefa, abre a nota de onde ela veio. |
 | **Tabelas** | Uma nota de tabela com colunas de texto, número, data, seleção e caixa de marcar; ordene e filtre sem mexer no que foi guardado, e duas pessoas editam células diferentes ao mesmo tempo sem perder nada. |
+| **Mapas mentais** | A ideia central à esquerda e os ramos à direita; Tab cria filha, Enter cria irmã, arraste para reorganizar, recolha ramos e transforme o mapa em tópicos com um clique. |
 | **Segurança** | Cofre SQLCipher, hierarquia de chaves com Argon2id e HKDF, frase de recuperação BIP39, senhas apagadas da memória. |
 | **Sincronização** | Opcional, por WebSocket, com aparelhos vinculados por frase, revogação e poda do histórico. |
 | **Compartilhamento** | Por nota, com papéis, contatos verificados e troca de chave ao remover alguém. |

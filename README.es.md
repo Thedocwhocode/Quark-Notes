@@ -181,6 +181,7 @@ Cómo encajan las llaves, qué ve el servidor y cómo se frena cada ataque:
 | **Recordatorios** | Elige cuándo avisa cada tarea (a la hora, minutos antes o días antes a una hora fija) y el aviso llega por el propio sistema, incluso con la ventana minimizada; también el fin de un enfoque. Funciona sin internet y puede ocultar el texto de la tarea. |
 | **Tareas en las notas** | Cada nota de texto muestra las tareas vinculadas a ella; las casillas `- [ ]` se vuelven tareas en un clic, sin repetir, y también la Lista de tareas del Asistente. En la pestaña Tareas, un clic en el nombre de la nota, junto a la tarea, abre la nota de donde vino. |
 | **Tablas** | Una nota de tabla con columnas de texto, número, fecha, selección y casilla; ordena y filtra sin tocar lo guardado, y dos personas editan celdas distintas a la vez sin perder nada. |
+| **Mapas mentales** | La idea central a la izquierda y las ramas a la derecha; Tab crea una hija, Enter una hermana, arrastra para reorganizar, pliega ramas y convierte el mapa en esquema con un clic. |
 | **Seguridad** | Bóveda SQLCipher, jerarquía de llaves con Argon2id y HKDF, frase de recuperación BIP39, contraseñas borradas de la memoria. |
 | **Sincronización** | Opcional, por WebSocket, con dispositivos vinculados por frase, revocación y poda del historial. |
 | **Compartir** | Por nota, con roles, contactos verificados y cambio de llave al quitar a alguien. |

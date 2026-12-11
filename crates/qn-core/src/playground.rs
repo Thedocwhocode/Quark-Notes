@@ -115,10 +115,16 @@ impl Workspace {
     /// the way an edit is, then checked. Nothing is sent.
     pub fn playground(&mut self, id: &str) -> Result<Playground> {
         let mut content = self.read_note(id)?;
-        // A table keeps no body text: what it holds is its cells, shown
-        // the way the search index reads them.
-        if content.note.kind == qn_store::NoteKind::Table.as_str() {
-            content.body = crate::table::table_summary(&self.doc(id)?.canvas_elements()).2;
+        // A table and a mind map keep no body text: a table shows its cells
+        // the way the search index reads them, a map its outline.
+        match qn_store::NoteKind::parse(content.note.kind) {
+            qn_store::NoteKind::Table => {
+                content.body = crate::table::table_summary(&self.doc(id)?.canvas_elements()).2;
+            }
+            qn_store::NoteKind::Mindmap => {
+                content.body = crate::mindmap::mindmap_outline(&self.mindmap_read(id)?);
+            }
+            _ => {}
         }
         let (doc, _) = self.note_doc(id)?;
         let mut out = Playground {

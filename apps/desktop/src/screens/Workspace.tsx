@@ -57,6 +57,7 @@ const CanvasEditor = lazy(() =>
   import("../canvas/CanvasEditor").then((m) => ({ default: m.CanvasEditor })),
 );
 const TableEditor = lazy(() => import("../table/TableEditor").then((m) => ({ default: m.TableEditor })));
+const MindmapEditor = lazy(() => import("../mindmap/MindmapEditor").then((m) => ({ default: m.MindmapEditor })));
 
 type Dialog =
   | { kind: "new-folder"; parentId: string | null }
@@ -525,17 +526,35 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   // Sharing needs sync; a note you may only read is not yours to share.
   const canShare = (n: NoteSummary) => !!sync?.enabled && !readOnly[n.id];
 
+  // What the editors of keyed notes (table, mind map) all take.
+  const keyedProps = (n: NoteSummary) => ({
+    noteId: n.id,
+    onSummary,
+    remoteVersion: remote[n.id] ?? 0,
+    readOnly: !!readOnly[n.id],
+    onShare: canShare(n) ? () => setSharing(n) : undefined,
+    onPlayground: () => setPeeking(n),
+  });
+
   const editorBody = (n: NoteSummary) =>
     n.kind === "table" ? (
       <Suspense fallback={<Progress kind="circular" size={24} aria-label={t("workspace:loading")} style={{ margin: "auto" }} />}>
-        <TableEditor
+        <TableEditor key={n.id} {...keyedProps(n)} />
+      </Suspense>
+    ) : n.kind === "mindmap" ? (
+      <Suspense fallback={<Progress kind="circular" size={24} aria-label={t("workspace:loading")} style={{ margin: "auto" }} />}>
+        <MindmapEditor
           key={n.id}
-          noteId={n.id}
-          onSummary={onSummary}
-          remoteVersion={remote[n.id] ?? 0}
-          readOnly={!!readOnly[n.id]}
-          onShare={canShare(n) ? () => setSharing(n) : undefined}
-          onPlayground={() => setPeeking(n)}
+          {...keyedProps(n)}
+          makeNote={(make) => {
+            // Taken before the editor's saves and the conversion, so picking
+            // another note meanwhile keeps the new one listed instead of
+            // opening it. `null` means a save was refused and nothing was made.
+            const still = stamp();
+            return make().then((made) => {
+              if (made) showMade(made.id, made.folder_id, (opened) => (opened ? t("tools:made") : t("tools:made_listed")), still);
+            });
+          }}
         />
       </Suspense>
     ) : n.kind === "canvas" ? (
@@ -586,14 +605,20 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   // the original's folder. It is opened where the list already shows that
   // folder, else from all notes. Picking another note or place meanwhile
   // wins, and the notice then says where the new note is, not that it is
-  // open; a list that could not be read opens nothing either.
-  function showMade(id: string, folder: string | null, notice: (opened: boolean) => string) {
+  // open; a list that could not be read opens nothing either. `still` is a
+  // stamp taken when the work began (by default, now).
+  function showMade(id: string, folder: string | null, notice: (opened: boolean) => string, still = stamp()) {
+    if (!still()) {
+      // This call may come from a render that is gone (the work began
+      // before the person moved), so the list read is the current place's.
+      void loadNotesRef.current(placeRef.current).then(() => setNotice(notice(false)));
+      return;
+    }
     const shows =
       place.kind === "all" ||
       (place.kind === "folder" && place.id === folder) ||
       (place.kind === "root" && folder === null);
     if (shows) {
-      const still = stamp();
       void loadNotes().then((listed) => {
         const opened = listed && still();
         if (opened) setSelected(id);

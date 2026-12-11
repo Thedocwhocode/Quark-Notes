@@ -955,6 +955,13 @@ que você já usa, sem abrir mão de o cofre continuar cifrado e local.
      aparelho.
    - **Mapa mental:** nós que se arrastam, com atalhos de teclado para filho e irmão,
      e exportação para tópicos.
+     *Feito na v0.9.75:* a ideia central à esquerda e os ramos à direita, gravados nó a
+     nó no cofre (até 2.000 ideias, 64 níveis); Tab cria filha, Enter cria irmã, F2 edita,
+     Delete exclui o ramo, Espaço recolhe, Alt+setas reordena e as setas andam pela
+     árvore; arrastar para cima, para baixo ou para o meio de outra ideia; copiar como
+     tópicos em Markdown ou criar uma nota de texto com eles; dois aparelhos editando
+     ao mesmo tempo não perdem ideias novas nem formam laços, e só uma ideia tirada de
+     um ramo apagado no mesmo instante vai junto com ele (protocolo 17).
    - **Painel:** uma grade de 12 colunas com blocos que mostram outras notas, listas,
      tarefas da semana e contadores.
 2. **Visões de uma pasta:** lista (a de hoje), grade de cartões, tabela, quadro kanban

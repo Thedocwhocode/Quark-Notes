@@ -1,6 +1,7 @@
 import { useState, type MouseEvent } from "react";
 import { Divider, Icon, IconButton, List, ListItem, Menu, MenuItem, Tooltip } from "../ui";
 import type { CoverRendered, Folder, NoteKind, NoteSummary } from "../lib/types";
+import type { IconName } from "../ui/icons";
 import { CoverThumb } from "./CoverThumb";
 import { getLocale, useT, type Locale } from "../i18n";
 
@@ -46,6 +47,9 @@ export function Snippet({ text }: { text: string }) {
     </>
   );
 }
+
+/** The small mark beside a note that is not plain text. */
+const KIND_ICON: Record<NoteKind, IconName> = { doc: "edit_note", canvas: "gesture", table: "table", mindmap: "hub" };
 
 export interface NoteListProps {
   title: string;
@@ -105,6 +109,9 @@ export function NoteList(props: NoteListProps) {
             <Tooltip title={t("notes:new_table_hint")}>
               <IconButton size="small" onClick={() => onCreate("table")} label={t("notes:new_table")} icon="table" />
             </Tooltip>
+            <Tooltip title={t("notes:new_mindmap_hint")}>
+              <IconButton size="small" onClick={() => onCreate("mindmap")} label={t("notes:new_mindmap")} icon="hub" />
+            </Tooltip>
           </>
         )}
       </div>
@@ -126,7 +133,7 @@ export function NoteList(props: NoteListProps) {
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
                   {n.kind !== "doc" && (
-                    <Icon name={n.kind === "table" ? "table" : "gesture"} size={15} style={{ color: "var(--md-sys-color-on-surface-variant)" }} />
+                    <Icon name={KIND_ICON[n.kind]} size={15} style={{ color: "var(--md-sys-color-on-surface-variant)" }} />
                   )}
                   <p className="qn-text" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: 650, fontSize: 14, flex: 1 }}>
                     {n.title || t("notes:untitled")}
