@@ -8,10 +8,11 @@
 // written against the page as that person last saw it; the clerk merges
 // them, and when a new print comes back only the lines that changed are
 // pasted over, so nobody loses their place on the page.
-import { useEffect, useRef, type MutableRefObject } from "react";
-import { Annotation, EditorState, Transaction } from "@codemirror/state";
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
+import { Annotation, Compartment, EditorState, Transaction } from "@codemirror/state";
 import { EditorView, placeholder } from "@codemirror/view";
 import { EditQueue, minimalChange } from "./edits";
+import { noteSaves } from "../lib/noteSaves";
 import type { NoteSummary, TextEdit } from "../lib/types";
 
 /** Marks transactions that come from the store, so they are not sent back to it. */
@@ -37,7 +38,7 @@ export interface StoredText {
 const REMOTE_RETRY = 400;
 
 /** Replaces the whole text of `view` with `body` as read from the store. */
-export function showStored(view: EditorView, body: string) {
+function showStored(view: EditorView, body: string) {
   view.dispatch({
     changes: { from: 0, to: view.state.doc.length, insert: body },
     annotations: fromStore.of(true),
@@ -45,21 +46,110 @@ export function showStored(view: EditorView, body: string) {
 }
 
 /**
- * The queue that sends the editor's edits to the store, each batch on the
- * version in `base` (updated with the version each save returns). A failed
- * save calls `onFail`, which should read the note again.
+ * An edit queue that signs in at the note's save logbook (`noteSaves`):
+ * every push moves the note's version on, and the queue counts as one of
+ * the note's writers until it has stored everything, so a read of the note
+ * (reopening it, an export) waits for the text still on its way.
+ */
+export class NoteTextQueue extends EditQueue {
+  constructor(
+    private readonly noteId: string,
+    send: (edits: TextEdit[]) => Promise<unknown>,
+    onError: (e: unknown) => void,
+  ) {
+    super(send, onError);
+    noteSaves.join(noteId, this);
+  }
+
+  override push(edits: TextEdit[]): void {
+    if (edits.length === 0) return;
+    noteSaves.pushed(this.noteId);
+    super.push(edits);
+  }
+
+  /** Something is queued or on its way to the store (the logbook's word). */
+  get pending(): boolean {
+    return !this.idle;
+  }
+
+  /** The editor is closing: what was typed last still goes out, and the
+   * queue leaves the logbook once it is stored or refused. */
+  release(): void {
+    noteSaves.leave(this.noteId, this);
+  }
+}
+
+/**
+ * The queue that sends the editor's edits to note `noteId`, each batch on
+ * the version in `base` (updated with the version each save returns). A
+ * failed save calls `onFail`, which should read the note again.
  */
 export function textQueue(
+  noteId: string,
   save: (base: string, edits: TextEdit[]) => Promise<{ note: NoteSummary; version: string }>,
   base: MutableRefObject<string>,
   onSaved: (note: NoteSummary) => void,
   onFail: (e: unknown) => void,
-): EditQueue {
-  return new EditQueue(async (edits) => {
-    const r = await save(base.current, edits);
-    base.current = r.version;
-    onSaved(r.note);
-  }, onFail);
+): NoteTextQueue {
+  return new NoteTextQueue(
+    noteId,
+    async (edits) => {
+      const r = await save(base.current, edits);
+      base.current = r.version;
+      onSaved(r.note);
+    },
+    onFail,
+  );
+}
+
+/**
+ * After a refused save: the editor locks at once, the note is read again
+ * and shown as the vault keeps it, and only then does the editor unlock.
+ * While locked nothing typed can go out on a text the vault never reached,
+ * and no newer typing can be replaced by this older read. A read that
+ * fails keeps the editor locked (`stuck`) until `recover` is tried again.
+ *
+ * Analogy: a cashier whose till came up short closes the lane, recounts,
+ * and reopens only once the count matches; if the recount fails, the lane
+ * stays closed with a sign saying "count again".
+ */
+export function useTextRecovery(
+  read: () => Promise<StoredText>,
+  view: MutableRefObject<EditorView | null>,
+  base: MutableRefObject<string>,
+  lock: MutableRefObject<Compartment>,
+  onError: (e: unknown) => void,
+) {
+  const [state, setState] = useState<"reading" | "stuck" | null>(null);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  // The newest `read` and `onError`, so the queue built once per note uses them.
+  const latest = useRef({ read, onError });
+  latest.current = { read, onError };
+  const recover = useCallback(() => {
+    view.current?.dispatch({ effects: lock.current.reconfigure(lockable(true)) });
+    setState("reading");
+    latest.current.read().then(
+      (content) => {
+        const v = view.current;
+        if (!alive.current || !v) return;
+        base.current = content.version;
+        showStored(v, content.body);
+        setState(null);
+      },
+      (e) => {
+        if (!alive.current) return;
+        latest.current.onError(e);
+        setState("stuck");
+      },
+    );
+  }, [view, base, lock]);
+  return { locked: state !== null, stuck: state === "stuck", recover };
 }
 
 /**
@@ -87,10 +177,10 @@ export function useRemoteText(
     if (remoteVersion === 0) return;
     let cancelled = false;
     let timer: number | undefined;
-    let tries = 0;
+    // Tries again for as long as the person types or composes; the
+    // cleanup below stops it when the note changes or the editor closes.
     const later = () => {
-      // Give up after about a minute; the next remote change tries again.
-      if (++tries < 150) timer = window.setTimeout(() => void attempt(), REMOTE_RETRY);
+      timer = window.setTimeout(() => void attempt(), REMOTE_RETRY);
     };
     const attempt = async () => {
       if (cancelled) return;

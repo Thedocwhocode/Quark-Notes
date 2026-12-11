@@ -25,7 +25,7 @@ import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { indentUnit } from "@codemirror/language";
 import { quarkdown, editorTheme } from "./quarkdown";
 import { changesToEdits, type EditQueue } from "./edits";
-import { fromStore, lockable, phrases, showStored, textQueue, useRemoteText } from "./syncedText";
+import { fromStore, lockable, phrases, textQueue, useRemoteText, useTextRecovery, type NoteTextQueue } from "./syncedText";
 import {
   dotSource,
   insertTemplate,
@@ -45,6 +45,8 @@ import { Preview } from "../preview/Preview";
 import type { CatalogEntry } from "../lib/catalog";
 import type { Diagnostic, NoteSummary, Rendered } from "../lib/types";
 import { useApi } from "../lib/context";
+import { noteSaves } from "../lib/noteSaves";
+import { ReloadNotice } from "../components/ReloadNotice";
 import { errorText } from "../lib/api";
 import { getLocale, useT, type I18n } from "../i18n";
 
@@ -140,6 +142,16 @@ export function DocEditor({
   const [assisting, setAssisting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [engineDown, setEngineDown] = useState<string | null>(null);
+  // A refused edit locks the editor until the note is read again.
+  const recovery = useTextRecovery(
+    () => api.readNote(noteId),
+    viewRef,
+    baseRef,
+    lock,
+    (e) => setError(errorText(e)),
+  );
+  const recoverRef = useRef(recovery.recover);
+  recoverRef.current = recovery.recover;
 
   // Render with a short delay; a newer request makes older answers irrelevant.
   const renderSeq = useRef(0);
@@ -166,21 +178,19 @@ export function DocEditor({
 
   useEffect(() => {
     let cancelled = false;
-    let queue: EditQueue | null = null;
+    let queue: NoteTextQueue | null = null;
 
-    const reload = async () => {
-      const content = await api.readNote(noteId);
-      const view = viewRef.current;
-      if (!view || cancelled) return;
-      baseRef.current = content.version;
-      showStored(view, content.body);
-    };
-
-    api.readNote(noteId).then(
+    // A queue an earlier editor of this note left saving lands first, so
+    // the text read here already holds what was typed there.
+    noteSaves
+      .settle(noteId)
+      .then(() => api.readNote(noteId))
+      .then(
       (content) => {
         if (cancelled || !host.current) return;
         baseRef.current = content.version;
         queue = textQueue(
+          noteId,
           (base, edits) => api.editNote(noteId, base, edits),
           baseRef,
           (note) => summaryRef.current(note),
@@ -188,7 +198,7 @@ export function DocEditor({
             setError(
               i18nRef.current.t("editor:save_failed", { error: errorText(e) }),
             );
-            void reload();
+            if (!cancelled) recoverRef.current();
           },
         );
         const q = queue;
@@ -278,7 +288,8 @@ export function DocEditor({
     return () => {
       cancelled = true;
       window.clearTimeout(renderTimer.current);
-      void queue?.flush();
+      // What was typed last still goes out, and a reopened note waits for it.
+      queue?.release();
       queueRef.current = null;
       viewRef.current?.destroy();
       viewRef.current = null;
@@ -296,11 +307,12 @@ export function DocEditor({
     noteId,
   );
 
+  const locked = readOnly || recovery.locked;
   useEffect(() => {
     viewRef.current?.dispatch({
-      effects: lock.current.reconfigure(lockable(readOnly)),
+      effects: lock.current.reconfigure(lockable(locked)),
     });
-  }, [readOnly, loaded]);
+  }, [locked, loaded]);
 
   useEffect(() => {
     viewRef.current?.dispatch({
@@ -395,6 +407,7 @@ export function DocEditor({
         }
         readOnly={readOnly}
       />
+      {recovery.stuck && <ReloadNotice onRetry={recovery.recover} />}
       {/* Only once the text is in: before that the boxes would read as none. */}
       {tasksVersion !== undefined && loaded && (
         <NoteTasks noteId={noteId} version={tasksVersion + tasksMade} readText={readText} flush={afterFlush} />

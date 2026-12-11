@@ -9,8 +9,8 @@
   "copy": "Copiar código",
   "copied": "Código copiado",
   "copy_failed": "No se pudo copiar: {{error}}",
-  "save_failed": "El código no se guardó ({{error}}). La nota volvió a lo guardado.",
-  "refused": "Un cambio en el nombre o el lenguaje no se guardó y la nota volvió a lo guardado. Cierra este aviso para seguir.",
+  "save_failed": "El código no se guardó ({{error}}). Estoy releyendo la nota guardada; podrás escribir de nuevo en cuanto aparezca.",
+  "refused": "Un cambio en el nombre o el lenguaje no se guardó. Cierra este aviso para releer la nota y seguir.",
   "no_run": "Quark Notes guarda y colorea el código, pero no lo ejecuta.",
   "lines_one": "{{count}} línea",
   "lines_other": "{{count}} líneas"

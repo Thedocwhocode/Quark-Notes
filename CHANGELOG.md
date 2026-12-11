@@ -17,7 +17,7 @@ com os nomes dos arquivos e das funções. Cada correção tem um teste que falh
 
 - **Chegou a nota de código.** "Nova nota de código", na lista de notas, abre uma folha para guardar um trecho de código: o script de análise do capítulo 3, a consulta SQL do banco de dados da pesquisa, a macro do LaTeX que você sempre esquece. É a ficha de receita num fichário: em cima, o nome do prato e a cozinha; embaixo, a receita como foi escrita.
 - **Cores por linguagem.** Escolha a linguagem na lista e o código ganha cores: palavras-chave, textos, números e comentários, cada um num tom que acompanha o tema claro ou escuro. As mais usadas na pesquisa vêm primeiro (Python, R, Julia, SQL, LaTeX, Octave, SAS, Shell) e depois as outras, 142 no total. "Texto simples" deixa tudo sem cor.
-- **Um editor feito para código.** Números de linha, recuo com Tab, colchetes e aspas que se fecham sozinhos, o par do colchete realçado, Ctrl+F para buscar e a contagem de linhas no rodapé. "Copiar código" põe o código inteiro na área de transferência, pronto para colar no RStudio, no terminal ou no Overleaf.
+- **Um editor feito para código.** Números de linha, recuo com Tab, colchetes e aspas que se fecham sozinhos, o par do colchete realçado, Ctrl+F (⌘F no Mac) para buscar e a contagem de linhas no rodapé. "Copiar código" põe o código inteiro na área de transferência, pronto para colar no RStudio, no terminal ou no Overleaf.
 
 #### Mudado
 
@@ -25,6 +25,7 @@ com os nomes dos arquivos e das funções. Cada correção tem um teste que falh
 - **Busca e lista conhecem o código.** O nome da nota vira o título (sem nome, vale a primeira linha de código), o trecho mostra a linguagem e o começo do código, e a busca acha palavras do nome, da linguagem e do código.
 - **Dois aparelhos editando ao mesmo tempo não perdem nada.** O código é gravado tecla a tecla, como uma nota de texto, e as mudanças dos dois lados se juntam; o nome e a linguagem são gravados à parte, então trocar a linguagem num aparelho enquanto se digita no outro mantém as duas coisas.
 - **Todos os aparelhos e o servidor precisam desta versão para sincronizar** (protocolo 19), porque uma versão anterior não reconheceria o novo tipo de nota.
+- **Uma gravação recusada não embaralha mais o texto.** Se o cofre recusar uma edição, numa nota de texto ou de código, o editor trava por um instante, relê a nota guardada e só então libera a digitação; se a releitura falhar, o aviso com "Reler a nota" mantém o editor travado até dar certo. Antes, o que se digitava nesse meio-tempo podia cair no lugar errado. Reabrir uma nota logo depois de digitar também espera o que ainda estava a caminho do cofre.
 
 ### Adicionado
 
@@ -37,6 +38,7 @@ com os nomes dos arquivos e das funções. Cada correção tem um teste que falh
 ### Mudado
 
 - Código dividido: `editor/syncedText.ts` reúne o que a nota de texto e a nota de código compartilham (a fila que manda as edições com a versão mostrada, a releitura quando uma edição é recusada, a mesclagem da mudança de outro aparelho só pela diferença, o modo somente leitura e as frases do editor); `DocEditor.tsx` passa a usá-lo. `keyed.rs` ganha `check_label`, antes só do painel. Na lista de notas, os botões de criar saem de uma lista só, e em `Workspace.tsx` os editores carregados sob demanda dividem o mesmo aviso de carregando.
+- Revisão do PR (CodeRabbit), tudo corrigido antes de mesclar: `syncedText.ts` ganha `NoteTextQueue` (a fila do texto entra no registro `noteSaves`: cada edição sobe a versão da nota e a fila conta como gravadora até esvaziar, então reabrir a nota, nas duas telas, espera o texto a caminho) e `useTextRecovery` (uma edição recusada trava o editor até a releitura mostrar o texto e a versão do cofre; a releitura que falha mantém a trava, com `components/ReloadNotice.tsx` para tentar de novo). A mesclagem da mudança de outro aparelho segue tentando enquanto a pessoa digita, sem o limite de um minuto. Uma gramática que falha ao carregar deixa o código sem cor, em vez de com as cores da linguagem anterior. Os avisos de gravação recusada não dizem mais que a nota voltou antes de a releitura terminar, e o texto de "O que o servidor vê" para a nota de código diz só o que a tela mostra. Testes novos para a trava, a releitura com nova tentativa, a fila no registro e a gramática que falha.
 - `docs/PLANO-DE-MATURIDADE.md`: a nota de código da entrega 1 da fase 11 marcada como feita. READMEs nos quatro idiomas: a linha "Notas de código".
 
 ## [v0.9.77] - 2026-12-11

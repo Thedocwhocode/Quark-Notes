@@ -15,11 +15,12 @@ Back to the [README](README.en.md).
 
 - **Code notes are here.** "New code note" in the note list opens a sheet for keeping a piece of code: the analysis script for chapter 3, the SQL query for the research database, the LaTeX macro you always forget. It is a recipe card in a binder: the dish and the cuisine on top, the recipe as written below.
 - **Colors by language.** Pick the language from the list and the code gets colors: keywords, strings, numbers and comments, each in a shade that follows the light or dark theme. The ones researchers use most come first (Python, R, Julia, SQL, LaTeX, Octave, SAS, Shell), then the rest, 142 in all. "Plain text" leaves it uncolored.
-- **An editor made for code.** Line numbers, Tab to indent, brackets and quotes that close themselves, the matching bracket highlighted, Ctrl+F to search and the line count at the foot. "Copy code" puts the whole code on the clipboard, ready to paste into RStudio, a terminal or Overleaf.
+- **An editor made for code.** Line numbers, Tab to indent, brackets and quotes that close themselves, the matching bracket highlighted, Ctrl+F (⌘F on a Mac) to search and the line count at the foot. "Copy code" puts the whole code on the clipboard, ready to paste into RStudio, a terminal or Overleaf.
 - **Quark Notes never runs the code.** The note keeps and colors it, nothing more; the foot says so. A script pasted from a website just sits in the note, with no way to run on your computer.
 - **Search and the note list know the code.** The note's name becomes its title (with no name, the first line of code), the excerpt shows the language and the start of the code, and search finds words in the name, the language and the code.
 - **Two devices editing at once lose nothing.** The code is saved keystroke by keystroke, like a text note, and both sides' changes merge; the name and the language are saved apart, so switching the language on one device while typing on the other keeps both.
 - **Every device and the server need this version to sync** (protocol 19), because an older version would not recognize the new kind of note.
+- **A refused save no longer scrambles the text.** If the vault refuses an edit, in a text note or a code note, the editor locks for a moment, reads the stored note again and only then lets you type; if that read fails, a notice with "Read the note again" keeps it locked until it works. Before, what you typed in between could land in the wrong place. Reopening a note right after typing also waits for what was still on its way to the vault.
 
 ### v0.9.77: dashboard notes
 

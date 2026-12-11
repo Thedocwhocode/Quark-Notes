@@ -18,10 +18,11 @@ import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
 import { Alert, Button, Select, Snackbar } from "../ui";
 import { KeyedNotices } from "../components/KeyedNotices";
 import { NoteLoading } from "../components/NoteLoading";
+import { ReloadNotice } from "../components/ReloadNotice";
 import { NoteShareButtons } from "../components/ShareButton";
 import { TitleField } from "../components/TitleField";
 import { changesToEdits, type EditQueue } from "../editor/edits";
-import { fromStore, lockable, phrases, showStored, textQueue, useRemoteText } from "../editor/syncedText";
+import { fromStore, lockable, phrases, textQueue, useRemoteText, useTextRecovery } from "../editor/syncedText";
 import { useOrderedView, type KeyedEditorProps } from "../lib/useOrderedView";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
@@ -76,9 +77,17 @@ export function CodeEditor({
   const lock = useRef(new Compartment());
   const words = useRef(new Compartment());
   const colors = useRef(new Compartment());
+  // A refused code edit locks the editor until the note is read again.
+  const recovery = useTextRecovery(
+    () => api.readNote(noteId),
+    cm,
+    base,
+    lock,
+    (e) => setError(errorText(e)),
+  );
   // Read by the editor, which is built once per note.
-  const latest = useRef({ view, onSummary, readOnly, t, setError });
-  latest.current = { view, onSummary, readOnly, t, setError };
+  const latest = useRef({ view, onSummary, readOnly, t, setError, recover: recovery.recover });
+  latest.current = { view, onSummary, readOnly, t, setError, recover: recovery.recover };
 
   // The editor is built from the first read (the code and its version);
   // later reads of the name and language leave the code to the merge below.
@@ -89,20 +98,14 @@ export function CodeEditor({
     let gone = false;
     base.current = first.version;
     const q = textQueue(
+      noteId,
       (at, edits) => api.editNote(noteId, at, edits),
       base,
       (note) => latest.current.onSummary(note),
       (e) => {
         latest.current.setError(latest.current.t("code:save_failed", { error: errorText(e) }));
         // The refused edit is gone: show the code as the vault keeps it.
-        api.readNote(noteId).then(
-          (content) => {
-            if (gone || !cm.current) return;
-            base.current = content.version;
-            showStored(cm.current, content.body);
-          },
-          (err) => !gone && latest.current.setError(errorText(err)),
-        );
+        if (!gone) latest.current.recover();
       },
     );
     queue.current = q;
@@ -137,8 +140,9 @@ export function CodeEditor({
     setLines(editor.state.doc.lines);
     return () => {
       gone = true;
-      // What was typed last still goes out once the editor is gone.
-      void q.flush();
+      // What was typed last still goes out once the editor is gone, and a
+      // reopened note waits for it.
+      q.release();
       queue.current = null;
       editor.destroy();
       cm.current = null;
@@ -156,9 +160,10 @@ export function CodeEditor({
     noteId,
   );
 
+  const locked = readOnly || recovery.locked;
   useEffect(() => {
-    cm.current?.dispatch({ effects: lock.current.reconfigure(lockable(readOnly)) });
-  }, [readOnly, opened]);
+    cm.current?.dispatch({ effects: lock.current.reconfigure(lockable(locked)) });
+  }, [locked, opened]);
 
   useEffect(() => {
     cm.current?.dispatch({ effects: words.current.reconfigure(phrases(t("code:text_label"), t("code:placeholder"))) });
@@ -173,8 +178,11 @@ export function CodeEditor({
       (g) => {
         if (!gone) cm.current?.dispatch({ effects: colors.current.reconfigure(g ?? []) });
       },
-      // A grammar that fails to load leaves the code plain; it stays readable.
-      () => {},
+      // A grammar that fails to load leaves the code plain (not colored as
+      // the language picked before); it stays readable.
+      () => {
+        if (!gone) cm.current?.dispatch({ effects: colors.current.reconfigure([]) });
+      },
     );
     return () => {
       gone = true;
@@ -233,6 +241,7 @@ export function CodeEditor({
         refusedText={t("code:refused")}
         onDiscard={() => void discard()}
       />
+      {recovery.stuck && <ReloadNotice onRetry={recovery.recover} />}
       <div className="qn-code-host" ref={host} />
       <p className="qn-code-foot">
         {t("code:lines", { count: lines })} · {t("code:no_run")}

@@ -30,7 +30,7 @@ export function applyEdits(text: string, edits: TextEdit[]): string {
  * into few round trips and order is never lost.
  */
 export class EditQueue {
-  private pending: TextEdit[] = [];
+  private waiting: TextEdit[] = [];
   private running: Promise<void> | null = null;
 
   constructor(
@@ -40,7 +40,7 @@ export class EditQueue {
 
   push(edits: TextEdit[]): void {
     if (edits.length === 0) return;
-    this.pending.push(...edits);
+    this.waiting.push(...edits);
     if (!this.running) this.running = this.drain();
   }
 
@@ -50,24 +50,24 @@ export class EditQueue {
   }
 
   get size(): number {
-    return this.pending.length;
+    return this.waiting.length;
   }
 
   /** Nothing queued and nothing on its way to the store. */
   get idle(): boolean {
-    return this.pending.length === 0 && this.running === null;
+    return this.waiting.length === 0 && this.running === null;
   }
 
   private async drain(): Promise<void> {
     try {
-      while (this.pending.length > 0) {
-        const batch = this.pending;
-        this.pending = [];
+      while (this.waiting.length > 0) {
+        const batch = this.waiting;
+        this.waiting = [];
         try {
           await this.send(batch);
         } catch (e) {
           // Later edits are relative to a text the store never reached.
-          this.pending = [];
+          this.waiting = [];
           this.onError(e);
         }
       }

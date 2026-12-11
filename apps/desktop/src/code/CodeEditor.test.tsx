@@ -1,40 +1,57 @@
 // Checks the code note's editor as a person uses it: it opens with the
 // note's name, language and code; typing goes to the vault as text edits on
 // the version shown; picking a language colors the code and is saved;
-// copying puts the code on the clipboard; a read-only note changes nothing.
+// copying puts the code on the clipboard; a read-only note changes nothing;
+// a refused edit locks the code until the note is read again; a grammar
+// that fails to load leaves the code plain.
 import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
 import { EditorView } from "@codemirror/view";
 import { language } from "@codemirror/language";
 import { CodeEditor } from "./CodeEditor";
-import { LANGUAGES, keepable } from "./languages";
+import { grammar, LANGUAGES, keepable } from "./languages";
 import { fakeApi } from "../test/app";
 import { pickSelect } from "../test/select";
 import { ApiContext } from "../lib/context";
 import type { CodeOp, CodeView, NoteSummary, TextEdit } from "../lib/types";
 
+// The real grammars, with a way for one test to make a load fail.
+vi.mock("./languages", async (original) => {
+  const real = await original<typeof import("./languages")>();
+  return { ...real, grammar: vi.fn(real.grammar) };
+});
+
 const NOTE: CodeView = { title: "Média", lang: "Python", body: "def media(xs):\n    return sum(xs) / len(xs)\n", version: "v0" };
 const summary = { id: "c1", title: "Média", kind: "code" } as NoteSummary;
 
-/** Shows code note "c1" as `note` holds it. */
-function show(note: CodeView = NOTE, readOnly = false) {
+type StoredRead = () => Promise<{ note: NoteSummary; body: string; version: string }>;
+
+/** Shows code note "c1" as `note` holds it; `edit` and `read` replace the
+ * vault's answers to code edits and to reading the code. */
+function show(
+  note: CodeView = NOTE,
+  readOnly = false,
+  edit?: (base: string) => Promise<{ note: NoteSummary; version: string }>,
+  read?: StoredRead,
+) {
   const codeApply = vi.fn((_id: string, _ops: CodeOp[]) => Promise.resolve(summary));
-  const editNote = vi.fn((_id: string, _base: string, _edits: TextEdit[]) =>
-    Promise.resolve({ note: summary, version: `local${editNote.mock.calls.length}` }),
+  const editNote = vi.fn((_id: string, base: string, _edits: TextEdit[]) =>
+    edit ? edit(base) : Promise.resolve({ note: summary, version: `local${editNote.mock.calls.length}` }),
   );
+  const readNote = vi.fn(read ?? (() => Promise.resolve({ note: summary, body: note.body, version: note.version })));
   const api = fakeApi({
     codeRead: vi.fn(() => Promise.resolve(note)),
     codeApply,
     editNote,
-    readNote: vi.fn(() => Promise.resolve({ note: summary, body: note.body, version: note.version })),
+    readNote,
   });
   const r = render(
     <ApiContext.Provider value={api}>
       <CodeEditor noteId="c1" onSummary={vi.fn()} readOnly={readOnly} />
     </ApiContext.Provider>,
   );
-  return { codeApply, editNote, container: r.container };
+  return { codeApply, editNote, readNote, container: r.container };
 }
 
 /** The CodeMirror editor on screen, once it is built. */
@@ -115,5 +132,51 @@ describe("code note editor", () => {
     expect(LANGUAGES.every(keepable)).toBe(true);
     expect(new Set(LANGUAGES).size).toBe(LANGUAGES.length);
     expect(keepable("Xù")).toBe(false);
+  });
+
+  it("locks the code while a refused edit is read again", async () => {
+    let answer: (v: { note: NoteSummary; body: string; version: string }) => void = () => {};
+    const { readNote } = show(
+      NOTE,
+      false,
+      () => Promise.reject(new Error("recusado")),
+      () => new Promise((resolve) => (answer = resolve)),
+    );
+    const editor = await cm();
+    act(() => editor.dispatch({ changes: { from: 0, insert: "X" } }));
+    // Nothing more can be typed until the vault's code is back on screen.
+    await waitFor(() => expect(editor.state.readOnly).toBe(true));
+    expect(await screen.findByShadowText(/O código não foi salvo \(recusado\)/)).toBeTruthy();
+    expect(readNote).toHaveBeenCalledTimes(1);
+    act(() => answer({ note: summary, body: "guardado\n", version: "v9" }));
+    await waitFor(() => expect(editor.state.readOnly).toBe(false));
+    expect(editor.state.doc.toString()).toBe("guardado\n");
+  });
+
+  it("stays locked when that read fails, until reading again works", async () => {
+    let tries = 0;
+    const read: StoredRead = () =>
+      ++tries === 1
+        ? Promise.reject(new Error("sem disco"))
+        : Promise.resolve({ note: summary, body: "guardado\n", version: "v9" });
+    show(NOTE, false, () => Promise.reject(new Error("recusado")), read);
+    const editor = await cm();
+    act(() => editor.dispatch({ changes: { from: 0, insert: "X" } }));
+    const again = await screen.findByShadowRole("button", { name: "Reler a nota" });
+    expect(editor.state.readOnly).toBe(true);
+    fireEvent.click(again);
+    await waitFor(() => expect(editor.state.doc.toString()).toBe("guardado\n"));
+    await waitFor(() => expect(editor.state.readOnly).toBe(false));
+    expect(screen.queryByShadowRole("button", { name: "Reler a nota" })).toBeNull();
+  });
+
+  it("leaves the code plain when the picked language's grammar fails to load", async () => {
+    const { container } = show();
+    const editor = await cm();
+    await waitFor(() => expect(editor.state.facet(language)?.name).toBe("python"));
+    vi.mocked(grammar).mockImplementationOnce(() => Promise.reject(new Error("offline")));
+    await pickSelect(container, "SQL");
+    // Not still colored as Python, which the picker no longer shows.
+    await waitFor(() => expect(editor.state.facet(language)).toBeNull());
   });
 });

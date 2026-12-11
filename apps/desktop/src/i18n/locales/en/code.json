@@ -9,8 +9,8 @@
   "copy": "Copy code",
   "copied": "Code copied",
   "copy_failed": "Couldn't copy: {{error}}",
-  "save_failed": "The code wasn't saved ({{error}}). The note went back to what is stored.",
-  "refused": "A change to the name or language wasn't saved and the note went back to what is stored. Close this notice to go on.",
+  "save_failed": "The code wasn't saved ({{error}}). Reading the stored note again; you can type once it shows.",
+  "refused": "A change to the name or language wasn't saved. Close this notice to read the note again and go on.",
   "no_run": "Quark Notes keeps and colors the code, but never runs it.",
   "lines_one": "{{count}} line",
   "lines_other": "{{count}} lines"

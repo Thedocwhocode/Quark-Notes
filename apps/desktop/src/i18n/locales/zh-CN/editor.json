@@ -1,7 +1,9 @@
 {
-  "save_failed": "无法保存最近的修改（{{error}}）。笔记已重新加载。",
+  "save_failed": "无法保存最近的修改（{{error}}）。正在重新读取已保存的笔记，显示后即可继续输入。",
   "text_label": "笔记正文",
   "placeholder": "开始写作…输入 / 插入任意函数",
   "loading": "正在加载笔记",
-  "preview_down": "预览不可用：{{error}}"
+  "preview_down": "预览不可用：{{error}}",
+  "reload_stuck": "被拒绝的修改之后无法重新读取笔记，编辑器已锁定，以免丢失内容。",
+  "reload_retry": "重新读取笔记"
 }

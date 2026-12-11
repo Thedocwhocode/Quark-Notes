@@ -1,7 +1,9 @@
 {
-  "save_failed": "Não consegui salvar a última alteração ({{error}}). A nota foi recarregada.",
+  "save_failed": "Não consegui salvar a última alteração ({{error}}). Estou relendo a nota guardada; dá para digitar de novo assim que ela aparecer.",
   "text_label": "Texto da nota",
   "placeholder": "Comece a escrever… digite / para inserir qualquer função",
   "loading": "Carregando a nota",
-  "preview_down": "Visualização indisponível: {{error}}"
+  "preview_down": "Visualização indisponível: {{error}}",
+  "reload_stuck": "Não consegui reler a nota depois de uma alteração recusada, então o editor está travado para nada se perder.",
+  "reload_retry": "Reler a nota"
 }
