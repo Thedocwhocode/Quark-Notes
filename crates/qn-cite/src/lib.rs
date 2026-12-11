@@ -14,6 +14,7 @@ mod doi;
 mod format;
 mod name;
 mod pdf;
+mod pmid;
 mod registry;
 mod ris;
 
@@ -30,7 +31,8 @@ pub use pdf::{
     DoiSource, PdfDetails, clean_pdf, first_pages_pdf, first_pages_text, first_pages_texts,
     joined_text, looks_like_pdf, read_pdf,
 };
-pub use registry::{from_crossref, from_openalex};
+pub use pmid::normalize_pmid;
+pub use registry::{from_crossref, from_openalex, from_pubmed};
 pub use ris::{from_ris, to_ris};
 
 use serde_json::{Map, Value};

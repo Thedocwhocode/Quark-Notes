@@ -1843,6 +1843,17 @@ importação e exportação de BibTeX e RIS, DOI com permissão).
    conhecidos: marcar uma coleção não traz as subcoleções; notas, anexos, anotações e
    PDFs do Zotero não vêm.
 4. Citar por identificador.
+   *Feito na v0.9.84:* na nota de texto, `@doi:` ou `@pmid:` seguido do número oferece
+   a citação. A biblioteca é consultada primeiro, no próprio computador: obra que já
+   está nela vira `.cite {chave}` na hora. Obra que falta oferece um serviço por tipo
+   (Crossref ou OpenAlex para DOI, PubMed para PMID), e escolher um abre a pergunta,
+   que nomeia o identificador, o serviço e o que sai do computador; nada vai sem o
+   sim, e a pergunta volta a cada busca. O PubMed recebe só o PMID e `tool=QuarkNotes`
+   (nenhum e-mail). Resposta sobre outra obra é recusada sem criar nada; obra que
+   apareceu no cofre durante a busca é citada, não repetida. O texto digitado só vira
+   a citação se ainda estiver no lugar, igual; senão o aviso dá a citação. Os testes
+   usam respostas inventadas no formato documentado do E-utilities. Limite conhecido:
+   a busca por identificador ainda não aparece no painel da ficha.
 5. Alerta de retratação.
 
 **Pronto quando:** um conjunto de referências de teste (artigo, livro, capítulo, tese,

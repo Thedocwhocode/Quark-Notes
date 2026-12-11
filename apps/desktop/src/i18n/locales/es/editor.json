@@ -5,5 +5,15 @@
   "loading": "Cargando la nota",
   "preview_down": "Vista previa no disponible: {{error}}",
   "reload_stuck": "No pude releer la nota tras un cambio rechazado, así que el editor está bloqueado para que nada se pierda.",
-  "reload_retry": "Releer la nota"
+  "reload_retry": "Releer la nota",
+  "cite_with": "Citar {{key}}",
+  "cite_lookup_in": "Buscar en {{service}} y citar",
+  "cite_ask_title": "¿Buscar fuera del ordenador?",
+  "cite_ask": "{{id}} no está en tu biblioteca. ¿Buscar en {{service}}? Solo se envía este identificador, y {{service}} sabrá qué trabajo estás citando. Nada más de la nota sale del ordenador, y la pregunta vuelve en cada búsqueda.",
+  "cite_ask_yes": "Buscar en {{service}}",
+  "cite_ask_no": "Ahora no",
+  "cite_busy": "Buscando en {{service}}",
+  "cite_done": "Citado: {{key}}.",
+  "cite_added": "La referencia {{key}} entró en la biblioteca y fue citada.",
+  "cite_moved": "La referencia {{key}} está lista, pero el texto cambió durante la búsqueda. Escribe {{cite}} donde quieras citarla."
 }

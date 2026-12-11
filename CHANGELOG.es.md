@@ -11,6 +11,13 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.84: citar escribiendo el identificador
+
+- **Citar escribiendo el identificador.** En una nota de texto, escribe `@doi:` o `@pmid:` seguido del número (por ejemplo `@pmid:31234567`) y el editor ofrece la cita. Si la obra ya está en tu biblioteca, "Citar clave" cambia lo que escribiste por `.cite {clave}` al instante, sin que nada salga del ordenador. Es como pedirle un libro al bibliotecario por su signatura: si está en el estante, te lo da al momento; si no, pregunta si puede encargarlo.
+- **Cuando la obra no está en la biblioteca, la app pregunta antes de buscar.** La sugerencia pasa a ser "Buscar en Crossref y citar" o "Buscar en OpenAlex y citar" para un DOI, y "Buscar en PubMed y citar" para un PMID. Elegir una abre la pregunta, que nombra el identificador, el servicio y lo que sale del ordenador (solo el identificador); no se envía nada sin tu sí, y la pregunta vuelve en cada búsqueda. Con el sí, la obra se convierte en una nota de referencia con la ficha completa y una clave de cita nueva, y lo que escribiste se convierte en la cita. Si cambiaste ese trozo mientras la búsqueda corría, el texto queda como está y el aviso te da la cita para escribir.
+- **PubMed entra como fuente de fichas.** El PMID se busca en PubMed (servicio de la Biblioteca Nacional de Medicina de EE. UU.) sin enviar correo ni cuenta: van solo el número y el nombre de la app. La ficha trae título, autores, revista, fecha, volumen, número, páginas (con "100-9" escrito entero, "100-109") y el DOI cuando PubMed lo conoce. No entra ningún paquete nuevo y nada cambia en la sincronización.
+- **Límites conocidos.** La búsqueda por identificador todavía no está en el panel de la ficha, solo en el editor. Un DOI que el servicio describe como otra obra se rechaza y no se crea nada: revisa el número o prueba el otro servicio.
+
 ### v0.9.83: el puente con Zotero
 
 - **La biblioteca de Zotero entra sin exportar nada.** La ventana "Importar referencias" gana la sección "Desde el Zotero instalado". Con Zotero 7 abierto y la opción "Permitir que otras aplicaciones de este equipo se comuniquen con Zotero" activada (Ajustes → Avanzado, en Zotero), el botón "Leer colecciones de Zotero" muestra tus colecciones, con las subcolecciones sangradas debajo de cada una; marcas las que quieres y cada obra se vuelve una nota con su ficha completa en la carpeta abierta. Es un puente entre dos estanterías de la misma casa: los libros pasan de una a otra sin cajas de mudanza de por medio.

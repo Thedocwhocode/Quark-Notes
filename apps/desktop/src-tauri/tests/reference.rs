@@ -6,10 +6,10 @@ mod common;
 
 use std::sync::{Arc, Mutex};
 
-use common::{backend, held, never, pages_pdf, reference_note};
+use common::{backend, finder, held, lookup_failures, never, pages_pdf, reference_note};
 use lopdf::Document;
 use qn_ask::ScriptedLlm;
-use qn_ask::doi_lookup::{LookupProblem, Service};
+use qn_ask::doi_lookup::Service;
 use qn_ask::grobid::GrobidProblem;
 use quark_notes_desktop::backend::Backend;
 
@@ -286,20 +286,6 @@ fn a_doi_that_does_not_read_as_one_still_counts_as_missing() {
     assert_eq!(out.doi_to_check.as_deref(), Some("10.5555/statins.2021"));
 }
 
-/// What the registries were asked, in order.
-type Asked = Arc<Mutex<Vec<(Service, String)>>>;
-
-/// Answers lookups with `answer` and writes down each one.
-fn finder(b: &Backend, answer: Result<qn_cite::Reference, LookupProblem>) -> Asked {
-    let asked: Asked = Arc::default();
-    let log = Arc::clone(&asked);
-    b.use_finder(move |service, doi| {
-        log.lock().unwrap().push((service, doi.to_owned()));
-        answer.clone()
-    });
-    asked
-}
-
 fn registry_record() -> qn_cite::Reference {
     qn_cite::Reference {
         title: "A title from the registry".into(),
@@ -437,12 +423,7 @@ fn a_lookup_that_brings_nothing_says_why_and_changes_nothing() {
     let id = reference_note(&b, "statins_trial.pdf", &pdf(PAGE));
     b.reference_use_doi(&id, "10.5555/statins.2021").unwrap();
     let before = b.reference_get(&id).unwrap();
-    for (problem, code) in [
-        (LookupProblem::Unreachable, "reference_lookup_unreachable"),
-        (LookupProblem::NotFound, "reference_lookup_not_found"),
-        (LookupProblem::Busy, "reference_lookup_busy"),
-        (LookupProblem::Unreadable, "reference_lookup_unreadable"),
-    ] {
+    for (problem, code) in lookup_failures() {
         finder(&b, Err(problem));
         let err = b
             .reference_lookup(&id, "openalex", "10.5555/statins.2021")

@@ -632,6 +632,22 @@ export type ReferenceField =
 /** Where a DOI can be looked up, with the person's yes each time. */
 export type LookupService = "crossref" | "openalex";
 
+/** The identifiers a note can cite by typing `@doi:` or `@pmid:`. */
+export type CiteIdKind = "doi" | "pmid";
+
+/** Where an identifier can be looked up: a DOI's services, or PubMed for a PMID. */
+export type IdService = LookupService | "pubmed";
+
+/** The reference cited for an identifier. */
+export interface CitedReference {
+  note_id: string;
+  /** What `.cite {key}` names. */
+  key: string;
+  title: string;
+  /** Made just now from what a service answered; false when the library had it. */
+  added: boolean;
+}
+
 /** The GROBID server set on this device, as the window shows it. */
 export interface GrobidView {
   /** The address as kept: "http://localhost:8070". */

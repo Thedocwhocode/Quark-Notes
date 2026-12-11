@@ -125,7 +125,7 @@ pub struct AskState {
     stand_in: Option<Arc<dyn Llm>>,
     /// For tests: what answers in place of Anthropic when the cloud is on.
     cloud_maker: Option<CloudMaker>,
-    /// For tests: what answers in place of Crossref and OpenAlex.
+    /// For tests: what answers in place of Crossref, OpenAlex and PubMed.
     finder: Option<Finder>,
     /// For tests: what answers in place of a GROBID server.
     grobid: Option<PageReader>,
@@ -650,7 +650,8 @@ impl Backend {
         self.ask_state().cloud_maker = Some(Arc::new(make));
     }
 
-    /// For tests: answer DOI lookups with `find` instead of the internet.
+    /// For tests: answer DOI and PMID lookups with `find` instead of the
+    /// internet.
     pub fn use_finder(
         &self,
         find: impl Fn(LookupService, &str) -> Result<qn_cite::Reference, LookupProblem>
@@ -2131,6 +2132,7 @@ impl Backend {
         doi: &str,
     ) -> CmdResult<ReferenceFilled> {
         let service = LookupService::parse(service)
+            .filter(|s| !s.takes_pmid())
             .ok_or_else(|| Msg::new("invalid_input").with("detail", service))?;
         let shown = qn_cite::normalize_doi(doi)
             .ok_or_else(|| Msg::new("invalid_input").with("detail", "doi"))?;
@@ -2151,25 +2153,37 @@ impl Backend {
             }
         }
         // The vault stays usable while the service answers.
+        let found = self.find_online(service, &shown)?;
+        // Checked again under the lock that fills: a DOI changed while the
+        // service answered (sync, an edit) does not take another article's
+        // details.
+        self.fill_for(id, &found, None, Vec::new(), Some(&shown))
+    }
+
+    /// What `service` records for `id` (a DOI, or a PMID for PubMed),
+    /// asked on the network; the caller holds no lock, so the vault stays
+    /// usable while the service answers. Only for an identifier the person
+    /// just agreed to send there.
+    pub(crate) fn find_online(
+        &self,
+        service: LookupService,
+        id: &str,
+    ) -> CmdResult<qn_cite::Reference> {
         let finder = self.ask_state().finder.clone();
-        let found = match finder {
-            Some(find) => find(service, &shown),
-            None => qn_ask::doi_lookup::Lookup::new().find(service, &shown),
+        match finder {
+            Some(find) => find(service, id),
+            None => qn_ask::doi_lookup::Lookup::new().find(service, id),
         }
         .map_err(|p| {
             Msg::new(match p {
-                LookupProblem::BadDoi => "invalid_input",
+                LookupProblem::BadId => "invalid_input",
                 LookupProblem::Unreachable => "reference_lookup_unreachable",
                 LookupProblem::NotFound => "reference_lookup_not_found",
                 LookupProblem::Busy => "reference_lookup_busy",
                 LookupProblem::Unreadable => "reference_lookup_unreadable",
             })
             .with("service", service.name())
-        })?;
-        // Checked again under the lock that fills: a DOI changed while the
-        // service answered (sync, an edit) does not take another article's
-        // details.
-        self.fill_for(id, &found, None, Vec::new(), Some(&shown))
+        })
     }
 
     /// Fills the record and reads it back, telling sync when it changed.

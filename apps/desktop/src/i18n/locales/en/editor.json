@@ -5,5 +5,15 @@
   "loading": "Loading the note",
   "preview_down": "Preview unavailable: {{error}}",
   "reload_stuck": "Couldn’t read the note again after a refused change, so the editor is locked to keep anything from being lost.",
-  "reload_retry": "Read the note again"
+  "reload_retry": "Read the note again",
+  "cite_with": "Cite {{key}}",
+  "cite_lookup_in": "Look up in {{service}} and cite",
+  "cite_ask_title": "Look it up outside this computer?",
+  "cite_ask": "{{id}} is not in your library. Look it up in {{service}}? Only this identifier is sent, and {{service}} learns which work you are citing. Nothing else from the note leaves the computer, and you are asked again for every lookup.",
+  "cite_ask_yes": "Look up in {{service}}",
+  "cite_ask_no": "Not now",
+  "cite_busy": "Looking up in {{service}}",
+  "cite_done": "Cited: {{key}}.",
+  "cite_added": "Reference {{key}} was added to the library and cited.",
+  "cite_moved": "Reference {{key}} is ready, but the text changed during the lookup. Type {{cite}} where you want to cite it."
 }

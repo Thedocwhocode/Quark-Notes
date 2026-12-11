@@ -1,18 +1,21 @@
-//! Looking a DOI up in Crossref or OpenAlex, only when the person asks.
+//! Looking a DOI up in Crossref or OpenAlex, or a PMID up in PubMed, only
+//! when the person asks.
 //!
 //! A lookup is the one thing in the reference record that leaves the
-//! computer, and what leaves is small but telling: the DOI says which
-//! article the person is reading. So the window asks first, every time,
-//! naming the service and the DOI, and this module sends exactly that
-//! DOI and nothing else: no account, no e-mail address (Crossref's
+//! computer, and what leaves is small but telling: the identifier says
+//! which article the person is reading. So the window asks first, every
+//! time, naming the service and the identifier, and this module sends
+//! exactly that identifier and nothing else: no account, no e-mail address (Crossref's
 //! "polite pool" asks for one; the app does not give it), no note, no
 //! other field of the record, and no cookie (the client keeps none, so one
 //! lookup is never tied to the next). The user agent names the app
-//! and its version, as both services ask, and nobody.
+//! and its version, as the services ask, and nobody; PubMed's E-utilities
+//! also get the app's name as `tool` (they ask for an e-mail address too,
+//! which the app does not give).
 //!
-//! The reply is read by [`qn_cite::from_crossref`] or
-//! [`qn_cite::from_openalex`], which keep it only when it speaks of the
-//! DOI that was sent. Like the cloud model it reuses the `ureq` client
+//! The reply is read by [`qn_cite::from_crossref`],
+//! [`qn_cite::from_openalex`] or [`qn_cite::from_pubmed`], which keep it
+//! only when it speaks of the identifier that was sent. Like the cloud model it reuses the `ureq` client
 //! that downloads the models, so the lookup adds no crate to the build.
 
 use std::fmt::Write as _;
@@ -23,6 +26,8 @@ use serde_json::Value;
 
 const CROSSREF: &str = "https://api.crossref.org/works/";
 const OPENALEX: &str = "https://api.openalex.org/works/doi:";
+/// PubMed's summary of one article, in JSON; the PMID goes at the end.
+const PUBMED: &str = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&retmode=json&tool=QuarkNotes&id=";
 /// Longest wait for a whole lookup, redirects and the reply's body
 /// included: a registry answers in a second or two.
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -35,6 +40,8 @@ const MAX_BYTES: u64 = 4 << 20;
 pub enum Service {
     Crossref,
     OpenAlex,
+    /// Knows articles by PMID, not by DOI.
+    PubMed,
 }
 
 impl Service {
@@ -43,6 +50,7 @@ impl Service {
         match s {
             "crossref" => Some(Service::Crossref),
             "openalex" => Some(Service::OpenAlex),
+            "pubmed" => Some(Service::PubMed),
             _ => None,
         }
     }
@@ -52,6 +60,7 @@ impl Service {
         match self {
             Service::Crossref => "crossref",
             Service::OpenAlex => "openalex",
+            Service::PubMed => "pubmed",
         }
     }
 
@@ -60,15 +69,22 @@ impl Service {
         match self {
             Service::Crossref => "Crossref",
             Service::OpenAlex => "OpenAlex",
+            Service::PubMed => "PubMed",
         }
+    }
+
+    /// Whether the service is asked by PMID (PubMed) rather than by DOI.
+    pub fn takes_pmid(self) -> bool {
+        self == Service::PubMed
     }
 }
 
 /// Why a lookup brought nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LookupProblem {
-    /// What was given is not a DOI that can be sent as it is.
-    BadDoi,
+    /// What was given is not an identifier the service takes (a DOI, or a
+    /// PMID for PubMed) that can be sent as it is.
+    BadId,
     /// No answer: offline, a firewall, or the service is down.
     Unreachable,
     /// The service knows no work with this DOI.
@@ -85,6 +101,7 @@ pub struct Lookup {
     agent: ureq::Agent,
     crossref: String,
     openalex: String,
+    pubmed: String,
     timeout: Duration,
 }
 
@@ -95,7 +112,7 @@ impl Default for Lookup {
 }
 
 impl Lookup {
-    /// A lookup on the real Crossref and OpenAlex, over HTTPS only.
+    /// A lookup on the real Crossref, OpenAlex and PubMed, over HTTPS only.
     pub fn new() -> Self {
         Self::at(CROSSREF, OPENALEX, true)
     }
@@ -119,8 +136,16 @@ impl Lookup {
             agent: config.build().into(),
             crossref: crossref.to_owned(),
             openalex: openalex.to_owned(),
+            pubmed: PUBMED.to_owned(),
             timeout: TIMEOUT,
         }
+    }
+
+    /// For tests: PubMed at another address (the PMID is put at its end).
+    #[doc(hidden)]
+    pub fn with_pubmed(mut self, pubmed: &str) -> Self {
+        pubmed.clone_into(&mut self.pubmed);
+        self
     }
 
     /// For tests: a shorter wait for the whole lookup.
@@ -130,19 +155,35 @@ impl Lookup {
         self
     }
 
-    /// What `service` records for `doi`.
-    pub fn find(&self, service: Service, doi: &str) -> Result<Reference, LookupProblem> {
-        let doi = qn_cite::normalize_doi(doi).ok_or(LookupProblem::BadDoi)?;
-        let path = encode(&doi).ok_or(LookupProblem::BadDoi)?;
-        let base = match service {
-            Service::Crossref => &self.crossref,
-            Service::OpenAlex => &self.openalex,
+    /// What `service` records for `id`: a DOI for Crossref and OpenAlex, a
+    /// PMID for PubMed.
+    pub fn find(&self, service: Service, id: &str) -> Result<Reference, LookupProblem> {
+        let (base, id, url) = match service {
+            Service::Crossref | Service::OpenAlex => {
+                let doi = qn_cite::normalize_doi(id).ok_or(LookupProblem::BadId)?;
+                let path = encode(&doi).ok_or(LookupProblem::BadId)?;
+                let base = match service {
+                    Service::Crossref => &self.crossref,
+                    _ => &self.openalex,
+                };
+                (base, doi, format!("{base}{path}"))
+            }
+            Service::PubMed => {
+                // Digits only, so nothing needs encoding.
+                let pmid = qn_cite::normalize_pmid(id).ok_or(LookupProblem::BadId)?;
+                let url = format!("{}{pmid}", self.pubmed);
+                (&self.pubmed, pmid, url)
+            }
         };
-        let body = self.get(base, &format!("{base}{path}"))?;
+        let body = self.get(base, &url)?;
         let value: Value = serde_json::from_str(&body).map_err(|_| LookupProblem::Unreadable)?;
         match service {
-            Service::Crossref => qn_cite::from_crossref(&value, &doi),
-            Service::OpenAlex => qn_cite::from_openalex(&value, &doi),
+            Service::Crossref => qn_cite::from_crossref(&value, &id),
+            Service::OpenAlex => qn_cite::from_openalex(&value, &id),
+            // PubMed answers 200 for a PMID it does not know, and says so
+            // inside the summary.
+            Service::PubMed if pubmed_lacks(&value, &id) => return Err(LookupProblem::NotFound),
+            Service::PubMed => qn_cite::from_pubmed(&value, &id),
         }
         .ok_or(LookupProblem::Unreadable)
     }
@@ -200,6 +241,21 @@ impl Lookup {
             }
         }
         Err(LookupProblem::Unreadable)
+    }
+}
+
+/// Whether PubMed's summary says it has no article `pmid`: an "error" in
+/// the article's place, or a list of found ids without it.
+fn pubmed_lacks(body: &Value, pmid: &str) -> bool {
+    let Some(result) = body.get("result") else {
+        return false;
+    };
+    match result.get(pmid) {
+        Some(doc) => doc.get("error").is_some(),
+        None => result
+            .get("uids")
+            .and_then(Value::as_array)
+            .is_some_and(|ids| ids.iter().all(|i| i.as_str() != Some(pmid))),
     }
 }
 
@@ -267,6 +323,7 @@ mod tests {
             &format!("{base}/alex/doi:"),
             false,
         )
+        .with_pubmed(&format!("{base}/esummary.fcgi?db=pubmed&id="))
     }
 
     const WORK: &str = r#"{"message":{"DOI":"10.5555/a#b","title":["T"],"volume":"4"}}"#;
@@ -401,10 +458,74 @@ mod tests {
         for bad in ["", "not a doi", "10.5555/../../admin", "10.5555/./x"] {
             assert_eq!(
                 l.find(Service::Crossref, bad).unwrap_err(),
-                LookupProblem::BadDoi,
+                LookupProblem::BadId,
                 "{bad}"
             );
         }
+        assert!(seen.try_recv().is_err(), "no request was made");
+    }
+
+    const SUMMARY: &str = r#"{"result":{"uids":["4242"],"4242":{"uid":"4242","title":"Obra inventada.","volume":"7"}}}"#;
+
+    #[test]
+    fn pubmed_gets_only_the_pmid_and_fills_a_record() {
+        let (base, seen) = serve(vec![ok(SUMMARY)]);
+        let r = lookup(&base).find(Service::PubMed, "PMID: 004242").unwrap();
+        assert_eq!(
+            (r.title.as_str(), r.volume.as_str()),
+            ("Obra inventada", "7")
+        );
+        assert_eq!(r.pmid().as_deref(), Some("4242"));
+        let request = seen.recv().unwrap();
+        let first = request.lines().next().unwrap();
+        assert_eq!(
+            first, "GET /esummary.fcgi?db=pubmed&id=4242 HTTP/1.1",
+            "{request}"
+        );
+        let lower = request.to_lowercase();
+        for leak in ["cookie", "email", "authorization", "@"] {
+            assert!(!lower.contains(leak), "{leak} in {request}");
+        }
+    }
+
+    #[test]
+    fn pubmed_says_when_it_has_no_such_article() {
+        for body in [
+            r#"{"result":{"uids":[],"4242":{"uid":"4242","error":"cannot get document summary"}}}"#,
+            r#"{"result":{"uids":[]}}"#,
+        ] {
+            let (base, _seen) = serve(vec![ok(body)]);
+            assert_eq!(
+                lookup(&base).find(Service::PubMed, "4242").unwrap_err(),
+                LookupProblem::NotFound,
+                "{body}"
+            );
+        }
+        // An answer about another article is not this one.
+        let other = r#"{"result":{"uids":["4243"],"4242":{"uid":"4243","title":"Outra."}}}"#;
+        let (base, _seen) = serve(vec![ok(other)]);
+        assert_eq!(
+            lookup(&base).find(Service::PubMed, "4242").unwrap_err(),
+            LookupProblem::Unreadable
+        );
+    }
+
+    #[test]
+    fn each_service_takes_only_its_own_identifier() {
+        let (base, seen) = serve(vec![ok(SUMMARY)]);
+        let l = lookup(&base);
+        assert_eq!(
+            l.find(Service::PubMed, "10.5555/x").unwrap_err(),
+            LookupProblem::BadId
+        );
+        assert_eq!(
+            l.find(Service::PubMed, "42&db=x").unwrap_err(),
+            LookupProblem::BadId
+        );
+        assert_eq!(
+            l.find(Service::Crossref, "4242").unwrap_err(),
+            LookupProblem::BadId
+        );
         assert!(seen.try_recv().is_err(), "no request was made");
     }
 
@@ -421,6 +542,9 @@ mod tests {
     fn the_app_asks_https_only() {
         let l = Lookup::new();
         assert!(l.crossref.starts_with("https://") && l.openalex.starts_with("https://"));
+        assert!(l.pubmed.starts_with("https://eutils.ncbi.nlm.nih.gov/"));
+        assert_eq!(Service::parse("pubmed"), Some(Service::PubMed));
+        assert!(Service::PubMed.takes_pmid() && !Service::Crossref.takes_pmid());
         assert_eq!(Service::parse("crossref"), Some(Service::Crossref));
         assert_eq!(Service::parse("openalex"), Some(Service::OpenAlex));
         assert_eq!(Service::parse("google"), None);

@@ -55,6 +55,8 @@ import { useApi } from "../lib/context";
 import { noteSaves } from "../lib/noteSaves";
 import { ReloadNotice } from "../components/ReloadNotice";
 import { errorText } from "../lib/api";
+import { citeIdSource, citeRange, type CiteAsk } from "./citeById";
+import { CiteIdDialog } from "./CiteIdDialog";
 import { getLocale, useT, type I18n } from "../i18n";
 
 const RENDER_DELAY = 150;
@@ -154,6 +156,8 @@ export function DocEditor({
   const [error, setError] = useState<string | null>(null);
   const [assisting, setAssisting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  // An `@doi:`/`@pmid:` lookup waiting on the person's yes (CiteIdDialog).
+  const [citeAsk, setCiteAsk] = useState<CiteAsk | null>(null);
   const [engineDown, setEngineDown] = useState<string | null>(null);
   // A refused edit locks the editor until the note is read again.
   const recovery = useTextRecovery(
@@ -227,10 +231,16 @@ export function DocEditor({
             highlightSelectionMatches(),
             closeBrackets(),
             indentUnit.of("    "),
+            citeRange,
             autocompletion({
               override: [
                 slashSource(() => catalogRef.current),
                 dotSource(() => catalogRef.current),
+                citeIdSource({
+                  find: (kind, id) => api.referenceFindId(kind, id),
+                  ask: setCiteAsk,
+                  t: (key, vars) => i18nRef.current.t(key, vars),
+                }),
               ],
               icons: false,
               closeOnBlur: true,
@@ -306,6 +316,8 @@ export function DocEditor({
       queueRef.current = null;
       viewRef.current?.destroy();
       viewRef.current = null;
+      // A lookup asked about this note's text is not asked about the next one.
+      setCiteAsk(null);
     };
   }, [api, noteId, scheduleRender]);
 
@@ -501,6 +513,13 @@ export function DocEditor({
           onOpenNote={onOpenNote}
         />
       )}
+      <CiteIdDialog
+        ask={citeAsk}
+        api={api}
+        getView={getView}
+        onClose={() => setCiteAsk(null)}
+        onCited={setNotice}
+      />
       <Snackbar open={!!notice} autoHideDuration={6000} onClose={() => setNotice(null)}>
         <Alert severity="success" onClose={() => setNotice(null)} variant="filled">
           {notice}

@@ -9,6 +9,35 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.84] - 2026-12-11
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Citar digitando o identificador.** Numa nota de texto, escreva `@doi:` ou `@pmid:` seguido do número (por exemplo `@pmid:31234567`) e o editor oferece a citação. Se a obra já está na sua biblioteca, a sugestão "Citar chave" troca o que você digitou por `.cite {chave}` na hora, sem nada sair do computador. É como pedir um livro ao bibliotecário pelo número de tombo: se está na estante, ele entrega na hora; se não está, pergunta se pode encomendar.
+- **Quando a obra não está na biblioteca, o app pergunta antes de buscar.** A sugestão vira "Buscar no Crossref e citar" ou "Buscar no OpenAlex e citar" para um DOI, e "Buscar no PubMed e citar" para um PMID. Escolher uma abre a pergunta, que diz o identificador, o serviço e o que sai do computador (só o identificador); nada é enviado sem o seu sim, e a pergunta volta a cada busca. Com o sim, a obra vira uma nota de referência com a ficha completa e uma chave de citação nova, e o que você digitou vira a citação. Se você mudou aquele trecho enquanto a busca corria, o texto fica como está e o aviso diz a citação para escrever.
+- **PubMed entra como fonte de fichas.** O PMID é procurado no PubMed (serviço da Biblioteca Nacional de Medicina dos EUA) sem enviar e-mail nem conta: vão só o número e o nome do app. A ficha traz título, autores, revista, data, volume, número, páginas (com "100-9" escrito por inteiro, "100-109") e o DOI, quando o PubMed o conhece. Nenhum pacote novo entra no app e nada muda na sincronização.
+
+#### Limites conhecidos
+
+- A busca por identificador ainda não aparece no painel da ficha, só no editor.
+- Um DOI que o serviço descreve como outra obra é recusado e nada é criado: confira o número ou tente o outro serviço.
+
+### Adicionado
+
+- `crates/qn-cite/src/pmid.rs`: `normalize_pmid` aceita o número com ou sem os prefixos de link e de rótulo (`https://pubmed.ncbi.nlm.nih.gov/`, `pmid:`, `pubmed:`) e recusa zero à esquerda, letras e mais de nove dígitos; `Reference::pmid` lê o PMID guardado em `extra["PMID"]`, como texto ou número. 3 testes.
+- `crates/qn-cite/src/registry.rs`: `from_pubmed(corpo, pmid)` lê a resposta do `esummary` do E-utilities: só aceita o item do PMID pedido e sem erro, tira um ponto final do título, converte "Silva AB" em sobrenome e iniciais ("A. B."), guarda um autor coletivo como nome literal, usa a data impressa (ou a eletrônica), escreve as páginas por inteiro e traz o DOI de `articleids`. 3 testes com dados inventados.
+- `crates/qn-ask/src/doi_lookup.rs`: `Service::PubMed` (`takes_pmid`), que pede só `esummary.fcgi?db=pubmed&retmode=json&tool=QuarkNotes&id=…` por HTTPS; um PMID que o PubMed não conhece (item com `error` ou lista vazia) é `NotFound`. Cada serviço recebe só o seu tipo de identificador. `LookupProblem::BadDoi` passou a se chamar `BadId`. 3 testes.
+- `crates/qn-core/src/citeid.rs`: `CiteId` (DOI ou PMID) e `CitedReference`. `Workspace::reference_by_id` procura a obra nas referências do cofre (fora da lixeira); `Workspace::cite_reference` recusa uma resposta que não traz o identificador pedido, devolve a referência que já existe (mesmo identificador ou mesma impressão digital) e só então cria a nota, com uma chave livre. 4 testes.
+- `apps/desktop/src-tauri/src/citeid.rs` e `lib.rs`: comandos `reference_find_id` (só no computador) e `reference_cite_id`, que confere se o serviço é do tipo do identificador, procura de novo na biblioteca e só então busca fora (`find_online`, extraído de `reference_lookup`, que continua aceitando só os serviços de DOI). 4 testes em `tests/citeid.rs`.
+- `src/editor/citeById.ts`: a fonte de sugestões do CodeMirror para `@doi:`/`@pmid:` (nada é sugerido para um identificador malformado ou numa nota travada, e a biblioteca só é consultada depois de 250 ms sem digitar, porque a consulta lê todas as fichas) e o campo `citeRange`, que acompanha o lugar do que foi digitado a cada edição enquanto a pergunta espera. `src/editor/CiteIdDialog.tsx`: a pergunta antes de cada busca, que só troca o texto se ele ainda estiver lá, igual. Textos nos quatro idiomas. 13 testes.
+
+### Mudado
+
+- As mensagens `reference_lookup_not_found` e `reference_lookup_unreadable` falam de identificador, não só de DOI, nos quatro idiomas.
+- `tests/common/mod.rs` (testes dos comandos): `finder` e `lookup_failures`, antes repetidos nos testes das referências.
+
 ## [v0.9.83] - 2026-12-11
 
 ### Em linguagem simples
