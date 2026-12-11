@@ -8,6 +8,7 @@
 //! for import and export.
 
 mod bibtex;
+mod check;
 mod csl;
 mod doi;
 mod name;
@@ -16,6 +17,7 @@ mod registry;
 mod ris;
 
 pub use bibtex::{from_bibtex, to_bibtex};
+pub use check::{CiteUse, Field, bad_doi, cite_uses, missing_fields};
 pub use csl::{from_csl_json, to_csl_item, to_csl_json};
 pub use doi::{find_doi, find_dois, normalize_doi};
 pub use name::Name;
@@ -87,6 +89,17 @@ impl Format {
 pub fn fold(s: &str) -> String {
     s.nfkd()
         .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// A citation key folded for comparing: no case and no accents, but every
+/// other character kept, so "Sílva2021" meets "silva2021" while
+/// "silva-2021" stays apart from it. [`fold`] is looser: it drops
+/// punctuation too, which suits titles, not keys.
+pub fn fold_key(s: &str) -> String {
+    s.nfd()
+        .filter(|c| !unicode_normalization::char::is_combining_mark(*c))
         .flat_map(char::to_lowercase)
         .collect()
 }
@@ -381,13 +394,14 @@ pub struct Reference {
 
 impl Reference {
     /// The issued date as the source wrote it ("in press"), kept in
-    /// `extra` when it is no date that can be read.
+    /// `extra` when it is no date that can be read. A blank one is none.
     pub(crate) fn issued_literal(&self) -> Option<&str> {
         self.extra
             .get("issued")
             .and_then(|v| v.get("literal").or_else(|| v.get("raw")))
             .and_then(|v| v.as_str())
-            .filter(|s| Date::parse(s).is_none())
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && Date::parse(s).is_none())
     }
 
     /// The CSL "citation-key", when it has one BibTeX can read: the key
@@ -399,6 +413,17 @@ impl Reference {
             .and_then(|v| v.as_str())
             .map(str::trim)
             .filter(|k| !k.is_empty() && !unreadable_key(k))
+    }
+
+    /// The key a `\cite` or `.cite` uses for this reference, as a BibTeX
+    /// export writes it: the CSL "citation-key" when it has a readable one,
+    /// otherwise the id, trimmed. None when neither is a key BibTeX can
+    /// read: the export then makes one from author, year and title.
+    pub fn usable_key(&self) -> Option<&str> {
+        self.citation_key().or_else(|| {
+            let id = self.id.trim();
+            (!id.is_empty() && !unreadable_key(id)).then_some(id)
+        })
     }
 
     /// What identifies the work across imports: its DOI when there is one,
@@ -721,6 +746,33 @@ pub fn dedupe(refs: Vec<Reference>) -> (Vec<Reference>, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_usable_key_is_the_citation_key_then_the_trimmed_id() {
+        let mut r = Reference {
+            id: "  silva2021 ".into(),
+            ..Reference::default()
+        };
+        assert_eq!(r.usable_key(), Some("silva2021"));
+        r.extra
+            .insert("citation-key".into(), Value::String(" Silva:21 ".into()));
+        assert_eq!(r.usable_key(), Some("Silva:21"));
+        r.extra
+            .insert("citation-key".into(), Value::String("a b".into()));
+        assert_eq!(r.usable_key(), Some("silva2021"));
+        r.id = "a,b".into();
+        assert_eq!(r.usable_key(), None);
+        r.id = "   ".into();
+        assert_eq!(r.usable_key(), None);
+    }
+
+    #[test]
+    fn folding_a_key_drops_case_and_accents_but_keeps_punctuation() {
+        assert_eq!(fold_key("Sílva2021"), "silva2021");
+        assert_eq!(fold_key("João_Ü:2"), "joao_u:2");
+        assert_ne!(fold_key("silva-2021"), fold_key("silva2021"));
+        assert_eq!(fold_key(""), "");
+    }
 
     #[test]
     fn folding_with_offsets_finds_the_value_again_in_the_text() {

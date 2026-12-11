@@ -4,7 +4,7 @@ export { Button, IconButton } from "./Button";
 export { TextField } from "./TextField";
 export { Dialog } from "./Dialog";
 export { Menu, MenuItem } from "./Menu";
-export { List, ListItem } from "./List";
+export { List, ListItem, ListRow } from "./List";
 export { Switch, Checkbox, Slider, Divider, Progress } from "./Controls";
 export { Chip } from "./Chip";
 export { Tabs } from "./Tabs";

@@ -612,6 +612,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           showMade(made.id, made.folder_id, (opened) => (opened ? t("tools:made") : t("tools:made_listed")))
         }
         tasksVersion={listVersion}
+        onOpenNote={(id) => void openFromAll(id)}
         attach={
           <>
             <CoverButton noteId={n.id} readOnly={!!readOnly[n.id]} onChanged={coversChanged} />

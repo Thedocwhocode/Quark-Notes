@@ -456,6 +456,17 @@ impl Backend {
         self.with(|ws| ws.export_references(folder, format))
     }
 
+    /// The `.cite` calls of `text` checked against the library: unknown and
+    /// shared keys, cited references missing ABNT fields, and, with a
+    /// folder, the references there the text never cites. Reads only.
+    pub fn check_citations(
+        &self,
+        text: &str,
+        folder: Option<&str>,
+    ) -> CmdResult<qn_core::CitationCheck> {
+        self.with(|ws| ws.check_citations(text, folder))
+    }
+
     /// Adds a PDF to `folder_id`: on the reference the vault already has for the article,
     /// or on a new one made from the file.
     pub fn add_pdf(

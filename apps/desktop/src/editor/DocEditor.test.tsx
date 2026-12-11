@@ -157,4 +157,36 @@ describe("DocEditor", () => {
     expect(onTranslate).not.toHaveBeenCalled();
     expect(shadow.queryByShadowRole("button", { name: "Escrever" })).toBeNull();
   });
+
+  it("checks the text as typed and opens a cited reference from the result", async () => {
+    const { api } = setup("Ver .cite {silva2021}.");
+    const opened: string[] = [];
+    const checkCitations = vi.fn(async () => ({
+      uses: 1,
+      keys: 1,
+      unknown: [],
+      shared: [],
+      incomplete: [{ note: "ref1", key: "silva2021", title: "Sono", missing: ["pages"], bad_doi: false }],
+      uncited: [],
+    }));
+    const full = { ...api, checkCitations, folders: vi.fn(async () => []) };
+    render(
+      <ApiContext.Provider value={full as unknown as Api}>
+        <DocEditor noteId="n2" catalog={[]} onSummary={() => undefined} initialMode="edit" onOpenNote={(id) => opened.push(id)} />
+      </ApiContext.Provider>,
+    );
+    // The button waits for the note to load, so the text checked is the note's.
+    await waitFor(() => {
+      fireEvent.click(shadow.getByShadowRole("button", { name: "Conferir referências" }));
+      expect(checkCitations).toHaveBeenCalledWith("Ver .cite {silva2021}.", null);
+    });
+    fireEvent.click(await shadow.findByShadowRole("button", { name: "Abrir Sono" }));
+    expect(opened).toEqual(["ref1"]);
+  });
+
+  it("has no reference check without a way to open notes", async () => {
+    setup("texto");
+    await waitFor(() => expect(cm().state.doc.toString()).toBe("texto"));
+    expect(shadow.queryByShadowRole("button", { name: "Conferir referências" })).toBeNull();
+  });
 });

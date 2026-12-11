@@ -135,10 +135,15 @@ fn names(item: &Map<String, Value>, key: &str) -> Vec<Name> {
         .collect()
 }
 
-/// The issued date: from `date-parts` (a month or day out of range is dropped), or
-/// else read from `raw` or `literal`.
+/// The issued date of an item; see [`csl_date`].
 fn date(item: &Map<String, Value>) -> Option<Date> {
-    let issued = item.get("issued")?;
+    csl_date(item.get("issued")?)
+}
+
+/// A CSL date value: from `date-parts` (a month or day out of range is
+/// dropped), or else read from `raw` or `literal`. None when it holds no
+/// date that can be read.
+pub(crate) fn csl_date(issued: &Value) -> Option<Date> {
     let num = |v: &Value| -> Option<i64> {
         v.as_i64()
             .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))

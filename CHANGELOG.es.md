@@ -11,6 +11,13 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.80: revisar referencias
+
+- **Revisa tus referencias antes de entregar.** En la barra de una nota de texto, "Revisar referencias" lee cada `.cite {clave}` del texto y la compara con tu biblioteca. Es el director que lee tu borrador con la lista de referencias al lado: señala la clave que no existe (con la línea donde está), la clave que comparten dos referencias y la referencia citada a la que le falta lo que pide la ABNT (las páginas de un artículo, la editorial y el lugar de un libro, el tipo de trabajo de una tesis, la fecha de acceso de una página web) o con un DOI que no es un DOI. Cuando una clave solo difiere en mayúsculas o acentos ("Lima2019" en lugar de "lima2019"), sugiere la correcta.
+- **Lo que quedó fuera.** Elige una carpeta en la ventana y también lista las referencias de esa carpeta (y de las carpetas dentro de ella) que el texto nunca cita.
+- **Un clic abre la referencia.** Cada referencia de la lista abre su nota, para que completes lo que falta.
+- **Solo lee.** La revisión no cambia el texto ni la biblioteca, no usa internet (el DOI solo se revisa por su forma) y no cambia nada en la sincronización.
+
 ### v0.9.79: diagramas Mermaid
 
 - **Diagramas Mermaid dibujados al lado del texto.** En una nota de código, elige el lenguaje "Mermaid" y escribe el diagrama como texto (`flowchart TD`, `A --> B`, diagramas de flujo, secuencias, líneas de tiempo, Gantt y los demás tipos de Mermaid): el dibujo aparece al lado, rehecho un instante después de que dejas de escribir. Es el dibujante de la mesa de al lado: dictas "A va a B", haces una pausa y te muestra el boceto nuevo. En una pantalla estrecha, el dibujo queda debajo del texto.

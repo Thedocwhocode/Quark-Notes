@@ -31,6 +31,12 @@ export function AssistantButton({ onClick, disabled }: { onClick: () => void; di
   return <NoteToolButton label={t("tools:button")} icon="wand_stars" onClick={onClick} disabled={disabled} />;
 }
 
+/** "Conferir referências", beside the share button: checks the note's `.cite` calls. */
+export function CiteCheckButton({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
+  const { t } = useT();
+  return <NoteToolButton label={t("citecheck:button")} icon="format_quote" onClick={onClick} disabled={disabled} />;
+}
+
 /** "O que o servidor vê", beside the share button: opens the playground. */
 export function PlaygroundButton({ onClick }: { onClick: () => void }) {
   const { t } = useT();

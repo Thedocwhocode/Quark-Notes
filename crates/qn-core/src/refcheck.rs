@@ -1,0 +1,428 @@
+//! "Conferir referências" (phase 15, deliverable 2): reads the `.cite`
+//! calls of a manuscript and matches them against the library, the way a
+//! careful advisor would before a submission.
+//!
+//! It reports four things: keys no reference in the vault has (a typo or a
+//! reference never added), keys two references share (an export keeps the
+//! key for the first and renames the others, so the text may point at the
+//! wrong work), cited references missing what the ABNT asks for,
+//! or holding something in their DOI field that is no DOI, and, only when
+//! a folder is chosen, the references in it the text never cites. The
+//! rules per kind of work live in `qn_cite::missing_fields`.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use qn_cite::Reference;
+use serde::Serialize;
+
+use crate::{Result, Workspace};
+
+/// The most lines listed for one key; a key cited more often than this is
+/// reported with its first lines and a count.
+pub const MAX_LINES_PER_KEY: usize = 20;
+
+/// One reference of the library, as the result names it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RefNote {
+    /// The note that holds the record.
+    pub note: String,
+    /// The key a `.cite` uses for it.
+    pub key: String,
+    pub title: String,
+}
+
+/// A key the text cites that no reference of the vault has.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct UnknownKey {
+    pub key: String,
+    /// The first lines it is on (up to [`MAX_LINES_PER_KEY`]).
+    pub lines: Vec<usize>,
+    /// How many times the text cites it.
+    pub uses: usize,
+    /// A key of the vault that differs only in case or accents, when there
+    /// is exactly one ("Silva2021" for "silva2021").
+    pub suggestion: Option<String>,
+}
+
+/// A key the text cites that two or more references share.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SharedKey {
+    pub key: String,
+    pub lines: Vec<usize>,
+    pub uses: usize,
+    pub notes: Vec<RefNote>,
+}
+
+/// A cited reference that lacks fields the ABNT asks for, or whose DOI
+/// field holds no DOI.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct IncompleteRef {
+    #[serde(flatten)]
+    pub reference: RefNote,
+    /// The fields it lacks, as codes ("title", "pages", ...).
+    pub missing: Vec<&'static str>,
+    pub bad_doi: bool,
+}
+
+/// What the checker found in one text.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct CitationCheck {
+    /// How many `.cite` keys the text has, repeats included.
+    pub uses: usize,
+    /// How many different keys.
+    pub keys: usize,
+    pub unknown: Vec<UnknownKey>,
+    pub shared: Vec<SharedKey>,
+    pub incomplete: Vec<IncompleteRef>,
+    /// The references in the chosen folder (and the folders inside it)
+    /// the text never cites; empty when no folder was chosen.
+    pub uncited: Vec<RefNote>,
+}
+
+impl Workspace {
+    /// Checks the `.cite` calls of `text` against every reference of the
+    /// vault (the trash left out). With `folder` (`Some("")` for the notes
+    /// outside any folder), also lists the references there, and in the
+    /// folders inside it, that the text never cites. Reads only.
+    pub fn check_citations(&mut self, text: &str, folder: Option<&str>) -> Result<CitationCheck> {
+        // Each key, in the order first cited, with the lines it is on and
+        // how many times it is cited.
+        let mut order: Vec<String> = Vec::new();
+        let mut lines: HashMap<String, (Vec<usize>, usize)> = HashMap::new();
+        let uses = qn_cite::cite_uses(text);
+        for u in &uses {
+            let (at, n) = lines.entry(u.key.clone()).or_insert_with(|| {
+                order.push(u.key.clone());
+                (Vec::new(), 0)
+            });
+            *n += 1;
+            // A key cited twice on one line lists that line once.
+            if at.last() != Some(&u.line) {
+                at.push(u.line);
+            }
+        }
+
+        // The vault's references by the key a `.cite` would use.
+        let mut by_key: BTreeMap<String, Vec<(String, Reference)>> = BTreeMap::new();
+        // A reference with no key BibTeX can read gets a made-up one on
+        // export, which no text can cite yet: it only counts as uncited.
+        let mut keyless: Vec<(String, Reference)> = Vec::new();
+        for (note, r) in self.references(None)? {
+            match r.usable_key() {
+                Some(key) => by_key.entry(key.to_owned()).or_default().push((note, r)),
+                None => keyless.push((note, r)),
+            }
+        }
+        // Keys folded (no case, no accents), to suggest the one meant.
+        let mut folded: HashMap<String, Vec<&str>> = HashMap::new();
+        for key in by_key.keys() {
+            folded.entry(qn_cite::fold_key(key)).or_default().push(key);
+        }
+
+        let mut out = CitationCheck {
+            uses: uses.len(),
+            keys: order.len(),
+            ..CitationCheck::default()
+        };
+        for key in &order {
+            let (at, n) = &lines[key];
+            let shown = at.iter().copied().take(MAX_LINES_PER_KEY).collect();
+            match by_key.get(key).map(Vec::as_slice) {
+                None | Some([]) => {
+                    let fold = qn_cite::fold_key(key);
+                    let suggestion = match folded.get(&fold).map(Vec::as_slice) {
+                        Some([one]) if !fold.is_empty() => Some((*one).to_owned()),
+                        _ => None,
+                    };
+                    out.unknown.push(UnknownKey {
+                        key: key.clone(),
+                        lines: shown,
+                        uses: *n,
+                        suggestion,
+                    });
+                }
+                Some([(note, r)]) => {
+                    let missing: Vec<_> = qn_cite::missing_fields(r)
+                        .into_iter()
+                        .map(qn_cite::Field::code)
+                        .collect();
+                    let bad_doi = qn_cite::bad_doi(r);
+                    if !missing.is_empty() || bad_doi {
+                        out.incomplete.push(IncompleteRef {
+                            reference: ref_note(note, r),
+                            missing,
+                            bad_doi,
+                        });
+                    }
+                }
+                Some(many) => out.shared.push(SharedKey {
+                    key: key.clone(),
+                    lines: shown,
+                    uses: *n,
+                    notes: many.iter().map(|(n, r)| ref_note(n, r)).collect(),
+                }),
+            }
+        }
+
+        if folder.is_some() {
+            // The records were all read above; only which notes sit in the
+            // folder is asked of the store. `by_key` keeps the list in key order.
+            let inside: HashSet<String> = self
+                .doc_notes_under(folder)?
+                .into_iter()
+                .map(|n| n.id)
+                .collect();
+            let never = by_key
+                .iter()
+                .filter(|(key, _)| !lines.contains_key(*key))
+                .flat_map(|(_, refs)| refs)
+                .chain(&keyless);
+            for (note, r) in never.filter(|(n, _)| inside.contains(n)) {
+                out.uncited.push(ref_note(note, r));
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// How the result names one reference.
+fn ref_note(note: &str, r: &Reference) -> RefNote {
+    RefNote {
+        note: note.to_owned(),
+        key: r.usable_key().unwrap_or_default().to_owned(),
+        title: r.title.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::CSL_ELEMENT;
+    use crate::library::tests::ws;
+
+    /// A library with one reference of each kind, complete, plus planted
+    /// errors: an article with no pages, a book with no publisher, a web
+    /// page with no access day and a chapter with a broken DOI.
+    const LIBRARY: &str = "\
+@article{silva2021, author = {Silva, Ana}, title = {Sono e exercício}, journal = {Revista de Saúde}, \
+year = {2021}, volume = {12}, number = {3}, pages = {10--20}, doi = {10.5555/abc}}
+@book{lima2019, author = {Lima, Pedro}, title = {Manual de pesquisa}, publisher = {Atlas}, \
+address = {São Paulo}, year = {2019}}
+@incollection{rocha2020, author = {Rocha, Clara}, title = {Um capítulo}, booktitle = {Livro organizado}, \
+publisher = {Editora}, address = {Recife}, year = {2020}, pages = {33--50}}
+@phdthesis{alves2018, author = {Alves, Davi}, title = {Uma tese}, school = {USP}, address = {São Paulo}, \
+year = {2018}, type = {Tese (Doutorado)}}
+@article{sempaginas2022, author = {Moura, Eva}, title = {Sem páginas}, journal = {Revista}, \
+year = {2022}, volume = {1}}
+@book{semeditora2017, author = {Neves, Rui}, title = {Sem editora}, address = {Natal}, year = {2017}}
+@misc{pagina2024, author = {Instituto}, title = {Uma página}, howpublished = {\\url{https://example.org/x}}, \
+year = {2024}}
+@incollection{doiruim2016, author = {Pires, Lia}, title = {DOI quebrado}, booktitle = {Coletânea}, \
+publisher = {Editora}, address = {Belém}, year = {2016}, pages = {1--9}, doi = {10.5555}}
+@article{nunca2015, author = {Reis, Ivo}, title = {Nunca citado}, journal = {Revista}, year = {2015}, \
+volume = {2}, pages = {5--6}}
+";
+
+    /// A manuscript that cites the library with planted errors: a typo in
+    /// a key, a key in another case, a key that does not exist, and calls
+    /// that must not count (code, escape, a word before the dot).
+    const MANUSCRIPT: &str = "\
+# Introdução
+
+O sono importa .cite {silva2021}. Ver também .cite {lima2019, rocha2020}.
+A tese .cite {alves2018} e o artigo .cite {sempaginas2022}.
+
+Outro livro .cite {semeditora2017}; a página .cite {pagina2024}; o capítulo .cite {doiruim2016}.
+Erros: .cite {silva2012} e .cite {Lima2019} e .cite {inexistente}.
+
+```
+.cite {dentro_do_codigo}
+```
+Em código `.cite {inline}`, escapado \\.cite {escapado}, colado x.cite {colado}.
+De novo .cite {silva2021}.
+";
+
+    #[test]
+    fn finds_every_planted_error_and_nothing_else() {
+        let (_d, mut ws) = ws();
+        let folder = ws.create_folder("Tese", None).unwrap();
+        let report = ws.import_references(Some(&folder.id), LIBRARY).unwrap();
+        assert_eq!(report.added.len(), 9, "{report:?}");
+        // The web page's access day is not something BibTeX carries, and
+        // its address must be a URL field for the rule to see it.
+        let page = ws
+            .references(None)
+            .unwrap()
+            .into_iter()
+            .find(|(_, r)| r.id == "pagina2024")
+            .unwrap();
+        let mut r = page.1.clone();
+        r.kind = qn_cite::Kind::Webpage;
+        r.url = "https://example.org/x".into();
+        ws.canvas_put(&page.0, CSL_ELEMENT, &qn_cite::to_csl_item(&r))
+            .unwrap();
+
+        let check = ws.check_citations(MANUSCRIPT, Some(&folder.id)).unwrap();
+        assert_eq!(check.uses, 12);
+        assert_eq!(check.keys, 11);
+
+        let unknown: Vec<_> = check
+            .unknown
+            .iter()
+            .map(|u| (u.key.as_str(), u.lines.clone(), u.suggestion.as_deref()))
+            .collect();
+        assert_eq!(
+            unknown,
+            vec![
+                ("silva2012", vec![7], None),
+                ("Lima2019", vec![7], Some("lima2019")),
+                ("inexistente", vec![7], None),
+            ]
+        );
+        assert!(check.shared.is_empty());
+
+        let incomplete: Vec<_> = check
+            .incomplete
+            .iter()
+            .map(|i| (i.reference.key.as_str(), i.missing.clone(), i.bad_doi))
+            .collect();
+        assert_eq!(
+            incomplete,
+            vec![
+                ("sempaginas2022", vec!["pages"], false),
+                ("semeditora2017", vec!["publisher"], false),
+                ("pagina2024", vec!["accessed"], false),
+                ("doiruim2016", vec![], true),
+            ]
+        );
+
+        let uncited: Vec<_> = check.uncited.iter().map(|u| u.key.as_str()).collect();
+        assert_eq!(uncited, ["nunca2015"]);
+    }
+
+    #[test]
+    fn without_a_folder_nothing_is_called_uncited_and_repeats_are_counted() {
+        let (_d, mut ws) = ws();
+        ws.import_references(None, LIBRARY).unwrap();
+        let text = (1..=30).map(|_| ".cite {faltando}\n").collect::<String>();
+        let check = ws.check_citations(&text, None).unwrap();
+        assert!(check.uncited.is_empty());
+        assert_eq!(check.unknown.len(), 1);
+        assert_eq!(check.unknown[0].uses, 30);
+        assert_eq!(check.unknown[0].lines.len(), MAX_LINES_PER_KEY);
+        assert_eq!(check.unknown[0].lines[..3], [1, 2, 3]);
+    }
+
+    #[test]
+    fn a_key_two_references_share_is_reported_with_both_notes() {
+        let (_d, mut ws) = ws();
+        let report = ws.import_references(None, LIBRARY).unwrap();
+        // A second device could give another reference the same key; set
+        // one by hand as the CSL "citation-key", which a `.cite` reads first.
+        let other = &report.added[1].id;
+        let mut r = ws.reference(other).unwrap().unwrap();
+        r.extra
+            .insert("citation-key".into(), serde_json::json!("silva2021"));
+        ws.canvas_put(other, CSL_ELEMENT, &qn_cite::to_csl_item(&r))
+            .unwrap();
+
+        let check = ws.check_citations("Ver .cite {silva2021}.", None).unwrap();
+        assert!(check.unknown.is_empty());
+        assert!(check.incomplete.is_empty());
+        assert_eq!(check.shared.len(), 1);
+        let notes: Vec<_> = check.shared[0]
+            .notes
+            .iter()
+            .map(|n| n.note.as_str())
+            .collect();
+        assert_eq!(notes.len(), 2);
+        assert!(notes.contains(&report.added[0].id.as_str()));
+        assert!(notes.contains(&other.as_str()));
+    }
+
+    #[test]
+    fn a_line_is_listed_once_and_a_suggestion_keeps_punctuation() {
+        let (_d, mut ws) = ws();
+        ws.import_references(None, LIBRARY).unwrap();
+        let check = ws
+            .check_citations(
+                ".cite {Sílva2021} .cite {Sílva2021}\n.cite {silva-2021}",
+                None,
+            )
+            .unwrap();
+        let unknown: Vec<_> = check
+            .unknown
+            .iter()
+            .map(|u| {
+                (
+                    u.key.as_str(),
+                    u.lines.clone(),
+                    u.uses,
+                    u.suggestion.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            unknown,
+            vec![
+                ("Sílva2021", vec![1], 2, Some("silva2021")),
+                ("silva-2021", vec![2], 1, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn keys_are_read_as_the_export_writes_them() {
+        let (_d, mut ws) = ws();
+        let folder = ws.create_folder("Tese", None).unwrap();
+        let report = ws.import_references(Some(&folder.id), LIBRARY).unwrap();
+        // A key with spaces around it is cited trimmed; a citation key
+        // BibTeX cannot read gives way to the reference's own key.
+        let first = &report.added[0].id;
+        let mut r = ws.reference(first).unwrap().unwrap();
+        r.id = format!(" {} ", r.id);
+        r.extra
+            .insert("citation-key".into(), serde_json::json!("não pode"));
+        ws.canvas_put(first, CSL_ELEMENT, &qn_cite::to_csl_item(&r))
+            .unwrap();
+        let bib = ws.export_references(None, "bibtex").unwrap();
+        assert!(bib.contains("{silva2021,"), "{bib}");
+        let all = ".cite {silva2021, lima2019, rocha2020, alves2018, sempaginas2022, \
+semeditora2017, pagina2024, doiruim2016, nunca2015}";
+        let check = ws.check_citations(all, Some(&folder.id)).unwrap();
+        assert!(check.unknown.is_empty(), "{check:?}");
+        assert!(check.uncited.is_empty(), "{check:?}");
+
+        // A reference with no key BibTeX can read gets one made up on
+        // export, so no text cites it yet: it is only ever uncited.
+        let second = &report.added[1].id;
+        let mut r = ws.reference(second).unwrap().unwrap();
+        r.id = "sem chave".into();
+        ws.canvas_put(second, CSL_ELEMENT, &qn_cite::to_csl_item(&r))
+            .unwrap();
+        let check = ws
+            .check_citations(".cite {lima2019}", Some(&folder.id))
+            .unwrap();
+        assert_eq!(check.unknown[0].key, "lima2019");
+        assert!(
+            check
+                .uncited
+                .iter()
+                .any(|u| u.key.is_empty() && u.title == "Manual de pesquisa"),
+            "{check:?}"
+        );
+    }
+
+    #[test]
+    fn a_reference_in_the_trash_is_unknown_and_a_text_with_no_cites_is_clean() {
+        let (_d, mut ws) = ws();
+        let report = ws.import_references(None, LIBRARY).unwrap();
+        ws.trash_note(&report.added[0].id).unwrap();
+        let check = ws.check_citations(".cite {silva2021}", None).unwrap();
+        assert_eq!(check.unknown.len(), 1);
+        assert_eq!(
+            ws.check_citations("Nada citado.", None).unwrap(),
+            CitationCheck::default()
+        );
+    }
+}

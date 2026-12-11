@@ -11,6 +11,13 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.80: reference check
+
+- **Check your references before you hand it in.** In a text note's toolbar, "Check references" reads every `.cite {key}` in the text and compares it with your library. It's the advisor reading your draft with the reference list beside it: it points out a key that doesn't exist (with the line it's on), a key two references share, and a cited reference missing what the ABNT asks for (an article's pages, a book's publisher and place, a thesis's kind of work, a web page's access date) or with a DOI that isn't a DOI. When a key differs only in case or accents ("Lima2019" for "lima2019"), it suggests the right one.
+- **What was left out.** Pick a folder in the window and it also lists that folder's references (and those in the folders inside it) that the text never cites.
+- **One click opens the reference.** Each reference in the list opens its note, so you can fill in what's missing.
+- **It only reads.** The check changes neither the text nor the library, uses no internet (a DOI is only checked for its shape) and changes nothing in sync.
+
 ### v0.9.79: Mermaid diagrams
 
 - **Mermaid diagrams drawn beside the text.** In a code note, pick the language "Mermaid" and write the diagram as text (`flowchart TD`, `A --> B`, flowcharts, sequences, timelines, Gantt and Mermaid's other kinds): the drawing shows up beside it, redone a moment after you stop typing. It's the draftsman at the next desk: you dictate "A goes to B", pause, and they hold up the new sketch. On a narrow screen the drawing sits under the text.
