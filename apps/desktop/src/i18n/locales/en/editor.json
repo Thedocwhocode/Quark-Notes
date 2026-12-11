@@ -1,5 +1,5 @@
 {
-  "save_failed": "Couldn’t save the last change ({{error}}). Reading the stored note again; you can type once it shows.",
+  "save_failed": "Couldn’t save the last change ({{error}}). The editor goes back to the stored note and lets you type once it's loaded.",
   "text_label": "Note text",
   "placeholder": "Start writing… type / to insert any function",
   "loading": "Loading the note",

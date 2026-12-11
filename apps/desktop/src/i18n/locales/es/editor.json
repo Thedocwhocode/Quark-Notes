@@ -1,5 +1,5 @@
 {
-  "save_failed": "No pude guardar el último cambio ({{error}}). Estoy releyendo la nota guardada; podrás escribir de nuevo en cuanto aparezca.",
+  "save_failed": "No pude guardar el último cambio ({{error}}). El editor vuelve a la versión guardada de la nota y deja escribir cuando llega.",
   "text_label": "Texto de la nota",
   "placeholder": "Empieza a escribir… escribe / para insertar cualquier función",
   "loading": "Cargando la nota",

@@ -1,5 +1,5 @@
 {
-  "save_failed": "Não consegui salvar a última alteração ({{error}}). Estou relendo a nota guardada; dá para digitar de novo assim que ela aparecer.",
+  "save_failed": "Não consegui salvar a última alteração ({{error}}). O editor volta à versão guardada da nota e libera a digitação quando ela chega.",
   "text_label": "Texto da nota",
   "placeholder": "Comece a escrever… digite / para inserir qualquer função",
   "loading": "Carregando a nota",

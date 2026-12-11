@@ -9,7 +9,7 @@
   "copy": "复制代码",
   "copied": "代码已复制",
   "copy_failed": "无法复制：{{error}}",
-  "save_failed": "代码未保存（{{error}}）。正在重新读取已保存的笔记，显示后即可继续输入。",
+  "save_failed": "代码未保存（{{error}}）。编辑器会回到已保存的笔记，载入后即可继续输入。",
   "refused": "名称或语言的更改未保存。关闭此提示以重新读取笔记并继续。",
   "no_run": "Quark Notes 保存代码并为其着色，但从不运行它。",
   "lines_other": "{{count}} 行"

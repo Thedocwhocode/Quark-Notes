@@ -9,7 +9,7 @@
   "copy": "Copiar código",
   "copied": "Código copiado",
   "copy_failed": "Não deu para copiar: {{error}}",
-  "save_failed": "O código não foi salvo ({{error}}). Estou relendo a nota guardada; dá para digitar de novo assim que ela aparecer.",
+  "save_failed": "O código não foi salvo ({{error}}). O editor volta à versão guardada da nota e libera a digitação quando ela chega.",
   "refused": "Uma mudança no nome ou na linguagem não foi salva. Feche este aviso para reler a nota e seguir.",
   "no_run": "O Quark Notes guarda e colore o código, mas não o executa.",
   "lines_one": "{{count}} linha",
