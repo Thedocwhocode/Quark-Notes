@@ -539,3 +539,22 @@ describe("a dashboard note", () => {
     await waitFor(() => expect(readNote).toHaveBeenCalledWith("n1"));
   });
 });
+
+describe("a code note", () => {
+  it("opens in the code editor and is created from the list", async () => {
+    const code: NoteSummary = { ...note, id: "c1", title: "Média", kind: "code" };
+    const createNote = vi.fn(() => Promise.resolve(code));
+    const api = fakeApi({
+      ...unlocked,
+      notes: () => Promise.resolve([code, note]),
+      createNote,
+      readNote: (id: string) => Promise.resolve({ note: id === "c1" ? code : note, body: "", version: "v0" }),
+      codeRead: () => Promise.resolve({ title: "Média", lang: "R", body: "mean(x)\n", version: "v0" }),
+    });
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("Média"));
+    expect(await screen.findByShadowRole("button", { name: "Copiar código" })).toBeTruthy();
+    fireEvent.click(screen.getByShadowRole("button", { name: "Nova nota de código" }));
+    await waitFor(() => expect(createNote).toHaveBeenCalledWith(null, "code"));
+  });
+});

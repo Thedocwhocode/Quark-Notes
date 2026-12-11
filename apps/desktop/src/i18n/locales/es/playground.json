@@ -13,6 +13,7 @@
   "yours_table": "Un resumen en texto de la tabla: sus celdas, sin repeticiones y hasta un límite de tamaño.",
   "yours_mindmap": "Las ideas del mapa como esquema, en el orden en que aparecen.",
   "yours_dashboard": "Los nombres de los bloques del panel. Lo que muestra cada bloque viene de otras notas y tareas, que quedan donde están.",
+  "yours_code": "El código de la nota, tal como lo escribiste.",
   "empty": "(nota vacía)",
   "server": "Lo que recibe el servidor",
   "held_read_only": "Esta nota se compartió contigo solo para leer: no envías nada por ella.",

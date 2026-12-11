@@ -8,6 +8,7 @@
 mod ask;
 mod attachment;
 mod cloud;
+mod code;
 mod cover;
 mod dashboard;
 mod doc;
@@ -41,6 +42,7 @@ pub use attachment::{
     AttachmentError, AttachmentInfo, IncomingAttachment, MAX_ATTACHMENT_BYTES, PdfAdded,
 };
 pub use cloud::{CloudChoice, MAX_CLOUD_KEY_BYTES, check_cloud_key};
+pub use code::{CodeOp, CodeView, MAX_CODE_LANG, MAX_CODE_OPS, MAX_CODE_TITLE};
 pub use cover::{
     COVER_ELEMENT, COVER_FIELDS, CoverChoice, CoverContext, CoverKind, CoverRequest, CoverTemplate,
     DEFAULT_SCIENTIFIC, MAX_COVER_NAME, MAX_COVER_SOURCE, MAX_COVER_TEMPLATES, NoteCover, ink_for,

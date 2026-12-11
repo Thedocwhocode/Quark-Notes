@@ -1,0 +1,17 @@
+{
+  "loading": "Abriendo la nota de código…",
+  "title_placeholder": "Código sin nombre",
+  "title_label": "Nombre de la nota de código",
+  "lang_label": "Lenguaje",
+  "lang_plain": "Texto simple",
+  "text_label": "Código",
+  "placeholder": "Escribe o pega el código aquí",
+  "copy": "Copiar código",
+  "copied": "Código copiado",
+  "copy_failed": "No se pudo copiar: {{error}}",
+  "save_failed": "El código no se guardó ({{error}}). El editor vuelve a la versión guardada de la nota y deja escribir cuando llega.",
+  "refused": "Un cambio en el nombre o el lenguaje no se guardó. Cierra este aviso para releer la nota y seguir.",
+  "no_run": "Quark Notes guarda y colorea el código, pero no lo ejecuta.",
+  "lines_one": "{{count}} línea",
+  "lines_other": "{{count}} líneas"
+}

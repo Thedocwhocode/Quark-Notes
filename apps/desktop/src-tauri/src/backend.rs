@@ -398,8 +398,8 @@ impl Backend {
         self.with(|ws| ws.trashed())
     }
 
-    /// A new empty note of `kind`, "doc", "canvas", "table", "mindmap" or "dashboard"; any
-    /// other kind is refused.
+    /// A new empty note of `kind`, "doc", "canvas", "table", "mindmap", "dashboard" or
+    /// "code"; any other kind is refused.
     pub fn create_note(&self, folder_id: Option<&str>, kind: &str) -> CmdResult<NoteSummary> {
         let kind = match kind {
             "doc" => NoteKind::Doc,
@@ -407,6 +407,7 @@ impl Backend {
             "table" => NoteKind::Table,
             "mindmap" => NoteKind::Mindmap,
             "dashboard" => NoteKind::Dashboard,
+            "code" => NoteKind::Code,
             other => return Err(Msg::new("unknown_note_kind").with("kind", other)),
         };
         self.change(|ws| ws.create_note(folder_id, kind))
@@ -594,6 +595,19 @@ impl Backend {
         ops: Vec<qn_core::DashboardOp>,
     ) -> CmdResult<NoteSummary> {
         self.change(|ws| ws.dashboard_apply(id, &ops))
+    }
+
+    /// Code note `id` as the editor opens it: name, language, code and the
+    /// version its code edits are based on (they go through
+    /// [`Backend::edit_note_at`], as a text note's do).
+    pub fn code_read(&self, id: &str) -> CmdResult<qn_core::CodeView> {
+        self.with(|ws| ws.code_read(id))
+    }
+
+    /// Saves changes to code note `id`'s name and language as one change; a
+    /// refused op saves none of them.
+    pub fn code_apply(&self, id: &str, ops: Vec<qn_core::CodeOp>) -> CmdResult<NoteSummary> {
+        self.change(|ws| ws.code_apply(id, &ops))
     }
 
     /// One request to the engine, as it is.

@@ -36,3 +36,14 @@ export function PlaygroundButton({ onClick }: { onClick: () => void }) {
   const { t } = useT();
   return <NoteToolButton label={t("playground:button")} icon="visibility" onClick={onClick} />;
 }
+
+/** "O que o servidor vê" and the share button, each only when its action is
+ * given: the end of every note's toolbar. */
+export function NoteShareButtons({ onShare, onPlayground }: { onShare?: () => void; onPlayground?: () => void }) {
+  return (
+    <>
+      {onPlayground && <PlaygroundButton onClick={onPlayground} />}
+      {onShare && <ShareButton onClick={onShare} />}
+    </>
+  );
+}

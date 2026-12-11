@@ -186,20 +186,6 @@ fn bad(why: &str) -> CoreError {
     CoreError::Invalid(format!("{}: {why}", Model::NAME))
 }
 
-/// Refuses a name or label that is too long or holds a line break or
-/// another control character (both show on one line).
-fn check_label(text: &str, max: usize, what: &str) -> Result<()> {
-    if too_long(text, max) {
-        return Err(bad(&format!("{what} longer than {max} characters")));
-    }
-    if text.chars().any(char::is_control) {
-        return Err(bad(&format!(
-            "{what} holds a line break or control character"
-        )));
-    }
-    Ok(())
-}
-
 /// Whether `s` may name a note or folder a block points to: short, and only
 /// letters, digits and `-`, as the vault's ids are.
 fn valid_target(s: &str) -> bool {
@@ -400,7 +386,7 @@ impl Model {
     fn apply(&mut self, op: &DashboardOp, edits: &mut Edits) -> Result<()> {
         match op {
             DashboardOp::SetTitle { title } => {
-                check_label(title, MAX_DASHBOARD_TITLE, "title")?;
+                check_label(Model::NAME, title, MAX_DASHBOARD_TITLE, "title")?;
                 edits.insert("title".into(), Some(json_str(title)));
                 self.title.clone_from(title);
             }
@@ -462,7 +448,7 @@ impl Model {
                 edits.insert(format!("b:{id}:h"), Some(h.to_string()));
             }
             DashboardOp::SetBlockTitle { id, title } => {
-                check_label(title, MAX_BLOCK_TITLE, "block title")?;
+                check_label(Model::NAME, title, MAX_BLOCK_TITLE, "block title")?;
                 self.block(id)?.title.clone_from(title);
                 edits.insert(format!("b:{id}:title"), Some(json_str(title)));
             }

@@ -7,6 +7,7 @@
   "table_title": "{{title}} (tabela)",
   "mindmap_title": "{{title}} (mapa mental)",
   "dashboard_title": "{{title}} (painel)",
+  "code_title": "{{title}} (código)",
   "from": "De: {{name}} · impressão digital {{fingerprint}}",
   "unnamed": "pessoa sem nome",
   "reader": "Só leitura",

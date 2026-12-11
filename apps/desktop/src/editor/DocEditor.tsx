@@ -3,18 +3,12 @@
 // the preview re-renders shortly after typing pauses.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Alert, Chip, Progress, Snackbar } from "../ui";
-import {
-  EditorState,
-  Annotation,
-  Compartment,
-  Transaction,
-} from "@codemirror/state";
+import { EditorState, Compartment } from "@codemirror/state";
 import {
   EditorView,
   keymap,
   drawSelection,
   highlightActiveLine,
-  placeholder,
 } from "@codemirror/view";
 import {
   defaultKeymap,
@@ -30,7 +24,8 @@ import {
 import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { indentUnit } from "@codemirror/language";
 import { quarkdown, editorTheme } from "./quarkdown";
-import { changesToEdits, EditQueue, minimalChange } from "./edits";
+import { changesToEdits, type EditQueue } from "./edits";
+import { fromStore, lockable, phrases, textQueue, useRemoteText, useTextRecovery, type NoteTextQueue } from "./syncedText";
 import {
   dotSource,
   insertTemplate,
@@ -50,14 +45,12 @@ import { Preview } from "../preview/Preview";
 import type { CatalogEntry } from "../lib/catalog";
 import type { Diagnostic, NoteSummary, Rendered } from "../lib/types";
 import { useApi } from "../lib/context";
+import { noteSaves } from "../lib/noteSaves";
+import { ReloadNotice } from "../components/ReloadNotice";
 import { errorText } from "../lib/api";
 import { getLocale, useT, type I18n } from "../i18n";
 
-/** Marks transactions that come from the store, so they are not sent back to it. */
-const fromStore = Annotation.define<boolean>();
-
 const RENDER_DELAY = 150;
-const REMOTE_RETRY = 400;
 
 export interface DocEditorProps {
   noteId: string;
@@ -91,17 +84,8 @@ export interface DocEditorProps {
   tasksVersion?: number;
 }
 
-/** The extensions that make the editor read-only (or editable again), swapped in a compartment. */
-const lockable = (ro: boolean) => [
-  EditorState.readOnly.of(ro),
-  EditorView.editable.of(!ro),
-];
-
 /** The editor's own phrases, swapped in place when the language changes. */
-const editorPhrases = (t: I18n["t"]) => [
-  EditorView.contentAttributes.of({ "aria-label": t("editor:text_label") }),
-  placeholder(t("editor:placeholder")),
-];
+const editorPhrases = (t: I18n["t"]) => phrases(t("editor:text_label"), t("editor:placeholder"));
 
 /** A note's editor: CodeMirror with the function bar, the engine's preview beside it and
  * the note's buttons. Each keystroke goes to Rust as an edit; another device's change
@@ -158,6 +142,16 @@ export function DocEditor({
   const [assisting, setAssisting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [engineDown, setEngineDown] = useState<string | null>(null);
+  // A refused edit locks the editor until the note is read again.
+  const recovery = useTextRecovery(
+    () => api.readNote(noteId),
+    viewRef,
+    baseRef,
+    lock,
+    (e) => setError(errorText(e)),
+  );
+  const recoverRef = useRef(recovery.recover);
+  recoverRef.current = recovery.recover;
 
   // Render with a short delay; a newer request makes older answers irrelevant.
   const renderSeq = useRef(0);
@@ -184,34 +178,27 @@ export function DocEditor({
 
   useEffect(() => {
     let cancelled = false;
-    let queue: EditQueue | null = null;
+    let queue: NoteTextQueue | null = null;
 
-    const reload = async () => {
-      const content = await api.readNote(noteId);
-      const view = viewRef.current;
-      if (!view || cancelled) return;
-      baseRef.current = content.version;
-      view.dispatch({
-        changes: { from: 0, to: view.state.doc.length, insert: content.body },
-        annotations: fromStore.of(true),
-      });
-    };
-
-    api.readNote(noteId).then(
+    // A queue an earlier editor of this note left saving lands first, so
+    // the text read here already holds what was typed there.
+    noteSaves
+      .settle(noteId)
+      .then(() => api.readNote(noteId))
+      .then(
       (content) => {
         if (cancelled || !host.current) return;
         baseRef.current = content.version;
-        queue = new EditQueue(
-          async (edits) => {
-            const r = await api.editNote(noteId, baseRef.current, edits);
-            baseRef.current = r.version;
-            summaryRef.current(r.note);
-          },
+        queue = textQueue(
+          noteId,
+          (base, edits) => api.editNote(noteId, base, edits),
+          baseRef,
+          (note) => summaryRef.current(note),
           (e) => {
             setError(
               i18nRef.current.t("editor:save_failed", { error: errorText(e) }),
             );
-            void reload();
+            if (!cancelled) recoverRef.current();
           },
         );
         const q = queue;
@@ -301,80 +288,31 @@ export function DocEditor({
     return () => {
       cancelled = true;
       window.clearTimeout(renderTimer.current);
-      void queue?.flush();
+      // What was typed last still goes out, and a reopened note waits for it.
+      queue?.release();
       queueRef.current = null;
       viewRef.current?.destroy();
       viewRef.current = null;
     };
   }, [api, noteId, scheduleRender]);
 
-  // Another device changed this note: once our own edits are stored, read
-  // the merged text and apply only the difference, so the cursor and the
-  // undo history of untouched text survive. If the user typed meanwhile,
-  // try again a moment later.
-  useEffect(() => {
-    if (remoteVersion === 0) return;
-    let cancelled = false;
-    let timer: number | undefined;
-    let tries = 0;
-    const later = () => {
-      // Give up after about a minute; the next remote change tries again.
-      if (++tries < 150)
-        timer = window.setTimeout(() => void attempt(), REMOTE_RETRY);
-    };
-    const attempt = async () => {
-      if (cancelled) return;
-      const view = viewRef.current;
-      const queue = queueRef.current;
-      // Still opening, typing, or composing an accented letter: wait.
-      if (!view || !queue || !queue.idle || view.composing) {
-        later();
-        return;
-      }
-      const before = view.state.doc.toString();
-      try {
-        const content = await api.readNote(noteId);
-        const now = viewRef.current;
-        if (cancelled || !now) return;
-        if (
-          !queue.idle ||
-          now.composing ||
-          now.state.doc.toString() !== before
-        ) {
-          later();
-          return;
-        }
-        baseRef.current = content.version;
-        const change = minimalChange(before, content.body);
-        if (change) {
-          now.dispatch({
-            changes: {
-              from: change.from,
-              to: change.to,
-              insert: change.insert,
-            },
-            annotations: [
-              fromStore.of(true),
-              Transaction.addToHistory.of(false),
-            ],
-          });
-        }
-      } catch (e) {
-        if (!cancelled) setError(errorText(e));
-      }
-    };
-    void attempt();
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [api, noteId, remoteVersion]);
+  // Another device changed this note: bring in only the difference.
+  useRemoteText(
+    remoteVersion,
+    () => api.readNote(noteId),
+    viewRef,
+    queueRef,
+    baseRef,
+    (e) => setError(errorText(e)),
+    noteId,
+  );
 
+  const locked = readOnly || recovery.locked;
   useEffect(() => {
     viewRef.current?.dispatch({
-      effects: lock.current.reconfigure(lockable(readOnly)),
+      effects: lock.current.reconfigure(lockable(locked)),
     });
-  }, [readOnly, loaded]);
+  }, [locked, loaded]);
 
   useEffect(() => {
     viewRef.current?.dispatch({
@@ -469,6 +407,7 @@ export function DocEditor({
         }
         readOnly={readOnly}
       />
+      {recovery.stuck && <ReloadNotice onRetry={recovery.recover} />}
       {/* Only once the text is in: before that the boxes would read as none. */}
       {tasksVersion !== undefined && loaded && (
         <NoteTasks noteId={noteId} version={tasksVersion + tasksMade} readText={readText} flush={afterFlush} />

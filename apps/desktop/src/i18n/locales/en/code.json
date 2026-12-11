@@ -1,0 +1,17 @@
+{
+  "loading": "Opening the code note…",
+  "title_placeholder": "Untitled code",
+  "title_label": "Code note name",
+  "lang_label": "Language",
+  "lang_plain": "Plain text",
+  "text_label": "Code",
+  "placeholder": "Type or paste the code here",
+  "copy": "Copy code",
+  "copied": "Code copied",
+  "copy_failed": "Couldn't copy: {{error}}",
+  "save_failed": "The code wasn't saved ({{error}}). The editor goes back to the stored note and lets you type once it's loaded.",
+  "refused": "A change to the name or language wasn't saved. Close this notice to read the note again and go on.",
+  "no_run": "Quark Notes keeps and colors the code, but never runs it.",
+  "lines_one": "{{count}} line",
+  "lines_other": "{{count}} lines"
+}

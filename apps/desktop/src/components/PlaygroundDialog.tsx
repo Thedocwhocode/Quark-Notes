@@ -28,6 +28,8 @@ function yours(t: I18n["t"], kind: string): string {
       return t("playground:yours_mindmap");
     case "dashboard":
       return t("playground:yours_dashboard");
+    case "code":
+      return t("playground:yours_code");
     default:
       return t("playground:yours_doc");
   }

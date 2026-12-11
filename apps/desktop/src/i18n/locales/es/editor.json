@@ -1,7 +1,9 @@
 {
-  "save_failed": "No pude guardar el último cambio ({{error}}). La nota se volvió a cargar.",
+  "save_failed": "No pude guardar el último cambio ({{error}}). El editor vuelve a la versión guardada de la nota y deja escribir cuando llega.",
   "text_label": "Texto de la nota",
   "placeholder": "Empieza a escribir… escribe / para insertar cualquier función",
   "loading": "Cargando la nota",
-  "preview_down": "Vista previa no disponible: {{error}}"
+  "preview_down": "Vista previa no disponible: {{error}}",
+  "reload_stuck": "No pude releer la nota tras un cambio rechazado, así que el editor está bloqueado para que nada se pierda.",
+  "reload_retry": "Releer la nota"
 }

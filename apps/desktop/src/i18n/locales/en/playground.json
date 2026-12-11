@@ -13,6 +13,7 @@
   "yours_table": "A text summary of the table: its cells, without repeats and up to a size limit.",
   "yours_mindmap": "The map's ideas as an outline, in the order they appear.",
   "yours_dashboard": "The names of the dashboard's blocks. What each block shows comes from other notes and tasks, which stay where they are.",
+  "yours_code": "The note's code, as you wrote it.",
   "empty": "(empty note)",
   "server": "What the server receives",
   "held_read_only": "This note was shared with you to read only: you send nothing for it.",

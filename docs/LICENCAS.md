@@ -123,11 +123,11 @@ Copyleft fraco (MPL-2.0), por arquivo: `cssparser` 0.38.0, `cssparser-macros` 0.
 
 ### Frontend (dependências que vão para o app)
 
-53 pacotes.
+82 pacotes.
 
 | Licença usada | Pacotes |
 |---|---:|
-| MIT | 36 |
+| MIT | 65 |
 | BSD-3-Clause | 6 |
 | Apache-2.0 | 5 |
 | OFL-1.1 | 3 |
@@ -142,7 +142,7 @@ Copyleft fraco (MPL-2.0), por arquivo: `cssparser` 0.38.0, `cssparser-macros` 0.
 - **BSD-3-Clause:** @lit-labs/ssr-dom-shim 1.6.0, @lit/context 1.1.6, @lit/reactive-element 2.1.2, lit 3.3.3, lit-element 4.2.2, lit-html 3.3.3
 - **CC0-1.0:** healthicons 3.1.0
 - **ISC:** lucide-static 1.73.0
-- **MIT:** @codemirror/autocomplete 6.20.4, @codemirror/commands 6.11.2, @codemirror/lang-css 6.3.1, @codemirror/lang-html 6.4.12, @codemirror/lang-javascript 6.2.5, @codemirror/lang-markdown 6.5.3, @codemirror/language 6.13.1, @codemirror/lint 6.9.8, @codemirror/search 6.7.3, @codemirror/state 6.7.6, @codemirror/streamparser 6.0.0, @codemirror/view 6.44.2, @lezer/common 1.5.7, @lezer/css 1.3.9, @lezer/highlight 1.2.5, @lezer/html 1.3.13, @lezer/javascript 1.5.7, @lezer/lr 1.4.13, @lezer/markdown 1.8.2, @marijn/find-cluster-break 1.0.4, @phosphor-icons/core 2.1.1, @tabler/icons 3.52.0, @types/trusted-types 2.0.7, clipboard 2.0.11, commander 15.1.0, crelt 1.0.7, delegate 3.2.0, good-listener 1.2.2, katex 0.19.1, react 19.3.1, react-dom 19.3.1, scheduler 0.28.0, select 1.1.2, style-mod 4.1.5, tiny-emitter 2.1.0, w3c-keyname 2.2.8
+- **MIT:** @codemirror/autocomplete 6.20.4, @codemirror/commands 6.11.2, @codemirror/lang-angular 0.1.4, @codemirror/lang-cpp 6.0.3, @codemirror/lang-css 6.3.1, @codemirror/lang-go 6.0.1, @codemirror/lang-html 6.4.12, @codemirror/lang-java 6.0.2, @codemirror/lang-javascript 6.2.5, @codemirror/lang-jinja 6.0.1, @codemirror/lang-json 6.0.2, @codemirror/lang-less 6.0.2, @codemirror/lang-liquid 6.3.4, @codemirror/lang-markdown 6.5.3, @codemirror/lang-php 6.0.2, @codemirror/lang-python 6.2.1, @codemirror/lang-rust 6.0.2, @codemirror/lang-sass 6.0.2, @codemirror/lang-sql 6.10.0, @codemirror/lang-vue 0.1.3, @codemirror/lang-wast 6.0.2, @codemirror/lang-xml 6.1.0, @codemirror/lang-yaml 6.1.3, @codemirror/language 6.13.1, @codemirror/language-data 6.5.2, @codemirror/legacy-modes 6.5.5, @codemirror/lint 6.9.8, @codemirror/search 6.7.3, @codemirror/state 6.7.6, @codemirror/streamparser 6.0.0, @codemirror/view 6.44.2, @lezer/common 1.5.7, @lezer/cpp 1.1.6, @lezer/css 1.3.9, @lezer/go 1.0.1, @lezer/highlight 1.2.5, @lezer/html 1.3.13, @lezer/java 1.2.1, @lezer/javascript 1.5.7, @lezer/json 1.0.3, @lezer/lr 1.4.13, @lezer/markdown 1.8.2, @lezer/php 1.0.6, @lezer/python 1.1.20, @lezer/rust 1.0.3, @lezer/sass 1.1.0, @lezer/xml 1.0.6, @lezer/yaml 1.0.4, @marijn/find-cluster-break 1.0.4, @phosphor-icons/core 2.1.1, @tabler/icons 3.52.0, @types/trusted-types 2.0.7, clipboard 2.0.11, commander 15.1.0, crelt 1.0.7, delegate 3.2.0, good-listener 1.2.2, katex 0.19.1, react 19.3.1, react-dom 19.3.1, scheduler 0.28.0, select 1.1.2, style-mod 4.1.5, tiny-emitter 2.1.0, w3c-keyname 2.2.8
 - **OFL-1.1:** @fontsource-variable/caveat 5.3.0, @fontsource-variable/inter 5.3.0, @fontsource-variable/jetbrains-mono 5.3.0
 
 </details>

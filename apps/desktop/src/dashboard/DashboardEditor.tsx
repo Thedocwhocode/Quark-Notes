@@ -15,16 +15,17 @@
 // is and where to look; the board pins them in order, row after row, and
 // never stacks one card on another.
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { Alert, Button, Icon, IconButton, Menu, MenuItem, Select, Tooltip, type IconName } from "../ui";
+import { Button, Icon, IconButton, Menu, MenuItem, Select, Tooltip, type IconName } from "../ui";
 import { NoteLoading } from "../components/NoteLoading";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import { useAlive } from "../lib/alive";
 import { newId } from "../lib/newId";
-import { useOrderedView } from "../lib/useOrderedView";
+import { useOrderedView, type KeyedEditorProps } from "../lib/useOrderedView";
 import { useDayLabel, useTaskList } from "../lib/taskList";
 import { useT } from "../i18n";
-import { PlaygroundButton, ShareButton } from "../components/ShareButton";
+import { NoteShareButtons } from "../components/ShareButton";
+import { KeyedNotices } from "../components/KeyedNotices";
 import { TitleField } from "../components/TitleField";
 import type {
   BlockKind,
@@ -102,14 +103,8 @@ export function DashboardEditor({
   onShare,
   onPlayground,
   onOpenNote,
-}: {
-  noteId: string;
-  onSummary: (n: NoteSummary) => void;
-  remoteVersion?: number;
+}: KeyedEditorProps & {
   dataVersion?: number;
-  readOnly?: boolean;
-  onShare?: () => void;
-  onPlayground?: () => void;
   onOpenNote?: (id: string) => void;
 }) {
   const api = useApi();
@@ -210,8 +205,7 @@ export function DashboardEditor({
             </Button>
           </Tooltip>
         )}
-        {onPlayground && <PlaygroundButton onClick={onPlayground} />}
-        {onShare && <ShareButton onClick={onShare} />}
+        <NoteShareButtons onShare={onShare} onPlayground={onPlayground} />
       </div>
       <Menu anchor={adding} open={!!adding} onClose={() => setAdding(null)} aria-label={t("dashboard:add")}>
         {KINDS.map((k) => (
@@ -221,24 +215,16 @@ export function DashboardEditor({
         ))}
       </Menu>
       {!readOnly && view.blocks.length > 0 && <p className="qn-dash-hint">{t("dashboard:hint")}</p>}
-      {(error ?? lists.error ?? tasks.error) && (
-        <Alert
-          severity="error"
-          onClose={() => {
-            setError(null);
-            tasks.setError(null);
-          }}
-        >
-          {error ?? lists.error ?? tasks.error}
-        </Alert>
-      )}
-      {/* Stays until closed, whatever other message comes and goes, since
-          closing it is how the person discards the refused change. */}
-      {refused && (
-        <Alert severity="warning" onClose={() => void discard()}>
-          {t("dashboard:refused")}
-        </Alert>
-      )}
+      <KeyedNotices
+        error={error ?? lists.error ?? tasks.error}
+        onClose={() => {
+          setError(null);
+          tasks.setError(null);
+        }}
+        refused={refused}
+        refusedText={t("dashboard:refused")}
+        onDiscard={() => void discard()}
+      />
       <div className="qn-dash-scroll">
         {view.blocks.length === 0 ? (
           <p className="qn-dash-empty">{t("dashboard:empty")}</p>

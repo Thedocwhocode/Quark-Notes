@@ -13,7 +13,7 @@ export interface Folder {
   color: string | null;
 }
 
-export type NoteKind = "doc" | "canvas" | "table" | "mindmap" | "dashboard";
+export type NoteKind = "doc" | "canvas" | "table" | "mindmap" | "dashboard" | "code";
 
 /** What a column of a table note holds (phase 11). */
 export type ColumnType = "text" | "number" | "date" | "select" | "check";
@@ -121,6 +121,19 @@ export type DashboardOp =
   | { op: "setBlockTitle"; id: string; title: string }
   | { op: "setSource"; id: string; source: BlockSource }
   | { op: "removeBlock"; id: string };
+
+/** A code note: its name, its language ("" for plain text) and the code
+ * itself, with the version the code was read at (phase 11). */
+export interface CodeView {
+  title: string;
+  lang: string;
+  body: string;
+  version: string;
+}
+
+/** One change to a code note's name or language; the code itself is saved
+ * as a text note's is. */
+export type CodeOp = { op: "setTitle"; title: string } | { op: "setLang"; lang: string };
 
 export interface NoteSummary {
   id: string;

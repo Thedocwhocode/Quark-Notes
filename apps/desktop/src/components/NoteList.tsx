@@ -49,7 +49,17 @@ export function Snippet({ text }: { text: string }) {
 }
 
 /** The small mark beside a note that is not plain text. */
-const KIND_ICON: Record<NoteKind, IconName> = { doc: "edit_note", canvas: "gesture", table: "table", mindmap: "hub", dashboard: "space_dashboard" };
+const KIND_ICON: Record<NoteKind, IconName> = {
+  doc: "edit_note",
+  canvas: "gesture",
+  table: "table",
+  mindmap: "hub",
+  dashboard: "space_dashboard",
+  code: "code",
+};
+
+/** The kinds of note the list's buttons create, in button order. */
+const CREATED: NoteKind[] = ["doc", "canvas", "table", "mindmap", "dashboard", "code"];
 
 export interface NoteListProps {
   title: string;
@@ -100,26 +110,16 @@ export function NoteList(props: NoteListProps) {
         )}
         {canCreate && (
           <>
-            <Tooltip title={t("notes:new_note")}>
-              <IconButton size="small" onClick={() => onCreate("doc")} label={t("notes:new_note")} icon="edit_note" />
-            </Tooltip>
-            <Tooltip title={t("notes:new_canvas_hint")}>
-              <IconButton size="small" onClick={() => onCreate("canvas")} label={t("notes:new_canvas")} icon="gesture" />
-            </Tooltip>
-            <Tooltip title={t("notes:new_table_hint")}>
-              <IconButton size="small" onClick={() => onCreate("table")} label={t("notes:new_table")} icon="table" />
-            </Tooltip>
-            <Tooltip title={t("notes:new_mindmap_hint")}>
-              <IconButton size="small" onClick={() => onCreate("mindmap")} label={t("notes:new_mindmap")} icon="hub" />
-            </Tooltip>
-            <Tooltip title={t("notes:new_dashboard_hint")}>
-              <IconButton
-                size="small"
-                onClick={() => onCreate("dashboard")}
-                label={t("notes:new_dashboard")}
-                icon="space_dashboard"
-              />
-            </Tooltip>
+            {CREATED.map((kind) => {
+              // The plain note's button says just "new note"; the others
+              // name their kind and say what it holds.
+              const label = kind === "doc" ? t("notes:new_note") : t(`notes:new_${kind}`);
+              return (
+                <Tooltip key={kind} title={kind === "doc" ? label : t(`notes:new_${kind}_hint`)}>
+                  <IconButton size="small" onClick={() => onCreate(kind)} label={label} icon={KIND_ICON[kind]} />
+                </Tooltip>
+              );
+            })}
           </>
         )}
       </div>

@@ -175,6 +175,25 @@ fn a_dashboard_takes_the_editors_changes() {
 }
 
 #[test]
+fn a_code_note_keeps_its_language_and_code() {
+    let (_tmp, b, n) = vault_with_note("code");
+    assert_eq!(n.kind, "code");
+    let ops: Vec<qn_core::CodeOp> =
+        serde_json::from_str(r#"[{"op":"setLang","lang":"Julia"}]"#).unwrap();
+    b.code_apply(&n.id, ops).unwrap();
+    let base = b.code_read(&n.id).unwrap().version;
+    let typed = TextEdit {
+        from: 0,
+        to: 0,
+        insert: "println(1)".into(),
+    };
+    let edited = b.edit_note_at(&n.id, &base, &[typed]).unwrap();
+    assert_eq!(edited.note.title, "println(1)");
+    let v = b.code_read(&n.id).unwrap();
+    assert_eq!((v.lang.as_str(), v.body.as_str()), ("Julia", "println(1)"));
+}
+
+#[test]
 fn an_edit_made_on_an_older_text_lands_where_the_user_typed_it() {
     let (_tmp, b, n) = vault_with_note("doc");
     b.set_note_text(&n.id, "abc def").unwrap();
