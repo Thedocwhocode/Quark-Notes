@@ -27,7 +27,7 @@ function show(extra: Partial<Api> = {}, readOnly = false, map: MindmapView = MAP
   const mindmapApply = vi.fn((_id: string, _ops: MindmapOp[]) => Promise.resolve(summary));
   const api = fakeApi({ mindmapRead: vi.fn(() => Promise.resolve(map)), mindmapApply, ...extra });
   const onSummary = vi.fn();
-  render(
+  const { unmount } = render(
     <ApiContext.Provider value={api}>
       <MindmapEditor
         noteId="mm1"
@@ -37,7 +37,7 @@ function show(extra: Partial<Api> = {}, readOnly = false, map: MindmapView = MAP
       />
     </ApiContext.Provider>,
   );
-  return { api, mindmapApply, onSummary };
+  return { api, mindmapApply, onSummary, unmount };
 }
 
 /** Every change sent to the vault so far, in order, whatever the batches. */
@@ -226,37 +226,62 @@ describe("mind map note editor", () => {
     expect(writeText).not.toHaveBeenCalled();
   });
 
-  it("holds the exports after a refusal until its notice is closed, whatever else is saved", async () => {
+  /** A clipboard to watch, an outline to copy, and a vault that refuses the
+   * first save and keeps the rest. */
+  function refusingVault() {
     const writeText = vi.fn(() => Promise.resolve());
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     const mindmapOutline = vi.fn(() => Promise.resolve("# Tese\n"));
     const mindmapRead = vi.fn(() => Promise.resolve(MAP));
-    const mindmapApply = vi
-      .fn()
-      .mockRejectedValueOnce(new Error("disk full"))
-      .mockResolvedValue(summary);
-    show({ mindmapOutline, mindmapRead, mindmapApply });
+    const mindmapApply = vi.fn().mockRejectedValueOnce(new Error("disk full")).mockResolvedValue(summary);
+    return { writeText, api: { mindmapOutline, mindmapRead, mindmapApply } };
+  }
+
+  /** Renames "Dados" to "Achados", a change the vault refuses; returns the
+   * refusal notice. */
+  async function refusedRename() {
     fireEvent.keyDown(await screen.findByShadowRole("treeitem", { name: "Dados" }), { key: "F2" });
     const field = screen.getByShadowRole("textbox", { name: "Texto da ideia" });
     fireEvent.change(field, { target: { value: "Achados" } });
     fireEvent.keyDown(field, { key: "Enter" });
-    const held = await screen.findByShadowText(/Uma mudança não foi salva/);
-    await waitFor(() => expect(mindmapRead).toHaveBeenCalledTimes(2));
-    // Another change is stored, which also clears the refusal's own error:
-    // the refused name is still missing, so the notice stays and nothing
-    // goes out.
-    fireEvent.keyDown(item("Método"), { key: " " });
-    await waitFor(() => expect(mindmapApply).toHaveBeenCalledTimes(2));
-    expect(screen.queryByShadowText(/disk full/)).toBeNull();
-    expect(screen.getByShadowText(/Uma mudança não foi salva/)).toBe(held);
+    return screen.findByShadowText(/Uma mudança não foi salva/);
+  }
+
+  /** Copying does nothing while the notice `held` shows; closing it
+   * discards the refused change and the outline goes out. */
+  async function heldUntilClosed(held: HTMLElement, { writeText, api }: ReturnType<typeof refusingVault>) {
     fireEvent.click(screen.getByShadowRole("button", { name: "Copiar como tópicos" }));
     await new Promise((r) => setTimeout(r, 20));
-    expect(mindmapOutline).not.toHaveBeenCalled();
-    // Closing the notice discards the refused change: the outline goes out.
+    expect(api.mindmapOutline).not.toHaveBeenCalled();
     fireEvent.click(within(held.closest("[role=alert]") as HTMLElement).getByShadowRole("button", { name: "Fechar" }));
     await waitFor(() => expect(screen.queryByShadowText(/Uma mudança não foi salva/)).toBeNull());
     fireEvent.click(screen.getByShadowRole("button", { name: "Copiar como tópicos" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("# Tese\n"));
+  }
+
+  it("holds the exports after a refusal until its notice is closed, whatever else is saved", async () => {
+    const vault = refusingVault();
+    show(vault.api);
+    const held = await refusedRename();
+    await waitFor(() => expect(vault.api.mindmapRead).toHaveBeenCalledTimes(2));
+    // Another change is stored, which also clears the refusal's own error:
+    // the refused name is still missing, so the notice stays and nothing
+    // goes out.
+    fireEvent.keyDown(item("Método"), { key: " " });
+    await waitFor(() => expect(vault.api.mindmapApply).toHaveBeenCalledTimes(2));
+    expect(screen.queryByShadowText(/disk full/)).toBeNull();
+    expect(screen.getByShadowText(/Uma mudança não foi salva/)).toBe(held);
+    await heldUntilClosed(held, vault);
+  });
+
+  it("keeps the refusal notice and holds the exports when the map is closed and opened again", async () => {
+    const vault = refusingVault();
+    const { unmount } = show(vault.api);
+    await refusedRename();
+    // The person picks another note, then opens the map again.
+    unmount();
+    show(vault.api);
+    await heldUntilClosed(await screen.findByShadowText(/Uma mudança não foi salva/), vault);
   });
 
   it("drops the edit under way when the map turns read-only", async () => {

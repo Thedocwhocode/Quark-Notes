@@ -1,7 +1,7 @@
 // Checks the ordered view behind the table and the mind map editors: reads
 // that come back out of order never show an older note over a newer one,
-// and a flush tells its caller when the vault refused a change that no
-// later stored change has followed.
+// and a flush tells its caller when the vault refused a change the person
+// has not discarded, even after the editor was closed and opened again.
 import { describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { useOrderedView } from "./useOrderedView";
@@ -12,14 +12,17 @@ const applyOp = (v: string, op: string) => v + op;
 
 /** The hook over note "x" with these `read` and `apply`, once its first
  * read (an empty note) is shown. */
-async function mounted(read: (id: string) => Promise<string>, apply: (id: string, ops: string[]) => Promise<NoteSummary>) {
+async function opened(read: (id: string) => Promise<string>, apply: (id: string, ops: string[]) => Promise<NoteSummary>) {
   // Made once, outside the render: a new function each render would start
   // a new writer and a new read every time.
   const onSummary = vi.fn();
-  const { result } = renderHook(() => useOrderedView({ noteId: "x", read, apply, applyOp, onSummary, remoteVersion: 0 }));
-  await waitFor(() => expect(result.current.view).toBe(""));
-  return result;
+  const hook = renderHook(() => useOrderedView({ noteId: "x", read, apply, applyOp, onSummary, remoteVersion: 0 }));
+  await waitFor(() => expect(hook.result.current.view).toBe(""));
+  return hook;
 }
+
+/** Just the hook's live result, for tests that keep the editor open. */
+const mounted = async (...args: Parameters<typeof opened>) => (await opened(...args)).result;
 
 type Mounted = Awaited<ReturnType<typeof mounted>>;
 
@@ -86,5 +89,35 @@ describe("useOrderedView", () => {
     expect(await flushed(result)).toBe(false);
     expect(apply).toHaveBeenCalledTimes(2);
     await discarded(result);
+  });
+
+  it("keeps a refusal when the editor is closed and opened again, after the closed editor's save", async () => {
+    let refuse: (e: Error) => void = () => undefined;
+    const read = vi.fn(() => Promise.resolve(""));
+    const apply = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise<NoteSummary>((_, no) => (refuse = no)))
+      .mockResolvedValue(summary);
+    const first = await opened(read, apply);
+    act(() => first.result.current.write(["a"]));
+    // The person picks another note while the save is out, then comes back.
+    first.unmount();
+    const onSummary = vi.fn();
+    const { result: again } = renderHook(() => useOrderedView({ noteId: "x", read, apply, applyOp, onSummary, remoteVersion: 0 }));
+    expect(again.current.refused).toBe(false);
+    // Neither its first read nor an export starts before the closed
+    // editor's save ends, and the vault refuses that save.
+    const answer = act(() => again.current.flush());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(read).toHaveBeenCalledTimes(1);
+    await act(async () => refuse(new Error("no")));
+    expect(await answer).toBe(false);
+    expect(again.current.refused).toBe(true);
+    await waitFor(() => expect(again.current.view).toBe(""));
+    // Closed and opened once more: the refusal is still there.
+    const third = await mounted(read, apply);
+    expect(third.current.refused).toBe(true);
+    expect(await flushed(third)).toBe(false);
+    await discarded(third);
   });
 });

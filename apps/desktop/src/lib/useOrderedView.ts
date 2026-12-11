@@ -8,8 +8,9 @@
 // and a clerk copies each stroke into the ledger in order; when the ledger
 // refuses a stroke, or someone else wrote in it, the board is redrawn from
 // the ledger.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { errorText } from "./api";
+import { noteSaves } from "./noteSaves";
 import { OrderedWriter } from "./orderedWriter";
 import type { NoteSummary } from "./types";
 
@@ -49,13 +50,13 @@ export function useOrderedView<V, Op>({
   // Counts loads started, so only the newest may show what it read: reads
   // can come back out of order.
   const loads = useRef(0);
-  // Set when the vault refuses a save. The refused change is gone (the
-  // recovery read puts the vault's note back on screen) and no later save
-  // brings it back, so only the person clears it, by discarding it on
-  // purpose: until then `flush` refuses every export. The ref is what
-  // `flush` reads after its wait; the state lets the screen show it.
-  const failed = useRef(false);
-  const [refused, setRefused] = useState(false);
+  // Whether the vault refused a change of this note. The refused change is
+  // gone (the recovery read puts the vault's note back on screen) and no
+  // later save brings it back, so only the person clears it, by discarding
+  // it on purpose: until then `flush` refuses every export. The mark lives
+  // in `noteSaves`, outside this editor, so picking another note and
+  // coming back keeps it.
+  const refused = useSyncExternalStore(noteSaves.subscribe, () => noteSaves.refused(noteId));
   // Read through a ref, so a new function each render starts no new writer.
   const reloadRef = useRef(reloadAfter);
   reloadRef.current = reloadAfter;
@@ -67,14 +68,14 @@ export function useOrderedView<V, Op>({
     const mine = ++loads.current;
     try {
       // Repeats until a read lands with no change made during it; each pass
-      // first waits for the queued changes, so it ends once typing pauses.
+      // first waits for the queued changes, those an editor closed on this
+      // note left running included, so it ends once typing pauses.
       for (;;) {
-        const w = writer.current;
-        await w?.flush();
-        const before = w?.version;
+        await noteSaves.settle(noteId);
+        const before = noteSaves.version(noteId);
         const fresh = await read(noteId);
         if (!alive.current || mine !== loads.current) return;
-        if (!w || (!w.pending && w.version === before)) {
+        if (!noteSaves.busy(noteId) && noteSaves.version(noteId) === before) {
           setView(fresh);
           return;
         }
@@ -86,27 +87,28 @@ export function useOrderedView<V, Op>({
 
   useEffect(() => {
     alive.current = true;
-    failed.current = false;
-    setRefused(false);
     const w: OrderedWriter<Op> = new OrderedWriter<Op>(
       async (ops) => {
         onSummary(await apply(noteId, ops));
         if (reloadRef.current?.(ops)) void load();
       },
       (e) => {
-        // A writer left behind by another note marks nothing on this one.
-        if (writer.current === w) {
-          failed.current = true;
-          setRefused(true);
-        }
+        // The refusal belongs to the note this writer saves, even when the
+        // editor has since closed or moved to another note.
+        noteSaves.refuse(noteId);
+        // A writer left behind by another note shows nothing on this one.
+        if (writer.current !== w) return;
         setError(errorText(e));
         void load();
       },
     );
     writer.current = w;
+    noteSaves.join(noteId, w);
     void load();
     return () => {
       alive.current = false;
+      // Its queued changes still go out; it leaves the note's list once done.
+      noteSaves.leave(noteId, w);
     };
   }, [apply, noteId, onSummary, load]);
 
@@ -120,26 +122,25 @@ export function useOrderedView<V, Op>({
       if (ops.length === 0) return;
       setError(null);
       setView((v) => (v ? ops.reduce(applyOp, v) : v));
+      noteSaves.pushed(noteId);
       writer.current?.push(ops);
     },
-    [applyOp],
+    [applyOp, noteId],
   );
 
-  /** Resolves once every change made so far is stored: `true`, or `false`
-   * while a refused change has not been discarded (the screen shows that it
-   * was refused), so an export never goes out without an edit the person
-   * made and believes kept. */
+  /** Resolves once every change made so far is stored, by this editor or
+   * one closed on the same note: `true`, or `false` while a refused change
+   * has not been discarded (the screen shows that it was refused), so an
+   * export never goes out without an edit the person made and believes
+   * kept. */
   const flush = useCallback(async () => {
-    await writer.current?.flush();
-    return !failed.current;
-  }, []);
+    await noteSaves.settle(noteId);
+    return !noteSaves.refused(noteId);
+  }, [noteId]);
 
   /** The person accepts that the refused change is gone: exports go out
    * again, with the note as the vault keeps it. */
-  const discard = useCallback(() => {
-    failed.current = false;
-    setRefused(false);
-  }, []);
+  const discard = useCallback(() => noteSaves.discard(noteId), [noteId]);
 
   return { view, error, setError, write, flush, refused, discard };
 }

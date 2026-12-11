@@ -1,9 +1,15 @@
 import { afterEach, beforeEach } from "vitest";
 import { cleanup } from "@testing-library/react";
 import { setLocale } from "../i18n";
+import { noteSaves } from "../lib/noteSaves";
 
 // Without vitest globals, Testing Library cannot register its own cleanup.
-afterEach(() => cleanup());
+// A note's refusal outlives its editor on purpose, so it is forgotten here,
+// or one test's refusal would hold another test's exports.
+afterEach(() => {
+  cleanup();
+  noteSaves.reset();
+});
 
 // Tests read the Portuguese phrases; jsdom would otherwise pick English
 // from its navigator. A test that checks another language sets it itself.
