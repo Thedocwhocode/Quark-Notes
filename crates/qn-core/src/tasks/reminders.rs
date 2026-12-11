@@ -44,6 +44,10 @@ const ARMED: &str = "reminders_armed";
 /// How far back a look reaches when the app was closed (or the vault
 /// locked): 24 hours. Older reminders are left out.
 pub const CATCH_UP_MS: i64 = 24 * 60 * 60 * 1000;
+/// How many of the newest fired moments are kept even when older than two
+/// days, so a clock that ran ahead and was then set back cannot fire them
+/// again (a few kilobytes at most).
+const KEEP_NEWEST: usize = 256;
 
 /// This device's choices for the system's notices.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,6 +123,19 @@ fn fired_key(task: &str, day: Date, minute: u32) -> String {
 /// says nothing and is left out.
 fn set_too_late(armed: Option<i64>, moment: i64, now: i64) -> bool {
     armed.is_some_and(|at| at <= now && at > moment)
+}
+
+/// Drops the fired moments at or before `keep_after`, but never the
+/// [`KEEP_NEWEST`] newest ones.
+fn prune_fired(fired: &mut BTreeMap<String, i64>, keep_after: i64) {
+    if fired.len() <= KEEP_NEWEST {
+        return;
+    }
+    let mut moments: Vec<i64> = fired.values().copied().collect();
+    moments.sort_unstable_by(|a, b| b.cmp(a));
+    // The oldest moment still among the newest ones; ties all stay.
+    let floor = moments[KEEP_NEWEST - 1].min(keep_after.saturating_add(1));
+    fired.retain(|_, at| *at >= floor);
 }
 
 impl Workspace {
@@ -217,9 +234,9 @@ impl Workspace {
         }
         due.sort_by(|a, b| a.moment_ms.cmp(&b.moment_ms).then(a.task.cmp(&b.task)));
         // Fired moments older than two days can no longer come back (a look
-        // reaches one day back), and tasks gone need no mark.
-        let keep_after = now.saturating_sub(2 * CATCH_UP_MS);
-        fired.retain(|_, at| *at > keep_after);
+        // reaches one day back), except after a clock that ran ahead is set
+        // back, so the newest ones stay anyway; tasks gone need no mark.
+        prune_fired(&mut fired, now.saturating_sub(2 * CATCH_UP_MS));
         let ids: HashSet<&str> = lists.tasks.iter().map(|(_, t)| t.id.as_str()).collect();
         armed.retain(|id, _| ids.contains(id.as_str()));
         // The mark first: if keeping it fails, nothing was kept and the next
@@ -263,5 +280,23 @@ mod tests {
         assert!(!set_too_late(None, 50, 200));
         // Set "later than now" (the clock went back since): says nothing.
         assert!(!set_too_late(Some(300), 50, 200));
+    }
+
+    #[test]
+    fn pruning_keeps_the_recent_moments_and_the_newest_old_ones() {
+        let mut fired: BTreeMap<String, i64> = (0..300i64).map(|i| (format!("t{i}"), i)).collect();
+        // Everything is "old" (before 1000): only the 256 newest stay.
+        prune_fired(&mut fired, 1000);
+        assert_eq!(fired.len(), KEEP_NEWEST);
+        assert!(fired.contains_key("t299") && fired.contains_key("t44"));
+        assert!(!fired.contains_key("t43"));
+        // With a recent window wider than the newest ones, all recent stay.
+        let mut fired: BTreeMap<String, i64> = (0..300i64).map(|i| (format!("t{i}"), i)).collect();
+        prune_fired(&mut fired, 9);
+        assert_eq!(fired.len(), 290);
+        // A small map is left alone.
+        let mut few = BTreeMap::from([("a".to_owned(), 1)]);
+        prune_fired(&mut few, 1000);
+        assert_eq!(few.len(), 1);
     }
 }

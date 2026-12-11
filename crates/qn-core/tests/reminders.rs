@@ -235,6 +235,20 @@ fn a_change_of_time_zone_never_fires_the_same_reminder_twice() {
 }
 
 #[test]
+fn a_clock_set_back_days_after_a_reminder_never_fires_it_again() {
+    let (_d, mut ws) = fresh();
+    assert!(fired(&mut ws, T0).is_empty());
+    add(&mut ws, "Reunião hoje 10h", Reminder::Before(15));
+    let moment = T0 + 45 * MIN;
+    assert_eq!(fired(&mut ws, moment), ["Reunião"]);
+    // Two days and an hour later, then the clock goes back to before the
+    // moment (the mark, far ahead, starts over) and catches up again.
+    assert!(fired(&mut ws, moment + 49 * 60 * MIN).is_empty());
+    assert!(fired(&mut ws, moment - 60 * MIN).is_empty());
+    assert!(fired(&mut ws, moment).is_empty());
+}
+
+#[test]
 fn a_reminder_set_after_its_moment_never_fires_even_inside_the_look() {
     let (_d, mut ws) = fresh();
     // Real time here: the edit marks when the reminder was set with the

@@ -440,7 +440,8 @@ só documentos cifrados.
   daquela volta, e nenhum título sai depois disso.
 - **Nunca duas vezes, nem tarde demais.** Duas anotações locais completam o marco, também
   sem sincronizar. `reminders_fired` guarda cada lembrete que já tocou pelo dia e minuto
-  locais (as últimas 48 horas): se o fuso muda e a mesma hora volta a cair na janela, ele
+  locais (as últimas 48 horas, e sempre os 256 mais novos): se o fuso muda e a mesma hora
+  volta a cair na janela, ou o relógio que andou dias à frente é acertado para trás, ele
   não toca de novo. `reminders_armed` guarda quando o lembrete, o dia ou a hora de cada
   tarefa foi mudado neste aparelho: um lembrete marcado depois do seu momento não toca,
   mesmo que o momento ainda esteja dentro da janela que o marco vai olhar.
