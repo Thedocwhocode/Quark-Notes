@@ -16,6 +16,7 @@
   "copy_outline": "Copiar como esquema",
   "copied": "Esquema copiado. Pégalo en una nota o en otra aplicación.",
   "to_note": "Crear una nota de texto con el esquema",
+  "unsaved": "Un cambio no se guardó, así que el esquema no salió. Cambia el mapa de nuevo e inténtalo otra vez.",
   "hint": "Tab: hija · Enter: hermana (hija en la idea central) · F2: editar · Supr: eliminar · Espacio: plegar · Alt+↑↓: mover · Esc: salir del mapa",
   "hint_read": "Flechas: recorrer las ideas · Espacio: plegar o desplegar una rama",
   "full": "El mapa ya tiene {{max}} ideas, el máximo.",

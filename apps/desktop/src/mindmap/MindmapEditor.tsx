@@ -195,9 +195,18 @@ export function MindmapEditor({
     setEditing(null);
   };
 
+  // Waits for the pending saves. False when a change the person made is not
+  // in the vault, saying so unless the refusal is still on screen (its alert
+  // may have been closed), so an export never fails in silence.
+  const saved = async () => {
+    if (await flush()) return true;
+    setError((shown) => shown ?? t("mindmap:unsaved"));
+    return false;
+  };
+
   const copyOutline = async () => {
     try {
-      if (!(await flush())) return;
+      if (!(await saved())) return;
       await navigator.clipboard.writeText(await api.mindmapOutline(noteId));
       setNotice(t("mindmap:copied"));
     } catch (e) {
@@ -209,7 +218,7 @@ export function MindmapEditor({
   // note during the save or the conversion keeps the new note listed.
   const toNote = async () => {
     try {
-      await makeNote?.(async () => ((await flush()) ? api.mindmapToNote(noteId) : null));
+      await makeNote?.(async () => ((await saved()) ? api.mindmapToNote(noteId) : null));
     } catch (e) {
       setError(errorText(e));
     }

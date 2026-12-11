@@ -16,6 +16,7 @@
   "copy_outline": "Copiar como tópicos",
   "copied": "Tópicos copiados. Cole numa nota ou em outro aplicativo.",
   "to_note": "Criar nota de texto com os tópicos",
+  "unsaved": "Uma mudança não foi salva, então os tópicos não saíram. Mude o mapa de novo e tente outra vez.",
   "hint": "Tab: filha · Enter: irmã (filha na ideia central) · F2: editar · Delete: excluir · Espaço: recolher · Alt+↑↓: mover · Esc: sair do mapa",
   "hint_read": "Setas: andar pelas ideias · Espaço: recolher ou abrir um ramo",
   "full": "O mapa já tem {{max}} ideias, o máximo.",
