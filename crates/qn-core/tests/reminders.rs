@@ -47,6 +47,16 @@ fn fired(ws: &mut Workspace, now: i64) -> Vec<String> {
         .collect()
 }
 
+/// Starts the look at [`T0`], adds a 10:00 meeting reminded 15 minutes
+/// before and checks it fires at 09:45; returns that moment.
+fn meeting_fired(ws: &mut Workspace) -> i64 {
+    assert!(fired(ws, T0).is_empty());
+    add(ws, "Reunião hoje 10h", Reminder::Before(15));
+    let moment = T0 + 45 * MIN;
+    assert_eq!(fired(ws, moment), ["Reunião"]);
+    moment
+}
+
 #[test]
 fn a_reminder_fires_once_when_its_moment_comes() {
     let (_d, mut ws) = fresh();
@@ -237,15 +247,44 @@ fn a_change_of_time_zone_never_fires_the_same_reminder_twice() {
 #[test]
 fn a_clock_set_back_days_after_a_reminder_never_fires_it_again() {
     let (_d, mut ws) = fresh();
-    assert!(fired(&mut ws, T0).is_empty());
-    add(&mut ws, "Reunião hoje 10h", Reminder::Before(15));
-    let moment = T0 + 45 * MIN;
-    assert_eq!(fired(&mut ws, moment), ["Reunião"]);
+    let moment = meeting_fired(&mut ws);
     // Two days and an hour later, then the clock goes back to before the
     // moment (the mark, far ahead, starts over) and catches up again.
     assert!(fired(&mut ws, moment + 49 * 60 * MIN).is_empty());
     assert!(fired(&mut ws, moment - 60 * MIN).is_empty());
     assert!(fired(&mut ws, moment).is_empty());
+}
+
+#[test]
+fn hundreds_of_later_reminders_never_push_out_one_still_current() {
+    let (_d, mut ws) = fresh();
+    let moment = meeting_fired(&mut ws);
+    // 300 more reminders, one a minute from 11:00, all fired later on.
+    for i in 0..300u32 {
+        let task = ws
+            .add_task(
+                &format!("Tarefa {i}"),
+                today(),
+                Lang::Pt,
+                NewTaskPlace::default(),
+            )
+            .unwrap();
+        let edited = Task {
+            due: Some(today()),
+            at: Some(hm(11 + i / 60, i % 60)),
+            remind: Some(Reminder::Before(0)),
+            ..task.clone()
+        };
+        ws.update_task(task, edited).unwrap();
+    }
+    let late = T0 + 7 * 60 * MIN;
+    assert_eq!(fired(&mut ws, late).len(), 300);
+    // Two days later, then the clock goes back to before the first moment
+    // and catches up again: none of the 301 fires twice.
+    assert!(fired(&mut ws, late + 49 * 60 * MIN).is_empty());
+    assert!(fired(&mut ws, moment - 60 * MIN).is_empty());
+    assert!(fired(&mut ws, moment).is_empty());
+    assert!(fired(&mut ws, late).is_empty());
 }
 
 #[test]
