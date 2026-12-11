@@ -72,12 +72,19 @@ const PMID = /^[1-9]\d{0,8}$/;
  * The word that ends at `pos`: from the line's start or the last space
  * before `pos`, up to `pos`. It is read back in chunks, so the work grows
  * with the word, never with the rest of the line, and a word of any length
- * is found whole.
+ * is found whole. With `maxChunks`, it gives up (null) once the word runs
+ * past that many chunks.
  */
-function wordBefore(state: EditorState, pos: number): { from: number; text: string } {
+function wordBefore(
+  state: EditorState,
+  pos: number,
+  maxChunks = Infinity,
+): { from: number; text: string } | null {
   const line = state.doc.lineAt(pos);
   let from = pos;
-  while (from > line.from) {
+  for (let chunks = 0; from > line.from; chunks++) {
+    // Past the allowed blocks the word is long: the caller decides later.
+    if (chunks >= maxChunks) return null;
     const start = Math.max(line.from, from - CHUNK);
     const space = state.sliceDoc(start, from).search(/\s\S*$/);
     if (space >= 0) {
@@ -148,16 +155,30 @@ export function forgetCiteToken(view: EditorView): void {
 export function citeIdSource(deps: CiteIdDeps) {
   return async (ctx: CompletionContext): Promise<CompletionResult | null> => {
     if (ctx.state.readOnly) return null;
-    // The cursor's whole word (matchBefore would look only 250 characters back).
-    const { from, text: token } = wordBefore(ctx.state, ctx.pos);
+    // A query that more typing replaced meanwhile is aborted: nothing is asked.
+    const pause = async () => {
+      await new Promise((done) => setTimeout(done, deps.pause ?? PAUSE_MS));
+      return !ctx.aborted;
+    };
+    // The cursor's whole word (matchBefore would look only 250 characters
+    // back). A short word is read at once; a word longer than one block is
+    // read in full only after the pause, so typing along a long line with no
+    // spaces never rescans it on every key.
+    let word = wordBefore(ctx.state, ctx.pos, 1);
+    let paused = false;
+    if (!word) {
+      if (!(await pause())) return null;
+      paused = true;
+      word = wordBefore(ctx.state, ctx.pos);
+    }
+    if (!word) return null;
+    const { from, text: token } = word;
     const parts = TOKEN.exec(token);
     if (!parts) return null;
     const kind = parts[1].toLowerCase() as CiteIdKind;
     const id = parts[2];
     if (!plausibleId(kind, id)) return null;
-    // A query that more typing replaced meanwhile is aborted: nothing is asked.
-    await new Promise((done) => setTimeout(done, deps.pause ?? PAUSE_MS));
-    if (ctx.aborted) return null;
+    if (!paused && !(await pause())) return null;
     let found: CitedReference | null;
     try {
       found = await deps.find(kind, id);

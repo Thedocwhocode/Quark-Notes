@@ -114,6 +114,21 @@ describe("citing by identifier", () => {
     expect(await offer(editor(`x@doi:10.5555/${"a".repeat(1010)}`), d)).toBeNull();
   });
 
+  it("reads a long word only after the pause, so typing along a long line stays cheap", async () => {
+    const { d } = deps(known);
+    const view = editor(`@doi:10.5555/${"a".repeat(5000)}`);
+    const reads = vi.spyOn(view.state, "sliceDoc");
+    const ctx = new CompletionContext(view.state, view.state.doc.length, false);
+    const pending = citeIdSource(d)(ctx);
+    // Before the pause only the block next to the cursor was read.
+    expect(reads).toHaveBeenCalledTimes(1);
+    // More typing replaced this query meanwhile: the long word is never read.
+    vi.spyOn(ctx, "aborted", "get").mockReturnValue(true);
+    expect(await pending).toBeNull();
+    expect(reads).toHaveBeenCalledTimes(1);
+    expect(d.find).not.toHaveBeenCalled();
+  });
+
   it("finds a token longer than the editor's usual look-back", async () => {
     const { d } = deps(known);
     const id = `10.5555/${"a".repeat(300)}`;
