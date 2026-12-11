@@ -90,18 +90,36 @@ impl Workspace {
         }
 
         let existing: Vec<Reference> = self.references(None)?.into_iter().map(|(_, r)| r).collect();
+        let (added, duplicates) = self.add_new_references(folder_id, &existing, parsed)?;
+        Ok(ImportReport {
+            format: format.name(),
+            added,
+            duplicates,
+        })
+    }
+
+    /// Makes a note in `folder_id` for each of `fresh` the vault does not
+    /// have yet: works whose fingerprint one of `existing` (the vault's
+    /// references) already has, and repeats among `fresh`, are left out,
+    /// and each new one gets a citation key no other reference has. The
+    /// notes come all or none. Gives back the new notes and how many were
+    /// left out as already known.
+    pub(crate) fn add_new_references(
+        &mut self,
+        folder_id: Option<&str>,
+        existing: &[Reference],
+        fresh: Vec<Reference>,
+    ) -> Result<(Vec<NoteSummary>, usize)> {
         let known: std::collections::HashSet<String> =
             existing.iter().filter_map(Reference::fingerprint).collect();
-        let total = parsed.len();
-        let (fresh, _) = qn_cite::dedupe(parsed);
+        let total = fresh.len();
+        let (fresh, _) = qn_cite::dedupe(fresh);
         let fresh: Vec<Reference> = fresh
             .into_iter()
             .filter(|r| r.fingerprint().is_none_or(|f| !known.contains(&f)))
             .collect();
         let duplicates = total - fresh.len();
-
-        let fresh = self.with_fresh_keys(&existing, fresh)?;
-
+        let fresh = self.with_fresh_keys(existing, fresh)?;
         let added = all_or_none(
             self,
             &fresh,
@@ -112,11 +130,7 @@ impl Workspace {
                     .map_err(|_| LeftNote::from(note))
             },
         )?;
-        Ok(ImportReport {
-            format: format.name(),
-            added,
-            duplicates,
-        })
+        Ok((added, duplicates))
     }
 
     /// Gives each new reference a citation key no reference in the vault
@@ -189,7 +203,10 @@ impl Workspace {
             .references(folder)?
             .into_iter()
             .map(|(_, mut r)| {
-                r.extra.remove(TITLE_FROM_FILE);
+                // The app's own bookkeeping, not part of the work.
+                for key in [TITLE_FROM_FILE, crate::ZOTERO_KEY, crate::ZOTERO_SOURCE] {
+                    r.extra.remove(key);
+                }
                 r
             })
             .collect();
@@ -393,6 +410,15 @@ impl Workspace {
 
     /// The citation keys of the references in the trash.
     fn trashed_reference_keys(&mut self) -> Result<Vec<String>> {
+        Ok(self
+            .trashed_references()?
+            .iter()
+            .flat_map(reserved_keys)
+            .collect())
+    }
+
+    /// The references among the notes in the trash.
+    pub(crate) fn trashed_references(&mut self) -> Result<Vec<Reference>> {
         let ids: Vec<String> = self
             .store
             .trashed()?
@@ -400,13 +426,11 @@ impl Workspace {
             .filter(|n| n.kind == NoteKind::Doc)
             .map(|n| n.id)
             .collect();
-        let mut keys = Vec::new();
+        let mut refs = Vec::new();
         for id in ids {
-            if let Some(r) = self.reference(&id)? {
-                keys.extend(reserved_keys(&r));
-            }
+            refs.extend(self.reference(&id)?);
         }
-        Ok(keys)
+        Ok(refs)
     }
 
     /// A new note for one reference: its CSL record in the element map and

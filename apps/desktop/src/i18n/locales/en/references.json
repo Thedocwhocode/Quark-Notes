@@ -27,5 +27,22 @@
   "left_hint_one": "An earlier import could not delete this note from the folder. Delete it yourself.",
   "left_hint_other": "An earlier import could not delete these {{count}} notes from the folder. Delete them yourself.",
   "left_notes_still_one": "The other note the import left is still listed under Import references, in the folder’s menu.",
-  "left_notes_still_other": "The other {{count}} notes the import left are still listed under Import references, in the folder’s menu."
+  "left_notes_still_other": "The other {{count}} notes the import left are still listed under Import references, in the folder’s menu.",
+  "zotero_title": "From the installed Zotero",
+  "zotero_body": "With Zotero open and \"Allow other applications on this computer to communicate with Zotero\" turned on (Settings → Advanced), the ticked collections become notes in \"{{folder}}\". Importing again updates the records that changed in Zotero. Read only: nothing goes back to Zotero. Zotero is read only on this computer; if the vault syncs, the notes made sync like the rest of it.",
+  "zotero_read": "Read Zotero collections",
+  "zotero_reading": "Reading Zotero…",
+  "zotero_empty": "Zotero has no collections. Create one in Zotero or use an exported file.",
+  "zotero_collection_one": "{{name}} ({{count}} item)",
+  "zotero_collection_other": "{{name}} ({{count}} items)",
+  "zotero_unnamed": "Untitled",
+  "zotero_import_one": "Import {{count}} collection",
+  "zotero_import_other": "Import {{count}} collections",
+  "zotero_updated_one": "{{count}} record updated with what changed in Zotero.",
+  "zotero_updated_other": "{{count}} records updated with what changed in Zotero.",
+  "zotero_unchanged_one": "{{count}} was already up to date.",
+  "zotero_unchanged_other": "{{count}} were already up to date.",
+  "zotero_read_only_one": "{{count}} changed in Zotero, but its note was shared with you to read only and stayed as it was.",
+  "zotero_read_only_other": "{{count}} changed in Zotero, but their notes were shared with you to read only and stayed as they were.",
+  "zotero_nothing": "The chosen collections have no items to cite."
 }

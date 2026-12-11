@@ -230,6 +230,37 @@ export interface ImportReport {
   duplicates: number;
 }
 
+/** One collection of the Zotero on this computer, as the picker lists it. */
+export interface ZoteroCollection {
+  key: string;
+  name: string;
+  /** The collection it sits in, if any. */
+  parent: string | null;
+  /** How many items Zotero says it holds (not counting inner collections). */
+  items: number;
+}
+
+/** The Zotero picker's content for a folder. */
+export interface ZoteroLibrary {
+  collections: ZoteroCollection[];
+  /** Keys of the collections imported into the folder last time, on this device. */
+  picked: string[];
+}
+
+/** What an import from Zotero did. */
+export interface ZoteroReport {
+  /** One new note per item the vault did not have. */
+  added: NoteSummary[];
+  /** Ids of the notes brought from Zotero before that Zotero has changed since, brought up to date. */
+  updated: string[];
+  /** Notes brought from Zotero before that Zotero has not changed. */
+  unchanged: number;
+  /** Items the vault had from another source, or whose note is in the trash. */
+  duplicates: number;
+  /** Notes Zotero changed that this device may only read. */
+  read_only: number;
+}
+
 /** One reference of the library, as "Conferir referências" names it. */
 export interface CiteRef {
   /** The note that holds the record. */

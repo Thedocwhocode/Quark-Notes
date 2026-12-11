@@ -129,6 +129,8 @@ pub struct AskState {
     finder: Option<Finder>,
     /// For tests: what answers in place of a GROBID server.
     grobid: Option<PageReader>,
+    /// For tests: what answers in place of the Zotero on this computer.
+    pub(crate) zotero: Option<Arc<dyn crate::zotero::ZoteroSource>>,
     starting: bool,
     /// The process of a start under way, kept here from the moment it is
     /// created so a lock can kill it before it has finished loading.
@@ -559,7 +561,7 @@ fn first_pdf(ws: &qn_core::Workspace, id: &str) -> CmdResult<qn_core::Attachment
 
 impl Backend {
     /// The assistant's state, behind its lock; a panic elsewhere never poisons it.
-    fn ask_state(&self) -> std::sync::MutexGuard<'_, AskState> {
+    pub(crate) fn ask_state(&self) -> std::sync::MutexGuard<'_, AskState> {
         self.ask
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

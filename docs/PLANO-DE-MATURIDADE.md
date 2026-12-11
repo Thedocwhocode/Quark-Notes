@@ -1827,6 +1827,21 @@ importação e exportação de BibTeX e RIS, DOI com permissão).
    teste com erros plantados tem todos achados e nenhum falso. Conferir na rede se o
    DOI existe fica para quando a busca da fase 9 entrar no verificador.
 3. Ponte com o Zotero.
+   *Feito na v0.9.83:* a janela "Importar referências" lê as coleções do Zotero 7 pela
+   API local (`http://127.0.0.1:23119/api`, só no próprio computador, sem proxy nem
+   redirecionamento), mostra a árvore delas e importa as marcadas para a pasta aberta,
+   só para leitura. Cada ficha guarda a chave do item e uma impressão digital da ficha
+   (a versão do Zotero só muda com a sincronização dele); importar de novo
+   atualiza só o que mudou no Zotero, mantendo a chave de citação, os campos do app e
+   o que o Zotero deixou vazio, e só reescreve o texto da nota se ele ainda for o
+   gerado da ficha. Obras que o cofre já tem (por arquivo, por outra coleção ou na
+   lixeira) não se repetem. Zotero fechado, API desligada, resposta desconhecida e
+   mais de 2.000 obras ou de 5.000 coleções têm mensagem própria, com o arquivo
+   exportado como saída. Os
+   testes usam um servidor de mentira com itens inventados no formato documentado da
+   API, nunca uma biblioteca real; do código do Zotero (AGPL) nada foi usado. Limites
+   conhecidos: marcar uma coleção não traz as subcoleções; notas, anexos, anotações e
+   PDFs do Zotero não vêm.
 4. Citar por identificador.
 5. Alerta de retratação.
 

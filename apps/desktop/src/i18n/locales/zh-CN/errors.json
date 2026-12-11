@@ -159,5 +159,10 @@
   "reference_grobid_unreadable": "无法读取 {{server}} 上 GROBID 的回复。什么都没有改动。",
   "notice_failed": "系统未显示通知：{{detail}}",
   "qr_empty": "请输入链接或文本以生成二维码。",
-  "qr_too_long": "文本放不进二维码：最多 {{max}} 字节，纠错等级越高能放的越少。"
+  "qr_too_long": "文本放不进二维码：最多 {{max}} 字节，纠错等级越高能放的越少。",
+  "zotero_not_running": "这台电脑上的 Zotero 没有响应。请打开 Zotero（7 或更新版本）后重试，或使用导出的文件。",
+  "zotero_disabled": "Zotero 已打开，但不允许其他应用读取文献库。请在“设置 → 高级”中开启“允许此计算机上的其他应用程序与 Zotero 通信”，然后重试。",
+  "zotero_unrecognized": "Zotero 返回的格式本应用无法识别（可能是其他版本）。没有任何改动；请将集合导出为 BibTeX 或 CSL-JSON 并选择该文件。",
+  "zotero_over_limit": "所选集合超过 {{max}} 个条目，即单次导入的上限。请一次少选几个集合；如果单个集合就这么大，请在 Zotero 中将其拆分为较小的集合，或分批导出（每个文件同样最多 {{max}} 条参考文献）。",
+  "zotero_collections_over_limit": "您的 Zotero 文献库有超过 {{max}} 个集合，超出列表可显示的数量。请将所需集合导出为 BibTeX 或 CSL-JSON 并选择该文件。"
 }

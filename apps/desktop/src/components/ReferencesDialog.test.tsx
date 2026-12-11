@@ -4,23 +4,10 @@ import { fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
-import type { Folder, ImportReport, NoteSummary } from "../lib/types";
+import type { Folder, ImportReport } from "../lib/types";
 import { t } from "../i18n";
+import { articles as folder, madeNote as note } from "../test/references";
 import { MAX_IMPORT_BYTES, ReferencesDialog, exportName, type LeftNote } from "./ReferencesDialog";
-
-const folder: Folder = { id: "f1", parent_id: null, name: "Artigos", sort: 0, icon: null, color: null };
-
-const note = (id: string): NoteSummary => ({
-  id,
-  folder_id: "f1",
-  kind: "doc",
-  title: id,
-  excerpt: "",
-  pinned: false,
-  created_at: 0,
-  updated_at: 0,
-  trashed: false,
-});
 
 function show(mode: "import" | "export", extra: Partial<Api>) {
   const onImported = vi.fn();

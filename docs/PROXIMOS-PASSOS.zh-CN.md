@@ -38,7 +38,7 @@
 ### 4. 语义搜索与引用
 
 - 使用 **[`fastembed`](https://github.com/Anush008/fastembed-rs) 7.8** 和多语言模型（multilingual-e5、bge-m3）在本地生成嵌入，索引存放在加密保险库内部。
-- 使用 **[`hayagriva`](https://github.com/typst/hayagriva)**（BibTeX、YAML 以及 2600 多种 CSL 样式）处理引用，并可通过本地 API 或 Web API 从 Zotero 导入。
+- 使用 **[`hayagriva`](https://github.com/typst/hayagriva)** 处理引用：ABNT 参考文献列表已在 v0.9.82 完成，还缺选择其他 CSL 样式的界面。通过本地 API 从 Zotero 导入已在 v0.9.83 完成；Web API（Zotero 云端文献库）留待以后。
 
 ### 调研建议的其他功能
 

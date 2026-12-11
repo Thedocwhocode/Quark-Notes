@@ -10,6 +10,7 @@ import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import { isAppMessage, useT } from "../i18n";
 import type { Folder, ImportReport, ReferenceFormat } from "../lib/types";
+import { ZoteroImport } from "./ZoteroImport";
 
 /** What the file picker offers; Rust tells the format from the text. */
 const REFERENCE_ACCEPT = ".bib,.bibtex,.ris,.json,.txt";
@@ -52,8 +53,13 @@ export function ReferencesDialog({
   onImported: (report: ImportReport) => void;
   /** Opens a note the dialog names (one an import could not trash). */
   onOpenNote?: (id: string) => void;
-  /** After an import that failed but left notes in the folder. */
-  onChanged?: () => void;
+  /**
+   * After an import that changed the folder without adding notes to show:
+   * one that failed but left notes, or a Zotero import. `updated` names the
+   * notes whose text changed, so their open editors reread them; it is left
+   * out when that is not known (after a failure).
+   */
+  onChanged?: (updated?: string[]) => void;
   /**
    * The notes failed imports left in this folder and nobody has trashed
    * yet. The workspace keeps them, so they are still listed after the
@@ -68,6 +74,8 @@ export function ReferencesDialog({
   const open = !!folder;
   const file = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  // True while the Zotero part reads Zotero or imports from it.
+  const [zoteroBusy, setZoteroBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [report, setReport] = useState<ImportReport | null>(null);
   const [format, setFormat] = useState<ReferenceFormat>("bibtex");
@@ -81,6 +89,7 @@ export function ReferencesDialog({
     if (!open) return;
     opening.current += 1;
     setBusy(false);
+    setZoteroBusy(false);
     setError(null);
     setReport(null);
     setCopied(false);
@@ -175,16 +184,16 @@ export function ReferencesDialog({
   return (
     <Dialog
       open={open}
-      onClose={busy ? undefined : onClose}
+      onClose={busy || zoteroBusy ? undefined : onClose}
       title={title}
       size="sm"
       actions={
         mode === "import" ? (
           <>
-            <Button variant="text" onClick={onClose} disabled={busy}>
+            <Button variant="text" onClick={onClose} disabled={busy || zoteroBusy}>
               {report ? t("references:close") : t("references:cancel")}
             </Button>
-            <Button variant="filled" onClick={() => file.current?.click()} disabled={busy}>
+            <Button variant="filled" onClick={() => file.current?.click()} disabled={busy || zoteroBusy}>
               {busy ? t("references:importing") : t("references:choose_file")}
             </Button>
           </>
@@ -221,6 +230,15 @@ export function ReferencesDialog({
                 : t("references:nothing_new")}
               {report.duplicates > 0 && " " + t("references:duplicates", { count: report.duplicates })}
             </Alert>
+          )}
+          {folder && (
+            <ZoteroImport
+              folder={folder}
+              disabled={busy}
+              onBusy={setZoteroBusy}
+              onChanged={(updated) => onChanged?.(updated)}
+              onLeft={(notes) => onLeft?.(folder.id, notes)}
+            />
           )}
         </>
       ) : (

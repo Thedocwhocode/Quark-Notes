@@ -240,10 +240,7 @@ fn encode(doi: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{BufRead, BufReader, Write};
-    use std::net::TcpListener;
-    use std::sync::mpsc::{Receiver, channel};
-    use std::thread;
+    use std::sync::mpsc::Receiver;
 
     /// A server on this machine that answers each request with the next
     /// of `replies` (status line and headers, then body), and hands back
@@ -254,33 +251,7 @@ mod tests {
 
     /// Like [`serve`], each reply sent `delay` after its request.
     fn serve_after(replies: Vec<(String, String)>, delay: Duration) -> (String, Receiver<String>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        let (tx, rx) = channel();
-        thread::spawn(move || {
-            for (head, body) in replies {
-                let Ok((mut c, _)) = listener.accept() else {
-                    return;
-                };
-                let mut reader = BufReader::new(c.try_clone().unwrap());
-                let mut request = String::new();
-                loop {
-                    let mut line = String::new();
-                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
-                        break;
-                    }
-                    request.push_str(&line);
-                }
-                let _ = tx.send(request);
-                thread::sleep(delay);
-                let _ = write!(
-                    c,
-                    "{head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-            }
-        });
-        (base, rx)
+        crate::test_support::serve_http(replies, delay, "")
     }
 
     fn ok(body: &str) -> (String, String) {
@@ -439,12 +410,7 @@ mod tests {
 
     #[test]
     fn nobody_answering_reads_as_unreachable() {
-        let port = TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        let l = lookup(&format!("http://127.0.0.1:{port}"));
+        let l = lookup(&crate::test_support::dead_address());
         assert_eq!(
             l.find(Service::OpenAlex, "10.5555/x").unwrap_err(),
             LookupProblem::Unreachable
