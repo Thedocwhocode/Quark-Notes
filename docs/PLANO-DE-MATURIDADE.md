@@ -1263,6 +1263,12 @@ Postgres), na VPS da fase 0, com domínio próprio.
    a aba Tarefas mostra a nota ligada, abre a nota e desliga. O texto está na seção 11 de
    [PLANEJADOR.md](PLANEJADOR.md).
 6. Gerador de QR code.
+   *Feito na v0.9.76:* a aba QR code faz o código de um link ou de um texto enquanto se
+   digita, com quatro níveis de correção de erros, copia como imagem e salva PNG ou SVG
+   em Downloads com nome fixo (`qrcode.png`, `qrcode.svg`), que não revela o texto. A
+   matriz vem do `qrcodegen` (MIT, sem dependências); o SVG e o PNG são escritos pelo
+   crate `qn-qr`, no aparelho. Nada é guardado nem enviado, e um aviso lembra que quem lê
+   o código lê o texto inteiro.
 7. Encurtador de link (`qn-link`) e a página que abre o link cifrado; entra depois da
    fase 0, porque precisa da VPS e de um domínio.
 

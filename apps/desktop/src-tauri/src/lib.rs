@@ -229,6 +229,49 @@ async fn references_save(
     })
     .await
 }
+
+/// The QR code of `text` as SVG, for the preview (phase 13, deliverable 6).
+/// Made on a worker thread, so a long text does not hold up the window.
+#[tauri::command]
+async fn qr_svg(text: String, level: String) -> CmdResult<String> {
+    tauri::async_runtime::spawn_blocking(move || backend::qr_code(&text, &level).map(|q| q.svg()))
+        .await
+        .map_err(Msg::internal)?
+}
+
+/// The QR code of `text` as PNG bytes, for copying as a picture. The bytes
+/// go as the raw answer, not as a JSON list of numbers.
+#[tauri::command]
+async fn qr_png(text: String, level: String) -> CmdResult<tauri::ipc::Response> {
+    let png = tauri::async_runtime::spawn_blocking(move || {
+        backend::qr_code(&text, &level).map(|q| q.png())
+    })
+    .await
+    .map_err(Msg::internal)??;
+    Ok(tauri::ipc::Response::new(png))
+}
+
+/// Saves the QR code of `text` in the Downloads folder as "qrcode.svg" or
+/// "qrcode.png" (`format`), under a name not taken there, and says where.
+#[tauri::command]
+async fn qr_save(
+    app: tauri::AppHandle,
+    text: String,
+    level: String,
+    format: String,
+) -> CmdResult<String> {
+    let dir = app
+        .path()
+        .download_dir()
+        .map_err(|_| Msg::new("export_no_folder"))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let qr = backend::qr_code(&text, &level)?;
+        backend::save_qr(&dir, &qr, &format).map(|p| p.display().to_string())
+    })
+    .await
+    .map_err(Msg::internal)?
+}
+
 /// Adds a PDF. The file comes as the raw body, not as JSON, so a large
 /// article does not cross as a list of numbers. `x-nota` names the note to
 /// attach it to; without it, `x-pasta` (or none) is the folder where a new
@@ -1313,6 +1356,9 @@ pub fn run() {
             references_import,
             references_export,
             references_save,
+            qr_svg,
+            qr_png,
+            qr_save,
             note_move,
             note_pin,
             note_trash,

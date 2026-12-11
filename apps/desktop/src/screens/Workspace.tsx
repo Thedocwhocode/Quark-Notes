@@ -30,6 +30,7 @@ import { LibraryView } from "../components/LibraryView";
 import { TasksView } from "../components/TasksView";
 import { TodayView } from "../components/TodayView";
 import { PomodoroView } from "../components/PomodoroView";
+import { QrView } from "../components/QrView";
 import { usePomodoro } from "../lib/pomodoro";
 import { NameDialog, ConfirmDialog } from "../components/NameDialog";
 import { ReferencesDialog, type LeftNote } from "../components/ReferencesDialog";
@@ -196,7 +197,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         return true;
       };
       // The planning tabs read their own list; there are no notes to show.
-      if (at.kind === "tasks" || at.kind === "today" || at.kind === "pomodoro") return show(() => setNotes([]));
+      if (at.kind === "tasks" || at.kind === "today" || at.kind === "pomodoro" || at.kind === "qr") return show(() => setNotes([]));
       try {
         if (at.kind === "search") {
           const hits = await api.search(at.query);
@@ -470,7 +471,9 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
                 ? t("sidebar:today")
                 : place.kind === "pomodoro"
                   ? t("sidebar:pomodoro")
-                  : (folders.find((f) => f.id === place.id)?.name ?? t("workspace:folder"));
+                  : place.kind === "qr"
+                    ? t("sidebar:qr")
+                    : (folders.find((f) => f.id === place.id)?.name ?? t("workspace:folder"));
 
   const create = async (kind: NoteKind) => {
     try {
@@ -677,14 +680,16 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onInbox={() => setInboxOpen(true)}
         pomodoro={pomodoro.countdown}
       />
-      {place.kind === "tasks" || place.kind === "today" || place.kind === "pomodoro" ? (
+      {place.kind === "tasks" || place.kind === "today" || place.kind === "pomodoro" || place.kind === "qr" ? (
         <div style={{ gridColumn: "2 / span 2", minWidth: 0, height: "100%", background: "var(--md-sys-color-surface-container-low)" }}>
           {place.kind === "tasks" ? (
             <TasksView version={listVersion} onOpenNote={(id) => void openFromAll(id)} />
           ) : place.kind === "today" ? (
             <TodayView version={listVersion} />
-          ) : (
+          ) : place.kind === "pomodoro" ? (
             <PomodoroView pomodoro={pomodoro} version={listVersion} />
+          ) : (
+            <QrView />
           )}
         </div>
       ) : (

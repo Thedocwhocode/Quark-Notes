@@ -6,6 +6,8 @@ import { listen } from "@tauri-apps/api/event";
 import { isAppMessage, messageText } from "../i18n";
 import { vaultLocks } from "./session";
 import type {
+  QrFormat,
+  QrLevel,
   MindmapOp,
   MindmapView,
   AskAnswer,
@@ -156,6 +158,15 @@ export const api = {
   /** Saves the export in the Downloads folder; resolves to the file's path. */
   saveReferences: (folder: string | null, format: ReferenceFormat, name: string) =>
     invoke<string>("references_save", { folder, format, name }),
+  /** The QR code of a text as SVG, made on the device (phase 13,
+   *  deliverable 6). Nothing is stored or sent anywhere. */
+  qrSvg: (text: string, level: QrLevel) => invoke<string>("qr_svg", { text, level }),
+  /** The QR code as PNG bytes, for copying as a picture. */
+  qrPng: (text: string, level: QrLevel) => invoke<ArrayBuffer>("qr_png", { text, level }),
+  /** Saves the QR code in the Downloads folder as "qrcode.svg" or
+   *  "qrcode.png"; resolves to the file's path. */
+  saveQr: (text: string, level: QrLevel, format: QrFormat) =>
+    invoke<string>("qr_save", { text, level, format }),
   /** Adds a PDF to a folder as a reference note, or to the vault's note
    *  that already has the article. The file goes as raw bytes. */
   addPdf: (folderId: string | null, name: string, bytes: Uint8Array) =>

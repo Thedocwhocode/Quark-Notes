@@ -157,5 +157,7 @@
   "reference_grobid_busy": "{{server}} 上的 GROBID 正忙于处理其他文件。请稍后再试。",
   "reference_grobid_nothing": "{{server}} 上的 GROBID 在这些页面里没有找到文章的标题信息。什么都没有改动。",
   "reference_grobid_unreadable": "无法读取 {{server}} 上 GROBID 的回复。什么都没有改动。",
-  "notice_failed": "系统未显示通知：{{detail}}"
+  "notice_failed": "系统未显示通知：{{detail}}",
+  "qr_empty": "请输入链接或文本以生成二维码。",
+  "qr_too_long": "文本放不进二维码：最多 {{max}} 字节，纠错等级越高能放的越少。"
 }

@@ -80,6 +80,7 @@ import personRemove from "@material-symbols/svg-400/outlined/person_remove.svg?r
 import radioButtonUnchecked from "@material-symbols/svg-400/outlined/radio_button_unchecked.svg?raw";
 import recordVoiceOver from "@material-symbols/svg-400/outlined/record_voice_over.svg?raw";
 import redo from "@material-symbols/svg-400/outlined/redo.svg?raw";
+import qrCode from "@material-symbols/svg-400/outlined/qr_code.svg?raw";
 import remove from "@material-symbols/svg-400/outlined/remove.svg?raw";
 import search from "@material-symbols/svg-400/outlined/search.svg?raw";
 import stopFill from "@material-symbols/svg-400/outlined/stop-fill.svg?raw";
@@ -177,6 +178,7 @@ export const icons = {
   "radio_button_unchecked": radioButtonUnchecked,
   "record_voice_over": recordVoiceOver,
   "redo": redo,
+  "qr_code": qrCode,
   "remove": remove,
   "search": search,
   "stop_fill": stopFill,

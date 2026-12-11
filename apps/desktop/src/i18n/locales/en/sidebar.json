@@ -28,5 +28,6 @@
   "rotate_keys": "Change the master key",
   "pomodoro": "Pomodoro",
   "pomodoro_left": "Pomodoro: {{left}} left",
-  "pomodoro_paused": "Pomodoro paused: {{left}} left"
+  "pomodoro_paused": "Pomodoro paused: {{left}} left",
+  "qr": "QR code"
 }

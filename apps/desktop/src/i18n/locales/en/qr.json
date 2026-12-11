@@ -1,0 +1,19 @@
+{
+  "title": "QR code",
+  "text": "Link or text",
+  "privacy": "Whoever reads the QR code reads the whole text: don't put passwords or sensitive data in it.",
+  "level": "Error correction",
+  "level_low": "Low (7%): simplest drawing",
+  "level_medium": "Medium (15%): the default",
+  "level_quartile": "High (25%)",
+  "level_high": "Highest (30%): survives dirt and folds",
+  "preview": "QR code preview",
+  "preview_alt": "QR code of the text typed",
+  "empty": "Type a link or a text to see its QR code. It is made on this computer and nothing is sent.",
+  "copy": "Copy picture",
+  "save_png": "Save PNG",
+  "save_svg": "Save SVG",
+  "copied": "Picture copied. Paste it anywhere.",
+  "copy_failed": "This system did not let the picture be copied. Use \"Save PNG\".",
+  "saved": "Saved to {{path}}"
+}

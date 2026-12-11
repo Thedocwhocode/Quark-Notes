@@ -894,6 +894,13 @@ export interface TaskList {
 /** The Pomodoro's three phases. */
 export type PomodoroPhase = "focus" | "short" | "long";
 
+/** How much of a QR code can be lost and still read (phase 13, deliverable
+ * 6): about 7%, 15%, 25% and 30%. More correction makes a denser drawing. */
+export type QrLevel = "low" | "medium" | "quartile" | "high";
+
+/** The file a QR code is saved as. */
+export type QrFormat = "svg" | "png";
+
 /** The Pomodoro's times, in minutes, kept in the task list (so the same on
  * every device): focus 1–180, short break 1–60, long break 1–120, and full
  * focuses until the long break 2–12. */

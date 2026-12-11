@@ -1,0 +1,16 @@
+[package]
+name = "qn-qr"
+description = "Quark Notes QR code maker: a link or a text into SVG or PNG, on the device (phase 13, deliverable 6)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Gerador de QR code de Project Nayuki (MIT, sem dependências), aprovado em
+# 11/12/2026. Só monta a matriz de módulos; o SVG e o PNG são feitos aqui.
+qrcodegen = "1.8.0"
+thiserror.workspace = true
+
+[lints]
+workspace = true

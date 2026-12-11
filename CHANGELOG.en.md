@@ -11,6 +11,15 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.76: QR codes
+
+- **The QR code tab is here.** In the sidebar, below Pomodoro, the "QR code" tab turns a link or a text into a code any phone camera can read. The drawing shows as you type, like a rubber stamp carved on the spot from what is in the field.
+- **Copy or save, whichever helps.** "Copy picture" puts the QR code on the clipboard to paste into a slide, an email or a document. "Save PNG" and "Save SVG" keep the file in the Downloads folder: PNG works in any program, and SVG stays sharp at any size, good for posters and printing.
+- **Choose how much the code can take.** "Error correction" goes from Low (7%, the simplest drawing) to Highest (30%, the code still reads when dirty, folded or partly covered). More correction makes a denser drawing, like a letter written with extra strokes so it stays readable from afar.
+- **Everything happens on this computer.** The app makes the code itself, in Rust; nothing is sent or stored in the vault. A line under the field reminds you that whoever reads the code reads the whole text, so passwords and sensitive data should stay out of it.
+- **The saved file's name never shows the text.** It is always qrcode.png or qrcode.svg (with a number if one exists), so a private link never appears in the Downloads list.
+- **A text that is too long gets an explanation.** The largest QR code holds 2,953 bytes; past that, or when the chosen correction leaves less room, the tab says why instead of showing a broken code.
+
 ### v0.9.75: mind map notes
 
 - **Mind map notes are here.** "New mind map", in the note list, opens a sheet with the central idea on the left and branches growing to the right, joined by curves. Each idea is a one-line card; the editor lets a map grow to 2,000 ideas, up to 64 levels deep (two devices adding ideas at the same moment can go slightly past that, losing nothing). It is the corkboard next to the notebook: instead of writing in lines, you pin cards under one another and see the whole subject at once, good for planning a chapter, organizing a literature review or studying for an exam.
