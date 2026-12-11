@@ -21,8 +21,12 @@ const LEVELS: QrLevel[] = ["low", "medium", "quartile", "high"];
 /** How long typing must pause before the drawing is made again, in ms. */
 const PAUSE_MS = 250;
 
-/** What the preview shows: nothing yet, the drawing, or why there is none. */
-type Preview = { kind: "empty" } | { kind: "svg"; svg: string } | { kind: "error"; text: string };
+/** What the preview shows: nothing yet, the drawing (with the text and level
+ * it was made from), or why there is none. */
+type Preview =
+  | { kind: "empty" }
+  | { kind: "svg"; svg: string; text: string; level: QrLevel }
+  | { kind: "error"; text: string };
 
 /** What the last copy or save came to, shown under the buttons. */
 type Outcome = { kind: "copied" } | { kind: "saved"; path: string } | { kind: "error"; text: string };
@@ -49,7 +53,7 @@ export function QrView() {
     const timer = setTimeout(() => {
       api.qrSvg(text, level).then(
         (svg) => {
-          if (mine === asked.current) setPreview({ kind: "svg", svg });
+          if (mine === asked.current) setPreview({ kind: "svg", svg, text, level });
         },
         (e: unknown) => {
           if (mine === asked.current) setPreview({ kind: "error", text: errorText(e) });
@@ -63,32 +67,41 @@ export function QrView() {
   useEffect(() => setOutcome(null), [text, level]);
 
   /** Runs one copy or save at a time, with the text and level on screen.
-   * If the text or level changes while it runs, its outcome is dropped:
-   * it would speak of a drawing that is no longer the one shown. */
+   * Its outcome shows even if the text changes while it runs: the file was
+   * saved or the picture copied all the same, and the person must know. */
   async function act(run: () => Promise<Outcome>) {
-    const mine = asked.current;
     setBusy(true);
     setOutcome(null);
     try {
-      const done = await run();
-      if (mine === asked.current) setOutcome(done);
+      setOutcome(await run());
     } catch (e) {
-      if (mine === asked.current) setOutcome({ kind: "error", text: errorText(e) });
+      setOutcome({ kind: "error", text: errorText(e) });
     } finally {
       setBusy(false);
     }
   }
 
-  /** Puts the PNG on the clipboard as a picture. A system whose web view
-   * cannot hold a picture there gets a sentence pointing to "Save PNG". */
+  /** Puts the PNG on the clipboard as a picture. The clipboard write starts
+   * right away, inside the click, with the picture still on its way: some web
+   * views (WebKit) refuse a write that comes after waiting on anything. A
+   * system that cannot hold a picture there gets a sentence pointing to
+   * "Save PNG"; a picture that could not be made says why. */
   async function copy(): Promise<Outcome> {
-    const bytes = await api.qrPng(text, level);
+    const made = api.qrPng(text, level);
+    const png = made.then((bytes) => new Blob([bytes], { type: "image/png" }));
+    // The clipboard may refuse before reading the picture; this keeps a failed
+    // picture from also counting as an unhandled error.
+    png.catch(() => undefined);
     try {
-      const blob = new Blob([bytes], { type: "image/png" });
-      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
       return { kind: "copied" };
     } catch {
-      return { kind: "error", text: t("qr:copy_failed") };
+      // Wait for the picture either way: if making it failed, its reason is
+      // the one to show, not the clipboard's.
+      return made.then(
+        () => ({ kind: "error", text: t("qr:copy_failed") }),
+        (e: unknown) => ({ kind: "error", text: errorText(e) }),
+      );
     }
   }
 
@@ -97,7 +110,9 @@ export function QrView() {
     return { kind: "saved", path: await api.saveQr(text, level, format) };
   }
 
-  const ready = preview.kind === "svg" && !busy;
+  // Copy and save make the code again from the text and level on screen, so
+  // they stay off until the drawing shown is the one for exactly those.
+  const ready = preview.kind === "svg" && preview.text === text && preview.level === level && !busy;
 
   return (
     <div style={{ height: "100%", overflow: "auto", padding: 24, display: "flex", flexDirection: "column", gap: 16, maxWidth: 720 }}>

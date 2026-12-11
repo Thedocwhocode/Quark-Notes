@@ -92,7 +92,7 @@ describe("QrView", () => {
   });
 
   it("copies the PNG as a picture, and points to saving when the system refuses", async () => {
-    const write = vi.fn(() => Promise.resolve());
+    const write = vi.fn((_list: { items: Record<string, Promise<Blob>> }[]) => Promise.resolve());
     vi.stubGlobal("ClipboardItem", class {
       constructor(public items: Record<string, Blob>) {}
     });
@@ -104,11 +104,51 @@ describe("QrView", () => {
     fireEvent.click(button("Copiar imagem"));
     expect(await screen.findByShadowText(/Imagem copiada/)).toBeTruthy();
     expect(qrPng).toHaveBeenCalledWith("abc", "medium");
-    const [[items]] = write.mock.calls as unknown as [[{ items: Record<string, Blob> }[]]];
-    expect(items[0].items["image/png"].type).toBe("image/png");
+    // The write starts inside the click, with the picture handed over as a
+    // promise (WebKit refuses a write that waited on anything first).
+    const [[items]] = write.mock.calls as unknown as [[{ items: Record<string, Promise<Blob>> }[]]];
+    expect((await items[0].items["image/png"]).type).toBe("image/png");
 
     write.mockImplementationOnce(() => Promise.reject(new Error("denied")));
     fireEvent.click(button("Copiar imagem"));
     expect(await screen.findByShadowText(/Use "Salvar PNG"/)).toBeTruthy();
+
+    // A picture that could not be made says why, not that the clipboard refused.
+    qrPng.mockImplementationOnce(() => Promise.reject({ code: "qr_too_long", params: { max: "2953" } }));
+    write.mockImplementationOnce((list: { items: Record<string, Promise<Blob>> }[]) => list[0].items["image/png"].then(() => undefined));
+    fireEvent.click(button("Copiar imagem"));
+    expect(await screen.findByShadowText(/o máximo é 2953 bytes/)).toBeTruthy();
+  });
+
+  it("keeps copy and save off while the drawing shown is for an older text", async () => {
+    let late: (svg: string) => void = () => undefined;
+    const qrSvg = vi
+      .fn()
+      .mockImplementationOnce(() => Promise.resolve(SVG))
+      .mockImplementationOnce(() => new Promise<string>((ok) => (late = ok)));
+    show({ qrSvg });
+    await type("primeiro");
+    await waitFor(() => expect(button("Salvar PNG").disabled).toBe(false));
+    await type("segundo");
+    // The old drawing still shows, but saving now would make a different code.
+    expect(picture()).toBeTruthy();
+    expect(button("Salvar PNG").disabled).toBe(true);
+    expect(button("Copiar imagem").disabled).toBe(true);
+    await waitFor(() => expect(qrSvg).toHaveBeenCalledTimes(2));
+    late(SVG);
+    await waitFor(() => expect(button("Salvar PNG").disabled).toBe(false));
+  });
+
+  it("still says where a save went when the text changed while it ran", async () => {
+    let done: (path: string) => void = () => undefined;
+    const saveQr = vi.fn(() => new Promise<string>((ok) => (done = ok)));
+    show({ saveQr });
+    await type("Olá");
+    await waitFor(() => expect(button("Salvar PNG").disabled).toBe(false));
+    fireEvent.click(button("Salvar PNG"));
+    await type("Olá de novo");
+    done("/home/ana/Downloads/qrcode.png");
+    expect(await screen.findByShadowText("Salvo em /home/ana/Downloads/qrcode.png")).toBeTruthy();
+    expect(saveQr).toHaveBeenCalledWith("Olá", "medium", "png");
   });
 });

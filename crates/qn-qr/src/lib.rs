@@ -25,9 +25,10 @@ pub const BORDER: usize = 4;
 /// com a correção mais baixa. Acima disso nenhum QR code comporta.
 pub const MAX_BYTES: usize = 2953;
 
-/// Lado mínimo do PNG, em pixels: o tamanho de cada módulo é escolhido para
+/// Lado que o PNG busca, em pixels: o tamanho de cada módulo é escolhido para
 /// a imagem chegar a isto, nítida para imprimir ou colar numa apresentação.
-const PNG_MIN_SIDE: usize = 512;
+/// Um código pequeno fica abaixo, porque cada módulo para em [`PNG_MAX_SCALE`].
+const PNG_TARGET_SIDE: usize = 512;
 
 /// Lado máximo de cada módulo no PNG, em pixels.
 const PNG_MAX_SCALE: usize = 16;
@@ -163,9 +164,11 @@ impl Qr {
     }
 
     /// Pixels por módulo no PNG: o menor tamanho inteiro que leva o lado da
-    /// imagem a [`PNG_MIN_SIDE`], até [`PNG_MAX_SCALE`].
+    /// imagem a [`PNG_TARGET_SIDE`], até [`PNG_MAX_SCALE`].
     pub fn png_scale(&self) -> usize {
-        PNG_MIN_SIDE.div_ceil(self.side()).clamp(1, PNG_MAX_SCALE)
+        PNG_TARGET_SIDE
+            .div_ceil(self.side())
+            .clamp(1, PNG_MAX_SCALE)
     }
 
     /// O desenho em PNG, em tons de cinza com um bit por pixel (0 é preto,
@@ -427,7 +430,7 @@ mod tests {
             let scale = qr.png_scale();
             let (side, pixels) = decode_png(&qr.png());
             assert_eq!(side, qr.side() * scale);
-            assert!(side >= PNG_MIN_SIDE || scale == PNG_MAX_SCALE);
+            assert!(side >= PNG_TARGET_SIDE || scale == PNG_MAX_SCALE);
             for py in 0..side {
                 for px in 0..side {
                     assert_eq!(pixels[py * side + px], qr.is_dark(px / scale, py / scale));
