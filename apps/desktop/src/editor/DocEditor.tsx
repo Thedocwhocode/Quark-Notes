@@ -83,6 +83,11 @@ export interface DocEditorProps {
    * without it.
    */
   onNoteMade?: (made: NoteSummary) => void;
+  /**
+   * Citing by `@doi:`/`@pmid:` made a new reference note: the notes list
+   * should show it, while this note stays open.
+   */
+  onReferenceMade?: () => void;
   /** A button for the note's attachments, shown beside the share button. */
   attach?: ReactNode;
   /**
@@ -116,6 +121,7 @@ export function DocEditor({
   onTranslate,
   onPlayground,
   onNoteMade,
+  onReferenceMade,
   attach,
   tasksVersion,
   onOpenNote,
@@ -518,7 +524,10 @@ export function DocEditor({
         api={api}
         getView={getView}
         onClose={() => setCiteAsk(null)}
-        onCited={setNotice}
+        onCited={(message, cited) => {
+          setNotice(message);
+          if (cited.added) onReferenceMade?.();
+        }}
       />
       <Snackbar open={!!notice} autoHideDuration={6000} onClose={() => setNotice(null)}>
         <Alert severity="success" onClose={() => setNotice(null)} variant="filled">

@@ -48,7 +48,8 @@ describe("CiteIdDialog", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(send).toHaveBeenCalledWith("pmid", "31234567", "pubmed");
     expect(view.state.doc.toString()).toBe("Como visto .cite {moreira2019sono}");
-    expect(onCited).toHaveBeenCalledWith(t("editor:cite_added", { key: "moreira2019sono" }));
+    // The reference goes along, so the window can show the new note in the list.
+    expect(onCited).toHaveBeenCalledWith(t("editor:cite_added", { key: "moreira2019sono" }), made);
   });
 
   it("sends nothing and keeps the text when the person says no", async () => {
@@ -73,6 +74,7 @@ describe("CiteIdDialog", () => {
     await waitFor(() =>
       expect(onCited).toHaveBeenCalledWith(
         t("editor:cite_moved", { key: "moreira2019sono", cite: ".cite {moreira2019sono}" }),
+        { ...made, added: false },
       ),
     );
     expect(view.state.doc.toString()).toBe("Texto reescrito");

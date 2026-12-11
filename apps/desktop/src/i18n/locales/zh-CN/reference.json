@@ -49,7 +49,7 @@
   "name_publisher": "出版者",
   "lookup": "在线查询",
   "lookup_hint": "在 Crossref 或 OpenAlex 中查询卡片上的 DOI，只填写空白字段。查询前会先询问：查询会把 DOI 发送到这台电脑之外。",
-  "lookup_ask": "要在线查询 DOI {{doi}} 吗？只会把这个 DOI 发送给你选择的服务，该服务会知道你正在读哪篇文章。笔记的其他内容都不会离开这台电脑，而且每次查询都会再问一次。",
+  "lookup_ask": "要在线查询 DOI {{doi}} 吗？只会把这个 DOI 以及应用的名称和版本发送给你选择的服务，该服务会知道你正在读哪篇文章。笔记的其他内容都不会离开这台电脑，而且每次查询都会再问一次。",
   "lookup_in": "在 {{service}} 中查询",
   "lookup_cancel": "暂不",
   "looking": "正在查询 {{service}}…",

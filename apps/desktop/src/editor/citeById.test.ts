@@ -50,7 +50,11 @@ describe("plausibleId", () => {
   it("lets through only what can be a DOI or a PMID", () => {
     expect(plausibleId("doi", "10.5555/sono.2019")).toBe(true);
     expect(plausibleId("doi", "https://doi.org/10.5555/sono.2019")).toBe(true);
+    expect(plausibleId("doi", "doi:10.5555/sono.2019")).toBe(true);
     expect(plausibleId("doi", "10.55/x")).toBe(false);
+    // A DOI buried in other text is no DOI.
+    expect(plausibleId("doi", "xx10.5555/abc")).toBe(false);
+    expect(plausibleId("doi", "https://example.org/10.5555/abc")).toBe(false);
     expect(plausibleId("pmid", "31234567")).toBe(true);
     expect(plausibleId("pmid", "031234567")).toBe(false);
     expect(plausibleId("pmid", "1234567890")).toBe(false);
@@ -100,7 +104,15 @@ describe("citing by identifier", () => {
     expect(d.find).not.toHaveBeenCalled();
   });
 
-  it("offers the lookups when the library cannot be read", async () => {
+  it("finds a token longer than the editor's usual look-back", async () => {
+    const { d } = deps(known);
+    const id = `10.5555/${"a".repeat(300)}`;
+    const res = (await offer(editor(`${"palavra ".repeat(60)}@doi:${id}`), d))!;
+    expect(d.find).toHaveBeenCalledWith("doi", id);
+    expect(res.options[0].displayLabel).toBe("editor:cite_with:moreira2019sono");
+  });
+
+  it("offers nothing when the library cannot be read, so nothing claims the work is missing", async () => {
     const view = editor("@pmid:42");
     const d: CiteIdDeps = {
       find: async () => {
@@ -110,8 +122,7 @@ describe("citing by identifier", () => {
       t: (k) => k,
       pause: 0,
     };
-    const res = (await offer(view, d))!;
-    expect(res.options.map((o) => o.displayLabel)).toEqual(["editor:cite_lookup_in"]);
+    expect(await offer(view, d)).toBeNull();
   });
 });
 
@@ -137,6 +148,14 @@ describe("replacing the token after the answer", () => {
     view.dispatch({ changes: { from: 4, to: view.state.doc.length, insert: "outra coisa" } });
     expect(replaceCiteToken(view, ask.token, "lima2020")).toBe(false);
     expect(view.state.doc.toString()).toBe("Ver outra coisa");
+  });
+
+  it("leaves the text alone when the identifier was extended while waiting", async () => {
+    const { view, ask } = await asked("Ver @pmid:42");
+    view.dispatch({ changes: { from: view.state.doc.length, insert: "3" } });
+    expect(view.state.field(citeRange)).toBeNull();
+    expect(replaceCiteToken(view, ask.token, "lima2020")).toBe(false);
+    expect(view.state.doc.toString()).toBe("Ver @pmid:423");
   });
 
   it("forgets the place when the person says no", async () => {

@@ -12,8 +12,11 @@ export interface CiteIdDialogProps {
   api: Pick<Api, "referenceCiteId">;
   getView: () => EditorView | null;
   onClose: () => void;
-  /** What happened, said in a notice: cited, or made and cited. */
-  onCited: (message: string) => void;
+  /**
+   * What happened, said in a notice (cited, or made and cited), with the
+   * reference itself: `cited.added` says a new reference note was made.
+   */
+  onCited: (message: string, cited: CitedReference) => void;
 }
 
 /**
@@ -52,7 +55,7 @@ export function CiteIdDialog({ ask, api, getView, onClose, onCited }: CiteIdDial
       const cited = await api.referenceCiteId(ask.kind, ask.id, ask.service);
       const view = getView();
       const placed = !!view && replaceCiteToken(view, ask.token, cited.key);
-      onCited(say(cited, placed));
+      onCited(say(cited, placed), cited);
       onClose();
     } catch (e) {
       setFailure({ ask, text: errorText(e) });

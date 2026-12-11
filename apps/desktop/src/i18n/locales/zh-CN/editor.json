@@ -9,11 +9,11 @@
   "cite_with": "引用 {{key}}",
   "cite_lookup_in": "在 {{service}} 查找并引用",
   "cite_ask_title": "要在本机以外查找吗？",
-  "cite_ask": "{{id}} 不在你的文献库中。要在 {{service}} 查找吗？只会发送这个标识符，{{service}} 会知道你在引用哪篇文献。笔记的其他内容都不会离开本机，每次查找都会再问一次。",
+  "cite_ask": "{{id}} 不在你的文献库中。要在 {{service}} 查找吗？只会发送这个标识符以及应用的名称和版本，{{service}} 会知道你在引用哪篇文献。笔记的其他内容都不会离开本机，每次查找都会再问一次。",
   "cite_ask_yes": "在 {{service}} 查找",
   "cite_ask_no": "暂不",
   "cite_busy": "正在 {{service}} 查找",
   "cite_done": "已引用：{{key}}。",
   "cite_added": "文献 {{key}} 已加入文献库并引用。",
-  "cite_moved": "文献 {{key}} 已准备好，但查找期间文本有变动。请在要引用的位置输入 {{cite}}。"
+  "cite_moved": "文献 {{key}} 已准备好，但引用未能插入文本。请在要引用的位置输入 {{cite}}。"
 }

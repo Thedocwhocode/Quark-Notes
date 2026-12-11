@@ -58,9 +58,14 @@ const PAUSE_MS = 250;
 
 // `@doi:` or `@pmid:` at the start of a line or after a space, up to the cursor.
 const TOKEN = /(?:^|\s)@(doi|pmid):(\S+)$/i;
-// A DOI somewhere in what was typed (a doi.org link counts). The vault
-// checks it fully; this only keeps a useless offer away.
-const DOI = /10\.\d{4,9}\/\S+/;
+// How far back on the line a token is looked for: far more than any DOI
+// the vault takes, and it keeps a very long line from being scanned on
+// each keystroke.
+const LOOK_BACK = 4096;
+// A DOI as typed: "10.", the registrant and a suffix, after at most a
+// link or "doi:" prefix. The vault checks it fully; this keeps an offer
+// away from what can never be one.
+const DOI = /^(?:https?:\/\/)?(?:www\.)?(?:dx\.)?(?:doi\.org\/)?(?:doi:)?10\.\d{4,9}(?:\.\d+)*\/\S+$/i;
 // A PMID: up to nine digits, no leading zero.
 const PMID = /^[1-9]\d{0,8}$/;
 
@@ -83,6 +88,9 @@ export const citeRange = StateField.define<{ from: number; to: number } | null>(
   update(range, tr) {
     for (const e of tr.effects) if (e.is(setCiteRange)) return e.value;
     if (!range || !tr.docChanged) return range;
+    // An edit inside the token or right against it (a digit added to the
+    // identifier) makes it another token: it is never replaced.
+    if (tr.changes.touchesRange(range.from, range.to)) return null;
     const from = tr.changes.mapPos(range.from, 1);
     const to = tr.changes.mapPos(range.to, -1);
     return to < from ? null : { from, to };
@@ -114,25 +122,36 @@ export function forgetCiteToken(view: EditorView): void {
  * The completion source for `@doi:` and `@pmid:`. Asks the library (local)
  * and offers "Citar {key}" when it has the work, or one lookup per service
  * when it does not. A malformed identifier, a locked note or a failed
- * library read offers nothing.
+ * library read offers nothing: "not in the library" is said only when the
+ * library answered so.
  */
 export function citeIdSource(deps: CiteIdDeps) {
   return async (ctx: CompletionContext): Promise<CompletionResult | null> => {
     if (ctx.state.readOnly) return null;
-    const m = ctx.matchBefore(TOKEN);
-    if (!m) return null;
-    const at = m.text.indexOf("@");
-    const parts = TOKEN.exec(m.text)!;
+    // The line up to the cursor (matchBefore would look only 250 characters back).
+    const line = ctx.state.doc.lineAt(ctx.pos);
+    const start = Math.max(line.from, ctx.pos - LOOK_BACK);
+    const before = ctx.state.sliceDoc(start, ctx.pos);
+    const parts = TOKEN.exec(before);
+    if (!parts) return null;
+    const at = parts.index + parts[0].indexOf("@");
     const kind = parts[1].toLowerCase() as CiteIdKind;
     const id = parts[2];
     if (!plausibleId(kind, id)) return null;
     // A query that more typing replaced meanwhile is aborted: nothing is asked.
     await new Promise((done) => setTimeout(done, deps.pause ?? PAUSE_MS));
     if (ctx.aborted) return null;
-    const found = await deps.find(kind, id).catch(() => null);
+    let found: CitedReference | null;
+    try {
+      found = await deps.find(kind, id);
+    } catch {
+      // The library could not be read (locked vault, say): no offer, so
+      // nothing claims the work is missing from it.
+      return null;
+    }
     if (ctx.aborted) return null;
-    const from = m.from + at;
-    const token = m.text.slice(at);
+    const from = start + at;
+    const token = before.slice(at);
     if (found) {
       const option: Completion = {
         label: token,

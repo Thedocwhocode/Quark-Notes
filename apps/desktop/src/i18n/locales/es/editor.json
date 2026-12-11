@@ -9,11 +9,11 @@
   "cite_with": "Citar {{key}}",
   "cite_lookup_in": "Buscar en {{service}} y citar",
   "cite_ask_title": "¿Buscar fuera del ordenador?",
-  "cite_ask": "{{id}} no está en tu biblioteca. ¿Buscar en {{service}}? Solo se envía este identificador, y {{service}} sabrá qué trabajo estás citando. Nada más de la nota sale del ordenador, y la pregunta vuelve en cada búsqueda.",
+  "cite_ask": "{{id}} no está en tu biblioteca. ¿Buscar en {{service}}? Solo se envían este identificador y el nombre y la versión de la app, y {{service}} sabrá qué trabajo estás citando. Nada más de la nota sale del ordenador, y la pregunta vuelve en cada búsqueda.",
   "cite_ask_yes": "Buscar en {{service}}",
   "cite_ask_no": "Ahora no",
   "cite_busy": "Buscando en {{service}}",
   "cite_done": "Citado: {{key}}.",
   "cite_added": "La referencia {{key}} entró en la biblioteca y fue citada.",
-  "cite_moved": "La referencia {{key}} está lista, pero el texto cambió durante la búsqueda. Escribe {{cite}} donde quieras citarla."
+  "cite_moved": "La referencia {{key}} está lista, pero la cita no pudo entrar en el texto. Escribe {{cite}} donde quieras citarla."
 }

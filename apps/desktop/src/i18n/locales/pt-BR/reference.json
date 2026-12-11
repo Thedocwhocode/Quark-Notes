@@ -49,7 +49,7 @@
   "name_publisher": "editora",
   "lookup": "Buscar na internet",
   "lookup_hint": "Procura o DOI da ficha no Crossref ou no OpenAlex e preenche só os campos vazios. Antes, pergunta: a busca envia o DOI para fora do computador.",
-  "lookup_ask": "Buscar o DOI {{doi}} na internet? Só esse DOI é enviado, ao serviço que você escolher, que fica sabendo qual artigo você está lendo. Nada mais da nota sai do computador, e a pergunta volta a cada busca.",
+  "lookup_ask": "Buscar o DOI {{doi}} na internet? Só vão esse DOI e o nome e a versão do app, ao serviço que você escolher, que fica sabendo qual artigo você está lendo. Nada mais da nota sai do computador, e a pergunta volta a cada busca.",
   "lookup_in": "Buscar no {{service}}",
   "lookup_cancel": "Agora não",
   "looking": "Consultando o {{service}}…",

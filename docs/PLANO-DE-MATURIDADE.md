@@ -1848,10 +1848,11 @@ importação e exportação de BibTeX e RIS, DOI com permissão).
    está nela vira `.cite {chave}` na hora. Obra que falta oferece um serviço por tipo
    (Crossref ou OpenAlex para DOI, PubMed para PMID), e escolher um abre a pergunta,
    que nomeia o identificador, o serviço e o que sai do computador; nada vai sem o
-   sim, e a pergunta volta a cada busca. O PubMed recebe só o PMID e `tool=QuarkNotes`
-   (nenhum e-mail). Resposta sobre outra obra é recusada sem criar nada; obra que
+   sim, e a pergunta volta a cada busca. Todo pedido leva o nome e a versão do app
+   (`User-Agent`), e o PubMed recebe também `tool=QuarkNotes` (nenhum e-mail). Resposta sobre outra obra é recusada sem criar nada; obra que
    apareceu no cofre durante a busca é citada, não repetida. O texto digitado só vira
-   a citação se ainda estiver no lugar, igual; senão o aviso dá a citação. Os testes
+   a citação se ainda estiver no lugar, igual (editar o próprio identificador
+   o invalida); senão o aviso dá a citação, e a lista de notas é relida. Os testes
    usam respostas inventadas no formato documentado do E-utilities. Limite conhecido:
    a busca por identificador ainda não aparece no painel da ficha.
 5. Alerta de retratação.
