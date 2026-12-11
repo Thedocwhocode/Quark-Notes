@@ -17,7 +17,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::OnceLock;
 
-use hayagriva::citationberg::json::{DateValue, FixedDateRange, Item, Value as CslValue};
+use hayagriva::citationberg::json::{Item, NameValue};
 use hayagriva::citationberg::taxonomy::Locator;
 use hayagriva::citationberg::{
     FontStyle, FontVariant, FontWeight, IndependentStyle, Style as CslStyle, TextDecoration,
@@ -143,8 +143,10 @@ impl Run {
 }
 
 /// The most attributes any one tag of `xml` has, counted as the `=` signs
-/// inside it outside quoted values, in one pass. Comments and CDATA are
-/// skipped; it does not check the XML is well formed, the parser does that.
+/// inside it outside quoted values, in one pass. Comments, CDATA and
+/// processing instructions (`<?...?>`) are skipped, so a stray quote in them
+/// cannot hide the tags after; it does not check the XML is well formed, the
+/// parser does that.
 fn most_attributes(xml: &str) -> usize {
     let bytes = xml.as_bytes();
     let (mut most, mut i) = (0, 0);
@@ -154,7 +156,7 @@ fn most_attributes(xml: &str) -> usize {
             continue;
         }
         let rest = &xml[i..];
-        if let Some(end) = [("<!--", "-->"), ("<![CDATA[", "]]>")]
+        if let Some(end) = [("<!--", "-->"), ("<![CDATA[", "]]>"), ("<?", "?>")]
             .iter()
             .find(|(open, _)| rest.starts_with(open))
             .map(|(open, close)| {
@@ -163,7 +165,7 @@ fn most_attributes(xml: &str) -> usize {
                     .map(|at| open.len() + at + close.len())
             })
         {
-            // An unclosed comment runs to the end; the parser refuses it.
+            // An unclosed section runs to the end; the parser refuses it.
             i += end.unwrap_or(rest.len());
             continue;
         }
@@ -320,36 +322,112 @@ fn csl_item(r: &Reference, abnt: bool, purpose: Purpose) -> Result<Item, FormatE
     if abnt {
         prepare(&mut item, purpose);
     }
+    fit_for_processor(&mut item);
     let parsed = catch_unwind(|| serde_json::from_value::<Item>(Value::Object(item)))
-        .map_err(|_| FormatError::Render("a date in the record could not be read".into()))?;
-    let mut item = parsed.map_err(|e| FormatError::Render(e.to_string()))?;
-    single_dates(&mut item);
-    Ok(item)
+        .map_err(|_| FormatError::Render("a field in the record could not be read".into()))?;
+    parsed.map_err(|e| FormatError::Render(e.to_string()))
 }
 
-/// Keeps only the first day of every date: hayagriva cannot write a date
-/// range and panics on one, and a date it cannot read is dropped.
-fn single_dates(item: &mut Item) {
-    item.0.retain(|_, value| {
-        let CslValue::Date(date) = value else {
+/// The CSL-JSON date variables.
+const DATE_KEYS: &[&str] = &[
+    "accessed",
+    "available-date",
+    "event-date",
+    "issued",
+    "original-date",
+    "submitted",
+];
+
+/// Trims the processor's copy of a record to what it can read, so one odd
+/// field does not cost the whole entry (the stored record keeps everything):
+/// - every date becomes its first day as checked numbers (see `first_date`),
+///   since hayagriva cannot write a range and wraps or panics on a month 0
+///   or a day 40; a date with no such day ("in press") is left out, and the
+///   style then writes [s. d.];
+/// - other fields stay only as text, whole numbers or lists of names (a
+///   fraction becomes text); anything else, such as an extension object,
+///   is left out, as the processor would refuse the whole record over it.
+fn fit_for_processor(item: &mut Map<String, Value>) {
+    item.retain(|key, value| {
+        if DATE_KEYS.contains(&key.as_str()) {
+            let Some(parts) = first_date(value) else {
+                return false;
+            };
+            *value = serde_json::json!({ "date-parts": [parts] });
             return true;
-        };
-        let fixed = catch_unwind(AssertUnwindSafe(|| FixedDateRange::try_from(date.clone())));
-        match fixed {
-            Ok(Ok(range)) => {
-                *date = DateValue::Raw {
-                    raw: FixedDateRange {
-                        start: range.start,
-                        end: None,
-                    },
-                    literal: None,
-                    season: None,
-                };
+        }
+        match value {
+            Value::String(_) => true,
+            Value::Number(n) if n.is_i64() => true,
+            Value::Number(n) => {
+                *value = Value::String(n.to_string());
                 true
             }
+            Value::Array(_) => serde_json::from_value::<Vec<NameValue>>(value.clone()).is_ok(),
             _ => false,
         }
     });
+}
+
+/// The first day of a CSL-JSON date as year, then month and day when known,
+/// from its "date-parts" or its "raw" text ("2024-05-10/2024-06-01" gives
+/// 2024, 5, 10). `None` when it has neither, or when the year is outside
+/// -9999..=9999, the month outside 1..=12 or the day not in that month. A
+/// season (months 13 to 24) keeps only the year.
+fn first_date(value: &Value) -> Option<Vec<i64>> {
+    let parts: Vec<i64> = if let Some(first) = value
+        .get("date-parts")
+        .and_then(Value::as_array)
+        .and_then(|ranges| ranges.first())
+    {
+        first
+            .as_array()?
+            .iter()
+            .filter(|p| p.as_str() != Some(""))
+            .map(|p| match p {
+                Value::Number(n) => n.as_i64(),
+                Value::String(s) => s.trim().parse().ok(),
+                _ => None,
+            })
+            .collect::<Option<_>>()?
+    } else {
+        let raw = value.get("raw")?.as_str()?;
+        let first = raw.split('/').next()?.trim().trim_end_matches(['~', '?']);
+        first
+            .split('-')
+            .map(|p| p.parse().ok())
+            .collect::<Option<_>>()?
+    };
+    let (&year, rest) = parts.split_first()?;
+    if !(-9999..=9999).contains(&year) {
+        return None;
+    }
+    let Some(&month) = rest.first() else {
+        return Some(vec![year]);
+    };
+    if (13..=24).contains(&month) {
+        return Some(vec![year]);
+    }
+    if !(1..=12).contains(&month) {
+        return None;
+    }
+    match rest.get(1) {
+        None => Some(vec![year, month]),
+        Some(&day) if (1..=days_in_month(year, month)).contains(&day) => {
+            Some(vec![year, month, day])
+        }
+        Some(_) => None,
+    }
+}
+
+/// How many days `month` (1 to 12) of `year` has, leap years included.
+fn days_in_month(year: i64, month: i64) -> i64 {
+    match month {
+        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
 }
 
 /// Readies a record for the built-in ABNT style:

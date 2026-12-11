@@ -401,15 +401,72 @@ fn an_unreadable_date_is_dropped_not_fatal() {
     for bad in [
         json!({"date-parts": [[]]}),
         json!({"date-parts": [[2024, 0, 40]]}),
+        json!({"date-parts": [[2023, 2, 29]]}),
+        json!({"raw": "2024-25-01"}),
+        json!({"literal": "sem data"}),
     ] {
         let mut r = webpage();
-        r.extra.insert("accessed".into(), bad);
-        let list = bibliography(&Style::abnt(), &[r]);
+        r.extra.insert("accessed".into(), bad.clone());
+        let (text, _) = one(r);
         assert!(
-            list.is_ok() || matches!(list, Err(FormatError::Render(_))),
-            "{list:?}"
+            text.ends_with("Disponível em: https://exemplo.org/notas."),
+            "{bad}: {text}"
         );
     }
+}
+
+#[test]
+fn a_raw_date_and_a_leap_day_are_read() {
+    let mut r = webpage();
+    r.extra
+        .insert("accessed".into(), json!({"raw": "2024-02-29/2024-03-01"}));
+    assert!(one(r).0.ends_with("Acesso em: 29 fev. 2024."));
+}
+
+#[test]
+fn a_literal_publication_date_gives_no_date_mark() {
+    let r = Reference {
+        issued: None,
+        extra: extra(&[
+            ("edition", json!("3")),
+            ("issued", json!({"literal": "no prelo"})),
+        ]),
+        ..book()
+    };
+    assert_eq!(
+        one(r).0,
+        "SOUZA, Carla. Fisiologia do plantão: guia prático. 3. ed. Curitiba: Editora Exemplo, [s. d.]."
+    );
+}
+
+#[test]
+fn an_extension_object_does_not_cost_the_entry() {
+    let mut r = book();
+    r.extra.insert("custom".into(), json!({"a": 1}));
+    r.extra.insert("flag".into(), json!(true));
+    assert_eq!(one(r).0, one(book()).0);
+}
+
+#[test]
+fn a_work_without_author_files_under_its_title() {
+    let alves = Reference {
+        id: "alves2018".into(),
+        authors: vec![Name::new("Ana", "Alves")],
+        ..book()
+    };
+    let zoo = Reference {
+        id: "zoo2010".into(),
+        title: "Zoologia".into(),
+        ..untitled()
+    };
+    let anat = Reference {
+        id: "anat2011".into(),
+        title: "Anatomia".into(),
+        ..untitled()
+    };
+    let list = bibliography(&Style::abnt(), &[zoo, alves, anat]).expect("formats");
+    let keys: Vec<&str> = list.iter().map(|e| e.key.as_str()).collect();
+    assert_eq!(keys, ["alves2018", "anat2011", "zoo2010"]);
 }
 
 #[test]
@@ -527,6 +584,8 @@ fn attribute_count_ignores_quotes_comments_and_cdata() {
     assert_eq!(most_attributes("<!-- a=1 b=2 c=3 --><a/>"), 0);
     assert_eq!(most_attributes("<a><![CDATA[ <b x=1 y=2> ]]></a>"), 0);
     assert_eq!(most_attributes("<!-- never closed a=1 b=2"), 0);
+    // A quote inside a processing instruction must not hide the tag after it.
+    assert_eq!(most_attributes("<?probe '?><a x=\"1\" y=\"2\"/>"), 2);
     // The built-in style stays well under the limit.
     assert!(most_attributes(ABNT_XML) <= MAX_STYLE_ATTRIBUTES);
 }
