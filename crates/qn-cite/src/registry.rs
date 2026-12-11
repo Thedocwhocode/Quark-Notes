@@ -1,19 +1,21 @@
-//! What Crossref and OpenAlex answer about a DOI, read into a [`Reference`].
+//! What Crossref and OpenAlex answer about a DOI, and PubMed about a PMID,
+//! read into a [`Reference`].
 //!
-//! Both registries describe a work in JSON of their own: Crossref close to
+//! Each registry describes a work in JSON of its own: Crossref close to
 //! CSL ("container-title", "date-parts"), OpenAlex in its own words
-//! ("authorships", "biblio"). These readers only translate; they never go
+//! ("authorships", "biblio"), PubMed in its summary format ("authors" as
+//! "Silva AB", "pubdate" as "2021 Mar 15"). These readers only translate; they never go
 //! on the network. Fetching is done elsewhere (`qn_ask::doi_lookup`), and
 //! only when the person asks for it, because a lookup tells the registry
 //! which article they are reading.
 //!
-//! A registry speaks for the DOI it was asked about and no other: a reply
-//! whose DOI differs (a typo upstream, a redirect, a mix-up) reads as
+//! A registry speaks for the identifier it was asked about and no other: a
+//! reply whose DOI (or PMID) differs (a typo upstream, a redirect, a mix-up) reads as
 //! nothing, so its fields never land on the wrong record.
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
-use crate::{Date, Name, Reference, normalize_doi};
+use crate::{Date, Kind, Name, Reference, normalize_doi, normalize_pmid};
 
 /// Crossref's reply to `GET /works/{doi}` (the whole body, or its
 /// `message`), when it describes `doi`.
@@ -99,6 +101,127 @@ pub fn from_openalex(body: &Value, doi: &str) -> Option<Reference> {
         doi: found,
         ..Default::default()
     })
+}
+
+/// PubMed's reply to E-utilities' `esummary` (`db=pubmed`, JSON), when it
+/// describes `pmid` and does not say the article is missing. The PMID
+/// goes in the record's "PMID", as CSL keeps it; the DOI comes from the
+/// article's identifiers when PubMed lists one.
+pub fn from_pubmed(body: &Value, pmid: &str) -> Option<Reference> {
+    let pmid = normalize_pmid(pmid)?;
+    let doc = body.get("result")?.get(&pmid)?;
+    if doc.get("error").is_some() || normalize_pmid(&text(doc.get("uid"))).as_ref() != Some(&pmid) {
+        return None;
+    }
+    // MEDLINE ends every title with a period; the record shows the title
+    // alone (a "?" or "!" the authors wrote stays).
+    let title = text(doc.get("title"));
+    let title = title
+        .strip_suffix('.')
+        .unwrap_or(&title)
+        .trim_end()
+        .to_owned();
+    let authors = doc
+        .get("authors")
+        .and_then(Value::as_array)
+        .map(|list| list.iter().filter_map(pubmed_name).collect())
+        .unwrap_or_default();
+    let container = match text(doc.get("fulljournalname")) {
+        t if t.is_empty() => text(doc.get("source")),
+        t => t,
+    };
+    let issued =
+        pubmed_date(&text(doc.get("pubdate"))).or_else(|| pubmed_date(&text(doc.get("epubdate"))));
+    let doi = doc
+        .get("articleids")
+        .and_then(Value::as_array)
+        .and_then(|ids| {
+            ids.iter()
+                .filter(|id| text(id.get("idtype")) == "doi")
+                .find_map(|id| normalize_doi(&text(id.get("value"))))
+        })
+        .unwrap_or_default();
+    let mut extra = Map::new();
+    extra.insert("PMID".into(), Value::String(pmid));
+    Some(Reference {
+        kind: Kind::Article,
+        title,
+        authors,
+        container,
+        issued,
+        volume: text(doc.get("volume")),
+        issue: text(doc.get("issue")),
+        pages: full_pages(&text(doc.get("pages"))),
+        doi,
+        extra,
+        ..Default::default()
+    })
+}
+
+/// A PubMed author: a person as "family initials" ("Silva AB", "van der
+/// Berg J") or a group ("CollectiveName"). Other entries (none today) are
+/// left out.
+fn pubmed_name(v: &Value) -> Option<Name> {
+    let name = text(v.get("name"));
+    let name = match text(v.get("authtype")).as_str() {
+        "CollectiveName" => Name::literal(&name),
+        "Author" | "" => match name.rsplit_once(' ') {
+            // The initials come last, in capitals and without dots; written
+            // "A. B." as a record's given name is.
+            Some((family, initials))
+                if !initials.is_empty()
+                    && initials.chars().count() <= 4
+                    && initials.chars().all(char::is_uppercase) =>
+            {
+                let given: Vec<String> = initials.chars().map(|c| format!("{c}.")).collect();
+                Name::new(&given.join(" "), family)
+            }
+            // No initials (a single name): kept as written.
+            _ => Name::literal(&name),
+        },
+        _ => return None,
+    };
+    (!name.is_empty()).then_some(name)
+}
+
+/// PubMed's "2021 Mar 15", "2021 Mar-Apr", "2021 Spring" or "2021": the
+/// year, the month when one is named in English, the day when it follows
+/// a month.
+fn pubmed_date(s: &str) -> Option<Date> {
+    const MONTHS: [&str; 12] = [
+        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+    ];
+    let mut words = s.split_whitespace();
+    let year = words
+        .next()?
+        .parse::<i32>()
+        .ok()
+        .filter(|y| (1000..=9999).contains(y))?;
+    let month = words.next().and_then(|w| {
+        let w = w.get(..3)?.to_ascii_lowercase();
+        let i = MONTHS.iter().position(|m| *m == w)?;
+        u8::try_from(i + 1).ok()
+    });
+    let day = month
+        .and_then(|_| words.next())
+        .and_then(|w| w.parse::<u8>().ok())
+        .filter(|d| (1..=31).contains(d));
+    Some(Date { year, month, day })
+}
+
+/// MEDLINE shortens the last page to the digits that change ("100-9" for
+/// 100 to 109); the record keeps both pages whole. Anything else (an
+/// article number, "e123") stays as written.
+fn full_pages(pages: &str) -> String {
+    let Some((first, last)) = pages.split_once('-') else {
+        return pages.to_owned();
+    };
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if digits(first) && digits(last) && last.len() < first.len() {
+        format!("{first}-{}{last}", &first[..first.len() - last.len()])
+    } else {
+        pages.to_owned()
+    }
 }
 
 /// A Crossref person: "given" and "family", or an organisation's "name".
@@ -490,5 +613,113 @@ mod tests {
         assert_eq!(r.container, "");
         assert_eq!(r.issued, Some(Date::year(2020)));
         assert_eq!(r.pages, "7", "one page is not a range");
+    }
+
+    /// An `esummary` reply about one invented article.
+    fn pubmed_reply(pmid: &str, doc: Value) -> Value {
+        json!({ "header": { "type": "esummary" }, "result": { "uids": [pmid], pmid: doc } })
+    }
+
+    #[test]
+    fn pubmed_summary_fills_a_journal_article() {
+        let body = pubmed_reply(
+            "4242",
+            json!({
+                "uid": "4242",
+                "title": "Sono e plant&#245;es: um estudo <i>invented</i>.",
+                "authors": [
+                    { "name": "Moreira CA", "authtype": "Author" },
+                    { "name": "van der Lima J", "authtype": "Author" },
+                    { "name": "Grupo Inventado de Estudo", "authtype": "CollectiveName" }
+                ],
+                "source": "Rev Inv",
+                "fulljournalname": "Revista Inventada",
+                "pubdate": "2019 Mar-Apr",
+                "volume": "7",
+                "issue": "2",
+                "pages": "1188-92",
+                "articleids": [
+                    { "idtype": "pubmed", "value": "4242" },
+                    { "idtype": "doi", "value": "10.9999/INV.42" }
+                ]
+            }),
+        );
+        let r = from_pubmed(&body, "PMID: 4242").unwrap();
+        assert_eq!(r.kind, Kind::Article);
+        assert_eq!(r.title, "Sono e plantões: um estudo invented");
+        assert_eq!(r.authors[0], Name::new("C. A.", "Moreira"));
+        assert_eq!(r.authors[1], Name::new("J.", "van der Lima"));
+        assert_eq!(r.authors[2], Name::literal("Grupo Inventado de Estudo"));
+        assert_eq!(r.container, "Revista Inventada");
+        assert_eq!(
+            r.issued,
+            Some(Date {
+                year: 2019,
+                month: Some(3),
+                day: None
+            })
+        );
+        assert_eq!((r.volume.as_str(), r.issue.as_str()), ("7", "2"));
+        assert_eq!(r.pages, "1188-1192");
+        assert_eq!(r.doi, "10.9999/inv.42");
+        assert_eq!(r.pmid().as_deref(), Some("4242"));
+    }
+
+    #[test]
+    fn pubmed_speaks_only_for_the_pmid_asked() {
+        let doc = json!({ "uid": "4242", "title": "Uma obra." });
+        assert!(from_pubmed(&pubmed_reply("4242", doc.clone()), "4243").is_none());
+        // A reply that names another article under the asked key.
+        let mixed = pubmed_reply("4243", json!({ "uid": "4242", "title": "Outra." }));
+        assert!(from_pubmed(&mixed, "4243").is_none());
+        // PubMed's way of saying it has no such article.
+        let missing = pubmed_reply(
+            "4243",
+            json!({ "uid": "4243", "error": "cannot get document summary" }),
+        );
+        assert!(from_pubmed(&missing, "4243").is_none());
+        assert!(from_pubmed(&pubmed_reply("4242", doc), "não é pmid").is_none());
+    }
+
+    #[test]
+    fn pubmed_dates_names_and_pages_read_as_far_as_they_go() {
+        assert_eq!(
+            pubmed_date("2021 Mar 15"),
+            Some(Date {
+                year: 2021,
+                month: Some(3),
+                day: Some(15)
+            })
+        );
+        assert_eq!(pubmed_date("2021 Spring"), Some(Date::year(2021)));
+        assert_eq!(pubmed_date("2021"), Some(Date::year(2021)));
+        assert_eq!(pubmed_date("Mar 2021"), None);
+        assert_eq!(pubmed_date(""), None);
+        assert_eq!(full_pages("100-9"), "100-109");
+        assert_eq!(full_pages("100-109"), "100-109");
+        assert_eq!(full_pages("e123"), "e123");
+        assert_eq!(full_pages("S12-S15"), "S12-S15");
+        // A single name, with no initials, stays whole.
+        assert_eq!(
+            pubmed_name(&json!({ "name": "Platão", "authtype": "Author" })),
+            Some(Name::literal("Platão"))
+        );
+        assert_eq!(
+            pubmed_name(&json!({ "name": "Silva AB", "authtype": "Editor" })),
+            None
+        );
+        // The epub date stands in when the print date says nothing.
+        let body = pubmed_reply(
+            "7",
+            json!({ "uid": "7", "title": "T.", "pubdate": "", "epubdate": "2020 Jan 2" }),
+        );
+        assert_eq!(
+            from_pubmed(&body, "7").unwrap().issued,
+            Some(Date {
+                year: 2020,
+                month: Some(1),
+                day: Some(2)
+            })
+        );
     }
 }

@@ -136,7 +136,7 @@ impl Workspace {
     /// Gives each new reference a citation key no reference in the vault
     /// (`existing`, or one in the trash) has, keeping a CSL "citation-key"
     /// the file already gave when it is free and BibTeX can read it.
-    fn with_fresh_keys(
+    pub(crate) fn with_fresh_keys(
         &mut self,
         existing: &[Reference],
         mut fresh: Vec<Reference>,
@@ -435,7 +435,7 @@ impl Workspace {
 
     /// A new note for one reference: its CSL record in the element map and
     /// its text from [`reference_text`]; the note goes to the trash if filling fails.
-    fn make_reference_note(
+    pub(crate) fn make_reference_note(
         &mut self,
         folder_id: Option<&str>,
         r: &Reference,

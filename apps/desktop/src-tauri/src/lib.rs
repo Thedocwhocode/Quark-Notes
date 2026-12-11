@@ -3,6 +3,7 @@
 
 pub mod ask;
 pub mod backend;
+pub mod citeid;
 pub mod cover;
 pub mod keys;
 pub mod locale;
@@ -681,6 +682,27 @@ async fn reference_lookup(
     doi: String,
 ) -> CmdResult<ask::ReferenceFilled> {
     blocking(&b, move |b| b.reference_lookup(&id, &service, &doi)).await
+}
+/// The library's reference with a DOI or PMID typed after "@", if any;
+/// nothing leaves the computer.
+#[tauri::command]
+async fn reference_find_id(
+    b: B<'_>,
+    kind: String,
+    id: String,
+) -> CmdResult<Option<qn_core::CitedReference>> {
+    blocking(&b, move |b| b.reference_find_id(&kind, &id)).await
+}
+/// Looks a DOI (Crossref or OpenAlex) or PMID (PubMed) up, after the
+/// person said yes to sending it there, and makes its reference note.
+#[tauri::command]
+async fn reference_cite_id(
+    b: B<'_>,
+    kind: String,
+    id: String,
+    service: String,
+) -> CmdResult<qn_core::CitedReference> {
+    blocking(&b, move |b| b.reference_cite_id(&kind, &id, &service)).await
 }
 /// The structured summary of a reference note, if it has one.
 #[tauri::command]
@@ -1456,6 +1478,8 @@ pub fn run() {
             reference_read,
             reference_use_doi,
             reference_lookup,
+            reference_find_id,
+            reference_cite_id,
             reference_grobid,
             summary_get,
             summary_make,

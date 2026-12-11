@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use lopdf::content::{Content, Operation};
 use lopdf::{Dictionary, Document, Object, Stream, dictionary};
+use qn_ask::doi_lookup::{LookupProblem, Service};
 use qn_core::{KdfParams, PdfAdded};
 use qn_engine_client::EngineClient;
 use quark_notes_desktop::ask::BoardShape;
@@ -228,4 +229,28 @@ pub fn waiting(b: &Backend, reply: &'static str) -> (Receiver<()>, Sender<()>) {
         Ok(())
     })));
     (on_start, go)
+}
+
+/// What the registries (Crossref, OpenAlex, PubMed) were asked, in order.
+pub type Asked = Arc<Mutex<Vec<(Service, String)>>>;
+
+/// Answers lookups with `answer` and writes down each one.
+pub fn finder(b: &Backend, answer: Result<qn_cite::Reference, LookupProblem>) -> Asked {
+    let asked: Asked = Arc::default();
+    let log = Arc::clone(&asked);
+    b.use_finder(move |service, id| {
+        log.lock().unwrap().push((service, id.to_owned()));
+        answer.clone()
+    });
+    asked
+}
+
+/// Each way a lookup can bring nothing, with the message code the window gets.
+pub fn lookup_failures() -> [(LookupProblem, &'static str); 4] {
+    [
+        (LookupProblem::Unreachable, "reference_lookup_unreachable"),
+        (LookupProblem::NotFound, "reference_lookup_not_found"),
+        (LookupProblem::Busy, "reference_lookup_busy"),
+        (LookupProblem::Unreadable, "reference_lookup_unreadable"),
+    ]
 }

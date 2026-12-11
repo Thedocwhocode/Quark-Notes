@@ -35,6 +35,9 @@ import type {
   SummaryMade,
   SummaryView,
   LookupService,
+  CiteIdKind,
+  CitedReference,
+  IdService,
   ChatMessage,
   CoverChoice,
   CoverContext,
@@ -353,6 +356,16 @@ export const api = {
   /** Sends the record's DOI to `service`, after the person said yes to that, and fills the empty fields. */
   referenceLookup: (id: string, service: LookupService, doi: string) =>
     invoke<ReferenceFilled>("reference_lookup", { id, service, doi }),
+  /** The library's reference with this DOI or PMID, or null. Nothing leaves the computer. */
+  referenceFindId: (kind: CiteIdKind, id: string) =>
+    invoke<CitedReference | null>("reference_find_id", { kind, id }),
+  /**
+   * The reference to cite for `id`: the library's when it has the work,
+   * otherwise what `service` records, made into a new reference note.
+   * Called only after the person said yes to sending `id` to `service`.
+   */
+  referenceCiteId: (kind: CiteIdKind, id: string, service: IdService) =>
+    invoke<CitedReference>("reference_cite_id", { kind, id, service }),
   /** The note's structured summary, or null when it has none. */
   summaryGet: (id: string) => invoke<SummaryView | null>("summary_get", { id }),
   /**

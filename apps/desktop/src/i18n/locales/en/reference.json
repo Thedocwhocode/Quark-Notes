@@ -49,7 +49,7 @@
   "name_publisher": "publisher",
   "lookup": "Look up online",
   "lookup_hint": "Looks the record's DOI up in Crossref or OpenAlex and fills only the empty fields. It asks first: the lookup sends the DOI off this computer.",
-  "lookup_ask": "Look up the DOI {{doi}} online? Only this DOI is sent, to the service you choose, which learns which article you are reading. Nothing else from the note leaves this computer, and you are asked again for every lookup.",
+  "lookup_ask": "Look up the DOI {{doi}} online? Only this DOI and the app's name and version are sent, to the service you choose, which learns which article you are reading. Nothing else from the note leaves this computer, and you are asked again for every lookup.",
   "lookup_in": "Look up in {{service}}",
   "lookup_cancel": "Not now",
   "looking": "Asking {{service}}…",

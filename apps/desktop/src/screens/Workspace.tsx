@@ -596,6 +596,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onNoteMade={(made) =>
           showMade(made.id, made.folder_id, (opened) => (opened ? t("tools:made") : t("tools:made_listed")))
         }
+        onReferenceMade={() => void loadNotesRef.current()}
         tasksVersion={listVersion}
         onOpenNote={(id) => void openFromAll(id)}
         attach={
