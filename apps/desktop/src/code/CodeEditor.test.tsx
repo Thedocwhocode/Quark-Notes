@@ -6,8 +6,8 @@
 // that fails to load leaves the code plain; a Mermaid note shows its
 // diagram beside the text, redrawn as it changes, with a starter example
 // when empty.
-import { describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, waitFor } from "@testing-library/react";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { act, configure, fireEvent, getConfig, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
 import { EditorView } from "@codemirror/view";
 import { language } from "@codemirror/language";
@@ -70,7 +70,19 @@ async function cm(): Promise<EditorView> {
   return EditorView.findFromDOM(document.querySelector(".cm-editor") as HTMLElement)!;
 }
 
-describe("code note editor", () => {
+// Every note here shows the language picker, whose ~150 options each have
+// a shadow root, so one shadow-DOM query costs about a quarter of a second
+// (more on a busy CI machine). The default one-second wait then gets only
+// a few looks: give each wait, and each test, room for the slow machine.
+// The conditions waited on are the same; only the patience grows.
+let asyncUtilTimeout = 1000;
+beforeAll(() => {
+  asyncUtilTimeout = getConfig().asyncUtilTimeout;
+  configure({ asyncUtilTimeout: 5000 });
+});
+afterAll(() => configure({ asyncUtilTimeout }));
+
+describe("code note editor", { timeout: 20_000 }, () => {
   it("opens with the name, language and code, and counts the lines", async () => {
     show();
     const editor = await cm();
@@ -194,10 +206,10 @@ describe("code note editor", () => {
   it("draws a Mermaid note beside its text and redraws what is typed", async () => {
     show({ ...NOTE, lang: MERMAID, body: "flowchart TD\n  A --> B\n" });
     const editor = await cm();
-    await waitFor(() => expect(mermaid.render).toHaveBeenLastCalledWith(expect.any(String), "flowchart TD\n  A --> B\n"), { timeout: 2000 });
+    await waitFor(() => expect(mermaid.render).toHaveBeenLastCalledWith(expect.any(String), "flowchart TD\n  A --> B\n"));
     expect(await screen.findByShadowRole("img", { name: "Diagrama desenhado a partir do texto da nota" })).toBeTruthy();
     act(() => editor.dispatch({ changes: { from: editor.state.doc.length, insert: "  B --> C\n" } }));
-    await waitFor(() => expect(mermaid.render).toHaveBeenLastCalledWith(expect.any(String), "flowchart TD\n  A --> B\n  B --> C\n"), { timeout: 2000 });
+    await waitFor(() => expect(mermaid.render).toHaveBeenLastCalledWith(expect.any(String), "flowchart TD\n  A --> B\n  B --> C\n"));
     // Strict mode, labels as plain SVG text.
     expect(mermaid.initialize).toHaveBeenLastCalledWith(expect.objectContaining({ securityLevel: "strict", htmlLabels: false }));
   });
@@ -208,7 +220,7 @@ describe("code note editor", () => {
     expect(container.querySelector(".qn-mermaid")).toBeNull();
     await pickSelect(container, MERMAID);
     await waitFor(() => expect(container.querySelector(".qn-mermaid")).toBeTruthy());
-    await waitFor(() => expect(mermaid.render).toHaveBeenLastCalledWith(expect.any(String), NOTE.body), { timeout: 2000 });
+    await waitFor(() => expect(mermaid.render).toHaveBeenLastCalledWith(expect.any(String), NOTE.body));
   });
 
   it("puts a starter diagram in an empty Mermaid note, saved like typing", async () => {
