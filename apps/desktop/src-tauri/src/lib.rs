@@ -729,10 +729,14 @@ async fn reference_grobid(
 ) -> CmdResult<ask::ReferenceFilled> {
     blocking(&b, move |b| b.reference_grobid(&id, host.as_deref())).await
 }
-/// The collections of the Zotero on this computer ("Importar do Zotero").
+/// The collections of the Zotero on this computer ("Importar do Zotero"),
+/// with those last imported into `folder_id`.
 #[tauri::command]
-async fn zotero_collections(b: B<'_>) -> CmdResult<Vec<qn_ask::zotero::ZoteroCollection>> {
-    blocking(&b, move |b| b.zotero_collections()).await
+async fn zotero_collections(
+    b: B<'_>,
+    folder_id: Option<String>,
+) -> CmdResult<zotero::ZoteroLibrary> {
+    blocking(&b, move |b| b.zotero_collections(folder_id.as_deref())).await
 }
 /// Imports the picked Zotero collections into `folder_id`, or brings up to
 /// date the notes made from them before.

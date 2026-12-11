@@ -4,11 +4,13 @@
 //! reading is [`qn_ask::zotero`]'s (Zotero's local API, on this computer
 //! only); the vault's side is [`qn_core::Workspace::import_from_zotero`].
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use qn_ask::zotero::{MAX_COLLECTIONS, Zotero, ZoteroCollection, ZoteroProblem};
 use qn_cite::Reference;
 use qn_core::ZoteroReport;
+use serde::Serialize;
 
 use crate::backend::{Backend, CmdResult};
 use crate::msg::Msg;
@@ -31,6 +33,14 @@ impl ZoteroSource for Zotero {
     fn items(&self, keys: &[String]) -> Result<Vec<Reference>, ZoteroProblem> {
         Zotero::items(self, keys)
     }
+}
+
+/// The picker's content: Zotero's collections, and the keys of those to
+/// tick because they were imported into the folder last time.
+#[derive(Debug, Serialize)]
+pub struct ZoteroLibrary {
+    pub collections: Vec<ZoteroCollection>,
+    pub picked: Vec<String>,
 }
 
 /// What the window says for each problem.
@@ -61,13 +71,25 @@ impl Backend {
             .unwrap_or_else(|| Arc::new(Zotero::local()))
     }
 
-    /// The collections of the Zotero on this computer, for the picker.
-    /// Only with the vault open, since they are read to go into it.
-    pub fn zotero_collections(&self) -> CmdResult<Vec<ZoteroCollection>> {
+    /// The collections of the Zotero on this computer, for the picker, with
+    /// those last imported into `folder_id` on this device (only the ones
+    /// Zotero still has). Only with the vault open, since they are read to
+    /// go into it.
+    pub fn zotero_collections(&self, folder_id: Option<&str>) -> CmdResult<ZoteroLibrary> {
         if self.lock_ws().is_none() {
             return Err(crate::backend::locked());
         }
-        self.zotero().collections().map_err(problem)
+        let collections = self.zotero().collections().map_err(problem)?;
+        let picked = self.with(|ws| ws.zotero_picked(folder_id))?;
+        let known: HashSet<&str> = collections.iter().map(|c| c.key.as_str()).collect();
+        let picked = picked
+            .into_iter()
+            .filter(|k| known.contains(k.as_str()))
+            .collect();
+        Ok(ZoteroLibrary {
+            collections,
+            picked,
+        })
     }
 
     /// Imports the items of the collections in `keys` into `folder_id`, or
@@ -85,6 +107,12 @@ impl Backend {
             return Err(crate::backend::locked());
         }
         let items = self.zotero().items(keys).map_err(problem)?;
-        self.change(|ws| ws.import_from_zotero(folder_id, items))
+        self.change(|ws| {
+            let report = ws.import_from_zotero(folder_id, items)?;
+            // The ticks are only a convenience for next time: failing to keep
+            // them must not report the import, which happened, as failed.
+            let _ = ws.remember_zotero_picked(folder_id, keys);
+            Ok(report)
+        })
     }
 }

@@ -208,3 +208,17 @@ fn the_merge_takes_zoteros_values_where_it_has_them() {
     assert_eq!(new.title, "Novo");
     assert_eq!(new.extra.get(ZOTERO_VERSION), Some(&json!(2)));
 }
+
+#[test]
+fn the_collections_picked_are_kept_per_folder() {
+    let (_dir, mut ws) = ws();
+    let a = ws.create_folder("Tese", None).unwrap();
+    assert!(ws.zotero_picked(Some(&a.id)).unwrap().is_empty());
+    let keys = vec!["AB23CD45".to_owned(), "EF67GH89".to_owned()];
+    ws.remember_zotero_picked(Some(&a.id), &keys).unwrap();
+    assert_eq!(ws.zotero_picked(Some(&a.id)).unwrap(), keys);
+    // Another folder, and the top level, keep their own.
+    assert!(ws.zotero_picked(None).unwrap().is_empty());
+    ws.remember_zotero_picked(Some(&a.id), &keys[1..]).unwrap();
+    assert_eq!(ws.zotero_picked(Some(&a.id)).unwrap(), &keys[1..]);
+}

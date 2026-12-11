@@ -3,7 +3,8 @@
 // which the person turns on in Zotero), lets the person tick the ones to
 // bring, and imports them into the folder. Importing the same collections
 // again brings the notes up to date; the ticks are remembered per folder
-// on this device, so "keep up to date" is one click. Rust reads Zotero and
+// on this device, inside the vault (Rust keeps them, never the web view),
+// so "keep up to date" is one click. Rust reads Zotero and
 // writes the vault; the window only lists and reports.
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Checkbox } from "../ui";
@@ -41,28 +42,6 @@ export function treeOrder(list: ZoteroCollection[]): Placed[] {
   // What a cycle cut off from the top still gets listed, at the top.
   for (const c of list) if (!seen.has(c.key)) out.push({ collection: c, depth: 0 });
   return out;
-}
-
-/** Where the ticks of a folder are remembered on this device. */
-const memoryKey = (folderId: string) => `qn.zotero.picked.${folderId}`;
-
-/** The keys ticked last time for this folder; none when the browser keeps nothing. */
-function remembered(folderId: string): string[] {
-  try {
-    const v: unknown = JSON.parse(localStorage.getItem(memoryKey(folderId)) ?? "[]");
-    return Array.isArray(v) ? v.filter((k): k is string => typeof k === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
-/** Keeps the collections imported into this folder, ticked next time. */
-function remember(folderId: string, keys: string[]) {
-  try {
-    localStorage.setItem(memoryKey(folderId), JSON.stringify(keys));
-  } catch {
-    // A private window keeps nothing; the ticks are only a convenience.
-  }
 }
 
 /** The Zotero part of the import dialog for `folder`. */
@@ -112,12 +91,10 @@ export function ZoteroImport({
     setError(null);
     setReport(null);
     try {
-      const all = await api.zoteroCollections();
+      const library = await api.zoteroCollections(folder.id);
       if (mine !== opening.current) return;
-      const placed = treeOrder(all);
-      const known = new Set(all.map((c) => c.key));
-      setList(placed);
-      setPicked(new Set(remembered(folder.id).filter((k) => known.has(k))));
+      setList(treeOrder(library.collections));
+      setPicked(new Set(library.picked));
     } catch (e) {
       if (mine === opening.current) setError(errorText(e));
     } finally {
@@ -136,7 +113,6 @@ export function ZoteroImport({
     setReport(null);
     try {
       const r = await api.zoteroImport(folder.id, keys);
-      remember(folder.id, keys);
       if (r.added.length > 0 || r.updated > 0) onChanged();
       if (mine === opening.current) setReport(r);
     } catch (e) {

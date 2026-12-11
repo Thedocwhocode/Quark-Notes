@@ -1,9 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
-import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
-import type { ZoteroCollection, ZoteroReport } from "../lib/types";
+import { ApiContext } from "../lib/context";
+import type { ZoteroCollection, ZoteroLibrary, ZoteroReport } from "../lib/types";
 import { t } from "../i18n";
 import { articles as folder, madeNote as note } from "../test/references";
 import { ZoteroImport, treeOrder, zoteroSummary } from "./ZoteroImport";
@@ -14,6 +14,9 @@ const col = (key: string, name: string, parent: string | null = null, items = 1)
   parent,
   items,
 });
+
+/** What Rust answers for the folder: the collections, and those ticked last time. */
+const library = (collections: ZoteroCollection[], picked: string[] = []): ZoteroLibrary => ({ collections, picked });
 
 const empty: ZoteroReport = { added: [], updated: 0, unchanged: 0, duplicates: 0, read_only: 0 };
 
@@ -29,7 +32,6 @@ function show(extra: Partial<Api>) {
   return { onChanged, onLeft, onBusy };
 }
 
-beforeEach(() => localStorage.clear());
 afterEach(() => vi.restoreAllMocks());
 
 describe("tree order", () => {
@@ -52,7 +54,9 @@ describe("tree order", () => {
 
 describe("zotero import", () => {
   it("reads the collections, imports the ticked ones and says what happened", async () => {
-    const zoteroCollections = vi.fn().mockResolvedValue([col("AB23CD45", "Tese", null, 12), col("EF67GH89", "Capítulo 2", "AB23CD45", 3)]);
+    const zoteroCollections = vi
+      .fn()
+      .mockResolvedValue(library([col("AB23CD45", "Tese", null, 12), col("EF67GH89", "Capítulo 2", "AB23CD45", 3)]));
     const zoteroImport = vi.fn().mockResolvedValue({ ...empty, added: [note("a")], updated: 2, unchanged: 1 });
     const { onChanged } = show({ zoteroCollections, zoteroImport });
     fireEvent.click(screen.getByShadowText(t("references:zotero_read")));
@@ -62,19 +66,17 @@ describe("zotero import", () => {
     fireEvent.click(second);
     fireEvent.click(screen.getByShadowText(t("references:zotero_import", { count: 1 })));
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
+    expect(zoteroCollections).toHaveBeenCalledWith("f1");
     expect(zoteroImport).toHaveBeenCalledWith("f1", ["EF67GH89"]);
     expect(await screen.findByShadowText(/1 referência importada\. 2 fichas atualizadas/)).toBeTruthy();
-    // The ticks are remembered for the next time, on this device.
-    expect(JSON.parse(localStorage.getItem("qn.zotero.picked.f1")!)).toEqual(["EF67GH89"]);
   });
 
   it("ticks again what was imported last time into this folder", async () => {
-    localStorage.setItem("qn.zotero.picked.f1", JSON.stringify(["EF67GH89", "GONE2345"]));
-    const zoteroCollections = vi.fn().mockResolvedValue([col("AB23CD45", "Tese"), col("EF67GH89", "Cap")]);
+    const zoteroCollections = vi.fn().mockResolvedValue(library([col("AB23CD45", "Tese"), col("EF67GH89", "Cap")], ["EF67GH89"]));
     const zoteroImport = vi.fn().mockResolvedValue(empty);
     const { onChanged } = show({ zoteroCollections, zoteroImport });
     fireEvent.click(screen.getByShadowText(t("references:zotero_read")));
-    // Only the collection that still exists is ticked.
+    // The collection imported last time comes ticked.
     fireEvent.click(await screen.findByShadowText(t("references:zotero_import", { count: 1 })));
     await waitFor(() => expect(zoteroImport).toHaveBeenCalledWith("f1", ["EF67GH89"]));
     expect(await screen.findByShadowText(t("references:zotero_nothing"))).toBeTruthy();
@@ -92,7 +94,7 @@ describe("zotero import", () => {
 
   it("hands on the notes a failed import left behind", async () => {
     const notes = [{ id: "n1", title: "Deixada" }];
-    const zoteroCollections = vi.fn().mockResolvedValue([col("AB23CD45", "Tese")]);
+    const zoteroCollections = vi.fn().mockResolvedValue(library([col("AB23CD45", "Tese")]));
     const zoteroImport = vi.fn().mockRejectedValue({ code: "import_left_notes", params: { count: 1 }, cause: { code: "not_found", params: { detail: "pasta" } }, notes });
     const { onChanged, onLeft } = show({ zoteroCollections, zoteroImport });
     fireEvent.click(screen.getByShadowText(t("references:zotero_read")));
@@ -100,11 +102,10 @@ describe("zotero import", () => {
     fireEvent.click(screen.getByShadowText(t("references:zotero_import", { count: 1 })));
     await waitFor(() => expect(onLeft).toHaveBeenCalledWith(notes));
     expect(onChanged).toHaveBeenCalled();
-    expect(localStorage.getItem("qn.zotero.picked.f1")).toBeNull();
   });
 
   it("says when Zotero has no collections", async () => {
-    show({ zoteroCollections: vi.fn().mockResolvedValue([]) });
+    show({ zoteroCollections: vi.fn().mockResolvedValue(library([])) });
     fireEvent.click(screen.getByShadowText(t("references:zotero_read")));
     expect(await screen.findByShadowText(t("references:zotero_empty"))).toBeTruthy();
   });

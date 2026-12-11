@@ -76,7 +76,9 @@ fn the_picked_collections_become_notes_and_a_second_import_updates_them() {
     let (z, asked) = stand_in(vec![item("EF67GH89", 1, "Sono no plantão")], None);
     b.use_zotero(z);
 
-    assert_eq!(b.zotero_collections().unwrap()[0].name, "Tese");
+    let library = b.zotero_collections(Some(&folder.id)).unwrap();
+    assert_eq!(library.collections[0].name, "Tese");
+    assert!(library.picked.is_empty());
     let keys = vec!["AB23CD45".to_owned()];
     let report = b.zotero_import(Some(&folder.id), &keys).unwrap();
     assert_eq!(report.added.len(), 1);
@@ -84,6 +86,9 @@ fn the_picked_collections_become_notes_and_a_second_import_updates_them() {
         asked.lock().unwrap().as_slice(),
         std::slice::from_ref(&keys)
     );
+    // Next time, the folder's collections come ticked; other folders' do not.
+    assert_eq!(b.zotero_collections(Some(&folder.id)).unwrap().picked, keys);
+    assert!(b.zotero_collections(None).unwrap().picked.is_empty());
 
     let (z, _) = stand_in(vec![item("EF67GH89", 2, "Sono no plantão (revisto)")], None);
     b.use_zotero(z);
@@ -105,7 +110,7 @@ fn each_problem_reaches_the_window_by_its_own_message() {
         let b = backend(tmp.path());
         let (z, _) = stand_in(Vec::new(), Some(p));
         b.use_zotero(z);
-        assert_eq!(b.zotero_collections().unwrap_err().code, code);
+        assert_eq!(b.zotero_collections(None).unwrap_err().code, code);
         assert_eq!(
             b.zotero_import(None, &["AB23CD45".to_owned()])
                 .unwrap_err()
@@ -126,7 +131,7 @@ fn nothing_is_read_with_the_vault_locked_or_no_collection_picked() {
         "invalid_input"
     );
     b.lock();
-    assert!(b.zotero_collections().is_err());
+    assert!(b.zotero_collections(None).is_err());
     assert!(b.zotero_import(None, &["AB23CD45".to_owned()]).is_err());
     assert!(asked.lock().unwrap().is_empty(), "Zotero was never read");
 }

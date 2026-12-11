@@ -240,6 +240,13 @@ export interface ZoteroCollection {
   items: number;
 }
 
+/** The Zotero picker's content for a folder. */
+export interface ZoteroLibrary {
+  collections: ZoteroCollection[];
+  /** Keys of the collections imported into the folder last time, on this device. */
+  picked: string[];
+}
+
 /** What an import from Zotero did. */
 export interface ZoteroReport {
   /** One new note per item the vault did not have. */

@@ -31,6 +31,9 @@ use crate::{
 pub const ZOTERO_KEY: &str = "quark-zotero-key";
 /// A key of the record: the version of that item when it was read.
 pub const ZOTERO_VERSION: &str = "quark-zotero-version";
+/// The local setting (inside the vault, on this device only, never synced)
+/// that keeps, per folder, the Zotero collections last imported into it.
+const PICKED: &str = "zotero_picked:";
 
 /// What an import from Zotero did.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize)]
@@ -140,6 +143,36 @@ impl Workspace {
             .filter_map(|r| zotero_key(r).map(str::to_owned))
             .collect())
     }
+}
+
+impl Workspace {
+    /// The Zotero collections last imported into `folder_id` on this
+    /// device, so the picker ticks them again.
+    pub fn zotero_picked(&self, folder_id: Option<&str>) -> Result<Vec<String>> {
+        let raw = self.store.meta(&picked_key(folder_id))?.unwrap_or_default();
+        Ok(String::from_utf8_lossy(&raw)
+            .split('\n')
+            .filter(|k| !k.is_empty())
+            .map(str::to_owned)
+            .collect())
+    }
+
+    /// Keeps `keys` (Zotero collection keys, which hold no line break) as
+    /// the collections last imported into `folder_id`.
+    pub fn remember_zotero_picked(
+        &mut self,
+        folder_id: Option<&str>,
+        keys: &[String],
+    ) -> Result<()> {
+        self.store
+            .set_meta(&picked_key(folder_id), keys.join("\n").as_bytes())?;
+        Ok(())
+    }
+}
+
+/// The setting's key for `folder_id` (the vault's top level when `None`).
+fn picked_key(folder_id: Option<&str>) -> String {
+    format!("{PICKED}{}", folder_id.unwrap_or(""))
 }
 
 /// The Zotero item a record was read from, if it was.
