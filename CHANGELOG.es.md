@@ -11,6 +11,13 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.81: vidrio en las ventanas flotantes
+
+- **Vidrio en las ventanas que flotan.** Diálogos, menús, paneles desplegables, la barra de formato y los avisos pasan a ser de vidrio esmerilado: dejan ver, desenfocado, lo que hay detrás. Es la puerta de vidrio esmerilado de un consultorio: notas que hay alguien en la sala, pero no lees lo que está sobre la mesa. El texto de las notas sigue con fondo sólido.
+- **La lectura va antes que el adorno.** Lo que se ve detrás del vidrio se aclara (o se oscurece, en el tema oscuro) antes de llegar al texto, así que una foto oscura o una página blanca detrás no borran las letras: el contraste queda siempre en el nivel que piden las reglas de accesibilidad (4,5:1).
+- **Respeta el sistema.** Si activaste "reducir transparencia", "aumentar contraste" o los colores de alto contraste del sistema, o si el equipo no sabe desenfocar, todo vuelve al fondo sólido.
+- **Nada cambia en la sincronización** y no entra ningún paquete nuevo.
+
 ### v0.9.80: revisar referencias
 
 - **Revisa tus referencias antes de entregar.** En la barra de una nota de texto, "Revisar referencias" lee cada `.cite {clave}` del texto y la compara con tu biblioteca. Es el director que lee tu borrador con la lista de referencias al lado: señala la clave que no existe (con la línea donde está), la clave que comparten dos referencias y la referencia citada a la que le falta lo que pide la ABNT (las páginas de un artículo, la editorial y el lugar de un libro, el tipo de trabajo de una tesis, la fecha de acceso de una página web) o con un DOI que no es un DOI. Cuando una clave solo difiere en mayúsculas o acentos ("Lima2019" en lugar de "lima2019"), sugiere la correcta.

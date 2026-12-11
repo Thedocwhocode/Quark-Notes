@@ -2,6 +2,7 @@ import type { MouseEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
 import "@material/web/menu/menu.js";
 import "@material/web/menu/menu-item.js";
+import { addGlass } from "./glass";
 import { Icon } from "./Icon";
 import type { IconName } from "./icons";
 
@@ -22,7 +23,7 @@ export interface MenuProps {
 export function Menu({ anchor, open, onClose, children, ...rest }: MenuProps) {
   if (!anchor) return null;
   return createPortal(
-    <md-menu {...rest} anchorElement={anchor} positioning="fixed" open={open} onclosed={() => onClose()}>
+    <md-menu {...rest} ref={addGlass} anchorElement={anchor} positioning="fixed" open={open} onclosed={() => onClose()}>
       {children}
     </md-menu>,
     document.body,

@@ -1,6 +1,7 @@
 import { useEffect, useId, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import "@material/web/dialog/dialog.js";
 import { FormIdContext } from "./Button";
+import { addGlass } from "./glass";
 
 export interface DialogProps {
   open: boolean;
@@ -52,6 +53,7 @@ export function Dialog({ open, onClose, title, children, actions, onSubmit, size
     <FormIdContext value={onSubmit ? formId : undefined}>
       <md-dialog
         {...rest}
+        ref={addGlass}
         className={[`qn-dialog-${size}`, className ?? ""].join(" ").trim()}
         open={open}
         oncancel={(e: Event) => {

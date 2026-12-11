@@ -1,6 +1,36 @@
 /* Layout and tone helpers for the Material Web wrappers in src/ui.
    Colors come only from the --md-sys-* tokens set by tokens.ts. */
 
+/* Floating surfaces (dialogs, menus, panels, notices): frosted glass where the
+   WebView can blur what is behind them, solid otherwise. tokens.ts holds the
+   raw --qn-glass-* values; these rules pick glass or solid in one place, and
+   glass.ts carries the blur into the Material Web shadow roots. The page
+   itself, notes and their text never go glassy. */
+:root {
+  --qn-float: var(--md-sys-color-surface-container);
+  --qn-float-high: var(--md-sys-color-surface-container-high);
+  --qn-float-filter: none;
+  --qn-float-edge: none;
+}
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  :root {
+    --qn-float: var(--qn-glass-container);
+    --qn-float-high: var(--qn-glass-container-high);
+    --qn-float-filter: var(--qn-glass-filter);
+    --qn-float-edge: var(--qn-glass-edge);
+  }
+}
+/* The system asked for less transparency, more contrast or its own colors:
+   back to solid. This comes after the glass rules so it wins. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  :root {
+    --qn-float: var(--md-sys-color-surface-container);
+    --qn-float-high: var(--md-sys-color-surface-container-high);
+    --qn-float-filter: none;
+    --qn-float-edge: none;
+  }
+}
+
 /* Destructive and accent tones, by remapping the component tokens. */
 .qn-tone-error {
   --md-filled-button-container-color: var(--md-sys-color-error);
@@ -58,14 +88,14 @@ md-filled-button, md-filled-tonal-button, md-outlined-button, md-text-button {
 md-icon svg { display: block; }
 
 /* Dialogs: widths of the old xs/sm/md sizes, full width up to that. */
-md-dialog { --md-dialog-container-color: var(--md-sys-color-surface-container-high); }
+md-dialog { --md-dialog-container-color: var(--qn-float-high); }
 md-dialog.qn-dialog-xs { width: min(444px, calc(100% - 48px)); max-width: none; }
 md-dialog.qn-dialog-sm { width: min(600px, calc(100% - 48px)); max-width: none; }
 md-dialog.qn-dialog-md { width: min(900px, calc(100% - 48px)); max-width: none; }
 .qn-dialog-content { display: flex; flex-direction: column; gap: 12px; font: var(--md-sys-typescale-body-medium-font, inherit); }
 /* Tabs take the color of what holds them (a dialog, a panel). */
 md-tabs { --md-primary-tab-container-color: transparent; }
-md-menu { --md-menu-container-color: var(--md-sys-color-surface-container); min-width: 180px; }
+md-menu { --md-menu-container-color: var(--qn-float); min-width: 180px; }
 md-menu-item { --md-menu-item-one-line-container-height: 40px; }
 
 /* The chosen row, segment or tab: a soft tint of the brand color under the
@@ -184,7 +214,9 @@ md-outlined-select.qn-select-dense { --md-outlined-field-top-space: 6px; --md-ou
 .qn-popover {
   position: fixed; z-index: 1300; display: flex; flex-direction: column; overflow: hidden;
   border-radius: var(--md-sys-shape-corner-medium, 12px);
-  background: var(--md-sys-color-surface-container);
+  background: var(--qn-float);
+  -webkit-backdrop-filter: var(--qn-float-filter); backdrop-filter: var(--qn-float-filter);
+  box-shadow: var(--qn-float-edge);
   color: var(--md-sys-color-on-surface);
   --md-elevation-level: 2;
 }
@@ -257,6 +289,11 @@ md-outlined-select.qn-select-dense { --md-outlined-field-top-space: 6px; --md-ou
 .qn-alert-filled.qn-alert-warning, .qn-alert-filled.qn-alert-success { color: #fff; }
 .qn-alert-filled .qn-alert-icon { color: inherit; }
 .qn-alert-filled .qn-alert-close { --md-icon-button-icon-color: currentColor; color: inherit; }
+/* A notice in the snackbar keeps its tint, laid over the glass instead of the solid surface. */
+.qn-snackbar .qn-alert:not(.qn-alert-filled) {
+  background: color-mix(in srgb, var(--qn-alert-color) 12%, var(--qn-float));
+  -webkit-backdrop-filter: var(--qn-float-filter); backdrop-filter: var(--qn-float-filter);
+}
 .qn-snackbar { position: fixed; left: 24px; bottom: 24px; z-index: 1400; max-width: min(560px, calc(100vw - 48px)); box-shadow: var(--qn-shadow-3, 0 6px 24px rgba(0,0,0,0.18)); border-radius: var(--md-sys-shape-corner-small, 8px); }
 .qn-badge-host { position: relative; display: inline-flex; }
 .qn-badge {
@@ -290,7 +327,8 @@ md-outlined-select.qn-select-dense { --md-outlined-field-top-space: 6px; --md-ou
 .qn-floating-menu {
   position: absolute; transform: translate(-50%, -100%); z-index: 20; display: flex; align-items: center; padding: 2px 4px;
   border-radius: 16px; border: 1px solid var(--md-sys-color-outline-variant);
-  background: var(--md-sys-color-surface-container); box-shadow: 0 5px 5px -3px rgba(0,0,0,.2), 0 8px 10px 1px rgba(0,0,0,.14), 0 3px 14px 2px rgba(0,0,0,.12);
+  background: var(--qn-float); box-shadow: 0 5px 5px -3px rgba(0,0,0,.2), 0 8px 10px 1px rgba(0,0,0,.14), 0 3px 14px 2px rgba(0,0,0,.12);
+  -webkit-backdrop-filter: var(--qn-float-filter); backdrop-filter: var(--qn-float-filter);
 }
 .qn-editor-host .cm-editor{height:100%}
 .qn-paper{background:var(--md-sys-color-surface-container-low);color:var(--md-sys-color-on-surface)}

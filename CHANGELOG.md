@@ -9,6 +9,25 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.81] - 2026-12-11
+
+### Em linguagem simples
+
+#### Mudado
+
+- **Vidro nas janelas que flutuam.** Diálogos, menus, painéis suspensos, a barra de formatação e os avisos passam a ser de vidro fosco: deixam ver, desfocado, o que está atrás. É a porta de vidro jateado de um consultório: você percebe que há gente na sala, mas não lê o que está escrito na mesa. O texto das notas continua em fundo sólido.
+- **A leitura vem antes do enfeite.** O que aparece atrás do vidro é clareado (ou escurecido, no tema escuro) antes de chegar ao texto, então uma foto escura ou uma página branca atrás não apagam as letras: o contraste fica sempre no nível que as regras de acessibilidade pedem (4,5:1).
+- **Respeita o sistema.** Se você ligou "reduzir transparência", "aumentar contraste" ou as cores de alto contraste do sistema, ou se o aparelho não sabe desfocar, tudo volta ao fundo sólido de antes.
+- **Nada muda na sincronização** e nenhum pacote novo entra no app.
+
+### Mudado
+
+- `ui/tokens.ts`: `glassTokens(modo)` gera `--qn-glass-container`, `--qn-glass-container-high` (as cores de superfície com opacidade 0,7), `--qn-glass-filter` (`blur(24px) saturate(180%) contrast(k) brightness(b)`, com k 0,3 e b 2,5 no claro, k 0,4 e b 0,4 no escuro) e `--qn-glass-edge` (uma borda clara de 1 px por dentro). `applyTokens` os aplica junto com as cores.
+- `ui/ui.css`: `--qn-float`, `--qn-float-high`, `--qn-float-filter` e `--qn-float-edge` escolhem vidro ou sólido num só lugar: sólido por padrão, vidro dentro de `@supports (backdrop-filter)`, e sólido de novo sob `prefers-reduced-transparency: reduce`, `prefers-contrast: more` ou `forced-colors: active` (essa regra vem depois e vence). Usam essas variáveis `md-dialog`, `md-menu`, `.qn-popover`, `.qn-floating-menu` e o aviso do `Snackbar` (o tom do aviso, 12%, misturado ao vidro); o `Alert` cheio continua sólido.
+- `ui/glass.ts`: `addGlass`, usado como `ref` do `md-dialog` (`Dialog.tsx`) e do `md-menu` (`Menu.tsx`), põe uma folha de estilo compartilhada na raiz sombra do componente, onde o CSS da página não chega, com o `backdrop-filter` lido das variáveis acima. Sem folhas construtíveis (jsdom, WebView antigo), não faz nada.
+- `ui/glass.test.ts`: 11 testes. Para cada tema, o texto (`on-surface`, `on-surface-variant`, `primary`, `error`) fica em 4,5:1 ou mais sobre o vidro dos diálogos e menus visto contra os oito cantos do cubo de cores, com o filtro aplicado em sRGB e em luz linear; o texto dos avisos também, com cada tom (principal, erro, secundário, alerta, sucesso); a regra de volta ao sólido existe e vem depois da do vidro; só as superfícies flutuantes usam o vidro; `addGlass` põe a folha uma vez, guarda as que o componente já tinha e não faz nada sem suporte.
+- `vite.config.ts`: os testes carregam também `styles.css`, de onde vêm os tons de alerta e sucesso conferidos.
+
 ## [v0.9.80] - 2026-12-11
 
 ### Em linguagem simples

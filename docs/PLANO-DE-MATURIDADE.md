@@ -1162,6 +1162,17 @@ do texto sobre vidro (acessibilidade); e a opção "reduzir transparência" do s
 Primeiro uso sugerido: só em superfícies flutuantes (barra de ferramentas, menus,
 diálogos), não no texto das notas. Sem data; depende de a Fase 12 avançar.
 
+*Feito na v0.9.81, com CSS próprio em vez do glisse:* o glisse traz componentes
+React com estilo próprio, que brigariam com os do Material Web; o efeito em si é
+`backdrop-filter` do CSS, que o WebView do Tauri já tem. Vidro só nas superfícies
+flutuantes (diálogos, menus, painéis suspensos, a barra de formatação e os avisos),
+nunca no texto das notas. O fundo visto através do vidro passa por desfoque,
+`contrast()` e `brightness()`, que o espremem numa faixa quase branca (claro) ou
+cinza-escura (escuro): um teste confere que todo texto fica em 4,5:1 ou mais sobre
+o fundo mais escuro e o mais claro que essa faixa deixa passar. Volta ao fundo
+sólido quando o sistema pede menos transparência, mais contraste ou cores forçadas,
+e onde o WebView não desfoca. Nenhum pacote novo.
+
 ## Fase 13 · Dia a dia: planejador, pomodoro, tarefas e ferramentas
 
 **Objetivo:** o app deixa de ser só onde se escreve e passa a ser onde se planeja o
