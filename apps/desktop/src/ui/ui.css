@@ -94,6 +94,8 @@ md-menu-item { --md-menu-item-one-line-container-height: 40px; }
 .qn-list-item.qn-dense { min-height: 32px; padding-block: 2px; gap: 8px; }
 .qn-list-item.qn-selected { background: var(--qn-selected); color: var(--qn-on-selected); }
 .qn-list-item[aria-disabled="true"] { opacity: 0.38; cursor: default; }
+/* A row that only shows text: no pointer, and the text can be copied. */
+.qn-list-item.qn-static { cursor: default; user-select: text; }
 .qn-list-item md-focus-ring { --md-focus-ring-shape: var(--md-sys-shape-corner-medium, 12px); }
 .qn-list-start { display: inline-flex; color: var(--md-sys-color-on-surface-variant); flex-shrink: 0; }
 .qn-selected .qn-list-start { color: inherit; }

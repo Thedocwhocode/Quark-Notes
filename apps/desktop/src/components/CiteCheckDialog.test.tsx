@@ -84,6 +84,35 @@ describe("check references dialog", () => {
     expect(screen.queryByShadowText("Referências da pasta que o texto não cita")).toBeNull();
   });
 
+  it("shows a key missing from the library as plain text, not a button", async () => {
+    show(() => Promise.resolve(found));
+    const row = (await screen.findByShadowText("Lima2019")).closest(".qn-list-item");
+    expect(row?.classList.contains("qn-static")).toBe(true);
+    expect(row?.getAttribute("role")).toBeNull();
+    expect(row?.hasAttribute("tabindex")).toBe(false);
+  });
+
+  it("keeps the result when the folders fail and reads them again on request", async () => {
+    const folders = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue([folder("t", "Tese")]);
+    const checkCitations = vi.fn(() => Promise.resolve(found));
+    const view = render(
+      <ApiContext.Provider value={fakeApi({ checkCitations, folders } as Partial<Api>)}>
+        <CiteCheckDialog open onClose={vi.fn()} readText={() => "texto"} onOpenNote={vi.fn()} />
+      </ApiContext.Provider>,
+    );
+    const warning = "Não foi possível ler as pastas; a conferência do texto continua valendo.";
+    expect(await screen.findByShadowText(warning)).toBeTruthy();
+    expect(screen.getByShadowText("Lima2019")).toBeTruthy();
+    fireEvent.click(screen.getByShadowRole("button", { name: "Tentar de novo" }));
+    await waitFor(() => expect(screen.queryByShadowText(warning)).toBeNull());
+    await waitFor(() => expect(view.container.ownerDocument.querySelectorAll("md-select-option")).toHaveLength(3));
+    expect(folders).toHaveBeenCalledTimes(2);
+    expect(checkCitations).toHaveBeenCalledTimes(1);
+  });
+
   it("opens a reference's note and closes itself", async () => {
     const { onClose, onOpenNote } = show(() => Promise.resolve(found));
     fireEvent.click(await screen.findByShadowRole("button", { name: "Abrir Sono e exercício" }));

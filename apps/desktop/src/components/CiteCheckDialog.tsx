@@ -7,7 +7,7 @@
 // the text never cites. Each reference opens its note. Nothing is
 // changed: the check only reads the text and the library.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Button, Dialog, List, ListItem, Progress, Select } from "../ui";
+import { Alert, Button, Dialog, List, ListItem, ListRow, Progress, Select } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import { useT, type I18n } from "../i18n";
@@ -85,6 +85,9 @@ export function CiteCheckDialog({
   const [folder, setFolder] = useState(NO_FOLDER);
   const [check, setCheck] = useState<CitationCheck | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Whether the folders could not be read, and a counter to read them again.
+  const [foldersFailed, setFoldersFailed] = useState(false);
+  const [foldersTry, setFoldersTry] = useState(0);
   // Only the newest check is shown: a slower one for another folder is dropped.
   const runs = useRef(0);
 
@@ -92,14 +95,21 @@ export function CiteCheckDialog({
   useEffect(() => {
     if (!open) return;
     let live = true;
+    setFoldersFailed(false);
     api.folders().then(
       (f) => live && setFolders(f),
-      () => live && setFolders([]),
+      () => {
+        if (!live) return;
+        // The check of the text still stands; only the folder list is
+        // missing, so say so and offer to read it again.
+        setFolders([]);
+        setFoldersFailed(true);
+      },
     );
     return () => {
       live = false;
     };
-  }, [api, open]);
+  }, [api, open, foldersTry]);
 
   // The check, at each opening and for each folder chosen. The text is read
   // when the check starts: what was typed up to the click.
@@ -174,6 +184,14 @@ export function CiteCheckDialog({
         options={options}
         style={{ width: "100%", marginBottom: 16 }}
       />
+      {foldersFailed && (
+        <Alert severity="warning" style={{ marginBottom: 16 }}>
+          {t("citecheck:folders_error")}{" "}
+          <Button variant="text" onClick={() => setFoldersTry((n) => n + 1)}>
+            {t("citecheck:retry")}
+          </Button>
+        </Alert>
+      )}
       {error && <Alert severity="error">{error}</Alert>}
       {!check && !error && <Progress kind="circular" size={24} aria-label={t("citecheck:checking")} />}
       {check && (
@@ -196,7 +214,7 @@ export function CiteCheckDialog({
               <h3 className="qn-text" style={HEADING}>{t("citecheck:unknown")}</h3>
               <List>
                 {check.unknown.map((u) => (
-                  <ListItem
+                  <ListRow
                     key={u.key}
                     dense
                     headline={u.key}

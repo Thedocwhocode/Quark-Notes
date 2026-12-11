@@ -12,6 +12,8 @@
 //! sold by the ABNT and is not copied here). Authorship is not asked for:
 //! a work without a known author enters by its title, as the norm allows.
 
+use std::collections::HashMap;
+
 use crate::{Kind, Reference, normalize_doi};
 
 /// One `.cite` in the text: the key and the line it is on, counted from 1.
@@ -65,102 +67,154 @@ impl Field {
     }
 }
 
-/// How many lines a `.cite {` may run over before its `}`. A brace still
-/// open after that is taken for a typo, not a long list of keys.
+/// How many lines a `.cite {` may run over, counting its own, before its
+/// `}`. A brace still open after that is taken for a typo, not a long list
+/// of keys.
 const MAX_CITE_LINES: usize = 10;
 
 /// Every `.cite {...}` key in `text`, in order, with the line its `.cite`
-/// is on. Keys inside code are left out: fenced blocks (``` or ~~~,
-/// indented at most three spaces, also inside a `>` quote), indented code
-/// (four spaces after a blank line, outside a list) and inline code. So is
+/// is on. The text is read block by block, the way the engine does:
+/// fenced code (``` or ~~~, indented at most three spaces, also after a
+/// list marker or inside a `>` quote, where it ends with the quote),
+/// indented code (four spaces after a blank line, outside a list) and
+/// inline code (also across the lines of a paragraph) are left out. So is
 /// an escaped `\.cite` or a `.cite` glued to a word ("x.cite"), which
 /// Quarkdown does not read as a call either. Blank keys between commas
 /// are skipped. A brace may close on a later line of the same paragraph;
-/// an inline code span that crosses a line is not followed.
+/// a blank line, a new block (a list item, a heading, a quote, a fence) or
+/// [`MAX_CITE_LINES`] lines drop it.
 pub fn cite_uses(text: &str) -> Vec<CiteUse> {
     let mut out = Vec::new();
-    // The opening fence of the code block we are in: its character and
-    // length, since only a fence as long, of the same character, closes it.
-    let mut fence: Option<(char, usize)> = None;
-    // Whether that fence was opened inside a `>` quote: the block then ends
-    // with the quote, closed or not.
-    let mut fence_quoted = false;
+    // The fenced code block we are in.
+    let mut fence: Option<Fence> = None;
     // Inside an indented code block, and whether the line before was blank
     // (indented code only starts after one, or at the top of the text).
     let mut indented = false;
     let mut after_blank = true;
     // Inside a list, where an indented line is the item's text, not code.
     let mut in_list = false;
-    // A `.cite {` whose brace has not closed yet: its line, the keys read
-    // so far and how many lines it has run over.
-    let mut pending: Option<(usize, String, usize)> = None;
+    // The paragraph being gathered, read for calls when it ends.
+    let mut para = Paragraph::default();
     for (i, raw) in text.lines().enumerate() {
         let line = strip_quote(raw);
         let quoted = line.len() < raw.len();
-        let blank = line.trim().is_empty();
+        let trimmed = line.trim_start();
         let ind = indent(line);
-        let opens = (ind <= 3).then(|| fence_of(line.trim_start())).flatten();
-        if fence.is_some() && fence_quoted && !quoted {
+        if let Some(f) = &fence {
+            // A fence opened in a quote ends with the quote, closed or not.
+            if !(f.quoted && !quoted) {
+                if ind <= f.base + 3 && f.closed_by(trimmed) {
+                    fence = None;
+                }
+                continue;
+            }
             fence = None;
         }
-        if let Some(f) = fence {
-            if let Some(open) = opens
-                && open.0 == f.0
-                && open.1 >= f.1
-                && line.trim_start()[open.1..].trim().is_empty()
-            {
-                fence = None;
-            }
-            continue;
-        }
-        if blank {
-            pending = None;
+        if trimmed.is_empty() {
+            para.flush(&mut out);
             after_blank = true;
             continue;
         }
-        if opens.is_some() {
-            fence = opens;
-            fence_quoted = quoted;
-            pending = None;
+        let marker = if ind <= 3 { list_marker(trimmed) } else { None };
+        // A fence opens on the line itself, or right after a list marker.
+        let opens = (ind <= 3 || in_list)
+            .then(|| fence_open(trimmed).map(|f| (f, ind)))
+            .flatten()
+            .or_else(|| marker.and_then(|w| fence_open(&trimmed[w..]).map(|f| (f, ind + w))));
+        if let Some(((ch, len), base)) = opens {
+            para.flush(&mut out);
+            fence = Some(Fence {
+                ch,
+                len,
+                base,
+                quoted,
+            });
+            in_list |= marker.is_some();
             indented = false;
             after_blank = false;
             continue;
         }
-        let marker = ind <= 3 && list_marker(line.trim_start());
-        if marker {
+        if marker.is_some() {
             in_list = true;
         } else if ind < 2 && after_blank {
             in_list = false;
         }
-        indented = ind >= 4 && !in_list && pending.is_none() && (indented || after_blank);
+        // Indented code cannot break into a paragraph.
+        indented = ind >= 4 && !in_list && para.is_empty() && (indented || after_blank);
         after_blank = false;
         if indented {
             continue;
         }
-        let mut rest = line;
-        if let Some((at, mut body, n)) = pending.take() {
-            body.push(' ');
-            match line.find('}') {
-                Some(end) => {
-                    body.push_str(&line[..end]);
-                    out.extend(split_keys(&body).map(|key| CiteUse { key, line: at }));
-                    rest = &line[end + 1..];
-                }
-                None if n < MAX_CITE_LINES => {
-                    body.push_str(line);
-                    pending = Some((at, body, n + 1));
-                    continue;
-                }
-                None => {}
-            }
+        let heading = ind <= 3 && atx_heading(trimmed);
+        if marker.is_some() || heading || (quoted && !para.quoted) {
+            para.flush(&mut out);
         }
-        let (keys, open) = cites_in_line(rest);
-        for key in keys {
-            out.push(CiteUse { key, line: i + 1 });
+        para.push(line, i + 1, quoted);
+        if heading {
+            para.flush(&mut out);
         }
-        pending = open.map(|body| (i + 1, body, 1));
     }
+    para.flush(&mut out);
     out
+}
+
+/// An open fenced code block: its character, its length (only a fence as
+/// long, of the same character, closes it), the column its content starts
+/// at, and whether it was opened inside a `>` quote.
+struct Fence {
+    ch: char,
+    len: usize,
+    base: usize,
+    quoted: bool,
+}
+
+impl Fence {
+    /// Whether the (unindented) line closes this block.
+    fn closed_by(&self, trimmed: &str) -> bool {
+        fence_of(trimmed)
+            .is_some_and(|(c, n)| c == self.ch && n >= self.len && trimmed[n..].trim().is_empty())
+    }
+}
+
+/// The lines of one paragraph joined by newlines, with where each line
+/// starts in the joined text and its number in the note.
+#[derive(Default)]
+struct Paragraph {
+    text: String,
+    starts: Vec<(usize, usize)>,
+    /// Whether it began inside a `>` quote.
+    quoted: bool,
+}
+
+impl Paragraph {
+    /// Whether no line has been gathered yet.
+    fn is_empty(&self) -> bool {
+        self.starts.is_empty()
+    }
+
+    /// Adds one line (its quote markers already gone) and its number.
+    fn push(&mut self, line: &str, number: usize, quoted: bool) {
+        if self.is_empty() {
+            self.quoted = quoted;
+        } else {
+            self.text.push('\n');
+        }
+        self.starts.push((self.text.len(), number));
+        self.text.push_str(line);
+    }
+
+    /// Reads the calls of the paragraph into `out` and starts a new one.
+    fn flush(&mut self, out: &mut Vec<CiteUse>) {
+        for (key, at) in cites_in_block(&self.text) {
+            let k = self.starts.partition_point(|(start, _)| *start <= at) - 1;
+            out.push(CiteUse {
+                key,
+                line: self.starts[k].1,
+            });
+        }
+        self.text.clear();
+        self.starts.clear();
+    }
 }
 
 /// The keys between commas in `body`, trimmed, blanks left out.
@@ -197,86 +251,119 @@ fn indent(line: &str) -> usize {
     col
 }
 
-/// Whether the (unindented) line starts a list item: "- ", "* ", "+ " or
-/// a number with "." or ")" before a space, or alone on the line.
-fn list_marker(t: &str) -> bool {
-    let after = |r: &str| r.is_empty() || r.starts_with([' ', '\t']);
-    if let Some(r) = t.strip_prefix(['-', '*', '+']) {
-        return after(r);
+/// If the (unindented) line starts a list item ("- ", "* ", "+ ", or a
+/// number with "." or ")"), how many bytes the marker and the spaces after
+/// it take; a marker must be followed by a space or end the line.
+fn list_marker(t: &str) -> Option<usize> {
+    let width = |m: usize| {
+        let rest = &t[m..];
+        let gap = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+        (rest.is_empty() || gap > 0).then_some(m + gap)
+    };
+    if t.starts_with(['-', '*', '+']) {
+        return width(1);
     }
     let digits = t.bytes().take_while(u8::is_ascii_digit).count();
-    (1..=9).contains(&digits) && t[digits..].strip_prefix(['.', ')']).is_some_and(after)
+    let numbered = (1..=9).contains(&digits) && t[digits..].starts_with(['.', ')']);
+    numbered.then(|| width(digits + 1)).flatten()
 }
 
-/// The fence a line opens or closes with (three or more ` or ~), if any.
+/// Whether the (unindented) line is an ATX heading: one to six `#` and a
+/// space, or nothing after them.
+fn atx_heading(t: &str) -> bool {
+    let n = t.bytes().take_while(|b| *b == b'#').count();
+    (1..=6).contains(&n) && (t.len() == n || t[n..].starts_with([' ', '\t']))
+}
+
+/// The run of three or more ` or ~ a line starts with, if any.
 fn fence_of(trimmed: &str) -> Option<(char, usize)> {
     let c = trimmed.chars().next().filter(|c| *c == '`' || *c == '~')?;
     let n = trimmed.chars().take_while(|x| *x == c).count();
     (n >= 3).then_some((c, n))
 }
 
-/// The keys of every `.cite {...}` on one line outside inline code, and
-/// what follows a last `.cite {` whose brace does not close on the line.
-fn cites_in_line(line: &str) -> (Vec<String>, Option<String>) {
-    const CALL: &str = ".cite";
-    let bytes = line.as_bytes();
-    let mut keys = Vec::new();
-    let mut i = 0;
-    // Inside an inline code span, and how many backticks opened it.
-    let mut code: Option<usize> = None;
-    while i < bytes.len() {
-        if bytes[i] == b'`' {
-            let run = bytes[i..].iter().take_while(|b| **b == b'`').count();
-            code = match code {
-                // A run opens a span only if a run as long closes it later on
-                // the line; a lone backtick is plain text, as in CommonMark.
-                None if closes_later(&bytes[i + run..], run) => Some(run),
-                None => None,
-                Some(n) if n == run => None,
-                open => open,
-            };
-            i += run;
-            continue;
-        }
-        if code.is_none() && line[i..].starts_with(CALL) {
-            let before = line[..i].chars().next_back();
-            let glued = before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '\\');
-            let after = &line[i + CALL.len()..];
-            // ".cite" is the whole name: ".citea" is another function.
-            let whole = !after.chars().next().is_some_and(char::is_alphanumeric);
-            if !glued && whole {
-                let rest = after.trim_start_matches([' ', '\t']);
-                if let Some(body) = rest.strip_prefix('{') {
-                    let Some(end) = body.find('}') else {
-                        return (keys, Some(body.to_owned()));
-                    };
-                    keys.extend(split_keys(&body[..end]));
-                    i = line.len() - body.len() + end + 1;
-                    continue;
-                }
-            }
-        }
-        // Step one whole character, so slicing stays on a boundary.
-        i += line[i..].chars().next().map_or(1, char::len_utf8);
-    }
-    (keys, None)
+/// The fence a line opens with: a backtick fence whose info string holds
+/// a backtick is no fence, as in the engine and in CommonMark.
+fn fence_open(trimmed: &str) -> Option<(char, usize)> {
+    let (c, n) = fence_of(trimmed)?;
+    (c == '~' || !trimmed[n..].contains('`')).then_some((c, n))
 }
 
-/// Whether `rest` holds a run of exactly `n` backticks.
-fn closes_later(rest: &[u8], n: usize) -> bool {
+/// Each `.cite {...}` key of one paragraph outside inline code, with the
+/// byte where its `.cite` starts. A run of backticks opens a code span
+/// only when a later run exactly as long closes it; one escaped by a
+/// backslash loses its first backtick, and a lone run is plain text.
+fn cites_in_block(text: &str) -> Vec<(String, usize)> {
+    let bytes = text.as_bytes();
+    // Every run of backticks, and for each length the last run that long,
+    // so whether a closer follows is one look-up, not a scan.
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let mut last: HashMap<usize, usize> = HashMap::new();
     let mut i = 0;
-    while i < rest.len() {
-        if rest[i] == b'`' {
-            let run = rest[i..].iter().take_while(|b| **b == b'`').count();
-            if run == n {
-                return true;
-            }
-            i += run;
+    while i < bytes.len() {
+        if bytes[i] == b'`' {
+            let n = bytes[i..].iter().take_while(|b| **b == b'`').count();
+            last.insert(n, runs.len());
+            runs.push((i, n));
+            i += n;
         } else {
             i += 1;
         }
     }
-    false
+    let mut out = Vec::new();
+    let mut plain = 0;
+    let mut r = 0;
+    while r < runs.len() {
+        let (start, n) = runs[r];
+        cites_in_plain(text, plain, start, &mut out);
+        let slashes = bytes[..start]
+            .iter()
+            .rev()
+            .take_while(|b| **b == b'\\')
+            .count();
+        let open = n - slashes % 2;
+        plain = start + n;
+        r += 1;
+        if open > 0 && last.get(&open).is_some_and(|&j| j >= r) {
+            // Skip to the closer: the first later run exactly as long.
+            while runs[r].1 != open {
+                r += 1;
+            }
+            plain = runs[r].0 + open;
+            r += 1;
+        }
+    }
+    cites_in_plain(text, plain, text.len(), &mut out);
+    out
+}
+
+/// The `.cite {...}` keys in `text[from..to]`, a stretch with no code.
+fn cites_in_plain(text: &str, from: usize, to: usize, out: &mut Vec<(String, usize)>) {
+    const CALL: &str = ".cite";
+    let mut i = from;
+    while let Some(found) = text[i..to].find(CALL) {
+        let at = i + found;
+        i = at + CALL.len();
+        let before = text[..at].chars().next_back();
+        let glued = before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '\\');
+        let after = &text[i..to];
+        // ".cite" is the whole name: ".citea" is another function.
+        let whole = !after.chars().next().is_some_and(char::is_alphanumeric);
+        if glued || !whole {
+            continue;
+        }
+        let Some(body) = after.trim_start_matches([' ', '\t']).strip_prefix('{') else {
+            continue;
+        };
+        let Some(end) = body.find('}') else {
+            continue;
+        };
+        let keys = &body[..end];
+        if keys.matches('\n').count() < MAX_CITE_LINES {
+            out.extend(split_keys(keys).map(|k| (k, at)));
+            i = to - body.len() + end + 1;
+        }
+    }
 }
 
 /// The fields the ABNT asks of `r` that it lacks, in a fixed order.
@@ -344,8 +431,17 @@ pub fn missing_fields(r: &Reference) -> Vec<Field> {
             need(!dated, Field::Issued);
         }
     }
-    // A work read at an address carries the day it was read.
-    need(!blank(&r.url) && !extra("accessed"), Field::Accessed);
+    // A work read at an address carries the day it was read: a date that
+    // can be read, or one written out by hand, not an empty object.
+    let accessed = r.extra.get("accessed").is_some_and(|v| {
+        let written = |s: &str| !s.trim().is_empty();
+        crate::csl::csl_date(v).is_some()
+            || v.as_str().is_some_and(written)
+            || ["literal", "raw"]
+                .iter()
+                .any(|k| v.get(*k).and_then(|x| x.as_str()).is_some_and(written))
+    });
+    need(!blank(&r.url) && !accessed, Field::Accessed);
     out
 }
 
@@ -432,6 +528,50 @@ mod tests {
         assert!(keys(&long).is_empty());
         let fits = format!(".cite {{a,\n{}b}}", "x,\n".repeat(MAX_CITE_LINES - 2));
         assert_eq!(keys(&fits).last(), Some(&("b".into(), 1)));
+        // Closing on line ten counts; on line eleven it is a typo.
+        let late = format!(".cite {{a,\n{}b}}", "x,\n".repeat(MAX_CITE_LINES - 1));
+        assert!(keys(&late).is_empty());
+    }
+
+    #[test]
+    fn a_new_block_drops_an_open_brace() {
+        // A list item, a heading or a quote that starts ends the paragraph.
+        assert!(keys(".cite {a,\n- b}").is_empty());
+        assert!(keys("# .cite {a,\nb}").is_empty());
+        assert!(keys(".cite {a,\n> b}").is_empty());
+        // A quoted paragraph may go on unquoted (a lazy line).
+        assert_eq!(keys("> .cite {a,\nb}").len(), 2);
+    }
+
+    #[test]
+    fn fences_in_list_items_hide_their_calls() {
+        let text = "- ```\n  .cite {in}\n  ```\n.cite {out}";
+        assert_eq!(keys(text), vec![("out".into(), 4)]);
+        let numbered = "1. ~~~\n   .cite {x}\n   ~~~\n- .cite {y}";
+        assert_eq!(keys(numbered), vec![("y".into(), 4)]);
+        // In a list, a fence indented to the item's text opens too.
+        let nested = "- item\n\n    ```\n    .cite {f}\n    ```\n.cite {z}";
+        assert_eq!(keys(nested), vec![("z".into(), 6)]);
+    }
+
+    #[test]
+    fn inline_code_follows_escapes_and_spans_lines() {
+        // A code span may run over two lines of a paragraph.
+        assert_eq!(
+            keys("a `code\n.cite {hid}` b .cite {s}"),
+            vec![("s".into(), 2)]
+        );
+        // An escaped backtick is a plain one, so it opens nothing.
+        assert_eq!(keys("\\` .cite {e} ` .cite {f}`"), vec![("e".into(), 1)]);
+        // Many lone backticks are read in one pass.
+        assert!(keys(&"`a ".repeat(50_000)).is_empty());
+    }
+
+    #[test]
+    fn a_backtick_in_the_info_string_makes_no_fence() {
+        assert_eq!(keys("``` a`b\n.cite {x}"), vec![("x".into(), 2)]);
+        // A tilde fence may hold one.
+        assert!(keys("~~~ a`b\n.cite {t}\n~~~").is_empty());
     }
 
     #[test]
@@ -516,6 +656,19 @@ mod tests {
         assert_eq!(missing_fields(&page), vec![Field::Address]);
         page.url = "https://example.org".into();
         assert_eq!(missing_fields(&page), vec![Field::Accessed]);
+        // An empty or unreadable access day is no day.
+        for none in [
+            json!({}),
+            json!({"date-parts": [[]]}),
+            json!({"raw": " "}),
+            json!(""),
+        ] {
+            page.extra.insert("accessed".into(), none);
+            assert_eq!(missing_fields(&page), vec![Field::Accessed]);
+        }
+        page.extra
+            .insert("accessed".into(), json!({"literal": "1 dez. 2026"}));
+        assert!(missing_fields(&page).is_empty());
         page.extra
             .insert("accessed".into(), json!({"date-parts": [[2026, 12, 1]]}));
         assert!(missing_fields(&page).is_empty());
@@ -534,6 +687,9 @@ mod tests {
         r.extra
             .insert("issued".into(), json!({"literal": "no prelo"}));
         assert!(missing_fields(&r).is_empty());
+        // A blank one is no date.
+        r.extra.insert("issued".into(), json!({"literal": "  "}));
+        assert_eq!(missing_fields(&r), vec![Field::Issued]);
 
         let mut c = article();
         c.kind = Kind::Conference;

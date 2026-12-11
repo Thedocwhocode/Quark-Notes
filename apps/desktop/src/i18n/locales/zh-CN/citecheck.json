@@ -5,6 +5,8 @@
   "folder": "与文件夹比较",
   "folder_none": "不选文件夹",
   "folder_outside": "不在文件夹中的笔记",
+  "folders_error": "无法读取文件夹；文本的检查结果仍然有效。",
+  "retry": "重试",
   "checking": "正在检查参考文献",
   "none": "文中没有任何 .cite {键} 引用。",
   "summary": "{{uses}}，{{keys}}。",

@@ -76,6 +76,17 @@ export function ListItem({
     >
       <md-focus-ring />
       <md-ripple disabled={disabled} />
+      <RowContent start={start} headline={headline} supporting={supporting} end={end}>
+        {children}
+      </RowContent>
+    </div>
+  );
+}
+
+/** The inside of a row, shared by the clickable and the static one. */
+function RowContent({ start, headline, supporting, end, children }: Pick<ListItemProps, "start" | "headline" | "supporting" | "end" | "children">) {
+  return (
+    <>
       {start && <span className="qn-list-start">{start}</span>}
       {children ?? (
         <span className="qn-list-text">
@@ -84,6 +95,31 @@ export function ListItem({
         </span>
       )}
       {end && <span className="qn-list-end">{end}</span>}
+    </>
+  );
+}
+
+/**
+ * A row that only shows something: the same layout as a ListItem, but no
+ * button role, tab stop or ripple, and its text can be selected and copied.
+ */
+export function ListRow({
+  start,
+  headline,
+  supporting,
+  end,
+  children,
+  dense,
+  className,
+  style,
+  "data-testid": testId,
+}: Pick<ListItemProps, "start" | "headline" | "supporting" | "end" | "children" | "dense" | "className" | "style" | "data-testid">) {
+  const classes = ["qn-list-item", "qn-static", dense ? "qn-dense" : "", className ?? ""].join(" ").trim();
+  return (
+    <div className={classes} style={style} data-testid={testId}>
+      <RowContent start={start} headline={headline} supporting={supporting} end={end}>
+        {children}
+      </RowContent>
     </div>
   );
 }

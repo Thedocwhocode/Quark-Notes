@@ -5,6 +5,8 @@
   "folder": "Comparar con la carpeta",
   "folder_none": "Ninguna carpeta",
   "folder_outside": "Notas fuera de carpetas",
+  "folders_error": "No se pudieron leer las carpetas; la revisión del texto sigue valiendo.",
+  "retry": "Intentar de nuevo",
   "checking": "Revisando las referencias",
   "none": "El texto no tiene ninguna cita .cite {clave}.",
   "summary": "{{uses}}, {{keys}}.",

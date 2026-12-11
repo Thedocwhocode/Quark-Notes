@@ -5,6 +5,8 @@
   "folder": "Compare with folder",
   "folder_none": "No folder",
   "folder_outside": "Notes outside folders",
+  "folders_error": "The folders could not be read; the check of the text still stands.",
+  "retry": "Try again",
   "checking": "Checking the references",
   "none": "The text has no .cite {key} citation.",
   "summary": "{{uses}}, {{keys}}.",

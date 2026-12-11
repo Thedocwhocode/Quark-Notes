@@ -5,6 +5,8 @@
   "folder": "Comparar com a pasta",
   "folder_none": "Nenhuma pasta",
   "folder_outside": "Notas fora de pastas",
+  "folders_error": "Não foi possível ler as pastas; a conferência do texto continua valendo.",
+  "retry": "Tentar de novo",
   "checking": "Conferindo as referências",
   "none": "O texto não tem nenhuma citação .cite {chave}.",
   "summary": "{{uses}}, {{keys}}.",
