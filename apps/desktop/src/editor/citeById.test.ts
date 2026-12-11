@@ -104,6 +104,16 @@ describe("citing by identifier", () => {
     expect(d.find).not.toHaveBeenCalled();
   });
 
+  it("finds a token of any length, and never a tail of a longer word", async () => {
+    const { d } = deps(known);
+    const huge = `10.5555/${"a".repeat(5000)}`;
+    expect((await offer(editor(`Ver @doi:${huge}`), d))!.options).toHaveLength(1);
+    expect(d.find).toHaveBeenCalledWith("doi", huge);
+    // "x@doi:…" is not a token, however far back the "x" is.
+    expect(await offer(editor(`Ver x@doi:${huge}`), d)).toBeNull();
+    expect(await offer(editor(`x@doi:10.5555/${"a".repeat(1010)}`), d)).toBeNull();
+  });
+
   it("finds a token longer than the editor's usual look-back", async () => {
     const { d } = deps(known);
     const id = `10.5555/${"a".repeat(300)}`;

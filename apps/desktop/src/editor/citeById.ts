@@ -13,7 +13,7 @@
  * when it is still there, unchanged.
  */
 import type { Completion, CompletionContext, CompletionResult } from "@codemirror/autocomplete";
-import { StateEffect, StateField } from "@codemirror/state";
+import { StateEffect, StateField, type EditorState } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import type { CiteIdKind, CitedReference, IdService } from "../lib/types";
 
@@ -56,18 +56,38 @@ export interface CiteIdDeps {
 // typing instead of running on each keystroke of a long DOI.
 const PAUSE_MS = 250;
 
-// `@doi:` or `@pmid:` at the start of a line or after a space, up to the cursor.
-const TOKEN = /(?:^|\s)@(doi|pmid):(\S+)$/i;
-// How far back on the line a token is looked for: far more than any DOI
-// the vault takes, and it keeps a very long line from being scanned on
-// each keystroke.
-const LOOK_BACK = 4096;
+// A whole word that is `@doi:` or `@pmid:` and an identifier.
+const TOKEN = /^@(doi|pmid):(\S+)$/i;
+// How much of the line is read at a time while looking back for the
+// space before the cursor's word.
+const CHUNK = 1024;
 // A DOI as typed: "10.", the registrant and a suffix, after at most a
 // link or "doi:" prefix. The vault checks it fully; this keeps an offer
 // away from what can never be one.
 const DOI = /^(?:https?:\/\/)?(?:www\.)?(?:dx\.)?(?:doi\.org\/)?(?:doi:)?10\.\d{4,9}(?:\.\d+)*\/\S+$/i;
 // A PMID: up to nine digits, no leading zero.
 const PMID = /^[1-9]\d{0,8}$/;
+
+/**
+ * The word that ends at `pos`: from the line's start or the last space
+ * before `pos`, up to `pos`. It is read back in chunks, so the work grows
+ * with the word, never with the rest of the line, and a word of any length
+ * is found whole.
+ */
+function wordBefore(state: EditorState, pos: number): { from: number; text: string } {
+  const line = state.doc.lineAt(pos);
+  let from = pos;
+  while (from > line.from) {
+    const start = Math.max(line.from, from - CHUNK);
+    const space = state.sliceDoc(start, from).search(/\s\S*$/);
+    if (space >= 0) {
+      from = start + space + 1;
+      break;
+    }
+    from = start;
+  }
+  return { from, text: state.sliceDoc(from, pos) };
+}
 
 /** Whether `id` can be a `kind` at all, checked before anything is asked. */
 export function plausibleId(kind: CiteIdKind, id: string): boolean {
@@ -128,13 +148,10 @@ export function forgetCiteToken(view: EditorView): void {
 export function citeIdSource(deps: CiteIdDeps) {
   return async (ctx: CompletionContext): Promise<CompletionResult | null> => {
     if (ctx.state.readOnly) return null;
-    // The line up to the cursor (matchBefore would look only 250 characters back).
-    const line = ctx.state.doc.lineAt(ctx.pos);
-    const start = Math.max(line.from, ctx.pos - LOOK_BACK);
-    const before = ctx.state.sliceDoc(start, ctx.pos);
-    const parts = TOKEN.exec(before);
+    // The cursor's whole word (matchBefore would look only 250 characters back).
+    const { from, text: token } = wordBefore(ctx.state, ctx.pos);
+    const parts = TOKEN.exec(token);
     if (!parts) return null;
-    const at = parts.index + parts[0].indexOf("@");
     const kind = parts[1].toLowerCase() as CiteIdKind;
     const id = parts[2];
     if (!plausibleId(kind, id)) return null;
@@ -150,8 +167,6 @@ export function citeIdSource(deps: CiteIdDeps) {
       return null;
     }
     if (ctx.aborted) return null;
-    const from = start + at;
-    const token = before.slice(at);
     if (found) {
       const option: Completion = {
         label: token,
