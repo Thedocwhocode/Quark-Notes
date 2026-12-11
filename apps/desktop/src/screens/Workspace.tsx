@@ -861,8 +861,13 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onImported={() => void loadNotes()}
         onChanged={(updated) => {
           // Notes Zotero updated: their open editors read the new record,
-          // as after a change from another device.
-          if (updated?.length) setRemote((r) => bumped(r, updated));
+          // as after a change from another device. With no list (a failed
+          // import, which may have updated notes before it stopped), the
+          // open note reads itself again: a reread of an unchanged note is
+          // harmless, a stale editor is not.
+          const open = selectedRef.current;
+          const reread = updated ?? (open ? [open] : []);
+          if (reread.length > 0) setRemote((r) => bumped(r, reread));
           void loadNotes();
         }}
         left={references ? (leftBehind[references.folder.id] ?? []) : []}

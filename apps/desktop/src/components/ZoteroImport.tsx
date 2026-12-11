@@ -60,7 +60,8 @@ export function ZoteroImport({
   /**
    * After an import that added or changed notes, or that failed (it may have
    * written some notes before it stopped). `updated` names the notes whose
-   * text changed, so their open editors reread them.
+   * text changed, so their open editors reread them; it is left out after a
+   * failure, when which notes changed is not known.
    */
   onChanged: (updated?: string[]) => void;
   /** Notes a failed import could not trash, as the file import hands them on. */

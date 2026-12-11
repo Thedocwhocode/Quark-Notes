@@ -56,7 +56,8 @@ export function ReferencesDialog({
   /**
    * After an import that changed the folder without adding notes to show:
    * one that failed but left notes, or a Zotero import. `updated` names the
-   * notes whose text changed, so their open editors reread them.
+   * notes whose text changed, so their open editors reread them; it is left
+   * out when that is not known (after a failure).
    */
   onChanged?: (updated?: string[]) => void;
   /**

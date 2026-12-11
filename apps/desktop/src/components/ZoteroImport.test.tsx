@@ -113,7 +113,8 @@ describe("zotero import", () => {
   it("reloads the folder after any failed import, even with no notes left behind", async () => {
     // A write failed after some notes were already brought up to date.
     const { onChanged, onLeft } = await failImport({ code: "engine" });
-    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+    // Which notes changed is not known, so no list goes with it.
+    await waitFor(() => expect(onChanged).toHaveBeenCalledWith());
     expect(onLeft).not.toHaveBeenCalled();
     expect(await screen.findByShadowText(t("errors:engine"))).toBeTruthy();
   });
