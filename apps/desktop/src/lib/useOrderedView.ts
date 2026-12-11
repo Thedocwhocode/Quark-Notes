@@ -49,9 +49,11 @@ export function useOrderedView<V, Op>({
   // Counts loads started, so only the newest may show what it read: reads
   // can come back out of order.
   const loads = useRef(0);
-  // Counts saves the vault refused, so `flush` can tell whether one failed
-  // while it waited.
-  const refused = useRef(0);
+  // Set when the vault refuses a save, and cleared only once a read of the
+  // note is shown (the screen then holds exactly what the vault keeps), so
+  // `flush` refuses an export from the refusal until that recovery read
+  // lands, whether the refusal came before or during the wait.
+  const failed = useRef(false);
   // Read through a ref, so a new function each render starts no new writer.
   const reloadRef = useRef(reloadAfter);
   reloadRef.current = reloadAfter;
@@ -71,6 +73,7 @@ export function useOrderedView<V, Op>({
         const fresh = await read(noteId);
         if (!alive.current || mine !== loads.current) return;
         if (!w || (!w.pending && w.version === before)) {
+          failed.current = false;
           setView(fresh);
           return;
         }
@@ -88,7 +91,7 @@ export function useOrderedView<V, Op>({
         if (reloadRef.current?.(ops)) void load();
       },
       (e) => {
-        refused.current += 1;
+        failed.current = true;
         setError(errorText(e));
         void load();
       },
@@ -115,12 +118,12 @@ export function useOrderedView<V, Op>({
   );
 
   /** Resolves once every change made so far is stored: `true`, or `false`
-   * when the vault refused one meanwhile (its error is already shown), so
-   * an export never goes out without an edit the screen showed. */
+   * when the vault refused one and the note has not been read back since
+   * (its error is already shown), so an export never goes out with content
+   * other than what the screen showed. */
   const flush = useCallback(async () => {
-    const before = refused.current;
     await writer.current?.flush();
-    return refused.current === before;
+    return !failed.current;
   }, []);
 
   return { view, error, setError, write, flush };

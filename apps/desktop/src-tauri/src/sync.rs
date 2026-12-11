@@ -104,6 +104,10 @@ pub(crate) struct SyncState {
     status: Status,
     base: Option<BaseInfo>,
     notifier: Option<Notifier>,
+    /// How many times the client was told of a local change, client or not:
+    /// lets tests check that a change reaches sync, even a failed one.
+    #[cfg(test)]
+    pub(crate) pokes: usize,
 }
 
 impl Default for SyncState {
@@ -114,6 +118,8 @@ impl Default for SyncState {
             status: Status::Stopped,
             base: None,
             notifier: None,
+            #[cfg(test)]
+            pokes: 0,
         }
     }
 }
@@ -308,6 +314,10 @@ impl Backend {
 
     /// Tells the client something changed locally.
     pub(crate) fn poke(&self) {
+        #[cfg(test)]
+        {
+            self.sync_state().pokes += 1;
+        }
         if let Some(h) = self.handle() {
             h.poke();
         }
@@ -666,5 +676,30 @@ mod tests {
         assert_eq!(info.old_account_notice, None);
         assert_eq!(b.sync_info().unwrap().old_account_notice, None);
         assert_eq!(notice_in(&Status::Online), None);
+    }
+
+    /// A change that fails after writing part of its work (a note made, then
+    /// the step after it refused, as in a failed mind map conversion) still
+    /// tells sync, so what it left reaches the other devices.
+    #[test]
+    fn a_change_that_fails_after_writing_still_tells_sync() {
+        let (_dir, b) = synced_backend();
+        let before = b.sync_state().pokes;
+        let made = std::cell::RefCell::new(String::new());
+        let out: CmdResult<()> = b.change(|ws| {
+            *made.borrow_mut() = ws.create_note(None, qn_core::NoteKind::Doc)?.id;
+            Err(qn_core::CoreError::Invalid(
+                "the step after the note".into(),
+            ))
+        });
+        assert!(out.is_err());
+        assert_eq!(b.sync_state().pokes, before + 1);
+        let id = made.into_inner();
+        let notes = b.with(|ws| ws.notes(None)).unwrap();
+        assert!(notes.iter().any(|n| n.id == id), "the note it made stays");
+        // A change that succeeds tells sync too.
+        b.change(|ws| ws.create_note(None, qn_core::NoteKind::Doc))
+            .unwrap();
+        assert_eq!(b.sync_state().pokes, before + 2);
     }
 }

@@ -547,12 +547,13 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           key={n.id}
           {...keyedProps(n)}
           makeNote={(make) => {
-            // Taken before the note is made, so picking another note
-            // meanwhile keeps the new one listed instead of opening it.
+            // Taken before the editor's saves and the conversion, so picking
+            // another note meanwhile keeps the new one listed instead of
+            // opening it. `null` means a save was refused and nothing was made.
             const still = stamp();
-            return make().then((made) =>
-              showMade(made.id, made.folder_id, (opened) => (opened ? t("tools:made") : t("tools:made_listed")), still),
-            );
+            return make().then((made) => {
+              if (made) showMade(made.id, made.folder_id, (opened) => (opened ? t("tools:made") : t("tools:made_listed")), still);
+            });
           }}
         />
       </Suspense>

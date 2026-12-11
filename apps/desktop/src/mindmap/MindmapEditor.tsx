@@ -42,7 +42,8 @@ import {
 /** The mind map of note `noteId`. Another device's change comes in when
  * `remoteVersion` goes up; `readOnly` shows it (folds may still be opened,
  * on this screen only) without letting anything change. `makeNote` is
- * handed the call that makes a text note from the map's outline, so the
+ * handed the call that makes a text note from the map's outline (it first
+ * waits for the pending saves, and gives `null` if one was refused), so the
  * screen can tell whether the person moved on before it was made. */
 export function MindmapEditor({
   noteId,
@@ -59,7 +60,7 @@ export function MindmapEditor({
   readOnly?: boolean;
   onShare?: () => void;
   onPlayground?: () => void;
-  makeNote?: (make: () => Promise<NoteSummary>) => Promise<void>;
+  makeNote?: (make: () => Promise<NoteSummary | null>) => Promise<void>;
 }) {
   const api = useApi();
   const { t } = useT();
@@ -203,10 +204,12 @@ export function MindmapEditor({
       setError(errorText(e));
     }
   };
+  // The screen gets the whole job, waiting for the pending saves included,
+  // so it marks where the person was before anything waits: picking another
+  // note during the save or the conversion keeps the new note listed.
   const toNote = async () => {
     try {
-      if (!(await flush())) return;
-      await makeNote?.(() => api.mindmapToNote(noteId));
+      await makeNote?.(async () => ((await flush()) ? api.mindmapToNote(noteId) : null));
     } catch (e) {
       setError(errorText(e));
     }

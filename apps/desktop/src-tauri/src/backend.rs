@@ -281,16 +281,18 @@ impl Backend {
         f(ws).map_err(user_error)
     }
 
-    /// Like `with`, for calls that change the vault: on success the sync
-    /// client is told to push.
+    /// Like `with`, for calls that change the vault. The sync client is told
+    /// to push afterwards even when the call failed: a call can fail after
+    /// writing part of its work (a note made and then sent to the trash,
+    /// as in a failed mind map conversion or reference import), and those
+    /// writes must reach the other devices too. A poke with nothing new
+    /// only schedules a look at what is waiting to be sent.
     pub(crate) fn change<T>(
         &self,
         f: impl FnOnce(&mut Workspace) -> qn_core::Result<T>,
     ) -> CmdResult<T> {
         let out = self.with(f);
-        if out.is_ok() {
-            self.poke();
-        }
+        self.poke();
         out
     }
 

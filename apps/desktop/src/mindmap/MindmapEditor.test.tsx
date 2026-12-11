@@ -33,7 +33,7 @@ function show(extra: Partial<Api> = {}, readOnly = false, map: MindmapView = MAP
         noteId="mm1"
         onSummary={onSummary}
         readOnly={readOnly}
-        makeNote={onCreated && ((make) => make().then(onCreated))}
+        makeNote={onCreated && ((make) => make().then((n) => void (n && onCreated(n))))}
       />
     </ApiContext.Provider>,
   );
@@ -250,6 +250,34 @@ describe("mind map note editor", () => {
     show({ mindmapToNote }, false, MAP, onCreated);
     fireEvent.click(await screen.findByShadowRole("button", { name: "Criar nota de texto com os tópicos" }));
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith(note));
+  });
+
+  it("hands the screen the note job before the pending save ends, and makes nothing if it is refused", async () => {
+    let refuse: (e: Error) => void = () => undefined;
+    const mindmapApply = vi.fn(() => new Promise<NoteSummary>((_ok, no) => (refuse = no)));
+    const mindmapToNote = vi.fn(() => Promise.resolve({ id: "n9" } as NoteSummary));
+    const results: (NoteSummary | null)[] = [];
+    // The screen's side: it is called at once (and takes its stamp there),
+    // then waits for the whole job.
+    const makeNote = vi.fn((make: () => Promise<NoteSummary | null>) => make().then((made) => void results.push(made)));
+    const api = fakeApi({ mindmapRead: vi.fn(() => Promise.resolve(MAP)), mindmapApply, mindmapToNote });
+    render(
+      <ApiContext.Provider value={api}>
+        <MindmapEditor noteId="mm1" onSummary={vi.fn()} makeNote={makeNote} />
+      </ApiContext.Provider>,
+    );
+    fireEvent.keyDown(await screen.findByShadowRole("treeitem", { name: "Dados" }), { key: "F2" });
+    const field = screen.getByShadowRole("textbox", { name: "Texto da ideia" });
+    fireEvent.change(field, { target: { value: "Achados" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(mindmapApply).toHaveBeenCalled());
+    fireEvent.click(screen.getByShadowRole("button", { name: "Criar nota de texto com os tópicos" }));
+    // The save is still pending, yet the screen already has the job.
+    await waitFor(() => expect(makeNote).toHaveBeenCalledTimes(1));
+    expect(results).toEqual([]);
+    refuse(new Error("disk full"));
+    await waitFor(() => expect(results).toEqual([null]));
+    expect(mindmapToNote).not.toHaveBeenCalled();
   });
 
   it("shows why a change was refused and the map as the vault keeps it", async () => {
