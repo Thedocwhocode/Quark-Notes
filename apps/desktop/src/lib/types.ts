@@ -13,7 +13,7 @@ export interface Folder {
   color: string | null;
 }
 
-export type NoteKind = "doc" | "canvas" | "table" | "mindmap";
+export type NoteKind = "doc" | "canvas" | "table" | "mindmap" | "dashboard";
 
 /** What a column of a table note holds (phase 11). */
 export type ColumnType = "text" | "number" | "date" | "select" | "check";
@@ -78,6 +78,49 @@ export type MindmapOp =
   | { op: "moveNode"; id: string; parent: string; after?: string }
   | { op: "removeNode"; id: string }
   | { op: "setFold"; id: string; fold: boolean };
+
+/** What a dashboard block shows (crates/qn-core/src/dashboard.rs). */
+export type BlockKind = "note" | "list" | "tasks" | "counter";
+
+/** The numbers a counter block can show. */
+export type CountKind = "notes" | "openTasks" | "dueWeek" | "doneWeek";
+
+/** What a block reads, by kind: which note, which folder and how many
+ * notes, nothing, which number. `null` means none chosen (a note) or the
+ * whole vault (a folder). */
+export type BlockSource =
+  | { note: string | null }
+  | { folder: string | null; limit: number }
+  | Record<string, never>
+  | { count: CountKind };
+
+/** One block of a dashboard: its size on the 12-column grid, its label
+ * (empty for the kind's own) and what it reads. */
+export interface DashBlock {
+  id: string;
+  kind: BlockKind;
+  w: number;
+  h: number;
+  title: string;
+  source: BlockSource;
+}
+
+/** A dashboard: its name and its blocks in reading order. */
+export interface DashboardView {
+  title: string;
+  blocks: DashBlock[];
+}
+
+/** One change to a dashboard; `after` places a block after that one
+ * (first when absent). */
+export type DashboardOp =
+  | { op: "setTitle"; title: string }
+  | { op: "addBlock"; id: string; kind: BlockKind; after?: string; w?: number; h?: number; source?: BlockSource }
+  | { op: "moveBlock"; id: string; after?: string }
+  | { op: "resize"; id: string; w: number; h: number }
+  | { op: "setBlockTitle"; id: string; title: string }
+  | { op: "setSource"; id: string; source: BlockSource }
+  | { op: "removeBlock"; id: string };
 
 export interface NoteSummary {
   id: string;

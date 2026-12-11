@@ -10,6 +10,8 @@ import type {
   QrLevel,
   MindmapOp,
   MindmapView,
+  DashboardOp,
+  DashboardView,
   AskAnswer,
   TableOp,
   TableView,
@@ -398,6 +400,10 @@ export const api = {
   mindmapOutline: (id: string) => invoke<string>("mindmap_outline", { id }),
   /** A new text note in the map's folder holding mind map `id` as an outline. */
   mindmapToNote: (id: string) => invoke<NoteSummary>("mindmap_to_note", { id }),
+  /** Dashboard note `id` as the editor shows it (phase 11). */
+  dashboardRead: (id: string) => invoke<DashboardView>("dashboard_read", { id }),
+  /** Saves `ops` on dashboard note `id` in order, as one change; a refused op saves none. */
+  dashboardApply: (id: string, ops: DashboardOp[]) => invoke<NoteSummary>("dashboard_apply", { id, ops }),
 
   functions: () => invoke<FunctionInfo[]>("engine_functions"),
   render: (source: string, doctype?: string) =>

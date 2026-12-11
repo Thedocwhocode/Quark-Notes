@@ -13,7 +13,8 @@
 // it a child; sliding it beside one makes it a sibling; folding a branch
 // tucks its cards behind their parent without taking them off the board.
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
-import { Alert, Icon, IconButton, Progress, Tooltip } from "../ui";
+import { Alert, Icon, IconButton, Tooltip } from "../ui";
+import { NoteLoading } from "../components/NoteLoading";
 import { focusTarget } from "../ui/Feedback";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
@@ -123,13 +124,7 @@ export function MindmapEditor({
   }, [readOnly]);
 
   if (!view || !shown || !drawing) {
-    return error ? (
-      <Alert severity="error" style={{ margin: 16 }}>
-        {error}
-      </Alert>
-    ) : (
-      <Progress kind="circular" size={24} aria-label={t("mindmap:loading")} style={{ margin: "auto" }} />
-    );
+    return <NoteLoading error={error} label={t("mindmap:loading")} />;
   }
 
   /** Moves the choice to `id` and, when the keyboard asked, focus with it. */

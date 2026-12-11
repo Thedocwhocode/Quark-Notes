@@ -11,6 +11,15 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.77: notas de panel
+
+- **Llegaron las notas de panel.** "Nuevo panel", en la lista de notas, abre una página en blanco donde arma su central: bloques lado a lado en una cuadrícula de 12 columnas, como fichas clavadas en un tablero de corcho sobre el escritorio. Cada bloque muestra una cosa y usted elige su ancho (1 a 12 columnas) y su alto (1 a 6 filas).
+- **Cuatro tipos de bloque.** "Nota" muestra una nota y la abre con un clic; "Notas recientes" lista las cambiadas por último, de una carpeta o de todas (3 a 20); "Tareas de la semana" trae las tareas abiertas de los próximos 7 días, con las atrasadas marcadas; "Número" cuenta notas, tareas abiertas, tareas de la semana o hechas en la semana. Útil para una página "Tesis" con el capítulo del momento, las lecturas recientes y lo que vence el viernes.
+- **Todo también con el teclado.** Con un bloque enfocado, Alt+flechas lo mueve, Alt+Mayús+flechas cambia su tamaño y Supr lo quita; el engranaje abre las opciones del bloque (nombre, qué mostrar, mover, redimensionar, quitar).
+- **El panel se actualiza solo.** Cuando una nota o una tarea cambia, aquí o en otro dispositivo, los bloques muestran el nuevo estado sin recargar.
+- **Dos dispositivos editando a la vez no pierden nada.** Cada bloque se guarda campo a campo en la bóveda: si un dispositivo cambia el nombre de un bloque y el otro su tamaño, ambos cambios quedan. Un bloque quitado sigue quitado, aunque el otro dispositivo lo haya tocado en el mismo instante.
+- **Todos los dispositivos y el servidor necesitan esta versión para sincronizar** (protocolo 18), porque una versión anterior no reconocería el nuevo tipo de nota.
+
 ### v0.9.76: códigos QR
 
 - **Llegó la pestaña Código QR.** En la barra lateral, debajo del Pomodoro, la pestaña "Código QR" convierte un enlace o un texto en un código que cualquier cámara de teléfono lee. El dibujo aparece mientras escribe, como un sello tallado al momento a partir de lo que hay en el campo.

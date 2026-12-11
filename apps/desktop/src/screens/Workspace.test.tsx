@@ -520,3 +520,22 @@ describe("an article's record beside the editor", () => {
     expect(screen.getAllByShadowText("Ficha do artigo")).toHaveLength(1);
   });
 });
+
+describe("a dashboard note", () => {
+  it("opens the note a block points to", async () => {
+    const board: NoteSummary = { ...note, id: "d1", title: "Semana", kind: "dashboard" };
+    const readNote = vi.fn((id: string) => Promise.resolve({ note: id === "d1" ? board : note, body: "", version: "v0" }));
+    const api = fakeApi({
+      ...unlocked,
+      notes: () => Promise.resolve([board, note]),
+      readNote,
+      tasksList: () => Promise.resolve({ tasks: [], projects: [], day: { start: "08:00", end: "18:00" }, focus_min: {} } as never),
+      dashboardRead: () =>
+        Promise.resolve({ title: "Semana", blocks: [{ id: "b", kind: "note", w: 4, h: 2, title: "", source: { note: "n1" } }] }),
+    });
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("Semana"));
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Abrir Pauta" }));
+    await waitFor(() => expect(readNote).toHaveBeenCalledWith("n1"));
+  });
+});

@@ -9,6 +9,7 @@ mod ask;
 mod attachment;
 mod cloud;
 mod cover;
+mod dashboard;
 mod doc;
 mod edits;
 mod error;
@@ -43,6 +44,10 @@ pub use cloud::{CloudChoice, MAX_CLOUD_KEY_BYTES, check_cloud_key};
 pub use cover::{
     COVER_ELEMENT, COVER_FIELDS, CoverChoice, CoverContext, CoverKind, CoverRequest, CoverTemplate,
     DEFAULT_SCIENTIFIC, MAX_COVER_NAME, MAX_COVER_SOURCE, MAX_COVER_TEMPLATES, NoteCover, ink_for,
+};
+pub use dashboard::{
+    BlockKind, DASHBOARD_COLUMNS, DashBlock, DashboardOp, DashboardView, LIST_LIMITS,
+    MAX_BLOCK_ROWS, MAX_BLOCK_TITLE, MAX_DASHBOARD_BLOCKS, MAX_DASHBOARD_OPS, MAX_DASHBOARD_TITLE,
 };
 pub use doc::{NoteDoc, TextEdit};
 pub use error::{CoreError, LeftNote, Result};

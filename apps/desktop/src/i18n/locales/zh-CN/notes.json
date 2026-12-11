@@ -6,6 +6,8 @@
   "new_table_hint": "新建表格（带类型的列）",
   "new_mindmap": "新建思维导图",
   "new_mindmap_hint": "新建思维导图（分支中的想法）",
+  "new_dashboard": "新建仪表板",
+  "new_dashboard_hint": "新建仪表板（显示笔记、任务和数字的区块）",
   "untitled": "无标题",
   "by_meaning": "按语义",
   "in_pdf_page": "PDF 第 {{page}} 页",

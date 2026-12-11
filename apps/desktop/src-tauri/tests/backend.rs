@@ -158,6 +158,23 @@ fn a_mind_map_takes_the_editors_changes_and_becomes_an_outline() {
 }
 
 #[test]
+fn a_dashboard_takes_the_editors_changes() {
+    let (_tmp, b, n) = vault_with_note("dashboard");
+    assert_eq!(n.kind, "dashboard");
+    let ops: Vec<qn_core::DashboardOp> = serde_json::from_str(
+        r#"[{"op":"setTitle","title":"Painel"},
+            {"op":"addBlock","id":"a","kind":"counter","source":{"count":"openTasks"}}]"#,
+    )
+    .unwrap();
+    assert_eq!(b.dashboard_apply(&n.id, ops).unwrap().title, "Painel");
+    let v = b.dashboard_read(&n.id).unwrap();
+    assert_eq!((v.blocks[0].w, v.blocks[0].h), (3, 1));
+    // A text note takes no dashboard change.
+    let (_tmp2, b2, doc) = vault_with_note("doc");
+    assert!(b2.dashboard_read(&doc.id).is_err());
+}
+
+#[test]
 fn an_edit_made_on_an_older_text_lands_where_the_user_typed_it() {
     let (_tmp, b, n) = vault_with_note("doc");
     b.set_note_text(&n.id, "abc def").unwrap();

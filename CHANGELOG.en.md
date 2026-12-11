@@ -11,6 +11,15 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.77: dashboard notes
+
+- **Dashboard notes are here.** "New dashboard" in the note list opens a blank page where you build your own hub: blocks side by side on a 12-column grid, like cards pinned on a corkboard above the desk. Each block shows one thing, and you pick its width (1 to 12 columns) and height (1 to 6 rows).
+- **Four kinds of block.** "Note" shows a note and opens it with a click; "Recent notes" lists the ones changed last, from one folder or all (3 to 20); "This week's tasks" brings the open tasks for the next 7 days, with late ones marked; "Number" counts notes, open tasks, tasks due this week or done this week. Handy for a "Thesis" page with the current chapter, recent readings and what is due by Friday.
+- **All from the keyboard too.** With a block focused, Alt+arrows moves it, Alt+Shift+arrows resizes it and Delete removes it; the gear opens the block's options (name, what to show, move, resize, remove).
+- **The dashboard keeps itself current.** When a note or task changes, here or on another device, the blocks show the new state without reloading.
+- **Two devices editing at once lose nothing.** Each block is saved field by field in the vault: if one device renames a block and the other resizes it, both changes stay. A removed block stays removed, even if the other device touched it at the same moment.
+- **Every device and the server need this version to sync** (protocol 18), because an older version would not recognize the new kind of note.
+
 ### v0.9.76: QR codes
 
 - **The QR code tab is here.** In the sidebar, below Pomodoro, the "QR code" tab turns a link or a text into a code any phone camera can read. The drawing shows as you type, like a rubber stamp carved on the spot from what is in the field.

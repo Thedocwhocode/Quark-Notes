@@ -6,6 +6,7 @@
 // The vault checks every change again (crates/qn-core/src/table.rs); these
 // rules only spare a round trip and keep what is shown in step with it.
 import type { CellValue, ColumnType, TableColumn, TableOp, TableRow, TableView } from "../lib/types";
+import { placed } from "../lib/placed";
 
 /** Limits the vault keeps (same values as in table.rs). */
 export const MAX_COLUMNS = 50;
@@ -14,13 +15,6 @@ export const MAX_TITLE = 200;
 export const MAX_NAME = 80;
 const MAX_TEXT = 5_000;
 const MAX_OPTIONS = 50;
-
-/** `list` with `item` placed after the entry whose id is `after` (first when absent). */
-function placed<T extends { id: string }>(list: T[], item: T, after?: string): T[] {
-  const rest = list.filter((x) => x.id !== item.id);
-  const at = after === undefined ? 0 : rest.findIndex((x) => x.id === after) + 1;
-  return [...rest.slice(0, at), item, ...rest.slice(at)];
-}
 
 /** A value read as a column of type `type` with `options`, the way the vault
  * reads a cell after a type or options change; `undefined` when it does not
