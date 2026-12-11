@@ -167,5 +167,11 @@
   "zotero_disabled": "O Zotero está aberto, mas não deixa outros aplicativos lerem a biblioteca. Ligue \"Permitir que outros aplicativos neste computador se comuniquem com o Zotero\" em Configurações → Avançado e tente de novo.",
   "zotero_unrecognized": "A resposta do Zotero veio num formato que o app não reconhece (talvez outra versão). Nada foi mudado; exporte as coleções em BibTeX ou CSL-JSON e escolha o arquivo.",
   "zotero_over_limit": "As coleções escolhidas têm mais de {{max}} itens, o máximo de uma importação. Escolha menos coleções por vez; se uma só coleção for desse tamanho, divida-a em coleções menores no Zotero ou exporte-a em partes (cada arquivo também aceita até {{max}} referências).",
-  "zotero_collections_over_limit": "Sua biblioteca do Zotero tem mais de {{max}} coleções, mais do que a lista mostra. Exporte as coleções que quiser em BibTeX ou CSL-JSON e escolha o arquivo."
+  "zotero_collections_over_limit": "Sua biblioteca do Zotero tem mais de {{max}} coleções, mais do que a lista mostra. Exporte as coleções que quiser em BibTeX ou CSL-JSON e escolha o arquivo.",
+  "retraction_unreachable": "Não foi possível baixar a base de retratações: o servidor não respondeu ou a conexão caiu. A base que você já tinha continua valendo.",
+  "retraction_too_big": "O arquivo de retratações veio maior que qualquer cópia real; nada foi guardado.",
+  "retraction_unreadable": "O arquivo baixado não é a base de retratações (o formato mudou ou veio quase vazio). A base que você já tinha continua valendo.",
+  "retraction_saved_unreadable": "A base de retratações guardada neste computador não pôde ser lida. Baixe-a de novo.",
+  "retraction_save_failed": "Não foi possível guardar a base de retratações neste computador ({{detail}}).",
+  "retraction_already_downloading": "A base de retratações já está baixando."
 }

@@ -32,6 +32,8 @@ pub mod llm;
 pub mod metadata;
 pub mod model;
 pub mod prompt;
+#[cfg(feature = "consulta")]
+pub mod retraction_fetch;
 pub mod sidecar;
 pub mod summary;
 #[cfg(test)]

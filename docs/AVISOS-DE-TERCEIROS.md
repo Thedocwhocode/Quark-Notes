@@ -41,3 +41,13 @@ sob a escolha "EPL-2.0 ou GPL-3.0-ou-posterior"; o Quark Notes o usa sob a
 **Eclipse Public License 2.0**, sem nenhuma alteração. O código-fonte do `elkjs` está em
 <https://github.com/kieler/elkjs>, e o texto da EPL-2.0 vai junto do pacote
 (`LICENSE.md`) e em <https://www.eclipse.org/legal/epl-2.0/>.
+
+## Base de retratações (fase 15, entrega 5)
+
+O alerta de retratação usa a base do [Retraction Watch](https://retractionwatch.com),
+que o [Crossref](https://www.crossref.org) mantém e distribui de graça
+(<https://gitlab.com/crossref/retraction-watch-data>). A base **não vai dentro do app**:
+ela só é baixada quando a pessoa pede, direto do Crossref para o computador dela. Seguindo
+o pedido do Crossref de citar a fonte, o app mostra o crédito "Retraction Watch, via
+Crossref" na parte "Artigos retratados" do "Conferir referências". Os motivos de cada
+aviso aparecem como a base os publica, em inglês.

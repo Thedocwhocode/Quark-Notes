@@ -11,6 +11,13 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.85: avisos de artículos retractados
+
+- **Aviso de artículo retractado.** "Revisar referencias" gana la parte "Artículos retractados". Con la base de Retraction Watch descargada, cada obra citada que la base lista aparece con el tipo de aviso (retractado, expresión de preocupación o retractación anulada), la fecha y los motivos publicados, y un clic abre la nota de la referencia. La ficha de la referencia también muestra el aviso arriba. Es como la farmacia que guarda la lista de medicamentos retirados y revisa sus propios estantes, en lugar de llamar a la agencia por cada caja.
+- **No se descarga nada sin tu sí, y tu lista de artículos no sale del ordenador.** "Descargar la base de retractaciones" muestra antes lo que pasa: un archivo público de unos 70 MB, publicado por Crossref en GitLab, pedido solo con el nombre y la versión de la app. No se envía ningún DOI, título ni dato tuyo; la comparación con tus referencias se hace aquí, en cada revisión. La base se guarda en la carpeta de los modelos, fuera de la bóveda, y no pasa por la sincronización. Puedes cancelar la descarga, actualizar la base (cambia cada día hábil) y borrarla. Fuente: Retraction Watch, vía Crossref.
+- **Un archivo extraño no estropea la base buena.** Si la descarga se corta, llega demasiado grande o trae otra cosa (un formato cambiado, una página de error, un archivo casi vacío), la base que ya tenías sigue valiendo y la ventana dice qué pasó.
+- **Límites conocidos.** La comparación es por DOI y PMID: una obra sin ninguno de los dos en su ficha no se revisa. Los motivos aparecen como la base los publica, en inglés. Las correcciones (erratas) quedan fuera. La base no se actualiza sola: usa "Actualizar la base" de vez en cuando.
+
 ### v0.9.84: citar escribiendo el identificador
 
 - **Citar escribiendo el identificador.** En una nota de texto, escribe `@doi:` o `@pmid:` seguido del número (por ejemplo `@pmid:31234567`) y el editor ofrece la cita. Si la obra ya está en tu biblioteca, "Citar clave" cambia lo que escribiste por `.cite {clave}` al instante, sin que nada salga del ordenador. Es como pedirle un libro al bibliotecario por su signatura: si está en el estante, te lo da al momento; si no, pregunta si puede encargarlo.

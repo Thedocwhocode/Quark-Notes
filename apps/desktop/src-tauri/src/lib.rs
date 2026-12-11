@@ -11,6 +11,7 @@ pub mod locale;
 mod mic;
 pub mod msg;
 pub mod notices;
+pub mod retraction;
 pub mod semantic;
 pub mod sync;
 pub mod tasks;
@@ -703,6 +704,37 @@ async fn reference_cite_id(
     service: String,
 ) -> CmdResult<qn_core::CitedReference> {
     blocking(&b, move |b| b.reference_cite_id(&kind, &id, &service)).await
+}
+/// The saved retraction database (its day and size), the download under
+/// way and the last failure.
+#[tauri::command]
+async fn retraction_status(b: B<'_>) -> CmdResult<retraction::RetractionStatus> {
+    blocking(&b, |b| Ok(b.retraction_status())).await
+}
+/// Downloads the Retraction Watch database, after the person's yes in the
+/// window; `today` is the person's day ("2026-12-11").
+#[tauri::command]
+async fn retraction_download(b: B<'_>, today: String) -> CmdResult<()> {
+    blocking(&b, move |b| b.retraction_download(&today)).await
+}
+/// Stops the retraction database's download.
+#[tauri::command]
+async fn retraction_cancel(b: B<'_>) -> CmdResult<()> {
+    blocking(&b, |b| {
+        b.retraction_cancel();
+        Ok(())
+    })
+    .await
+}
+/// Deletes the saved retraction database.
+#[tauri::command]
+async fn retraction_forget(b: B<'_>) -> CmdResult<()> {
+    blocking(&b, |b| b.retraction_forget()).await
+}
+/// The retraction notices about the reference in note `id`, for its card.
+#[tauri::command]
+async fn retraction_notices(b: B<'_>, id: String) -> CmdResult<Vec<qn_cite::Notice>> {
+    blocking(&b, move |b| b.retraction_notices(&id)).await
 }
 /// The structured summary of a reference note, if it has one.
 #[tauri::command]
@@ -1480,6 +1512,11 @@ pub fn run() {
             reference_lookup,
             reference_find_id,
             reference_cite_id,
+            retraction_status,
+            retraction_download,
+            retraction_cancel,
+            retraction_forget,
+            retraction_notices,
             reference_grobid,
             summary_get,
             summary_make,

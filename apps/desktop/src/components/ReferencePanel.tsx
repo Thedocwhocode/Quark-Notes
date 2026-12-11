@@ -16,11 +16,15 @@
 // this computer is used straight away; one on another machine is named in
 // a question first, every time.
 //
+// Above it all, a warning when the Retraction Watch database the person
+// downloaded lists the article (phase 15, deliverable 5).
+//
 // Under the record, the note's structured summary (SummaryPanel). The
 // record and the summary share the model, one job at a time.
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Icon, IconButton, Progress, Tooltip } from "../ui";
 import { GrobidPanel } from "./GrobidPanel";
+import { RetractionAlert } from "./RetractionSection";
 import { SummaryPanel } from "./SummaryPanel";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
@@ -373,6 +377,7 @@ export function ReferencePanel({
       aria-label={t("reference:title")}
       style={{ padding: "4px 12px 6px", borderBottom: "1px solid var(--md-sys-color-outline-variant)" }}
     >
+      <RetractionAlert noteId={noteId} version={version} />
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <Icon name="notes" size={18} />
         <span className="qn-text" style={{ fontWeight: 500 }}>

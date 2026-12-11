@@ -1,0 +1,140 @@
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, waitFor } from "@testing-library/react";
+import { screen } from "shadow-dom-testing-library";
+import { ApiContext } from "../lib/context";
+import type { Api } from "../lib/api";
+import type { CitationCheck, RetractionNotice, RetractionStatus } from "../lib/types";
+import { fakeApi } from "../test/app";
+import { t } from "../i18n";
+import { todayIso } from "../lib/tasks";
+import { RetractionAlert, RetractionSection, noticeText } from "./RetractionSection";
+
+const notice: RetractionNotice = {
+  doi: "10.5555/abc",
+  nature: "retraction",
+  date: "2023-03-04",
+  reasons: ["Fake Peer Review", "Duplication of Image"],
+  notice_doi: "10.5555/aviso",
+  record: 1,
+};
+
+const check = (over: Partial<CitationCheck> = {}): CitationCheck => ({
+  uses: 1,
+  keys: 1,
+  unknown: [],
+  shared: [],
+  incomplete: [],
+  uncited: [],
+  formatted: [],
+  format_error: null,
+  retracted: [],
+  retraction_base: null,
+  ...over,
+});
+
+const noBase: RetractionStatus = { base: null, downloading: null, error: null };
+const withBase: RetractionStatus = { base: { fetched: "2026-12-11", notices: 67845 }, downloading: null, error: null };
+
+/** The section over a fake API whose status is read from `status()`. */
+function show(c: CitationCheck, status: () => RetractionStatus, extra: Partial<Api> = {}) {
+  const retractionStatus = vi.fn(() => Promise.resolve(status()));
+  const retractionDownload = vi.fn(() => Promise.resolve());
+  const retractionCancel = vi.fn(() => Promise.resolve());
+  const retractionForget = vi.fn(() => Promise.resolve());
+  const onBaseChanged = vi.fn();
+  const onOpen = vi.fn();
+  const api = fakeApi({ retractionStatus, retractionDownload, retractionCancel, retractionForget, ...extra });
+  const view = render(
+    <ApiContext.Provider value={api}>
+      <RetractionSection open check={c} onBaseChanged={onBaseChanged} onOpen={onOpen} />
+    </ApiContext.Provider>,
+  );
+  return { retractionStatus, retractionDownload, retractionCancel, retractionForget, onBaseChanged, onOpen, view };
+}
+
+describe("a retraction notice in words", () => {
+  it("names what it is, when, the reasons published and the notice's DOI", () => {
+    expect(noticeText(t, "pt-BR", notice)).toBe(
+      "Retratado · 4 de mar. de 2023 · motivos publicados: Fake Peer Review; Duplication of Image · DOI 10.5555/aviso",
+    );
+    expect(noticeText(t, "pt-BR", { nature: "expression_of_concern", reasons: [], record: 2 })).toBe(
+      "Manifestação de preocupação",
+    );
+  });
+});
+
+describe("retraction section of the checker", () => {
+  it("downloads nothing until the person reads what goes out and says yes", async () => {
+    const { retractionDownload } = show(check(), () => noBase);
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("citecheck:retraction_download") }));
+    expect(screen.getByShadowTestId("retraction-consent").textContent).toBe(t("citecheck:retraction_consent"));
+    expect(retractionDownload).not.toHaveBeenCalled();
+    // "Agora não" closes the question and sends nothing.
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("citecheck:retraction_not_now") }));
+    expect(screen.queryByShadowTestId("retraction-consent")).toBeNull();
+    expect(retractionDownload).not.toHaveBeenCalled();
+
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("citecheck:retraction_download") }));
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("citecheck:retraction_yes") }));
+    await waitFor(() => expect(retractionDownload).toHaveBeenCalledWith(todayIso()));
+  });
+
+  it("lists each flagged work with its notices and opens its note", async () => {
+    const c = check({
+      retraction_base: "2026-12-11",
+      retracted: [{ note: "n1", key: "silva2021", title: "Sono e exercício", notices: [notice] }],
+    });
+    const { onOpen, onBaseChanged } = show(c, () => withBase);
+    expect(await screen.findByShadowText(t("citecheck:retracted_found", { count: 1 }))).toBeTruthy();
+    expect(screen.getByShadowText(noticeText(t, "pt-BR", notice))).toBeTruthy();
+    await waitFor(() => expect(screen.getByShadowTestId("retraction-base").textContent).toContain("67.845"));
+    fireEvent.click(screen.getByShadowRole("button", { name: t("citecheck:open", { title: "Sono e exercício" }) }));
+    expect(onOpen).toHaveBeenCalledWith("n1");
+    // The check already used this database: it is not run again.
+    expect(onBaseChanged).not.toHaveBeenCalled();
+  });
+
+  it("says when no cited work is listed", async () => {
+    show(check({ retraction_base: "2026-12-11" }), () => withBase);
+    expect(await screen.findByShadowText(t("citecheck:retraction_none"))).toBeTruthy();
+  });
+
+  it("shows the download, stops it on request, and runs the check again once a database arrives", async () => {
+    let status: RetractionStatus = { base: null, downloading: { done: 7_000_000, total: 70_000_000 }, error: null };
+    const { retractionCancel, onBaseChanged } = show(check(), () => status);
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("citecheck:retraction_cancel") }));
+    expect(retractionCancel).toHaveBeenCalled();
+    expect(onBaseChanged).not.toHaveBeenCalled();
+    status = withBase;
+    await waitFor(() => expect(onBaseChanged).toHaveBeenCalled(), { timeout: 3000 });
+  });
+
+  it("deletes the database on request and shows why a download failed", async () => {
+    const failed: RetractionStatus = { ...withBase, error: { code: "retraction_unreachable" } };
+    const { retractionForget } = show(check({ retraction_base: "2026-12-11" }), () => failed);
+    expect(await screen.findByShadowText(t("errors:retraction_unreachable"))).toBeTruthy();
+    fireEvent.click(screen.getByShadowRole("button", { name: t("citecheck:retraction_forget") }));
+    await waitFor(() => expect(retractionForget).toHaveBeenCalled());
+  });
+});
+
+describe("retraction warning on a reference's card", () => {
+  it("warns with the notices, and says nothing when there are none", async () => {
+    const retractionNotices = vi.fn().mockResolvedValueOnce([notice]).mockResolvedValue([]);
+    const api = fakeApi({ retractionNotices } as Partial<Api>);
+    const view = render(
+      <ApiContext.Provider value={api}>
+        <RetractionAlert noteId="n1" version={0} />
+      </ApiContext.Provider>,
+    );
+    expect(await screen.findByShadowTestId("retraction-alert")).toBeTruthy();
+    expect(screen.getByShadowText(noticeText(t, "pt-BR", notice))).toBeTruthy();
+    view.rerender(
+      <ApiContext.Provider value={api}>
+        <RetractionAlert noteId="n2" version={0} />
+      </ApiContext.Provider>,
+    );
+    await waitFor(() => expect(screen.queryByShadowTestId("retraction-alert")).toBeNull());
+    expect(retractionNotices).toHaveBeenLastCalledWith("n2");
+  });
+});

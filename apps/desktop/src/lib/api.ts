@@ -69,6 +69,8 @@ import type {
   IncomingAttachment,
   ImportReport,
   CitationCheck,
+  RetractionNotice,
+  RetractionStatus,
   PdfAdded,
   IncomingShare,
   IncomingHandover,
@@ -177,6 +179,17 @@ export const api = {
    * ("" for the notes outside any folder), also its references never cited. */
   checkCitations: (text: string, folder: string | null) =>
     invoke<CitationCheck>("references_check", { text, folder }),
+  /** The retraction database saved on this computer and its download. */
+  retractionStatus: () => invoke<RetractionStatus>("retraction_status"),
+  /** Downloads the Retraction Watch database (one public file), only
+   *  after the person's yes; `today` is kept as the day it was fetched. */
+  retractionDownload: (today: string) => invoke<void>("retraction_download", { today }),
+  /** Stops the download; the saved database stays. */
+  retractionCancel: () => invoke<void>("retraction_cancel"),
+  /** Deletes the saved database. */
+  retractionForget: () => invoke<void>("retraction_forget"),
+  /** The notices the saved database has about a reference note. */
+  retractionNotices: (id: string) => invoke<RetractionNotice[]>("retraction_notices", { id }),
   /** Saves the export in the Downloads folder; resolves to the file's path. */
   saveReferences: (folder: string | null, format: ReferenceFormat, name: string) =>
     invoke<string>("references_save", { folder, format, name }),

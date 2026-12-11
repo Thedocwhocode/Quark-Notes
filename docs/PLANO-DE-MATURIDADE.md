@@ -1856,6 +1856,17 @@ importação e exportação de BibTeX e RIS, DOI com permissão).
    usam respostas inventadas no formato documentado do E-utilities. Limite conhecido:
    a busca por identificador ainda não aparece no painel da ficha.
 5. Alerta de retratação.
+   *Feito na v0.9.85:* no "Conferir referências", "Baixar a base de retratações"
+   mostra antes o que sai (um pedido do arquivo público do Retraction Watch, cerca de
+   70 MB, publicado pelo Crossref no GitLab, com só o nome e a versão do app) e só
+   baixa com o sim. O arquivo é lido enquanto chega por um leitor de CSV próprio, com
+   limites contra arquivo hostil, cancelar, 60 s sem bytes, teto de 512 MiB e piso de
+   1.000 avisos; um arquivo ruim nunca troca a base boa. O índice por DOI e PMID fica
+   na pasta dos modelos, fora do cofre e da sincronização, e a comparação corre no
+   aparelho a cada conferência. Obra citada que a base lista aparece com tipo, data e
+   motivos publicados, e a ficha mostra o mesmo aviso. Dá para atualizar e apagar a
+   base. Atribuição: Retraction Watch, via Crossref. Limites conhecidos: obra sem DOI
+   nem PMID não é conferida; correções ficam de fora; a base não se atualiza sozinha.
 
 **Pronto quando:** um conjunto de referências de teste (artigo, livro, capítulo, tese,
 página da web, norma, lei) sai igual ao exemplo da NBR 6023:2018 em cada tipo, e as

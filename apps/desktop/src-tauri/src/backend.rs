@@ -224,6 +224,8 @@ pub struct Backend {
     pub(crate) semantic: Mutex<crate::semantic::SemanticState>,
     pub(crate) voice: Mutex<crate::voice::VoiceState>,
     pub(crate) ask: Mutex<crate::ask::AskState>,
+    /// The retraction database and its download (see `retraction.rs`).
+    pub(crate) retraction: Mutex<crate::retraction::RetractionState>,
     /// What the system notices need (see `notices.rs`).
     pub(crate) notices: Mutex<crate::notices::NoticeState>,
     /// The page and place of the last language choice written, and the
@@ -245,6 +247,7 @@ impl Backend {
             semantic: Mutex::new(Default::default()),
             voice: Mutex::new(Default::default()),
             ask: Mutex::new(Default::default()),
+            retraction: Mutex::new(Default::default()),
             notices: Mutex::new(Default::default()),
             locale_seq: Mutex::new((0, 0)),
             locale_epoch: std::sync::atomic::AtomicU64::new(0),
@@ -457,14 +460,19 @@ impl Backend {
     }
 
     /// The `.cite` calls of `text` checked against the library: unknown and
-    /// shared keys, cited references missing ABNT fields, and, with a
-    /// folder, the references there the text never cites. Reads only.
+    /// shared keys, cited references missing ABNT fields, with a folder the
+    /// references there the text never cites, and, once the person has
+    /// downloaded it, the cited works the retraction database lists.
+    /// Reads only.
     pub fn check_citations(
         &self,
         text: &str,
         folder: Option<&str>,
     ) -> CmdResult<qn_core::CitationCheck> {
-        self.with(|ws| ws.check_citations(text, folder))
+        // Read before the vault is taken, so the two locks are never held
+        // together.
+        let retractions = self.retractions();
+        self.with(|ws| ws.check_citations(text, folder, retractions.as_deref()))
     }
 
     /// Adds a PDF to `folder_id`: on the reference the vault already has for the article,

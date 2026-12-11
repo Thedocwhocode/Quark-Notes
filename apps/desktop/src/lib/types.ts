@@ -302,6 +302,36 @@ export interface CitationCheck {
   formatted: FormattedRef[];
   /** Why that list could not be written; the rest of the check stands. */
   format_error: string | null;
+  /** Cited references the retraction database has notices about. */
+  retracted: (CiteRef & { notices: RetractionNotice[] })[];
+  /** The day the retraction database was downloaded; null without one. */
+  retraction_base: string | null;
+}
+
+/** What a Retraction Watch notice says about an article. */
+export type RetractionNature = "retraction" | "expression_of_concern" | "reinstatement";
+
+/** One notice of the Retraction Watch database, as published (phase 15,
+ * deliverable 5). Reasons are in the database's own words (English). */
+export interface RetractionNotice {
+  doi?: string;
+  pmid?: string;
+  nature: RetractionNature;
+  /** "2023-03-04", when the database's date could be read. */
+  date?: string;
+  reasons: string[];
+  /** The notice's own DOI. */
+  notice_doi?: string;
+  record: number;
+}
+
+/** The retraction database on this computer and its download. */
+export interface RetractionStatus {
+  /** The saved database: the day it was downloaded and how many notices. */
+  base: { fetched: string; notices: number } | null;
+  downloading: { done: number; total: number | null } | null;
+  /** Why the last download, or reading the saved copy, failed. */
+  error: AppMessage | null;
 }
 
 /** A stretch of a formatted reference with one look. Absent flags are off. */

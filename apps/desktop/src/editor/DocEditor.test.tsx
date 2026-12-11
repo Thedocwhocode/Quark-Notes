@@ -170,8 +170,11 @@ describe("DocEditor", () => {
       uncited: [],
       formatted: [],
       format_error: null,
+      retracted: [],
+      retraction_base: null,
     }));
-    const full = { ...api, checkCitations, folders: vi.fn(async () => []) };
+    const retractionStatus = vi.fn(async () => ({ base: null, downloading: null, error: null }));
+    const full = { ...api, checkCitations, retractionStatus, folders: vi.fn(async () => []) };
     render(
       <ApiContext.Provider value={full as unknown as Api}>
         <DocEditor noteId="n2" catalog={[]} onSummary={() => undefined} initialMode="edit" onOpenNote={(id) => opened.push(id)} />
