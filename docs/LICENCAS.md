@@ -10,9 +10,12 @@ entrar sem revisão ou se este arquivo ficar desatualizado.
 - **Permitidas no app:** licenças permissivas (MIT, Apache-2.0, BSD, ISC, Zlib,
   Unicode, CC0, BSL-1.0, Unlicense, OFL para fontes e afins). Quando um pacote
   oferece várias licenças, vale a primeira permissiva da lista.
-- **Permitida com cuidado:** MPL-2.0, copyleft por arquivo. Usar sem alterar
-  não muda a licença do app; um arquivo dessas bibliotecas que for alterado
-  precisa ser publicado.
+- **Permitidas com cuidado:** MPL-2.0 e EPL-2.0, copyleft por arquivo ou módulo.
+  Usar sem alterar não muda a licença do app; um arquivo dessas bibliotecas que
+  for alterado precisa ser publicado, e o app diz onde está o código-fonte delas
+  (`docs/AVISOS-DE-TERCEIROS.md`).
+- **Lidas à mão:** um pacote sem licença no `package.json` entra só com a licença
+  lida no arquivo que ele traz, por versão (`REVIEWED` no script).
 - **Só no motor:** GPL e LGPL. No app, uma dependência assim faz o portão falhar.
 - **Recusadas:** pacote sem licença declarada e qualquer licença fora destas listas.
 
@@ -70,7 +73,7 @@ commit fixado, e conferido pelo SHA-256 antes de ser usado.
 | MIT AND BSD-3-Clause | 1 |
 | MIT AND BSD-3-Clause AND blessing AND WTFPL | 1 |
 
-Copyleft fraco (MPL-2.0), por arquivo: `cssparser` 0.38.0, `cssparser-macros` 0.7.1, `dtoa-short` 0.3.5, `imbl` 7.0.2, `imbl-sized-chunks` 0.2.0, `option-ext` 0.2.0, `selectors` 0.41.0, `symphonia` 0.5.5, `symphonia-bundle-flac` 0.5.5, `symphonia-bundle-mp3` 0.5.5, `symphonia-codec-aac` 0.5.5, `symphonia-codec-pcm` 0.5.5, `symphonia-codec-vorbis` 0.5.5, `symphonia-core` 0.5.5, `symphonia-format-isomp4` 0.5.5, `symphonia-format-ogg` 0.5.5, `symphonia-format-riff` 0.5.5, `symphonia-metadata` 0.5.5, `symphonia-utils-xiph` 0.5.5.
+Copyleft fraco (MPL-2.0 ou EPL-2.0): `cssparser` 0.38.0, `cssparser-macros` 0.7.1, `dtoa-short` 0.3.5, `imbl` 7.0.2, `imbl-sized-chunks` 0.2.0, `option-ext` 0.2.0, `selectors` 0.41.0, `symphonia` 0.5.5, `symphonia-bundle-flac` 0.5.5, `symphonia-bundle-mp3` 0.5.5, `symphonia-codec-aac` 0.5.5, `symphonia-codec-pcm` 0.5.5, `symphonia-codec-vorbis` 0.5.5, `symphonia-core` 0.5.5, `symphonia-format-isomp4` 0.5.5, `symphonia-format-ogg` 0.5.5, `symphonia-format-riff` 0.5.5, `symphonia-metadata` 0.5.5, `symphonia-utils-xiph` 0.5.5.
 
 <details><summary>Lista completa</summary>
 
@@ -123,26 +126,32 @@ Copyleft fraco (MPL-2.0), por arquivo: `cssparser` 0.38.0, `cssparser-macros` 0.
 
 ### Frontend (dependências que vão para o app)
 
-82 pacotes.
+195 pacotes.
 
 | Licença usada | Pacotes |
 |---|---:|
-| MIT | 65 |
-| BSD-3-Clause | 6 |
-| Apache-2.0 | 5 |
+| MIT | 131 |
+| ISC | 34 |
+| BSD-3-Clause | 12 |
+| Apache-2.0 | 11 |
 | OFL-1.1 | 3 |
 | 0BSD | 1 |
 | CC0-1.0 | 1 |
-| ISC | 1 |
+| EPL-2.0 | 1 |
+| Unlicense | 1 |
+
+Copyleft fraco (MPL-2.0 ou EPL-2.0): `elkjs` 0.12.2.
 
 <details><summary>Lista completa</summary>
 
 - **0BSD:** tslib 2.9.1
-- **Apache-2.0:** @material-symbols/svg-400 0.49.0, @material/material-color-utilities 0.4.0, @material/web 2.5.0, @tauri-apps/api 2.13.0, dompurify 3.5.0
-- **BSD-3-Clause:** @lit-labs/ssr-dom-shim 1.6.0, @lit/context 1.1.6, @lit/reactive-element 2.1.2, lit 3.3.3, lit-element 4.2.2, lit-html 3.3.3
+- **Apache-2.0:** @chevrotain/cst-dts-gen 13.2.0, @chevrotain/gast 13.2.0, @chevrotain/regexp-to-ast 13.2.0, @chevrotain/types 13.2.0, @chevrotain/utils 13.2.0, @material-symbols/svg-400 0.49.0, @material/material-color-utilities 0.4.0, @material/web 2.5.0, @tauri-apps/api 2.13.0, chevrotain 13.2.0, dompurify 3.5.0
+- **BSD-3-Clause:** @lit-labs/ssr-dom-shim 1.6.0, @lit/context 1.1.6, @lit/reactive-element 2.1.2, d3-array 2.12.1, d3-ease 3.0.2, d3-path 1.0.9, d3-sankey 0.12.3, d3-shape 1.3.7, lit 3.3.3, lit-element 4.2.2, lit-html 3.3.3, rw 1.3.3
 - **CC0-1.0:** healthicons 3.1.0
-- **ISC:** lucide-static 1.73.0
-- **MIT:** @codemirror/autocomplete 6.20.4, @codemirror/commands 6.11.2, @codemirror/lang-angular 0.1.4, @codemirror/lang-cpp 6.0.3, @codemirror/lang-css 6.3.1, @codemirror/lang-go 6.0.1, @codemirror/lang-html 6.4.12, @codemirror/lang-java 6.0.2, @codemirror/lang-javascript 6.2.5, @codemirror/lang-jinja 6.0.1, @codemirror/lang-json 6.0.2, @codemirror/lang-less 6.0.2, @codemirror/lang-liquid 6.3.4, @codemirror/lang-markdown 6.5.3, @codemirror/lang-php 6.0.2, @codemirror/lang-python 6.2.1, @codemirror/lang-rust 6.0.2, @codemirror/lang-sass 6.0.2, @codemirror/lang-sql 6.10.0, @codemirror/lang-vue 0.1.3, @codemirror/lang-wast 6.0.2, @codemirror/lang-xml 6.1.0, @codemirror/lang-yaml 6.1.3, @codemirror/language 6.13.1, @codemirror/language-data 6.5.2, @codemirror/legacy-modes 6.5.5, @codemirror/lint 6.9.8, @codemirror/search 6.7.3, @codemirror/state 6.7.6, @codemirror/streamparser 6.0.0, @codemirror/view 6.44.2, @lezer/common 1.5.7, @lezer/cpp 1.1.6, @lezer/css 1.3.9, @lezer/go 1.0.1, @lezer/highlight 1.2.5, @lezer/html 1.3.13, @lezer/java 1.2.1, @lezer/javascript 1.5.7, @lezer/json 1.0.3, @lezer/lr 1.4.13, @lezer/markdown 1.8.2, @lezer/php 1.0.6, @lezer/python 1.1.20, @lezer/rust 1.0.3, @lezer/sass 1.1.0, @lezer/xml 1.0.6, @lezer/yaml 1.0.4, @marijn/find-cluster-break 1.0.4, @phosphor-icons/core 2.1.1, @tabler/icons 3.52.0, @types/trusted-types 2.0.7, clipboard 2.0.11, commander 15.1.0, crelt 1.0.7, delegate 3.2.0, good-listener 1.2.2, katex 0.19.1, react 19.3.1, react-dom 19.3.1, scheduler 0.28.0, select 1.1.2, style-mod 4.1.5, tiny-emitter 2.1.0, w3c-keyname 2.2.8
+- **EPL-2.0:** elkjs 0.12.2
+- **ISC:** d3 7.9.2, d3-array 3.2.5, d3-axis 3.0.1, d3-brush 3.0.1, d3-chord 3.0.2, d3-color 3.1.1, d3-contour 4.0.3, d3-delaunay 6.0.6, d3-dispatch 3.0.2, d3-drag 3.0.1, d3-dsv 3.0.2, d3-fetch 3.0.2, d3-force 3.0.1, d3-format 3.1.3, d3-geo 3.1.2, d3-hierarchy 3.1.3, d3-interpolate 3.0.2, d3-path 3.1.1, d3-polygon 3.0.2, d3-quadtree 3.0.2, d3-random 3.0.2, d3-scale 4.0.3, d3-scale-chromatic 3.1.1, d3-selection 3.0.1, d3-shape 3.2.1, d3-time 3.1.1, d3-time-format 4.1.1, d3-timer 3.0.2, d3-transition 3.0.2, d3-zoom 3.0.1, delaunator 5.1.0, internmap 1.0.1, internmap 2.0.3, lucide-static 1.73.0
+- **MIT:** @antfu/install-pkg 2.1.0, @braintree/sanitize-url 7.1.2, @codemirror/autocomplete 6.20.4, @codemirror/commands 6.11.2, @codemirror/lang-angular 0.1.4, @codemirror/lang-cpp 6.0.3, @codemirror/lang-css 6.3.1, @codemirror/lang-go 6.0.1, @codemirror/lang-html 6.4.12, @codemirror/lang-java 6.0.2, @codemirror/lang-javascript 6.2.5, @codemirror/lang-jinja 6.0.1, @codemirror/lang-json 6.0.2, @codemirror/lang-less 6.0.2, @codemirror/lang-liquid 6.3.4, @codemirror/lang-markdown 6.5.3, @codemirror/lang-php 6.0.2, @codemirror/lang-python 6.2.1, @codemirror/lang-rust 6.0.2, @codemirror/lang-sass 6.0.2, @codemirror/lang-sql 6.10.0, @codemirror/lang-vue 0.1.3, @codemirror/lang-wast 6.0.2, @codemirror/lang-xml 6.1.0, @codemirror/lang-yaml 6.1.3, @codemirror/language 6.13.1, @codemirror/language-data 6.5.2, @codemirror/legacy-modes 6.5.5, @codemirror/lint 6.9.8, @codemirror/search 6.7.3, @codemirror/state 6.7.6, @codemirror/streamparser 6.0.0, @codemirror/view 6.44.2, @iconify/types 2.0.0, @iconify/utils 3.1.7, @lezer/common 1.5.7, @lezer/cpp 1.1.6, @lezer/css 1.3.9, @lezer/go 1.0.1, @lezer/highlight 1.2.5, @lezer/html 1.3.13, @lezer/java 1.2.1, @lezer/javascript 1.5.7, @lezer/json 1.0.3, @lezer/lr 1.4.13, @lezer/markdown 1.8.2, @lezer/php 1.0.6, @lezer/python 1.1.20, @lezer/rust 1.0.3, @lezer/sass 1.1.0, @lezer/xml 1.0.6, @lezer/yaml 1.0.4, @marijn/find-cluster-break 1.0.4, @mermaid-js/parser 2.0.1, @phosphor-icons/core 2.1.1, @tabler/icons 3.52.0, @types/d3 7.4.3, @types/d3-array 3.2.2, @types/d3-axis 3.0.6, @types/d3-brush 3.0.6, @types/d3-chord 3.0.6, @types/d3-color 3.1.3, @types/d3-contour 3.0.6, @types/d3-delaunay 6.0.4, @types/d3-dispatch 3.0.7, @types/d3-drag 3.0.7, @types/d3-dsv 3.0.7, @types/d3-ease 3.0.2, @types/d3-fetch 3.0.7, @types/d3-force 3.0.10, @types/d3-format 3.0.4, @types/d3-geo 3.1.1, @types/d3-hierarchy 3.1.7, @types/d3-interpolate 3.0.4, @types/d3-path 3.1.1, @types/d3-polygon 3.0.2, @types/d3-quadtree 3.0.6, @types/d3-random 3.0.4, @types/d3-scale 4.0.9, @types/d3-scale-chromatic 3.1.0, @types/d3-selection 3.0.13, @types/d3-shape 3.2.0, @types/d3-time 3.0.4, @types/d3-time-format 4.0.3, @types/d3-timer 3.0.2, @types/d3-transition 3.0.9, @types/d3-zoom 3.0.9, @types/geojson 7946.0.16, @types/trusted-types 2.0.7, @upsetjs/venn.js 2.0.0, clipboard 2.0.11, commander 15.1.0, commander 7.2.0, cose-base 1.0.3, cose-base 2.2.0, crelt 1.0.7, cytoscape 3.35.0, cytoscape-cose-bilkent 4.1.0, cytoscape-fcose 2.2.0, dagre-d3-es 7.0.14, dayjs 1.11.23, delegate 3.2.0, es-toolkit 1.53.2, good-listener 1.2.2, hachure-fill 0.5.2, iconv-lite 0.6.3, import-meta-resolve 4.2.0, katex 0.18.10, katex 0.19.1, khroma 2.1.0, layout-base 1.0.2, layout-base 2.0.1, lodash-es 4.18.1, marked 16.4.2, mermaid 12.3.0, package-manager-detector 1.10.0, path-data-parser 0.1.0, points-on-curve 0.2.0, points-on-path 0.2.1, react 19.3.1, react-dom 19.3.1, roughjs 4.6.6, safer-buffer 2.1.2, scheduler 0.28.0, select 1.1.2, style-mod 4.1.5, stylis 4.4.0, tiny-emitter 2.1.0, tinyexec 1.4.0, ts-dedent 2.3.0, w3c-keyname 2.2.8
 - **OFL-1.1:** @fontsource-variable/caveat 5.3.0, @fontsource-variable/inter 5.3.0, @fontsource-variable/jetbrains-mono 5.3.0
+- **Unlicense:** robust-predicates 3.0.3
 
 </details>

@@ -33,6 +33,11 @@ const FIRST = [
   "Markdown",
 ];
 
+/** The language of a diagram note: the code is Mermaid text, drawn beside
+ * the editor. `@codemirror/language-data` has no Mermaid grammar, so the
+ * text itself stays plain; the drawing is the point. */
+export const MERMAID = "Mermaid";
+
 /** The longest language name the vault keeps (`MAX_CODE_LANG` in Rust). */
 const MAX_LANG = 32;
 
@@ -46,6 +51,8 @@ export function keepable(name: string): boolean {
 export const LANGUAGES: readonly string[] = (() => {
   const known = new Set(languages.map((l) => l.name).filter((n) => n && keepable(n)));
   const first = FIRST.filter((n) => known.has(n));
+  // Mermaid sits right after the front shelf, since it draws rather than colors.
+  if (!known.has(MERMAID)) first.push(MERMAID);
   const rest = [...known].filter((n) => !first.includes(n)).sort((a, b) => a.localeCompare(b, "en"));
   return [...first, ...rest];
 })();

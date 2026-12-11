@@ -3,18 +3,28 @@
 // the version shown; picking a language colors the code and is saved;
 // copying puts the code on the clipboard; a read-only note changes nothing;
 // a refused edit locks the code until the note is read again; a grammar
-// that fails to load leaves the code plain.
+// that fails to load leaves the code plain; a Mermaid note shows its
+// diagram beside the text, redrawn as it changes, with a starter example
+// when empty.
 import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
 import { EditorView } from "@codemirror/view";
 import { language } from "@codemirror/language";
 import { CodeEditor } from "./CodeEditor";
-import { grammar, LANGUAGES, keepable } from "./languages";
+import { grammar, LANGUAGES, keepable, MERMAID } from "./languages";
 import { fakeApi } from "../test/app";
 import { pickSelect } from "../test/select";
 import { ApiContext } from "../lib/context";
 import type { CodeOp, CodeView, NoteSummary, TextEdit } from "../lib/types";
+
+// Mermaid can't draw in the test window: this stand-in "draws" the text it
+// gets, so a test can see which text reached the drawing.
+const mermaid = vi.hoisted(() => ({
+  initialize: vi.fn(),
+  render: vi.fn((_id: string, text: string) => Promise.resolve({ svg: `<svg><text>${text.length}</text></svg>` })),
+}));
+vi.mock("mermaid", () => ({ default: mermaid }));
 
 // The real grammars, with a way for one test to make a load fail.
 vi.mock("./languages", async (original) => {
@@ -129,6 +139,7 @@ describe("code note editor", () => {
 
   it("offers only languages the vault keeps, the common ones first", () => {
     expect(LANGUAGES.slice(0, 4)).toEqual(["Python", "R", "Julia", "SQL"]);
+    expect(LANGUAGES).toContain(MERMAID);
     expect(LANGUAGES.every(keepable)).toBe(true);
     expect(new Set(LANGUAGES).size).toBe(LANGUAGES.length);
     expect(keepable("Xù")).toBe(false);
@@ -178,5 +189,48 @@ describe("code note editor", () => {
     await pickSelect(container, "SQL");
     // Not still colored as Python, which the picker no longer shows.
     await waitFor(() => expect(editor.state.facet(language)).toBeNull());
+  });
+
+  it("draws a Mermaid note beside its text and redraws what is typed", async () => {
+    show({ ...NOTE, lang: MERMAID, body: "flowchart TD\n  A --> B\n" });
+    const editor = await cm();
+    await waitFor(() => expect(mermaid.render).toHaveBeenLastCalledWith(expect.any(String), "flowchart TD\n  A --> B\n"), { timeout: 2000 });
+    expect(await screen.findByShadowRole("img", { name: "Diagrama desenhado a partir do texto da nota" })).toBeTruthy();
+    act(() => editor.dispatch({ changes: { from: editor.state.doc.length, insert: "  B --> C\n" } }));
+    await waitFor(() => expect(mermaid.render).toHaveBeenLastCalledWith(expect.any(String), "flowchart TD\n  A --> B\n  B --> C\n"), { timeout: 2000 });
+    // Strict mode, labels as plain SVG text.
+    expect(mermaid.initialize).toHaveBeenLastCalledWith(expect.objectContaining({ securityLevel: "strict", htmlLabels: false }));
+  });
+
+  it("shows the drawing once Mermaid is picked, and none for other languages", async () => {
+    const { container } = show();
+    await cm();
+    expect(container.querySelector(".qn-mermaid")).toBeNull();
+    await pickSelect(container, MERMAID);
+    await waitFor(() => expect(container.querySelector(".qn-mermaid")).toBeTruthy());
+    await waitFor(() => expect(mermaid.render).toHaveBeenLastCalledWith(expect.any(String), NOTE.body), { timeout: 2000 });
+  });
+
+  it("puts a starter diagram in an empty Mermaid note, saved like typing", async () => {
+    const { editNote } = show({ ...NOTE, lang: MERMAID, body: "" });
+    const editor = await cm();
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Começar com um exemplo" }));
+    expect(editor.state.doc.toString()).toMatch(/^flowchart TD\n/);
+    await waitFor(() => expect(editNote).toHaveBeenCalledTimes(1));
+    expect(editNote.mock.calls[0][2]).toEqual([{ from: 0, to: 0, insert: editor.state.doc.toString() }]);
+  });
+
+  it("puts the starter in place of a Mermaid note that holds only blank space", async () => {
+    show({ ...NOTE, lang: MERMAID, body: "  \n\n" });
+    const editor = await cm();
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Começar com um exemplo" }));
+    expect(editor.state.doc.toString()).toMatch(/^flowchart TD\n/);
+  });
+
+  it("offers no starter on a Mermaid note you may only read", async () => {
+    const { container } = show({ ...NOTE, lang: MERMAID, body: "" }, true);
+    await cm();
+    await waitFor(() => expect(container.querySelector(".qn-mermaid-empty")).toBeTruthy());
+    expect(screen.queryByShadowRole("button", { name: "Começar com um exemplo" })).toBeNull();
   });
 });

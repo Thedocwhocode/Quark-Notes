@@ -37,9 +37,18 @@ PERMISSIVE = {
     "CDLA-Permissive-2.0", "blessing", "WTFPL", "OFL-1.1",
     "Apache-2.0 WITH LLVM-exception",
 }
-# Copyleft fraco, por arquivo: pode ser usado sem mudar a licença do app,
-# desde que os arquivos dessas bibliotecas, se alterados, sejam publicados.
-WEAK = {"MPL-2.0", "MPL-2.0+"}
+# Copyleft fraco, por arquivo ou por módulo: pode ser usado sem mudar a licença
+# do app, desde que os arquivos dessas bibliotecas, se alterados, sejam
+# publicados, e que o app diga onde está o código-fonte delas (a EPL-2.0 pede
+# isso também sem alteração; ver docs/AVISOS-DE-TERCEIROS.md).
+WEAK = {"MPL-2.0", "MPL-2.0+", "EPL-2.0"}
+
+# Pacotes que não declaram licença no package.json, mas trazem o arquivo da
+# licença. A licença foi lida nesse arquivo, à mão; a versão faz parte da
+# chave, então uma versão nova volta a falhar até ser lida de novo.
+REVIEWED = {
+    ("khroma", "2.1.0"): "MIT",  # arquivo license: The MIT License, © Fabio Spampinato, Andrew Maney
+}
 # Copyleft forte: só o motor (engine/), que já é GPL-3.0-only, pode usar.
 STRONG = {"GPL-2.0-only", "GPL-2.0-or-later", "GPL-3.0-only", "GPL-3.0-or-later",
           "LGPL-2.1-only", "LGPL-2.1-or-later", "LGPL-3.0-only", "LGPL-3.0-or-later",
@@ -141,7 +150,8 @@ def pnpm() -> list[tuple[str, str, str | None]]:
     for license_, pkgs in json.loads(out).items():
         for p in pkgs:
             for v in p.get("versions", [p.get("version", "?")]):
-                found.append((p["name"], v, None if license_ == "Unknown" else license_))
+                lic = None if license_ == "Unknown" else license_
+                found.append((p["name"], v, lic or REVIEWED.get((p["name"], v))))
     return sorted(found)
 
 
@@ -173,7 +183,7 @@ def section(title: str, pkgs, gpl_ok: bool, problems: list[str]) -> list[str]:
         lines.append(f"| {lic} | {len(names)} |")
     lines.append("")
     if weak:
-        lines += ["Copyleft fraco (MPL-2.0), por arquivo: " + ", ".join(weak) + ".", ""]
+        lines += ["Copyleft fraco (MPL-2.0 ou EPL-2.0): " + ", ".join(weak) + ".", ""]
     lines += ["<details><summary>Lista completa</summary>", ""]
     for lic, names in sorted(by.items()):
         lines.append(f"- **{lic}:** " + ", ".join(names))
@@ -200,9 +210,12 @@ def render() -> tuple[str, list[str]]:
         "- **Permitidas no app:** licenças permissivas (MIT, Apache-2.0, BSD, ISC, Zlib,",
         "  Unicode, CC0, BSL-1.0, Unlicense, OFL para fontes e afins). Quando um pacote",
         "  oferece várias licenças, vale a primeira permissiva da lista.",
-        "- **Permitida com cuidado:** MPL-2.0, copyleft por arquivo. Usar sem alterar",
-        "  não muda a licença do app; um arquivo dessas bibliotecas que for alterado",
-        "  precisa ser publicado.",
+        "- **Permitidas com cuidado:** MPL-2.0 e EPL-2.0, copyleft por arquivo ou módulo.",
+        "  Usar sem alterar não muda a licença do app; um arquivo dessas bibliotecas que",
+        "  for alterado precisa ser publicado, e o app diz onde está o código-fonte delas",
+        "  (`docs/AVISOS-DE-TERCEIROS.md`).",
+        "- **Lidas à mão:** um pacote sem licença no `package.json` entra só com a licença",
+        "  lida no arquivo que ele traz, por versão (`REVIEWED` no script).",
         "- **Só no motor:** GPL e LGPL. No app, uma dependência assim faz o portão falhar.",
         "- **Recusadas:** pacote sem licença declarada e qualquer licença fora destas listas.",
         "",

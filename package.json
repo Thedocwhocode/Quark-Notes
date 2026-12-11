@@ -14,10 +14,14 @@
   "pnpm": {
     "overrides": {
       "@codemirror/lang-java": "6.0.2",
+      "@iconify/utils": "3.1.7",
       "@lezer/go": "1.0.1",
       "@lezer/java": "1.2.1",
       "@lezer/python": "1.1.20",
-      "@lezer/xml": "1.0.6"
+      "@lezer/xml": "1.0.6",
+      "@types/d3-selection": "3.0.13",
+      "cytoscape": "3.35.0",
+      "es-toolkit": "1.53.2"
     }
   }
 }

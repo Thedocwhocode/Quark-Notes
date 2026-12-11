@@ -184,7 +184,7 @@ Cómo encajan las llaves, qué ve el servidor y cómo se frena cada ataque:
 | **Tablas** | Una nota de tabla con columnas de texto, número, fecha, selección y casilla; ordena y filtra sin tocar lo guardado, y dos personas editan celdas distintas a la vez sin perder nada. |
 | **Mapas mentales** | La idea central a la izquierda y las ramas a la derecha; Tab crea una hija, Enter una hermana, arrastra para reorganizar, pliega ramas y convierte el mapa en esquema con un clic. |
 | **Paneles** | Una página armada con bloques en una cuadrícula de 12 columnas: una nota, las notas recientes, las tareas de la semana y contadores, todo actualizado solo y ordenable con el teclado. |
-| **Notas de código** | Fragmentos de código con colores para 142 lenguajes (Python, R, Julia, SQL, LaTeX y otros primero), números de línea y "Copiar código"; la app guarda y colorea, nunca ejecuta. |
+| **Notas de código** | Fragmentos de código con colores para 142 lenguajes (Python, R, Julia, SQL, LaTeX y otros primero), números de línea y "Copiar código"; la app guarda y colorea, nunca ejecuta. En Mermaid, el diagrama aparece dibujado al lado del texto. |
 | **Seguridad** | Bóveda SQLCipher, jerarquía de llaves con Argon2id y HKDF, frase de recuperación BIP39, contraseñas borradas de la memoria. |
 | **Sincronización** | Opcional, por WebSocket, con dispositivos vinculados por frase, revocación y poda del historial. |
 | **Compartir** | Por nota, con roles, contactos verificados y cambio de llave al quitar a alguien. |
