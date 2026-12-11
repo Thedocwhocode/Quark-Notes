@@ -1077,17 +1077,72 @@ async fn two_devices_of_the_owner_removing_at_once_end_on_one_key_without_the_pe
 /// once: an invite still on its way would otherwise be left over and be
 /// taken, stale, for the next round's.
 async fn accept_invites(d: &Dev, what: &str, n: usize) {
+    accept_invites_from(d, what, n, &[]).await;
+}
+
+/// [`accept_invites`] for invites sent by `owners`: if they do not all come,
+/// the failure shows where each owner device's invites stand and every
+/// invite this device received, answered or not. The test with two of the
+/// owner's devices sharing at once fails now and then in CI (Dec 6 and 11)
+/// and never here, so its next failure has to say where an invite stopped.
+async fn accept_invites_from(d: &Dev, what: &str, n: usize, owners: &[(&str, &Dev)]) {
     let accepted = std::cell::Cell::new(0);
-    d.until(what, |d| {
-        for invite in d.with(|w| w.incoming_shares().unwrap()) {
-            d.with(|w| w.accept_share(invite.id).unwrap());
-            accepted.set(accepted.get() + 1);
-        }
-        accepted.get() >= n
-    })
+    d.until_or(
+        what,
+        |d| {
+            for invite in d.with(|w| w.incoming_shares().unwrap()) {
+                d.with(|w| w.accept_share(invite.id).unwrap());
+                accepted.set(accepted.get() + 1);
+            }
+            accepted.get() >= n
+        },
+        || invite_trail(d, accepted.get(), owners),
+    )
     .await;
     assert_eq!(accepted.get(), n, "{what}: more invites than shares");
     d.poke();
+}
+
+/// Where invites stand, for a failure report: each owner device's shares
+/// still on their way (their envelopes left out, as they are large) and
+/// those waiting for the person's card, then every invite `d` received,
+/// with its answer.
+fn invite_trail(d: &Dev, accepted: usize, owners: &[(&str, &Dev)]) -> String {
+    use std::fmt::Write as _;
+    let mut out = format!("\naccepted so far: {accepted}");
+    for (name, owner) in owners {
+        let (pending, awaiting) = owner.with(|w| {
+            let st = w.store();
+            (
+                st.meta("pending_shares").unwrap(),
+                st.meta("shares_awaiting_card").unwrap(),
+            )
+        });
+        let pending = pending.map(|b| {
+            let mut v: serde_json::Value = serde_json::from_slice(&b).unwrap_or_default();
+            if let Some(list) = v.as_array_mut() {
+                for share in list.iter_mut().filter_map(|s| s.as_object_mut()) {
+                    share.remove("payload");
+                }
+            }
+            v.to_string()
+        });
+        let awaiting = awaiting.map(|b| String::from_utf8_lossy(&b).into_owned());
+        let _ = write!(
+            out,
+            "\n{name}: pending shares {pending:?}; awaiting a card {awaiting:?}"
+        );
+    }
+    let received = d.with(|w| {
+        w.store()
+            .incoming_shares()
+            .unwrap()
+            .into_iter()
+            .map(|r| (r.id, r.answer))
+            .collect::<Vec<_>>()
+    });
+    let _ = write!(out, "\ninvites received (id, answer): {received:?}");
+    out
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1130,7 +1185,7 @@ async fn two_devices_of_the_owner_removing_two_people_at_once_leave_both_out() {
         }
         for (who, name) in [(&bia, "bia"), (&carol, "carol")] {
             // One invite from each of the owner's devices.
-            accept_invites(who, name, 2).await;
+            accept_invites_from(who, name, 2, &[("desk", &desk), ("laptop", &laptop)]).await;
             who.reads("reads the note", &note, &current).await;
         }
         for owner in [&desk, &laptop] {

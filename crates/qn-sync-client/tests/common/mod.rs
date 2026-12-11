@@ -164,12 +164,25 @@ impl Dev {
     /// Waits until `cond` holds, failing the test (and naming `what`) after
     /// `WAIT`.
     pub async fn until(&self, what: &str, cond: impl Fn(&Self) -> bool) {
+        self.until_or(what, cond, String::new).await;
+    }
+
+    /// [`Dev::until`], with `more` saying, when it times out, what else the
+    /// failure report should show (the state of other devices, say): a test
+    /// that fails only now and then can then be read from one CI log.
+    pub async fn until_or(
+        &self,
+        what: &str,
+        cond: impl Fn(&Self) -> bool,
+        more: impl Fn() -> String,
+    ) {
         let deadline = tokio::time::Instant::now() + WAIT;
         while !cond(self) {
             assert!(
                 tokio::time::Instant::now() < deadline,
-                "timed out waiting for {what}; events: {:?}",
-                self.host.events.lock().unwrap()
+                "timed out waiting for {what}; events: {:?}{}",
+                self.host.events.lock().unwrap(),
+                more()
             );
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
