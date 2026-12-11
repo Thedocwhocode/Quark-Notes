@@ -11,6 +11,13 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.81: frosted glass on floating surfaces
+
+- **Glass on the windows that float.** Dialogs, menus, drop-down panels, the formatting bar and notices become frosted glass: you see, blurred, what's behind them. It's the frosted door of a doctor's office: you can tell someone is in the room, but you can't read what's on the desk. Note text keeps its solid background.
+- **Reading comes before looks.** Whatever shows behind the glass is lightened (or darkened, in the dark theme) before it reaches the text, so a dark photo or a white page behind never washes out the letters: contrast always stays at the level accessibility rules ask for (4.5:1).
+- **It follows your system.** If you turned on "reduce transparency", "increase contrast" or the system's high-contrast colors, or the device can't blur, everything goes back to the solid background.
+- **Nothing changes in sync**, and no new package enters the app.
+
 ### v0.9.80: reference check
 
 - **Check your references before you hand it in.** In a text note's toolbar, "Check references" reads every `.cite {key}` in the text and compares it with your library. It's the advisor reading your draft with the reference list beside it: it points out a key that doesn't exist (with the line it's on), a key two references share, and a cited reference missing what the ABNT asks for (an article's pages, a book's publisher and place, a thesis's kind of work, a web page's access date) or with a DOI that isn't a DOI. When a key differs only in case or accents ("Lima2019" for "lima2019"), it suggests the right one.
