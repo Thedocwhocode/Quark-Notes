@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "apps/desktop/src-tauri"]
+members = ["crates/*", "compat/*", "apps/desktop/src-tauri"]
 exclude = ["engine", "fuzz"]
 
 [workspace.package]
@@ -39,6 +39,7 @@ tempfile = "3.27.0"
 # Reads the DOI and the details a PDF carries inside (phase 9). Without
 # its defaults: no clock, no threads, no image or font support.
 lopdf = { version = "0.47.0", default-features = false }
+hayagriva = { version = "=0.10.1", default-features = false, features = ["csl-json"] }
 # Testes de propriedade (fase 10, entrega 5): só em dev-dependencies, nunca
 # no app. Sem os padrões: nada de fork, timeout ou regex, só o gerador.
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
@@ -92,3 +93,13 @@ large_types_passed_by_value = "warn"
 # test loop quick by optimizing dependencies even in debug builds.
 [profile.dev.package."*"]
 opt-level = 2
+
+# Substitutos mantidos para dois pacotes sem manutenção (troca aprovada pelo
+# usuário em 11/12/2026). Cada pasta em compat/ tem o mesmo nome e a mesma
+# versão do pacote antigo e repassa o trabalho ao sucessor: `paste` (pedido
+# pelo gemm e pelo pulp, embaixo do candle) usa o `pastey`; `serde_yaml`
+# (pedido só pelo hayagriva, num formato que o app nunca chama) usa o
+# `serde-saphyr`. Saem quando essas dependências trocarem por conta própria.
+[patch.crates-io]
+paste = { path = "compat/paste" }
+serde_yaml = { path = "compat/serde_yaml" }

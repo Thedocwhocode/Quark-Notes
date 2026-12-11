@@ -267,6 +267,33 @@ export interface CitationCheck {
   incomplete: (CiteRef & { missing: CiteField[]; bad_doi: boolean })[];
   /** References of the chosen folder the text never cites. */
   uncited: CiteRef[];
+  /** The ABNT reference list of the cited keys that name one reference. */
+  formatted: FormattedRef[];
+  /** Why that list could not be written; the rest of the check stands. */
+  format_error: string | null;
+}
+
+/** A stretch of a formatted reference with one look. Absent flags are off. */
+export interface FormattedRun {
+  text: string;
+  bold?: boolean;
+  italic?: boolean;
+  small_caps?: boolean;
+  underline?: boolean;
+  sup?: boolean;
+  sub?: boolean;
+  /** An http(s) address; shown as text, never opened from the dialog. */
+  link?: string;
+}
+
+/** One entry of the reference list: plain text and escaped HTML for the
+ * clipboard, runs for the screen. */
+export interface FormattedRef {
+  note: string;
+  key: string;
+  text: string;
+  html: string;
+  runs: FormattedRun[];
 }
 
 export interface NoteContent {

@@ -1,0 +1,17 @@
+# Stand-in for `paste`, which is no longer maintained (RUSTSEC-2024-0436).
+# The gemm and pulp crates (matrix maths under candle, the semantic search)
+# ask for `paste`; the workspace's [patch.crates-io] points them here, and
+# this crate hands them the macro of `pastey`, its maintained drop-in
+# successor. Swap approved by the user on 11/12/2026.
+[package]
+name = "paste"
+version = "1.0.15"
+edition = "2024"
+license = "LicenseRef-Proprietary"
+publish = false
+
+[dependencies]
+pastey = "=0.2.3"
+
+[lints]
+workspace = true

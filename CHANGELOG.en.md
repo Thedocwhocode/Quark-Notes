@@ -11,6 +11,14 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.82: the ABNT reference list
+
+- **The reference list in ABNT, ready to use.** The "Check references" window now ends with the list of the works your text cites, already in ABNT format: surname in capitals, in bold the title the norm highlights (the book's own, or the book's or journal's for a chapter or an article), "In:" for a chapter, "Disponível em:" and "Acesso em:" for a web page, [S. l.] and [s. n.] when a book or chapter has no place or publisher, [s. d.] when the date is missing, and 2021a and 2021b when one author has two works in the same year. It's the style reviewer who hands back your draft with the list written out clean: you only check it and paste it.
+- **Copy and paste without losing the bold.** "Copy list" carries the list as plain text and as formatted text with bold and italics; a word processor that takes formatting keeps it. If the system refuses the formatted text, only plain text goes, without bold.
+- **Nothing leaves your computer.** The list is built on the device with the `hayagriva` citation library (MIT/Apache licence, approved Dec 11, 2026), and nothing changes in sync.
+- **Two old packages replaced.** Two third-party parts nobody maintained anymore (one used by meaning search, one that came with the citation library) gave way to their maintained successors. Like swapping a discontinued part for a replacement with the same fit: nothing changes for you.
+- **Known limits.** Two works by the same authors in one citation come out as "(Lima; Costa, 2021a; 2021b)", with a semicolon between the years where the standard asks for a comma, because the library would put the comma between different authors too. The list doesn't reach the editor or export yet, and there's no screen yet to pick a style other than ABNT.
+
 ### v0.9.81: frosted glass on floating surfaces
 
 - **Glass on the windows that float.** Dialogs, menus, drop-down panels, the formatting bar and notices become frosted glass: you see, blurred, what's behind them. It's the frosted door of a doctor's office: you can tell someone is in the room, but you can't read what's on the desk. Note text keeps its solid background.

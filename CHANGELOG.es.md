@@ -11,6 +11,14 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.82: la lista de referencias en ABNT
+
+- **La lista de referencias en ABNT, lista para usar.** La ventana "Revisar referencias" ahora termina con la lista de las obras que cita tu texto, ya en formato ABNT: apellido en mayúsculas, en negrita el título que la norma destaca (el del libro, o el del libro o la revista en un capítulo o un artículo), "In:" en un capítulo, "Disponível em:" y "Acesso em:" en una página web, [S. l.] y [s. n.] cuando un libro o capítulo no tiene lugar o editorial, [s. d.] cuando falta la fecha, y 2021a y 2021b cuando un autor tiene dos obras del mismo año. Es el revisor de normas que te devuelve el borrador con la lista pasada en limpio: solo la revisas y la pegas.
+- **Copiar y pegar sin perder la negrita.** "Copiar lista" lleva la lista como texto plano y como texto con negrita y cursiva; un procesador de textos que acepta formato la conserva. Si el sistema rechaza el texto con formato, solo va el texto plano, sin negrita.
+- **Nada sale de tu computadora.** La lista se arma en el propio equipo con la biblioteca de citas `hayagriva` (licencia MIT/Apache, aprobada el 11/12/2026), y nada cambia en la sincronización.
+- **Dos paquetes viejos reemplazados.** Dos piezas de terceros que ya nadie mantenía (una usada en la búsqueda por significado, otra que venía con la biblioteca de citas) dieron paso a sus sucesores mantenidos. Es cambiar una pieza descontinuada por un repuesto con el mismo encaje: para ti no cambia nada.
+- **Límites conocidos.** Dos obras de los mismos autores en una cita salen como "(Lima; Costa, 2021a; 2021b)", con punto y coma entre los años donde la norma pide coma, porque la biblioteca pondría la coma también entre autores distintos. La lista aún no llega al editor ni a la exportación, y aún no hay pantalla para elegir otro estilo además de ABNT.
+
 ### v0.9.81: vidrio en las ventanas flotantes
 
 - **Vidrio en las ventanas que flotan.** Diálogos, menús, paneles desplegables, la barra de formato y los avisos pasan a ser de vidrio esmerilado: dejan ver, desenfocado, lo que hay detrás. Es la puerta de vidrio esmerilado de un consultorio: notas que hay alguien en la sala, pero no lees lo que está sobre la mesa. El texto de las notas sigue con fondo sólido.

@@ -6,12 +6,17 @@
 // with a broken DOI, and, when a folder is chosen, the references there
 // the text never cites. Each reference opens its note. Nothing is
 // changed: the check only reads the text and the library.
+//
+// Under the check it shows the reference list of the works cited, written
+// in ABNT on the device (phase 15, deliverable 1), with a button that copies
+// it both as plain text and as formatted text, so a word processor keeps the
+// bold titles.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Button, Dialog, List, ListItem, ListRow, Progress, Select } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import { useT, type I18n } from "../i18n";
-import type { CitationCheck, CiteField, CiteRef, Folder } from "../lib/types";
+import type { CitationCheck, CiteField, CiteRef, Folder, FormattedRef, FormattedRun } from "../lib/types";
 
 /** The Select's value for "compare with no folder". */
 const NO_FOLDER = "-";
@@ -63,6 +68,85 @@ function linesText(t: I18n["t"], lines: number[], uses: number): string {
   const more = uses - lines.length;
   const base = t("citecheck:lines", { count: lines.length, lines: list });
   return more > 0 ? `${base} ${t("citecheck:more", { count: more })}` : base;
+}
+
+/** One stretch of a reference in the look it asks for. Links are drawn as
+ * text: opening one would leave the app's window. */
+function RunText({ run }: { run: FormattedRun }) {
+  const style = {
+    fontWeight: run.bold ? 700 : undefined,
+    fontStyle: run.italic ? "italic" : undefined,
+    fontVariant: run.small_caps ? "small-caps" : undefined,
+    textDecoration: run.underline ? "underline" : undefined,
+    verticalAlign: run.sup ? "super" : run.sub ? "sub" : undefined,
+  } as const;
+  return <span style={style}>{run.text}</span>;
+}
+
+/** Puts the list on the clipboard as formatted text (each entry a paragraph)
+ * and as plain lines; where the system takes only plain text, plain text.
+ * The entries' HTML comes escaped from the core. */
+export async function copyList(list: FormattedRef[]): Promise<void> {
+  const text = list.map((f) => f.text).join("\n");
+  if (typeof ClipboardItem !== "undefined" && navigator.clipboard.write) {
+    const html = list.map((f) => `<p>${f.html}</p>`).join("");
+    try {
+      await navigator.clipboard.write([
+        new ClipboardItem({
+          "text/html": new Blob([html], { type: "text/html" }),
+          "text/plain": new Blob([text], { type: "text/plain" }),
+        }),
+      ]);
+      return;
+    } catch {
+      // Some web views refuse HTML on the clipboard; plain text still helps.
+    }
+  }
+  await navigator.clipboard.writeText(text);
+}
+
+/** The cited works' reference list with its copy button. */
+function AbntList({ check }: { check: CitationCheck }) {
+  const { t } = useT();
+  const [copied, setCopied] = useState<"ok" | "failed" | null>(null);
+  const list = check.formatted;
+  if (list.length === 0 && !check.format_error) return null;
+  const copy = () => {
+    setCopied(null);
+    copyList(list).then(
+      () => setCopied("ok"),
+      () => setCopied("failed"),
+    );
+  };
+  return (
+    <section aria-label={t("citecheck:list")}>
+      <h3 className="qn-text" style={HEADING}>{t("citecheck:list")}</h3>
+      {check.format_error ? (
+        <Alert severity="error">{t("citecheck:list_error", { error: check.format_error })}</Alert>
+      ) : (
+        <>
+          <p className="qn-text qn-muted">{t("citecheck:list_intro")}</p>
+          <div data-testid="citecheck-list" style={{ userSelect: "text" }}>
+            {list.map((f) => (
+              <p key={f.key} className="qn-text" style={{ margin: "8px 0" }}>
+                {f.runs.map((r, i) => (
+                  <RunText key={i} run={r} />
+                ))}
+              </p>
+            ))}
+          </div>
+          <Button variant="tonal" onClick={copy}>
+            {t("citecheck:list_copy")}
+          </Button>
+          {copied && (
+            <p className="qn-text qn-muted" role="status" style={{ marginTop: 8 }}>
+              {copied === "ok" ? t("citecheck:list_copied") : t("citecheck:list_copy_failed")}
+            </p>
+          )}
+        </>
+      )}
+    </section>
+  );
 }
 
 /** The "Conferir referências" dialog for the text `readText` gives. `onOpenNote`
@@ -265,6 +349,7 @@ export function CiteCheckDialog({
               <List>{check.uncited.map((r) => refRow(r))}</List>
             </section>
           )}
+          <AbntList check={check} />
         </>
       )}
     </Dialog>

@@ -12,6 +12,8 @@ WORKDIR /src
 # node_modules/ e o frontend.
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
+# Substitutos de pacotes sem manutenção, ligados por [patch.crates-io].
+COPY compat ./compat
 COPY apps/desktop/src-tauri ./apps/desktop/src-tauri
 
 RUN --mount=type=cache,target=/usr/local/cargo/registry \

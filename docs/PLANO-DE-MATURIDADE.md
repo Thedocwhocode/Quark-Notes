@@ -1802,6 +1802,21 @@ importação e exportação de BibTeX e RIS, DOI com permissão).
 
 1. Motor de citações e estilo ABNT conferido contra as NBR (depois da aprovação da
    `hayagriva`).
+   *Feito na v0.9.82:* `qn-cite` ganhou o formatador (`format.rs`) sobre a `hayagriva`
+   0.10.1 (MIT/Apache, aprovada em 11/12/2026) e um estilo ABNT nosso
+   (`styles/abnt.csl`), escrito do zero a partir das regras da NBR 6023:2018 e da
+   NBR 10520:2023, sem copiar o estilo do repositório CSL nem os exemplos das normas,
+   que são pagas. Os testes usam obras inventadas, uma de cada tipo pedido no critério
+   de pronto (artigo, livro, capítulo, tese, página da web, norma, lei), mais obra sem
+   autor, et al., dados faltando ([S. l.], [s. n.], [s. d.]) e letra no ano (2021a);
+   cada uma confere com a string exata esperada. "Conferir referências" mostra a lista
+   ABNT das obras citadas, com negrito e itálico, e um botão que a copia em texto e em
+   HTML. Limites conhecidos: duas obras dos mesmos autores saem como
+   "(Lima; Costa, 2021a; 2021b)", com ponto e vírgula entre os anos onde a norma pede
+   vírgula, porque a `hayagriva` aplica o separador desse grupo depois de cada autor
+   e estragaria as outras citações; estilos CSL do usuário já são lidos (até 512 KiB e 32 atributos por
+   tag, por dois avisos do leitor XML que a `hayagriva` usa), mas ainda não há tela
+   para escolhê-los; a lista ainda não entra no editor nem na exportação.
 2. Verificador de referências.
    *Feito na v0.9.80:* "Conferir referências" na barra da nota de texto lê cada
    `.cite {chave}` (fora de código, de citação escapada e de chamada colada a uma

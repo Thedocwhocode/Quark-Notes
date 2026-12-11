@@ -7,12 +7,14 @@ on:
     branches: [main]
     paths:
       - "crates/**"
+      - "compat/**"
       - "deploy/**"
       - "Cargo.lock"
       - ".dockerignore"
   pull_request:
     paths:
       - "crates/**"
+      - "compat/**"
       - "deploy/**"
       - "Cargo.lock"
       - ".dockerignore"

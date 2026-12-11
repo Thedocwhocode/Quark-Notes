@@ -38,5 +38,11 @@
   "field_publisher": "editora ou instituição",
   "field_genre": "tipo de trabalho (tese, dissertação)",
   "field_address": "endereço ou DOI",
-  "field_accessed": "data de acesso"
+  "field_accessed": "data de acesso",
+  "list": "Lista de referências (ABNT)",
+  "list_intro": "As obras citadas, na ordem e na forma que a ABNT pede. Chaves que faltam ou se repetem ficam de fora até serem corrigidas.",
+  "list_copy": "Copiar lista",
+  "list_copied": "Lista copiada. Cole no fim do texto.",
+  "list_copy_failed": "Não foi possível copiar a lista.",
+  "list_error": "Não foi possível montar a lista: {{error}}"
 }
