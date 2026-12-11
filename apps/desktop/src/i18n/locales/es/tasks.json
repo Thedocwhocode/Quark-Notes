@@ -64,5 +64,20 @@
   "estimate_other": "{{count}} minutos",
   "spent_one": "{{count}} minuto dedicado",
   "spent_other": "{{count}} minutos dedicados",
-  "spent_of": "{{spent}} de {{estimate}} min"
+  "spent_of": "{{spent}} de {{estimate}} min",
+  "remind_label": "Recordatorio",
+  "remind_none": "Sin recordatorio",
+  "remind_at_time": "A la hora",
+  "remind_minutes_one": "{{count}} minuto antes",
+  "remind_minutes_other": "{{count}} minutos antes",
+  "remind_hours_one": "{{count}} hora antes",
+  "remind_hours_other": "{{count}} horas antes",
+  "remind_days_one": "{{count}} día antes",
+  "remind_days_other": "{{count}} días antes",
+  "remind_on_day": "El mismo día",
+  "remind_with_time": "{{when}}, a las {{at}}",
+  "remind_time": "Hora del recordatorio",
+  "remind_needs_time": "Este recordatorio cuenta desde la hora de la tarea: elige una hora para que funcione.",
+  "remind_needs_day": "El recordatorio solo funciona con una fecha.",
+  "remind_chip": "Recordatorio: {{text}}"
 }

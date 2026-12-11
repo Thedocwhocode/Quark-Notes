@@ -1233,8 +1233,14 @@ Postgres), na VPS da fase 0, com domínio próprio.
 3. Aba Hoje (grade do dia e da semana) e lembretes.
    *Grade feita na v0.9.70:* a aba Hoje tem a lista do dia, a grade de 15 minutos com
    arrastar e puxar a borda, as horas do dia planejado com a barra, e a semana. O texto
-   está na seção 9 de [PLANEJADOR.md](PLANEJADOR.md). Os lembretes ficam para um PR
-   próprio, porque pedem o plugin de avisos do Tauri, uma dependência nova.
+   está na seção 9 de [PLANEJADOR.md](PLANEJADOR.md).
+   *Lembretes feitos na v0.9.74:* cada tarefa com data pode avisar na hora, minutos antes
+   ou dias antes num horário; o aviso sai pelo sistema operacional (plugin de avisos do
+   Tauri, só do lado Rust), com a janela minimizada e sem internet, e o fim de uma fase do
+   Pomodoro também avisa quando a janela não está em foco. Cada aparelho guarda a sua
+   marca do último aviso, então nada chega duas vezes nem despeja o passado; os ajustes
+   (ligar, esconder o texto, testar) valem por aparelho. O texto está na seção 12 de
+   [PLANEJADOR.md](PLANEJADOR.md).
 4. Aba Pomodoro e o registro de foco nas tarefas.
    *Feito na v0.9.71:* a aba Pomodoro tem foco e pausas com tempos ajustáveis, pausar,
    retomar e parar, um foco ligado a uma tarefa aberta e o resumo do dia; a lateral mostra

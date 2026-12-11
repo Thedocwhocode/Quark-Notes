@@ -64,5 +64,20 @@
   "estimate_other": "{{count}} minutes",
   "spent_one": "{{count}} minute spent",
   "spent_other": "{{count}} minutes spent",
-  "spent_of": "{{spent}} of {{estimate}} min"
+  "spent_of": "{{spent}} of {{estimate}} min",
+  "remind_label": "Reminder",
+  "remind_none": "No reminder",
+  "remind_at_time": "At the time",
+  "remind_minutes_one": "{{count}} minute before",
+  "remind_minutes_other": "{{count}} minutes before",
+  "remind_hours_one": "{{count}} hour before",
+  "remind_hours_other": "{{count}} hours before",
+  "remind_days_one": "{{count}} day before",
+  "remind_days_other": "{{count}} days before",
+  "remind_on_day": "On the day",
+  "remind_with_time": "{{when}}, at {{at}}",
+  "remind_time": "Reminder time",
+  "remind_needs_time": "This reminder counts from the task's time: pick a time for it to work.",
+  "remind_needs_day": "The reminder only works with a date.",
+  "remind_chip": "Reminder: {{text}}"
 }

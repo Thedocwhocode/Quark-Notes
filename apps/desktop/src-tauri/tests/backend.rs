@@ -456,3 +456,125 @@ fn the_pomodoro_shapes_the_window_reads() {
     let list = serde_json::to_value(b.tasks_list("2026-12-07").unwrap()).unwrap();
     assert_eq!(list["focus_min"], serde_json::json!({}));
 }
+
+/// The system notices (`notices.rs`): nothing before the window says its
+/// time zone, a reminder shows once when its moment comes, hidden texts stay
+/// hidden, turned off nothing shows, and the sample notice reports a refusal.
+#[test]
+fn the_notices_show_a_reminder_once_and_follow_the_choices() {
+    use qn_core::ReminderPrefs;
+    use qn_core::planner::{Reminder, Time};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let shown: Arc<Mutex<Vec<quark_notes_desktop::notices::Notice>>> = Arc::default();
+    let refuse = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let (shown, refuse) = (Arc::clone(&shown), Arc::clone(&refuse));
+        b.set_notice_sink(
+            move |n| {
+                if refuse.load(std::sync::atomic::Ordering::SeqCst) {
+                    return Err("denied".into());
+                }
+                shown.lock().unwrap().push(n.clone());
+                Ok(())
+            },
+            || false,
+        );
+    }
+    b.create("pão de queijo às três da tarde").unwrap();
+    let t = b
+        .tasks_add(
+            "Defesa",
+            "2026-12-07",
+            "pt-BR",
+            qn_core::NewTaskPlace::default(),
+        )
+        .unwrap();
+    let mut edited = t.clone();
+    edited.due = qn_core::planner::Date::from_ymd(2026, 12, 7);
+    edited.at = Time::from_hm(10, 0);
+    edited.remind = Some(Reminder::Before(15));
+    b.tasks_update(t, edited).unwrap();
+    // 10:00 at UTC-3 is 13:00 UTC; fifteen minutes before is 12:45 UTC.
+    let moment = 1_796_647_500_000_i64; // 2026-12-07T12:45:00Z
+    assert_eq!(
+        qn_core::planner::reminder::utc_ms(
+            qn_core::planner::Date::from_ymd(2026, 12, 7).unwrap(),
+            9 * 60 + 45,
+            -180
+        ),
+        moment
+    );
+
+    // Without the window's time zone nothing is looked at.
+    assert_eq!(b.notices_round(moment + 1000), Duration::from_secs(15));
+    assert!(shown.lock().unwrap().is_empty());
+
+    b.notices_zone(-180, "pt-BR");
+    // The first look starts now: the coming moment wakes the thread in time.
+    let wait = b.notices_round(moment - 5000);
+    assert_eq!(wait, Duration::from_secs(5));
+    b.notices_round(moment + 1000);
+    assert_eq!(
+        shown.lock().unwrap().clone(),
+        vec![quark_notes_desktop::notices::Notice {
+            title: "Defesa".into(),
+            body: "Hoje · 10:00".into()
+        }]
+    );
+    // Never twice.
+    b.notices_round(moment + 60_000);
+    assert_eq!(shown.lock().unwrap().len(), 1);
+
+    // Hidden texts, then turned off.
+    assert_eq!(b.notices_prefs().unwrap(), ReminderPrefs::default());
+    b.notices_set_prefs(ReminderPrefs {
+        on: true,
+        private: true,
+    })
+    .unwrap();
+    let t2 = b
+        .tasks_add(
+            "Banca",
+            "2026-12-07",
+            "pt-BR",
+            qn_core::NewTaskPlace::default(),
+        )
+        .unwrap();
+    let mut edited = t2.clone();
+    edited.due = qn_core::planner::Date::from_ymd(2026, 12, 7);
+    edited.at = Time::from_hm(11, 0);
+    edited.remind = Some(Reminder::Before(0));
+    b.tasks_update(t2, edited).unwrap();
+    b.notices_round(moment + 75 * 60_000 + 1000);
+    assert_eq!(
+        shown.lock().unwrap()[1],
+        quark_notes_desktop::notices::Notice {
+            title: "Lembrete do Quark Notes".into(),
+            body: "Hoje · 11:00".into()
+        }
+    );
+    b.notices_set_prefs(ReminderPrefs {
+        on: false,
+        private: false,
+    })
+    .unwrap();
+    assert!(!b.notices_prefs().unwrap().on);
+
+    // The sample notice, shown and refused.
+    b.notices_test().unwrap();
+    assert_eq!(shown.lock().unwrap()[2].title, "Avisos do Quark Notes");
+    refuse.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(b.notices_test().unwrap_err().code, "notice_failed");
+
+    // Locked, a round does nothing and does not fail.
+    b.lock();
+    assert_eq!(
+        b.notices_round(moment + 86_400_000),
+        Duration::from_secs(15)
+    );
+    assert_eq!(shown.lock().unwrap().len(), 3);
+}

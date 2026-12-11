@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::date::{Date, Time};
 use crate::quick::QuickTask;
+use crate::reminder::Reminder;
 use crate::repeat::Repeat;
 
 /// Dias que uma tarefa fica na lixeira antes de poder ser apagada de vez.
@@ -95,6 +96,10 @@ pub struct Task {
     /// apaga, porque cada campo é gravado à parte.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
+    /// Quando o aviso do sistema lembra da tarefa (ver [`Reminder`]). Como
+    /// o `link`, uma versão antiga o ignora ao ler e nunca o apaga.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remind: Option<Reminder>,
 }
 
 /// O que aconteceu ao concluir uma tarefa. Vai para a tela como

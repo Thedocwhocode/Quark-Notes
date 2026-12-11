@@ -46,6 +46,7 @@ import type {
   PomodoroPhase,
   PomodoroSettings,
   PomodoroView,
+  ReminderPrefs,
   TaskMove,
   CanvasElement,
   Contact,
@@ -270,6 +271,12 @@ export const api = {
   /** A focus stopped early keeps the whole minutes already focused. */
   pomodoroStop: () => invoke<PomodoroView>("pomodoro_stop", { offsetMin: offsetMin() }),
   pomodoroSet: (settings: PomodoroSettings) => invoke<void>("pomodoro_set", { settings }),
+  /** The window's time zone and language, which the system notices use. */
+  noticesZone: (lang: string) => invoke<void>("notices_zone", { offsetMin: offsetMin(), lang }),
+  noticesPrefs: () => invoke<ReminderPrefs>("notices_prefs"),
+  noticesSetPrefs: (prefs: ReminderPrefs) => invoke<void>("notices_set_prefs", { prefs }),
+  /** Shows a sample notice; rejects when the system refused it. */
+  noticesTest: () => invoke<void>("notices_test"),
   memoryList: () => invoke<Fact[]>("memory_list"),
   memoryAdd: (text: string) => invoke<Fact>("memory_add", { text }),
   memoryEdit: (id: string, text: string) => invoke<Fact>("memory_edit", { id, text }),

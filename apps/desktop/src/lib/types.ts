@@ -790,6 +790,18 @@ export type Priority = "p1" | "p2" | "p3" | "p4";
 /** A repeat rule as the planner keeps it; the tab only shows that there is one. */
 type Repeat = Record<string, unknown>;
 
+/** When a task reminds (`qn_planner::Reminder`): minutes before its time, or a time
+ * some days before its day (no `days` is the day itself). */
+export type Reminder = { before: number } | { at: string; days?: number };
+
+/** This device's choices for the system notices (not synced). */
+export interface ReminderPrefs {
+  /** Whether reminders and Pomodoro ends show as system notices. */
+  on: boolean;
+  /** Whether a notice hides the task's title and project. */
+  private: boolean;
+}
+
 /** A task kept in the vault (`qn_planner::Task`). Days are "YYYY-MM-DD", times "HH:MM". */
 export interface Task {
   id: string;
@@ -814,6 +826,8 @@ export interface Task {
   column?: string | null;
   /** The note it is linked to, by id. */
   link?: string | null;
+  /** When this device shows a system notice for it. */
+  remind?: Reminder | null;
 }
 
 /** A warning about the quick-entry line, shown under the field. */

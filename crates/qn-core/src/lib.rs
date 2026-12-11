@@ -77,9 +77,9 @@ pub use table::{
     MAX_TABLE_OPS, MAX_TABLE_ROWS, MAX_TABLE_TITLE, TableColumn, TableOp, TableRow, TableView,
 };
 pub use tasks::{
-    DayHours, FocusDay, MAX_BOARD_COLUMNS, MAX_TASK_LABELS, MAX_TASK_NAME, MAX_TASK_NOTE,
-    MAX_TASK_TITLE, NewTaskPlace, NoteTasksAdded, PomodoroView, ProjectView, TaskList, TaskMove,
-    TimerView,
+    CATCH_UP_MS, DayHours, DueReminder, FocusDay, MAX_BOARD_COLUMNS, MAX_TASK_LABELS,
+    MAX_TASK_NAME, MAX_TASK_NOTE, MAX_TASK_TITLE, NewTaskPlace, NoteTasksAdded, PomodoroView,
+    ProjectView, ReminderPrefs, RemindersDue, TaskList, TaskMove, TimerView,
 };
 pub use workspace::{NoteContent, NoteSummary, SearchHit, Workspace};
 

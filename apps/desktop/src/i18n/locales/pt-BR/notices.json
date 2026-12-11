@@ -1,0 +1,11 @@
+{
+  "open": "Avisos do sistema",
+  "title": "Avisos do sistema",
+  "intro": "Lembretes de tarefas e o fim de uma fase do Pomodoro aparecem como avisos do sistema neste aparelho, mesmo com a janela minimizada. A escolha vale só para este aparelho.",
+  "on": "Mostrar avisos do sistema",
+  "private": "Esconder o texto da tarefa",
+  "private_hint": "O aviso diz só o dia e a hora; útil quando outras pessoas veem a tela.",
+  "test": "Testar aviso",
+  "tested": "Aviso enviado. Se não apareceu, confira as permissões de notificação do sistema.",
+  "close": "Fechar"
+}

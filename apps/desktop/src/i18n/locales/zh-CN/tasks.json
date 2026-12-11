@@ -61,5 +61,17 @@
   "days_left_other": "还剩 {{count}} 天",
   "estimate_other": "{{count}} 分钟",
   "spent_other": "已用 {{count}} 分钟",
-  "spent_of": "{{spent}} / {{estimate}} 分钟"
+  "spent_of": "{{spent}} / {{estimate}} 分钟",
+  "remind_label": "提醒",
+  "remind_none": "不提醒",
+  "remind_at_time": "准时",
+  "remind_minutes_other": "提前 {{count}} 分钟",
+  "remind_hours_other": "提前 {{count}} 小时",
+  "remind_days_other": "提前 {{count}} 天",
+  "remind_on_day": "当天",
+  "remind_with_time": "{{when}}，{{at}}",
+  "remind_time": "提醒时间",
+  "remind_needs_time": "此提醒从任务的时间算起：请选择一个时间才能生效。",
+  "remind_needs_day": "提醒需要日期才能生效。",
+  "remind_chip": "提醒：{{text}}"
 }

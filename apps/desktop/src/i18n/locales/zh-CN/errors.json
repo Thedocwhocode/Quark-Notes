@@ -156,5 +156,6 @@
   "reference_grobid_unreachable": "无法连接 {{server}} 上的 GROBID。请检查它是否在这个地址运行。什么都没有改动。",
   "reference_grobid_busy": "{{server}} 上的 GROBID 正忙于处理其他文件。请稍后再试。",
   "reference_grobid_nothing": "{{server}} 上的 GROBID 在这些页面里没有找到文章的标题信息。什么都没有改动。",
-  "reference_grobid_unreadable": "无法读取 {{server}} 上 GROBID 的回复。什么都没有改动。"
+  "reference_grobid_unreadable": "无法读取 {{server}} 上 GROBID 的回复。什么都没有改动。",
+  "notice_failed": "系统未显示通知：{{detail}}"
 }

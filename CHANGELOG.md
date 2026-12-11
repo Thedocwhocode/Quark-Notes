@@ -9,6 +9,38 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.74] - 2026-12-11
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Uma tarefa agora pode avisar você.** No editor da tarefa há o campo "Lembrete". Se a tarefa tem hora, escolha avisar na hora, 5, 15 ou 30 minutos antes, 1 ou 2 horas antes ou 1 dia antes. Se tem só a data, escolha no dia, 1 ou 2 dias antes ou 1 semana antes, num horário (09:00 se você não mudar). O aviso chega pelo próprio sistema, como o de qualquer outro programa, mesmo com a janela minimizada e sem internet. É o despertador de cabeceira ao lado da agenda: a agenda guarda o compromisso, o despertador toca na hora certa.
+- **Um sino mostra quais tarefas vão avisar.** Na lista, a tarefa com lembrete ganha um sino com "15 minutos antes" ou "1 dia antes, às 09:00". Um lembrete que não pode tocar, como "minutos antes" numa tarefa sem hora, não ganha sino, e o editor explica o que falta.
+- **O fim do Pomodoro avisa mesmo com a janela escondida.** Se você está em outro programa quando um foco ou uma pausa termina, chega um aviso do sistema ("Foco concluído. Hora de uma pausa."). Com a janela à vista, continua só o aviso da própria aba.
+- **Os avisos se ajustam neste aparelho.** O sino no topo da aba Tarefas abre "Avisos do sistema": desligar os avisos, esconder o texto da tarefa (o aviso diz só o dia e a hora, bom quando outras pessoas veem a tela) e "Testar aviso", que mostra um exemplo e, no primeiro uso, faz o sistema pedir a permissão. A escolha vale só para este aparelho.
+
+#### Mudado
+
+- **Nenhum aviso chega duas vezes, nem uma enxurrada depois de dias fechado.** Cada aparelho anota até onde já avisou. Ao abrir o app depois de um tempo fechado, só chegam os lembretes das últimas 24 horas, e mais de três de uma vez viram um aviso só ("5 lembretes"). É o porteiro que confere a lista a cada ronda e só bate nas portas que venceram desde a última volta.
+- **Não é preciso atualizar servidor e aparelhos juntos.** O lembrete é um campo novo da tarefa, que um app na v0.9.73 apenas ignora e mantém. O protocolo de sincronização continua na versão 16.
+
+### Adicionado
+
+- `crates/qn-planner/src/reminder.rs`: `Reminder` (`Before(min)` até 7 dias, ou `At(hora, dias)` até 30 dias antes), guardado como `{"before":min}` ou `{"at":"HH:MM","days":d}` com campos desconhecidos recusados; `moment` dá o dia e o minuto do aviso, atravessando dias, e `utc_ms` o instante em UTC (fuso limitado a ±14 h). `Task::remind` é o campo `t:<id>:remind`.
+- `crates/qn-core/src/tasks/reminders.rs`: `Workspace::reminders_due(now, offset)` devolve os lembretes de tarefas abertas com data cujo instante caiu desde a última olhada, guarda a marca `reminders_seen` no meta local (não sincronizado) e diz o próximo instante; a primeira olhada começa agora, a volta máxima é de 24 h (`CATCH_UP_MS`), um relógio que volta não repete nada e uma marca mais de 24 h à frente recomeça. `ReminderPrefs` (`on`, `private`) em `reminders_prefs`, por aparelho. `Workspace::pomodoro_end` lê a fase e o fim sem fechar nada.
+- `apps/desktop/src-tauri/src/notices.rs`: a linha de execução "avisos" (uma ronda a cada 15 s ou antes do próximo instante, de 0,5 s a 15 s), os textos dos avisos nos quatro idiomas (título cortado em 120 caracteres; corpo com "Hoje", "Amanhã", "Ontem" ou a data na ordem do idioma, a hora e o projeto; mais de 3 viram um só), o modo que esconde o texto, o aviso do Pomodoro em `after_pomodoro` (vale para quem fechar a fase, a janela ou a linha de execução, com a janela fora de foco) e os comandos `notices_zone`, `notices_prefs`, `notices_set_prefs` e `notices_test`. Sem tipos do Tauri: o app entrega o mostrador e a sonda de foco, e os testes usam falsos.
+- `tauri-plugin-notification` 2.8.1 (Apache-2.0 OU MIT), registrado só no Rust; a janela não recebe permissão de notificação nem pacote npm.
+- Janela: `lib/reminders.ts` (as escolhas do editor, o lembrete que pode tocar e `useNoticeZone`, que manda o fuso e o idioma ao abrir, a cada minuto, no foco e na troca de idioma), o campo "Lembrete" em `TaskEditor`, o sino `ReminderChip` em `TaskLine`, `NoticesDialog.tsx`, os tipos `Reminder` e `ReminderPrefs`, as chamadas `api.notices*`, o espaço de nomes `notices`, as frases `tasks:remind_*` e `errors:notice_failed` nos quatro idiomas e o ícone `notifications`.
+- Testes: 5 de unidade em `reminder.rs`, 1 em `reminders.rs`, 9 de integração em `crates/qn-core/tests/reminders.rs` (avisa uma vez; um instante já passado ao marcar não avisa; depois de dias fechado só o último dia; feitas, na lixeira e sem data ficam quietas e uma repetição avisa da próxima data; horário dias antes; desligado nada avisa e religar não despeja o passado; relógio que volta não repete; lembrete, marca e ajustes sobrevivem a reabrir; `pomodoro_end` não fecha a fase), 3 de unidade em `notices.rs`, 1 do comando em `backend.rs` (com mostrador falso), 5 em `reminders.test.ts`, 2 em `NoticesDialog.test.tsx` e 4 em `TasksView.test.tsx`.
+
+### Mudado
+
+- `serde`, `serde_core` e `serde_derive` voltam de 1.0.229 (retirada pelo autor) para 1.0.228 nos três `Cargo.lock`; a 1.0.230 tem poucos dias e espera a regra das duas semanas.
+- `deny.toml`: exceções RUSTSEC-2026-0370, 0371 e 0372 (`zvariant`, `zbus_names` e `zvariant_derive` sem manutenção, absorvidos pelo `zbus` 6), que chegam pelo `zbus` 5 do plugin no Linux; saem quando o plugin passar ao `zbus` 6.
+- `Backend::pomodoro*` passam a vista por `after_pomodoro`; `Timer::ends_ms` ficou público.
+- `docs/PLANEJADOR.md`: seção 12, Lembretes. `docs/PLANO-DE-MATURIDADE.md`: os lembretes da entrega 3 da fase 13 marcados como feitos. READMEs nos quatro idiomas: a linha "Lembretes".
+
 ## [v0.9.73] - 2026-12-08
 
 ### Em linguagem simples

@@ -64,5 +64,20 @@
   "estimate_other": "{{count}} minutos",
   "spent_one": "{{count}} minuto gasto",
   "spent_other": "{{count}} minutos gastos",
-  "spent_of": "{{spent}} de {{estimate}} min"
+  "spent_of": "{{spent}} de {{estimate}} min",
+  "remind_label": "Lembrete",
+  "remind_none": "Sem lembrete",
+  "remind_at_time": "Na hora",
+  "remind_minutes_one": "{{count}} minuto antes",
+  "remind_minutes_other": "{{count}} minutos antes",
+  "remind_hours_one": "{{count}} hora antes",
+  "remind_hours_other": "{{count}} horas antes",
+  "remind_days_one": "{{count}} dia antes",
+  "remind_days_other": "{{count}} dias antes",
+  "remind_on_day": "No dia",
+  "remind_with_time": "{{when}}, às {{at}}",
+  "remind_time": "Hora do lembrete",
+  "remind_needs_time": "Este lembrete conta a partir da hora da tarefa: escolha uma hora para ele valer.",
+  "remind_needs_day": "O lembrete só vale com uma data.",
+  "remind_chip": "Lembrete: {{text}}"
 }

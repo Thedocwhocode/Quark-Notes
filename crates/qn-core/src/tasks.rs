@@ -27,6 +27,10 @@
 //! Each finished focus is a record of its own: `t:<id>:f:<cycle>` on the
 //! task it was linked to, or `f:<cycle>` when it had none (see
 //! [`pomodoro`]).
+//!
+//! A task's reminder is one more field (`t:<id>:remind`); what fires it,
+//! and the mark of what was already shown, stay on the device (see
+//! [`reminders`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -39,7 +43,9 @@ use serde_json::{Map, Value};
 use crate::{CoreError, Result, Workspace, new_id};
 
 mod pomodoro;
+mod reminders;
 pub use pomodoro::{FocusDay, PomodoroView, TimerView};
+pub use reminders::{CATCH_UP_MS, DueReminder, ReminderPrefs, RemindersDue};
 
 /// Prefix of a task's field keys: `t:<id>:<field>`.
 const TASK: &str = "t:";

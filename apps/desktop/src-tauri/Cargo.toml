@@ -24,6 +24,10 @@ tauri-build = { version = "=2.8.0", features = [] }
 
 [dependencies]
 tauri = { version = "=2.13.0", features = [] }
+# Reminders and the Pomodoro's end shown by the system's own notice
+# (phase 13, deliverable 3b). Called only from Rust: the window gets no
+# notification permission of its own.
+tauri-plugin-notification = "=2.8.1"
 qn-core.workspace = true
 qn-semantic = { path = "../../../crates/qn-semantic", features = ["modelo", "baixar"] }
 qn-voice = { path = "../../../crates/qn-voice", features = ["whisper", "baixar", "arquivos"] }

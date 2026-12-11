@@ -11,6 +11,15 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.74: recordatorios de tareas
+
+- **Una tarea ahora puede avisarte.** El editor de la tarea tiene el campo "Recordatorio". Si la tarea tiene hora, elige a la hora, 5, 15 o 30 minutos antes, 1 o 2 horas antes o 1 día antes. Si solo tiene fecha, elige el mismo día, 1 o 2 días antes o 1 semana antes, a una hora (09:00 si no la cambias). El aviso llega por el propio sistema, como el de cualquier otro programa, incluso con la ventana minimizada y sin internet. Es el despertador de la mesilla junto a la agenda: la agenda guarda la cita, el despertador suena a la hora justa.
+- **Una campana muestra qué tareas van a avisar.** En la lista, la tarea con recordatorio lleva una campana con "15 minutos antes" o "1 día antes, a las 09:00". Un recordatorio que no puede sonar, como "minutos antes" en una tarea sin hora, no lleva campana, y el editor explica qué falta.
+- **El fin del Pomodoro avisa aunque la ventana esté oculta.** Si estás en otro programa cuando termina un enfoque o una pausa, llega un aviso del sistema ("Enfoque terminado. Hora de una pausa."). Con la ventana a la vista, queda solo el aviso de la propia pestaña.
+- **Los avisos se ajustan en este dispositivo.** La campana arriba de la pestaña Tareas abre "Avisos del sistema": apagar los avisos, ocultar el texto de la tarea (el aviso dice solo el día y la hora, útil cuando otros ven la pantalla) y "Probar aviso", que muestra un ejemplo y, la primera vez, hace que el sistema pida permiso. La elección vale solo para este dispositivo.
+- **Ningún aviso llega dos veces, ni una avalancha tras días cerrado.** Cada dispositivo anota hasta dónde ya avisó. Al abrir la app tras un tiempo cerrada, solo llegan los recordatorios de las últimas 24 horas, y más de tres a la vez se vuelven un solo aviso ("5 recordatorios"). Es el portero que revisa la lista en cada ronda y solo llama a las puertas que vencieron desde la última vuelta.
+- **No hace falta actualizar servidor y dispositivos juntos.** El recordatorio es un campo nuevo de la tarea, que una app en la v0.9.73 simplemente ignora y conserva. El protocolo de sincronización sigue en la versión 16.
+
 ### v0.9.73: notas de tabla
 
 - **Llegó la nota de Tabla.** "Nueva tabla", en la lista de notas, abre una hoja de cálculo sencilla dentro de la bóveda: columnas con nombre y tipo (texto, número, fecha, selección o casilla) y hasta 10.000 filas y 50 columnas por tabla. Haz clic en una celda para escribir; Enter guarda. Un número acepta coma decimal ("3,5"), una fecha muestra el día en tu idioma y una casilla cambia con un clic. Es el cuaderno cuadriculado junto al rayado: el mismo candado, otra forma de anotar, útil para fichar lecturas, controlar experimentos o listar fuentes.

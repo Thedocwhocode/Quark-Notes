@@ -407,8 +407,60 @@ só documentos cifrados.
 - **Versão antiga não mexe.** Um app anterior ignora o campo `link` e o mantém. O
   protocolo não muda.
 
+## 12. Lembretes (entrega 3b)
+
+> **Analogia.** Um despertador de cabeceira que não guarda a hora do compromisso, e sim
+> "toque 15 minutos antes". Se o compromisso muda de dia, o despertador vai junto. E ele
+> só toca para o que vem pela frente: acertar o relógio às 10h para uma reunião das 8h
+> não faz o quarto inteiro acordar com um alarme atrasado.
+
+- **O campo `remind`.** Uma tarefa pode ter um lembrete (`t:<id>:remind`), de um de dois
+  jeitos: minutos antes da hora da tarefa (`{"before": 15}`; 0 é na hora, até uma
+  semana), ou uma hora fixa alguns dias antes do dia marcado (`{"at": "09:00", "days":
+  1}`; 0 é no próprio dia, até 30). "Antes da hora" só toca numa tarefa que tem hora; se
+  a hora for tirada, o lembrete fica guardado e o editor avisa que ele não toca. Um
+  lembrete com os dois jeitos, nenhum ou um número fora da faixa não é lido, e a tarefa
+  continua com o resto. Uma versão anterior ignora o campo e o mantém; o protocolo não
+  muda.
+- **Quem lembra é o aparelho.** Os avisos saem pelo aviso do próprio sistema operacional
+  (o plugin de avisos do Tauri, chamado só pelo lado em Rust: a janela não ganha
+  permissão de aviso). Nada passa pela internet, e o servidor não sabe de lembrete
+  nenhum. Cada aparelho com o app aberto avisa por conta própria, como o despertador do
+  celular e o do relógio.
+- **Só o que vem pela frente.** O aparelho guarda nas configurações locais do cofre
+  (`reminders_seen`, nunca sincroniza) até que instante já olhou. A cada volta, cerca de
+  15 segundos, toca o que caiu entre esse instante e agora e só então avança o marco.
+  Por isso um lembrete marcado para um momento que já passou não toca, nem um que chega
+  de outro aparelho com o momento vencido. Com o app fechado, ao abrir, toca o que caiu
+  nas últimas 24 horas; o que é mais antigo fica de fora. Na primeira vez num cofre o
+  marco começa agora. O marco é gravado antes de mostrar o aviso: uma falha no meio
+  perde um aviso, nunca mostra o mesmo duas vezes. Com o cofre trancado nada é lido; ao
+  destrancar, o que caiu nas últimas 24 horas toca.
+- **Que tarefas.** Só tarefas abertas, com dia marcado e lembrete. Uma tarefa que repete
+  lembra da próxima data, porque concluir já a remarca. O relógio do sistema que volta
+  para trás não toca nada até alcançar o marco.
+- **O fuso.** O dia e a hora da tarefa são do calendário de quem a marcou; o instante sai
+  do fuso que a janela informa (ao abrir, a cada minuto e quando a pessoa volta para o
+  app). Sem esse fuso ainda, nada toca. Perto de uma troca de horário de verão, um
+  lembrete do outro lado da troca pode tocar uma hora antes ou depois.
+- **O texto do aviso.** O título da tarefa no alto; embaixo, o dia (hoje, amanhã ou a
+  data), a hora quando há, e o projeto. Quatro ou mais de uma vez (ao abrir o app depois
+  de um tempo fechado) viram um aviso só, com o número e os três primeiros títulos. Nas
+  Configurações, "Esconder o texto da tarefa" troca o título e o projeto por "Lembrete do
+  Quark Notes", para quem não quer o texto na tela bloqueada; "Avisos do sistema"
+  desligado não mostra nada e avança o marco, para que religar não despeje o que passou.
+  "Testar aviso" mostra um aviso de exemplo. As duas escolhas são deste aparelho.
+- **O Pomodoro.** Quando uma fase acaba e a janela do app não está em foco, sai também um
+  aviso do sistema ("Foco concluído" ou "Pausa concluída"). Com a janela em foco, ficam o
+  aviso e o som da própria aba, como antes. Uma fase que terminou com o app fechado não
+  gera aviso do sistema: a aba avisa ao abrir.
+- **No editor e na lista.** O editor da tarefa tem "Lembrete": com hora, na hora, 5, 15 ou
+  30 minutos, 1 ou 2 horas ou 1 dia antes; sem hora, no dia, 1 ou 2 dias antes ou uma
+  semana antes, numa hora escolhida (9h até a pessoa mudar). Um lembrete que veio de
+  outro aparelho e não é um desses aparece como está e fica, se não for trocado. A linha
+  da tarefa mostra um sino quando há lembrete.
+
 ## O que ainda não está aqui
 
-Os lembretes (o resto da entrega 3), o QR code e o encurtador são as próximas entregas da
-fase 13, cada uma no seu PR, e cada uma ganha sua seção neste
-texto antes do código.
+O QR code e o encurtador são as próximas entregas da fase 13, cada uma no seu PR, e cada
+uma ganha sua seção neste texto antes do código.

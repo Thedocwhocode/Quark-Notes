@@ -1,0 +1,11 @@
+{
+  "open": "System notices",
+  "title": "System notices",
+  "intro": "Task reminders and the end of a Pomodoro phase show as system notices on this device, even with the window minimized. This choice is for this device only.",
+  "on": "Show system notices",
+  "private": "Hide the task's text",
+  "private_hint": "The notice says only the day and time; useful when others can see the screen.",
+  "test": "Test notice",
+  "tested": "Notice sent. If it did not show, check the system's notification permissions.",
+  "close": "Close"
+}
