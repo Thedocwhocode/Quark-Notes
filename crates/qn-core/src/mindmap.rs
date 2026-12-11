@@ -28,6 +28,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::keyed::prelude::*;
+use crate::library::{escape_line, fill_or_trash};
 
 /// The id of the central idea, always there.
 pub const MINDMAP_ROOT: &str = "root";
@@ -126,6 +127,10 @@ struct Model {
     fold: HashSet<String>,
     /// Ids removed for good (tombstones), never reused.
     gone: HashSet<String>,
+    /// Nodes hung from the central idea to cut a loop when the map was
+    /// read; the next save writes that parent, so the cut is stored and a
+    /// later move cannot bring the loop back the other way round.
+    cut: Vec<String>,
 }
 
 impl Model {
@@ -216,6 +221,7 @@ impl Model {
             let cut = path[from..].iter().min().cloned().unwrap_or(at);
             self.parent.insert(cut.clone(), MINDMAP_ROOT.to_owned());
             reached.extend(self.subtree(&cut));
+            self.cut.push(cut);
         }
     }
 
@@ -229,12 +235,18 @@ impl Model {
         )
     }
 
-    /// `id` and every node below it.
-    fn subtree(&self, id: &str) -> HashSet<String> {
+    /// Each node's children, unordered, built once per check.
+    fn by_parent(&self) -> HashMap<&str, Vec<&str>> {
         let mut by_parent: HashMap<&str, Vec<&str>> = HashMap::new();
         for (c, p) in &self.parent {
             by_parent.entry(p.as_str()).or_default().push(c.as_str());
         }
+        by_parent
+    }
+
+    /// `id` and every node below it.
+    fn subtree(&self, id: &str) -> HashSet<String> {
+        let by_parent = self.by_parent();
         let mut out = HashSet::from([id.to_owned()]);
         let mut todo = vec![id];
         while let Some(n) = todo.pop() {
@@ -258,14 +270,23 @@ impl Model {
         d
     }
 
-    /// How many levels hang below `id` (0 for a leaf).
+    /// How many levels hang below `id` (0 for a leaf), walked level by
+    /// level so each node is visited once.
     fn height(&self, id: &str) -> usize {
-        let base = self.depth(id);
-        self.subtree(id)
-            .iter()
-            .map(|n| self.depth(n) - base)
-            .max()
-            .unwrap_or(0)
+        let by_parent = self.by_parent();
+        let mut level = vec![id];
+        let mut h = 0;
+        loop {
+            let next: Vec<&str> = level
+                .iter()
+                .flat_map(|n| by_parent.get(n).into_iter().flatten().copied())
+                .collect();
+            if next.is_empty() {
+                return h;
+            }
+            h += 1;
+            level = next;
+        }
     }
 
     /// The map as the editor shows it, depth first.
@@ -332,6 +353,11 @@ impl Model {
     /// Checks one op against the map as the earlier ops left it, then
     /// records it in the model and in `edits`.
     fn apply(&mut self, op: &MindmapOp, edits: &mut Edits) -> Result<()> {
+        // Stores the loop cuts made on read with the first op of a save; a
+        // later op in the same save that moves the node overwrites it.
+        for id in std::mem::take(&mut self.cut) {
+            edits.insert(format!("n:{id}:parent"), Some(json_str(MINDMAP_ROOT)));
+        }
         match op {
             MindmapOp::SetText { id, text } => {
                 self.live(id)?;
@@ -419,22 +445,6 @@ impl Model {
     }
 }
 
-/// `text` as one line of Markdown that shows as written: a start that
-/// Markdown would read as a heading, a quote, a list or a rule gets a
-/// backslash.
-fn md_line(text: &str) -> String {
-    let t = text.trim();
-    let digits = t.bytes().take_while(u8::is_ascii_digit).count();
-    let numbered = digits > 0 && matches!(t.as_bytes().get(digits), Some(b'.' | b')'));
-    if numbered {
-        return format!("{}\\{}", &t[..digits], &t[digits..]);
-    }
-    match t.chars().next() {
-        Some('#' | '>' | '-' | '+' | '*' | '=' | '_' | '`' | '|' | '<') => format!("\\{t}"),
-        _ => t.to_owned(),
-    }
-}
-
 /// The map as a Markdown outline: the central idea as the heading, its
 /// branches as nested bullets (folded branches too: folding only hides).
 pub(crate) fn mindmap_outline(view: &MindmapView) -> String {
@@ -446,7 +456,7 @@ pub(crate) fn mindmap_outline(view: &MindmapView) -> String {
             .as_deref()
             .map_or(0, |p| depth.get(p).map_or(1, |d| d + 1));
         depth.insert(&n.id, d);
-        let line = md_line(&n.text);
+        let line = escape_line(n.text.trim());
         if d == 0 {
             if !line.is_empty() {
                 out.push_str("# ");
@@ -519,12 +529,18 @@ impl Workspace {
     }
 
     /// A new text note, in the map's folder, holding the map as a Markdown
-    /// outline. The map stays as it is.
+    /// outline. The map stays as it is; a note whose text could not be
+    /// written goes to the trash rather than stay behind empty.
     pub fn mindmap_to_note(&mut self, id: &str) -> Result<NoteSummary> {
         let outline = self.mindmap_outline(id)?;
         let folder = self.store.note(id)?.folder_id;
         let note = self.create_note(folder.as_deref(), NoteKind::Doc)?;
-        self.set_note_text(&note.id, &outline)
+        fill_or_trash(
+            self,
+            &note,
+            |ws, made| ws.set_note_text(made, &outline),
+            |ws, made| ws.trash_note(made).map(|_| ()),
+        )
     }
 }
 
@@ -686,6 +702,33 @@ mod tests {
     }
 
     #[test]
+    fn a_loop_cut_on_read_is_stored_with_the_next_save() {
+        let (_, e) = built(&[add("x", "root", None), add("y", "root", Some("x"))]).unwrap();
+        let mut elements = stored(&e);
+        for (k, v) in &mut elements {
+            match k.as_str() {
+                "n:x:parent" => *v = json_str("y"),
+                "n:y:parent" => *v = json_str("x"),
+                _ => {}
+            }
+        }
+        // Read as root > x > y; moving y up must not turn x into y's child.
+        let mut m = Model::read(&elements);
+        let mut edits = Edits::new();
+        m.apply(&mv("y", "root", Some("x")), &mut edits).unwrap();
+        for (k, v) in edits {
+            elements.retain(|(key, _)| *key != k);
+            if let Some(v) = v {
+                elements.push((k, v));
+            }
+        }
+        assert_eq!(
+            shape(&Model::read(&elements).view()),
+            pairs(&[("root", None), ("x", Some("root")), ("y", Some("root"))])
+        );
+    }
+
+    #[test]
     fn a_node_cannot_move_below_itself_and_the_idea_stays() {
         let (mut m, mut e) = built(&[add("a", "root", None), add("b", "a", None)]).unwrap();
         assert!(m.apply(&mv("a", "b", None), &mut e).is_err());
@@ -838,6 +881,9 @@ mod tests {
         // An untitled map starts with its branches.
         m.apply(&set("root", ""), &mut e).unwrap();
         assert!(mindmap_outline(&m.view()).starts_with("- \\# Método"));
+        // Math, fences, links and Quarkdown calls mid-line read as written.
+        m.apply(&set("c", "~~~ $5 em [x] .pdf"), &mut e).unwrap();
+        assert!(mindmap_outline(&m.view()).ends_with("- \\~\\~\\~ \\$5 em \\[x\\] \\.pdf\n"));
     }
 
     #[test]

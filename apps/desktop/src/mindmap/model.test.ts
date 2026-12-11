@@ -58,6 +58,8 @@ describe("mind map model", () => {
     expect(placed.get("e")!.x).toBeGreaterThan(placed.get("m")!.x);
     expect(height).toBe(3 * row);
     expect(width).toBe(3 * (placed.get("m")!.x));
+    // Parents come before their children, the order a screen reader reads.
+    expect([...placed.keys()]).toEqual([ROOT, "m", "e", "q", "d"]);
 
     const folded = layout(applyOp(MAP, { op: "setFold", id: "m", fold: true }));
     expect(folded.placed.has("e")).toBe(false);

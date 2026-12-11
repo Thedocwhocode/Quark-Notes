@@ -97,11 +97,25 @@ describe("mind map note editor", () => {
     fireEvent.keyDown(field, { key: "Escape" });
     fireEvent.blur(field);
     expect(item("Dados")).toBeTruthy();
+    // Backspace takes only a leaf, never a whole branch.
+    fireEvent.keyDown(item("Método"), { key: "Backspace" });
+    expect(sent(mindmapApply)).toEqual([]);
     fireEvent.keyDown(item("Método"), { key: "Delete" });
     await waitFor(() => expect(sent(mindmapApply)).toEqual([{ op: "removeNode", id: "m" }]));
     expect(screen.queryByShadowRole("treeitem", { name: "Entrevistas" })).toBeNull();
     // The choice moves to the next sibling.
     await waitFor(() => expect(item("Dados").getAttribute("aria-selected")).toBe("true"));
+  });
+
+  it("turns a pasted tab into a space and saves on Enter only after composing", async () => {
+    const { mindmapApply } = show();
+    fireEvent.keyDown(await screen.findByShadowRole("treeitem", { name: "Dados" }), { key: "F2" });
+    const field = screen.getByShadowRole("textbox", { name: "Texto da ideia" });
+    fireEvent.change(field, { target: { value: "a\tb" } });
+    fireEvent.keyDown(field, { key: "Enter", isComposing: true });
+    expect(screen.getByShadowRole("textbox", { name: "Texto da ideia" })).toBe(field);
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(sent(mindmapApply)).toEqual([{ op: "setText", id: "d", text: "a b" }]));
   });
 
   it("never removes the central idea", async () => {
@@ -162,6 +176,22 @@ describe("mind map note editor", () => {
     fireEvent.drop(item("Entrevistas"), { dataTransfer, clientY: 0 });
     await new Promise((r) => setTimeout(r, 20));
     expect(sent(mindmapApply)).toHaveLength(1);
+  });
+
+  it("opens a folded idea that another one is dropped into", async () => {
+    const folded = { nodes: MAP.nodes.map((n) => (n.id === "m" ? { ...n, fold: true } : n)) };
+    const { mindmapApply } = show({}, false, folded);
+    const dados = await screen.findByShadowRole("treeitem", { name: "Dados" });
+    const dataTransfer = { setData: vi.fn(), effectAllowed: "", dropEffect: "" };
+    fireEvent.dragStart(dados, { dataTransfer });
+    fireEvent.drop(item("Método"), { dataTransfer, clientY: 0 });
+    await waitFor(() =>
+      expect(sent(mindmapApply)).toEqual([
+        { op: "setFold", id: "m", fold: false },
+        { op: "moveNode", id: "d", parent: "m", after: "e" },
+      ]),
+    );
+    await waitFor(() => expect(item("Dados")).toBeTruthy());
   });
 
   it("copies the outline once every change is stored", async () => {

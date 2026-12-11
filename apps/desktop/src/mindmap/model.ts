@@ -143,12 +143,16 @@ export interface Placed {
 export function layout(v: MindmapView): { placed: Map<string, Placed>; width: number; height: number } {
   const t = tree(v);
   const placedMap = new Map<string, Placed>();
+  // Ids in the order they are met, parents before children, which is the
+  // order the tree is read in by a screen reader.
+  const order: string[] = [];
   let row = 0;
   let deepest = 0;
   // Visits a node after its children, so its row is theirs averaged.
   const visit = (id: string, depth: number): number => {
     const node = t.byId.get(id)!;
     const kids = t.kids.get(id) ?? [];
+    order.push(id);
     deepest = Math.max(deepest, depth);
     let y: number;
     if (node.fold || kids.length === 0) {
@@ -165,7 +169,7 @@ export function layout(v: MindmapView): { placed: Map<string, Placed>; width: nu
   // within it, so plain recursion stays shallow.
   if (t.byId.has(ROOT)) visit(ROOT, 0);
   return {
-    placed: placedMap,
+    placed: new Map(order.map((id) => [id, placedMap.get(id)!])),
     width: (deepest + 1) * (NODE_W + GAP_X),
     height: Math.max(row, 1) * (NODE_H + GAP_Y),
   };

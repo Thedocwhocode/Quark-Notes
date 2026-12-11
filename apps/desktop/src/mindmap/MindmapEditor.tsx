@@ -86,6 +86,9 @@ export function MindmapEditor({
   // Set once an edit is saved or dropped, so the blur that follows the
   // input's removal does not save it a second time (or save a dropped one).
   const settled = useRef(true);
+  // The last drop worked out while dragging, so a pointer that keeps moving
+  // over the same zone does not rebuild the tree on every dragover.
+  const lastDrop = useRef<{ view: MindmapView; key: string; op: MindmapOp | null } | null>(null);
 
   const shown = useMemo(() => {
     if (!view) return null;
@@ -99,6 +102,8 @@ export function MindmapEditor({
   useEffect(() => {
     // Waits for the render that shows the node chosen; an effect left over
     // from an earlier render can run first and must not use it up.
+    // A node folded or removed before it was drawn takes focus no more.
+    if (follow.current !== null && !drawing?.placed.has(follow.current)) follow.current = null;
     if (follow.current === null || follow.current !== selected) return;
     follow.current = null;
     items.current.get(selected)?.focus();
@@ -168,7 +173,10 @@ export function MindmapEditor({
     if (!editing || settled.current) return;
     settled.current = true;
     const node = view.nodes.find((n) => n.id === editing.id);
-    if (node && editing.draft !== node.text) write([{ op: "setText", id: editing.id, text: editing.draft }]);
+    // A node is one line: a pasted tab or other control character becomes a
+    // space, since the vault refuses them and would drop the whole edit.
+    const text = editing.draft.replace(/\p{Cc}/gu, " ");
+    if (node && text !== node.text) write([{ op: "setText", id: editing.id, text }]);
     choose(editing.id);
     setEditing(null);
   };
@@ -223,7 +231,8 @@ export function MindmapEditor({
     } else if (e.key === "Enter") {
       e.preventDefault();
       addSibling(id);
-    } else if (e.key === "Delete" || e.key === "Backspace") {
+    } else if (e.key === "Delete" || (e.key === "Backspace" && !drawing.placed.get(id)?.kids.length)) {
+      // Backspace takes only a leaf, so a stray key cannot take a branch.
       e.preventDefault();
       remove(id);
     } else if (e.key === "F2") {
@@ -238,7 +247,10 @@ export function MindmapEditor({
     if (!from) return null;
     const box = e.currentTarget.getBoundingClientRect();
     const zone = zoneAt(e.clientY, box.top, box.height);
-    const op = dropOp(view, from, id, zone);
+    const key = `${from}|${id}|${zone}`;
+    const hit = lastDrop.current;
+    const op = hit && hit.view === view && hit.key === key ? hit.op : dropOp(view, from, id, zone);
+    lastDrop.current = { view, key, op };
     return op ? { op, zone } : null;
   };
 
@@ -361,7 +373,10 @@ export function MindmapEditor({
                   const drop = dropAt(e, node.id);
                   setHover(null);
                   dragged.current = null;
-                  if (drop) write([drop.op]);
+                  if (!drop) return;
+                  // A node dropped into a folded one opens it, so it stays in sight.
+                  const into = drop.zone === "child" && p.node.fold;
+                  write(into ? [{ op: "setFold", id: node.id, fold: false }, drop.op] : [drop.op]);
                 }}
                 onDragEnd={() => {
                   dragged.current = null;
@@ -381,6 +396,8 @@ export function MindmapEditor({
                     onKeyDown={(e) => {
                       // The keys that add or walk nodes only type while editing.
                       e.stopPropagation();
+                      // Enter that picks a word in an input method is not a save.
+                      if (e.nativeEvent.isComposing) return;
                       if (e.key === "Enter" || e.key === "Tab") {
                         e.preventDefault();
                         commit();
