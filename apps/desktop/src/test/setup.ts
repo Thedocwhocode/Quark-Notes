@@ -2,6 +2,7 @@ import { afterEach, beforeEach } from "vitest";
 import { cleanup } from "@testing-library/react";
 import { setLocale } from "../i18n";
 import { noteSaves } from "../lib/noteSaves";
+import { installObjectUrls } from "./objectUrls";
 
 // Without vitest globals, Testing Library cannot register its own cleanup.
 // A note's refusal outlives its editor on purpose, so it is forgotten here,
@@ -14,6 +15,9 @@ afterEach(() => {
 // Tests read the Portuguese phrases; jsdom would otherwise pick English
 // from its navigator. A test that checks another language sets it itself.
 beforeEach(() => setLocale("pt-BR"));
+
+// jsdom has no object URLs; the Mermaid drawing shows its picture through one.
+installObjectUrls();
 
 // jsdom lacks a few layout APIs CodeMirror touches while measuring.
 const rect = { x: 0, y: 0, top: 0, left: 0, bottom: 0, right: 0, width: 0, height: 0, toJSON() {} };

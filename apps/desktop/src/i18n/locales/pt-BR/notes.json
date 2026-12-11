@@ -9,7 +9,7 @@
   "new_dashboard": "Novo painel",
   "new_dashboard_hint": "Novo painel (blocos com notas, tarefas e números)",
   "new_code": "Nova nota de código",
-  "new_code_hint": "Nova nota de código (cores por linguagem, sem executar)",
+  "new_code_hint": "Nova nota de código (cores por linguagem, sem executar; em Mermaid, o diagrama desenhado ao lado)",
   "untitled": "Sem título",
   "by_meaning": "por sentido",
   "in_pdf_page": "no PDF, p. {{page}}",

@@ -959,6 +959,12 @@ que você já usa, sem abrir mão de o cofre continuar cifrado e local.
      aparelhos (protocolo 16).
    - **Mermaid:** o diagrama desenhado ao lado do texto, renderizado no próprio
      aparelho.
+     *Feito na v0.9.79:* uma nota de código com a linguagem "Mermaid" mostra o diagrama
+     ao lado do texto, redesenhado um instante depois que a digitação para; o Mermaid é
+     carregado só quando um diagrama aparece, roda no modo mais restrito (sem cliques,
+     sem scripts, rótulos como texto) e o desenho é exibido como imagem, que não executa
+     nada; um texto com erro mostra a mensagem e mantém o último desenho que deu certo;
+     nota vazia oferece um exemplo para começar (sem mudança de protocolo).
    - **Mapa mental:** nós que se arrastam, com atalhos de teclado para filho e irmão,
      e exportação para tópicos.
      *Feito na v0.9.75:* a ideia central à esquerda e os ramos à direita, gravados nó a

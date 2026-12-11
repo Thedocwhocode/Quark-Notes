@@ -11,6 +11,14 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.79: Mermaid diagrams
+
+- **Mermaid diagrams drawn beside the text.** In a code note, pick the language "Mermaid" and write the diagram as text (`flowchart TD`, `A --> B`, flowcharts, sequences, timelines, Gantt and Mermaid's other kinds): the drawing shows up beside it, redone a moment after you stop typing. It's the draftsman at the next desk: you dictate "A goes to B", pause, and they hold up the new sketch. On a narrow screen the drawing sits under the text.
+- **An example to start from.** In an empty Mermaid note, "Start from an example" puts in a small flowchart, in the app's language, for you to edit.
+- **An error doesn't erase the drawing.** If the text isn't a diagram yet (a half-written arrow, an open bracket), Mermaid's message names the line, and the last drawing that worked stays below it.
+- **Drawn on your device, offline, running nothing.** Mermaid is only loaded the first time a diagram appears; it runs in its strictest mode (no clicks, no links, no scripts) and the drawing is shown as a picture, which has no way to run anything. A Mermaid note someone shared with you opens as safely as a photo.
+- **Nothing changes in sync.** A diagram is a code note like any other; devices on v0.9.78 show the text without the drawing.
+
 ### v0.9.78: code notes
 
 - **Code notes are here.** "New code note" in the note list opens a sheet for keeping a piece of code: the analysis script for chapter 3, the SQL query for the research database, the LaTeX macro you always forget. It is a recipe card in a binder: the dish and the cuisine on top, the recipe as written below.

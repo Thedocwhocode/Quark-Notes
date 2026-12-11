@@ -4,6 +4,8 @@
 // note's is (same queue, same merge of other devices' changes); the name
 // and the language are saved as keyed changes in order. Nothing here ever
 // runs the code: the note keeps and colors it, and copying is the way out.
+// A note whose language is Mermaid also shows its diagram beside the text,
+// drawn on this device (`MermaidPreview`).
 //
 // Analogy: a recipe card in a binder. The tab on top says the dish and the
 // cuisine; the card holds the recipe as written. The binder keeps and
@@ -29,7 +31,8 @@ import { errorText } from "../lib/api";
 import { useT } from "../i18n";
 import type { CodeOp, CodeView } from "../lib/types";
 import { codeLook } from "./theme";
-import { grammar, keepable, LANGUAGES } from "./languages";
+import { grammar, keepable, LANGUAGES, MERMAID } from "./languages";
+import { MermaidPreview } from "./MermaidPreview";
 
 /** The longest name the vault keeps (`MAX_CODE_TITLE` in Rust). */
 const MAX_TITLE = 200;
@@ -67,6 +70,11 @@ export function CodeEditor({
   });
   const [notice, setNotice] = useState<string | null>(null);
   const [lines, setLines] = useState(0);
+  // The text the diagram is drawn from; kept only while the language is
+  // Mermaid, so other code notes don't copy their text on every keystroke.
+  const [source, setSource] = useState("");
+  const lang = view?.lang ?? "";
+  const diagram = lang === MERMAID;
 
   const host = useRef<HTMLDivElement>(null);
   const cm = useRef<EditorView | null>(null);
@@ -86,8 +94,8 @@ export function CodeEditor({
     (e) => setError(errorText(e)),
   );
   // Read by the editor, which is built once per note.
-  const latest = useRef({ view, onSummary, readOnly, t, setError, recover: recovery.recover });
-  latest.current = { view, onSummary, readOnly, t, setError, recover: recovery.recover };
+  const latest = useRef({ view, onSummary, readOnly, t, setError, recover: recovery.recover, diagram });
+  latest.current = { view, onSummary, readOnly, t, setError, recover: recovery.recover, diagram };
 
   // The editor is built from the first read (the code and its version);
   // later reads of the name and language leave the code to the merge below.
@@ -131,6 +139,7 @@ export function CodeEditor({
           EditorView.updateListener.of((u) => {
             if (!u.docChanged) return;
             setLines(u.state.doc.lines);
+            if (latest.current.diagram) setSource(u.state.doc.toString());
             if (!u.transactions.some((tr) => tr.annotation(fromStore))) q.push(changesToEdits(u.changes));
           }),
         ],
@@ -169,9 +178,23 @@ export function CodeEditor({
     cm.current?.dispatch({ effects: words.current.reconfigure(phrases(t("code:text_label"), t("code:placeholder"))) });
   }, [t, opened]);
 
+  // Switching to Mermaid (or opening a Mermaid note) draws the text as it
+  // stands; later changes come through the editor's listener above.
+  useEffect(() => {
+    setSource(diagram ? (cm.current?.state.doc.toString() ?? "") : "");
+  }, [diagram, opened]);
+
+  // The starter diagram (in the app's language) goes in as typing would, so
+  // it is saved the same way.
+  const starter = () => {
+    const editor = cm.current;
+    if (!editor || editor.state.doc.length > 0) return;
+    editor.dispatch({ changes: { from: 0, insert: t("code:diagram_template") } });
+    editor.focus();
+  };
+
   // The language's grammar is fetched when the note uses it; until then,
   // and for a language this version does not know, the code stays plain.
-  const lang = view?.lang ?? "";
   useEffect(() => {
     let gone = false;
     grammar(lang).then(
@@ -242,7 +265,12 @@ export function CodeEditor({
         onDiscard={() => void discard()}
       />
       {recovery.stuck && <ReloadNotice onRetry={recovery.recover} />}
-      <div className="qn-code-host" ref={host} />
+      {/* The editor's box stays the first child either way, so switching the
+          language never rebuilds the editor. */}
+      <div className={diagram ? "qn-code-body qn-code-split" : "qn-code-body"}>
+        <div className="qn-code-host" ref={host} />
+        {diagram && <MermaidPreview text={source} onStarter={locked ? undefined : starter} />}
+      </div>
       <p className="qn-code-foot">
         {t("code:lines", { count: lines })} · {t("code:no_run")}
       </p>

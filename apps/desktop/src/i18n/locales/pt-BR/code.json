@@ -13,5 +13,12 @@
   "refused": "Uma mudança no nome ou na linguagem não foi salva. Feche este aviso para reler a nota e seguir.",
   "no_run": "O Quark Notes guarda e colore o código, mas não o executa.",
   "lines_one": "{{count}} linha",
-  "lines_other": "{{count}} linhas"
+  "lines_other": "{{count}} linhas",
+  "diagram_label": "Desenho do diagrama",
+  "diagram_empty": "Escreva um diagrama Mermaid à esquerda (por exemplo, \"flowchart TD\" e as setas \"A --> B\") e ele aparece aqui, desenhado neste aparelho.",
+  "diagram_starter": "Começar com um exemplo",
+  "diagram_template": "flowchart TD\n    A[Pergunta] --> B{Há dados?}\n    B -- Sim --> C[Analisar]\n    B -- Não --> D[Coletar]\n    D --> C\n",
+  "diagram_drawing": "Desenhando…",
+  "diagram_error": "Não deu para desenhar este texto. O último desenho que deu certo fica abaixo.",
+  "diagram_alt": "Diagrama desenhado a partir do texto da nota"
 }

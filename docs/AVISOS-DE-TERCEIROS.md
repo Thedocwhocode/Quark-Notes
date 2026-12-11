@@ -29,3 +29,15 @@ Healthicons têm `_` no nome; no app eles aparecem com `-` (por exemplo,
 
 Os ícones dos botões do app são do [Material Symbols](https://fonts.google.com/icons)
 (`@material-symbols/svg-400`, Apache-2.0), listados em [`LICENCAS.md`](LICENCAS.md).
+
+## Diagramas Mermaid (fase 11, entrega 1e)
+
+A nota de diagramas desenha o texto com o [Mermaid](https://mermaid.js.org)
+(`mermaid`, MIT, © 2014-2022 Knut Sveidqvist), que roda dentro do
+app, sem internet. O Mermaid traz junto o
+[Eclipse Layout Kernel para JavaScript](https://github.com/kieler/elkjs) (`elkjs`),
+que arruma a posição das caixas em alguns tipos de diagrama. O `elkjs` é distribuído
+sob a escolha "EPL-2.0 ou GPL-3.0-ou-posterior"; o Quark Notes o usa sob a
+**Eclipse Public License 2.0**, sem nenhuma alteração. O código-fonte do `elkjs` está em
+<https://github.com/kieler/elkjs>, e o texto da EPL-2.0 vai junto do pacote
+(`LICENSE.md`) e em <https://www.eclipse.org/legal/epl-2.0/>.

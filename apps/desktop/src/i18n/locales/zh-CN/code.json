@@ -12,5 +12,12 @@
   "save_failed": "代码未保存（{{error}}）。编辑器会回到已保存的笔记，载入后即可继续输入。",
   "refused": "名称或语言的更改未保存。关闭此提示以重新读取笔记并继续。",
   "no_run": "Quark Notes 保存代码并为其着色，但从不运行它。",
-  "lines_other": "{{count}} 行"
+  "lines_other": "{{count}} 行",
+  "diagram_label": "图表绘制",
+  "diagram_empty": "在左侧写一个 Mermaid 图表（例如 \"flowchart TD\" 和 \"A --> B\" 这样的箭头），它会在本设备上绘制并显示在这里。",
+  "diagram_starter": "从示例开始",
+  "diagram_template": "flowchart TD\n    A[问题] --> B{有数据吗？}\n    B -- 有 --> C[分析]\n    B -- 没有 --> D[收集]\n    D --> C\n",
+  "diagram_drawing": "正在绘制…",
+  "diagram_error": "无法绘制这段文字。上一次成功的图表保留在下方。",
+  "diagram_alt": "根据笔记文字绘制的图表"
 }

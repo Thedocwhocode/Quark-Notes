@@ -13,5 +13,12 @@
   "refused": "A change to the name or language wasn't saved. Close this notice to read the note again and go on.",
   "no_run": "Quark Notes keeps and colors the code, but never runs it.",
   "lines_one": "{{count}} line",
-  "lines_other": "{{count}} lines"
+  "lines_other": "{{count}} lines",
+  "diagram_label": "Diagram drawing",
+  "diagram_empty": "Write a Mermaid diagram on the left (for example, \"flowchart TD\" and arrows like \"A --> B\") and it shows up here, drawn on this device.",
+  "diagram_starter": "Start from an example",
+  "diagram_template": "flowchart TD\n    A[Question] --> B{Any data?}\n    B -- Yes --> C[Analyze]\n    B -- No --> D[Collect]\n    D --> C\n",
+  "diagram_drawing": "Drawing…",
+  "diagram_error": "This text couldn't be drawn. The last drawing that worked stays below.",
+  "diagram_alt": "Diagram drawn from the note's text"
 }

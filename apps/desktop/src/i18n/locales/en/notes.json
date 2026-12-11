@@ -9,7 +9,7 @@
   "new_dashboard": "New dashboard",
   "new_dashboard_hint": "New dashboard (blocks with notes, tasks and numbers)",
   "new_code": "New code note",
-  "new_code_hint": "New code note (colors by language, never run)",
+  "new_code_hint": "New code note (colors by language, never run; in Mermaid, the diagram drawn beside it)",
   "untitled": "Untitled",
   "by_meaning": "by meaning",
   "in_pdf_page": "in the PDF, p. {{page}}",
