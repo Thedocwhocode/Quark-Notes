@@ -960,7 +960,8 @@ que você já usa, sem abrir mão de o cofre continuar cifrado e local.
      Delete exclui o ramo, Espaço recolhe, Alt+setas reordena e as setas andam pela
      árvore; arrastar para cima, para baixo ou para o meio de outra ideia; copiar como
      tópicos em Markdown ou criar uma nota de texto com eles; dois aparelhos editando
-     ao mesmo tempo não perdem ramos nem formam laços (protocolo 17).
+     ao mesmo tempo não perdem ideias novas nem formam laços, e só uma ideia tirada de
+     um ramo apagado no mesmo instante vai junto com ele (protocolo 17).
    - **Painel:** uma grade de 12 colunas com blocos que mostram outras notas, listas,
      tarefas da semana e contadores.
 2. **Visões de uma pasta:** lista (a de hoje), grade de cartões, tabela, quadro kanban

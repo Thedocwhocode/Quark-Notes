@@ -46,6 +46,12 @@ export function useOrderedView<V, Op>({
   const [error, setError] = useState<string | null>(null);
   const writer = useRef<OrderedWriter<Op> | null>(null);
   const alive = useRef(true);
+  // Counts loads started, so only the newest may show what it read: reads
+  // can come back out of order.
+  const loads = useRef(0);
+  // Counts saves the vault refused, so `flush` can tell whether one failed
+  // while it waited.
+  const refused = useRef(0);
   // Read through a ref, so a new function each render starts no new writer.
   const reloadRef = useRef(reloadAfter);
   reloadRef.current = reloadAfter;
@@ -54,6 +60,7 @@ export function useOrderedView<V, Op>({
   // a change made while it was read sends it back for another read, so an
   // older note is never shown over a newer one.
   const load = useCallback(async () => {
+    const mine = ++loads.current;
     try {
       // Repeats until a read lands with no change made during it; each pass
       // first waits for the queued changes, so it ends once typing pauses.
@@ -62,14 +69,14 @@ export function useOrderedView<V, Op>({
         await w?.flush();
         const before = w?.version;
         const fresh = await read(noteId);
-        if (!alive.current) return;
+        if (!alive.current || mine !== loads.current) return;
         if (!w || (!w.pending && w.version === before)) {
           setView(fresh);
           return;
         }
       }
     } catch (e) {
-      if (alive.current) setError(errorText(e));
+      if (alive.current && mine === loads.current) setError(errorText(e));
     }
   }, [read, noteId]);
 
@@ -81,6 +88,7 @@ export function useOrderedView<V, Op>({
         if (reloadRef.current?.(ops)) void load();
       },
       (e) => {
+        refused.current += 1;
         setError(errorText(e));
         void load();
       },
@@ -106,9 +114,13 @@ export function useOrderedView<V, Op>({
     [applyOp],
   );
 
-  /** Resolves once every change made so far is stored. */
+  /** Resolves once every change made so far is stored: `true`, or `false`
+   * when the vault refused one meanwhile (its error is already shown), so
+   * an export never goes out without an edit the screen showed. */
   const flush = useCallback(async () => {
+    const before = refused.current;
     await writer.current?.flush();
+    return refused.current === before;
   }, []);
 
   return { view, error, setError, write, flush };

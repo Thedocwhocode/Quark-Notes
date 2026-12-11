@@ -29,7 +29,12 @@ function show(extra: Partial<Api> = {}, readOnly = false, map: MindmapView = MAP
   const onSummary = vi.fn();
   render(
     <ApiContext.Provider value={api}>
-      <MindmapEditor noteId="mm1" onSummary={onSummary} readOnly={readOnly} onCreated={onCreated} />
+      <MindmapEditor
+        noteId="mm1"
+        onSummary={onSummary}
+        readOnly={readOnly}
+        makeNote={onCreated && ((make) => make().then(onCreated))}
+      />
     </ApiContext.Provider>,
   );
   return { api, mindmapApply, onSummary };
@@ -203,6 +208,39 @@ describe("mind map note editor", () => {
     expect(await screen.findByShadowText(/Tópicos copiados/)).toBeTruthy();
     expect(mindmapOutline).toHaveBeenCalledWith("mm1");
     expect(writeText).toHaveBeenCalledWith("# Tese\n\n- Método\n");
+  });
+
+  it("copies nothing when a change waiting to be stored is refused", async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const mindmapOutline = vi.fn(() => Promise.resolve("# Tese\n"));
+    show({ mindmapOutline, mindmapApply: vi.fn(() => Promise.reject(new Error("disk full"))) });
+    fireEvent.keyDown(await screen.findByShadowRole("treeitem", { name: "Dados" }), { key: "F2" });
+    const field = screen.getByShadowRole("textbox", { name: "Texto da ideia" });
+    fireEvent.change(field, { target: { value: "Achados" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    fireEvent.click(screen.getByShadowRole("button", { name: "Copiar como tópicos" }));
+    expect(await screen.findByShadowText(/disk full/)).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(mindmapOutline).not.toHaveBeenCalled();
+    expect(writeText).not.toHaveBeenCalled();
+  });
+
+  it("drops the edit under way when the map turns read-only", async () => {
+    const mindmapApply = vi.fn((_id: string, _ops: MindmapOp[]) => Promise.resolve(summary));
+    const api = fakeApi({ mindmapRead: vi.fn(() => Promise.resolve(MAP)), mindmapApply });
+    const view = (readOnly: boolean) => (
+      <ApiContext.Provider value={api}>
+        <MindmapEditor noteId="mm1" onSummary={vi.fn()} readOnly={readOnly} />
+      </ApiContext.Provider>
+    );
+    const { rerender } = render(view(false));
+    fireEvent.keyDown(await screen.findByShadowRole("treeitem", { name: "Dados" }), { key: "F2" });
+    fireEvent.change(screen.getByShadowRole("textbox", { name: "Texto da ideia" }), { target: { value: "Achados" } });
+    rerender(view(true));
+    await waitFor(() => expect(screen.queryByShadowRole("textbox", { name: "Texto da ideia" })).toBeNull());
+    expect(item("Dados")).toBeTruthy();
+    expect(mindmapApply).not.toHaveBeenCalled();
   });
 
   it("makes a text note from the map and hands it over", async () => {

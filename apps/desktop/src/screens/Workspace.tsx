@@ -546,9 +546,14 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         <MindmapEditor
           key={n.id}
           {...keyedProps(n)}
-          onCreated={(made) =>
-            showMade(made.id, made.folder_id, (opened) => (opened ? t("tools:made") : t("tools:made_listed")))
-          }
+          makeNote={(make) => {
+            // Taken before the note is made, so picking another note
+            // meanwhile keeps the new one listed instead of opening it.
+            const still = stamp();
+            return make().then((made) =>
+              showMade(made.id, made.folder_id, (opened) => (opened ? t("tools:made") : t("tools:made_listed")), still),
+            );
+          }}
         />
       </Suspense>
     ) : n.kind === "canvas" ? (
@@ -599,14 +604,18 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   // the original's folder. It is opened where the list already shows that
   // folder, else from all notes. Picking another note or place meanwhile
   // wins, and the notice then says where the new note is, not that it is
-  // open; a list that could not be read opens nothing either.
-  function showMade(id: string, folder: string | null, notice: (opened: boolean) => string) {
+  // open; a list that could not be read opens nothing either. `still` is a
+  // stamp taken when the work began (by default, now).
+  function showMade(id: string, folder: string | null, notice: (opened: boolean) => string, still = stamp()) {
+    if (!still()) {
+      void loadNotes().then(() => setNotice(notice(false)));
+      return;
+    }
     const shows =
       place.kind === "all" ||
       (place.kind === "folder" && place.id === folder) ||
       (place.kind === "root" && folder === null);
     if (shows) {
-      const still = stamp();
       void loadNotes().then((listed) => {
         const opened = listed && still();
         if (opened) setSelected(id);

@@ -14,6 +14,7 @@
 // tucks its cards behind their parent without taking them off the board.
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { Alert, Icon, IconButton, Progress, Tooltip } from "../ui";
+import { focusTarget } from "../ui/Feedback";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import { newId } from "../lib/newId";
@@ -40,8 +41,9 @@ import {
 
 /** The mind map of note `noteId`. Another device's change comes in when
  * `remoteVersion` goes up; `readOnly` shows it (folds may still be opened,
- * on this screen only) without letting anything change. `onCreated` gets
- * the text note made from the map's outline. */
+ * on this screen only) without letting anything change. `makeNote` is
+ * handed the call that makes a text note from the map's outline, so the
+ * screen can tell whether the person moved on before it was made. */
 export function MindmapEditor({
   noteId,
   onSummary,
@@ -49,7 +51,7 @@ export function MindmapEditor({
   readOnly = false,
   onShare,
   onPlayground,
-  onCreated,
+  makeNote,
 }: {
   noteId: string;
   onSummary: (n: NoteSummary) => void;
@@ -57,7 +59,7 @@ export function MindmapEditor({
   readOnly?: boolean;
   onShare?: () => void;
   onPlayground?: () => void;
-  onCreated?: (n: NoteSummary) => void;
+  makeNote?: (make: () => Promise<NoteSummary>) => Promise<void>;
 }) {
   const api = useApi();
   const { t } = useT();
@@ -108,6 +110,16 @@ export function MindmapEditor({
     follow.current = null;
     items.current.get(selected)?.focus();
   }, [selected, drawing, editing]);
+
+  useEffect(() => {
+    // A map that turns read-only drops the edit and drag under way, which
+    // the vault would refuse anyway.
+    if (!readOnly) return;
+    settled.current = true;
+    dragged.current = null;
+    setEditing(null);
+    setHover(null);
+  }, [readOnly]);
 
   if (!view || !shown || !drawing) {
     return error ? (
@@ -172,6 +184,7 @@ export function MindmapEditor({
   const commit = () => {
     if (!editing || settled.current) return;
     settled.current = true;
+    if (readOnly) return setEditing(null);
     const node = view.nodes.find((n) => n.id === editing.id);
     // A node is one line: a pasted tab or other control character becomes a
     // space, since the vault refuses them and would drop the whole edit.
@@ -183,7 +196,7 @@ export function MindmapEditor({
 
   const copyOutline = async () => {
     try {
-      await flush();
+      if (!(await flush())) return;
       await navigator.clipboard.writeText(await api.mindmapOutline(noteId));
       setNotice(t("mindmap:copied"));
     } catch (e) {
@@ -192,8 +205,8 @@ export function MindmapEditor({
   };
   const toNote = async () => {
     try {
-      await flush();
-      onCreated?.(await api.mindmapToNote(noteId));
+      if (!(await flush())) return;
+      await makeNote?.(() => api.mindmapToNote(noteId));
     } catch (e) {
       setError(errorText(e));
     }
@@ -221,7 +234,9 @@ export function MindmapEditor({
     }
     if (e.key === "Escape") {
       // A way out of the map for the keyboard, since Tab adds a child.
-      toolbar.current?.querySelector<HTMLElement>("button, [tabindex]")?.focus();
+      // The toolbar's buttons are Material elements: their control sits in
+      // a shadow root, which a plain query does not reach.
+      if (toolbar.current) focusTarget(toolbar.current)?.focus();
       return;
     }
     if (readOnly) return;
@@ -284,7 +299,7 @@ export function MindmapEditor({
         <Tooltip title={t("mindmap:copy_outline")}>
           <IconButton size="small" icon="content_copy" label={t("mindmap:copy_outline")} onClick={() => void copyOutline()} />
         </Tooltip>
-        {onCreated && (
+        {makeNote && (
           <Tooltip title={t("mindmap:to_note")}>
             <IconButton size="small" icon="note_add" label={t("mindmap:to_note")} onClick={() => void toNote()} />
           </Tooltip>
@@ -373,7 +388,7 @@ export function MindmapEditor({
                   const drop = dropAt(e, node.id);
                   setHover(null);
                   dragged.current = null;
-                  if (!drop) return;
+                  if (!drop || readOnly) return;
                   // A node dropped into a folded one opens it, so it stays in sight.
                   const into = drop.zone === "child" && p.node.fold;
                   write(into ? [{ op: "setFold", id: node.id, fold: false }, drop.op] : [drop.op]);
