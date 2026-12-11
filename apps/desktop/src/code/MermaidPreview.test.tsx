@@ -69,6 +69,34 @@ describe("Mermaid drawing", () => {
     expect(await shown(container)).not.toContain("velho");
   });
 
+  it("says only what failed when nothing was drawn yet", async () => {
+    const { findByText, queryByText } = render(<MermaidPreview text="graph TD; erro" wait={0} />);
+    expect(await findByText("Não deu para desenhar este texto.")).toBeTruthy();
+    expect(queryByText(/fica abaixo/)).toBeNull();
+  });
+
+  it("refuses text past Mermaid's limit without drawing, keeping the last drawing", async () => {
+    const { container, rerender, findByText } = render(<MermaidPreview text="graph TD; A-->B" wait={0} />);
+    await waitFor(async () => expect(await shown(container)).toContain("A-->B"));
+    mermaid.render.mockClear();
+    rerender(<MermaidPreview text={`graph TD; ${"A-->B;".repeat(10_000)}`} wait={0} />);
+    expect(await findByText(/passou do tamanho que o Mermaid desenha/)).toBeTruthy();
+    expect(mermaid.render).not.toHaveBeenCalled();
+    expect(await shown(container)).toContain("A-->B");
+  });
+
+  it("makes no picture for a drawing that finishes after the preview is gone", async () => {
+    let finish: (v: { svg: string }) => void = () => undefined;
+    mermaid.render.mockImplementationOnce(() => new Promise((ok) => (finish = ok)));
+    const before = liveObjectUrls();
+    const { unmount } = render(<MermaidPreview text="graph TD; tarde" wait={0} />);
+    await waitFor(() => expect(mermaid.render).toHaveBeenCalledTimes(1));
+    unmount();
+    finish({ svg: "<svg><text>tarde</text></svg>" });
+    await new Promise((ok) => setTimeout(ok, 10));
+    expect(liveObjectUrls()).toBe(before);
+  });
+
   it("frees each picture once a newer one replaces it, and the last when it goes away", async () => {
     const before = liveObjectUrls();
     const { container, rerender, unmount } = render(<MermaidPreview text="graph TD; A" wait={0} />);

@@ -18,6 +18,8 @@
   "diagram_starter": "从示例开始",
   "diagram_template": "flowchart TD\n    A[问题] --> B{有数据吗？}\n    B -- 有 --> C[分析]\n    B -- 没有 --> D[收集]\n    D --> C\n",
   "diagram_drawing": "正在绘制…",
-  "diagram_error": "无法绘制这段文字。上一次成功的图表保留在下方。",
+  "diagram_error": "无法绘制这段文字。",
+  "diagram_error_kept": "无法绘制这段文字。上一次成功的图表保留在下方。",
+  "diagram_too_big": "文字超过了 Mermaid 能绘制的长度（{{max}} 个字符）。",
   "diagram_alt": "根据笔记文字绘制的图表"
 }

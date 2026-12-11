@@ -185,11 +185,12 @@ export function CodeEditor({
   }, [diagram, opened]);
 
   // The starter diagram (in the app's language) goes in as typing would, so
-  // it is saved the same way.
+  // it is saved the same way. Like the preview, a note with only blank space
+  // counts as empty: the blanks are replaced, real text is never touched.
   const starter = () => {
     const editor = cm.current;
-    if (!editor || editor.state.doc.length > 0) return;
-    editor.dispatch({ changes: { from: 0, insert: t("code:diagram_template") } });
+    if (!editor || editor.state.doc.toString().trim() !== "") return;
+    editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: t("code:diagram_template") } });
     editor.focus();
   };
 

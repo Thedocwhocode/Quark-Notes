@@ -131,6 +131,13 @@ export function MermaidPreview({ text, onStarter, wait = WAIT_MS }: MermaidPrevi
       return;
     }
     const mine = ++asked.current;
+    // Text past Mermaid's limit is refused here with a plain message: Mermaid
+    // itself would draw a picture of its error in place of the last good one.
+    if (text.length > MAX_TEXT) {
+      setProblem(t("code:diagram_too_big", { max: MAX_TEXT.toLocaleString() }));
+      setBusy(false);
+      return;
+    }
     const timer = setTimeout(() => {
       setBusy(true);
       drawMermaid(text, dark).then(
@@ -148,8 +155,14 @@ export function MermaidPreview({ text, onStarter, wait = WAIT_MS }: MermaidPrevi
         },
       );
     }, wait);
-    return () => clearTimeout(timer);
-  }, [text, dark, empty, wait]);
+    return () => {
+      clearTimeout(timer);
+      // A drawing still on its way when the text changes or the preview
+      // goes away is never shown, so it never makes a picture address that
+      // nothing would free.
+      asked.current += 1;
+    };
+  }, [text, dark, empty, wait, t]);
 
   return (
     <section className="qn-mermaid" aria-label={t("code:diagram_label")} aria-busy={busy}>
@@ -166,7 +179,8 @@ export function MermaidPreview({ text, onStarter, wait = WAIT_MS }: MermaidPrevi
         <>
           {problem && (
             <div className="qn-mermaid-error" role="status">
-              <p>{t("code:diagram_error")}</p>
+              {/* Only says the last drawing stays when there is one. */}
+              <p>{picture ? t("code:diagram_error_kept") : t("code:diagram_error")}</p>
               <pre>{problem}</pre>
             </div>
           )}

@@ -19,6 +19,8 @@
   "diagram_starter": "Empezar con un ejemplo",
   "diagram_template": "flowchart TD\n    A[Pregunta] --> B{¿Hay datos?}\n    B -- Sí --> C[Analizar]\n    B -- No --> D[Recoger]\n    D --> C\n",
   "diagram_drawing": "Dibujando…",
-  "diagram_error": "No se pudo dibujar este texto. El último dibujo que funcionó queda abajo.",
+  "diagram_error": "No se pudo dibujar este texto.",
+  "diagram_error_kept": "No se pudo dibujar este texto. El último dibujo que funcionó queda abajo.",
+  "diagram_too_big": "El texto supera el tamaño que Mermaid dibuja ({{max}} caracteres).",
   "diagram_alt": "Diagrama dibujado a partir del texto de la nota"
 }

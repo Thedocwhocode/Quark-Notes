@@ -15,7 +15,7 @@ Back to the [README](README.en.md).
 
 - **Mermaid diagrams drawn beside the text.** In a code note, pick the language "Mermaid" and write the diagram as text (`flowchart TD`, `A --> B`, flowcharts, sequences, timelines, Gantt and Mermaid's other kinds): the drawing shows up beside it, redone a moment after you stop typing. It's the draftsman at the next desk: you dictate "A goes to B", pause, and they hold up the new sketch. On a narrow screen the drawing sits under the text.
 - **An example to start from.** In an empty Mermaid note, "Start from an example" puts in a small flowchart, in the app's language, for you to edit.
-- **An error doesn't erase the drawing.** If the text isn't a diagram yet (a half-written arrow, an open bracket), Mermaid's message names the line, and the last drawing that worked stays below it.
+- **An error doesn't erase the drawing.** If the text isn't a diagram yet (a half-written arrow, an open bracket), Mermaid's message says what's wrong (with the line when it can point to one; an unknown diagram kind on the first line has no number), and the last drawing that worked stays below it. Text too long for Mermaid (over 50,000 characters) gets a plain notice, without losing the drawing.
 - **Drawn on your device, offline, running nothing.** Mermaid is only loaded the first time a diagram appears; it runs in its strictest mode (no clicks, no links, no scripts) and the drawing is shown as a picture, which has no way to run anything. A Mermaid note someone shared with you opens as safely as a photo.
 - **Nothing changes in sync.** A diagram is a code note like any other; devices on v0.9.78 show the text without the drawing.
 

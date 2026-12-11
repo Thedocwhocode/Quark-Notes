@@ -19,6 +19,8 @@
   "diagram_starter": "Start from an example",
   "diagram_template": "flowchart TD\n    A[Question] --> B{Any data?}\n    B -- Yes --> C[Analyze]\n    B -- No --> D[Collect]\n    D --> C\n",
   "diagram_drawing": "Drawing…",
-  "diagram_error": "This text couldn't be drawn. The last drawing that worked stays below.",
+  "diagram_error": "This text couldn't be drawn.",
+  "diagram_error_kept": "This text couldn't be drawn. The last drawing that worked stays below.",
+  "diagram_too_big": "The text is longer than Mermaid draws ({{max}} characters).",
   "diagram_alt": "Diagram drawn from the note's text"
 }

@@ -220,6 +220,13 @@ describe("code note editor", () => {
     expect(editNote.mock.calls[0][2]).toEqual([{ from: 0, to: 0, insert: editor.state.doc.toString() }]);
   });
 
+  it("puts the starter in place of a Mermaid note that holds only blank space", async () => {
+    show({ ...NOTE, lang: MERMAID, body: "  \n\n" });
+    const editor = await cm();
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Começar com um exemplo" }));
+    expect(editor.state.doc.toString()).toMatch(/^flowchart TD\n/);
+  });
+
   it("offers no starter on a Mermaid note you may only read", async () => {
     const { container } = show({ ...NOTE, lang: MERMAID, body: "" }, true);
     await cm();
