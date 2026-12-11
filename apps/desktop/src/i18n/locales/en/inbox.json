@@ -6,6 +6,7 @@
   "canvas_title": "{{title}} (board)",
   "table_title": "{{title}} (table)",
   "mindmap_title": "{{title}} (mind map)",
+  "dashboard_title": "{{title}} (dashboard)",
   "from": "From: {{name}} · fingerprint {{fingerprint}}",
   "unnamed": "unnamed person",
   "reader": "Viewer",

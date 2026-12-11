@@ -398,13 +398,15 @@ impl Backend {
         self.with(|ws| ws.trashed())
     }
 
-    /// A new empty note of `kind`, "doc", "canvas", "table" or "mindmap"; any other kind is refused.
+    /// A new empty note of `kind`, "doc", "canvas", "table", "mindmap" or "dashboard"; any
+    /// other kind is refused.
     pub fn create_note(&self, folder_id: Option<&str>, kind: &str) -> CmdResult<NoteSummary> {
         let kind = match kind {
             "doc" => NoteKind::Doc,
             "canvas" => NoteKind::Canvas,
             "table" => NoteKind::Table,
             "mindmap" => NoteKind::Mindmap,
+            "dashboard" => NoteKind::Dashboard,
             other => return Err(Msg::new("unknown_note_kind").with("kind", other)),
         };
         self.change(|ws| ws.create_note(folder_id, kind))
@@ -576,6 +578,22 @@ impl Backend {
     /// A new text note in the map's folder holding mind map `id` as an outline.
     pub fn mindmap_to_note(&self, id: &str) -> CmdResult<NoteSummary> {
         self.change(|ws| ws.mindmap_to_note(id))
+    }
+
+    /// Dashboard note `id` as the editor shows it: its name and its blocks
+    /// in reading order.
+    pub fn dashboard_read(&self, id: &str) -> CmdResult<qn_core::DashboardView> {
+        self.with(|ws| ws.dashboard_read(id))
+    }
+
+    /// Checks `ops` in order and saves them on dashboard note `id` as one
+    /// change; a refused op saves none of them.
+    pub fn dashboard_apply(
+        &self,
+        id: &str,
+        ops: Vec<qn_core::DashboardOp>,
+    ) -> CmdResult<NoteSummary> {
+        self.change(|ws| ws.dashboard_apply(id, &ops))
     }
 
     /// One request to the engine, as it is.

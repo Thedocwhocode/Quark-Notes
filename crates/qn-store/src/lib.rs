@@ -52,7 +52,7 @@ pub struct Folder {
 /// same kinds; a test checks it against `is_note`.
 macro_rules! note_kinds {
     () => {
-        "('doc', 'canvas', 'table', 'mindmap')"
+        "('doc', 'canvas', 'table', 'mindmap', 'dashboard')"
     };
 }
 
@@ -72,6 +72,9 @@ pub enum NoteKind {
     Table,
     /// A mind map (phase 11): a tree of short texts around a central idea.
     Mindmap,
+    /// A dashboard (phase 11): blocks on a 12-column grid that show other
+    /// notes, lists, the week's tasks and counts.
+    Dashboard,
 }
 
 impl NoteKind {
@@ -85,6 +88,7 @@ impl NoteKind {
             Self::Tasks => "tasks",
             Self::Table => "table",
             Self::Mindmap => "mindmap",
+            Self::Dashboard => "dashboard",
         }
     }
 
@@ -97,13 +101,17 @@ impl NoteKind {
             "tasks" => Self::Tasks,
             "table" => Self::Table,
             "mindmap" => Self::Mindmap,
+            "dashboard" => Self::Dashboard,
             _ => Self::Doc,
         }
     }
 
     /// Notes the user writes: listed, searched, shared and indexed.
     pub fn is_note(self) -> bool {
-        matches!(self, Self::Doc | Self::Canvas | Self::Table | Self::Mindmap)
+        matches!(
+            self,
+            Self::Doc | Self::Canvas | Self::Table | Self::Mindmap | Self::Dashboard
+        )
     }
 }
 
@@ -2581,6 +2589,7 @@ mod tests {
             NoteKind::Tasks,
             NoteKind::Table,
             NoteKind::Mindmap,
+            NoteKind::Dashboard,
         ];
         let listed: Vec<String> = all
             .iter()

@@ -9,6 +9,34 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.77] - 2026-12-11
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Chegou a nota de painel.** "Novo painel", na lista de notas, abre uma página em branco onde você monta a sua central: blocos lado a lado numa grade de 12 colunas, como fichas presas num quadro de cortiça acima da mesa. Cada bloco mostra uma coisa e você escolhe a largura (1 a 12 colunas) e a altura (1 a 6 linhas).
+- **Quatro tipos de bloco.** "Nota" mostra uma nota e a abre com um clique; "Notas recentes" lista as mudadas por último, de uma pasta ou de todas (3 a 20); "Tarefas da semana" traz as tarefas abertas dos próximos 7 dias, com as atrasadas marcadas; "Número" conta notas, tarefas abertas, tarefas da semana ou feitas na semana. Bom para uma página "Tese" com o capítulo da vez, as leituras recentes e o que vence até sexta.
+- **Tudo pelo teclado também.** Com um bloco em foco, Alt+setas o muda de lugar, Alt+Shift+setas muda o tamanho e Delete o remove; a engrenagem abre as opções do bloco (nome, o que mostrar, mover, redimensionar, remover).
+
+#### Mudado
+
+- **O painel se atualiza sozinho.** Quando uma nota ou tarefa muda, aqui ou em outro aparelho, os blocos mostram o novo estado sem recarregar.
+- **Dois aparelhos mexendo ao mesmo tempo não perdem nada.** Cada bloco é gravado campo a campo no cofre: se um aparelho troca o nome de um bloco e o outro muda o tamanho dele, as duas mudanças ficam. Um bloco removido continua removido, mesmo que o outro aparelho o tenha mexido no mesmo instante.
+- **Todos os aparelhos e o servidor precisam desta versão para sincronizar** (protocolo 18), porque uma versão anterior não reconheceria o novo tipo de nota.
+
+### Adicionado
+
+- `crates/qn-core/src/dashboard.rs`: nota de painel sobre o mapa `elements` do Loro, com chaves `title` e `b:<id>:{kind,rank,w,h,title,source,gone}`; os blocos seguem a ordem de `rank`, sem posição x/y. `DashboardOp` (`setTitle`, `addBlock`, `moveBlock`, `resize`, `setBlockTitle`, `setSource`, `removeBlock`), checado em lote e gravado tudo ou nada por `Workspace::dashboard_apply`; `dashboard_read` devolve o `DashboardView`. Limites: 64 blocos, nome do painel com 200 caracteres e do bloco com 80, largura 1–12, altura 1–6, lista de 3 a 20 notas, 500 operações por lote. `clean_source` guarda só os campos que cada tipo lê; um tamanho ou uma origem estragados são lidos como o padrão do tipo, e um tipo desconhecido é pulado, para que um painel feito por versão mais nova ainda abra. Remover grava só `b:<id>:gone`. Resumo e busca: nome do painel e nomes dos blocos. 6 testes de unidade e 3 de integração (`tests/dashboard.rs`: lista, busca e reabertura; lote recusado não grava nada; dois aparelhos no mesmo bloco).
+- `qn-store`: tipo de nota `dashboard` (entra em `note_kinds!` e em `is_note`; o teste-guarda da lista SQL inclui o tipo novo). `qn-sync-proto`: protocolo 18.
+- Desktop: `backend::dashboard_read`/`dashboard_apply` e os comandos de mesmo nome; `note_create` aceita `dashboard`. 1 teste no backend.
+- Janela: `dashboard/DashboardEditor.tsx` (grade com `role="list"`, blocos focáveis, atalhos, menu "Adicionar bloco", opções por bloco, blocos que leem `api.notes`, `api.folders` e a lista de tarefas e se refazem com a versão das listas e da sincronização) e `dashboard/model.ts` (aplicação local das operações, semana de 7 dias com as atrasadas, contadores). Frases em `dashboard.json` nos quatro idiomas. 6 testes do modelo, 7 do editor e 1 em `Workspace.test.tsx` (um bloco abre a nota a que aponta).
+
+### Mudado
+
+- Código dividido: `components/TitleField.tsx` (campo de nome de uma linha, antes só da tabela), `components/NoteLoading.tsx` (o aviso de carregando ou de erro, antes copiado na tabela, no mapa mental e no painel) e `lib/placed.ts` (inserir depois de um id, antes em `table/model.ts`).
+- `docs/PLANO-DE-MATURIDADE.md`: o painel da entrega 1 da fase 11 marcado como feito. READMEs nos quatro idiomas: a linha "Painéis".
+
 ## [v0.9.76] - 2026-12-11
 
 ### Em linguagem simples

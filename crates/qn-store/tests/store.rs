@@ -600,12 +600,13 @@ fn note_kinds_round_trip_and_unknown_ones_read_as_text() {
         NoteKind::Tasks,
         NoteKind::Table,
         NoteKind::Mindmap,
+        NoteKind::Dashboard,
     ] {
         assert_eq!(NoteKind::parse(k.as_str()), k);
     }
     assert_eq!(NoteKind::parse("something-newer"), NoteKind::Doc);
     assert!(NoteKind::Doc.is_note() && NoteKind::Canvas.is_note() && NoteKind::Table.is_note());
-    assert!(NoteKind::Mindmap.is_note());
+    assert!(NoteKind::Mindmap.is_note() && NoteKind::Dashboard.is_note());
     assert!(!NoteKind::Chat.is_note() && !NoteKind::Memory.is_note());
 }
 

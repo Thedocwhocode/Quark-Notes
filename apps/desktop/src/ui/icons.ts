@@ -83,6 +83,8 @@ import redo from "@material-symbols/svg-400/outlined/redo.svg?raw";
 import qrCode from "@material-symbols/svg-400/outlined/qr_code.svg?raw";
 import remove from "@material-symbols/svg-400/outlined/remove.svg?raw";
 import search from "@material-symbols/svg-400/outlined/search.svg?raw";
+import settings from "@material-symbols/svg-400/outlined/settings.svg?raw";
+import spaceDashboard from "@material-symbols/svg-400/outlined/space_dashboard.svg?raw";
 import stopFill from "@material-symbols/svg-400/outlined/stop-fill.svg?raw";
 import subdirectoryArrowRight from "@material-symbols/svg-400/outlined/subdirectory_arrow_right.svg?raw";
 import tableIcon from "@material-symbols/svg-400/outlined/table.svg?raw";
@@ -181,6 +183,8 @@ export const icons = {
   "qr_code": qrCode,
   "remove": remove,
   "search": search,
+  "settings": settings,
+  "space_dashboard": spaceDashboard,
   "stop_fill": stopFill,
   "subdirectory_arrow_right": subdirectoryArrowRight,
   "table": tableIcon,

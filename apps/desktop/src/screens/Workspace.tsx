@@ -59,6 +59,9 @@ const CanvasEditor = lazy(() =>
 );
 const TableEditor = lazy(() => import("../table/TableEditor").then((m) => ({ default: m.TableEditor })));
 const MindmapEditor = lazy(() => import("../mindmap/MindmapEditor").then((m) => ({ default: m.MindmapEditor })));
+const DashboardEditor = lazy(() =>
+  import("../dashboard/DashboardEditor").then((m) => ({ default: m.DashboardEditor })),
+);
 
 type Dialog =
   | { kind: "new-folder"; parentId: string | null }
@@ -529,7 +532,11 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   // Sharing needs sync; a note you may only read is not yours to share.
   const canShare = (n: NoteSummary) => !!sync?.enabled && !readOnly[n.id];
 
-  // What the editors of keyed notes (table, mind map) all take.
+  // How many changes sync brought to any note: a dashboard reads its notes
+  // again when it goes up.
+  const remoteTotal = Object.values(remote).reduce((sum, v) => sum + v, 0);
+
+  // What the editors of keyed notes (table, mind map, dashboard) all take.
   const keyedProps = (n: NoteSummary) => ({
     noteId: n.id,
     onSummary,
@@ -558,6 +565,15 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
               if (made) showMade(made.id, made.folder_id, (opened) => (opened ? t("tools:made") : t("tools:made_listed")), still);
             });
           }}
+        />
+      </Suspense>
+    ) : n.kind === "dashboard" ? (
+      <Suspense fallback={<Progress kind="circular" size={24} aria-label={t("workspace:loading")} style={{ margin: "auto" }} />}>
+        <DashboardEditor
+          key={n.id}
+          {...keyedProps(n)}
+          dataVersion={listVersion + remoteTotal}
+          onOpenNote={(id) => void openFromAll(id)}
         />
       </Suspense>
     ) : n.kind === "canvas" ? (

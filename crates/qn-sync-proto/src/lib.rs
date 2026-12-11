@@ -119,7 +119,13 @@ pub use msg::{
 /// encrypted part. Nothing changes on the wire; the server and every device
 /// update together for the same reason as protocol 16: an app before it
 /// reads a mind map as an empty text note.
-pub const PROTOCOL_VERSION: u16 = 17;
+///
+/// Protocol 18 (v0.9.77): a new kind of note, `dashboard` (phase 11,
+/// deliverable 1c), named only in the encrypted index and in an invite's
+/// encrypted part. Nothing changes on the wire; the server and every device
+/// update together for the same reason as protocol 16: an app before it
+/// reads a dashboard as an empty text note.
+pub const PROTOCOL_VERSION: u16 = 18;
 /// The message of an [`ErrorCode::AccountClosed`] about the account this
 /// connection logged in as: another device changed the vault's keys and
 /// closed it. The same code with [`OTHER_ACCOUNT_CLOSED`] is about someone

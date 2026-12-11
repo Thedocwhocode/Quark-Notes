@@ -964,6 +964,12 @@ que você já usa, sem abrir mão de o cofre continuar cifrado e local.
      um ramo apagado no mesmo instante vai junto com ele (protocolo 17).
    - **Painel:** uma grade de 12 colunas com blocos que mostram outras notas, listas,
      tarefas da semana e contadores.
+     *Feito na v0.9.77:* blocos de nota, notas recentes (de uma pasta ou de todas, 3 a
+     20), tarefas dos próximos 7 dias com as atrasadas e contadores, em ordem e sem
+     posição x/y, com largura de 1 a 12 colunas e altura de 1 a 6 linhas (até 64 blocos);
+     Alt+setas move, Alt+Shift+setas redimensiona e Delete remove; os blocos se refazem
+     quando notas ou tarefas mudam, e dois aparelhos mexendo no mesmo bloco guardam as
+     duas mudanças (protocolo 18).
 2. **Visões de uma pasta:** lista (a de hoje), grade de cartões, tabela, quadro kanban
    (precisa de um campo de situação) e calendário (precisa de um campo de data). A
    mesma nota aparece em todas as visões; muda só o jeito de olhar.

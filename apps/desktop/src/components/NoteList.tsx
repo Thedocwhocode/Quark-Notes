@@ -49,7 +49,7 @@ export function Snippet({ text }: { text: string }) {
 }
 
 /** The small mark beside a note that is not plain text. */
-const KIND_ICON: Record<NoteKind, IconName> = { doc: "edit_note", canvas: "gesture", table: "table", mindmap: "hub" };
+const KIND_ICON: Record<NoteKind, IconName> = { doc: "edit_note", canvas: "gesture", table: "table", mindmap: "hub", dashboard: "space_dashboard" };
 
 export interface NoteListProps {
   title: string;
@@ -111,6 +111,14 @@ export function NoteList(props: NoteListProps) {
             </Tooltip>
             <Tooltip title={t("notes:new_mindmap_hint")}>
               <IconButton size="small" onClick={() => onCreate("mindmap")} label={t("notes:new_mindmap")} icon="hub" />
+            </Tooltip>
+            <Tooltip title={t("notes:new_dashboard_hint")}>
+              <IconButton
+                size="small"
+                onClick={() => onCreate("dashboard")}
+                label={t("notes:new_dashboard")}
+                icon="space_dashboard"
+              />
             </Tooltip>
           </>
         )}

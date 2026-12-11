@@ -164,7 +164,8 @@ async fn notes_list(b: B<'_>, folder: Option<String>) -> CmdResult<Vec<NoteSumma
 async fn notes_trashed(b: B<'_>) -> CmdResult<Vec<NoteSummary>> {
     blocking(&b, |b| b.trashed()).await
 }
-/// A new empty note of `kind` ("doc", "canvas", "table" or "mindmap") in `folder_id`; any other kind is refused.
+/// A new empty note of `kind` ("doc", "canvas", "table", "mindmap" or "dashboard") in
+/// `folder_id`; any other kind is refused.
 #[tauri::command]
 async fn note_create(b: B<'_>, folder_id: Option<String>, kind: String) -> CmdResult<NoteSummary> {
     blocking(&b, move |b| b.create_note(folder_id.as_deref(), &kind)).await
@@ -1039,6 +1040,21 @@ async fn mindmap_outline(b: B<'_>, id: String) -> CmdResult<String> {
 async fn mindmap_to_note(b: B<'_>, id: String) -> CmdResult<NoteSummary> {
     blocking(&b, move |b| b.mindmap_to_note(&id)).await
 }
+/// Dashboard note `id` as the editor shows it (phase 11, deliverable 1c).
+#[tauri::command]
+async fn dashboard_read(b: B<'_>, id: String) -> CmdResult<qn_core::DashboardView> {
+    blocking(&b, move |b| b.dashboard_read(&id)).await
+}
+/// Saves the editor's changes to dashboard note `id`, in order, as one change, and
+/// tells sync to push.
+#[tauri::command]
+async fn dashboard_apply(
+    b: B<'_>,
+    id: String,
+    ops: Vec<qn_core::DashboardOp>,
+) -> CmdResult<NoteSummary> {
+    blocking(&b, move |b| b.dashboard_apply(&id, ops)).await
+}
 /// What the sync screen shows: on or off, the server, the connection state and its
 /// error, this vault's share code and fingerprint, and whether the account was closed.
 #[tauri::command]
@@ -1458,6 +1474,8 @@ pub fn run() {
             mindmap_apply,
             mindmap_outline,
             mindmap_to_note,
+            dashboard_read,
+            dashboard_apply,
             engine_functions,
             engine_render,
             sync_info,

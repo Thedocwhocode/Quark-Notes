@@ -12,7 +12,8 @@
 // card; sorting or filtering only shuffles the cards in your hands, not in
 // the drawer.
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { Alert, Button, Icon, IconButton, Popover, Progress, Tooltip } from "../ui";
+import { Alert, Button, Icon, IconButton, Popover, Tooltip } from "../ui";
+import { NoteLoading } from "../components/NoteLoading";
 import { useApi } from "../lib/context";
 import { newId } from "../lib/newId";
 import { useOrderedView } from "../lib/useOrderedView";
@@ -32,6 +33,7 @@ import {
   sortRows,
   type SortBy,
 } from "./model";
+import { TitleField } from "../components/TitleField";
 
 /** Rows shown at a time; "show more" adds as many again. */
 const PAGE = 200;
@@ -109,13 +111,7 @@ export function TableEditor({
   }, [view, shown]);
 
   if (!view) {
-    return error ? (
-      <Alert severity="error" style={{ margin: 16 }}>
-        {error}
-      </Alert>
-    ) : (
-      <Progress kind="circular" size={24} aria-label={t("table:loading")} style={{ margin: "auto" }} />
-    );
+    return <NoteLoading error={error} label={t("table:loading")} />;
   }
 
   const { columns } = view;
@@ -138,7 +134,15 @@ export function TableEditor({
   return (
     <div className="qn-table-editor">
       <div className="qn-table-bar">
-        <TitleField title={view.title} readOnly={readOnly} onCommit={(title) => write([{ op: "setTitle", title }])} />
+        <TitleField
+          className="qn-table-title"
+          value={view.title}
+          readOnly={readOnly}
+          maxLength={MAX_TITLE}
+          placeholder={t("table:title_placeholder")}
+          label={t("table:title_label")}
+          onCommit={(title) => write([{ op: "setTitle", title }])}
+        />
         <label className="qn-table-filter">
           <Icon name="search" size={18} />
           <input
@@ -262,49 +266,6 @@ export function TableEditor({
         />
       )}
     </div>
-  );
-}
-
-/** The table's title, saved when the field loses focus or Enter is pressed. */
-function TitleField({ title, readOnly, onCommit }: { title: string; readOnly: boolean; onCommit: (title: string) => void }) {
-  const { t } = useT();
-  const [draft, setDraft] = useState(title);
-  const focused = useRef(false);
-  // Set by Escape just before the field loses focus, so that blur keeps
-  // nothing of what was typed.
-  const cancelled = useRef(false);
-  // Another device's new title shows unless the person is typing one.
-  useEffect(() => {
-    if (!focused.current) setDraft(title);
-  }, [title]);
-  const commit = () => {
-    focused.current = false;
-    if (cancelled.current) {
-      cancelled.current = false;
-      return;
-    }
-    if (draft !== title) onCommit(draft);
-  };
-  return (
-    <input
-      className="qn-table-title"
-      value={draft}
-      readOnly={readOnly}
-      maxLength={MAX_TITLE}
-      placeholder={t("table:title_placeholder")}
-      aria-label={t("table:title_label")}
-      onFocus={() => (focused.current = true)}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") e.currentTarget.blur();
-        if (e.key === "Escape") {
-          setDraft(title);
-          cancelled.current = true;
-          e.currentTarget.blur();
-        }
-      }}
-    />
   );
 }
 

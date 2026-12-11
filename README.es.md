@@ -183,6 +183,7 @@ Cómo encajan las llaves, qué ve el servidor y cómo se frena cada ataque:
 | **Tareas en las notas** | Cada nota de texto muestra las tareas vinculadas a ella; las casillas `- [ ]` se vuelven tareas en un clic, sin repetir, y también la Lista de tareas del Asistente. En la pestaña Tareas, un clic en el nombre de la nota, junto a la tarea, abre la nota de donde vino. |
 | **Tablas** | Una nota de tabla con columnas de texto, número, fecha, selección y casilla; ordena y filtra sin tocar lo guardado, y dos personas editan celdas distintas a la vez sin perder nada. |
 | **Mapas mentales** | La idea central a la izquierda y las ramas a la derecha; Tab crea una hija, Enter una hermana, arrastra para reorganizar, pliega ramas y convierte el mapa en esquema con un clic. |
+| **Paneles** | Una página armada con bloques en una cuadrícula de 12 columnas: una nota, las notas recientes, las tareas de la semana y contadores, todo actualizado solo y ordenable con el teclado. |
 | **Seguridad** | Bóveda SQLCipher, jerarquía de llaves con Argon2id y HKDF, frase de recuperación BIP39, contraseñas borradas de la memoria. |
 | **Sincronización** | Opcional, por WebSocket, con dispositivos vinculados por frase, revocación y poda del historial. |
 | **Compartir** | Por nota, con roles, contactos verificados y cambio de llave al quitar a alguien. |

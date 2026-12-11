@@ -9,7 +9,7 @@ import type { IncomingHandover, IncomingShare } from "../lib/types";
 import { useT } from "../i18n";
 
 /** Note kinds whose name in the inbox says what they are, as "Title (board)". */
-const TAGGED_KINDS = new Set(["canvas", "table", "mindmap"]);
+const TAGGED_KINDS = new Set(["canvas", "table", "mindmap", "dashboard"]);
 
 export interface InboxDialogProps {
   open: boolean;
