@@ -3,7 +3,7 @@
 // map becomes an outline on the clipboard or a text note.
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, waitFor } from "@testing-library/react";
-import { screen } from "shadow-dom-testing-library";
+import { screen, within } from "shadow-dom-testing-library";
 import { MindmapEditor } from "./MindmapEditor";
 import { fakeApi } from "../test/app";
 import { ApiContext } from "../lib/context";
@@ -226,25 +226,37 @@ describe("mind map note editor", () => {
     expect(writeText).not.toHaveBeenCalled();
   });
 
-  it("says why the outline did not go out once the refusal's alert was closed", async () => {
+  it("holds the exports after a refusal until its notice is closed, whatever else is saved", async () => {
     const writeText = vi.fn(() => Promise.resolve());
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     const mindmapOutline = vi.fn(() => Promise.resolve("# Tese\n"));
     const mindmapRead = vi.fn(() => Promise.resolve(MAP));
-    show({ mindmapOutline, mindmapRead, mindmapApply: vi.fn(() => Promise.reject(new Error("disk full"))) });
+    const mindmapApply = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("disk full"))
+      .mockResolvedValue(summary);
+    show({ mindmapOutline, mindmapRead, mindmapApply });
     fireEvent.keyDown(await screen.findByShadowRole("treeitem", { name: "Dados" }), { key: "F2" });
     const field = screen.getByShadowRole("textbox", { name: "Texto da ideia" });
     fireEvent.change(field, { target: { value: "Achados" } });
     fireEvent.keyDown(field, { key: "Enter" });
-    expect(await screen.findByShadowText(/disk full/)).toBeTruthy();
-    // The map as the vault keeps it is back, and the person closes the alert.
+    const held = await screen.findByShadowText(/Uma mudança não foi salva/);
     await waitFor(() => expect(mindmapRead).toHaveBeenCalledTimes(2));
-    fireEvent.click(screen.getByShadowRole("button", { name: "Fechar" }));
-    await waitFor(() => expect(screen.queryByShadowText(/disk full/)).toBeNull());
+    // Another change is stored, which also clears the refusal's own error:
+    // the refused name is still missing, so the notice stays and nothing
+    // goes out.
+    fireEvent.keyDown(item("Método"), { key: " " });
+    await waitFor(() => expect(mindmapApply).toHaveBeenCalledTimes(2));
+    expect(screen.queryByShadowText(/disk full/)).toBeNull();
+    expect(screen.getByShadowText(/Uma mudança não foi salva/)).toBe(held);
     fireEvent.click(screen.getByShadowRole("button", { name: "Copiar como tópicos" }));
-    expect(await screen.findByShadowText(/Uma mudança não foi salva/)).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 20));
     expect(mindmapOutline).not.toHaveBeenCalled();
-    expect(writeText).not.toHaveBeenCalled();
+    // Closing the notice discards the refused change: the outline goes out.
+    fireEvent.click(within(held.closest("[role=alert]") as HTMLElement).getByShadowRole("button", { name: "Fechar" }));
+    await waitFor(() => expect(screen.queryByShadowText(/Uma mudança não foi salva/)).toBeNull());
+    fireEvent.click(screen.getByShadowRole("button", { name: "Copiar como tópicos" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("# Tese\n"));
   });
 
   it("drops the edit under way when the map turns read-only", async () => {

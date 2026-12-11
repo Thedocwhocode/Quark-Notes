@@ -49,13 +49,13 @@ export function useOrderedView<V, Op>({
   // Counts loads started, so only the newest may show what it read: reads
   // can come back out of order.
   const loads = useRef(0);
-  // How many changes had been pushed when the vault last refused a save, or
-  // null. The refused change itself is gone (the recovery read puts the
-  // vault's note back on screen), so only a stored batch of changes pushed
-  // after the refusal clears it: `flush` refuses an export until the
-  // person's next change is stored, whether the refusal came before or
-  // during the wait, and whether the recovery read has landed or not.
-  const failedAt = useRef<number | null>(null);
+  // Set when the vault refuses a save. The refused change is gone (the
+  // recovery read puts the vault's note back on screen) and no later save
+  // brings it back, so only the person clears it, by discarding it on
+  // purpose: until then `flush` refuses every export. The ref is what
+  // `flush` reads after its wait; the state lets the screen show it.
+  const failed = useRef(false);
+  const [refused, setRefused] = useState(false);
   // Read through a ref, so a new function each render starts no new writer.
   const reloadRef = useRef(reloadAfter);
   reloadRef.current = reloadAfter;
@@ -86,20 +86,19 @@ export function useOrderedView<V, Op>({
 
   useEffect(() => {
     alive.current = true;
-    failedAt.current = null;
+    failed.current = false;
+    setRefused(false);
     const w: OrderedWriter<Op> = new OrderedWriter<Op>(
       async (ops) => {
-        // The writer took every queued change for this batch, so the count
-        // now covers the newest change in it.
-        const upTo = w.version;
         onSummary(await apply(noteId, ops));
-        if (writer.current === w && failedAt.current !== null && upTo > failedAt.current) failedAt.current = null;
         if (reloadRef.current?.(ops)) void load();
       },
       (e) => {
-        // Changes already queued behind the refused one were made on top of
-        // it, so they cannot clear the refusal either.
-        if (writer.current === w) failedAt.current = w.version;
+        // A writer left behind by another note marks nothing on this one.
+        if (writer.current === w) {
+          failed.current = true;
+          setRefused(true);
+        }
         setError(errorText(e));
         void load();
       },
@@ -127,13 +126,20 @@ export function useOrderedView<V, Op>({
   );
 
   /** Resolves once every change made so far is stored: `true`, or `false`
-   * when the vault refused one and no change made after it has been stored
-   * since (its error is already shown), so an export never goes out without
-   * an edit the person made and believes kept. */
+   * while a refused change has not been discarded (the screen shows that it
+   * was refused), so an export never goes out without an edit the person
+   * made and believes kept. */
   const flush = useCallback(async () => {
     await writer.current?.flush();
-    return failedAt.current === null;
+    return !failed.current;
   }, []);
 
-  return { view, error, setError, write, flush };
+  /** The person accepts that the refused change is gone: exports go out
+   * again, with the note as the vault keeps it. */
+  const discard = useCallback(() => {
+    failed.current = false;
+    setRefused(false);
+  }, []);
+
+  return { view, error, setError, write, flush, refused, discard };
 }

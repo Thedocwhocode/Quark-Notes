@@ -66,7 +66,7 @@ export function MindmapEditor({
   const { t } = useT();
   const read = useCallback((id: string) => api.mindmapRead(id), [api]);
   const apply = useCallback((id: string, ops: MindmapOp[]) => api.mindmapApply(id, ops), [api]);
-  const { view, error, setError, write, flush } = useOrderedView<MindmapView, MindmapOp>({
+  const { view, error, setError, write, flush, refused, discard } = useOrderedView<MindmapView, MindmapOp>({
     noteId,
     read,
     apply,
@@ -195,18 +195,9 @@ export function MindmapEditor({
     setEditing(null);
   };
 
-  // Waits for the pending saves. False when a change the person made is not
-  // in the vault, saying so unless the refusal is still on screen (its alert
-  // may have been closed), so an export never fails in silence.
-  const saved = async () => {
-    if (await flush()) return true;
-    setError((shown) => shown ?? t("mindmap:unsaved"));
-    return false;
-  };
-
   const copyOutline = async () => {
     try {
-      if (!(await saved())) return;
+      if (!(await flush())) return;
       await navigator.clipboard.writeText(await api.mindmapOutline(noteId));
       setNotice(t("mindmap:copied"));
     } catch (e) {
@@ -218,7 +209,7 @@ export function MindmapEditor({
   // note during the save or the conversion keeps the new note listed.
   const toNote = async () => {
     try {
-      await makeNote?.(async () => ((await saved()) ? api.mindmapToNote(noteId) : null));
+      await makeNote?.(async () => ((await flush()) ? api.mindmapToNote(noteId) : null));
     } catch (e) {
       setError(errorText(e));
     }
@@ -323,6 +314,13 @@ export function MindmapEditor({
       {error && (
         <Alert severity="error" onClose={() => setError(null)}>
           {error}
+        </Alert>
+      )}
+      {/* Stays until closed, whatever other message comes and goes, since
+          closing it is how the person discards the refused change. */}
+      {refused && (
+        <Alert severity="warning" onClose={discard}>
+          {t("mindmap:refused")}
         </Alert>
       )}
       {notice && (

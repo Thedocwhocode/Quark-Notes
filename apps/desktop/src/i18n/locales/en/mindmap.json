@@ -16,7 +16,7 @@
   "copy_outline": "Copy as outline",
   "copied": "Outline copied. Paste it into a note or another app.",
   "to_note": "Make a text note from the outline",
-  "unsaved": "A change wasn't saved, so the outline didn't go out. Change the map again and try once more.",
+  "refused": "A change wasn't saved, and the map is back to what is stored. Copying the outline and making a note stay paused until you close this notice.",
   "hint": "Tab: child · Enter: sibling (child on the central idea) · F2: edit · Delete: delete · Space: fold · Alt+↑↓: move · Esc: leave the map",
   "hint_read": "Arrows: walk the ideas · Space: fold or unfold a branch",
   "full": "The map already has {{max}} ideas, the most it can hold.",
