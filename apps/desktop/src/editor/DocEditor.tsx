@@ -415,7 +415,7 @@ export function DocEditor({
             {onNoteMade && (
               <AssistantButton onClick={() => afterFlush(() => setAssisting(true))} />
             )}
-            {onOpenNote && <CiteCheckButton onClick={() => setChecking(true)} />}
+            {onOpenNote && <CiteCheckButton disabled={!loaded} onClick={() => setChecking(true)} />}
             {onPlayground && <PlaygroundButton onClick={() => afterFlush(onPlayground)} />}
             {attach}
             {onShare && <ShareButton onClick={onShare} />}

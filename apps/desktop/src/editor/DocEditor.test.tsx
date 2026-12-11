@@ -175,8 +175,11 @@ describe("DocEditor", () => {
         <DocEditor noteId="n2" catalog={[]} onSummary={() => undefined} initialMode="edit" onOpenNote={(id) => opened.push(id)} />
       </ApiContext.Provider>,
     );
-    fireEvent.click(await shadow.findByShadowRole("button", { name: "Conferir referências" }));
-    await waitFor(() => expect(checkCitations).toHaveBeenCalledWith("Ver .cite {silva2021}.", null));
+    // The button waits for the note to load, so the text checked is the note's.
+    await waitFor(() => {
+      fireEvent.click(shadow.getByShadowRole("button", { name: "Conferir referências" }));
+      expect(checkCitations).toHaveBeenCalledWith("Ver .cite {silva2021}.", null);
+    });
     fireEvent.click(await shadow.findByShadowRole("button", { name: "Abrir Sono" }));
     expect(opened).toEqual(["ref1"]);
   });

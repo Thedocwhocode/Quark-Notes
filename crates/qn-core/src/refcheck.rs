@@ -3,8 +3,9 @@
 //! careful advisor would before a submission.
 //!
 //! It reports four things: keys no reference in the vault has (a typo or a
-//! reference never added), keys two references share (the citation would
-//! pick one at random), cited references missing what the ABNT asks for,
+//! reference never added), keys two references share (an export keeps the
+//! key for the first and renames the others, so the text may point at the
+//! wrong work), cited references missing what the ABNT asks for,
 //! or holding something in their DOI field that is no DOI, and, only when
 //! a folder is chosen, the references in it the text never cites. The
 //! rules per kind of work live in `qn_cite::missing_fields`.
@@ -78,42 +79,44 @@ pub struct CitationCheck {
     pub uncited: Vec<RefNote>,
 }
 
-/// The key a `.cite` uses for `r`: its CSL "citation-key" when it has one
-/// (what a BibTeX export writes), its own key otherwise.
-fn cite_key(r: &Reference) -> &str {
-    r.citation_key().unwrap_or(&r.id)
-}
-
 impl Workspace {
     /// Checks the `.cite` calls of `text` against every reference of the
     /// vault (the trash left out). With `folder` (`Some("")` for the notes
     /// outside any folder), also lists the references there, and in the
     /// folders inside it, that the text never cites. Reads only.
     pub fn check_citations(&mut self, text: &str, folder: Option<&str>) -> Result<CitationCheck> {
-        // Each key with the lines it is on, in the order first cited.
+        // Each key, in the order first cited, with the lines it is on and
+        // how many times it is cited.
         let mut order: Vec<String> = Vec::new();
-        let mut lines: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut lines: HashMap<String, (Vec<usize>, usize)> = HashMap::new();
         let uses = qn_cite::cite_uses(text);
         for u in &uses {
-            let at = lines.entry(u.key.clone()).or_insert_with(|| {
+            let (at, n) = lines.entry(u.key.clone()).or_insert_with(|| {
                 order.push(u.key.clone());
-                Vec::new()
+                (Vec::new(), 0)
             });
-            at.push(u.line);
+            *n += 1;
+            // A key cited twice on one line lists that line once.
+            if at.last() != Some(&u.line) {
+                at.push(u.line);
+            }
         }
 
         // The vault's references by the key a `.cite` would use.
         let mut by_key: BTreeMap<String, Vec<(String, Reference)>> = BTreeMap::new();
+        // A reference with no key BibTeX can read gets a made-up one on
+        // export, which no text can cite yet: it only counts as uncited.
+        let mut keyless: Vec<(String, Reference)> = Vec::new();
         for (note, r) in self.references(None)? {
-            by_key
-                .entry(cite_key(&r).to_owned())
-                .or_default()
-                .push((note, r));
+            match r.usable_key() {
+                Some(key) => by_key.entry(key.to_owned()).or_default().push((note, r)),
+                None => keyless.push((note, r)),
+            }
         }
         // Keys folded (no case, no accents), to suggest the one meant.
         let mut folded: HashMap<String, Vec<&str>> = HashMap::new();
         for key in by_key.keys() {
-            folded.entry(qn_cite::fold(key)).or_default().push(key);
+            folded.entry(qn_cite::fold_key(key)).or_default().push(key);
         }
 
         let mut out = CitationCheck {
@@ -122,18 +125,19 @@ impl Workspace {
             ..CitationCheck::default()
         };
         for key in &order {
-            let at = &lines[key];
+            let (at, n) = &lines[key];
             let shown = at.iter().copied().take(MAX_LINES_PER_KEY).collect();
             match by_key.get(key).map(Vec::as_slice) {
                 None | Some([]) => {
-                    let suggestion = match folded.get(&qn_cite::fold(key)).map(Vec::as_slice) {
-                        Some([one]) => Some((*one).to_owned()),
+                    let fold = qn_cite::fold_key(key);
+                    let suggestion = match folded.get(&fold).map(Vec::as_slice) {
+                        Some([one]) if !fold.is_empty() => Some((*one).to_owned()),
                         _ => None,
                     };
                     out.unknown.push(UnknownKey {
                         key: key.clone(),
                         lines: shown,
-                        uses: at.len(),
+                        uses: *n,
                         suggestion,
                     });
                 }
@@ -154,7 +158,7 @@ impl Workspace {
                 Some(many) => out.shared.push(SharedKey {
                     key: key.clone(),
                     lines: shown,
-                    uses: at.len(),
+                    uses: *n,
                     notes: many.iter().map(|(n, r)| ref_note(n, r)).collect(),
                 }),
             }
@@ -168,13 +172,13 @@ impl Workspace {
                 .into_iter()
                 .map(|n| n.id)
                 .collect();
-            for (key, refs) in &by_key {
-                if lines.contains_key(key) {
-                    continue;
-                }
-                for (note, r) in refs.iter().filter(|(n, _)| inside.contains(n)) {
-                    out.uncited.push(ref_note(note, r));
-                }
+            let never = by_key
+                .iter()
+                .filter(|(key, _)| !lines.contains_key(*key))
+                .flat_map(|(_, refs)| refs)
+                .chain(&keyless);
+            for (note, r) in never.filter(|(n, _)| inside.contains(n)) {
+                out.uncited.push(ref_note(note, r));
             }
         }
         Ok(out)
@@ -185,7 +189,7 @@ impl Workspace {
 fn ref_note(note: &str, r: &Reference) -> RefNote {
     RefNote {
         note: note.to_owned(),
-        key: cite_key(r).to_owned(),
+        key: r.usable_key().unwrap_or_default().to_owned(),
         title: r.title.clone(),
     }
 }
@@ -334,6 +338,79 @@ De novo .cite {silva2021}.
         assert_eq!(notes.len(), 2);
         assert!(notes.contains(&report.added[0].id.as_str()));
         assert!(notes.contains(&other.as_str()));
+    }
+
+    #[test]
+    fn a_line_is_listed_once_and_a_suggestion_keeps_punctuation() {
+        let (_d, mut ws) = ws();
+        ws.import_references(None, LIBRARY).unwrap();
+        let check = ws
+            .check_citations(
+                ".cite {Sílva2021} .cite {Sílva2021}\n.cite {silva-2021}",
+                None,
+            )
+            .unwrap();
+        let unknown: Vec<_> = check
+            .unknown
+            .iter()
+            .map(|u| {
+                (
+                    u.key.as_str(),
+                    u.lines.clone(),
+                    u.uses,
+                    u.suggestion.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            unknown,
+            vec![
+                ("Sílva2021", vec![1], 2, Some("silva2021")),
+                ("silva-2021", vec![2], 1, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn keys_are_read_as_the_export_writes_them() {
+        let (_d, mut ws) = ws();
+        let folder = ws.create_folder("Tese", None).unwrap();
+        let report = ws.import_references(Some(&folder.id), LIBRARY).unwrap();
+        // A key with spaces around it is cited trimmed; a citation key
+        // BibTeX cannot read gives way to the reference's own key.
+        let first = &report.added[0].id;
+        let mut r = ws.reference(first).unwrap().unwrap();
+        r.id = format!(" {} ", r.id);
+        r.extra
+            .insert("citation-key".into(), serde_json::json!("não pode"));
+        ws.canvas_put(first, CSL_ELEMENT, &qn_cite::to_csl_item(&r))
+            .unwrap();
+        let bib = ws.export_references(None, "bibtex").unwrap();
+        assert!(bib.contains("{silva2021,"), "{bib}");
+        let all = ".cite {silva2021, lima2019, rocha2020, alves2018, sempaginas2022, \
+semeditora2017, pagina2024, doiruim2016, nunca2015}";
+        let check = ws.check_citations(all, Some(&folder.id)).unwrap();
+        assert!(check.unknown.is_empty(), "{check:?}");
+        assert!(check.uncited.is_empty(), "{check:?}");
+
+        // A reference with no key BibTeX can read gets one made up on
+        // export, so no text cites it yet: it is only ever uncited.
+        let second = &report.added[1].id;
+        let mut r = ws.reference(second).unwrap().unwrap();
+        r.id = "sem chave".into();
+        ws.canvas_put(second, CSL_ELEMENT, &qn_cite::to_csl_item(&r))
+            .unwrap();
+        let check = ws
+            .check_citations(".cite {lima2019}", Some(&folder.id))
+            .unwrap();
+        assert_eq!(check.unknown[0].key, "lima2019");
+        assert!(
+            check
+                .uncited
+                .iter()
+                .any(|u| u.key.is_empty() && u.title == "Manual de pesquisa"),
+            "{check:?}"
+        );
     }
 
     #[test]

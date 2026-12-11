@@ -117,9 +117,14 @@ export function CiteCheckDialog({
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- see above
   }, [api, open, folder]);
 
-  // A closed dialog starts with no folder chosen the next time.
+  // A closed dialog starts afresh the next time: no folder chosen, no old
+  // result shown while the new check runs, and a late answer dropped.
   useEffect(() => {
-    if (!open) setFolder(NO_FOLDER);
+    if (open) return;
+    runs.current++;
+    setFolder(NO_FOLDER);
+    setCheck(null);
+    setError(null);
   }, [open]);
 
   const options = useMemo(
@@ -176,7 +181,10 @@ export function CiteCheckDialog({
           <p className="qn-text" data-testid="citecheck-summary">
             {check.uses === 0
               ? t("citecheck:none")
-              : t("citecheck:summary", { count: check.uses, keys: check.keys })}
+              : t("citecheck:summary", {
+                  uses: t("citecheck:uses", { count: check.uses }),
+                  keys: t("citecheck:keys", { count: check.keys }),
+                })}
           </p>
           {clean && (
             <Alert severity="success" style={{ marginTop: 8 }}>

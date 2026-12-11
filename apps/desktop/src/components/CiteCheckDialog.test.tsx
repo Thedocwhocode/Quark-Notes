@@ -111,6 +111,23 @@ describe("check references dialog", () => {
     expect(screen.getByShadowText("Nunca citado")).toBeTruthy();
   });
 
+  it("opens again without the last result while the new check runs", async () => {
+    let answers = 0;
+    const { checkCitations, view } = show(() =>
+      ++answers === 1 ? Promise.resolve(found) : new Promise<CitationCheck>(() => undefined),
+    );
+    expect(await screen.findByShadowText("Lima2019")).toBeTruthy();
+    const again = (open: boolean) => (
+      <ApiContext.Provider value={fakeApi({ checkCitations, folders: vi.fn(() => Promise.resolve([])) } as Partial<Api>)}>
+        <CiteCheckDialog open={open} onClose={() => undefined} readText={() => "texto"} onOpenNote={() => undefined} />
+      </ApiContext.Provider>
+    );
+    view.rerender(again(false));
+    view.rerender(again(true));
+    await waitFor(() => expect(checkCitations).toHaveBeenCalledTimes(2));
+    expect(screen.queryByShadowText("Lima2019")).toBeNull();
+  });
+
   it("says when the text cites nothing, when all is right, and when the check failed", async () => {
     const none = show(() => Promise.resolve(empty));
     expect(await screen.findByShadowText("O texto não tem nenhuma citação .cite {chave}.")).toBeTruthy();
@@ -120,6 +137,11 @@ describe("check references dialog", () => {
     expect(await screen.findByShadowText("1 citação, 1 chave diferente.")).toBeTruthy();
     expect(screen.getByShadowText(/Tudo certo/)).toBeTruthy();
     clean.view.unmount();
+
+    // Each count takes its own plural: two citations of one key.
+    const twice = show(() => Promise.resolve({ ...empty, uses: 2, keys: 1 }));
+    expect(await screen.findByShadowText("2 citações, 1 chave diferente.")).toBeTruthy();
+    twice.view.unmount();
 
     show(() => Promise.reject(new Error("cofre trancado")));
     expect(await screen.findByShadowText(/cofre trancado/)).toBeTruthy();

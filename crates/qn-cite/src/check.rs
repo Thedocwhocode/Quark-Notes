@@ -65,40 +65,147 @@ impl Field {
     }
 }
 
-/// Every `.cite {...}` key in `text`, in order, with its line. Keys inside
-/// fenced code blocks or inline code are left out, as is an escaped
-/// `\.cite` or a `.cite` glued to a word ("x.cite"), which Quarkdown does
-/// not read as a call either. Blank keys between commas are skipped.
+/// How many lines a `.cite {` may run over before its `}`. A brace still
+/// open after that is taken for a typo, not a long list of keys.
+const MAX_CITE_LINES: usize = 10;
+
+/// Every `.cite {...}` key in `text`, in order, with the line its `.cite`
+/// is on. Keys inside code are left out: fenced blocks (``` or ~~~,
+/// indented at most three spaces, also inside a `>` quote), indented code
+/// (four spaces after a blank line, outside a list) and inline code. So is
+/// an escaped `\.cite` or a `.cite` glued to a word ("x.cite"), which
+/// Quarkdown does not read as a call either. Blank keys between commas
+/// are skipped. A brace may close on a later line of the same paragraph;
+/// an inline code span that crosses a line is not followed.
 pub fn cite_uses(text: &str) -> Vec<CiteUse> {
     let mut out = Vec::new();
     // The opening fence of the code block we are in: its character and
     // length, since only a fence as long, of the same character, closes it.
     let mut fence: Option<(char, usize)> = None;
-    for (i, line) in text.lines().enumerate() {
-        let trimmed = line.trim_start();
-        if let Some(open) = fence_of(trimmed) {
-            match fence {
-                None => {
-                    fence = Some(open);
-                    continue;
-                }
-                Some((c, n))
-                    if open.0 == c && open.1 >= n && trimmed[open.1..].trim().is_empty() =>
-                {
-                    fence = None;
-                    continue;
-                }
-                Some(_) => {}
-            }
+    // Whether that fence was opened inside a `>` quote: the block then ends
+    // with the quote, closed or not.
+    let mut fence_quoted = false;
+    // Inside an indented code block, and whether the line before was blank
+    // (indented code only starts after one, or at the top of the text).
+    let mut indented = false;
+    let mut after_blank = true;
+    // Inside a list, where an indented line is the item's text, not code.
+    let mut in_list = false;
+    // A `.cite {` whose brace has not closed yet: its line, the keys read
+    // so far and how many lines it has run over.
+    let mut pending: Option<(usize, String, usize)> = None;
+    for (i, raw) in text.lines().enumerate() {
+        let line = strip_quote(raw);
+        let quoted = line.len() < raw.len();
+        let blank = line.trim().is_empty();
+        let ind = indent(line);
+        let opens = (ind <= 3).then(|| fence_of(line.trim_start())).flatten();
+        if fence.is_some() && fence_quoted && !quoted {
+            fence = None;
         }
-        if fence.is_some() {
+        if let Some(f) = fence {
+            if let Some(open) = opens
+                && open.0 == f.0
+                && open.1 >= f.1
+                && line.trim_start()[open.1..].trim().is_empty()
+            {
+                fence = None;
+            }
             continue;
         }
-        for key in cites_in_line(line) {
+        if blank {
+            pending = None;
+            after_blank = true;
+            continue;
+        }
+        if opens.is_some() {
+            fence = opens;
+            fence_quoted = quoted;
+            pending = None;
+            indented = false;
+            after_blank = false;
+            continue;
+        }
+        let marker = ind <= 3 && list_marker(line.trim_start());
+        if marker {
+            in_list = true;
+        } else if ind < 2 && after_blank {
+            in_list = false;
+        }
+        indented = ind >= 4 && !in_list && pending.is_none() && (indented || after_blank);
+        after_blank = false;
+        if indented {
+            continue;
+        }
+        let mut rest = line;
+        if let Some((at, mut body, n)) = pending.take() {
+            body.push(' ');
+            match line.find('}') {
+                Some(end) => {
+                    body.push_str(&line[..end]);
+                    out.extend(split_keys(&body).map(|key| CiteUse { key, line: at }));
+                    rest = &line[end + 1..];
+                }
+                None if n < MAX_CITE_LINES => {
+                    body.push_str(line);
+                    pending = Some((at, body, n + 1));
+                    continue;
+                }
+                None => {}
+            }
+        }
+        let (keys, open) = cites_in_line(rest);
+        for key in keys {
             out.push(CiteUse { key, line: i + 1 });
         }
+        pending = open.map(|body| (i + 1, body, 1));
     }
     out
+}
+
+/// The keys between commas in `body`, trimmed, blanks left out.
+fn split_keys(body: &str) -> impl Iterator<Item = String> + '_ {
+    body.split(',')
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+        .map(str::to_owned)
+}
+
+/// The line without its `>` quote markers (each indented at most three
+/// spaces, with the one space after it), so a quoted block reads as text.
+fn strip_quote(mut line: &str) -> &str {
+    loop {
+        let t = line.trim_start_matches(' ');
+        match t.strip_prefix('>') {
+            Some(r) if line.len() - t.len() <= 3 => line = r.strip_prefix(' ').unwrap_or(r),
+            _ => return line,
+        }
+    }
+}
+
+/// How far the line is indented, in columns: a tab moves to the next
+/// multiple of four, as in CommonMark.
+fn indent(line: &str) -> usize {
+    let mut col = 0;
+    for c in line.chars() {
+        match c {
+            ' ' => col += 1,
+            '\t' => col += 4 - col % 4,
+            _ => break,
+        }
+    }
+    col
+}
+
+/// Whether the (unindented) line starts a list item: "- ", "* ", "+ " or
+/// a number with "." or ")" before a space, or alone on the line.
+fn list_marker(t: &str) -> bool {
+    let after = |r: &str| r.is_empty() || r.starts_with([' ', '\t']);
+    if let Some(r) = t.strip_prefix(['-', '*', '+']) {
+        return after(r);
+    }
+    let digits = t.bytes().take_while(u8::is_ascii_digit).count();
+    (1..=9).contains(&digits) && t[digits..].strip_prefix(['.', ')']).is_some_and(after)
 }
 
 /// The fence a line opens or closes with (three or more ` or ~), if any.
@@ -108,8 +215,9 @@ fn fence_of(trimmed: &str) -> Option<(char, usize)> {
     (n >= 3).then_some((c, n))
 }
 
-/// The keys of every `.cite {...}` on one line outside inline code.
-fn cites_in_line(line: &str) -> Vec<String> {
+/// The keys of every `.cite {...}` on one line outside inline code, and
+/// what follows a last `.cite {` whose brace does not close on the line.
+fn cites_in_line(line: &str) -> (Vec<String>, Option<String>) {
     const CALL: &str = ".cite";
     let bytes = line.as_bytes();
     let mut keys = Vec::new();
@@ -138,16 +246,11 @@ fn cites_in_line(line: &str) -> Vec<String> {
             let whole = !after.chars().next().is_some_and(char::is_alphanumeric);
             if !glued && whole {
                 let rest = after.trim_start_matches([' ', '\t']);
-                if let Some(body) = rest.strip_prefix('{')
-                    && let Some(end) = body.find('}')
-                {
-                    keys.extend(
-                        body[..end]
-                            .split(',')
-                            .map(str::trim)
-                            .filter(|k| !k.is_empty())
-                            .map(str::to_owned),
-                    );
+                if let Some(body) = rest.strip_prefix('{') {
+                    let Some(end) = body.find('}') else {
+                        return (keys, Some(body.to_owned()));
+                    };
+                    keys.extend(split_keys(&body[..end]));
                     i = line.len() - body.len() + end + 1;
                     continue;
                 }
@@ -156,7 +259,7 @@ fn cites_in_line(line: &str) -> Vec<String> {
         // Step one whole character, so slicing stays on a boundary.
         i += line[i..].chars().next().map_or(1, char::len_utf8);
     }
-    keys
+    (keys, None)
 }
 
 /// Whether `rest` holds a run of exactly `n` backticks.
@@ -290,6 +393,45 @@ mod tests {
     fn a_fence_of_another_kind_does_not_close_the_block() {
         let text = "```\n~~~\n.cite {inside}\n```\n.cite {out}";
         assert_eq!(keys(text), vec![("out".into(), 5)]);
+    }
+
+    #[test]
+    fn fences_follow_commonmark_indent_quotes_and_indented_code() {
+        // Four spaces make no fence: that line is indented code, and the
+        // paragraph after it is read.
+        assert_eq!(keys("    ```\n.cite {a}"), vec![("a".into(), 2)]);
+        // A fence inside a quote hides what it holds.
+        let quoted = "> ```\n> .cite {q}\n> ```\n> .cite {seen}";
+        assert_eq!(keys(quoted), vec![("seen".into(), 4)]);
+        // A quote that ends ends the fence opened in it, closed or not.
+        assert_eq!(
+            keys("> ```\n> .cite {q}\n\n.cite {out}"),
+            vec![("out".into(), 4)]
+        );
+        // Indented code after a blank line is code, also past a blank line.
+        let code = "Texto\n\n    .cite {c1}\n\n    .cite {c2}\nvolta .cite {x}";
+        assert_eq!(keys(code), vec![("x".into(), 6)]);
+        // An indented line that goes on a paragraph, or an item's text in a
+        // list, is plain text.
+        assert_eq!(keys("Texto\n    .cite {p}"), vec![("p".into(), 2)]);
+        assert_eq!(keys("- item\n\n    .cite {li}"), vec![("li".into(), 3)]);
+        assert_eq!(keys("1. item\n\n\t.cite {tab}"), vec![("tab".into(), 3)]);
+    }
+
+    #[test]
+    fn a_brace_may_close_on_a_later_line_of_the_paragraph() {
+        let text = "Veja .cite {a,\n  b} e .cite {c}";
+        assert_eq!(
+            keys(text),
+            vec![("a".into(), 1), ("b".into(), 1), ("c".into(), 2)]
+        );
+        // A blank line, a fence or too many lines drop the open brace.
+        assert!(keys(".cite {a,\n\nb}").is_empty());
+        assert!(keys(".cite {a,\n```\nb}\n```").is_empty());
+        let long = format!(".cite {{a\n{}}}", "x\n".repeat(MAX_CITE_LINES + 1));
+        assert!(keys(&long).is_empty());
+        let fits = format!(".cite {{a,\n{}b}}", "x,\n".repeat(MAX_CITE_LINES - 2));
+        assert_eq!(keys(&fits).last(), Some(&("b".into(), 1)));
     }
 
     #[test]

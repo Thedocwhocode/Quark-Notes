@@ -898,13 +898,8 @@ fn verbatim(s: &str) -> String {
 pub fn to_bibtex(refs: &[Reference]) -> String {
     let mut refs = refs.to_vec();
     for r in &mut refs {
-        if let Some(key) = r.citation_key() {
-            r.id = key.to_string();
-        }
-        // A key with characters BibTeX cannot read is replaced.
-        if crate::unreadable_key(&r.id) {
-            r.id.clear();
-        }
+        // A key with characters BibTeX cannot read is made anew below.
+        r.id = r.usable_key().unwrap_or_default().to_owned();
     }
     assign_keys(&mut refs);
     let mut out = String::new();

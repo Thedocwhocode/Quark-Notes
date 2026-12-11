@@ -132,12 +132,7 @@ impl Workspace {
         // cannot read ("a 1") is dropped here and made anew below, so the
         // export does not have to make one that could clash.
         for r in &mut fresh {
-            if let Some(key) = r.citation_key() {
-                r.id = key.to_string();
-            }
-            if qn_cite::unreadable_key(&r.id) {
-                r.id.clear();
-            }
+            r.id = r.usable_key().unwrap_or_default().to_owned();
         }
         // The vault's keys go first, so a new key never takes one of them;
         // the trash's too, so restoring a note cannot bring back a key a

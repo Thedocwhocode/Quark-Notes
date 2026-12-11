@@ -93,6 +93,17 @@ pub fn fold(s: &str) -> String {
         .collect()
 }
 
+/// A citation key folded for comparing: no case and no accents, but every
+/// other character kept, so "Sílva2021" meets "silva2021" while
+/// "silva-2021" stays apart from it. [`fold`] is looser: it drops
+/// punctuation too, which suits titles, not keys.
+pub fn fold_key(s: &str) -> String {
+    s.nfd()
+        .filter(|c| !unicode_normalization::char::is_combining_mark(*c))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
 /// [`fold`], with where each byte of the folded text came from: the byte
 /// offset, in `s`, of the character that gave it. So a value found in the
 /// folded text can be found again in `s`, to read what is printed around
@@ -401,6 +412,17 @@ impl Reference {
             .and_then(|v| v.as_str())
             .map(str::trim)
             .filter(|k| !k.is_empty() && !unreadable_key(k))
+    }
+
+    /// The key a `\cite` or `.cite` uses for this reference, as a BibTeX
+    /// export writes it: the CSL "citation-key" when it has a readable one,
+    /// otherwise the id, trimmed. None when neither is a key BibTeX can
+    /// read: the export then makes one from author, year and title.
+    pub fn usable_key(&self) -> Option<&str> {
+        self.citation_key().or_else(|| {
+            let id = self.id.trim();
+            (!id.is_empty() && !unreadable_key(id)).then_some(id)
+        })
     }
 
     /// What identifies the work across imports: its DOI when there is one,
@@ -723,6 +745,33 @@ pub fn dedupe(refs: Vec<Reference>) -> (Vec<Reference>, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_usable_key_is_the_citation_key_then_the_trimmed_id() {
+        let mut r = Reference {
+            id: "  silva2021 ".into(),
+            ..Reference::default()
+        };
+        assert_eq!(r.usable_key(), Some("silva2021"));
+        r.extra
+            .insert("citation-key".into(), Value::String(" Silva:21 ".into()));
+        assert_eq!(r.usable_key(), Some("Silva:21"));
+        r.extra
+            .insert("citation-key".into(), Value::String("a b".into()));
+        assert_eq!(r.usable_key(), Some("silva2021"));
+        r.id = "a,b".into();
+        assert_eq!(r.usable_key(), None);
+        r.id = "   ".into();
+        assert_eq!(r.usable_key(), None);
+    }
+
+    #[test]
+    fn folding_a_key_drops_case_and_accents_but_keeps_punctuation() {
+        assert_eq!(fold_key("Sílva2021"), "silva2021");
+        assert_eq!(fold_key("João_Ü:2"), "joao_u:2");
+        assert_ne!(fold_key("silva-2021"), fold_key("silva2021"));
+        assert_eq!(fold_key(""), "");
+    }
 
     #[test]
     fn folding_with_offsets_finds_the_value_again_in_the_text() {
