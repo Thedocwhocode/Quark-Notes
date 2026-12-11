@@ -11,13 +11,13 @@ const summary = { id: "x", title: "", kind: "table" } as NoteSummary;
 const applyOp = (v: string, op: string) => v + op;
 
 /** The hook over note "x" with these `read` and `apply`, once its first
- * read (an empty note) is shown. */
-async function opened(read: (id: string) => Promise<string>, apply: (id: string, ops: string[]) => Promise<NoteSummary>) {
+ * read (`first`, an empty note unless given) is shown. */
+async function opened(read: (id: string) => Promise<string>, apply: (id: string, ops: string[]) => Promise<NoteSummary>, first = "") {
   // Made once, outside the render: a new function each render would start
   // a new writer and a new read every time.
   const onSummary = vi.fn();
   const hook = renderHook(() => useOrderedView({ noteId: "x", read, apply, applyOp, onSummary, remoteVersion: 0 }));
-  await waitFor(() => expect(hook.result.current.view).toBe(""));
+  await waitFor(() => expect(hook.result.current.view).toBe(first));
   return hook;
 }
 
@@ -29,9 +29,10 @@ type Mounted = Awaited<ReturnType<typeof mounted>>;
 /** What a flush answers now: whether an export may go out. */
 const flushed = (result: Mounted) => act(() => result.current.flush());
 
-/** The person discards the refused change: exports go out again. */
+/** The person discards the refused change: the note is read again and
+ * exports go out again. */
 async function discarded(result: Mounted) {
-  act(() => result.current.discard());
+  await act(() => result.current.discard());
   expect(result.current.refused).toBe(false);
   expect(await flushed(result)).toBe(true);
 }
@@ -119,5 +120,30 @@ describe("useOrderedView", () => {
     expect(third.current.refused).toBe(true);
     expect(await flushed(third)).toBe(false);
     await discarded(third);
+  });
+
+  it("shows the vault's note again before a discard ends, and keeps the refusal while that read fails", async () => {
+    const read = vi
+      .fn()
+      .mockResolvedValueOnce("v")
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue("v");
+    const apply = vi.fn().mockRejectedValueOnce(new Error("no")).mockResolvedValue(summary);
+    const result = await mounted(read, apply, "v");
+    act(() => result.current.write(["a"]));
+    // The refusal's recovery read fails too: the refused change stays on screen.
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(result.current.error).toBe("offline"));
+    expect(result.current.view).toBe("va");
+    // Discarding reads again; that read fails, so the refusal stays.
+    await act(() => result.current.discard());
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(result.current.refused).toBe(true);
+    expect(result.current.view).toBe("va");
+    expect(await flushed(result)).toBe(false);
+    // The next try reads the vault's note, which replaces the refused change.
+    await discarded(result);
+    expect(result.current.view).toBe("v");
   });
 });

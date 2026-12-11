@@ -609,7 +609,9 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   // stamp taken when the work began (by default, now).
   function showMade(id: string, folder: string | null, notice: (opened: boolean) => string, still = stamp()) {
     if (!still()) {
-      void loadNotes().then(() => setNotice(notice(false)));
+      // This call may come from a render that is gone (the work began
+      // before the person moved), so the list read is the current place's.
+      void loadNotesRef.current(placeRef.current).then(() => setNotice(notice(false)));
       return;
     }
     const shows =

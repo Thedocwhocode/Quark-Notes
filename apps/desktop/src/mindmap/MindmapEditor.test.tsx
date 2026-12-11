@@ -226,16 +226,22 @@ describe("mind map note editor", () => {
     expect(writeText).not.toHaveBeenCalled();
   });
 
-  /** A clipboard to watch, an outline to copy, and a vault that refuses the
-   * first save and keeps the rest. */
+  /** A clipboard to watch, an outline to copy, a note to make, and a vault
+   * that refuses the first save and keeps the rest. */
   function refusingVault() {
     const writeText = vi.fn(() => Promise.resolve());
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     const mindmapOutline = vi.fn(() => Promise.resolve("# Tese\n"));
     const mindmapRead = vi.fn(() => Promise.resolve(MAP));
     const mindmapApply = vi.fn().mockRejectedValueOnce(new Error("disk full")).mockResolvedValue(summary);
-    return { writeText, api: { mindmapOutline, mindmapRead, mindmapApply } };
+    const made = { id: "n9", title: "Tese", kind: "doc" } as NoteSummary;
+    const mindmapToNote = vi.fn(() => Promise.resolve(made));
+    const onCreated = vi.fn();
+    return { writeText, onCreated, made, api: { mindmapOutline, mindmapRead, mindmapApply, mindmapToNote } };
   }
+
+  /** Shows the map over `vault`, with the button that makes a text note. */
+  const showOver = (vault: ReturnType<typeof refusingVault>) => show(vault.api, false, MAP, vault.onCreated);
 
   /** Renames "Dados" to "Achados", a change the vault refuses; returns the
    * refusal notice. */
@@ -247,21 +253,27 @@ describe("mind map note editor", () => {
     return screen.findByShadowText(/Uma mudança não foi salva/);
   }
 
-  /** Copying does nothing while the notice `held` shows; closing it
-   * discards the refused change and the outline goes out. */
-  async function heldUntilClosed(held: HTMLElement, { writeText, api }: ReturnType<typeof refusingVault>) {
-    fireEvent.click(screen.getByShadowRole("button", { name: "Copiar como tópicos" }));
+  /** Copying and making a text note do nothing while the notice `held`
+   * shows; closing it discards the refused change and both go out. */
+  async function heldUntilClosed(held: HTMLElement, { writeText, onCreated, made, api }: ReturnType<typeof refusingVault>) {
+    const copy = () => fireEvent.click(screen.getByShadowRole("button", { name: "Copiar como tópicos" }));
+    const toNote = () => fireEvent.click(screen.getByShadowRole("button", { name: "Criar nota de texto com os tópicos" }));
+    copy();
+    toNote();
     await new Promise((r) => setTimeout(r, 20));
     expect(api.mindmapOutline).not.toHaveBeenCalled();
+    expect(api.mindmapToNote).not.toHaveBeenCalled();
     fireEvent.click(within(held.closest("[role=alert]") as HTMLElement).getByShadowRole("button", { name: "Fechar" }));
     await waitFor(() => expect(screen.queryByShadowText(/Uma mudança não foi salva/)).toBeNull());
-    fireEvent.click(screen.getByShadowRole("button", { name: "Copiar como tópicos" }));
+    copy();
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("# Tese\n"));
+    toNote();
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(made));
   }
 
   it("holds the exports after a refusal until its notice is closed, whatever else is saved", async () => {
     const vault = refusingVault();
-    show(vault.api);
+    showOver(vault);
     const held = await refusedRename();
     await waitFor(() => expect(vault.api.mindmapRead).toHaveBeenCalledTimes(2));
     // Another change is stored, which also clears the refusal's own error:
@@ -276,11 +288,11 @@ describe("mind map note editor", () => {
 
   it("keeps the refusal notice and holds the exports when the map is closed and opened again", async () => {
     const vault = refusingVault();
-    const { unmount } = show(vault.api);
+    const { unmount } = showOver(vault);
     await refusedRename();
     // The person picks another note, then opens the map again.
     unmount();
-    show(vault.api);
+    showOver(vault);
     await heldUntilClosed(await screen.findByShadowText(/Uma mudança não foi salva/), vault);
   });
 

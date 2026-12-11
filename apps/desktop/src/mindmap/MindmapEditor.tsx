@@ -319,7 +319,7 @@ export function MindmapEditor({
       {/* Stays until closed, whatever other message comes and goes, since
           closing it is how the person discards the refused change. */}
       {refused && (
-        <Alert severity="warning" onClose={discard}>
+        <Alert severity="warning" onClose={() => void discard()}>
           {t("mindmap:refused")}
         </Alert>
       )}

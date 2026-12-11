@@ -63,8 +63,10 @@ export function useOrderedView<V, Op>({
 
   // Reads the note from the vault once every change made here is stored;
   // a change made while it was read sends it back for another read, so an
-  // older note is never shown over a newer one.
-  const load = useCallback(async () => {
+  // older note is never shown over a newer one. True once it shows what it
+  // read; false when the read failed (the error is shown) or a newer read
+  // or another note took over.
+  const load = useCallback(async (): Promise<boolean> => {
     const mine = ++loads.current;
     try {
       // Repeats until a read lands with no change made during it; each pass
@@ -74,14 +76,15 @@ export function useOrderedView<V, Op>({
         await noteSaves.settle(noteId);
         const before = noteSaves.version(noteId);
         const fresh = await read(noteId);
-        if (!alive.current || mine !== loads.current) return;
+        if (!alive.current || mine !== loads.current) return false;
         if (!noteSaves.busy(noteId) && noteSaves.version(noteId) === before) {
           setView(fresh);
-          return;
+          return true;
         }
       }
     } catch (e) {
       if (alive.current && mine === loads.current) setError(errorText(e));
+      return false;
     }
   }, [read, noteId]);
 
@@ -138,9 +141,14 @@ export function useOrderedView<V, Op>({
     return !noteSaves.refused(noteId);
   }, [noteId]);
 
-  /** The person accepts that the refused change is gone: exports go out
-   * again, with the note as the vault keeps it. */
-  const discard = useCallback(() => noteSaves.discard(noteId), [noteId]);
+  /** The person accepts that the refused change is gone: the note is read
+   * from the vault again, so the screen no longer shows the refused change
+   * (the recovery read may have failed), and only once that read is shown
+   * do exports go out again. A failed read keeps the refusal, with its
+   * error on screen, so the person can try again. */
+  const discard = useCallback(async () => {
+    if (await load()) noteSaves.discard(noteId);
+  }, [load, noteId]);
 
   return { view, error, setError, write, flush, refused, discard };
 }

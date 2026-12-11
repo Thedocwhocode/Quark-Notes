@@ -121,19 +121,24 @@ describe("a translation done in the workspace", () => {
 });
 
 describe("a mind map made into a text note", () => {
-  it("keeps the new note listed, not opened, when another note is picked while a save waits", async () => {
-    const map: NoteSummary = { ...note, id: "mm", title: "Mapa da tese", kind: "mindmap" };
-    const outline: NoteSummary = { ...note, id: "n9", title: "Tópicos da tese" };
+  /** Map "Mapa da tese" in folder B: renames its central idea, asks for a
+   * text note while that save waits, lets `meanwhile` act, then lets the
+   * save through. Returns the reads to check. */
+  async function convertWhile(meanwhile: (reads: { readNote: ReturnType<typeof vi.fn>; notes: ReturnType<typeof vi.fn> }) => Promise<void>) {
+    const map: NoteSummary = { ...note, id: "mm", title: "Mapa da tese", kind: "mindmap", folder_id: "fb" };
+    const outline: NoteSummary = { ...note, id: "n9", title: "Tópicos da tese", folder_id: "fb" };
     let converted = false;
     let stored: () => void = () => undefined;
-    const readNote = vi.fn((id: string) => Promise.resolve({ note: id === "n9" ? outline : note, body: "", version: "v0" }));
+    const readNote = vi.fn((id: string) => Promise.resolve({ note: id === "n9" ? outline : id === "mm" ? map : note, body: "", version: "v0" }));
     const mindmapToNote = vi.fn(() => {
       converted = true;
       return Promise.resolve(outline);
     });
+    const inFolder = () => (converted ? [outline, map] : [map]);
+    const notes = vi.fn((folder: string | null) => Promise.resolve(folder === "fb" ? inFolder() : [...inFolder(), note]));
     const api = fakeApi({
       ...unlocked,
-      notes: () => Promise.resolve(converted ? [outline, map, note] : [map, note]),
+      notes,
       readNote,
       mindmapRead: () => Promise.resolve({ nodes: [{ id: "root", parent: null, text: "Tese", fold: false }] }),
       // The edit's save waits until the test lets it through.
@@ -147,13 +152,34 @@ describe("a mind map made into a text note", () => {
     fireEvent.change(field, { target: { value: "Tese revista" } });
     fireEvent.keyDown(field, { key: "Enter" });
     fireEvent.click(screen.getByShadowRole("button", { name: "Criar nota de texto com os tópicos" }));
-    // While the save still waits, the person picks another note.
-    fireEvent.click(screen.getByShadowText("Pauta"));
-    await waitFor(() => expect(readNote).toHaveBeenCalledWith("n1"));
+    await meanwhile({ readNote, notes });
     expect(mindmapToNote).not.toHaveBeenCalled();
     await act(async () => stored());
     expect(await screen.findByShadowText("Nota nova criada: ela está na lista de notas.")).toBeTruthy();
     expect(mindmapToNote).toHaveBeenCalledWith("mm");
+    return { readNote, notes };
+  }
+
+  it("keeps the new note listed, not opened, when another note is picked while a save waits", async () => {
+    const { readNote } = await convertWhile(async (reads) => {
+      fireEvent.click(screen.getByShadowText("Pauta"));
+      await waitFor(() => expect(reads.readNote).toHaveBeenCalledWith("n1"));
+    });
+    expect(await screen.findByShadowText("Tópicos da tese")).toBeTruthy();
+    expect(readNote).not.toHaveBeenCalledWith("n9");
+  });
+
+  it("lists the new note in the folder the person opened while a save waited", async () => {
+    let listsBefore = 0;
+    const { readNote, notes } = await convertWhile(async (reads) => {
+      // The sidebar's row comes first; the list may show the name too.
+      fireEvent.click((await screen.findAllByShadowText("Pasta B"))[0]);
+      await waitFor(() => expect(reads.notes).toHaveBeenLastCalledWith("fb"));
+      listsBefore = reads.notes.mock.calls.length;
+    });
+    expect(notes.mock.calls.length).toBeGreaterThan(listsBefore);
+    // The list read after the conversion is folder B's, the place now shown.
+    await waitFor(() => expect(notes).toHaveBeenLastCalledWith("fb"));
     expect(await screen.findByShadowText("Tópicos da tese")).toBeTruthy();
     expect(readNote).not.toHaveBeenCalledWith("n9");
   });
