@@ -78,6 +78,10 @@ pub struct RetractedRef {
     pub reference: RefNote,
     /// The notices, oldest first, with their dates and published reasons.
     pub notices: Vec<qn_cite::Notice>,
+    /// True when the key is shared by several notes and this is one of
+    /// them: the text may cite another, so it is a possibility, not a
+    /// finding about the work cited.
+    pub shared: bool,
 }
 
 /// One stretch of a formatted reference with one look (see `qn_cite::Run`).
@@ -223,22 +227,21 @@ impl Workspace {
                             bad_doi,
                         });
                     }
-                    let notices = retractions
-                        .map(|db| db.for_reference(r))
-                        .unwrap_or_default();
-                    if !notices.is_empty() {
-                        out.retracted.push(RetractedRef {
-                            reference: ref_note(note, r),
-                            notices: notices.into_iter().cloned().collect(),
-                        });
-                    }
+                    out.retracted.extend(retracted(retractions, note, r, false));
                 }
-                Some(many) => out.shared.push(SharedKey {
-                    key: key.clone(),
-                    lines: shown,
-                    uses: *n,
-                    notes: many.iter().map(|(n, r)| ref_note(n, r)).collect(),
-                }),
+                Some(many) => {
+                    // Each candidate the database lists is shown, marked as
+                    // only one of the works the key may mean.
+                    for (note, r) in many {
+                        out.retracted.extend(retracted(retractions, note, r, true));
+                    }
+                    out.shared.push(SharedKey {
+                        key: key.clone(),
+                        lines: shown,
+                        uses: *n,
+                        notes: many.iter().map(|(n, r)| ref_note(n, r)).collect(),
+                    });
+                }
             }
         }
 
@@ -320,6 +323,22 @@ fn run_out(r: qn_cite::Run) -> FormattedRun {
         sub: r.sub,
         link: r.link,
     }
+}
+
+/// The entry for `r` in the retracted list, when the database has notices
+/// about it; `shared` marks one of several notes with the same key.
+fn retracted(
+    db: Option<&qn_cite::Retractions>,
+    note: &str,
+    r: &Reference,
+    shared: bool,
+) -> Option<RetractedRef> {
+    let notices = db?.for_reference(r);
+    (!notices.is_empty()).then(|| RetractedRef {
+        reference: ref_note(note, r),
+        notices: notices.into_iter().cloned().collect(),
+        shared,
+    })
 }
 
 /// How the result names one reference.
@@ -512,6 +531,19 @@ De novo .cite {silva2021}.
         assert_eq!(notes.len(), 2);
         assert!(notes.contains(&report.added[0].id.as_str()));
         assert!(notes.contains(&other.as_str()));
+
+        // A candidate the retraction database lists is shown, marked as one
+        // of the works the key may mean.
+        let csv = "Record ID,RetractionDate,RetractionDOI,OriginalPaperDOI,OriginalPaperPubMedID,RetractionNature,Reason\n\
+1,3/4/2023 0:00,,10.5555/abc,,Retraction,+Plagiarism;\n";
+        let db = qn_cite::Retractions::read_csv(csv.as_bytes(), "2026-12-11").unwrap();
+        let check = ws
+            .check_citations("Ver .cite {silva2021}.", None, Some(&db))
+            .unwrap();
+        assert_eq!(check.shared.len(), 1);
+        assert_eq!(check.retracted.len(), 1);
+        assert!(check.retracted[0].shared);
+        assert_eq!(check.retracted[0].reference.note, report.added[0].id);
     }
 
     #[test]
@@ -619,6 +651,7 @@ semeditora2017, pagina2024, doiruim2016, nunca2015}";
         assert_eq!(check.retracted.len(), 1);
         let flagged = &check.retracted[0];
         assert_eq!(flagged.reference.key, "silva2021");
+        assert!(!flagged.shared);
         assert_eq!(flagged.notices[0].date.as_deref(), Some("2023-03-04"));
         assert_eq!(
             flagged.notices[0].reasons,

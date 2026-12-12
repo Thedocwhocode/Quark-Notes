@@ -13,6 +13,7 @@ import { Alert, Button, List, ListItem } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import { usePolledStatus } from "../lib/polledStatus";
+import { announceRetractionRevision, useRetractionRevision } from "../lib/retractionRevision";
 import { parseIso, todayIso } from "../lib/tasks";
 import { useT, type I18n } from "../i18n";
 import { DownloadProgress } from "./modelRows";
@@ -61,11 +62,18 @@ function NoticeList({ notices }: { notices: RetractionNotice[] }) {
 
 /** The warning on a reference's card when the saved database has notices
  * about it; nothing when it has none, or there is no database. Read again
- * when `version` changes (the record may have a new DOI). */
+ * when `version` changes (the record may have a new DOI) and when the
+ * database is downloaded, replaced or deleted. */
 export function RetractionAlert({ noteId, version }: { noteId: string; version: number }) {
   const api = useApi();
   const { t } = useT();
   const [notices, setNotices] = useState<RetractionNotice[]>([]);
+  // The first revision seen is the one the first read already used; only a
+  // later one asks again.
+  const revision = useRetractionRevision(() => api.retractionStatus());
+  const first = useRef<number | null>(null);
+  if (first.current === null && revision !== null) first.current = revision;
+  const moved = revision !== null && revision !== first.current ? revision : 0;
   useEffect(() => {
     let alive = true;
     setNotices([]);
@@ -77,7 +85,7 @@ export function RetractionAlert({ noteId, version }: { noteId: string; version: 
     return () => {
       alive = false;
     };
-  }, [api, noteId, version]);
+  }, [api, noteId, version, moved]);
   if (notices.length === 0) return null;
   return (
     <Alert severity="error" style={{ margin: "4px 0" }}>
@@ -106,17 +114,28 @@ export function RetractionSection({
   // Whether the person opened the "what goes out" panel before saying yes.
   const [asking, setAsking] = useState(false);
 
-  // When the saved database changes (a download ended, or it was deleted),
-  // the check runs again so its flags match it.
+  // When the saved database changes (a download ended, it was deleted, or
+  // another window replaced it, even on the same day), the check runs again
+  // so its flags match it, and the cards in this window hear of it.
   const base = status?.base?.fetched ?? null;
+  const revision = status?.revision ?? null;
+  const busy = Boolean(status?.downloading);
   const seen = useRef(check.retraction_base);
   seen.current = check.retraction_base;
   const changed = useRef(onBaseChanged);
   changed.current = onBaseChanged;
+  const lastRevision = useRef<number | null>(null);
   useEffect(() => {
-    if (status && !status.downloading && base !== seen.current) changed.current();
-  }, [status, base]);
+    if (revision === null || busy) return;
+    const moved = lastRevision.current !== null && lastRevision.current !== revision;
+    lastRevision.current = revision;
+    if (moved) announceRetractionRevision(revision);
+    if (moved || base !== seen.current) changed.current();
+  }, [revision, busy, base]);
 
+  // A note behind a shared key is only a possibility, counted apart.
+  const possible = check.retracted.filter((r) => r.shared).length;
+  const definite = check.retracted.length - possible;
   const downloading = status?.downloading ?? null;
   const download = () => {
     setAsking(false);
@@ -126,19 +145,24 @@ export function RetractionSection({
   return (
     <section aria-label={t("citecheck:retraction")}>
       <h3 className="qn-text" style={HEADING}>{t("citecheck:retraction")}</h3>
-      {check.retracted.length > 0 && (
+      {definite > 0 && (
         <Alert severity="error" style={{ marginBottom: 8 }}>
-          {t("citecheck:retracted_found", { count: check.retracted.length })}
+          {t("citecheck:retracted_found", { count: definite })}
+        </Alert>
+      )}
+      {possible > 0 && (
+        <Alert severity="warning" style={{ marginBottom: 8 }}>
+          {t("citecheck:retracted_possible", { count: possible })}
         </Alert>
       )}
       {check.retracted.length > 0 && (
         <List>
           {check.retracted.map((r) => (
-            <div key={r.note}>
+            <div key={r.note} data-testid={r.shared ? "retracted-possible" : "retracted-found"}>
               <ListItem
                 dense
                 headline={r.title || t("citecheck:untitled")}
-                supporting={r.key}
+                supporting={r.shared ? t("citecheck:retraction_shared_key", { key: r.key }) : r.key}
                 aria-label={t("citecheck:open", { title: r.title || r.key })}
                 onClick={() => onOpen(r.note)}
               />

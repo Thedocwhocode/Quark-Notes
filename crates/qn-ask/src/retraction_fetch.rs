@@ -112,10 +112,25 @@ impl RetractionFetch {
         progress: impl FnMut(u64, Option<u64>),
         keep_going: impl Fn() -> bool,
     ) -> Result<Retractions, FetchProblem> {
+        // A Cancel that came before the start sends nothing at all.
+        if !keep_going() {
+            return Err(FetchProblem::Cancelled);
+        }
         let resp = self.agent.get(&self.url).call().map_err(|e| match e {
             ureq::Error::StatusCode(_) => FetchProblem::Unreadable("resposta de erro".into()),
             _ => FetchProblem::Unreachable,
         })?;
+        if !keep_going() {
+            return Err(FetchProblem::Cancelled);
+        }
+        // Only the whole file will do: a "206 Partial Content" holding the
+        // first rows would pass every other check.
+        if resp.status().as_u16() != 200 {
+            return Err(FetchProblem::Unreadable(format!(
+                "resposta {}",
+                resp.status().as_u16()
+            )));
+        }
         let total = resp
             .headers()
             .get("content-length")
@@ -140,7 +155,7 @@ impl RetractionFetch {
             max_bytes: self.max_bytes,
             last_byte: Instant::now(),
             progress,
-            keep_going,
+            keep_going: &keep_going,
             stop: None,
         };
         let read = Retractions::read_csv(&mut incoming, fetched);
@@ -160,6 +175,10 @@ impl RetractionFetch {
                 "só {} avisos no arquivo",
                 index.len()
             )));
+        }
+        // A Cancel during the last piece still wins.
+        if !keep_going() {
+            return Err(FetchProblem::Cancelled);
         }
         Ok(index)
     }
@@ -218,7 +237,12 @@ impl<P: FnMut(u64, Option<u64>), K: Fn() -> bool> Read for Incoming<P, K> {
                         return Err(self.halt(FetchProblem::Unreachable));
                     }
                 }
-                Err(RecvTimeoutError::Disconnected) => return Ok(0),
+                Err(RecvTimeoutError::Disconnected) => {
+                    if !(self.keep_going)() {
+                        return Err(self.halt(FetchProblem::Cancelled));
+                    }
+                    return Ok(0);
+                }
             }
         }
     }
@@ -290,6 +314,11 @@ mod tests {
             ok(csv(2)),
             ok("<html>erro</html>".into()),
             ("HTTP/1.1 404 Not Found".into(), String::new()),
+            // Part of the file, however well formed, is not the database.
+            (
+                "HTTP/1.1 206 Partial Content\r\nContent-Type: text/csv".into(),
+                csv(5),
+            ),
         ];
         for reply in replies {
             let (f, _) = fetch_from(vec![reply]);
@@ -310,6 +339,13 @@ mod tests {
             || !stop.load(Ordering::SeqCst),
         );
         assert_eq!(got.unwrap_err(), FetchProblem::Cancelled);
+        // A Cancel before the start sends no request.
+        let (f, asked) = fetch_from(vec![ok(csv(5))]);
+        assert_eq!(
+            f.fetch("2026-12-11", |_, _| {}, || false).unwrap_err(),
+            FetchProblem::Cancelled
+        );
+        assert!(asked.recv_timeout(Duration::from_millis(300)).is_err());
     }
 
     #[test]

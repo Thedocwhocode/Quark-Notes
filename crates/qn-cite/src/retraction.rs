@@ -215,7 +215,9 @@ impl Retractions {
             .into_iter()
             .filter_map(|(doi, pmid, nature, date, at, notice_doi, record)| {
                 let n = Notice {
-                    doi: doi.as_deref().and_then(normalize_doi),
+                    // Kept as saved when canonical: decoding a "%23" left in a
+                    // DOI again would match a work the CSV did not name.
+                    doi: doi.filter(|d| canonical_doi(d)),
                     pmid: pmid.as_deref().and_then(normalize_pmid),
                     nature,
                     date: date.filter(|d| iso_date(d)),
@@ -225,12 +227,17 @@ impl Retractions {
                             .filter_map(|&i| saved.reasons.get(i))
                             .map(String::as_str),
                     ),
-                    notice_doi: notice_doi.as_deref().and_then(normalize_doi),
+                    notice_doi: notice_doi.filter(|d| canonical_doi(d)),
                     record,
                 };
                 (n.doi.is_some() || n.pmid.is_some()).then_some(n)
             })
-            .collect();
+            .collect::<Vec<_>>();
+        // An index with nothing in it is no database: it would answer "no
+        // retraction" for every work.
+        if notices.is_empty() {
+            return Err(RetractionError::BadIndex);
+        }
         Ok(Self::index(notices, &saved.fetched))
     }
 
@@ -262,6 +269,12 @@ impl Retractions {
     /// Whether the index holds no notice.
     pub fn is_empty(&self) -> bool {
         self.notices.is_empty()
+    }
+
+    /// Whether `s` is a real day written "YYYY-MM-DD" (1900 to 2999), the
+    /// form `fetched` takes.
+    pub fn is_day(s: &str) -> bool {
+        iso_date(s)
     }
 
     /// The day the database was downloaded.
@@ -369,6 +382,17 @@ fn clean_reasons<'a>(reasons: impl Iterator<Item = &'a str>) -> Vec<String> {
     out
 }
 
+/// Whether a saved DOI is already in the canonical form `normalize_doi`
+/// gives: lowercase, "10." and a suffix after "/", no spaces or controls.
+/// Checked without decoding it again.
+fn canonical_doi(s: &str) -> bool {
+    s.starts_with("10.")
+        && s.contains('/')
+        && !s
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || c.is_uppercase())
+}
+
 /// "10/13/2020 0:00" (month first, as the file writes it) as "2020-10-13";
 /// none when it is no real day.
 fn us_date(s: &str) -> Option<String> {
@@ -412,6 +436,9 @@ struct CsvReader<R> {
     input: R,
     /// Whether the start of the file was passed (the byte-order mark check).
     started: bool,
+    /// Bytes read while looking for the byte-order mark that turned out
+    /// not to be one; they are read again before the input.
+    pending: std::collections::VecDeque<u8>,
 }
 
 impl<R: BufRead> CsvReader<R> {
@@ -420,6 +447,7 @@ impl<R: BufRead> CsvReader<R> {
         CsvReader {
             input,
             started: false,
+            pending: std::collections::VecDeque::new(),
         }
     }
 
@@ -428,10 +456,7 @@ impl<R: BufRead> CsvReader<R> {
     fn next_record(&mut self, fields: &mut Vec<String>) -> Result<bool, RetractionError> {
         if !self.started {
             self.started = true;
-            let head = self.fill()?;
-            if head.starts_with(b"\xEF\xBB\xBF") {
-                self.input.consume(3);
-            }
+            self.skip_bom()?;
         }
         loop {
             fields.clear();
@@ -443,8 +468,11 @@ impl<R: BufRead> CsvReader<R> {
             let mut any = false;
             loop {
                 let Some(b) = self.byte()? else {
-                    // The end of the file ends the record (an unclosed
-                    // quote included: what was read is kept).
+                    // A quote still open means the file was cut: refuse it
+                    // rather than keep a half record as if it were whole.
+                    if quoted {
+                        return Err(RetractionError::Read("aspas sem fechar".into()));
+                    }
                     if !any {
                         return Ok(false);
                     }
@@ -460,6 +488,8 @@ impl<R: BufRead> CsvReader<R> {
                     if b == b'"' {
                         if self.peek()? == Some(b'"') {
                             self.byte()?;
+                            // Both bytes of the doubled quote were read.
+                            record_bytes += 1;
                             field.push(b'"');
                         } else {
                             quoted = false;
@@ -502,13 +532,40 @@ impl<R: BufRead> CsvReader<R> {
             .map_err(|e| RetractionError::Read(e.to_string()))
     }
 
+    /// Drops a UTF-8 byte-order mark at the start, even when it arrives
+    /// over several reads; other bytes read on the way are kept.
+    fn skip_bom(&mut self) -> Result<(), RetractionError> {
+        const BOM: &[u8] = b"\xEF\xBB\xBF";
+        let mut seen = Vec::new();
+        while seen.len() < BOM.len() {
+            let Some(b) = self.fill()?.first().copied() else {
+                break;
+            };
+            self.input.consume(1);
+            seen.push(b);
+            if b != BOM[seen.len() - 1] {
+                break;
+            }
+        }
+        if seen != BOM {
+            self.pending.extend(seen);
+        }
+        Ok(())
+    }
+
     /// The next byte, without taking it.
     fn peek(&mut self) -> Result<Option<u8>, RetractionError> {
+        if let Some(&b) = self.pending.front() {
+            return Ok(Some(b));
+        }
         Ok(self.fill()?.first().copied())
     }
 
     /// Takes the next byte.
     fn byte(&mut self) -> Result<Option<u8>, RetractionError> {
+        if let Some(b) = self.pending.pop_front() {
+            return Ok(Some(b));
+        }
         let b = self.peek()?;
         if b.is_some() {
             self.input.consume(1);
@@ -615,11 +672,58 @@ mod tests {
         );
     }
 
+    /// Hands out its bytes one at a time, like a slow network.
+    struct Trickle<'a>(&'a [u8]);
+
+    impl Read for Trickle<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let Some((&b, rest)) = self.0.split_first() else {
+                return Ok(0);
+            };
+            if buf.is_empty() {
+                return Ok(0);
+            }
+            buf[0] = b;
+            self.0 = rest;
+            Ok(1)
+        }
+    }
+
+    #[test]
+    fn a_byte_order_mark_split_across_reads_is_still_dropped() {
+        let idx = Retractions::read_csv(Trickle(SAMPLE.as_bytes()), "2026-12-11").unwrap();
+        assert_eq!(idx.len(), sample().len());
+        // Bytes that only start like the mark are kept.
+        let header = "\u{ef}Record ID";
+        assert!(Retractions::read_csv(Trickle(header.as_bytes()), "2026-12-11").is_err());
+    }
+
+    #[test]
+    fn a_saved_doi_keeps_its_escape_and_an_empty_index_is_refused() {
+        let csv = "Record ID,RetractionDate,RetractionDOI,OriginalPaperDOI,OriginalPaperPubMedID,RetractionNature,Reason\n\
+                   1,1/1/2020,,10.5555/x%2523y,,Retraction,a\n";
+        let idx = Retractions::read_csv(csv.as_bytes(), "2026-12-11").unwrap();
+        let back = Retractions::from_json(&idx.to_json()).unwrap();
+        // The CSV named "x%23y"; "x#y" is another work, before and after.
+        for db in [&idx, &back] {
+            assert_eq!(db.for_reference(&with("10.5555/x#y", None)).len(), 0);
+            assert_eq!(db.notices[0].doi.as_deref(), Some("10.5555/x%23y"));
+        }
+        let empty = r#"{"version":1,"fetched":"2026-12-11","reasons":[],"notices":[]}"#;
+        assert_eq!(
+            Retractions::from_json(empty).unwrap_err(),
+            RetractionError::BadIndex
+        );
+        assert!(Retractions::is_day("2024-02-29"));
+        assert!(!Retractions::is_day("2026-02-30"));
+    }
+
     #[test]
     fn a_saved_index_is_checked_like_the_file() {
         let text = r#"{"version":1,"fetched":"ontem","reasons":["","x\u0007","+ok"],"notices":[
             ["não é DOI",null,"retraction",null,[],null,1],
-            ["10.5555/A",null,"retraction","2021-02-30",[0,1,2,99],null,2]
+            ["10.5555/B",null,"retraction",null,[],null,3],
+            ["10.5555/a",null,"retraction","2021-02-30",[0,1,2,99],null,2]
         ]}"#;
         let idx = Retractions::from_json(text).unwrap();
         assert_eq!(idx.len(), 1);
@@ -650,15 +754,35 @@ mod tests {
             Retractions::read_csv(wide.as_bytes(), "2026-12-11").unwrap_err(),
             RetractionError::TooBig("colunas")
         );
-        // An unclosed quote ends with the file, and invalid UTF-8 is read
-        // with the replacement character: neither panics.
-        let mut odd = format!("{header}1,1/1/2020,,10.5555/x,,Retraction,\"sem fim").into_bytes();
+        // A quote still open at the end means a cut file: refused, even
+        // after good rows.
+        let cut = format!(
+            "{header}1,1/1/2020,,10.5555/x,,Retraction,a\n2,1/1/2020,,10.5555/y,,Retraction,\"sem fim"
+        );
+        assert!(matches!(
+            Retractions::read_csv(cut.as_bytes(), "2026-12-11"),
+            Err(RetractionError::Read(_))
+        ));
+        // Invalid UTF-8 is read with the replacement character, and a last
+        // record without a line break counts.
+        let mut odd = format!("{header}1,1/1/2020,,10.5555/x,,Retraction,\"fim\"").into_bytes();
         odd.extend_from_slice(b"\xff\xfe");
         let idx = Retractions::read_csv(odd.as_slice(), "2026-12-11").unwrap();
         assert_eq!(idx.len(), 1);
         assert_eq!(
             idx.for_reference(&with("10.5555/x", None))[0].reasons.len(),
             1
+        );
+        // Doubled quotes count both bytes toward the record limit.
+        let quotes = format!(
+            "{header}1,\"{}\",\"{}\",\"{}\"\n",
+            "\"\"".repeat(MAX_RECORD / 6 + 1),
+            "\"\"".repeat(MAX_RECORD / 6 + 1),
+            "\"\"".repeat(MAX_RECORD / 6 + 1)
+        );
+        assert_eq!(
+            Retractions::read_csv(quotes.as_bytes(), "2026-12-11").unwrap_err(),
+            RetractionError::TooBig("registro")
         );
     }
 

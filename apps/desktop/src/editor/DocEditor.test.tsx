@@ -173,7 +173,7 @@ describe("DocEditor", () => {
       retracted: [],
       retraction_base: null,
     }));
-    const retractionStatus = vi.fn(async () => ({ base: null, downloading: null, error: null }));
+    const retractionStatus = vi.fn(async () => ({ base: null, revision: 0, downloading: null, error: null }));
     const full = { ...api, checkCitations, retractionStatus, folders: vi.fn(async () => []) };
     render(
       <ApiContext.Provider value={full as unknown as Api}>

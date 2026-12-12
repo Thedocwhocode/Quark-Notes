@@ -53,6 +53,18 @@ fn serve(bodies: Vec<String>) -> String {
     url
 }
 
+/// A server that takes the connection and never answers, so a download
+/// stays under way until it is cancelled. Keep the handle alive meanwhile.
+fn silent_source() -> (
+    String,
+    std::thread::JoinHandle<std::io::Result<std::net::TcpStream>>,
+) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/f.csv", listener.local_addr().unwrap());
+    let hold = std::thread::spawn(move || listener.accept().map(|(c, _)| c));
+    (url, hold)
+}
+
 /// Waits for the download under way to end, and says how it went.
 fn wait_done(b: &Backend) -> quark_notes_desktop::retraction::RetractionStatus {
     let start = Instant::now();
@@ -86,13 +98,19 @@ fn the_database_is_kept_used_and_forgotten() {
     assert_eq!(check.retraction_base, None);
 
     b.use_retraction_source(&serve(vec![csv(5), "não é o arquivo".into()]), 3);
-    assert_eq!(
-        b.retraction_download("11/12/2026").unwrap_err().code,
-        "invalid_input"
-    );
+    for bad in ["11/12/2026", "2026-02-30"] {
+        assert_eq!(
+            b.retraction_download(bad).unwrap_err().code,
+            "invalid_input"
+        );
+    }
+    let before = b.retraction_status().revision;
     b.retraction_download("2026-12-11").unwrap();
     let status = wait_done(&b);
     assert!(status.error.is_none(), "{:?}", status.error);
+    // The window learns the index changed, even if the day were the same.
+    assert!(status.revision > before);
+    let revision = status.revision;
     let base = status.base.unwrap();
     assert_eq!((base.fetched.as_str(), base.notices), ("2026-12-11", 5));
 
@@ -117,6 +135,7 @@ fn the_database_is_kept_used_and_forgotten() {
     let status = wait_done(&b);
     assert_eq!(status.error.unwrap().code, "retraction_unreadable");
     assert_eq!(status.base.unwrap().fetched, "2026-12-11");
+    assert_eq!(status.revision, revision);
 
     // A new window (a new backend) reads the index saved on disk.
     let again = common::new_backend(&tmp.path().join("vault"));
@@ -126,6 +145,10 @@ fn the_database_is_kept_used_and_forgotten() {
 
     again.retraction_forget().unwrap();
     assert!(!saved.exists());
+    // The first window sees the delete too, without a restart.
+    let status = b.retraction_status();
+    assert!(status.base.is_none() && status.revision > revision);
+    assert!(b.check_citations(text, None).unwrap().retracted.is_empty());
     assert!(again.retraction_status().base.is_none());
     assert!(again.retraction_notices(&note).unwrap().is_empty());
     assert!(
@@ -149,21 +172,35 @@ fn a_broken_saved_index_is_reported_and_replaced() {
     assert!(status.base.is_none());
     assert_eq!(status.error.unwrap().code, "retraction_saved_unreadable");
 
+    // A replacement that is cancelled leaves the broken file reported.
+    let (url, _hold) = silent_source();
+    b.use_retraction_source(&url, 3);
+    b.retraction_download("2026-12-11").unwrap();
+    b.retraction_cancel();
+    assert_eq!(
+        b.retraction_status().error.unwrap().code,
+        "retraction_saved_unreadable"
+    );
+
     b.use_retraction_source(&serve(vec![csv(4)]), 3);
     b.retraction_download("2026-12-11").unwrap();
     let status = wait_done(&b);
     assert!(status.error.is_none());
     assert_eq!(status.base.unwrap().notices, 4);
+    // No temporary file is left beside the index.
+    let left: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name())
+        .collect();
+    assert_eq!(left, ["retraction-watch.json"]);
 }
 
 #[test]
 fn one_download_at_a_time_and_cancel_or_forget_stop_it() {
     let tmp = tempfile::tempdir().unwrap();
     let b = backend(tmp.path());
-    // A server that takes the connection and never answers.
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/f.csv", listener.local_addr().unwrap());
-    let _hold = std::thread::spawn(move || listener.accept().map(|(c, _)| c));
+    let (url, _hold) = silent_source();
 
     b.use_retraction_source(&url, 3);
     b.retraction_download("2026-12-11").unwrap();

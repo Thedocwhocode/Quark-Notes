@@ -13,9 +13,10 @@
 //! the whole list and checks its own shelves, instead of phoning the
 //! regulator about each box it holds.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::SystemTime;
 
 use qn_ask::retraction_fetch::{FetchProblem, RetractionFetch};
 use qn_cite::{Notice, Retractions};
@@ -30,9 +31,15 @@ const INDEX_FILE: &str = "retraction-watch.json";
 /// What the app holds of the database, and the download under way.
 #[derive(Default)]
 pub struct RetractionState {
-    /// The index read from disk: `None` until the first look, then
-    /// `Some(None)` when there is none (or it could not be read).
-    cache: Option<Option<Arc<Retractions>>>,
+    /// The index read from disk, and the file's modification time and size
+    /// when it was read: `None` until the first look. The file is looked at
+    /// again on each use, so a copy deleted or replaced by another window
+    /// (vaults side by side share the models folder) is never used stale.
+    cache: Option<Cached>,
+    /// Goes up each time the index in use changes (a download placed, the
+    /// file deleted or replaced), so the window can redo a check even when
+    /// the day stays the same.
+    revision: u64,
     /// The bytes read so far and the file's size, while downloading.
     downloading: Option<(u64, Option<u64>)>,
     /// The number of the latest download: a download stopped by Cancel may
@@ -40,12 +47,20 @@ pub struct RetractionState {
     /// one started after it.
     seq: u64,
     stop: Arc<AtomicBool>,
-    /// Why the last download, or the last reading of the saved index,
-    /// failed; cleared by the next download.
+    /// Why the last download failed; cleared by the next download.
     error: Option<Msg>,
+    /// Why the saved index could not be read; cleared only when a good
+    /// index takes its place, it is deleted, or it reads well again.
+    saved_error: Option<Msg>,
     /// For tests: where the file comes from, and the fewest notices that
     /// count as the database.
     source: Option<(String, usize)>,
+}
+
+/// The index as last read, with the file's signature at that time.
+struct Cached {
+    index: Option<Arc<Retractions>>,
+    signature: Option<(SystemTime, u64)>,
 }
 
 /// The saved database, as the window shows it.
@@ -68,6 +83,8 @@ pub struct RetractionProgress {
 #[derive(Debug, Serialize)]
 pub struct RetractionStatus {
     pub base: Option<RetractionBase>,
+    /// Changes whenever the index in use changes; see `RetractionState`.
+    pub revision: u64,
     pub downloading: Option<RetractionProgress>,
     pub error: Option<Msg>,
 }
@@ -84,16 +101,31 @@ fn problem(p: FetchProblem) -> Option<Msg> {
     }
 }
 
-/// Whether `s` has the shape of a day ("2026-12-11"); the index checks
-/// that the day exists.
-fn day_shaped(s: &str) -> bool {
-    let b = s.as_bytes();
-    b.len() == 10
-        && b[4] == b'-'
-        && b[7] == b'-'
-        && b.iter()
-            .enumerate()
-            .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+/// The file's modification time and size; `None` when there is no file.
+fn signature(path: &Path) -> std::io::Result<Option<(SystemTime, u64)>> {
+    match std::fs::metadata(path) {
+        Ok(m) => Ok(Some((m.modified()?, m.len()))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+impl RetractionState {
+    /// Puts `index` in use (none after a delete), counting the change.
+    fn set(&mut self, index: Option<Arc<Retractions>>, signature: Option<(SystemTime, u64)>) {
+        let same = self
+            .cache
+            .as_ref()
+            .is_some_and(|c| match (&c.index, &index) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            });
+        if !same {
+            self.revision += 1;
+        }
+        self.cache = Some(Cached { index, signature });
+    }
 }
 
 impl Backend {
@@ -117,47 +149,68 @@ impl Backend {
         self.models_root().join("retratacoes")
     }
 
-    /// The saved index, read from disk on the first call. `None` when the
-    /// person has not downloaded it, or the saved copy cannot be read (the
-    /// status then says so, and a new download replaces it).
-    pub(crate) fn retractions(&self) -> Option<Arc<Retractions>> {
-        let mut st = self.retraction_state();
-        if let Some(cached) = &st.cache {
-            return cached.clone();
-        }
+    /// The saved index, read again from disk when the file changed since
+    /// the last look (or on the first one). `None` when there is no file,
+    /// or it cannot be read (the status then says so, and a new download
+    /// replaces it). Called with the state's lock held.
+    fn loaded(&self, st: &mut RetractionState) -> Option<Arc<Retractions>> {
         let path = self.retraction_dir().join(INDEX_FILE);
-        let loaded = match std::fs::read_to_string(&path) {
-            Ok(text) => match Retractions::from_json(&text) {
-                Ok(db) => Some(Arc::new(db)),
-                Err(_) => {
-                    st.error = Some(Msg::new("retraction_saved_unreadable"));
+        let sig = match signature(&path) {
+            Ok(sig) => sig,
+            Err(_) => {
+                st.saved_error = Some(Msg::new("retraction_saved_unreadable"));
+                return st.cache.as_ref().and_then(|c| c.index.clone());
+            }
+        };
+        if let Some(c) = &st.cache
+            && c.signature == sig
+        {
+            return c.index.clone();
+        }
+        let index = match sig {
+            None => {
+                st.saved_error = None;
+                None
+            }
+            Some(_) => match std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|text| Retractions::from_json(&text).ok())
+            {
+                Some(db) => {
+                    st.saved_error = None;
+                    Some(Arc::new(db))
+                }
+                None => {
+                    st.saved_error = Some(Msg::new("retraction_saved_unreadable"));
                     None
                 }
             },
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(_) => {
-                st.error = Some(Msg::new("retraction_saved_unreadable"));
-                None
-            }
         };
-        st.cache = Some(loaded.clone());
-        loaded
+        st.set(index.clone(), sig);
+        index
+    }
+
+    /// The saved index (see [`Backend::loaded`]).
+    pub(crate) fn retractions(&self) -> Option<Arc<Retractions>> {
+        let mut st = self.retraction_state();
+        self.loaded(&mut st)
     }
 
     /// The saved database's day and size, the download under way and the
-    /// last failure.
+    /// last failure, read in one go so they always agree.
     pub fn retraction_status(&self) -> RetractionStatus {
-        let base = self.retractions().map(|db| RetractionBase {
+        let mut st = self.retraction_state();
+        let base = self.loaded(&mut st).map(|db| RetractionBase {
             fetched: db.fetched().to_owned(),
             notices: db.len(),
         });
-        let st = self.retraction_state();
         RetractionStatus {
             base,
+            revision: st.revision,
             downloading: st
                 .downloading
                 .map(|(done, total)| RetractionProgress { done, total }),
-            error: st.error.clone(),
+            error: st.error.clone().or_else(|| st.saved_error.clone()),
         }
     }
 
@@ -165,7 +218,7 @@ impl Backend {
     /// the window) and keeps its index; `today` is the person's day, kept
     /// as the day it was downloaded.
     pub fn retraction_download(self: &Arc<Self>, today: &str) -> CmdResult<()> {
-        if !day_shaped(today) {
+        if !Retractions::is_day(today) {
             return Err(Msg::new("invalid_input").with("detail", "today"));
         }
         let (stop, source, seq) = {
@@ -197,7 +250,7 @@ impl Backend {
                 || !stop.load(Ordering::Relaxed),
             );
             let error = match got {
-                Ok(db) => b.retraction_place(db, &stop).err(),
+                Ok(db) => b.retraction_place(db, &stop, seq).err(),
                 Err(p) => problem(p),
             };
             // A stopped download reports nothing: the person asked for it.
@@ -211,26 +264,34 @@ impl Backend {
     }
 
     /// Saves the new index in place of the old one and starts using it.
-    /// Done under the state lock, which Cancel and Forget also take: a
-    /// cancel that lands first keeps the old index.
-    fn retraction_place(&self, db: Retractions, stop: &AtomicBool) -> Result<(), Msg> {
+    /// The file is written beside the old one without the lock, so a
+    /// Cancel (or Forget) never waits on the disk; the rename and the
+    /// switch happen under the lock, after one last look at `stop`, so a
+    /// Cancel that returned always kept the old index.
+    fn retraction_place(&self, db: Retractions, stop: &AtomicBool, seq: u64) -> Result<(), Msg> {
         let dir = self.retraction_dir();
-        let json = db.to_json();
+        let path = dir.join(INDEX_FILE);
+        // Each download has its own temporary name: one stopped but still
+        // writing never collides with the next.
+        let tmp = dir.join(format!("{INDEX_FILE}.{seq}.tmp"));
+        let failed = |e: std::io::Error| {
+            let _ = std::fs::remove_file(&tmp);
+            Msg::new("retraction_save_failed").with("detail", e.to_string())
+        };
+        std::fs::create_dir_all(&dir)
+            .and_then(|()| std::fs::write(&tmp, db.to_json().as_bytes()))
+            .map_err(failed)?;
         let mut st = self.retraction_state();
         if stop.load(Ordering::Relaxed) {
+            let _ = std::fs::remove_file(&tmp);
             return Ok(());
         }
-        let saved = std::fs::create_dir_all(&dir).and_then(|()| {
-            // Written beside, then renamed over, so a crash never leaves
-            // half an index where the whole one was.
-            let tmp = dir.join(format!("{INDEX_FILE}.tmp"));
-            std::fs::write(&tmp, json.as_bytes())?;
-            std::fs::rename(&tmp, dir.join(INDEX_FILE))
-        });
-        if let Err(e) = saved {
-            return Err(Msg::new("retraction_save_failed").with("detail", e.to_string()));
-        }
-        st.cache = Some(Some(Arc::new(db)));
+        // Renamed over the old one, so a crash never leaves half an index
+        // where the whole one was.
+        std::fs::rename(&tmp, &path).map_err(failed)?;
+        st.saved_error = None;
+        let sig = signature(&path).ok().flatten();
+        st.set(Some(Arc::new(db)), sig);
         Ok(())
     }
 
@@ -258,8 +319,9 @@ impl Backend {
                 return Err(Msg::new("retraction_save_failed").with("detail", e.to_string()));
             }
         }
-        st.cache = Some(None);
+        st.set(None, None);
         st.error = None;
+        st.saved_error = None;
         Ok(())
     }
 
@@ -274,18 +336,5 @@ impl Backend {
             r.map(|r| db.for_reference(&r).into_iter().cloned().collect())
                 .unwrap_or_default(),
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_a_day_is_taken_as_today() {
-        assert!(day_shaped("2026-12-11"));
-        for bad in ["2026-1-11", "2026/12/11", "", "2026-12-1a", "20261211xx"] {
-            assert!(!day_shaped(bad), "{bad}");
-        }
     }
 }

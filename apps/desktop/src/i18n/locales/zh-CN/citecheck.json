@@ -43,6 +43,8 @@
   "list_error": "无法生成列表：{{error}}",
   "retraction": "已撤稿文章",
   "retracted_found_other": "有 {{count}} 篇引用的文献出现在 Retraction Watch 数据库中。提交文稿前请核实。",
+  "retracted_possible_other": "{{count}} 篇共用引用键的文献出现在 Retraction Watch 数据库中。请确认正文引用的是该引用键下的哪一篇。",
+  "retraction_shared_key": "{{key}} · 引用键重复：可能不是被引用的那篇",
   "nature_retraction": "已撤稿",
   "nature_expression_of_concern": "关注声明",
   "nature_reinstatement": "撤稿已撤销",

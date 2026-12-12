@@ -303,7 +303,9 @@ export interface CitationCheck {
   /** Why that list could not be written; the rest of the check stands. */
   format_error: string | null;
   /** Cited references the retraction database has notices about. */
-  retracted: (CiteRef & { notices: RetractionNotice[] })[];
+  /** `shared`: one of several notes with the cited key, so only possibly
+   * the work the text cites. */
+  retracted: (CiteRef & { notices: RetractionNotice[]; shared: boolean })[];
   /** The day the retraction database was downloaded; null without one. */
   retraction_base: string | null;
 }
@@ -329,6 +331,8 @@ export interface RetractionNotice {
 export interface RetractionStatus {
   /** The saved database: the day it was downloaded and how many notices. */
   base: { fetched: string; notices: number } | null;
+  /** Changes whenever the database in use changes, even on the same day. */
+  revision: number;
   downloading: { done: number; total: number | null } | null;
   /** Why the last download, or reading the saved copy, failed. */
   error: AppMessage | null;
