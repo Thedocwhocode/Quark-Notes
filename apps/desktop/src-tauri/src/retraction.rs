@@ -13,6 +13,7 @@
 //! the whole list and checks its own shelves, instead of phoning the
 //! regulator about each box it holds.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -99,6 +100,27 @@ fn problem(p: FetchProblem) -> Option<Msg> {
         // know the file was not the database, and that the old one stays.
         FetchProblem::Unreadable(_) => Some(Msg::new("retraction_unreadable")),
     }
+}
+
+/// A temporary file of its own for one download's index, made with
+/// `create_new`, so no other download (in this window or another one using
+/// the same folder) can be writing to it: each window counts downloads
+/// from 1, so the count alone could repeat.
+fn exclusive_tmp(dir: &Path, seq: u64) -> std::io::Result<(PathBuf, std::fs::File)> {
+    let pid = std::process::id();
+    for n in 0..1000 {
+        let path = dir.join(format!("{INDEX_FILE}.{pid}.{seq}.{n}.tmp"));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(file) => return Ok((path, file)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::other("no free temporary name"))
 }
 
 /// The file's modification time and size; `None` when there is no file.
@@ -275,16 +297,18 @@ impl Backend {
     fn retraction_place(&self, db: Retractions, stop: &AtomicBool, seq: u64) -> Result<(), Msg> {
         let dir = self.retraction_dir();
         let path = dir.join(INDEX_FILE);
-        // Each download has its own temporary name: one stopped but still
-        // writing never collides with the next.
-        let tmp = dir.join(format!("{INDEX_FILE}.{seq}.tmp"));
+        let save_failed =
+            |e: std::io::Error| Msg::new("retraction_save_failed").with("detail", e.to_string());
+        std::fs::create_dir_all(&dir).map_err(save_failed)?;
+        let (tmp, mut file) = exclusive_tmp(&dir, seq).map_err(save_failed)?;
         let failed = |e: std::io::Error| {
             let _ = std::fs::remove_file(&tmp);
-            Msg::new("retraction_save_failed").with("detail", e.to_string())
+            save_failed(e)
         };
-        std::fs::create_dir_all(&dir)
-            .and_then(|()| std::fs::write(&tmp, db.to_json().as_bytes()))
+        file.write_all(db.to_json().as_bytes())
+            .and_then(|()| file.sync_all())
             .map_err(failed)?;
+        drop(file);
         let mut st = self.retraction_state();
         if stop.load(Ordering::Relaxed) {
             let _ = std::fs::remove_file(&tmp);

@@ -164,6 +164,55 @@ fn the_database_is_kept_used_and_forgotten() {
 }
 
 #[test]
+fn two_windows_downloading_at_once_never_share_a_temporary_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let other = common::new_backend(&tmp.path().join("vault"));
+    other.set_models_dir(tmp.path().join("modelos"));
+    other.unlock(common::PW).unwrap();
+    // Both windows count downloads from 1. A file already at the first
+    // temporary name stands for the other window's download still being
+    // written: it must be left alone, not written over or renamed.
+    let dir = tmp.path().join("modelos/retratacoes");
+    std::fs::create_dir_all(&dir).unwrap();
+    let theirs = dir.join(format!(
+        "retraction-watch.json.{}.1.0.tmp",
+        std::process::id()
+    ));
+    std::fs::write(&theirs, "meio arquivo da outra janela").unwrap();
+
+    b.use_retraction_source(&serve(vec![csv(5)]), 3);
+    other.use_retraction_source(&serve(vec![csv(6)]), 3);
+    b.retraction_download("2026-12-11").unwrap();
+    other.retraction_download("2026-12-11").unwrap();
+    for w in [&b, &other] {
+        let status = wait_done(w);
+        assert!(status.error.is_none(), "{:?}", status.error);
+    }
+    assert_eq!(
+        std::fs::read_to_string(&theirs).unwrap(),
+        "meio arquivo da outra janela"
+    );
+    // Whichever rename came last is the database on disk, and both windows
+    // read that one, not the index each one wrote.
+    let on_disk = qn_cite::Retractions::from_json(
+        &std::fs::read_to_string(dir.join("retraction-watch.json")).unwrap(),
+    )
+    .unwrap()
+    .len();
+    for w in [&b, &other] {
+        assert_eq!(w.retraction_status().base.unwrap().notices, on_disk);
+    }
+    // Only the planted file is left among the temporary ones.
+    let left: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+        .collect();
+    assert_eq!(left.len(), 1);
+}
+
+#[test]
 fn a_broken_saved_index_is_reported_and_replaced() {
     let tmp = tempfile::tempdir().unwrap();
     let b = backend(tmp.path());
