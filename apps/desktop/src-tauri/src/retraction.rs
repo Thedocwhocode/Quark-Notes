@@ -268,8 +268,10 @@ impl Backend {
     /// Saves the new index in place of the old one and starts using it.
     /// The file is written beside the old one without the lock, so a
     /// Cancel (or Forget) never waits on the disk; the rename and the
-    /// switch happen under the lock, after one last look at `stop`, so a
-    /// Cancel that returned always kept the old index.
+    /// switch happen under the lock, after one last look at `stop`. A
+    /// Cancel that takes the lock first keeps the old index; one that comes
+    /// while the lock is held for the rename finds the download already
+    /// finished, and the new index stays (as if it had come a moment later).
     fn retraction_place(&self, db: Retractions, stop: &AtomicBool, seq: u64) -> Result<(), Msg> {
         let dir = self.retraction_dir();
         let path = dir.join(INDEX_FILE);
@@ -288,11 +290,15 @@ impl Backend {
             let _ = std::fs::remove_file(&tmp);
             return Ok(());
         }
+        // The signature is the written file's, taken before the rename
+        // (which keeps it): if another window deletes or replaces the file
+        // right after, the next look sees a different one and reads again,
+        // instead of keeping this index for a file that is gone.
+        let sig = signature(&tmp).map_err(failed)?;
         // Renamed over the old one, so a crash never leaves half an index
         // where the whole one was.
         std::fs::rename(&tmp, &path).map_err(failed)?;
         st.saved_error = None;
-        let sig = signature(&path).ok().flatten();
         st.set(Some(Arc::new(db)), sig);
         Ok(())
     }

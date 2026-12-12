@@ -116,13 +116,16 @@ impl RetractionFetch {
         if !keep_going() {
             return Err(FetchProblem::Cancelled);
         }
-        let resp = self.agent.get(&self.url).call().map_err(|e| match e {
-            ureq::Error::StatusCode(_) => FetchProblem::Unreadable("resposta de erro".into()),
-            _ => FetchProblem::Unreachable,
-        })?;
+        let resp = self.agent.get(&self.url).call();
+        // Cancel is looked at before the answer, so a request that failed
+        // after the person cancelled reports the cancel, not the failure.
         if !keep_going() {
             return Err(FetchProblem::Cancelled);
         }
+        let resp = resp.map_err(|e| match e {
+            ureq::Error::StatusCode(_) => FetchProblem::Unreadable("resposta de erro".into()),
+            _ => FetchProblem::Unreachable,
+        })?;
         // Only the whole file will do: a "206 Partial Content" holding the
         // first rows would pass every other check.
         if resp.status().as_u16() != 200 {
@@ -360,6 +363,18 @@ mod tests {
         assert_eq!(
             f.fetch("2026-12-11", |_, _| {}, || true).unwrap_err(),
             FetchProblem::Unreachable
+        );
+        // Cancelled while the request was out, which then failed: the
+        // cancel is what is reported.
+        let asked = AtomicBool::new(false);
+        assert_eq!(
+            f.fetch(
+                "2026-12-11",
+                |_, _| {},
+                || !asked.swap(true, Ordering::SeqCst)
+            )
+            .unwrap_err(),
+            FetchProblem::Cancelled
         );
     }
 }

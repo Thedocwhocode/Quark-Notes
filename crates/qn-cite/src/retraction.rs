@@ -24,6 +24,7 @@ use std::io::{BufRead, Read};
 
 use serde::{Deserialize, Serialize};
 
+use crate::doi::is_canonical_doi;
 use crate::{Reference, normalize_doi, normalize_pmid};
 
 /// The most bytes one field may have (the longest real ones, author lists
@@ -217,7 +218,7 @@ impl Retractions {
                 let n = Notice {
                     // Kept as saved when canonical: decoding a "%23" left in a
                     // DOI again would match a work the CSV did not name.
-                    doi: doi.filter(|d| canonical_doi(d)),
+                    doi: doi.filter(|d| is_canonical_doi(d)),
                     pmid: pmid.as_deref().and_then(normalize_pmid),
                     nature,
                     date: date.filter(|d| iso_date(d)),
@@ -227,7 +228,7 @@ impl Retractions {
                             .filter_map(|&i| saved.reasons.get(i))
                             .map(String::as_str),
                     ),
-                    notice_doi: notice_doi.filter(|d| canonical_doi(d)),
+                    notice_doi: notice_doi.filter(|d| is_canonical_doi(d)),
                     record,
                 };
                 (n.doi.is_some() || n.pmid.is_some()).then_some(n)
@@ -380,17 +381,6 @@ fn clean_reasons<'a>(reasons: impl Iterator<Item = &'a str>) -> Vec<String> {
         }
     }
     out
-}
-
-/// Whether a saved DOI is already in the canonical form `normalize_doi`
-/// gives: lowercase, "10." and a suffix after "/", no spaces or controls.
-/// Checked without decoding it again.
-fn canonical_doi(s: &str) -> bool {
-    s.starts_with("10.")
-        && s.contains('/')
-        && !s
-            .chars()
-            .any(|c| c.is_whitespace() || c.is_control() || c.is_uppercase())
 }
 
 /// "10/13/2020 0:00" (month first, as the file writes it) as "2020-10-13";
@@ -723,14 +713,25 @@ mod tests {
         let text = r#"{"version":1,"fetched":"ontem","reasons":["","x\u0007","+ok"],"notices":[
             ["não é DOI",null,"retraction",null,[],null,1],
             ["10.5555/B",null,"retraction",null,[],null,3],
-            ["10.5555/a",null,"retraction","2021-02-30",[0,1,2,99],null,2]
+            ["10.5555/a",null,"retraction","2021-02-30",[0,1,2,99],"10.12/x",2],
+            ["10.1000/",null,"retraction",null,[],null,4],
+            ["10.12/x",null,"retraction",null,[],null,5],
+            ["10.5555/c",null,"retraction",null,[],"10.1000/",6],
+            ["10.5555/d",null,"retraction",null,[],"10.5555/n",7]
         ]}"#;
         let idx = Retractions::from_json(text).unwrap();
-        assert_eq!(idx.len(), 1);
+        // "10.1000/" (no suffix) and "10.12/x" (registrant too short) are
+        // refused as normalize_doi refuses them, in either field.
+        assert_eq!(idx.len(), 3);
         assert_eq!(idx.fetched(), "");
         let found = idx.for_reference(&with("10.5555/a", None));
         assert_eq!(found[0].date, None);
         assert_eq!(found[0].reasons, ["ok"]);
+        assert_eq!(found[0].notice_doi, None);
+        let c = idx.for_reference(&with("10.5555/c", None));
+        assert_eq!(c[0].notice_doi, None);
+        let d = idx.for_reference(&with("10.5555/d", None));
+        assert_eq!(d[0].notice_doi.as_deref(), Some("10.5555/n"));
     }
 
     #[test]
