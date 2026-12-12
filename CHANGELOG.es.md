@@ -11,6 +11,18 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.86: la matriz de extracción
+
+- **Llegó la matriz de extracción.** "Nueva matriz", en la lista de notas, abre una cuadrícula con una fila por artículo y una columna por variable (muestra, intervención, desenlace, lo que pida tu revisión). Es el cuadro de lectura de una revisión sistemática: cada artículo desarmado en los mismos cajones, lado a lado, listo para comparar.
+- **Cada respuesta muestra de dónde vino.** Al hacer clic en una celda escribes lo que dice el artículo, la página y, si quieres, el fragmento con las palabras del propio artículo. Un fragmento sin página se rechaza: el tribunal tiene que poder encontrar la frase. La página aparece en la celda y el fragmento al pasar el ratón.
+- **"No consta en el artículo" es una respuesta.** Cuando el artículo no informa la variable, la celda lo dice, y queda distinta de una celda todavía vacía, en pantalla y en el archivo exportado.
+- **Los artículos vienen de tu biblioteca.** "Artículos" lista las referencias de la biblioteca; marca las que entran y se vuelven filas, cada una con el título, la clave de cita y el año. Un artículo entra una sola vez, y un clic en el título abre su nota. Si la nota del artículo va a la papelera, la fila lo avisa en lugar de desaparecer.
+- **Variables con su pregunta.** Cada variable tiene un nombre y, si quieres, la pregunta que se hace a cada artículo ("¿Quiénes se estudiaron y cuántos?"). Se pueden renombrar, mover y quitar; quitar pide confirmación, porque se lleva las respuestas de esa columna.
+- **Exportar a CSV o a hoja de cálculo.** "Exportar" guarda la matriz en la carpeta Descargas, con el nombre de la matriz, como CSV o como hoja de Excel (también se abre en LibreOffice y Hojas de cálculo de Google). Cada variable se vuelve tres columnas (respuesta, página y fragmento), con los títulos en el idioma de la ventana. Un texto que una hoja de cálculo leería como fórmula entra como texto, así que abrir el archivo no ejecuta nada.
+- **Dos dispositivos, la misma matriz.** Cada celda se guarda aparte: llenar una celda en un dispositivo y otra en el otro conserva las dos. La búsqueda encuentra respuestas y fragmentos, y la lista de notas muestra las variables.
+- **Todos los dispositivos y el servidor necesitan esta versión para sincronizar** (protocolo 20), porque una versión anterior no reconocería el nuevo tipo de nota.
+- **Límites conocidos.** El llenado por el modelo local, con el fragmento verificado en la página, es la próxima entrega; por ahora las celdas se llenan a mano. Hasta 40 variables y 2.000 artículos por matriz.
+
 ### v0.9.85: avisos de artículos retractados
 
 - **Aviso de artículo retractado.** "Revisar referencias" gana la parte "Artículos retractados". Con la base de Retraction Watch descargada, cada obra citada que la base lista aparece con el tipo de aviso (retractado, expresión de preocupación o retractación anulada), la fecha y los motivos publicados, y un clic abre la nota de la referencia. La ficha de la referencia también muestra el aviso arriba. Es como la farmacia que guarda la lista de medicamentos retirados y revisa sus propios estantes, en lugar de llamar a la agencia por cada caja.

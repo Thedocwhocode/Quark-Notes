@@ -63,6 +63,7 @@ const MindmapEditor = lazy(() => import("../mindmap/MindmapEditor").then((m) => 
 const DashboardEditor = lazy(() =>
   import("../dashboard/DashboardEditor").then((m) => ({ default: m.DashboardEditor })),
 );
+const MatrixEditor = lazy(() => import("../matrix/MatrixEditor").then((m) => ({ default: m.MatrixEditor })));
 const CodeEditor = lazy(() => import("../code/CodeEditor").then((m) => ({ default: m.CodeEditor })));
 
 type Dialog =
@@ -530,7 +531,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
     </Suspense>
   );
 
-  // What the editors of keyed notes (table, mind map, dashboard, code) all take.
+  // What the editors of keyed notes (table, mind map, dashboard, code, matrix) all take.
   const keyedProps = (n: NoteSummary) => ({
     noteId: n.id,
     onSummary,
@@ -570,6 +571,8 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           onOpenNote={(id) => void openFromAll(id)}
         />,
       )
+    ) : n.kind === "matrix" ? (
+      lazily(<MatrixEditor key={n.id} {...keyedProps(n)} onOpenNote={(id) => void openFromAll(id)} />)
     ) : n.kind === "canvas" ? (
       lazily(
         <CanvasEditor

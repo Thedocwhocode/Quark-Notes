@@ -117,6 +117,7 @@ For people who live on papers: the Scientific tab turns a folder into a library.
 - **Structured summary** (PICOT, or the outline that fits the study type), written by the local AI.
 - **References** in BibTeX, RIS and CSL-JSON, to and from Zotero, Mendeley or EndNote.
 - **Folders with an icon and a colour**, to spot each subject at a glance.
+- **Extraction matrix**: one row per article and one column per variable, each answer with the page and excerpt that back it up; exports to CSV and spreadsheet.
 
 ## Share without handing over the vault's key
 

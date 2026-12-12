@@ -116,6 +116,7 @@ Para quien vive de artículos: la pestaña Científico convierte una carpeta en 
 - **Resumen estructurado** (PICOT o el guion que corresponde al tipo de estudio), hecho por la IA local.
 - **Referencias** en BibTeX, RIS y CSL-JSON, de ida y vuelta con Zotero, Mendeley o EndNote.
 - **Carpetas con icono y color**, para encontrar cada tema de un vistazo.
+- **Matriz de extracción**: una fila por artículo y una columna por variable, cada respuesta con la página y el fragmento que la respaldan; exporta a CSV y hoja de cálculo.
 
 ## Comparte sin entregar la llave de la bóveda
 

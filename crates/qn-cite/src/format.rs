@@ -591,7 +591,7 @@ fn write_html(out: &mut String, run: &Run) {
     let mut close: Vec<&str> = Vec::new();
     if let Some(url) = &run.link {
         out.push_str("<a href=\"");
-        escape(out, url);
+        escape_markup(out, url);
         out.push_str("\">");
         close.push("</a>");
     }
@@ -613,14 +613,16 @@ fn write_html(out: &mut String, run: &Run) {
             close.push(end);
         }
     }
-    escape(out, &run.text);
+    escape_markup(out, &run.text);
     for end in close.iter().rev() {
         out.push_str(end);
     }
 }
 
-/// Writes text with the five HTML special characters escaped.
-fn escape(out: &mut String, text: &str) {
+/// Writes text with the five HTML and XML special characters escaped (the
+/// apostrophe as `&#39;`, which both read), so it is safe inside markup
+/// text or a quoted attribute.
+pub fn escape_markup(out: &mut String, text: &str) {
     for c in text.chars() {
         match c {
             '&' => out.push_str("&amp;"),

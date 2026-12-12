@@ -9,6 +9,38 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.86] - 2026-12-12
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Chegou a matriz de extração.** "Nova matriz", na lista de notas, abre uma grade com uma linha por artigo e uma coluna por variável (amostra, intervenção, desfecho, o que a sua revisão pedir). É o quadro de leitura de uma revisão sistemática: cada artigo desmontado nas mesmas gavetas, lado a lado, pronto para comparar.
+- **Cada resposta mostra de onde veio.** Ao clicar numa célula, você escreve o que o artigo diz, a página e, se quiser, o trecho com as palavras do próprio artigo. Um trecho sem página é recusado: a banca precisa achar a frase. A página aparece na célula e o trecho, ao passar o mouse.
+- **"Não consta no artigo" é uma resposta.** Quando o artigo não informa a variável, a célula diz isso, e fica diferente de uma célula ainda não preenchida, na tela e no arquivo exportado.
+- **Os artigos vêm da sua biblioteca.** "Artigos" lista as referências da biblioteca; marque as que entram e elas viram linhas, cada uma com o título, a chave de citação e o ano. Um artigo entra uma vez só, e um clique no título abre a nota dele. Se a nota do artigo for para a lixeira, a linha avisa em vez de sumir.
+- **Variáveis com a pergunta junto.** Cada variável tem um nome e, se quiser, a pergunta que se faz a cada artigo ("Quem foi estudado e quantos?"). Dá para renomear, mudar de lugar e remover; remover pede confirmação, porque leva as respostas daquela coluna.
+- **Exportar para CSV ou planilha.** "Exportar" salva a matriz na pasta Downloads, com o nome da matriz, como CSV ou como planilha do Excel (abre também no LibreOffice e no Google Planilhas). Cada variável vira três colunas (resposta, página e trecho), com os títulos no idioma da janela. Um texto que uma planilha leria como fórmula entra como texto, então abrir o arquivo não roda nada.
+- **Dois aparelhos, a mesma matriz.** Cada célula é gravada à parte: preencher uma célula num aparelho e outra no outro mantém as duas. A busca acha as respostas e os trechos, e a lista de notas mostra as variáveis.
+- **Todos os aparelhos e o servidor precisam desta versão para sincronizar** (protocolo 20), porque uma versão anterior não reconheceria o novo tipo de nota.
+
+#### Limites conhecidos
+
+- O preenchimento pelo modelo local, com o trecho conferido na página, é a próxima entrega; por enquanto as células são preenchidas à mão.
+- Até 40 variáveis e 2.000 artigos por matriz.
+
+### Adicionado
+
+- `crates/qn-core/src/matrix.rs`: nota `matrix` no mapa `elements` do Loro. Variáveis em `c:{id}:name|ask|rank|gone`, linhas em `r:{id}:note|rank|gone`, a resposta da pessoa em `m:{linha}:{coluna}` (JSON com texto, página e trecho) e a chave `v:{linha}:{coluna}` reservada para a leitura do modelo, que a resposta da pessoa cobre e "Voltar à leitura" (`resetCell`) devolve. `MatrixOp` (`setTitle`, `addColumn`, `setColumn`, `moveColumn`, `removeColumn`, `addRow`, `moveRow`, `removeRow`, `setCell`, `resetCell`) checado em lote e gravado tudo ou nada. Só um artigo da biblioteca (nota com referência, fora da lixeira) vira linha, e uma vez só. Limites: título 200, nome 80, pergunta 300, resposta 2.000 e trecho 400 caracteres, página de 1 a 10.000, 40 variáveis, 2.000 linhas, 5.000 operações por lote; trecho sem página e página sem resposta são recusados. Resumo: título (ou a primeira variável), variáveis no trecho e respostas e trechos na busca. `matrix_read`, `matrix_apply` e `matrix_export`. 7 testes de unidade e 4 de integração (`tests/matrix.rs`: reabertura, busca, artigo na lixeira; só artigos da biblioteca, lote recusado não grava nada; dois aparelhos em células diferentes; CSV e xlsx).
+- `crates/qn-core/src/sheet.rs`: CSV (RFC 4180, com `'` antes de texto que começaria uma fórmula) e `.xlsx` escrito à mão, sem biblioteca: um zip sem compressão de cinco XML pequenos, texto como `inlineStr`, cabeçalho em negrito e congelado, CRC32 de `qn-qr` (agora público). O arquivo foi conferido uma vez com o openpyxl. 4 testes, com um leitor do zip que confere CRC, tamanhos e diretório.
+- `qn-store`: tipo de nota `matrix` (em `note_kinds!` e em `is_note`) e `NoteKind::ALL`, a lista de todos os tipos que os testes-guarda percorrem. `qn-sync-proto`: protocolo 20.
+- Desktop: `backend::matrix_read`, `matrix_apply` e `matrix_save` e os comandos de mesmo nome; `matrix_save` grava em Downloads com o título como nome (sem letra nem número, "matriz"), sempre com a extensão do formato, sem sobrescrever. `note_create` aceita `matrix`. 1 teste no backend.
+- Janela: `matrix/MatrixEditor.tsx` (grade com a coluna do artigo e o cabeçalho fixos, menu de exportar, somente leitura numa nota compartilhada só para ler), `CellDialog.tsx`, `ColumnDialog.tsx`, `ArticlePicker.tsx` e `model.ts` (as mudanças mostradas na hora como o cofre vai guardar, com a mesma limpeza de texto do Rust, e a releitura quando o cofre sabe mais). Botão "Nova matriz" e ícone na lista, caixa de entrada e "O que o servidor vê". Frases em `matrix.json` nos quatro idiomas. 10 testes do editor e 6 do modelo.
+
+### Mudado
+
+- Peças de grade em comum, para a tabela e a matriz não repetirem código: `keyed.rs` ganha `Items` (o que o mapa guarda de colunas ou linhas), `read_grid`, `check_new_item`, `remove_item`, `reorder` e `grid_heading`, e `table.rs` passa a usá-las; na janela, `lib/grid.ts` (`reshaped`: mover e remover colunas e linhas) e, em `lib/placed.ts`, `moved`, `dropped` e `shifted`, usados também pelo painel. O `clip` do resumo estruturado e o escape de XML/HTML do `qn-cite` (`escape_markup`) servem também à matriz e à planilha.
+
 ## [v0.9.85] - 2026-12-11
 
 ### Em linguagem simples

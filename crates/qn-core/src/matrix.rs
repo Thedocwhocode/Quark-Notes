@@ -1,0 +1,1022 @@
+//! The extraction matrix (phase 16, deliverable 2): a note with one row per
+//! article of the library and one column per variable (sample,
+//! intervention, outcome, result), where each cell keeps what the article
+//! says for that variable and the page and words that back it up. Kept in
+//! the vault and synced encrypted like any other note.
+//!
+//! A matrix lives in the note's element map, one value per field, as the
+//! table does ([`crate::table`]), so two devices that fill different cells
+//! keep both:
+//!
+//! - `title`: the matrix's title;
+//! - `c:<col>:name`, `c:<col>:ask`, `c:<col>:rank`: a variable, with what
+//!   it asks of each article (said to whoever fills it in);
+//! - `r:<row>:note`, `r:<row>:rank`: a row and the article note it is for;
+//! - `v:<row>:<col>`: what a reading of the article found for the cell
+//!   (`{text, page, quote}`);
+//! - `m:<row>:<col>`: the person's entry for the cell (`{text, page,
+//!   quote}`), which shows over the reading;
+//! - `c:<col>:gone`, `r:<row>:gone`: a variable or row removed for good.
+//!
+//! The reading and the person's entry are kept apart, as in the structured
+//! summary ([`crate::summary`]): a new reading never overwrites what the
+//! person wrote, and a reading on one device and a correction on another
+//! both survive a sync. An entry with no text is "not found": the person
+//! looked and the article does not say it.
+//!
+//! Analogy: the reading table of a systematic review, where each article
+//! is a card in a row of pigeonholes. Each hole holds a slip with the
+//! answer and, clipped to it, the photocopied line and its page, so the
+//! committee can check any answer against the article itself.
+//!
+//! The matrix exports to CSV and to a spreadsheet (`.xlsx`), see
+//! [`Workspace::matrix_export`].
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use crate::keyed::prelude::*;
+use crate::sheet::{Cell, csv, xlsx};
+use crate::summary::{MAX_PAGE, MAX_QUOTE, clip};
+
+/// Most variables a matrix holds.
+pub const MAX_MATRIX_COLUMNS: usize = 40;
+/// Most articles a matrix holds: as many as one import brings.
+pub const MAX_MATRIX_ROWS: usize = crate::library::MAX_IMPORT_REFS;
+/// Longest title, in characters.
+pub const MAX_MATRIX_TITLE: usize = 200;
+/// Longest variable name, in characters.
+pub const MAX_VARIABLE_NAME: usize = 80;
+/// Longest description of what a variable asks, in characters.
+pub const MAX_VARIABLE_ASK: usize = 300;
+/// Longest text of a cell, in characters.
+pub const MAX_MATRIX_CELL: usize = 2_000;
+/// Most changes one save may carry.
+pub const MAX_MATRIX_OPS: usize = 5_000;
+/// Longest id of the article note a row is for (a UUID is 36).
+const MAX_NOTE_ID: usize = 64;
+
+/// One variable as the editor shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct MatrixColumn {
+    pub id: String,
+    pub name: String,
+    /// What the variable asks of each article; may be empty.
+    pub ask: String,
+}
+
+/// One cell as the editor shows it: the person's entry if there is one,
+/// else what the reading found.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct MatrixCell {
+    /// What the article says; empty when it was looked for and not found.
+    pub text: String,
+    /// The page of the article that prints it (the first is 1).
+    pub page: Option<u32>,
+    /// The words of that page it comes from.
+    pub quote: String,
+    /// The person wrote this cell.
+    pub by_person: bool,
+    /// A reading also filled this cell, under the person's entry: the
+    /// editor offers to go back to it.
+    pub has_reading: bool,
+}
+
+/// The article a row is for, as the matrix names it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct MatrixArticle {
+    /// The article's title (the record's, else the note's).
+    pub title: String,
+    /// The key a citation uses for it (`@key`), if the record has one.
+    pub key: String,
+    /// The year it came out, if the record says.
+    pub year: Option<i32>,
+    pub doi: String,
+    /// The note is in the trash or no longer on this device.
+    pub missing: bool,
+}
+
+/// One row: the article note it is for and its cells that hold something,
+/// by variable id.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct MatrixRow {
+    pub id: String,
+    pub note: String,
+    pub article: MatrixArticle,
+    pub cells: BTreeMap<String, MatrixCell>,
+}
+
+/// A whole matrix, variables and rows in their order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct MatrixView {
+    pub title: String,
+    pub columns: Vec<MatrixColumn>,
+    pub rows: Vec<MatrixRow>,
+}
+
+/// One change to a matrix. `after` places a variable or row after the one
+/// it names; without it, it goes first.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase")]
+pub enum MatrixOp {
+    SetTitle {
+        title: String,
+    },
+    AddColumn {
+        id: String,
+        name: String,
+        #[serde(default)]
+        ask: String,
+        #[serde(default)]
+        after: Option<String>,
+    },
+    /// Changes what is given of a variable; the rest stays.
+    SetColumn {
+        id: String,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        ask: Option<String>,
+    },
+    MoveColumn {
+        id: String,
+        #[serde(default)]
+        after: Option<String>,
+    },
+    /// Removes a variable and all its cells, for good.
+    RemoveColumn {
+        id: String,
+    },
+    /// Adds a row for article note `note`, which the matrix must not have
+    /// yet.
+    AddRow {
+        id: String,
+        note: String,
+        #[serde(default)]
+        after: Option<String>,
+    },
+    MoveRow {
+        id: String,
+        #[serde(default)]
+        after: Option<String>,
+    },
+    /// Removes a row and all its cells, for good. The article stays.
+    RemoveRow {
+        id: String,
+    },
+    /// The person's entry for a cell: its text (empty for "not found"),
+    /// and the page that prints it, with the words if they copy them. An
+    /// excerpt needs its page.
+    SetCell {
+        row: String,
+        col: String,
+        text: String,
+        #[serde(default)]
+        page: Option<u32>,
+        #[serde(default)]
+        quote: String,
+    },
+    /// Drops the person's entry: the cell shows what the reading found
+    /// again, or nothing.
+    ResetCell {
+        row: String,
+        col: String,
+    },
+}
+
+/// A cell's entry as stored, the reading's or the person's.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Entry {
+    #[serde(default)]
+    text: String,
+    #[serde(default)]
+    page: Option<u32>,
+    #[serde(default)]
+    quote: String,
+}
+
+/// A variable as read from the element map.
+#[derive(Clone, Debug)]
+struct Column {
+    name: String,
+    ask: String,
+    rank: String,
+}
+
+/// A row as read from the element map.
+#[derive(Clone, Debug)]
+struct Row {
+    note: String,
+    rank: String,
+}
+
+/// A cell's place: row and variable ids.
+type Place = (String, String);
+
+/// A matrix read from its element map, changed op by op while a save is
+/// checked, so every op sees the ones before it.
+#[derive(Debug, Default)]
+struct Model {
+    title: String,
+    columns: HashMap<String, Column>,
+    rows: HashMap<String, Row>,
+    /// Ids removed for good (tombstones), never reused.
+    gone_cols: HashSet<String>,
+    gone_rows: HashSet<String>,
+    /// Every stored reading and entry, live or not.
+    read: HashMap<Place, Entry>,
+    mine: HashMap<Place, Entry>,
+}
+
+/// Refuses an op with a short reason, the same way for every check.
+fn bad(why: &str) -> CoreError {
+    CoreError::Invalid(format!("{}: {why}", Model::NAME))
+}
+
+/// Whether `s` may name the article note of a row: short, and only
+/// letters, digits and `-`, as the vault's ids are.
+fn valid_note(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= MAX_NOTE_ID
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+/// A stored entry held to the limits when read: a page out of range points
+/// nowhere, and an excerpt with no page (or no text) goes with it.
+fn tidy(e: Entry) -> Entry {
+    let text = clip(&e.text, MAX_MATRIX_CELL);
+    let page = e.page.filter(|p| (1..=MAX_PAGE).contains(p));
+    let quote = match page {
+        Some(_) if !text.is_empty() => clip(&e.quote, MAX_QUOTE),
+        _ => String::new(),
+    };
+    Entry {
+        page: page.filter(|_| !text.is_empty()),
+        text,
+        quote,
+    }
+}
+
+/// The cell shown for one place: the person's entry over the reading. The
+/// person's entry with no page keeps the reading's page and words, so the
+/// person still sees where the reading found it; one with no text is
+/// "not found" and points nowhere.
+fn merge(read: Option<&Entry>, mine: Option<&Entry>) -> Option<MatrixCell> {
+    let has_reading = read.is_some_and(|r| !r.text.is_empty());
+    match (read, mine) {
+        (_, Some(m)) if m.text.is_empty() => Some(MatrixCell {
+            by_person: true,
+            has_reading,
+            ..MatrixCell::default()
+        }),
+        (r, Some(m)) => {
+            let (page, quote) = match (m.page, r) {
+                (Some(p), _) => (Some(p), m.quote.clone()),
+                (None, Some(r)) if has_reading => (r.page, r.quote.clone()),
+                _ => (None, String::new()),
+            };
+            Some(MatrixCell {
+                text: m.text.clone(),
+                page,
+                quote,
+                by_person: true,
+                has_reading,
+            })
+        }
+        (Some(r), None) if has_reading => Some(MatrixCell {
+            text: r.text.clone(),
+            page: r.page,
+            quote: r.quote.clone(),
+            by_person: false,
+            has_reading,
+        }),
+        _ => None,
+    }
+}
+
+impl Model {
+    /// Reads a matrix from its element map. Anything malformed is left out,
+    /// so a matrix written by a newer version, or damaged, still opens.
+    fn read(elements: &[(String, String)]) -> Self {
+        let mut m = Self::default();
+        let (title, cols, rows) = read_grid(elements, |kind, place, value| {
+            let into = match kind {
+                "v" => &mut m.read,
+                "m" => &mut m.mine,
+                _ => return,
+            };
+            if let Ok(entry) = serde_json::from_value::<Entry>(value) {
+                into.insert(place, tidy(entry));
+            }
+        });
+        m.title = title;
+        for (id, rank) in cols.live() {
+            let text = |field| cols.text(id, field).unwrap_or_default().to_owned();
+            let (name, ask, rank) = (text("name"), text("ask"), rank.clone());
+            m.columns.insert(id.clone(), Column { name, ask, rank });
+        }
+        // A row with no article cannot say what it is for: it is left out.
+        for (id, rank) in rows.live() {
+            if let Some(note) = rows.text(id, "note").filter(|n| valid_note(n)) {
+                let (note, rank) = (note.to_owned(), rank.clone());
+                m.rows.insert(id.clone(), Row { note, rank });
+            }
+        }
+        m.gone_cols = cols.gone;
+        m.gone_rows = rows.gone;
+        m
+    }
+
+    /// The variables (`"c"`) or the rows (`"r"`) in their order, as
+    /// `(id, rank)`.
+    fn order(&self, prefix: &str) -> Vec<(String, String)> {
+        if prefix == "c" {
+            ordered(self.columns.iter().map(|(id, c)| (id, &c.rank)))
+        } else {
+            ordered(self.rows.iter().map(|(id, r)| (id, &r.rank)))
+        }
+    }
+
+    /// The matrix as the editor shows it, every article named by `name`.
+    fn view(&self, mut name: impl FnMut(&str) -> MatrixArticle) -> MatrixView {
+        let columns: Vec<MatrixColumn> = self
+            .order("c")
+            .into_iter()
+            .map(|(id, _)| {
+                let c = &self.columns[&id];
+                MatrixColumn {
+                    id,
+                    name: c.name.clone(),
+                    ask: c.ask.clone(),
+                }
+            })
+            .collect();
+        let rows = self
+            .order("r")
+            .into_iter()
+            .map(|(id, _)| {
+                let cells = columns
+                    .iter()
+                    .filter_map(|c| {
+                        let place = (id.clone(), c.id.clone());
+                        let cell = merge(self.read.get(&place), self.mine.get(&place))?;
+                        Some((c.id.clone(), cell))
+                    })
+                    .collect();
+                let note = self.rows[&id].note.clone();
+                MatrixRow {
+                    article: name(&note),
+                    id,
+                    note,
+                    cells,
+                }
+            })
+            .collect();
+        MatrixView {
+            title: self.title.clone(),
+            columns,
+            rows,
+        }
+    }
+
+    /// Refuses a variable name or description that does not fit.
+    fn check_column(name: Option<&str>, ask: Option<&str>) -> Result<()> {
+        if let Some(n) = name {
+            check_label(Self::NAME, n, MAX_VARIABLE_NAME, "variable name")?;
+        }
+        if ask.is_some_and(|a| too_long(a, MAX_VARIABLE_ASK)) {
+            return Err(bad(&format!(
+                "description longer than {MAX_VARIABLE_ASK} characters"
+            )));
+        }
+        Ok(())
+    }
+
+    /// The live place `(row, col)`, refused if either is unknown.
+    fn place(&self, row: &str, col: &str) -> Result<Place> {
+        if !self.rows.contains_key(row) {
+            return Err(bad("unknown row"));
+        }
+        if !self.columns.contains_key(col) {
+            return Err(bad("unknown variable"));
+        }
+        Ok((row.to_owned(), col.to_owned()))
+    }
+
+    /// New ranks for moving variable (`prefix` "c") or row ("r") `id` after
+    /// `after`, recorded in the save. The item may already be in place
+    /// (a move) or not yet (an addition).
+    fn move_to(
+        &self,
+        prefix: &str,
+        id: &str,
+        after: Option<&str>,
+        edits: &mut Edits,
+    ) -> Result<Vec<(String, String)>> {
+        let ranks = reorder(Self::NAME, self.order(prefix), id, after)?;
+        for (i, r) in &ranks {
+            edits.insert(format!("{prefix}:{i}:rank"), Some(json_str(r)));
+        }
+        Ok(ranks)
+    }
+
+    /// Removes every stored reading and entry that `pick` selects, from the
+    /// model and on disk.
+    fn drop_cells(&mut self, pick: impl Fn(&Place) -> bool, edits: &mut Edits) {
+        for (prefix, cells) in [("v", &mut self.read), ("m", &mut self.mine)] {
+            let picked: Vec<Place> = cells.keys().filter(|k| pick(k)).cloned().collect();
+            for k in picked {
+                edits.insert(format!("{prefix}:{}:{}", k.0, k.1), None);
+                cells.remove(&k);
+            }
+        }
+    }
+
+    /// Checks one op against the matrix as the earlier ops left it, then
+    /// records it in the model and in `edits`.
+    fn apply(&mut self, op: &MatrixOp, edits: &mut Edits) -> Result<()> {
+        match op {
+            MatrixOp::SetTitle { title } => {
+                check_label(Self::NAME, title, MAX_MATRIX_TITLE, "title")?;
+                edits.insert("title".into(), Some(json_str(title)));
+                self.title.clone_from(title);
+            }
+            MatrixOp::AddColumn {
+                id,
+                name,
+                ask,
+                after,
+            } => {
+                let used = (self.columns.contains_key(id), self.gone_cols.contains(id));
+                let room = (self.columns.len(), MAX_MATRIX_COLUMNS);
+                check_new_item(Self::NAME, id, used, room, "variables")?;
+                Self::check_column(Some(name), Some(ask))?;
+                let ranks = self.move_to("c", id, after.as_deref(), edits)?;
+                edits.insert(format!("c:{id}:name"), Some(json_str(name)));
+                edits.insert(format!("c:{id}:ask"), Some(json_str(ask)));
+                let column = |rank| Column {
+                    name: name.clone(),
+                    ask: ask.clone(),
+                    rank,
+                };
+                for (i, r) in ranks {
+                    match self.columns.get_mut(&i) {
+                        Some(c) => c.rank = r,
+                        None => {
+                            self.columns.insert(i, column(r));
+                        }
+                    }
+                }
+            }
+            MatrixOp::SetColumn { id, name, ask } => {
+                Self::check_column(name.as_deref(), ask.as_deref())?;
+                let c = self
+                    .columns
+                    .get_mut(id)
+                    .ok_or_else(|| bad("unknown variable"))?;
+                if let Some(n) = name {
+                    edits.insert(format!("c:{id}:name"), Some(json_str(n)));
+                    c.name.clone_from(n);
+                }
+                if let Some(a) = ask {
+                    edits.insert(format!("c:{id}:ask"), Some(json_str(a)));
+                    c.ask.clone_from(a);
+                }
+            }
+            MatrixOp::MoveColumn { id, after } => {
+                if !self.columns.contains_key(id) {
+                    return Err(bad("unknown variable"));
+                }
+                let ranks = self.move_to("c", id, after.as_deref(), edits)?;
+                for (i, r) in ranks {
+                    if let Some(c) = self.columns.get_mut(&i) {
+                        c.rank = r;
+                    }
+                }
+            }
+            MatrixOp::RemoveColumn { id } => {
+                let items = (&mut self.columns, &mut self.gone_cols);
+                let fields = ["name", "ask", "rank"];
+                remove_item(Self::NAME, items, edits, ("c", id, "variable"), &fields)?;
+                self.drop_cells(|(_, col)| col == id, edits);
+            }
+            MatrixOp::AddRow { id, note, after } => {
+                let used = (self.rows.contains_key(id), self.gone_rows.contains(id));
+                let room = (self.rows.len(), MAX_MATRIX_ROWS);
+                check_new_item(Self::NAME, id, used, room, "articles")?;
+                if !valid_note(note) {
+                    return Err(bad("malformed note id"));
+                }
+                if self.rows.values().any(|r| r.note == *note) {
+                    return Err(bad("the article is already in the matrix"));
+                }
+                let ranks = self.move_to("r", id, after.as_deref(), edits)?;
+                edits.insert(format!("r:{id}:note"), Some(json_str(note)));
+                for (i, rank) in ranks {
+                    let note = self
+                        .rows
+                        .get(&i)
+                        .map_or_else(|| note.clone(), |r| r.note.clone());
+                    self.rows.insert(i, Row { note, rank });
+                }
+            }
+            MatrixOp::MoveRow { id, after } => {
+                if !self.rows.contains_key(id) {
+                    return Err(bad("unknown row"));
+                }
+                let ranks = self.move_to("r", id, after.as_deref(), edits)?;
+                for (i, r) in ranks {
+                    if let Some(row) = self.rows.get_mut(&i) {
+                        row.rank = r;
+                    }
+                }
+            }
+            MatrixOp::RemoveRow { id } => {
+                let items = (&mut self.rows, &mut self.gone_rows);
+                remove_item(
+                    Self::NAME,
+                    items,
+                    edits,
+                    ("r", id, "row"),
+                    &["rank", "note"],
+                )?;
+                self.drop_cells(|(row, _)| row == id, edits);
+            }
+            MatrixOp::SetCell {
+                row,
+                col,
+                text,
+                page,
+                quote,
+            } => {
+                let place = self.place(row, col)?;
+                if too_long(text, MAX_MATRIX_CELL) {
+                    return Err(bad(&format!(
+                        "text longer than {MAX_MATRIX_CELL} characters"
+                    )));
+                }
+                if too_long(quote, MAX_QUOTE) {
+                    return Err(bad(&format!("excerpt longer than {MAX_QUOTE} characters")));
+                }
+                if page.is_some_and(|p| !(1..=MAX_PAGE).contains(&p)) {
+                    return Err(bad("page out of range"));
+                }
+                let entry = Entry {
+                    text: clip(text, MAX_MATRIX_CELL),
+                    page: *page,
+                    quote: clip(quote, MAX_QUOTE),
+                };
+                if entry.text.is_empty() && (entry.page.is_some() || !entry.quote.is_empty()) {
+                    return Err(bad("a cell with no text points at no page"));
+                }
+                if entry.page.is_none() && !entry.quote.is_empty() {
+                    return Err(bad("an excerpt needs its page"));
+                }
+                edits.insert(
+                    format!("m:{row}:{col}"),
+                    Some(serde_json::to_string(&entry)?),
+                );
+                self.mine.insert(place, entry);
+            }
+            MatrixOp::ResetCell { row, col } => {
+                let place = self.place(row, col)?;
+                edits.insert(format!("m:{row}:{col}"), None);
+                self.mine.remove(&place);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A matrix's title, excerpt and search text, for the note list and the
+/// search index: the title (or, untitled, the first variable's name), the
+/// variable names as the excerpt, and every cell's text and excerpt.
+pub(crate) fn matrix_summary(elements: &[(String, String)]) -> (String, String, String) {
+    let view = Model::read(elements).view(|_| MatrixArticle::default());
+    let names: Vec<&str> = view.columns.iter().map(|c| c.name.as_str()).collect();
+    let (title, excerpt, mut index) = grid_heading(&view.title, &names);
+    for cell in view.rows.iter().flat_map(|r| r.cells.values()) {
+        index.add(&cell.text);
+        index.add(&cell.quote);
+    }
+    (title, excerpt, index.finish())
+}
+
+impl KeyedNote for Model {
+    type Op = MatrixOp;
+    const KIND: NoteKind = NoteKind::Matrix;
+    const NAME: &'static str = "matrix";
+    const MAX_OPS: usize = MAX_MATRIX_OPS;
+
+    fn from_elements(elements: &[(String, String)]) -> Self {
+        Model::read(elements)
+    }
+
+    fn check(&mut self, op: &MatrixOp, edits: &mut Edits) -> Result<()> {
+        self.apply(op, edits)
+    }
+}
+
+/// The file formats a matrix exports to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MatrixFormat {
+    Csv,
+    Xlsx,
+}
+
+impl MatrixFormat {
+    /// The file name's ending, without the dot.
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Csv => "csv",
+            Self::Xlsx => "xlsx",
+        }
+    }
+}
+
+/// The headings an export writes, in the person's language: the window
+/// sends them. A variable's own columns are its name, then its name with
+/// `page` and with `quote` after it. `none` is what a cell found not to be
+/// in the article says, so the file tells it apart from a cell not filled.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct MatrixLabels {
+    pub article: String,
+    pub key: String,
+    pub year: String,
+    pub doi: String,
+    pub page: String,
+    pub quote: String,
+    pub none: String,
+}
+
+/// The matrix as a grid: a heading row, then one row per article with its
+/// title, key, year and DOI, and for each variable its text, page and
+/// excerpt. A cell not filled is blank; one found not to be in the article
+/// says so (`labels.none`).
+fn grid(view: &MatrixView, labels: &MatrixLabels) -> Vec<Vec<Cell>> {
+    let mut head: Vec<Cell> = [&labels.article, &labels.key, &labels.year, &labels.doi]
+        .into_iter()
+        .map(|l| Cell::Text(l.clone()))
+        .collect();
+    for c in &view.columns {
+        let name = c.name.trim();
+        head.push(Cell::Text(name.to_owned()));
+        head.push(Cell::Text(format!("{name} ({})", labels.page)));
+        head.push(Cell::Text(format!("{name} ({})", labels.quote)));
+    }
+    let mut out = vec![head];
+    for row in &view.rows {
+        let a = &row.article;
+        let mut line = vec![
+            Cell::Text(a.title.clone()),
+            Cell::Text(a.key.clone()),
+            a.year.map_or(Cell::Empty, |y| Cell::Number(i64::from(y))),
+            Cell::Text(a.doi.clone()),
+        ];
+        for c in &view.columns {
+            let cell = row.cells.get(&c.id);
+            let text = match cell {
+                Some(x) if x.text.is_empty() => labels.none.clone(),
+                Some(x) => x.text.clone(),
+                None => String::new(),
+            };
+            line.push(Cell::Text(text));
+            line.push(
+                cell.and_then(|x| x.page)
+                    .map_or(Cell::Empty, |p| Cell::Number(i64::from(p))),
+            );
+            line.push(Cell::Text(
+                cell.map(|x| x.quote.clone()).unwrap_or_default(),
+            ));
+        }
+        out.push(line);
+    }
+    out
+}
+
+impl Workspace {
+    /// How a row names its article: the record's title, key, year and DOI,
+    /// or the note's title when it has no record. A note in the trash or
+    /// gone from this device is named "missing".
+    fn matrix_article(&mut self, note: &str) -> MatrixArticle {
+        let Ok(row) = self.store.note(note) else {
+            return MatrixArticle {
+                missing: true,
+                ..MatrixArticle::default()
+            };
+        };
+        let reference = self.reference(note).ok().flatten();
+        let title = reference
+            .as_ref()
+            .map(|r| r.title.trim().to_owned())
+            .filter(|t| !t.is_empty())
+            .unwrap_or(row.title);
+        MatrixArticle {
+            title,
+            key: reference
+                .as_ref()
+                .and_then(|r| r.usable_key().map(str::to_owned))
+                .unwrap_or_default(),
+            year: reference.as_ref().and_then(|r| r.issued.map(|d| d.year)),
+            doi: reference.map(|r| r.doi).unwrap_or_default(),
+            missing: row.trashed_at.is_some(),
+        }
+    }
+
+    /// A matrix note as the editor shows it: variables and rows in order,
+    /// each row with its article named, each cell the person's entry over
+    /// the reading.
+    pub fn matrix_read(&mut self, id: &str) -> Result<MatrixView> {
+        let model = self.read_keyed::<Model>(id)?;
+        Ok(model.view(|note| self.matrix_article(note)))
+    }
+
+    /// Checks `ops` in order against the matrix and saves them all as one
+    /// change, or none of them. A row may only be added for a note of the
+    /// library: a text note, not in the trash, with a reference record.
+    pub fn matrix_apply(&mut self, id: &str, ops: &[MatrixOp]) -> Result<NoteSummary> {
+        for op in ops {
+            if let MatrixOp::AddRow { note, .. } = op {
+                let article = self
+                    .store
+                    .note(note)
+                    .ok()
+                    .filter(|n| n.kind == NoteKind::Doc && n.trashed_at.is_none());
+                if article.is_none() || self.reference(note)?.is_none() {
+                    return Err(bad("not an article of the library"));
+                }
+            }
+        }
+        self.apply_keyed::<Model>(id, ops)
+    }
+
+    /// The matrix as a file in `format`, with the headings in `labels`,
+    /// and the matrix's title (empty when it has none) for naming the file.
+    pub fn matrix_export(
+        &mut self,
+        id: &str,
+        format: MatrixFormat,
+        labels: &MatrixLabels,
+    ) -> Result<(String, Vec<u8>)> {
+        let view = self.matrix_read(id)?;
+        let rows = grid(&view, labels);
+        let bytes = match format {
+            MatrixFormat::Csv => csv(&rows).into_bytes(),
+            MatrixFormat::Xlsx => xlsx(&view.title, &rows),
+        };
+        Ok((view.title, bytes))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keyed::{built, elements, stored};
+
+    fn col(id: &str, name: &str, after: Option<&str>) -> MatrixOp {
+        MatrixOp::AddColumn {
+            id: id.into(),
+            name: name.into(),
+            ask: String::new(),
+            after: after.map(Into::into),
+        }
+    }
+
+    fn row(id: &str, note: &str, after: Option<&str>) -> MatrixOp {
+        MatrixOp::AddRow {
+            id: id.into(),
+            note: note.into(),
+            after: after.map(Into::into),
+        }
+    }
+
+    fn set(row: &str, col: &str, text: &str, page: Option<u32>, quote: &str) -> MatrixOp {
+        MatrixOp::SetCell {
+            row: row.into(),
+            col: col.into(),
+            text: text.into(),
+            page,
+            quote: quote.into(),
+        }
+    }
+
+    fn view_of(edits: &Edits) -> MatrixView {
+        Model::read(&stored(edits)).view(|n| MatrixArticle {
+            title: format!("article {n}"),
+            ..MatrixArticle::default()
+        })
+    }
+
+    #[test]
+    fn variables_and_articles_keep_their_order() {
+        let (_, edits) = built::<Model>(&[
+            col("pop", "Sample", None),
+            col("out", "Outcome", Some("pop")),
+            col("int", "Intervention", Some("pop")),
+            row("a", "note-a", None),
+            row("b", "note-b", Some("a")),
+            MatrixOp::MoveRow {
+                id: "b".into(),
+                after: None,
+            },
+            MatrixOp::MoveColumn {
+                id: "out".into(),
+                after: None,
+            },
+        ])
+        .unwrap();
+        let v = view_of(&edits);
+        let cols: Vec<&str> = v.columns.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(cols, ["Outcome", "Sample", "Intervention"]);
+        let rows: Vec<&str> = v.rows.iter().map(|r| r.note.as_str()).collect();
+        assert_eq!(rows, ["note-b", "note-a"]);
+        assert_eq!(v.rows[0].article.title, "article note-b");
+    }
+
+    #[test]
+    fn a_cell_keeps_its_page_and_words() {
+        let (_, edits) = built::<Model>(&[
+            col("pop", "Sample", None),
+            row("a", "note-a", None),
+            set(
+                "a",
+                "pop",
+                "  120 adults\n\n with  asthma ",
+                Some(3),
+                "120 adults",
+            ),
+        ])
+        .unwrap();
+        let cell = &view_of(&edits).rows[0].cells["pop"];
+        assert_eq!(cell.text, "120 adults\nwith asthma");
+        assert_eq!((cell.page, cell.quote.as_str()), (Some(3), "120 adults"));
+        assert!(cell.by_person && !cell.has_reading);
+    }
+
+    #[test]
+    fn cells_that_cannot_point_anywhere_are_refused() {
+        let start = [col("pop", "Sample", None), row("a", "note-a", None)];
+        let refused = |op: MatrixOp| {
+            let mut ops = start.to_vec();
+            ops.push(op);
+            built::<Model>(&ops).is_err()
+        };
+        assert!(refused(set("a", "pop", "x", None, "words")));
+        assert!(refused(set("a", "pop", "", Some(2), "")));
+        assert!(refused(set("a", "pop", "x", Some(0), "")));
+        assert!(refused(set("a", "pop", "x", Some(MAX_PAGE + 1), "")));
+        assert!(refused(set(
+            "a",
+            "pop",
+            &"x".repeat(MAX_MATRIX_CELL + 1),
+            None,
+            ""
+        )));
+        assert!(refused(set("a", "nope", "x", None, "")));
+        assert!(refused(set("zz", "pop", "x", None, "")));
+        assert!(refused(row("b", "note-a", None)));
+        assert!(refused(row("b", "../x", None)));
+        assert!(refused(row("a", "note-b", None)));
+        assert!(refused(col("pop", "Again", None)));
+        assert!(refused(MatrixOp::SetTitle {
+            title: "two\nlines".into()
+        }));
+        // A page alone is fine: the person says where, without copying.
+        assert!(!refused(set("a", "pop", "x", Some(2), "")));
+        // So is "not found".
+        assert!(!refused(set("a", "pop", "", None, "")));
+    }
+
+    #[test]
+    fn the_persons_entry_shows_over_the_reading_and_can_be_dropped() {
+        let (_, mut edits) = built::<Model>(&[
+            col("pop", "Sample", None),
+            col("out", "Outcome", Some("pop")),
+            row("a", "note-a", None),
+        ])
+        .unwrap();
+        let reading = r#"{"text":"120 adults","page":3,"quote":"we enrolled 120 adults"}"#;
+        edits.insert("v:a:pop".into(), Some(reading.into()));
+        edits.insert("v:a:out".into(), Some(reading.into()));
+        let mut m = Model::read(&stored(&edits));
+        let cells = m.view(|_| MatrixArticle::default()).rows[0].cells.clone();
+        assert!(!cells["pop"].by_person && cells["pop"].has_reading);
+        let mut more = Edits::new();
+        m.apply(&set("a", "pop", "118 adults", None, ""), &mut more)
+            .unwrap();
+        m.apply(&set("a", "out", "", None, ""), &mut more).unwrap();
+        let cells = m.view(|_| MatrixArticle::default()).rows[0].cells.clone();
+        // The correction keeps where the reading found it.
+        assert_eq!(cells["pop"].text, "118 adults");
+        assert_eq!(cells["pop"].page, Some(3));
+        assert!(cells["pop"].by_person && cells["pop"].has_reading);
+        // "Not found" points nowhere.
+        assert_eq!(cells["out"].text, "");
+        assert_eq!(cells["out"].page, None);
+        m.apply(
+            &MatrixOp::ResetCell {
+                row: "a".into(),
+                col: "pop".into(),
+            },
+            &mut more,
+        )
+        .unwrap();
+        assert_eq!(more.get("m:a:pop"), Some(&None));
+        let cells = m.view(|_| MatrixArticle::default()).rows[0].cells.clone();
+        assert_eq!(cells["pop"].text, "120 adults");
+        assert!(!cells["pop"].by_person);
+    }
+
+    #[test]
+    fn removing_a_variable_or_row_takes_its_cells_for_good() {
+        let (mut m, mut edits) = built::<Model>(&[
+            col("pop", "Sample", None),
+            row("a", "note-a", None),
+            set("a", "pop", "x", Some(1), "x is here"),
+        ])
+        .unwrap();
+        m.apply(&MatrixOp::RemoveColumn { id: "pop".into() }, &mut edits)
+            .unwrap();
+        assert_eq!(edits.get("m:a:pop"), Some(&None));
+        assert_eq!(edits.get("c:pop:gone"), Some(&Some("true".into())));
+        // A late cell written elsewhere for the removed variable stays out.
+        edits.insert("m:a:pop".into(), Some(r#"{"text":"late"}"#.into()));
+        edits.insert("c:pop:rank".into(), Some(json_str("m")));
+        let v = view_of(&edits);
+        assert!(v.columns.is_empty() && v.rows[0].cells.is_empty());
+        assert!(m.apply(&col("pop", "Again", None), &mut edits).is_err());
+        m.apply(&MatrixOp::RemoveRow { id: "a".into() }, &mut edits)
+            .unwrap();
+        assert!(view_of(&edits).rows.is_empty());
+        // The article can come back, in a new row.
+        m.apply(&row("b", "note-a", None), &mut edits).unwrap();
+        assert_eq!(view_of(&edits).rows.len(), 1);
+    }
+
+    #[test]
+    fn a_damaged_matrix_still_opens() {
+        let v = Model::read(&elements(&[
+            ("title", r#""Review""#),
+            ("c:pop:name", r#""Sample""#),
+            ("c:pop:rank", r#""m""#),
+            ("c:BAD:rank", r#""m""#),
+            ("r:a:rank", r#""m""#),
+            ("r:a:note", r#""note-a""#),
+            // A row with no article is left out.
+            ("r:b:rank", r#""n""#),
+            ("r:c:rank", r#""o""#),
+            ("r:c:note", r#""../etc""#),
+            ("v:a:pop", "not json"),
+            ("m:a:pop", r#"{"text":"x","page":99999,"quote":"q"}"#),
+        ]))
+        .view(|_| MatrixArticle::default());
+        assert_eq!(v.title, "Review");
+        assert_eq!(v.columns.len(), 1);
+        assert_eq!(v.rows.len(), 1);
+        // A page out of range points nowhere, and its words go with it.
+        let cell = &v.rows[0].cells["pop"];
+        assert_eq!((cell.page, cell.quote.as_str()), (None, ""));
+    }
+
+    #[test]
+    fn the_grid_has_a_page_and_an_excerpt_column_per_variable() {
+        let (_, edits) = built::<Model>(&[
+            col("pop", "Sample", None),
+            row("a", "note-a", None),
+            row("b", "note-b", Some("a")),
+            set("a", "pop", "120", Some(3), "120 adults"),
+            set("b", "pop", "", None, ""),
+        ])
+        .unwrap();
+        let labels = MatrixLabels {
+            article: "Article".into(),
+            key: "Key".into(),
+            year: "Year".into(),
+            doi: "DOI".into(),
+            page: "page".into(),
+            quote: "excerpt".into(),
+            none: "Not stated".into(),
+        };
+        let g = grid(&view_of(&edits), &labels);
+        assert_eq!(g.len(), 3);
+        assert_eq!(
+            g[0][4..],
+            [
+                Cell::Text("Sample".into()),
+                Cell::Text("Sample (page)".into()),
+                Cell::Text("Sample (excerpt)".into()),
+            ]
+        );
+        assert_eq!(
+            g[1][4..],
+            [
+                Cell::Text("120".into()),
+                Cell::Number(3),
+                Cell::Text("120 adults".into()),
+            ]
+        );
+        // Found not to be in the article: said so, with no page.
+        assert_eq!(g[2][4], Cell::Text("Not stated".into()));
+        assert_eq!(g[2][5], Cell::Empty);
+    }
+}

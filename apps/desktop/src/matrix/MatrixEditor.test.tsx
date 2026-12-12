@@ -1,0 +1,205 @@
+// Checks the extraction matrix as a person uses it: the grid shows each
+// article with its answers and pages; a cell is filled with its page and
+// words, or marked "not in the article"; variables are added and moved;
+// articles come from the library once each; the export goes with the
+// headings in the window's language; a read-only matrix changes nothing.
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, waitFor } from "@testing-library/react";
+import { screen, within } from "shadow-dom-testing-library";
+import { MatrixEditor } from "./MatrixEditor";
+import { fakeApi } from "../test/app";
+import { findDialog } from "../test/dialog";
+import { ApiContext } from "../lib/context";
+import type { Api } from "../lib/api";
+import type { LibraryRow, MatrixOp, MatrixView, NoteSummary, ReferenceView } from "../lib/types";
+
+const article = (title: string, key: string, year: number) => ({ title, key, year, doi: "", missing: false });
+
+/** Two variables and two articles: one answer typed with its page, one a
+ * reading filled, one "not in the article". */
+const MATRIX: MatrixView = {
+  title: "Revisão do sono",
+  columns: [
+    { id: "a", name: "Amostra", ask: "Quem foi estudado e quantos" },
+    { id: "d", name: "Desfecho", ask: "" },
+  ],
+  rows: [
+    {
+      id: "r1",
+      note: "n1",
+      article: article("Caminhada e glicemia", "lima2023", 2023),
+      cells: {
+        a: { text: "84 adultos", page: 2, quote: "foram incluídos 84 adultos", by_person: true, has_reading: false },
+        d: { text: "glicemia menor", page: 5, quote: "", by_person: false, has_reading: true },
+      },
+    },
+    {
+      id: "r2",
+      note: "n2",
+      article: article("Sono e pressão", "rocha2025", 2025),
+      cells: { a: { text: "", page: null, quote: "", by_person: true, has_reading: false } },
+    },
+  ],
+};
+
+const ref = (title: string, year: number) =>
+  ({ title, authors: ["Ana Souza"], year, doi: "", journal: "" }) as unknown as ReferenceView;
+const lib = (id: string, title: string, year: number): LibraryRow => ({
+  note: { id, title, kind: "doc", trashed: false } as NoteSummary,
+  reference: ref(title, year),
+  pdfs: 0,
+});
+const LIBRARY = [lib("n1", "Caminhada e glicemia", 2023), lib("n3", "Café e atenção", 2024), lib("n4", "Ansiedade e sono", 2022)];
+
+const summary = { id: "m1", title: "Revisão do sono", kind: "matrix" } as NoteSummary;
+
+/** Shows matrix note "m1". */
+function show(extra: Partial<Api> = {}, readOnly = false, matrix: MatrixView = MATRIX) {
+  const matrixApply = vi.fn((_id: string, _ops: MatrixOp[]) => Promise.resolve(summary));
+  const matrixRead = vi.fn(() => Promise.resolve(matrix));
+  const matrixSave = vi.fn(() => Promise.resolve("/home/ana/Downloads/Revisão do sono.xlsx"));
+  const api = fakeApi({
+    matrixRead,
+    matrixApply,
+    matrixSave,
+    libraryList: vi.fn(() => Promise.resolve(LIBRARY)),
+    ...extra,
+  });
+  const onOpenNote = vi.fn();
+  render(
+    <ApiContext.Provider value={api}>
+      <MatrixEditor noteId="m1" onSummary={vi.fn()} readOnly={readOnly} onOpenNote={onOpenNote} />
+    </ApiContext.Provider>,
+  );
+  return { matrixApply, matrixRead, matrixSave, onOpenNote };
+}
+
+/** Every change sent to the vault so far, in order, whatever the batches. */
+const sent = (apply: ReturnType<typeof vi.fn>) => apply.mock.calls.flatMap((c) => c[1] as MatrixOp[]);
+const type = (scope: HTMLElement, label: string, value: string) =>
+  fireEvent.input(within(scope).getByShadowLabelText(label), { target: { value } });
+
+describe("matrix note editor", () => {
+  it("shows each article with its answers, pages and what a reading filled", async () => {
+    const { onOpenNote } = show();
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Abrir Caminhada e glicemia" }));
+    expect(onOpenNote).toHaveBeenCalledWith("n1");
+    expect(screen.getByShadowText("@lima2023 · 2023")).toBeTruthy();
+    expect(screen.getByShadowRole("button", { name: "Amostra em Caminhada e glicemia: 84 adultos (p. 2)" })).toBeTruthy();
+    expect(screen.getByShadowRole("button", { name: "Amostra em Sono e pressão: Não consta" })).toBeTruthy();
+    expect(screen.getByShadowRole("button", { name: "Desfecho em Sono e pressão: vazia" })).toBeTruthy();
+    // Only the cell the person has not checked carries the reading's mark.
+    expect(screen.getAllByShadowText("leitura")).toHaveLength(1);
+    expect(screen.getByShadowText("2 artigos · 2 variáveis")).toBeTruthy();
+  });
+
+  it("fills a cell with its page and words, and refuses words with no page", async () => {
+    const { matrixApply } = show();
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Desfecho em Sono e pressão: vazia" }));
+    const dialog = await findDialog("Desfecho");
+    type(dialog, "O que o artigo diz", "  pressão   menor ");
+    type(dialog, "Trecho", "a pressão caiu");
+    expect(await within(dialog).findByShadowText("Diga a página onde está o trecho.")).toBeTruthy();
+    expect(within(dialog).getByShadowRole("button", { name: "Salvar" }).hasAttribute("disabled")).toBe(true);
+    type(dialog, "Página", "7");
+    await waitFor(() => expect(within(dialog).getByShadowRole("button", { name: "Salvar" }).hasAttribute("disabled")).toBe(false));
+    fireEvent.click(within(dialog).getByShadowRole("button", { name: "Salvar" }));
+    await waitFor(() => expect(sent(matrixApply)).toHaveLength(1));
+    expect(sent(matrixApply)[0]).toEqual({ op: "setCell", row: "r2", col: "d", text: "pressão menor", page: 7, quote: "a pressão caiu" });
+    expect(await screen.findByShadowRole("button", { name: "Desfecho em Sono e pressão: pressão menor (p. 7)" })).toBeTruthy();
+  });
+
+  it("marks a cell as not in the article", async () => {
+    const { matrixApply } = show();
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Desfecho em Sono e pressão: vazia" }));
+    fireEvent.click(within(await findDialog("Desfecho")).getByShadowRole("button", { name: "Não consta no artigo" }));
+    await waitFor(() => expect(sent(matrixApply)).toHaveLength(1));
+    expect(sent(matrixApply)[0]).toEqual({ op: "setCell", row: "r2", col: "d", text: "" });
+  });
+
+  it("offers to go back to the reading a person wrote over", async () => {
+    const withReading: MatrixView = {
+      ...MATRIX,
+      rows: [{ ...MATRIX.rows[0], cells: { a: { ...MATRIX.rows[0].cells.a, has_reading: true } } }],
+    };
+    const { matrixApply, matrixRead } = show({}, false, withReading);
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Amostra em Caminhada e glicemia: 84 adultos (p. 2)" }));
+    fireEvent.click(within(await findDialog("Amostra")).getByShadowRole("button", { name: "Voltar à leitura" }));
+    await waitFor(() => expect(sent(matrixApply)).toEqual([{ op: "resetCell", row: "r1", col: "a" }]));
+    // The vault holds the reading's words: the matrix is read again.
+    await waitFor(() => expect(matrixRead).toHaveBeenCalledTimes(2));
+  });
+
+  it("adds a variable at the end and moves it left", async () => {
+    const { matrixApply } = show();
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Variável" }));
+    const dialog = await findDialog("Nova variável");
+    type(dialog, "Nome", "Intervenção");
+    type(dialog, "O que perguntar a cada artigo", "O que foi feito\tcom quem");
+    fireEvent.click(within(dialog).getByShadowRole("button", { name: "Adicionar" }));
+    await waitFor(() => expect(sent(matrixApply)).toHaveLength(1));
+    expect(sent(matrixApply)[0]).toMatchObject({ op: "addColumn", name: "Intervenção", ask: "O que foi feito com quem", after: "d" });
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Editar a variável Intervenção" }));
+    fireEvent.click(within(await findDialog("Variável")).getByShadowRole("button", { name: "Mover para a esquerda" }));
+    await waitFor(() => expect(sent(matrixApply)).toHaveLength(2));
+    expect(sent(matrixApply)[1]).toMatchObject({ op: "moveColumn", after: "a" });
+  });
+
+  it("asks before removing a variable, which takes its cells", async () => {
+    const { matrixApply } = show();
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Editar a variável Amostra" }));
+    const dialog = await findDialog("Variável");
+    fireEvent.click(within(dialog).getByShadowRole("button", { name: "Remover variável" }));
+    expect(await within(dialog).findByShadowText(/apaga o que foi preenchido/)).toBeTruthy();
+    expect(matrixApply).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByShadowRole("button", { name: "Remover mesmo" }));
+    await waitFor(() => expect(sent(matrixApply)).toEqual([{ op: "removeColumn", id: "a" }]));
+  });
+
+  it("adds articles from the library once each, in the order listed", async () => {
+    const { matrixApply, matrixRead } = show();
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Artigos" }));
+    const dialog = await findDialog("Artigos da biblioteca");
+    expect(await within(dialog).findByShadowText("já está na matriz")).toBeTruthy();
+    fireEvent.click(within(dialog).getByShadowRole("checkbox", { name: "Café e atenção" }));
+    fireEvent.click(within(dialog).getByShadowRole("checkbox", { name: "Ansiedade e sono" }));
+    fireEvent.click(within(dialog).getByShadowRole("button", { name: "Adicionar 2 artigos" }));
+    await waitFor(() => expect(sent(matrixApply)).toHaveLength(2));
+    // Sorted by title: "Ansiedade" before "Café".
+    expect(sent(matrixApply).map((o) => ("note" in o ? o.note : null))).toEqual(["n4", "n3"]);
+    expect(sent(matrixApply)[0]).toMatchObject({ op: "addRow", after: "r2" });
+    // The vault names the new articles: the matrix is read again.
+    await waitFor(() => expect(matrixRead).toHaveBeenCalledTimes(2));
+  });
+
+  it("exports with the headings in the window's language", async () => {
+    const { matrixSave } = show();
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Exportar" }));
+    fireEvent.click(await screen.findByShadowRole("menuitem", { name: /Planilha/ }));
+    expect(await screen.findByShadowText("Salvo em /home/ana/Downloads/Revisão do sono.xlsx")).toBeTruthy();
+    expect(matrixSave).toHaveBeenCalledWith("m1", "xlsx", {
+      article: "Artigo",
+      key: "Chave",
+      year: "Ano",
+      doi: "DOI",
+      page: "página",
+      quote: "trecho",
+      none: "Não consta",
+    });
+  });
+
+  it("changes nothing when read-only, though it still exports", async () => {
+    const { matrixApply } = show({}, true);
+    await screen.findByShadowText("84 adultos");
+    expect(screen.queryByShadowRole("button", { name: "Variável" })).toBeNull();
+    expect(screen.queryByShadowRole("button", { name: /Amostra em/ })).toBeNull();
+    expect(screen.queryByShadowRole("button", { name: /Editar a variável/ })).toBeNull();
+    expect(screen.getByShadowRole("button", { name: "Exportar" })).toBeTruthy();
+    expect(matrixApply).not.toHaveBeenCalled();
+  });
+
+  it("starts empty with a hint", async () => {
+    show({}, false, { title: "", columns: [], rows: [] });
+    expect(await screen.findByShadowText(/Matriz vazia\. Crie as variáveis/)).toBeTruthy();
+  });
+});

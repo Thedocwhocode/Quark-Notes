@@ -56,10 +56,11 @@ const KIND_ICON: Record<NoteKind, IconName> = {
   mindmap: "hub",
   dashboard: "space_dashboard",
   code: "code",
+  matrix: "grid_on",
 };
 
 /** The kinds of note the list's buttons create, in button order. */
-const CREATED: NoteKind[] = ["doc", "canvas", "table", "mindmap", "dashboard", "code"];
+const CREATED: NoteKind[] = ["doc", "canvas", "table", "mindmap", "dashboard", "code", "matrix"];
 
 export interface NoteListProps {
   title: string;

@@ -592,17 +592,7 @@ fn the_assistants_conversations_and_memories_stay_out_of_the_notes() {
 
 #[test]
 fn note_kinds_round_trip_and_unknown_ones_read_as_text() {
-    for k in [
-        NoteKind::Doc,
-        NoteKind::Canvas,
-        NoteKind::Chat,
-        NoteKind::Memory,
-        NoteKind::Tasks,
-        NoteKind::Table,
-        NoteKind::Mindmap,
-        NoteKind::Dashboard,
-        NoteKind::Code,
-    ] {
+    for k in NoteKind::ALL {
         assert_eq!(NoteKind::parse(k.as_str()), k);
     }
     assert_eq!(NoteKind::parse("something-newer"), NoteKind::Doc);
@@ -610,6 +600,7 @@ fn note_kinds_round_trip_and_unknown_ones_read_as_text() {
     assert!(
         NoteKind::Mindmap.is_note() && NoteKind::Dashboard.is_note() && NoteKind::Code.is_note()
     );
+    assert!(NoteKind::Matrix.is_note());
     assert!(!NoteKind::Chat.is_note() && !NoteKind::Memory.is_note());
 }
 

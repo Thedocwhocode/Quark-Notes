@@ -7,6 +7,7 @@
 // rules only spare a round trip and keep what is shown in step with it.
 import type { CellValue, ColumnType, TableColumn, TableOp, TableRow, TableView } from "../lib/types";
 import { placed } from "../lib/placed";
+import { reshaped } from "../lib/grid";
 
 /** Limits the vault keeps (same values as in table.rs). */
 export const MAX_COLUMNS = 50;
@@ -73,24 +74,13 @@ export function applyOp(v: TableView, op: TableOp): TableView {
             });
       return { ...v, columns, rows };
     }
-    case "moveColumn": {
-      const c = v.columns.find((x) => x.id === op.id);
-      return c ? { ...v, columns: placed(v.columns, c, op.after) } : v;
-    }
-    case "removeColumn":
-      return {
-        ...v,
-        columns: v.columns.filter((c) => c.id !== op.id),
-        rows: withCells(v.rows, (cells) => delete cells[op.id]),
-      };
     case "addRow":
       return { ...v, rows: placed(v.rows, { id: op.id, cells: {} }, op.after) };
-    case "moveRow": {
-      const r = v.rows.find((x) => x.id === op.id);
-      return r ? { ...v, rows: placed(v.rows, r, op.after) } : v;
-    }
+    case "moveColumn":
+    case "removeColumn":
+    case "moveRow":
     case "removeRow":
-      return { ...v, rows: v.rows.filter((r) => r.id !== op.id) };
+      return reshaped(v, op);
     case "setCell":
       return {
         ...v,

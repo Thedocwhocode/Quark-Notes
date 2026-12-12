@@ -14,6 +14,7 @@
   "yours_mindmap": "Las ideas del mapa como esquema, en el orden en que aparecen.",
   "yours_dashboard": "Los nombres de los bloques del panel. Lo que muestra cada bloque viene de otras notas y tareas, que quedan donde están.",
   "yours_code": "El código de la nota, tal como lo escribiste.",
+  "yours_matrix": "El título, las variables y lo que extrajiste de cada artículo, con página y fragmento. Los artículos quedan en sus propias notas.",
   "empty": "(nota vacía)",
   "server": "Lo que recibe el servidor",
   "held_read_only": "Esta nota se compartió contigo solo para leer: no envías nada por ella.",
