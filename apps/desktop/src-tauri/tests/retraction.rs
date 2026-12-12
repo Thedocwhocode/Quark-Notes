@@ -121,6 +121,9 @@ fn the_database_is_kept_used_and_forgotten() {
 
     let check = b.check_citations(text, None).unwrap();
     assert_eq!(check.retraction_base.as_deref(), Some("2026-12-11"));
+    // The check says which revision it used, so the screen can tell it apart
+    // from a newer database of the same day.
+    assert_eq!(check.retraction_revision, Some(revision));
     assert_eq!(check.retracted.len(), 1);
     assert_eq!(
         check.retracted[0].notices[0].date.as_deref(),

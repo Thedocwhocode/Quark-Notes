@@ -471,8 +471,12 @@ impl Backend {
     ) -> CmdResult<qn_core::CitationCheck> {
         // Read before the vault is taken, so the two locks are never held
         // together.
-        let retractions = self.retractions();
-        self.with(|ws| ws.check_citations(text, folder, retractions.as_deref()))
+        let (retractions, revision) = self.retractions();
+        let mut check = self.with(|ws| ws.check_citations(text, folder, retractions.as_deref()))?;
+        // The screen compares this with the database's current revision to
+        // know whether the check is stale, even after a same-day update.
+        check.retraction_revision = Some(revision);
+        Ok(check)
     }
 
     /// Adds a PDF to `folder_id`: on the reference the vault already has for the article,

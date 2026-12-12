@@ -30,6 +30,7 @@ const check = (over: Partial<CitationCheck> = {}): CitationCheck => ({
   format_error: null,
   retracted: [],
   retraction_base: null,
+  retraction_revision: null,
   ...over,
 });
 
@@ -128,11 +129,27 @@ describe("retraction section of the checker", () => {
 
   it("runs the check again when the database is replaced on the same day", async () => {
     let status = withBase;
-    const { onBaseChanged } = show(check({ retraction_base: "2026-12-11" }), () => status);
+    const { onBaseChanged } = show(check({ retraction_base: "2026-12-11", retraction_revision: 1 }), () => status);
     await screen.findByShadowTestId("retraction-base");
     expect(onBaseChanged).not.toHaveBeenCalled();
     status = { ...withBase, revision: 2 };
     await waitFor(() => expect(onBaseChanged).toHaveBeenCalledTimes(1), { timeout: 3000 });
+  });
+
+  it("runs the check again when the database changed before the section first looked", async () => {
+    // The check read revision 1; by the first status read it is already 2,
+    // on the same day.
+    const { onBaseChanged } = show(check({ retraction_base: "2026-12-11", retraction_revision: 1 }), () => ({
+      ...withBase,
+      revision: 2,
+    }));
+    await waitFor(() => expect(onBaseChanged).toHaveBeenCalledTimes(1));
+  });
+
+  it("leaves a check alone that used the database in place", async () => {
+    const { onBaseChanged } = show(check({ retraction_base: "2026-12-11", retraction_revision: 1 }), () => withBase);
+    await screen.findByShadowTestId("retraction-base");
+    expect(onBaseChanged).not.toHaveBeenCalled();
   });
 
   it("deletes the database on request and shows why a download failed", async () => {
@@ -145,14 +162,19 @@ describe("retraction section of the checker", () => {
 });
 
 describe("retraction warning on a reference's card", () => {
-  it("warns with the notices, and says nothing when there are none", async () => {
-    const retractionNotices = vi.fn().mockResolvedValueOnce([notice]).mockResolvedValue([]);
-    const api = fakeApi({ retractionNotices } as Partial<Api>);
-    const view = render(
+  // Shows the warning for note n1 with the given (fake) API.
+  function showAlert(api: Api) {
+    return render(
       <ApiContext.Provider value={api}>
         <RetractionAlert noteId="n1" version={0} />
       </ApiContext.Provider>,
     );
+  }
+
+  it("warns with the notices, and says nothing when there are none", async () => {
+    const retractionNotices = vi.fn().mockResolvedValueOnce([notice]).mockResolvedValue([]);
+    const api = fakeApi({ retractionNotices } as Partial<Api>);
+    const view = showAlert(api);
     expect(await screen.findByShadowTestId("retraction-alert")).toBeTruthy();
     expect(screen.getByShadowText(noticeText(t, "pt-BR", notice))).toBeTruthy();
     view.rerender(
@@ -165,18 +187,27 @@ describe("retraction warning on a reference's card", () => {
   });
 
   it("appears without reopening the card once a database arrives", async () => {
-    const retractionNotices = vi.fn().mockResolvedValueOnce([]).mockResolvedValue([notice]);
+    // Empty at the first read and at the first revision; the database
+    // arrives only with the announced one.
+    const retractionNotices = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValue([notice]);
     const retractionStatus = vi.fn(() => Promise.resolve(noBase));
     const api = fakeApi({ retractionNotices, retractionStatus } as Partial<Api>);
-    render(
-      <ApiContext.Provider value={api}>
-        <RetractionAlert noteId="n1" version={0} />
-      </ApiContext.Provider>,
-    );
+    showAlert(api);
     await waitFor(() => expect(retractionStatus).toHaveBeenCalled());
-    await waitFor(() => expect(retractionNotices).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(retractionNotices).toHaveBeenCalledTimes(2));
     expect(screen.queryByShadowTestId("retraction-alert")).toBeNull();
     announceRetractionRevision(1);
     expect(await screen.findByShadowTestId("retraction-alert")).toBeTruthy();
+  });
+
+  it("reads again at the first revision, in case the first read saw an older database", async () => {
+    // The first read answers from the old database; by the first status
+    // read the new one (revision 1) is in place, and nothing is announced.
+    const retractionNotices = vi.fn().mockResolvedValueOnce([]).mockResolvedValue([notice]);
+    const retractionStatus = vi.fn(() => Promise.resolve(withBase));
+    const api = fakeApi({ retractionNotices, retractionStatus } as Partial<Api>);
+    showAlert(api);
+    expect(await screen.findByShadowTestId("retraction-alert")).toBeTruthy();
+    expect(retractionNotices).toHaveBeenCalledTimes(2);
   });
 });

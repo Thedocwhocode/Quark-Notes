@@ -308,6 +308,8 @@ export interface CitationCheck {
   retracted: (CiteRef & { notices: RetractionNotice[]; shared: boolean })[];
   /** The day the retraction database was downloaded; null without one. */
   retraction_base: string | null;
+  /** The database revision the check used (see RetractionStatus.revision). */
+  retraction_revision: number | null;
 }
 
 /** What a Retraction Watch notice says about an article. */

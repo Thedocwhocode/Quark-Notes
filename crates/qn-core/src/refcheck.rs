@@ -143,6 +143,10 @@ pub struct CitationCheck {
     /// The day the retraction database was downloaded, when the check
     /// used one; `None` when the person has not downloaded it.
     pub retraction_base: Option<String>,
+    /// Which version of the database the check used, as the app numbers
+    /// them; set by the app (the library leaves it `None`), so the screen
+    /// can tell a check made before a same-day update.
+    pub retraction_revision: Option<u64>,
 }
 
 impl Workspace {

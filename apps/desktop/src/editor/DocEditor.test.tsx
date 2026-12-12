@@ -172,6 +172,7 @@ describe("DocEditor", () => {
       format_error: null,
       retracted: [],
       retraction_base: null,
+      retraction_revision: null,
     }));
     const retractionStatus = vi.fn(async () => ({ base: null, revision: 0, downloading: null, error: null }));
     const full = { ...api, checkCitations, retractionStatus, folders: vi.fn(async () => []) };

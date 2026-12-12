@@ -190,10 +190,12 @@ impl Backend {
         index
     }
 
-    /// The saved index (see [`Backend::loaded`]).
-    pub(crate) fn retractions(&self) -> Option<Arc<Retractions>> {
+    /// The saved index (see [`Backend::loaded`]) and the revision it
+    /// belongs to, read together so a check can say which database it used.
+    pub(crate) fn retractions(&self) -> (Option<Arc<Retractions>>, u64) {
         let mut st = self.retraction_state();
-        self.loaded(&mut st)
+        let index = self.loaded(&mut st);
+        (index, st.revision)
     }
 
     /// The saved database's day and size, the download under way and the
@@ -328,7 +330,7 @@ impl Backend {
     /// The notices the saved database has about the reference in `note`,
     /// for its card; empty when it has none or there is no database.
     pub fn retraction_notices(&self, note: &str) -> CmdResult<Vec<Notice>> {
-        let Some(db) = self.retractions() else {
+        let (Some(db), _) = self.retractions() else {
             return Ok(Vec::new());
         };
         let r = self.with(|ws| ws.reference(note))?;

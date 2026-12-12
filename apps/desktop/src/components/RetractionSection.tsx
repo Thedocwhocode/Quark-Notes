@@ -68,12 +68,11 @@ export function RetractionAlert({ noteId, version }: { noteId: string; version: 
   const api = useApi();
   const { t } = useT();
   const [notices, setNotices] = useState<RetractionNotice[]>([]);
-  // The first revision seen is the one the first read already used; only a
-  // later one asks again.
+  // Read again at each revision, the first one included: the read made
+  // before it may have seen an older database, and a read started after
+  // the revision is known can only see that one or a newer one (which the
+  // next revision then brings).
   const revision = useRetractionRevision(() => api.retractionStatus());
-  const first = useRef<number | null>(null);
-  if (first.current === null && revision !== null) first.current = revision;
-  const moved = revision !== null && revision !== first.current ? revision : 0;
   useEffect(() => {
     let alive = true;
     setNotices([]);
@@ -85,7 +84,7 @@ export function RetractionAlert({ noteId, version }: { noteId: string; version: 
     return () => {
       alive = false;
     };
-  }, [api, noteId, version, moved]);
+  }, [api, noteId, version, revision]);
   if (notices.length === 0) return null;
   return (
     <Alert severity="error" style={{ margin: "4px 0" }}>
@@ -114,14 +113,17 @@ export function RetractionSection({
   // Whether the person opened the "what goes out" panel before saying yes.
   const [asking, setAsking] = useState(false);
 
-  // When the saved database changes (a download ended, it was deleted, or
-  // another window replaced it, even on the same day), the check runs again
-  // so its flags match it, and the cards in this window hear of it.
+  // When the saved database is not the one the check used (a download
+  // ended, it was deleted, or another window replaced it, even on the same
+  // day, and even before this section first looked), the check runs again so
+  // its flags match it, and the cards in this window hear of it. The check
+  // carries the revision it read with the index, so the two are compared
+  // directly; the day is the fallback for a check that has none.
   const base = status?.base?.fetched ?? null;
   const revision = status?.revision ?? null;
   const busy = Boolean(status?.downloading);
-  const seen = useRef(check.retraction_base);
-  seen.current = check.retraction_base;
+  const checked = check.retraction_revision;
+  const checkedBase = check.retraction_base;
   const changed = useRef(onBaseChanged);
   changed.current = onBaseChanged;
   const lastRevision = useRef<number | null>(null);
@@ -130,8 +132,9 @@ export function RetractionSection({
     const moved = lastRevision.current !== null && lastRevision.current !== revision;
     lastRevision.current = revision;
     if (moved) announceRetractionRevision(revision);
-    if (moved || base !== seen.current) changed.current();
-  }, [revision, busy, base]);
+    const stale = checked === null ? moved || base !== checkedBase : checked !== revision;
+    if (stale) changed.current();
+  }, [revision, busy, base, checked, checkedBase]);
 
   // A note behind a shared key is only a possibility, counted apart.
   const possible = check.retracted.filter((r) => r.shared).length;
