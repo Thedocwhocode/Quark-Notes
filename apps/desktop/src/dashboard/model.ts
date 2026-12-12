@@ -21,7 +21,7 @@ import type {
   NoteSummary,
   Task,
 } from "../lib/types";
-import { placed } from "../lib/placed";
+import { dropped, moved, placed, shifted } from "../lib/placed";
 import { daysBetween, isOpen } from "../lib/tasks";
 
 /** Limits the vault keeps (same values as in dashboard.rs). */
@@ -88,8 +88,7 @@ export function applyOp(v: DashboardView, op: DashboardOp): DashboardView {
       return { ...v, blocks: placed(v.blocks, block, op.after) };
     }
     case "moveBlock": {
-      const b = v.blocks.find((x) => x.id === op.id);
-      return b ? { ...v, blocks: placed(v.blocks, b, op.after) } : v;
+      return { ...v, blocks: moved(v.blocks, op.id, op.after) };
     }
     case "resize":
       return edit(op.id, (b) => ({ ...b, w: op.w, h: op.h }));
@@ -98,18 +97,15 @@ export function applyOp(v: DashboardView, op: DashboardOp): DashboardView {
     case "setSource":
       return edit(op.id, (b) => ({ ...b, source: op.source }));
     case "removeBlock":
-      return { ...v, blocks: v.blocks.filter((b) => b.id !== op.id) };
+      return { ...v, blocks: dropped(v.blocks, op.id) };
   }
 }
 
 /** The change that moves block `id` one place earlier (`by` -1) or later
  * (`by` 1) in reading order; `null` at either end. */
 export function shiftOp(v: DashboardView, id: string, by: -1 | 1): DashboardOp | null {
-  const at = v.blocks.findIndex((b) => b.id === id);
-  const to = at + by;
-  if (at < 0 || to < 0 || to >= v.blocks.length) return null;
-  const rest = v.blocks.filter((b) => b.id !== id);
-  return { op: "moveBlock", id, after: rest[to - 1]?.id };
+  const to = shifted(v.blocks, id, by);
+  return to && { op: "moveBlock", id, after: to.after };
 }
 
 /** The change that grows or shrinks block `id` by `dw` columns and `dh`

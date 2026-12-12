@@ -115,6 +115,7 @@ Para quem vive de artigos: a aba Científico transforma uma pasta numa bibliotec
 - **Resumo estruturado** (PICOT ou o roteiro que combina com o tipo de estudo), feito pela IA local.
 - **Referências** em BibTeX, RIS e CSL-JSON, para levar e trazer do Zotero, do Mendeley ou do EndNote.
 - **Pastas com ícone e cor**, para achar cada assunto de relance.
+- **Matriz de extração**: uma linha por artigo e uma coluna por variável, cada resposta com a página e o trecho que a sustentam; exporta para CSV e planilha.
 
 ## Compartilhe sem entregar a chave do cofre
 

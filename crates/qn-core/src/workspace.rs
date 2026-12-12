@@ -1345,6 +1345,7 @@ impl Workspace {
             NoteKind::Dashboard => {
                 crate::dashboard::dashboard_summary(&self.doc(id)?.canvas_elements())
             }
+            NoteKind::Matrix => crate::matrix::matrix_summary(&self.doc(id)?.canvas_elements()),
             NoteKind::Code => {
                 let doc = self.doc(id)?;
                 crate::code::code_summary(&doc.canvas_elements(), &doc.text())

@@ -1,7 +1,7 @@
 import { Alert, Progress } from "../ui";
 
 /**
- * What a keyed-note editor (table, mind map, dashboard) shows before its
+ * What a keyed-note editor (table, mind map, dashboard, matrix) shows before its
  * first read lands: the reason in red when the read failed, otherwise a small
  * spinner that names what is loading for screen readers.
  */

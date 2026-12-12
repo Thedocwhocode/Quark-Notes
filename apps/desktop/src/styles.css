@@ -120,14 +120,48 @@ body { line-height: 1.5; }
 
 /* Dashboard (phase 11): blocks in reading order on a 12-column grid, each
    spanning its own width and height; rows grow to fit, never overlap. */
-.qn-dash-editor { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.qn-dash-bar { display: flex; align-items: center; gap: 8px; padding: 12px 16px 4px; }
-.qn-dash-title, .qn-code-title { flex: 1; min-width: 0; font: 650 22px/1.3 var(--md-ref-typeface-brand, inherit); border: none; background: transparent; color: var(--md-sys-color-on-surface); outline: none; }
-.qn-dash-title:focus-visible, .qn-code-title:focus-visible, .qn-dash-field:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 2px; border-radius: 8px; }
-.qn-dash-hint, .qn-dash-count { margin: 0; padding: 0 16px 8px; font-size: 12px; color: var(--md-sys-color-on-surface-variant); }
-.qn-dash-count { padding: 6px 16px 10px; }
-.qn-dash-scroll { flex: 1; overflow: auto; padding: 8px 16px 16px; }
-.qn-dash-empty { margin: 48px auto; text-align: center; color: var(--md-sys-color-on-surface-variant); }
+.qn-dash-editor, .qn-mx-editor { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.qn-dash-bar, .qn-mx-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 12px 16px 4px; }
+.qn-dash-title, .qn-code-title, .qn-mx-title { flex: 1; min-width: 0; font: 650 22px/1.3 var(--md-ref-typeface-brand, inherit); border: none; background: transparent; color: var(--md-sys-color-on-surface); outline: none; }
+.qn-dash-title:focus-visible, .qn-code-title:focus-visible, .qn-mx-title:focus-visible, .qn-dash-field:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 2px; border-radius: 8px; }
+.qn-dash-hint, .qn-dash-count, .qn-mx-count { margin: 0; padding: 0 16px 8px; font-size: 12px; color: var(--md-sys-color-on-surface-variant); }
+.qn-dash-count, .qn-mx-count { padding: 6px 16px 10px; }
+.qn-dash-scroll, .qn-mx-scroll { flex: 1; overflow: auto; padding: 8px 16px 16px; }
+.qn-dash-empty, .qn-mx-empty { margin: 48px auto; text-align: center; color: var(--md-sys-color-on-surface-variant); }
+
+/* Extraction matrix (phase 16): the article column stays in view while the
+   variables scroll sideways; each cell is a button that shows the answer,
+   its page and, for a reading not yet checked, a quiet mark. The layout of
+   the bar, title, scroll and count is shared with the dashboard above. */
+.qn-mx-title { min-width: 160px; }
+.qn-mx-grid { border-collapse: separate; border-spacing: 0; font-size: 14px; color: var(--md-sys-color-on-surface); }
+.qn-mx-grid th, .qn-mx-grid td { border-right: 1px solid var(--md-sys-color-outline-variant); border-bottom: 1px solid var(--md-sys-color-outline-variant); padding: 0; min-width: 160px; max-width: 280px; vertical-align: top; text-align: left; }
+.qn-mx-grid thead th { background: var(--md-sys-color-surface-container); position: sticky; top: 0; z-index: 2; font-weight: 600; }
+.qn-mx-grid th[scope="row"], .qn-mx-corner { position: sticky; left: 0; z-index: 1; background: var(--md-sys-color-surface-container-low); min-width: 220px; }
+.qn-mx-corner { z-index: 3; padding: 8px 10px; }
+.qn-mx-colname { display: block; width: 100%; padding: 8px 10px; border: none; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+span.qn-mx-colname { cursor: default; }
+.qn-mx-article-box { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px 6px 10px; font-weight: 400; }
+.qn-mx-article-title { padding: 0; border: none; background: transparent; color: inherit; font: 600 14px/1.35 inherit; text-align: left; overflow-wrap: anywhere; }
+button.qn-mx-article-title { cursor: pointer; color: var(--md-sys-color-primary); }
+.qn-mx-article-meta { display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; color: var(--md-sys-color-on-surface-variant); }
+.qn-mx-missing { display: inline-flex; align-items: center; gap: 2px; color: var(--md-sys-color-error); }
+.qn-mx-row-tools { display: flex; gap: 2px; }
+.qn-mx-cell { display: flex; flex-direction: column; gap: 4px; width: 100%; min-height: 44px; box-sizing: border-box; padding: 8px 10px; border: none; background: transparent; color: inherit; font: inherit; text-align: left; }
+button.qn-mx-cell { cursor: pointer; }
+button.qn-mx-cell:hover { background: var(--md-sys-color-surface-container-high); }
+.qn-mx-colname:focus-visible, .qn-mx-cell:focus-visible, .qn-mx-article-title:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: -2px; }
+.qn-mx-text { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; overflow-wrap: anywhere; }
+.qn-mx-cell-meta { display: flex; gap: 6px; font-size: 12px; color: var(--md-sys-color-on-surface-variant); }
+.qn-mx-reading { color: var(--md-sys-color-tertiary); }
+.qn-mx-silent { color: var(--md-sys-color-on-surface-variant); }
+.qn-mx-dialog-article { margin: 0 0 4px; font-weight: 600; }
+.qn-mx-dialog-ask, .qn-mx-dialog-note { margin: 0 0 8px; font-size: 13px; color: var(--md-sys-color-on-surface-variant); }
+.qn-mx-dialog-fields { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
+.qn-mx-dialog-tools { display: flex; gap: 4px; margin-top: 8px; }
+.qn-mx-pick { list-style: none; margin: 8px 0 0; padding: 0; max-height: 50vh; overflow: auto; }
+.qn-mx-pick-text { display: flex; flex-direction: column; }
+.qn-mx-pick-meta { font-size: 12px; color: var(--md-sys-color-on-surface-variant); }
 
 /* Code note (phase 11): name, language and copy on top, the code below
    filling the rest, a quiet line count and reminder at the foot. */

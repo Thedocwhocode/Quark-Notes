@@ -25,7 +25,7 @@ pub use csl::{from_csl_json, to_csl_item, to_csl_json};
 pub use doi::{find_doi, find_dois, normalize_doi};
 pub use format::{
     Cite, Entry, FormatError, Formatted, MAX_STYLE_ATTRIBUTES, MAX_STYLE_BYTES, Run, Style,
-    bibliography, citation,
+    bibliography, citation, escape_markup,
 };
 pub use name::Name;
 pub use pdf::{

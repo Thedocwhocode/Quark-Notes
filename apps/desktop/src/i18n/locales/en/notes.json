@@ -10,6 +10,8 @@
   "new_dashboard_hint": "New dashboard (blocks with notes, tasks and numbers)",
   "new_code": "New code note",
   "new_code_hint": "New code note (colors by language, never run; in Mermaid, the diagram drawn beside it)",
+  "new_matrix": "New extraction matrix",
+  "new_matrix_hint": "New extraction matrix (one article per row, one variable per column, each cell with its page and excerpt)",
   "untitled": "Untitled",
   "by_meaning": "by meaning",
   "in_pdf_page": "in the PDF, p. {{page}}",

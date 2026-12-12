@@ -11,6 +11,18 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.86: the extraction matrix
+
+- **The extraction matrix is here.** "New matrix", in the note list, opens a grid with one row per article and one column per variable (sample, intervention, outcome, whatever your review asks). It's the reading table of a systematic review: every article taken apart into the same drawers, side by side, ready to compare.
+- **Every answer shows where it came from.** Click a cell to write what the article says, the page and, if you like, the excerpt in the article's own words. An excerpt without a page is refused: your committee has to be able to find the sentence. The page shows in the cell and the excerpt when you hover over it.
+- **"Not in the article" is an answer.** When an article doesn't report a variable, the cell says so, and it stays different from a cell not yet filled, on screen and in the exported file.
+- **Articles come from your library.** "Articles" lists the library's references; tick the ones to add and they become rows, each with its title, citation key and year. An article goes in only once, and a click on its title opens its note. If the article's note goes to the trash, its row says so instead of vanishing.
+- **Variables carry their question.** Each variable has a name and, optionally, the question asked of every article ("Who was studied, and how many?"). You can rename, move and remove them; removing asks first, because it takes that column's answers with it.
+- **Export to CSV or a spreadsheet.** "Export" saves the matrix to your Downloads folder, under the matrix's name, as CSV or as an Excel spreadsheet (it also opens in LibreOffice and Google Sheets). Each variable becomes three columns (answer, page and excerpt), with headings in the window's language. Text a spreadsheet would read as a formula goes in as text, so opening the file runs nothing.
+- **Two devices, one matrix.** Each cell is saved on its own: filling one cell on one device and another cell on the other keeps both. Search finds answers and excerpts, and the note list shows the variables.
+- **Every device and the server need this version to sync** (protocol 20), because an older version would not recognize the new kind of note.
+- **Known limits.** Filling by the local model, with the excerpt checked against the page, is the next step; for now cells are filled by hand. Up to 40 variables and 2,000 articles per matrix.
+
 ### v0.9.85: alerts for retracted articles
 
 - **A warning for retracted articles.** "Check references" gains a "Retracted articles" part. Once the Retraction Watch database is downloaded, each cited work it lists shows the kind of notice (retracted, expression of concern or retraction undone), the date and the published reasons, and a click opens the reference's note. The reference's record card shows the warning at the top too. It's like a pharmacy that keeps the list of recalled medicines and checks its own shelves, instead of phoning the regulator about each box.

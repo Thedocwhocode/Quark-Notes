@@ -52,7 +52,7 @@ pub struct Folder {
 /// same kinds; a test checks it against `is_note`.
 macro_rules! note_kinds {
     () => {
-        "('doc', 'canvas', 'table', 'mindmap', 'dashboard', 'code')"
+        "('doc', 'canvas', 'table', 'mindmap', 'dashboard', 'code', 'matrix')"
     };
 }
 
@@ -78,9 +78,28 @@ pub enum NoteKind {
     /// A code note (phase 11): code kept with its language, coloured by
     /// the editor and never run.
     Code,
+    /// An extraction matrix (phase 16): one row per article of the library,
+    /// one column per variable, each cell with the page and the words that
+    /// back it up.
+    Matrix,
 }
 
 impl NoteKind {
+    /// Every kind, so a check that must cover them all (the SQL list, a
+    /// round trip) gains a new kind as soon as it is added here.
+    pub const ALL: [Self; 10] = [
+        Self::Doc,
+        Self::Canvas,
+        Self::Chat,
+        Self::Memory,
+        Self::Tasks,
+        Self::Table,
+        Self::Mindmap,
+        Self::Dashboard,
+        Self::Code,
+        Self::Matrix,
+    ];
+
     /// The kind as the `notes.kind` column stores it.
     pub fn as_str(self) -> &'static str {
         match self {
@@ -93,6 +112,7 @@ impl NoteKind {
             Self::Mindmap => "mindmap",
             Self::Dashboard => "dashboard",
             Self::Code => "code",
+            Self::Matrix => "matrix",
         }
     }
 
@@ -107,6 +127,7 @@ impl NoteKind {
             "mindmap" => Self::Mindmap,
             "dashboard" => Self::Dashboard,
             "code" => Self::Code,
+            "matrix" => Self::Matrix,
             _ => Self::Doc,
         }
     }
@@ -115,7 +136,13 @@ impl NoteKind {
     pub fn is_note(self) -> bool {
         matches!(
             self,
-            Self::Doc | Self::Canvas | Self::Table | Self::Mindmap | Self::Dashboard | Self::Code
+            Self::Doc
+                | Self::Canvas
+                | Self::Table
+                | Self::Mindmap
+                | Self::Dashboard
+                | Self::Code
+                | Self::Matrix
         )
     }
 }
@@ -2586,18 +2613,7 @@ mod tests {
     /// person writes: a new kind of note cannot be left out of one.
     #[test]
     fn the_sql_kind_list_matches_is_note() {
-        let all = [
-            NoteKind::Doc,
-            NoteKind::Canvas,
-            NoteKind::Chat,
-            NoteKind::Memory,
-            NoteKind::Tasks,
-            NoteKind::Table,
-            NoteKind::Mindmap,
-            NoteKind::Dashboard,
-            NoteKind::Code,
-        ];
-        let listed: Vec<String> = all
+        let listed: Vec<String> = NoteKind::ALL
             .iter()
             .filter(|k| k.is_note())
             .map(|k| format!("'{}'", k.as_str()))

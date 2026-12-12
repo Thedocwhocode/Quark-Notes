@@ -1913,6 +1913,14 @@ sistemática até o diagrama PRISMA 2020, tudo no cofre cifrado.
    a página que a sustentam, como o resumo estruturado da fase 9. O modelo local pode
    sugerir o preenchimento, e o que ele não acha no texto fica vazio, nunca inventado.
    A matriz exporta para CSV e para planilha.
+   *Feito na v0.9.86 (2a, a matriz à mão):* nota nova `matrix` (protocolo 20), com
+   linhas só de artigos da biblioteca, uma vez cada, e variáveis com nome e pergunta.
+   Cada célula guarda a resposta, a página e o trecho (trecho sem página é recusado),
+   ou "não consta no artigo", que se distingue de célula vazia. Duas pessoas em
+   células diferentes não perdem nada. Exporta para CSV (com proteção contra fórmula)
+   e `.xlsx` escrito sem biblioteca, com os títulos no idioma da janela. A chave da
+   leitura do modelo já está reservada no cofre. *Falta (2b):* o modelo local sugere
+   cada célula, com o trecho conferido na página, como no resumo estruturado.
 3. **Triagem de revisão sistemática.** Importar os resultados de uma busca (RIS ou
    BibTeX), tirar duplicados, marcar cada artigo como incluído ou excluído com o
    motivo, primeiro por título e resumo e depois pelo texto completo, e gerar o
@@ -1926,7 +1934,8 @@ sistemática até o diagrama PRISMA 2020, tudo no cofre cifrado.
 ### Entregas, em PRs separados
 
 1. Leitor de PDF e destaques que viram notas.
-2. Matriz de extração, com exportação.
+2. Matriz de extração, com exportação: 2a, a matriz à mão (feita na v0.9.86); 2b, o
+   preenchimento pelo modelo local, conferido na página.
 3. Triagem e diagrama PRISMA 2020.
 4. Revisão espaçada.
 
