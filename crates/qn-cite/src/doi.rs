@@ -37,6 +37,16 @@ pub fn normalize_doi(s: &str) -> Option<String> {
     scan(rest, char::is_whitespace)
 }
 
+/// Whether `s` is already a DOI in the canonical form [`normalize_doi`]
+/// gives (lowercase, a 4 to 9 digit registrant, a suffix that does not end
+/// in punctuation), checked without decoding its escapes again: a "%23"
+/// kept in a saved DOI stays as it is.
+pub(crate) fn is_canonical_doi(s: &str) -> bool {
+    !s.chars()
+        .any(|c| c.is_whitespace() || c.is_control() || c.is_uppercase())
+        && scan(s, char::is_whitespace).as_deref() == Some(s)
+}
+
 /// The first DOI in `text`, canonical. In running text a DOI also ends at a
 /// quote, a brace or a backslash. Escapes such as "%2F" are read as in
 /// `normalize_doi`, so a DOI inside a link is found either way.

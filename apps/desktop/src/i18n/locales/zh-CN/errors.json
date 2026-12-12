@@ -164,5 +164,11 @@
   "zotero_disabled": "Zotero 已打开，但不允许其他应用读取文献库。请在“设置 → 高级”中开启“允许此计算机上的其他应用程序与 Zotero 通信”，然后重试。",
   "zotero_unrecognized": "Zotero 返回的格式本应用无法识别（可能是其他版本）。没有任何改动；请将集合导出为 BibTeX 或 CSL-JSON 并选择该文件。",
   "zotero_over_limit": "所选集合超过 {{max}} 个条目，即单次导入的上限。请一次少选几个集合；如果单个集合就这么大，请在 Zotero 中将其拆分为较小的集合，或分批导出（每个文件同样最多 {{max}} 条参考文献）。",
-  "zotero_collections_over_limit": "您的 Zotero 文献库有超过 {{max}} 个集合，超出列表可显示的数量。请将所需集合导出为 BibTeX 或 CSL-JSON 并选择该文件。"
+  "zotero_collections_over_limit": "您的 Zotero 文献库有超过 {{max}} 个集合，超出列表可显示的数量。请将所需集合导出为 BibTeX 或 CSL-JSON 并选择该文件。",
+  "retraction_unreachable": "无法下载撤稿数据库：服务器没有响应或连接中断。你已有的数据库仍然有效。",
+  "retraction_too_big": "撤稿文件比任何真实副本都大；未保存任何内容。",
+  "retraction_unreadable": "下载的文件不是撤稿数据库（格式已变或几乎为空）。你已有的数据库仍然有效。",
+  "retraction_saved_unreadable": "无法读取这台电脑上保存的撤稿数据库。请重新下载。",
+  "retraction_save_failed": "无法在这台电脑上保存撤稿数据库（{{detail}}）。",
+  "retraction_already_downloading": "撤稿数据库已在下载中。"
 }

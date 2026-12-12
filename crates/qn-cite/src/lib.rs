@@ -16,6 +16,7 @@ mod name;
 mod pdf;
 mod pmid;
 mod registry;
+mod retraction;
 mod ris;
 
 pub use bibtex::{from_bibtex, to_bibtex};
@@ -33,6 +34,7 @@ pub use pdf::{
 };
 pub use pmid::normalize_pmid;
 pub use registry::{from_crossref, from_openalex, from_pubmed};
+pub use retraction::{Nature, Notice, RetractionError, Retractions};
 pub use ris::{from_ris, to_ris};
 
 use serde_json::{Map, Value};

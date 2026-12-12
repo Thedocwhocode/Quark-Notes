@@ -11,7 +11,11 @@
 //! rules per kind of work live in `qn_cite::missing_fields`.
 //!
 //! It also writes the reference list of the works cited, in ABNT (phase
-//! 15, deliverable 1), ready to copy into the manuscript.
+//! 15, deliverable 1), ready to copy into the manuscript, and, when the
+//! person has downloaded the Retraction Watch database, flags the cited
+//! works it lists as retracted or under an expression of concern (phase
+//! 15, deliverable 5). That comparison runs on this computer: the list of
+//! cited works goes nowhere.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -67,6 +71,19 @@ pub struct IncompleteRef {
     pub bad_doi: bool,
 }
 
+/// A cited reference the Retraction Watch database has notices about.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RetractedRef {
+    #[serde(flatten)]
+    pub reference: RefNote,
+    /// The notices, oldest first, with their dates and published reasons.
+    pub notices: Vec<qn_cite::Notice>,
+    /// True when the key is shared by several notes and this is one of
+    /// them: the text may cite another, so it is a possibility, not a
+    /// finding about the work cited.
+    pub shared: bool,
+}
+
 /// One stretch of a formatted reference with one look (see `qn_cite::Run`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct FormattedRun {
@@ -120,14 +137,30 @@ pub struct CitationCheck {
     /// Why the list could not be written, when it could not; the rest of
     /// the check still stands.
     pub format_error: Option<String>,
+    /// The cited references (one record per key) the retraction database
+    /// has notices about, in the order first cited.
+    pub retracted: Vec<RetractedRef>,
+    /// The day the retraction database was downloaded, when the check
+    /// used one; `None` when the person has not downloaded it.
+    pub retraction_base: Option<String>,
+    /// Which version of the database the check used, as the app numbers
+    /// them; set by the app (the library leaves it `None`), so the screen
+    /// can tell a check made before a same-day update.
+    pub retraction_revision: Option<u64>,
 }
 
 impl Workspace {
     /// Checks the `.cite` calls of `text` against every reference of the
     /// vault (the trash left out). With `folder` (`Some("")` for the notes
     /// outside any folder), also lists the references there, and in the
-    /// folders inside it, that the text never cites. Reads only.
-    pub fn check_citations(&mut self, text: &str, folder: Option<&str>) -> Result<CitationCheck> {
+    /// folders inside it, that the text never cites. With `retractions`,
+    /// also flags the cited works that database lists. Reads only.
+    pub fn check_citations(
+        &mut self,
+        text: &str,
+        folder: Option<&str>,
+        retractions: Option<&qn_cite::Retractions>,
+    ) -> Result<CitationCheck> {
         // Each key, in the order first cited, with the lines it is on and
         // how many times it is cited.
         let mut order: Vec<String> = Vec::new();
@@ -165,6 +198,7 @@ impl Workspace {
         let mut out = CitationCheck {
             uses: uses.len(),
             keys: order.len(),
+            retraction_base: retractions.map(|db| db.fetched().to_owned()),
             ..CitationCheck::default()
         };
         for key in &order {
@@ -197,13 +231,21 @@ impl Workspace {
                             bad_doi,
                         });
                     }
+                    out.retracted.extend(retracted(retractions, note, r, false));
                 }
-                Some(many) => out.shared.push(SharedKey {
-                    key: key.clone(),
-                    lines: shown,
-                    uses: *n,
-                    notes: many.iter().map(|(n, r)| ref_note(n, r)).collect(),
-                }),
+                Some(many) => {
+                    // Each candidate the database lists is shown, marked as
+                    // only one of the works the key may mean.
+                    for (note, r) in many {
+                        out.retracted.extend(retracted(retractions, note, r, true));
+                    }
+                    out.shared.push(SharedKey {
+                        key: key.clone(),
+                        lines: shown,
+                        uses: *n,
+                        notes: many.iter().map(|(n, r)| ref_note(n, r)).collect(),
+                    });
+                }
             }
         }
 
@@ -287,6 +329,22 @@ fn run_out(r: qn_cite::Run) -> FormattedRun {
     }
 }
 
+/// The entry for `r` in the retracted list, when the database has notices
+/// about it; `shared` marks one of several notes with the same key.
+fn retracted(
+    db: Option<&qn_cite::Retractions>,
+    note: &str,
+    r: &Reference,
+    shared: bool,
+) -> Option<RetractedRef> {
+    let notices = db?.for_reference(r);
+    (!notices.is_empty()).then(|| RetractedRef {
+        reference: ref_note(note, r),
+        notices: notices.into_iter().cloned().collect(),
+        shared,
+    })
+}
+
 /// How the result names one reference.
 fn ref_note(note: &str, r: &Reference) -> RefNote {
     RefNote {
@@ -364,7 +422,9 @@ De novo .cite {silva2021}.
         ws.canvas_put(&page.0, CSL_ELEMENT, &qn_cite::to_csl_item(&r))
             .unwrap();
 
-        let check = ws.check_citations(MANUSCRIPT, Some(&folder.id)).unwrap();
+        let check = ws
+            .check_citations(MANUSCRIPT, Some(&folder.id), None)
+            .unwrap();
         assert_eq!(check.uses, 12);
         assert_eq!(check.keys, 11);
 
@@ -408,7 +468,7 @@ De novo .cite {silva2021}.
         ws.import_references(None, LIBRARY).unwrap();
         let text = "Ver .cite {silva2021}, .cite {lima2019} e .cite {silva2021}; \
                     .cite {faltando} fica de fora.";
-        let check = ws.check_citations(text, None).unwrap();
+        let check = ws.check_citations(text, None, None).unwrap();
         assert_eq!(check.format_error, None);
         let keys: Vec<_> = check.formatted.iter().map(|f| f.key.as_str()).collect();
         // Sorted by author, as the style says, each cited work once.
@@ -440,7 +500,7 @@ De novo .cite {silva2021}.
         let (_d, mut ws) = ws();
         ws.import_references(None, LIBRARY).unwrap();
         let text = (1..=30).map(|_| ".cite {faltando}\n").collect::<String>();
-        let check = ws.check_citations(&text, None).unwrap();
+        let check = ws.check_citations(&text, None, None).unwrap();
         assert!(check.uncited.is_empty());
         assert_eq!(check.unknown.len(), 1);
         assert_eq!(check.unknown[0].uses, 30);
@@ -461,7 +521,9 @@ De novo .cite {silva2021}.
         ws.canvas_put(other, CSL_ELEMENT, &qn_cite::to_csl_item(&r))
             .unwrap();
 
-        let check = ws.check_citations("Ver .cite {silva2021}.", None).unwrap();
+        let check = ws
+            .check_citations("Ver .cite {silva2021}.", None, None)
+            .unwrap();
         assert!(check.unknown.is_empty());
         assert!(check.incomplete.is_empty());
         assert_eq!(check.shared.len(), 1);
@@ -473,6 +535,19 @@ De novo .cite {silva2021}.
         assert_eq!(notes.len(), 2);
         assert!(notes.contains(&report.added[0].id.as_str()));
         assert!(notes.contains(&other.as_str()));
+
+        // A candidate the retraction database lists is shown, marked as one
+        // of the works the key may mean.
+        let csv = "Record ID,RetractionDate,RetractionDOI,OriginalPaperDOI,OriginalPaperPubMedID,RetractionNature,Reason\n\
+1,3/4/2023 0:00,,10.5555/abc,,Retraction,+Plagiarism;\n";
+        let db = qn_cite::Retractions::read_csv(csv.as_bytes(), "2026-12-11").unwrap();
+        let check = ws
+            .check_citations("Ver .cite {silva2021}.", None, Some(&db))
+            .unwrap();
+        assert_eq!(check.shared.len(), 1);
+        assert_eq!(check.retracted.len(), 1);
+        assert!(check.retracted[0].shared);
+        assert_eq!(check.retracted[0].reference.note, report.added[0].id);
     }
 
     #[test]
@@ -482,6 +557,7 @@ De novo .cite {silva2021}.
         let check = ws
             .check_citations(
                 ".cite {Sílva2021} .cite {Sílva2021}\n.cite {silva-2021}",
+                None,
                 None,
             )
             .unwrap();
@@ -524,7 +600,7 @@ De novo .cite {silva2021}.
         assert!(bib.contains("{silva2021,"), "{bib}");
         let all = ".cite {silva2021, lima2019, rocha2020, alves2018, sempaginas2022, \
 semeditora2017, pagina2024, doiruim2016, nunca2015}";
-        let check = ws.check_citations(all, Some(&folder.id)).unwrap();
+        let check = ws.check_citations(all, Some(&folder.id), None).unwrap();
         assert!(check.unknown.is_empty(), "{check:?}");
         assert!(check.uncited.is_empty(), "{check:?}");
 
@@ -536,7 +612,7 @@ semeditora2017, pagina2024, doiruim2016, nunca2015}";
         ws.canvas_put(second, CSL_ELEMENT, &qn_cite::to_csl_item(&r))
             .unwrap();
         let check = ws
-            .check_citations(".cite {lima2019}", Some(&folder.id))
+            .check_citations(".cite {lima2019}", Some(&folder.id), None)
             .unwrap();
         assert_eq!(check.unknown[0].key, "lima2019");
         assert!(
@@ -553,11 +629,46 @@ semeditora2017, pagina2024, doiruim2016, nunca2015}";
         let (_d, mut ws) = ws();
         let report = ws.import_references(None, LIBRARY).unwrap();
         ws.trash_note(&report.added[0].id).unwrap();
-        let check = ws.check_citations(".cite {silva2021}", None).unwrap();
+        let check = ws.check_citations(".cite {silva2021}", None, None).unwrap();
         assert_eq!(check.unknown.len(), 1);
         assert_eq!(
-            ws.check_citations("Nada citado.", None).unwrap(),
+            ws.check_citations("Nada citado.", None, None).unwrap(),
             CitationCheck::default()
         );
+    }
+
+    /// A cited work the retraction database lists is flagged with its
+    /// notices; a work it does not list, an unknown key and the day the
+    /// database was downloaded come back as they are.
+    #[test]
+    fn a_cited_work_the_database_lists_is_flagged() {
+        let (_d, mut ws) = ws();
+        ws.import_references(None, LIBRARY).unwrap();
+        let csv = "Record ID,RetractionDate,RetractionDOI,OriginalPaperDOI,OriginalPaperPubMedID,RetractionNature,Reason\n\
+1,3/4/2023 0:00,10.5555/aviso,10.5555/ABC,,Retraction,+Duplication of Image;+Fake Peer Review;\n\
+2,1/1/2023 0:00,,10.5555/outro,,Retraction,+Plagiarism;\n";
+        let db = qn_cite::Retractions::read_csv(csv.as_bytes(), "2026-12-11").unwrap();
+        let text = ".cite {silva2021} e .cite {lima2019} e .cite {silva2012}";
+
+        let check = ws.check_citations(text, None, Some(&db)).unwrap();
+        assert_eq!(check.retraction_base.as_deref(), Some("2026-12-11"));
+        assert_eq!(check.retracted.len(), 1);
+        let flagged = &check.retracted[0];
+        assert_eq!(flagged.reference.key, "silva2021");
+        assert!(!flagged.shared);
+        assert_eq!(flagged.notices[0].date.as_deref(), Some("2023-03-04"));
+        assert_eq!(
+            flagged.notices[0].reasons,
+            ["Duplication of Image", "Fake Peer Review"]
+        );
+        assert_eq!(
+            flagged.notices[0].notice_doi.as_deref(),
+            Some("10.5555/aviso")
+        );
+
+        // Without the database nothing is flagged and no day is given.
+        let check = ws.check_citations(text, None, None).unwrap();
+        assert!(check.retracted.is_empty());
+        assert_eq!(check.retraction_base, None);
     }
 }

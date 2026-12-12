@@ -26,6 +26,9 @@ const empty: CitationCheck = {
   uncited: [],
   formatted: [],
   format_error: null,
+  retracted: [],
+  retraction_base: null,
+  retraction_revision: null,
 };
 
 const found: CitationCheck = {
@@ -49,6 +52,9 @@ const found: CitationCheck = {
   uncited: [],
   formatted: [],
   format_error: null,
+  retracted: [],
+  retraction_base: null,
+  retraction_revision: null,
 };
 
 /** The dialog over a fake library whose check answers with `answer`. */

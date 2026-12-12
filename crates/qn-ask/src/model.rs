@@ -302,15 +302,16 @@ fn receive(
 /// How long a download may go without a byte (or without its headers)
 /// before it is given up: generous for a slow line, short enough that a
 /// dead connection does not hold the "baixando" state for good.
-#[cfg(feature = "baixar")]
-const STALL_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+#[cfg(any(feature = "baixar", feature = "consulta"))]
+pub(crate) const STALL_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Reads `body` on its own thread, so the download loop can notice Cancel
 /// (or a stalled connection) while a read is still blocked. The thread
 /// ends at the end of the body, on an error (a read silent for
-/// [`STALL_LIMIT`] is one), or when nobody listens.
-#[cfg(feature = "baixar")]
-fn read_in_background(
+/// [`STALL_LIMIT`] is one), or when nobody listens. The list of retracted
+/// articles (`retraction_fetch`) is read the same way.
+#[cfg(any(feature = "baixar", feature = "consulta"))]
+pub(crate) fn read_in_background(
     mut body: impl Read + Send + 'static,
 ) -> std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>> {
     let (tx, rx) = std::sync::mpsc::sync_channel(4);

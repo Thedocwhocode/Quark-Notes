@@ -9,6 +9,37 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.85] - 2026-12-11
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Aviso de artigo retratado.** O "Conferir referências" ganha a parte "Artigos retratados". Com a base do Retraction Watch baixada, cada obra citada que a base lista aparece com o tipo do aviso (retratado, manifestação de preocupação ou retratação desfeita), a data e os motivos publicados, e um clique abre a nota da referência. A ficha da referência também mostra o aviso no topo. É como a farmácia que guarda a lista de remédios recolhidos e confere as próprias prateleiras, em vez de telefonar para a agência sobre cada caixa.
+- **Nada é baixado sem o seu sim, e a sua lista de artigos não sai do computador.** "Baixar a base de retratações" mostra antes o que acontece: um arquivo público de cerca de 70 MB, publicado pelo Crossref no GitLab, pedido só com o nome e a versão do app. Nenhum DOI, título ou dado seu é enviado; a comparação com as suas referências é feita aqui, a cada conferência. A base fica guardada na pasta dos modelos, fora do cofre, e não vai para a sincronização. Dá para cancelar o download, atualizar a base (ela muda a cada dia útil) e apagá-la. Fonte: Retraction Watch, via Crossref.
+- **Um arquivo estranho não estraga a base boa.** Se o download cair, vier grande demais ou trouxer outra coisa (o formato mudou, uma página de erro, um arquivo quase vazio), a base que você já tinha continua valendo e a janela diz o que houve.
+- **"Pode ser retratado" quando a chave é dividida.** Se duas fichas usam a mesma chave de citação, o app não sabe qual delas o texto cita; o aviso então aparece como possível, em amarelo, separado dos retratados certos, em vermelho.
+
+#### Limites conhecidos
+
+- A comparação é pelo DOI e pelo PMID: uma obra sem nenhum dos dois na ficha não é conferida.
+- Os motivos aparecem como a base os publica, em inglês.
+- Correções (errata) ficam de fora: só retratações, manifestações de preocupação e retratações desfeitas.
+- A base não se atualiza sozinha: use "Atualizar a base" de tempos em tempos.
+
+### Adicionado
+
+- `crates/qn-cite/src/retraction.rs`: `Retractions::read_csv` lê o CSV do Retraction Watch com um leitor próprio (aspas, aspas dobradas, CRLF, BOM, UTF-8 com perdas), acha as colunas pelo nome e guarda só `Retraction`, `Expression of concern` e `Reinstatement`, com DOI e PMID normalizados, data M/D/AAAA conferida e convertida para ISO e motivos limpos (sem o "+", sem repetição, até 20 de 200 caracteres). Limites contra um arquivo hostil: 1 MiB por campo, 4 MiB por linha, 256 colunas, 2 milhões de linhas. `to_json`/`from_json` guardam o índice compacto (tabela de motivos e avisos em tupla; 7,4 MB para os 67.845 avisos do arquivo real) e conferem tudo de novo ao ler. `for_reference` devolve os avisos de uma referência pelo DOI e pelo PMID, cada um uma vez, do mais antigo ao mais novo. 7 testes com dados inventados.
+- `crates/qn-ask/src/retraction_fetch.rs` (com `consulta`): `RetractionFetch::fetch` pede o arquivo por HTTPS, com no máximo 5 redirecionamentos e sem cookies, e o lê enquanto chega, direto para `read_csv`, sem gravar os 70 MB em disco. Cancelar, 60 s sem bytes, mais de 512 MiB (pelo `Content-Length` ou contando), um corpo menor que o anunciado e menos de 1.000 avisos param tudo sem trocar a base. `read_in_background` e `STALL_LIMIT`, de `model.rs`, passam a valer também para `consulta`. 4 testes com um servidor local.
+- `crates/qn-core/src/refcheck.rs`: `check_citations` recebe a base (`Option<&Retractions>`) e devolve `retracted` (as obras citadas com uma ficha só que a base lista, na ordem da primeira citação) e `retraction_base` (o dia do download). 1 teste.
+- `apps/desktop/src-tauri/src/retraction.rs` e `lib.rs`: comandos `retraction_status`, `retraction_download` (com o dia da pessoa), `retraction_cancel`, `retraction_forget` e `retraction_notices` (para a ficha). O índice fica em `modelos/retratacoes/retraction-watch.json`, gravado ao lado e renomeado por cima; um cancelamento que pega a trava antes da troca mantém a base antiga (um que chega durante a troca encontra o download já terminado, e a base nova fica), e um download parado não mexe no estado de um novo. `references_check` usa a base lida. 3 testes em `tests/retraction.rs`.
+- `src/components/RetractionSection.tsx`: a parte "Artigos retratados" do "Conferir referências" (pergunta antes do download, progresso, cancelar, atualizar, apagar, roda a conferência de novo quando a base muda) e `RetractionAlert`, o aviso no topo da ficha (`ReferencePanel`). Textos nos quatro idiomas. 7 testes.
+- Revisão do CodeRabbit no PR 119: uma resposta parcial (206) ou um arquivo que termina dentro de aspas é recusado; o BOM partido entre duas leituras é descartado; aspas dobradas contam os dois bytes no limite da linha; o índice salvo guarda o DOI como foi gravado e um índice vazio é recusado; cancelar antes, durante ou depois do pedido sempre para; o arquivo temporário é criado só para aquele download (`create_new`, com o número do processo), então duas janelas baixando juntas nunca escrevem no mesmo, e é apagado em qualquer falha; a assinatura guardada é a do arquivo gravado, tirada antes da troca de nome; o estado é lido sob uma trava só e traz uma `revision`, que muda a cada troca da base (mesmo no mesmo dia) e faz a conferência e a ficha relerem os avisos, também quando outra janela apagou ou trocou a base; a conferência leva a `retraction_revision` da base que usou, e a tela refaz uma conferência feita com base mais antiga, e a ficha relê os avisos já na primeira revisão que vê; um cancelamento não apaga o erro da base salva quebrada; datas impossíveis (30/02) são recusadas; obras com chave dividida entram como possíveis (`shared`).
+
+### Mudado
+
+- `crates/qn-cite/Cargo.toml`: usa o `serde` que o workspace já tinha. Nenhum pacote novo entra no app.
+
 ## [v0.9.84] - 2026-12-11
 
 ### Em linguagem simples

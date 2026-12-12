@@ -11,11 +11,16 @@
 // in ABNT on the device (phase 15, deliverable 1), with a button that copies
 // it both as plain text and as formatted text, so a word processor keeps the
 // bold titles.
+//
+// Once the person has downloaded the Retraction Watch database (phase 15,
+// deliverable 5; see RetractionSection), the check also flags the cited
+// works it lists as retracted or under an expression of concern.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Button, Dialog, List, ListItem, ListRow, Progress, Select } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import { useT, type I18n } from "../i18n";
+import { RetractionSection } from "./RetractionSection";
 import type { CitationCheck, CiteField, CiteRef, Folder, FormattedRef, FormattedRun } from "../lib/types";
 
 /** The Select's value for "compare with no folder". */
@@ -174,6 +179,8 @@ export function CiteCheckDialog({
   const [foldersTry, setFoldersTry] = useState(0);
   // Only the newest check is shown: a slower one for another folder is dropped.
   const runs = useRef(0);
+  // A counter to run the check again (after the retraction database changes).
+  const [again, setAgain] = useState(0);
 
   // The folders, read again at each opening (another device may have added one).
   useEffect(() => {
@@ -209,7 +216,7 @@ export function CiteCheckDialog({
     // `readText` reads the editor at call time; a new function each render
     // would only start the same check again.
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- see above
-  }, [api, open, folder]);
+  }, [api, open, folder, again]);
 
   // A closed dialog starts afresh the next time: no folder chosen, no old
   // result shown while the new check runs, and a late answer dropped.
@@ -248,7 +255,12 @@ export function CiteCheckDialog({
   const clean =
     check &&
     check.uses > 0 &&
-    check.unknown.length + check.shared.length + check.incomplete.length + check.uncited.length === 0;
+    check.unknown.length +
+      check.shared.length +
+      check.incomplete.length +
+      check.uncited.length +
+      check.retracted.length ===
+      0;
 
   return (
     <Dialog
@@ -349,6 +361,7 @@ export function CiteCheckDialog({
               <List>{check.uncited.map((r) => refRow(r))}</List>
             </section>
           )}
+          <RetractionSection open={open} check={check} onBaseChanged={() => setAgain((n) => n + 1)} onOpen={go} />
           <AbntList check={check} />
         </>
       )}

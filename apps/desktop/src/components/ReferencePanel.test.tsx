@@ -52,6 +52,7 @@ function panel(
     askCancel: vi.fn().mockResolvedValue(undefined),
     grobidGet: vi.fn().mockResolvedValue(null),
     summaryGet: vi.fn().mockResolvedValue(null),
+    retractionNotices: vi.fn().mockResolvedValue([]),
     onAsk: () => Promise.resolve(() => {}),
     ...extra,
   } as unknown as Api;
