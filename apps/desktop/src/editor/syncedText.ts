@@ -156,7 +156,10 @@ export function useTextRecovery(
  * Another device changed the note: once our own edits are stored, read the
  * merged text and apply only the difference, so the cursor and the undo
  * history of untouched text survive. If the person typed meanwhile, try
- * again a moment later.
+ * again a moment later. Gives `behind`, true while the newest read failed
+ * (the text on screen may be older than the vault's), and `retry`, which
+ * reads once more the same way, as when the person asks to read the note
+ * again.
  */
 export function useRemoteText(
   remoteVersion: number,
@@ -173,8 +176,12 @@ export function useRemoteText(
   readRef.current = read;
   const errorRef = useRef(onError);
   errorRef.current = onError;
+  // How many times the person asked to read again, and whether the newest
+  // read failed. A retry runs the same queue-aware read as a sync does.
+  const [retries, setRetries] = useState(0);
+  const [behind, setBehind] = useState(false);
   useEffect(() => {
-    if (remoteVersion === 0) return;
+    if (remoteVersion === 0 && retries === 0) return;
     let cancelled = false;
     let timer: number | undefined;
     // Tries again for as long as the person types or composes; the
@@ -208,8 +215,11 @@ export function useRemoteText(
             annotations: [fromStore.of(true), Transaction.addToHistory.of(false)],
           });
         }
+        setBehind(false);
       } catch (e) {
-        if (!cancelled) errorRef.current(e);
+        if (cancelled) return;
+        setBehind(true);
+        errorRef.current(e);
       }
     };
     void attempt();
@@ -217,5 +227,7 @@ export function useRemoteText(
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [key, remoteVersion, view, queue, base]);
+  }, [key, remoteVersion, view, queue, base, retries]);
+  const retry = useCallback(() => setRetries((n) => n + 1), []);
+  return { behind, retry };
 }

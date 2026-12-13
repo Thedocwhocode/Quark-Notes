@@ -6,6 +6,7 @@ import { withSummary } from "./Workspace";
 import type { Api } from "../lib/api";
 import type { AskEvent, AskStatus, Folder, NoteSummary, SyncEvent } from "../lib/types";
 import { findDialog } from "../test/dialog";
+import { findLabelled } from "../test/labelled";
 import { fakeApi, off } from "../test/app";
 import { ready } from "../test/askStatus";
 
@@ -94,6 +95,21 @@ async function translatePauta() {
 const OPENED = "Tradução pronta: abri a nota nova.";
 const SAVED = "Tradução pronta: a nota nova está na lista de notas.";
 
+/** A stand-in for sync's stream of events: `onSync` goes in the fake API,
+ * and `changes` sends one batch, as when another device changed something
+ * (only what changed is given; the rest says nothing changed). */
+function syncFeed() {
+  let emit: (e: SyncEvent) => void = () => undefined;
+  return {
+    onSync: (cb: (e: SyncEvent) => void) => {
+      emit = cb;
+      return Promise.resolve(() => undefined);
+    },
+    changes: (c: Partial<Omit<Extract<SyncEvent, { kind: "changes" }>, "kind">>) =>
+      act(() => emit({ kind: "changes", notes: [], tree: false, shares: false, errors: [], attachments: [], incoming: [], ...c })),
+  };
+}
+
 describe("a translation done in the workspace", () => {
   it("never puts back an older list over the folder picked meanwhile", async () => {
     let finish: (l: NoteSummary[]) => void = () => undefined;
@@ -164,11 +180,11 @@ describe("a mind map made into a text note", () => {
     });
     render(<App api={api} />);
     fireEvent.click(await screen.findByShadowText("Mapa da tese"));
-    fireEvent.keyDown(await screen.findByShadowRole("treeitem", { name: "Tese" }), { key: "F2" });
-    const field = screen.getByShadowRole("textbox", { name: "Texto da ideia" });
+    fireEvent.keyDown(await findLabelled('[role="treeitem"]', "Tese"), { key: "F2" });
+    const field = await findLabelled("input", "Texto da ideia");
     fireEvent.change(field, { target: { value: "Tese revista" } });
     fireEvent.keyDown(field, { key: "Enter" });
-    fireEvent.click(screen.getByShadowRole("button", { name: "Criar nota de texto com os tópicos" }));
+    fireEvent.click(await findLabelled("md-icon-button", "Criar nota de texto com os tópicos"));
     await meanwhile({ readNote, notes });
     expect(mindmapToNote).not.toHaveBeenCalled();
     await act(async () => stored());
@@ -280,7 +296,9 @@ describe("notes an import could not trash", () => {
 // trashing a chapter from the list reads the open manuscript again, as a
 // change sync brings does, so its row says the note is in the trash.
 describe("a manuscript open while one of its chapters is trashed", () => {
-  it("is read again", async () => {
+  /** The workspace with manuscript "Tese" open over chapter "Introdução";
+   * `trashNote` moves the chapter out of the list, then answers `answer`. */
+  async function thesisOpen(answer: (n: NoteSummary) => Promise<NoteSummary> = (n) => Promise.resolve({ ...n, trashed: true })) {
     const thesis: NoteSummary = { ...note, id: "m1", title: "Tese", kind: "manuscript" };
     const chapter: NoteSummary = { ...note, id: "c1", title: "Introdução" };
     let listed = [thesis, chapter];
@@ -295,21 +313,54 @@ describe("a manuscript open while one of its chapters is trashed", () => {
     );
     const trashNote = vi.fn((id: string) => {
       listed = listed.filter((n) => n.id !== id);
-      return Promise.resolve({ ...chapter, trashed: true });
+      return answer(chapter);
     });
+    const sync = syncFeed();
     const api = fakeApi({
       ...unlocked,
       notes: () => Promise.resolve(listed),
       readNote: (id: string) => Promise.resolve({ note: id === "m1" ? thesis : chapter, body: "", version: "v0" }),
       manuscriptRead,
       trashNote,
+      onSync: sync.onSync,
     } as Partial<Api>);
     render(<App api={api} />);
     fireEvent.click(await screen.findByShadowText("Tese"));
     await waitFor(() => expect(manuscriptRead).toHaveBeenCalledTimes(1));
+    /** Another device trashed the chapter: sync says only the tree changed. */
+    const trashedElsewhere = () => {
+      listed = [thesis];
+      sync.changes({ tree: true });
+    };
+    return { manuscriptRead, trashNote, trashedElsewhere };
+  }
+
+  /** Trashes the chapter from the note list's menu. */
+  async function trashChapter(trashNote: ReturnType<typeof vi.fn>) {
     fireEvent.contextMenu((await screen.findAllByShadowText("Introdução"))[0]);
     fireEvent.click(await screen.findByShadowText("Mover para a lixeira"));
     await waitFor(() => expect(trashNote).toHaveBeenCalledWith("c1"));
+  }
+
+  it("is read again", async () => {
+    const { manuscriptRead, trashNote } = await thesisOpen();
+    await trashChapter(trashNote);
+    await waitFor(() => expect(manuscriptRead).toHaveBeenCalledTimes(2));
+    expect(await screen.findByShadowText(/^Na lixeira/)).toBeTruthy();
+  });
+
+  it("is read again when the trash failed after the chapter moved, and the error shows", async () => {
+    // The chapter's trash mark is stored, then the manifest's copy fails.
+    const { manuscriptRead, trashNote } = await thesisOpen(() => Promise.reject(new Error("manifest write failed")));
+    await trashChapter(trashNote);
+    expect(await screen.findByShadowText(/manifest write failed/)).toBeTruthy();
+    await waitFor(() => expect(manuscriptRead).toHaveBeenCalledTimes(2));
+    expect(await screen.findByShadowText(/^Na lixeira/)).toBeTruthy();
+  });
+
+  it("is read again when another device trashed the chapter", async () => {
+    const { manuscriptRead, trashedElsewhere } = await thesisOpen();
+    trashedElsewhere();
     await waitFor(() => expect(manuscriptRead).toHaveBeenCalledTimes(2));
     expect(await screen.findByShadowText(/^Na lixeira/)).toBeTruthy();
   });
@@ -381,20 +432,17 @@ describe("the library view in the workspace", () => {
 
   it("counts again the PDFs a sync brought, though no note changed", async () => {
     const { api: base, libraryList } = library();
-    let emit: (e: SyncEvent) => void = () => undefined;
+    const sync = syncFeed();
     const api = fakeApi({
       ...(base as unknown as Partial<Api>),
-      onSync: (cb: (e: SyncEvent) => void) => {
-        emit = cb;
-        return Promise.resolve(() => undefined);
-      },
+      onSync: sync.onSync,
     } as Partial<Api>);
     render(<App api={api} />);
     fireEvent.click(await screen.findByShadowRole("button", { name: "Ver como biblioteca" }));
     expect(await screen.findByShadowRole("button", { name: "Artigo da subpasta" })).toBeTruthy();
     await waitFor(() => expect(screen.queryByShadowLabelText("Lendo os artigos…")).toBeNull());
     const before = libraryList.mock.calls.length;
-    act(() => emit({ kind: "changes", notes: [], tree: false, shares: false, errors: [], attachments: ["nc"], incoming: [] }));
+    sync.changes({ attachments: ["nc"] });
     await waitFor(() => expect(libraryList.mock.calls.length).toBeGreaterThan(before));
   });
 
@@ -480,17 +528,14 @@ describe("covers in the note list", () => {
 
   it("draws each note's cover once per version, and again only for the note that changed", async () => {
     let list = [note, other];
-    let emit: (e: SyncEvent) => void = () => undefined;
+    const sync = syncFeed();
     const covers = vi.fn((ids: string[]) => Promise.resolve(ids.filter((id) => id === "n1").map((id) => drawn(id, `<p>v${list[0].updated_at}</p>`))));
     const { api: base } = vault(() => Promise.resolve(list));
     const api = fakeApi({
       ...(base as unknown as Partial<Api>),
       notes: () => Promise.resolve(list),
       covers,
-      onSync: (cb: (e: SyncEvent) => void) => {
-        emit = cb;
-        return Promise.resolve(() => undefined);
-      },
+      onSync: sync.onSync,
     } as Partial<Api>);
     render(<App api={api} />);
     await waitFor(() => expect(screen.getAllByShadowTestId("cover-thumb")).toHaveLength(1));
@@ -500,7 +545,7 @@ describe("covers in the note list", () => {
     // The same list read again draws nothing; a note changed elsewhere is
     // the only one drawn again.
     list = [{ ...note, updated_at: 2 }, other];
-    act(() => emit({ kind: "changes", notes: ["n1"], tree: false, shares: false, errors: [], attachments: [], incoming: [] }));
+    sync.changes({ notes: ["n1"] });
     await waitFor(() => expect(covers).toHaveBeenCalledTimes(2));
     expect(covers.mock.calls[1][0]).toEqual(["n1"]);
     await new Promise((r) => setTimeout(r, 30));
@@ -509,7 +554,7 @@ describe("covers in the note list", () => {
 
   it("never shows covers a slower, older drawing brings after a newer one", async () => {
     let list = [note];
-    let emit: (e: SyncEvent) => void = () => undefined;
+    const sync = syncFeed();
     let first: (c: ReturnType<typeof drawn>[]) => void = () => undefined;
     const covers = vi
       .fn()
@@ -520,15 +565,12 @@ describe("covers in the note list", () => {
       ...(base as unknown as Partial<Api>),
       notes: () => Promise.resolve(list),
       covers,
-      onSync: (cb: (e: SyncEvent) => void) => {
-        emit = cb;
-        return Promise.resolve(() => undefined);
-      },
+      onSync: sync.onSync,
     } as Partial<Api>);
     render(<App api={api} />);
     await waitFor(() => expect(covers).toHaveBeenCalledTimes(1));
     list = [{ ...note, updated_at: 2 }];
-    act(() => emit({ kind: "changes", notes: ["n1"], tree: false, shares: false, errors: [], attachments: [], incoming: [] }));
+    sync.changes({ notes: ["n1"] });
     await waitFor(() => expect(covers).toHaveBeenCalledTimes(2));
     const page = async () => (await screen.findByShadowTestId("cover-thumb")).shadowRoot!.querySelector(".qn-cover-page")!;
     await waitFor(async () => expect((await page()).textContent).toBe("nova"));

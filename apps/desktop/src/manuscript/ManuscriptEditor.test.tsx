@@ -180,6 +180,42 @@ describe("manuscript note editor", () => {
     expect(onChapterMade).not.toHaveBeenCalled();
   });
 
+  it("lists a chapter's note left in the folder when it could not be linked nor trashed", async () => {
+    const left = { code: "chapter_left", params: { title: "Resultados" }, cause: { code: "wrong_password" } };
+    const manuscriptAddChapter = vi.fn(() => Promise.reject(left));
+    const { onChapterMade } = show({ manuscriptAddChapter });
+    await newChapter("Resultados");
+    const dialog = await findDialog("Novo capítulo");
+    expect(await within(dialog).findByShadowText(/não pôde ir para a lixeira/)).toBeTruthy();
+    // The note exists, loose in the folder: the note list reads it again.
+    expect(onChapterMade).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets a chapter asked for before a cancel touch only that opening of the dialog", async () => {
+    let answer: (e: unknown) => void = () => {};
+    const manuscriptAddChapter = vi.fn(
+      () =>
+        new Promise<NoteSummary>((_, reject) => {
+          answer = reject;
+        }),
+    );
+    show({ manuscriptAddChapter });
+    await newChapter("Resultados");
+    await waitFor(() => expect(manuscriptAddChapter).toHaveBeenCalled());
+    // Cancelled while the vault works, then opened again for another title.
+    fireEvent.click(within(await findDialog("Novo capítulo")).getByShadowRole("button", { name: "Cancelar" }));
+    await waitFor(() => expect(screen.queryByShadowRole("dialog", { name: "Novo capítulo" })).toBeNull());
+    await press("Novo capítulo");
+    const again = await findDialog("Novo capítulo");
+    type(again, "Título do capítulo", "Discussão");
+    // The first chapter fails late: the new opening shows nothing of it.
+    answer(new Error("disk busy"));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(within(again).queryByShadowText(/disk busy/)).toBeNull();
+    expect((within(again).getByShadowLabelText("Título do capítulo") as HTMLInputElement).value).toBe("Discussão");
+    expect((within(again).getByShadowRole("button", { name: "Criar capítulo" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it("offers to read the manuscript again when the read after a new chapter failed", async () => {
     const manuscriptAddChapter = vi.fn(() => Promise.resolve(note("n9", "Resultados")));
     let reads = 0;

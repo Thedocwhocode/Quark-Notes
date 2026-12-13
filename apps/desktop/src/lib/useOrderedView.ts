@@ -64,6 +64,15 @@ export function useOrderedView<V, Op>({
   // the vault (a chapter made, another device's change), so the editor
   // offers to read it again. A read that shows what it read clears it.
   const [stale, setStale] = useState(false);
+  // The error text a failed read put on screen, while nothing else has
+  // replaced it: a later read that succeeds takes that text off, but never
+  // a save's error, a refusal or an editor's own message shown since.
+  const readFailure = useRef<string | null>(null);
+  /** Shows `text` (or clears the notice), as anyone but a read. */
+  const showError = useCallback((text: string | null) => {
+    readFailure.current = null;
+    setError(text);
+  }, []);
   const writer = useRef<OrderedWriter<Op> | null>(null);
   const alive = useRef(true);
   // Counts loads started, so only the newest may show what it read: reads
@@ -99,17 +108,20 @@ export function useOrderedView<V, Op>({
         if (!noteSaves.busy(noteId) && noteSaves.version(noteId) === before) {
           setView(fresh);
           setStale(false);
+          if (readFailure.current !== null) showError(null);
           return true;
         }
       }
     } catch (e) {
       if (alive.current && mine === loads.current) {
-        setError(errorText(e));
+        const text = errorText(e);
+        setError(text);
+        readFailure.current = text;
         setStale(true);
       }
       return false;
     }
-  }, [read, noteId]);
+  }, [read, noteId, showError]);
 
   useEffect(() => {
     alive.current = true;
@@ -124,7 +136,7 @@ export function useOrderedView<V, Op>({
         noteSaves.refuse(noteId);
         // A writer left behind by another note shows nothing on this one.
         if (writer.current !== w) return;
-        setError(errorText(e));
+        showError(errorText(e));
         void load();
       },
     );
@@ -136,7 +148,7 @@ export function useOrderedView<V, Op>({
       // Its queued changes still go out; it leaves the note's list once done.
       noteSaves.leave(noteId, w);
     };
-  }, [apply, noteId, onSummary, load]);
+  }, [apply, noteId, onSummary, load, showError]);
 
   useEffect(() => {
     if (remoteVersion > 0) void load();
@@ -146,12 +158,12 @@ export function useOrderedView<V, Op>({
   const write = useCallback(
     (ops: Op[]) => {
       if (ops.length === 0) return;
-      setError(null);
+      showError(null);
       setView((v) => (v ? ops.reduce(applyOp, v) : v));
       noteSaves.pushed(noteId);
       writer.current?.push(ops);
     },
-    [applyOp, noteId],
+    [applyOp, noteId, showError],
   );
 
   /** Resolves once every change made so far is stored, by this editor or
@@ -175,6 +187,7 @@ export function useOrderedView<V, Op>({
 
   // `reload` reads the note from the vault again, as when the vault
   // changed it outside this editor (a reading the model wrote); `true`
-  // once shown. `stale` is true while the newest read failed.
-  return { view, error, setError, write, flush, refused, discard, reload: load, stale };
+  // once shown, and the failed read's error, if still shown, goes with
+  // it. `stale` is true while the newest read failed.
+  return { view, error, setError: showError, write, flush, refused, discard, reload: load, stale };
 }

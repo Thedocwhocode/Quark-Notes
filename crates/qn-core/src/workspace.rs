@@ -168,6 +168,10 @@ pub struct Workspace {
     /// Makes the next move of a note to the trash fail.
     #[cfg(test)]
     pub(crate) fail_trash: bool,
+    /// Makes the next move of a note to the trash fail after its trash
+    /// mark is stored, as a failed write of the manifest's copy would.
+    #[cfg(test)]
+    pub(crate) fail_trash_mirror: bool,
     /// Passage vectors kept in memory after the first semantic search.
     pub(crate) vectors: Option<crate::semantic::VectorCache>,
     /// A key arrived outside the sync session (an accepted invite): the
@@ -386,6 +390,8 @@ impl Workspace {
             fail_kept_reread: false,
             #[cfg(test)]
             fail_trash: false,
+            #[cfg(test)]
+            fail_trash_mirror: false,
             vectors: None,
             unpark_wanted: false,
             reread_wanted: Default::default(),
@@ -1053,6 +1059,10 @@ impl Workspace {
         let mut row = self.store.note(id)?;
         row.trashed_at = Some(now_ms());
         self.store.put_note(&row)?;
+        #[cfg(test)]
+        if std::mem::take(&mut self.fail_trash_mirror) {
+            return Err(CoreError::Invalid("test: trash mirror".into()));
+        }
         self.mirror_note(id)?;
         Ok(row.into())
     }

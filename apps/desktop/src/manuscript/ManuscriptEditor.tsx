@@ -17,7 +17,7 @@
 // binder order into one bound volume.
 import { useCallback, useMemo, useState } from "react";
 import { Alert, Button, Icon, IconButton, Progress, Tooltip } from "../ui";
-import { useT } from "../i18n";
+import { isAppMessage, useT } from "../i18n";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import { newId } from "../lib/newId";
@@ -85,6 +85,9 @@ export function ManuscriptEditor({
     try {
       await api.manuscriptAddChapter(noteId, newId(), title, 1);
     } catch (e) {
+      // The chapter was not linked, but its note stayed in the folder (the
+      // trash failed too): the note list must show it, to open or delete.
+      if (isAppMessage(e) && e.code === "chapter_left") onChapterMade?.();
       return errorText(e);
     }
     onChapterMade?.();

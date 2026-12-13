@@ -158,8 +158,11 @@ export function CodeEditor({
     };
   }, [api, noteId, opened]);
 
-  // Another device changed the code: bring in only the difference.
-  useRemoteText(
+  // Another device changed the code: bring in only the difference. The
+  // body has its own read, apart from the language and the title: asking
+  // to read the note again retries both, and the warning stays until both
+  // have been read.
+  const body = useRemoteText(
     remoteVersion,
     () => api.readNote(noteId),
     cm,
@@ -264,7 +267,12 @@ export function CodeEditor({
         refused={refused}
         refusedText={t("code:refused")}
         onDiscard={() => void discard()}
-       stale={stale} onReload={() => void reload()} />
+        stale={stale || body.behind}
+        onReload={() => {
+          body.retry();
+          void reload();
+        }}
+      />
       {recovery.stuck && <ReloadNotice onRetry={recovery.recover} />}
       {/* The editor's box stays the first child either way, so switching the
           language never rebuilds the editor. */}

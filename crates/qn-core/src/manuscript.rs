@@ -203,8 +203,8 @@ struct Model {
     sections: HashMap<String, Section>,
     /// Ids taken out for good (tombstones), never reused.
     gone: HashSet<String>,
-    /// Live sections hidden because an earlier one in reading order holds
-    /// the same note (two devices added it at once under different ids),
+    /// Live sections hidden because one with a lower id holds the same
+    /// note (two devices added it at once under different ids),
     /// by id, with their note: they neither show nor count, their ids are
     /// never reused, and taking the note out takes them out too.
     shadowed: HashMap<String, String>,
@@ -254,18 +254,31 @@ impl Model {
     }
 
     /// Keeps one section per note: when two devices added the same note
-    /// at once, each under its own id, both arrive. The first in reading
-    /// order stays, as if the second add had been refused the way one
+    /// at once, each under its own id, both arrive. The one with the
+    /// lowest id stays, as if the other add had been refused the way one
     /// device refuses it; the others are set aside in `shadowed`, so the
     /// note is counted and exported once and every device keeps the same.
+    /// The id, not the place, picks it: ids never change, so a move of
+    /// the section shown (which writes only its own rank) keeps it shown,
+    /// with its level, goal and new place, instead of bringing a hidden
+    /// repeat back at the old place.
     fn shadow_repeats(&mut self) {
-        let mut seen = HashSet::new();
-        for (id, _) in self.order() {
-            let note = &self.sections[&id].note;
-            if !seen.insert(note.clone()) {
-                let s = self.sections.remove(&id).expect("listed by order");
-                self.shadowed.insert(id, s.note);
+        let mut kept: HashMap<&str, &str> = HashMap::new();
+        for (id, s) in &self.sections {
+            let lowest = kept.entry(s.note.as_str()).or_insert(id.as_str());
+            if id.as_str() < *lowest {
+                *lowest = id.as_str();
             }
+        }
+        let hidden: Vec<String> = self
+            .sections
+            .iter()
+            .filter(|(id, s)| kept[s.note.as_str()] != id.as_str())
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in hidden {
+            let s = self.sections.remove(&id).expect("listed above");
+            self.shadowed.insert(id, s.note);
         }
     }
 
@@ -426,11 +439,12 @@ fn prose_lines(text: &str) -> impl Iterator<Item = (&str, bool)> {
 /// Whether `c` is written without spaces between words, so each one
 /// counts as a word, as word processors count Chinese and Japanese: the
 /// CJK ideographs (with their extensions and compatibility forms) and the
-/// kana. Hangul is left out: Korean puts spaces between words.
+/// kana, halfwidth katakana included. Hangul is left out: Korean puts spaces between words.
 fn counts_alone(c: char) -> bool {
     matches!(
         c,
         '\u{3040}'..='\u{30FF}'
+            | '\u{FF65}'..='\u{FF9F}'
             | '\u{3400}'..='\u{4DBF}'
             | '\u{4E00}'..='\u{9FFF}'
             | '\u{F900}'..='\u{FAFF}'
@@ -653,15 +667,36 @@ impl Workspace {
                     .map_err(|e| (e, made.clone()))
                     .map(|_| made)
             }
-            Err(e) => Err((e, chapter)),
+            // The text may be stored even so (only the summary failed),
+            // but the note's title as last known is still empty: name it
+            // by the title asked for, so the person can find it.
+            Err(e) => Err((
+                e,
+                NoteSummary {
+                    title: title.trim().to_owned(),
+                    ..chapter
+                },
+            )),
         };
         linked.map_err(|(e, note)| match self.trash_note(&note.id) {
             Ok(_) => e,
+            // The trash can fail after its mark is stored (writing the
+            // manifest's copy failed): the note is in the trash all the
+            // same, not loose in the folder, so it is not named as left.
+            Err(_) if self.is_trashed(&note.id) => e,
             Err(_) => CoreError::ChapterLeft {
                 cause: Box::new(e),
                 left: LeftNote::from(&note),
             },
         })
+    }
+
+    /// Whether note `id` is stored as in the trash; a note that cannot be
+    /// read counts as not.
+    fn is_trashed(&self, id: &str) -> bool {
+        self.store
+            .note(id)
+            .is_ok_and(|row| row.trashed_at.is_some())
     }
 
     /// Manuscript `id` put together as one Quarkdown text for export: each
@@ -893,6 +928,8 @@ mod tests {
         assert_eq!(word_count("我爱写作"), 4);
         assert_eq!(word_count("我爱Rust语言。"), 5);
         assert_eq!(word_count("ひらがな カタカナ"), 8);
+        // Halfwidth katakana, as older Japanese systems wrote it.
+        assert_eq!(word_count("ｶｷ"), 2);
         // Korean writes spaces between words: each run is one word.
         assert_eq!(word_count("한국어 문장"), 2);
         assert_eq!(word_count("# 第一章\n\n**重要**"), 5);
@@ -946,7 +983,7 @@ mod tests {
             built::<Model>(&[add("a", "n0", None), add("y", "n1", Some("a"))]).unwrap();
         edits.extend(theirs);
         let mut m = Model::read(&stored(&edits));
-        // The first in reading order stays (same rank: the lower id).
+        // The lower id stays.
         let order: Vec<String> = m.order().into_iter().map(|(id, _)| id).collect();
         assert_eq!(order, ["a", "x"]);
         assert_eq!(m.shadowed.get("y").map(String::as_str), Some("n1"));
@@ -964,6 +1001,38 @@ mod tests {
         let left: Vec<String> = after.order().into_iter().map(|(id, _)| id).collect();
         assert_eq!(left, ["a"]);
         assert!(after.shadowed.is_empty());
+    }
+
+    #[test]
+    fn a_repeat_stays_hidden_after_the_section_shown_moves() {
+        // Note n1 came in twice at once, as x on one device and y on the
+        // other, at the same place; b came after it on the first device.
+        let (_, mut edits) = built::<Model>(&[
+            add("a", "n0", None),
+            add("x", "n1", Some("a")),
+            add("b", "n2", Some("x")),
+        ])
+        .unwrap();
+        let (_, theirs) =
+            built::<Model>(&[add("a", "n0", None), add("y", "n1", Some("a"))]).unwrap();
+        edits.extend(theirs);
+        // x is shown and moves after b: only x's rank is written.
+        let mut m = Model::read(&stored(&edits));
+        let mut e = Edits::new();
+        m.apply(
+            &ManuscriptOp::MoveSection {
+                id: "x".into(),
+                after: Some("b".into()),
+            },
+            &mut e,
+        )
+        .unwrap();
+        edits.extend(e);
+        // Read again, x stays shown at its new place; y stays hidden.
+        let after = Model::read(&stored(&edits));
+        let order: Vec<String> = after.order().into_iter().map(|(id, _)| id).collect();
+        assert_eq!(order, ["a", "b", "x"]);
+        assert_eq!(after.shadowed.get("y").map(String::as_str), Some("n1"));
     }
 
     /// A vault with an empty manuscript; gives its id.
@@ -986,6 +1055,16 @@ mod tests {
         assert!(w.summaries_owed.contains(&id));
     }
 
+    /// Checks that `err` names a chapter's note left loose in the folder
+    /// (not in the trash) under `title`.
+    fn named_as_left(w: &Workspace, err: CoreError, title: &str) {
+        let CoreError::ChapterLeft { left, .. } = err else {
+            panic!("{err:?}");
+        };
+        assert_eq!(left.title, title);
+        assert!(w.store.note(&left.id).unwrap().trashed_at.is_none());
+    }
+
     #[test]
     fn a_chapter_not_linked_goes_to_the_trash_or_is_named() {
         let (_d, mut w, id) = vault_with_a_manuscript();
@@ -999,12 +1078,35 @@ mod tests {
             .manuscript_add_chapter(&id, "c2", "Métodos", 1)
             .unwrap_err();
         w.fail_owed_writes = false;
-        let CoreError::ChapterLeft { left, .. } = err else {
-            panic!("{err:?}");
-        };
-        assert_eq!(left.title, "Métodos");
-        assert!(w.store.note(&left.id).unwrap().trashed_at.is_none());
+        named_as_left(&w, err, "Métodos");
         assert!(w.manuscript_read(&id).unwrap().sections.is_empty());
+    }
+
+    #[test]
+    fn a_chapter_trashed_before_the_manifest_failed_is_not_named_as_left() {
+        let (_d, mut w, id) = vault_with_a_manuscript();
+        // The link fails; the trash stores its mark, then fails.
+        w.fail_owed_writes = true;
+        w.fail_trash_mirror = true;
+        let err = w
+            .manuscript_add_chapter(&id, "c1", "Revisão", 1)
+            .unwrap_err();
+        w.fail_owed_writes = false;
+        assert!(!matches!(err, CoreError::ChapterLeft { .. }), "{err:?}");
+        assert_eq!(w.trashed().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_chapter_whose_summary_failed_is_named_by_the_title_asked_for() {
+        let (_d, mut w, id) = vault_with_a_manuscript();
+        // The heading is written but its summary can't be remade, and the
+        // trash fails too: the note left still carries the title asked for.
+        w.fail_summarize = true;
+        w.fail_trash = true;
+        let err = w
+            .manuscript_add_chapter(&id, "c1", "  Métodos ", 1)
+            .unwrap_err();
+        named_as_left(&w, err, "Métodos");
     }
 
     #[test]

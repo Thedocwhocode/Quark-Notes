@@ -56,6 +56,28 @@ describe("useOrderedView", () => {
     expect(result.current.view).toBe("new");
   });
 
+  it("takes a failed read's error off once a retry reads the note, but not a save's error", async () => {
+    const read = vi
+      .fn<(id: string) => Promise<string>>()
+      .mockResolvedValueOnce("")
+      .mockRejectedValueOnce(new Error("The vault is locked."))
+      .mockResolvedValue("b");
+    const apply = vi.fn().mockRejectedValueOnce(new Error("no")).mockResolvedValue(summary);
+    const result = await mounted(read, apply);
+    await act(() => result.current.reload());
+    expect(result.current.error).toBe("The vault is locked.");
+    expect(result.current.stale).toBe(true);
+    // The retry reads the note: the stale notice and its error both go.
+    await act(() => result.current.reload());
+    expect(result.current.stale).toBe(false);
+    expect(result.current.error).toBeNull();
+    // A refused save's error stays through the read that follows it.
+    act(() => result.current.write(["a"]));
+    await waitFor(() => expect(result.current.error).toBe("no"));
+    await act(() => result.current.reload());
+    expect(result.current.error).toBe("no");
+  });
+
   it("says when a change was refused while a flush waited, until it is discarded", async () => {
     const read = vi.fn(() => Promise.resolve(""));
     const apply = vi.fn().mockRejectedValueOnce(new Error("no")).mockResolvedValue(summary);

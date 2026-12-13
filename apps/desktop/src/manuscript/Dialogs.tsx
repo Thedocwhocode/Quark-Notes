@@ -76,7 +76,8 @@ export function GoalDialog({
 /** The dialog that names a new chapter, open while `open`. `onMake` gets
  * the title on one line, trimmed, writes the chapter and resolves to an
  * error text, or null once the chapter exists: the dialog closes only
- * then, so a failed chapter keeps its title on screen with the reason. */
+ * then, so a failed chapter keeps its title on screen with the reason.
+ * The answer counts only in the opening that asked for it. */
 export function ChapterDialog({
   open,
   onClose,
@@ -90,10 +91,17 @@ export function ChapterDialog({
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
+  // Which opening of the dialog this is: each open and each close counts
+  // one more. A chapter asked for in one opening finishes in that opening
+  // only; should the person cancel and open the dialog again meanwhile,
+  // the late answer neither closes the new one nor shows its error there.
+  const opening = useRef(0);
   useEffect(() => {
+    opening.current += 1;
     if (open) {
       setTitle("");
       setFailed(null);
+      setBusy(false);
     }
   }, [open]);
   // A pasted line break or tab becomes a space: the vault refuses them in
@@ -103,7 +111,9 @@ export function ChapterDialog({
     if (!clean || busy) return;
     setBusy(true);
     setFailed(null);
+    const mine = opening.current;
     const err = await onMake(clean);
+    if (opening.current !== mine) return;
     setBusy(false);
     if (err === null) onClose();
     else setFailed(err);

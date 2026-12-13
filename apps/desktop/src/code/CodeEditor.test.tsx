@@ -193,6 +193,40 @@ describe("code note editor", { timeout: 20_000 }, () => {
     expect(screen.queryByShadowRole("button", { name: "Reler a nota" })).toBeNull();
   });
 
+  it("reads the code again with the note after another device's change, and warns until the code is back", async () => {
+    // After the change, the note's details and its code both fail to read.
+    let detailsFail = true;
+    let codeFails = true;
+    const codeRead = vi
+      .fn()
+      .mockResolvedValueOnce(NOTE)
+      .mockImplementation(() => (detailsFail ? Promise.reject(new Error("sem disco")) : Promise.resolve(NOTE)));
+    const readNote = vi.fn(() =>
+      codeFails ? Promise.reject(new Error("sem disco")) : Promise.resolve({ note: summary, body: "novo\n", version: "v2" }),
+    );
+    const api = fakeApi({ codeRead, codeApply: vi.fn(() => Promise.resolve(summary)), readNote });
+    const onSummary = vi.fn();
+    const at = (remote: number) => (
+      <ApiContext.Provider value={api}>
+        <CodeEditor noteId="c1" onSummary={onSummary} remoteVersion={remote} />
+      </ApiContext.Provider>
+    );
+    const r = render(at(0));
+    const editor = await cm();
+    r.rerender(at(1));
+    const again = () => screen.findByShadowRole("button", { name: "Reler a nota" });
+    // Only the details read now: the code is still behind, so the warning stays.
+    detailsFail = false;
+    fireEvent.click(await again());
+    await waitFor(() => expect(readNote).toHaveBeenCalledTimes(2));
+    expect(await again()).toBeTruthy();
+    // Both read: the other device's code is on screen and the warning goes.
+    codeFails = false;
+    fireEvent.click(await again());
+    await waitFor(() => expect(editor.state.doc.toString()).toBe("novo\n"));
+    await waitFor(() => expect(screen.queryByShadowRole("button", { name: "Reler a nota" })).toBeNull());
+  });
+
   it("leaves the code plain when the picked language's grammar fails to load", async () => {
     const { container } = show();
     const editor = await cm();

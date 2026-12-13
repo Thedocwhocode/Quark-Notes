@@ -21,10 +21,29 @@ enum Open {
     Display,
 }
 
+/// How many columns `line` is indented (a tab reaches the next multiple
+/// of four), as the renderer counts them.
+fn indent_cols(line: &str) -> usize {
+    line.chars()
+        .take_while(|c| *c == ' ' || *c == '\t')
+        .fold(0, |cols, c| {
+            if c == '\t' {
+                cols + 4 - cols % 4
+            } else {
+                cols + 1
+            }
+        })
+}
+
 /// A code fence's mark and length, and the words after it, when `line` is
-/// one (three or more backticks or tildes; a backtick fence whose words
-/// hold a backtick is inline code instead, as Markdown reads it).
+/// one (three or more backticks or tildes, indented at most three columns;
+/// a backtick fence whose words hold a backtick is inline code instead, as
+/// Markdown reads it). A fence indented four columns or more is a line of
+/// text, so it neither opens nor closes a block.
 fn code_fence(line: &str) -> Option<(char, usize, &str)> {
+    if indent_cols(line) > 3 {
+        return None;
+    }
     let t = line.trim();
     let ch = t.chars().next().filter(|c| *c == '`' || *c == '~')?;
     let n = t.chars().take_while(|c| *c == ch).count();
@@ -35,7 +54,7 @@ fn code_fence(line: &str) -> Option<(char, usize, &str)> {
 /// The block a fence line opens, when `line` opens one.
 fn opens(line: &str) -> Option<Open> {
     let t = line.trim();
-    if let Some((ch, n, _)) = code_fence(t) {
+    if let Some((ch, n, _)) = code_fence(line) {
         Some(Open::Code(ch, n))
     } else if t.starts_with("$$$") {
         Some(Open::Formula)
@@ -51,7 +70,7 @@ fn closes(open: Open, line: &str) -> bool {
     let t = line.trim();
     match open {
         Open::Code(ch, n) => {
-            code_fence(t).is_some_and(|(c, m, rest)| c == ch && m >= n && rest.is_empty())
+            code_fence(line).is_some_and(|(c, m, rest)| c == ch && m >= n && rest.is_empty())
         }
         Open::Formula => t.starts_with("$$$"),
         Open::Display => t == "$$",
@@ -120,6 +139,16 @@ mod tests {
         assert_eq!(marks("$$$ \nx^2\n$$$ {#eq-1}\ny"), "0001");
         // `$$` inside a formula is part of it.
         assert_eq!(marks("$$$\n$$\nx\n$$$\ny"), "00001");
+    }
+
+    #[test]
+    fn a_fence_indented_four_columns_is_a_line_of_text() {
+        // Inside a block, it does not close it; the real closer does.
+        assert_eq!(marks("```\n    ```\n# code\n```\nprose"), "00001");
+        // A tab is four columns too; up to three spaces still count.
+        assert_eq!(marks("```\n\t```\nx\n   ```\ny"), "00001");
+        // Outside a block, it opens nothing.
+        assert_eq!(marks("    ```\nprose"), "11");
     }
 
     #[test]

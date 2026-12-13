@@ -352,6 +352,15 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   // or a collaborator changed.
   const loadNotesRef = useRef(loadNotes);
   loadNotesRef.current = loadNotes;
+  // A trash or a restore stores the note's new state before it writes the
+  // manifest's copy: when that last step fails, the note has moved all
+  // the same. So the list and the notes that show others read again, and
+  // only then is the error shown.
+  const movedThenFailed = (e: unknown) => {
+    sourcesMoved();
+    void loadNotesRef.current();
+    fail(e);
+  };
   // A note's article record was filled: its open editor reads the new text,
   // as after a change from another device, and the list its new title.
   const recordChanged = useCallback((id: string) => {
@@ -418,6 +427,10 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           api.folders().then(setFolders, () => undefined);
           setReadOnly({});
           setMembersVersion((v) => v + 1);
+          // A note trashed or restored on another device changes the tree
+          // only, not the note: a manuscript or a matrix showing it reads
+          // itself again all the same.
+          sourcesMoved();
         }
         if (e.tree || e.notes.length > 0) {
           void loadNotesRef.current();
@@ -857,13 +870,13 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
               setOpenNote(null);
             }
             return loadNotes();
-          }, fail)
+          }, movedThenFailed)
         }
         onRestore={(n) =>
           api.restoreNote(n.id).then(() => {
             sourcesMoved();
             return loadNotes();
-          }, fail)
+          }, movedThenFailed)
         }
         onPurge={(note) => setDialog({ kind: "purge", note })}
       />
