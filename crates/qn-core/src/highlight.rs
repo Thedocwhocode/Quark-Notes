@@ -357,7 +357,7 @@ impl Workspace {
             .canvas_put(&format!("{HIGHLIGHT_PREFIX}{}", mark.id), &json)?;
         // Once stored, the mark is kept even if the note's title could not
         // be remade: the note it points at must not go to the trash then.
-        self.after_change_kept(owner, update)
+        self.after_change_kept(owner, update).map(drop)
     }
 }
 

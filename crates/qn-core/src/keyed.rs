@@ -401,7 +401,12 @@ impl Workspace {
     /// Like `apply_keyed`, but done once the change is stored: a title or
     /// search text that could not be remade stays owed instead of failing
     /// a write that landed. An error here always means nothing was stored.
-    pub(crate) fn apply_keyed_kept<N: KeyedNote>(&mut self, id: &str, ops: &[N::Op]) -> Result<()> {
+    /// Gives the note's new summary when it was remade with the write.
+    pub(crate) fn apply_keyed_kept<N: KeyedNote>(
+        &mut self,
+        id: &str,
+        ops: &[N::Op],
+    ) -> Result<Option<NoteSummary>> {
         let update = self.keyed_update::<N>(id, ops)?;
         self.after_change_kept(id, update)
     }

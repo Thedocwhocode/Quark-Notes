@@ -61,6 +61,7 @@ export function TitleField({
       className={className}
       value={draft}
       readOnly={readOnly}
+      aria-required={required || undefined}
       maxLength={maxLength}
       placeholder={placeholder}
       aria-label={label}

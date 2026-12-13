@@ -191,6 +191,8 @@ describe("screening note editor", () => {
     const { screeningApply } = show({}, false, withReasons);
     await openTab(/^Motivos/);
     const field = (await screen.findByShadowLabelText("Motivo 1")) as HTMLInputElement;
+    // Assistive technology is told the label cannot be left blank.
+    expect(field.getAttribute("aria-required")).toBe("true");
     fireEvent.focus(field);
     fireEvent.change(field, { target: { value: "   " } });
     fireEvent.blur(field);

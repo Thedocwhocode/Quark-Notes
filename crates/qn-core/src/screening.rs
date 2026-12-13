@@ -51,8 +51,14 @@ use crate::sheet::{Cell, csv, xml};
 
 /// Most searches a screening holds.
 pub const MAX_SCREENING_SOURCES: usize = 50;
-/// Most records a screening holds: several large searches.
+/// Most records a screening shows (those its live searches found):
+/// several large searches.
 pub const MAX_SCREENING_RECORDS: usize = 10_000;
+/// Most records a screening keeps, those of removed searches included
+/// (kept with their decisions, as a search imported elsewhere may still
+/// find them): twice what it shows, so a removed search leaves room to
+/// import its correction, while the note stays bounded.
+const MAX_KEPT_RECORDS: usize = 2 * MAX_SCREENING_RECORDS;
 /// Most reasons for excluding.
 pub const MAX_SCREENING_REASONS: usize = 40;
 /// Longest title, in characters.
@@ -352,6 +358,15 @@ pub enum ScreeningOp {
         source: String,
         record: String,
     },
+    /// Record `record`, kept without a DOI, learns its DOI `doi`: an
+    /// import found it under that DOI, or its article note has it now. So
+    /// a later copy with another DOI is never taken for it. Only the app
+    /// writes it.
+    #[serde(skip_deserializing)]
+    LearnDoi {
+        record: String,
+        doi: String,
+    },
 }
 
 /// A search as read from the element map.
@@ -384,8 +399,13 @@ pub struct Cite {
     pub key: String,
     pub year: Option<i32>,
     pub doi: String,
-    /// The title key ([`qn_cite::Reference::title_key`]).
+    /// The title key ([`qn_cite::Reference::title_key`]) as an identity
+    /// (see [`ident`]).
     pub work: String,
+    /// The normalized DOI as an identity (see [`ident`]); empty for a
+    /// copy without one, or one stored before it was kept (then read
+    /// from `doi`).
+    pub doi_key: String,
 }
 
 /// `s` on one line and at most `max` characters.
@@ -397,6 +417,25 @@ fn clip(s: &str, max: usize) -> String {
         .collect()
 }
 
+/// `s` (a DOI or a title key) as an identity of at most `max`
+/// characters: itself on one line when it fits, else `#` and a hash of
+/// the whole. Cutting it would make two long values that share their
+/// start one work, like two books told apart by their first page only.
+fn ident(s: &str, max: usize) -> String {
+    let line = clip(s, usize::MAX);
+    if line.chars().count() <= max {
+        line
+    } else {
+        format!("#{}", qn_crypto::file_fingerprint(line.as_bytes()))
+    }
+}
+
+/// The identity of DOI `doi` as written anywhere: normalized, then
+/// bounded, so two spellings of one DOI are one.
+fn doi_ident(doi: &str) -> Option<String> {
+    qn_cite::normalize_doi(doi).map(|d| ident(&d, MAX_CITE_FIELD))
+}
+
 impl Cite {
     /// What a record keeps of reference `r`.
     fn of(r: &qn_cite::Reference) -> Self {
@@ -405,7 +444,11 @@ impl Cite {
             key: r.usable_key().unwrap_or_default().to_owned(),
             year: r.issued.map(|d| d.year),
             doi: r.doi.clone(),
-            work: r.title_key().unwrap_or_default(),
+            work: r
+                .title_key()
+                .map(|t| ident(&t, MAX_CITE_WORK))
+                .unwrap_or_default(),
+            doi_key: doi_ident(&r.doi).unwrap_or_default(),
         }
         .clipped()
     }
@@ -418,14 +461,17 @@ impl Cite {
             key: clip(&self.key, MAX_CITE_FIELD),
             year: self.year,
             doi: clip(&self.doi, MAX_CITE_FIELD),
+            // An identity made by `ident` fits as it is.
             work: clip(&self.work, MAX_CITE_WORK),
+            doi_key: clip(&self.doi_key, MAX_CITE_FIELD),
         }
     }
 
     /// The work this copy is of.
     fn work(&self) -> WorkKey {
+        let doi = Some(self.doi_key.clone()).filter(|d| !d.is_empty());
         WorkKey {
-            doi: qn_cite::normalize_doi(&self.doi),
+            doi: doi.or_else(|| doi_ident(&self.doi)),
             title: Some(self.work.clone()).filter(|w| !w.is_empty()),
         }
     }
@@ -451,20 +497,11 @@ struct WorkKey {
 }
 
 impl WorkKey {
-    /// The work reference `r` is a copy of, the title key cut as a
-    /// record's is.
+    /// The work reference `r` is a copy of, as a record keeps it.
     fn of(r: &qn_cite::Reference) -> Self {
         Self {
-            doi: qn_cite::normalize_doi(&r.doi),
-            title: r.title_key().map(|t| clip(&t, MAX_CITE_WORK)),
-        }
-    }
-
-    /// The DOI, or the title key without one ([`qn_cite::Reference::fingerprint`]).
-    fn print(&self) -> Option<String> {
-        match &self.doi {
-            Some(doi) => Some(format!("doi:{doi}")),
-            None => self.title.clone(),
+            doi: doi_ident(&r.doi),
+            title: r.title_key().map(|t| ident(&t, MAX_CITE_WORK)),
         }
     }
 }
@@ -498,6 +535,8 @@ struct Model {
     /// worked out when a decision first needs them in a save, and again
     /// after a change to the records.
     twins: Option<Twins>,
+    /// How many records live searches keep (see [`Model::live_count`]).
+    lives: Option<usize>,
 }
 
 /// The records that repeat another, read both ways round, like a guest
@@ -518,55 +557,114 @@ impl Twins {
     }
 }
 
-/// The works an import has seen, each with what stands for it (a note,
-/// or nothing), to tell whether a reference is one of them: the same
-/// DOI, or the same title, year and first author when one of the two
-/// copies has no DOI, as databases often leave it out. Two copies with
-/// different DOIs stay two works.
+/// Copies sorted into works, each work with what stands for it (a
+/// record, a note), to tell whether another copy is one of them: the same
+/// DOI, or the same title, year and first author when a copy has no DOI,
+/// as databases often leave it out. Two copies with different DOIs stay
+/// two works, and a copy without one joins a work only when its title
+/// leaves no doubt which: like a letter with no house number, delivered
+/// when the street has one house, kept apart when it has two.
 struct Works<T> {
-    /// By fingerprint: the DOI, or the title key without one.
-    by_print: HashMap<String, T>,
-    /// By title key, each copy with whether it had a DOI.
-    by_title: HashMap<String, Vec<(bool, T)>>,
-}
-
-impl<T> Default for Works<T> {
-    /// No work seen yet.
-    fn default() -> Self {
-        Self {
-            by_print: HashMap::new(),
-            by_title: HashMap::new(),
-        }
-    }
+    /// Each work: what stands for it, and its DOI once one is known.
+    works: Vec<(T, Option<String>)>,
+    /// The work of each DOI.
+    by_doi: HashMap<String, usize>,
+    /// The works with a copy of each title key, each once, in order.
+    by_title: HashMap<String, Vec<usize>>,
 }
 
 impl<T: Clone> Works<T> {
-    /// What stands for work `k`, if seen. A copy with neither a DOI nor a
-    /// title is never taken for another.
-    fn find(&self, k: &WorkKey) -> Option<T> {
-        if let Some(t) = self.by_print.get(&k.print()?) {
-            return Some(t.clone());
+    /// Sorts `copies` (each with what would stand for it) into works, and
+    /// tells the work of each copy. The DOIs come first, so the result is
+    /// the same in any order: a copy without a DOI joins the one work with
+    /// a DOI that has its title, else the work of that title's copies
+    /// without one. A work stands for itself by its first copy.
+    fn group(copies: &[(WorkKey, T)]) -> (Self, Vec<usize>) {
+        let mut works = Self {
+            works: Vec::new(),
+            by_doi: HashMap::new(),
+            by_title: HashMap::new(),
+        };
+        let mut of = vec![usize::MAX; copies.len()];
+        for (i, (k, t)) in copies.iter().enumerate() {
+            let Some(doi) = &k.doi else { continue };
+            let w = match works.by_doi.get(doi) {
+                Some(&w) => w,
+                None => works.open(t.clone(), Some(doi.clone())),
+            };
+            works.titled(w, k);
+            of[i] = w;
         }
-        self.by_title
-            .get(k.title.as_ref()?)?
-            .iter()
-            .find(|(other, _)| k.doi.is_none() || !other)
-            .map(|(_, t)| t.clone())
+        for (i, (k, t)) in copies.iter().enumerate() {
+            if k.doi.is_some() {
+                continue;
+            }
+            let found = k.title.as_ref().and_then(|title| {
+                let ws = works.by_title.get(title)?;
+                let plain = ws.iter().find(|&&w| works.works[w].1.is_none());
+                let only = (ws.len() == 1).then(|| ws[0]);
+                plain.or(only.as_ref()).copied()
+            });
+            let w = found.unwrap_or_else(|| works.open(t.clone(), None));
+            works.titled(w, k);
+            of[i] = w;
+        }
+        // Each work stands for itself by its first copy.
+        let mut first = vec![false; works.works.len()];
+        for (i, &w) in of.iter().enumerate() {
+            if !std::mem::replace(&mut first[w], true) {
+                works.works[w].0 = copies[i].1.clone();
+            }
+        }
+        (works, of)
     }
 
-    /// Remembers a copy of work `k` as the work `t` stands for. Always
-    /// true, so it can end a filter that keeps the first copy.
-    fn add(&mut self, k: &WorkKey, t: T) -> bool {
+    /// A new work standing for itself by `t`; its place.
+    fn open(&mut self, t: T, doi: Option<String>) -> usize {
+        let w = self.works.len();
+        if let Some(d) = &doi {
+            self.by_doi.insert(d.clone(), w);
+        }
+        self.works.push((t, doi));
+        w
+    }
+
+    /// Lists work `w` under the title of copy `k`.
+    fn titled(&mut self, w: usize, k: &WorkKey) {
         if let Some(title) = &k.title {
-            self.by_title
-                .entry(title.clone())
-                .or_default()
-                .push((k.doi.is_some(), t.clone()));
+            let ws = self.by_title.entry(title.clone()).or_default();
+            if !ws.contains(&w) {
+                ws.push(w);
+            }
         }
-        if let Some(print) = k.print() {
-            self.by_print.entry(print).or_insert(t);
+    }
+
+    /// What stands for the work copy `k` is of, if it is one of these,
+    /// and whether the copy gave that work its DOI. A copy with a DOI is
+    /// taken for a work without one only when that work is the only one
+    /// of its title; it then has the DOI, so no other DOI's copy is taken
+    /// for it after. A copy with neither a DOI nor a title is never taken
+    /// for another.
+    fn place(&mut self, k: &WorkKey) -> Option<(T, bool)> {
+        let title = k.title.as_ref();
+        let Some(doi) = &k.doi else {
+            let ws = self.by_title.get(title?)?;
+            let plain = ws.iter().find(|&&w| self.works[w].1.is_none());
+            let w = plain.copied().or_else(|| (ws.len() == 1).then(|| ws[0]))?;
+            return Some((self.works[w].0.clone(), false));
+        };
+        if let Some(&w) = self.by_doi.get(doi) {
+            return Some((self.works[w].0.clone(), false));
         }
-        true
+        let &[w] = self.by_title.get(title?)?.as_slice() else {
+            return None;
+        };
+        if self.works[w].1.is_some() {
+            return None;
+        }
+        self.works[w].1 = Some(doi.clone());
+        self.by_doi.insert(doi.clone(), w);
+        Some((self.works[w].0.clone(), true))
     }
 }
 
@@ -722,6 +820,22 @@ impl Model {
         self.records.contains_key(id) && self.found_by(id).next().is_some()
     }
 
+    /// How many stored records a live search keeps.
+    fn live_records(&self) -> usize {
+        self.records.keys().filter(|r| self.live(r)).count()
+    }
+
+    /// The same, counted once per save and kept up to date by the ops
+    /// that change it, so a large import does not count again per record.
+    fn live_count(&mut self) -> usize {
+        if let Some(n) = self.lives {
+            return n;
+        }
+        let n = self.live_records();
+        self.lives = Some(n);
+        n
+    }
+
     /// The searches in their order, as `(id, source)`.
     fn source_order(&self) -> Vec<(&String, &Source)> {
         let mut v: Vec<_> = self.sources.iter().collect();
@@ -740,33 +854,39 @@ impl Model {
         v
     }
 
-    /// The works of the live records, and the records that repeat one.
-    /// Going through the records in their order, the first record of a
-    /// work stands for it; a later record of the same work (two devices
-    /// brought it in at once, each with its own note) repeats that one.
-    /// Every device sees the records in the same order, so all pick the
-    /// same one.
+    /// The works of the live records, each known by what its citation
+    /// says, and the records that repeat one (see [`Model::works_by`]).
     fn works(&self) -> (Works<String>, Twins) {
-        let mut works: Works<String> = Works::default();
+        self.works_by(|r| r.cite.as_ref().map(Cite::work))
+    }
+
+    /// The works of the live records, each known by `key`, and the records
+    /// that repeat one: the first record of a work, in the records' order,
+    /// stands for it; a later record of the same work (two devices brought
+    /// it in at once, each with its own note) repeats that one. Every
+    /// device sees the records in the same order, so all pick the same
+    /// one. A record marked a duplicate is out of it: the mark is on that
+    /// record alone, whichever of two copies carries it.
+    fn works_by(&self, key: impl Fn(&Record) -> Option<WorkKey>) -> (Works<String>, Twins) {
+        let copies: Vec<(WorkKey, String)> = self
+            .record_order()
+            .into_iter()
+            .filter(|(_, r)| !r.dup)
+            .filter_map(|(id, r)| Some((key(r)?, id.clone())))
+            .collect();
+        let (works, of) = Works::group(&copies);
         let mut twins = Twins::default();
-        for (id, r) in self.record_order() {
-            let Some(key) = r.cite.as_ref().map(Cite::work) else {
-                continue;
-            };
-            match works.find(&key) {
-                Some(first) => {
-                    // The records come in order, so each list of repeats
-                    // is in order too.
-                    twins
-                        .repeats
-                        .entry(first.clone())
-                        .or_default()
-                        .push(id.clone());
-                    twins.of.insert(id.clone(), first);
-                }
-                None => {
-                    works.add(&key, id.clone());
-                }
+        for ((_, id), w) in copies.iter().zip(of) {
+            let first = &works.works[w].0;
+            if first != id {
+                // The records come in order, so each list of repeats is in
+                // order too.
+                twins
+                    .repeats
+                    .entry(first.clone())
+                    .or_default()
+                    .push(id.clone());
+                twins.of.insert(id.clone(), first.clone());
             }
         }
         (works, twins)
@@ -1139,6 +1259,8 @@ impl Model {
                 if let Some(r) = self.records.get_mut(record) {
                     r.dup = *duplicate;
                 }
+                // A marked record leaves its work, so the repeats change.
+                self.twins = None;
             }
             ScreeningOp::SetSource { id, name, date } => {
                 Self::check_source(name, date)?;
@@ -1193,8 +1315,11 @@ impl Model {
                 if !valid_id(id) || self.records.contains_key(id) {
                     return Err(bad("malformed or used record id"));
                 }
-                if self.records.len() >= MAX_SCREENING_RECORDS {
+                if self.live_count() >= MAX_SCREENING_RECORDS {
                     return Err(bad("too many records"));
+                }
+                if self.records.len() >= MAX_KEPT_RECORDS {
+                    return Err(bad("too many records kept"));
                 }
                 if !valid_note(note) {
                     return Err(bad("malformed note id"));
@@ -1217,6 +1342,9 @@ impl Model {
                 );
                 self.hit(source, id);
                 self.twins = None;
+                if let Some(n) = &mut self.lives {
+                    *n += 1;
+                }
             }
             ScreeningOp::Found { source, record } => {
                 if !self.sources.contains_key(source) {
@@ -1229,6 +1357,12 @@ impl Model {
                     return Err(bad("unknown record"));
                 }
                 if !self.live(record) {
+                    if self.live_count() >= MAX_SCREENING_RECORDS {
+                        return Err(bad("too many records"));
+                    }
+                    if let Some(n) = &mut self.lives {
+                        *n += 1;
+                    }
                     self.drop_decisions(record, edits);
                     if let Some(r) = self.records.get_mut(record) {
                         r.dup = false;
@@ -1237,6 +1371,22 @@ impl Model {
                 }
                 edits.insert(format!("h:{source}:{record}"), Some("true".into()));
                 self.hit(source, record);
+                self.twins = None;
+            }
+            ScreeningOp::LearnDoi { record, doi } => {
+                let key = doi_ident(doi).ok_or_else(|| bad("not a DOI"))?;
+                let cite = self
+                    .records
+                    .get_mut(record)
+                    .and_then(|r| r.cite.as_mut())
+                    .ok_or_else(|| bad("unknown record"))?;
+                if cite.work().doi.is_some() {
+                    return Err(bad("the record has its DOI"));
+                }
+                cite.doi = clip(doi, MAX_CITE_FIELD);
+                cite.doi_key = key;
+                let json = serde_json::to_string(&*cite)?;
+                edits.insert(format!("r:{record}:cite"), Some(json));
                 self.twins = None;
             }
         }
@@ -1294,6 +1444,7 @@ impl Model {
             edits.insert(format!("h:{id}:{rec}"), None);
         }
         self.twins = None;
+        self.lives = None;
         Ok(())
     }
 }
@@ -1391,10 +1542,15 @@ pub struct ScreeningLabels {
     pub yes: String,
 }
 
-/// `s` held to [`MAX_LABEL`] characters, on one line.
+/// `s` held to [`MAX_LABEL`] characters, on one line, with no spaces at
+/// either end: [`wrap`] reads leading spaces as the line's indent, so a
+/// name typed with spaces in front must not push its text out of the box.
 fn label(s: &str) -> String {
     s.chars()
         .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .trim()
+        .chars()
         .take(MAX_LABEL)
         .collect()
 }
@@ -1720,19 +1876,23 @@ enum Landing {
     New(Cite),
 }
 
-/// How many records `landings` add to `model`. Only those count toward the
-/// limit: a work already in the screening, or an article whose stored
-/// record a search takes up again, adds none, so a file whose works are
-/// all in the screening still comes in when it is full.
-fn adds(model: &Model, landings: &[Landing]) -> usize {
-    landings
-        .iter()
-        .filter(|l| match l {
-            Landing::Record(_) => false,
-            Landing::Note(note, _) => !model.records.contains_key(&record_id(note)),
-            Landing::New(_) => true,
-        })
-        .count()
+/// How many records `landings` add to `model`, as `(shown, kept)`: those
+/// shown count toward [`MAX_SCREENING_RECORDS`], those stored anew toward
+/// [`MAX_KEPT_RECORDS`]. A work already in the screening adds to neither,
+/// so a file whose works are all in it still comes in when it is full; an
+/// article whose stored record a search takes up again is shown again but
+/// stored already.
+fn adds(model: &Model, landings: &[Landing]) -> (usize, usize) {
+    landings.iter().fold((0, 0), |(shown, kept), l| match l {
+        Landing::Record(_) => (shown, kept),
+        Landing::Note(note, _) => {
+            let rec = record_id(note);
+            let stored = model.records.contains_key(&rec);
+            let live = model.live(&rec);
+            (shown + usize::from(!live), kept + usize::from(!stored))
+        }
+        Landing::New(_) => (shown + 1, kept + 1),
+    })
 }
 
 /// A random id for a search.
@@ -1784,8 +1944,12 @@ impl Workspace {
         // Read before the write: a failure here stores nothing, and the
         // summary stands in if the note cannot be read again after it.
         let before: NoteSummary = self.store.note(id)?.into();
-        self.apply_keyed_kept::<Model>(id, &ops)?;
-        Ok(self.summary_after_kept(id, before))
+        // The summary remade with the write is the new one: reading the
+        // note again is needed only when it could not be remade.
+        match self.apply_keyed_kept::<Model>(id, &ops)? {
+            Some(made) => Ok(made),
+            None => Ok(self.summary_after_kept(id, before)),
+        }
     }
 
     /// Brings a search's file (RIS, BibTeX or CSL-JSON) into screening
@@ -1815,41 +1979,109 @@ impl Workspace {
         }
         let found = u32::try_from(parsed.len()).unwrap_or(u32::MAX);
         // Repeats within the file, matched the way the screening and the
-        // library are below.
-        let mut in_file = Works::default();
+        // library are below; of each work, the first copy with a DOI is
+        // kept, else the first.
+        let copies: Vec<(WorkKey, usize)> = parsed.iter().map(WorkKey::of).zip(0..).collect();
+        let (_, of) = Works::group(&copies);
+        let mut kept: HashMap<usize, usize> = HashMap::new();
+        for (i, &w) in of.iter().enumerate() {
+            let pick = kept.entry(w).or_insert(i);
+            if copies[*pick].0.doi.is_none() && copies[i].0.doi.is_some() {
+                *pick = i;
+            }
+        }
+        let keep: HashSet<usize> = kept.into_values().collect();
         let unique: Vec<qn_cite::Reference> = parsed
             .into_iter()
-            .filter(|r| {
-                let key = WorkKey::of(r);
-                in_file.find(&key).is_none() && in_file.add(&key, ())
-            })
+            .enumerate()
+            .filter(|(i, _)| keep.contains(i))
+            .map(|(_, r)| r)
             .collect();
         // Where each work goes: a record the screening has (by its work,
         // even when one database gave the DOI and another did not, or by
-        // its note), an article of the library, or a new article.
-        let (screened, _) = model.works();
+        // its note), an article of the library, or a new article. A
+        // record's DOI is its article's as the library has it now (filled
+        // in since, perhaps), else the one its citation kept.
+        let library = self.references(None)?;
+        let note_doi: HashMap<&str, String> = library
+            .iter()
+            .filter_map(|(note, r)| Some((note.as_str(), doi_ident(&r.doi)?)))
+            .collect();
+        let note_raw_doi: HashMap<&str, &str> = library
+            .iter()
+            .filter(|(note, _)| note_doi.contains_key(note.as_str()))
+            .map(|(note, r)| (note.as_str(), r.doi.as_str()))
+            .collect();
+        let (mut screened, _) = model.works_by(|r| {
+            let mut key = r.cite.as_ref()?.work();
+            if let Some(doi) = note_doi.get(r.note.as_str()) {
+                key.doi = Some(doi.clone());
+            }
+            Some(key)
+        });
         let by_note: HashMap<&str, &String> = model
             .records
             .iter()
             .filter(|(r, _)| model.live(r))
             .map(|(r, rec)| (rec.note.as_str(), r))
             .collect();
-        let library = self.references(None)?;
-        let mut known = Works::default();
-        for (i, (_, r)) in library.iter().enumerate() {
-            known.add(&WorkKey::of(r), i);
-        }
+        // The articles the screening's works already stand for are left
+        // out of the library's: one article must not be taken twice, once
+        // as a record and once as a note, by two different DOIs.
+        let in_screened: HashSet<&str> = model
+            .records
+            .iter()
+            .filter(|(rec, r)| model.live(rec) && !r.dup && r.cite.is_some())
+            .map(|(_, r)| r.note.as_str())
+            .collect();
+        let known_copies: Vec<(WorkKey, usize)> = library
+            .iter()
+            .enumerate()
+            .filter(|(_, (note, _))| !in_screened.contains(note.as_str()))
+            .map(|(i, (_, r))| (WorkKey::of(r), i))
+            .collect();
+        let (mut known, _) = Works::group(&known_copies);
+        // The DOIs records without one learn: from their article note
+        // (see above), or from the copy that found them here.
+        let mut learns: BTreeMap<String, String> = model
+            .records
+            .iter()
+            .filter(|(rec, r)| {
+                model.live(rec) && r.cite.as_ref().is_some_and(|c| c.work().doi.is_none())
+            })
+            .filter_map(|(rec, r)| {
+                let doi = note_raw_doi.get(r.note.as_str())?;
+                Some((rec.clone(), (*doi).to_owned()))
+            })
+            .collect();
         let mut fresh = Vec::new();
         let mut landings = Vec::with_capacity(unique.len());
         for r in unique {
             let key = WorkKey::of(&r);
-            let landing = if let Some(rec) = screened.find(&key) {
+            let landing = if let Some((rec, learnt)) = screened.place(&key) {
+                if learnt {
+                    learns.insert(rec.clone(), r.doi);
+                }
                 Landing::Record(rec)
-            } else if let Some(i) = known.find(&key) {
+            } else if let Some((i, learnt)) = known.place(&key) {
                 let (note, kept) = &library[i];
                 match by_note.get(note.as_str()) {
-                    Some(rec) => Landing::Record((*rec).clone()),
-                    None => Landing::Note(note.clone(), Cite::of(kept)),
+                    Some(rec) => {
+                        if learnt {
+                            learns.insert((*rec).clone(), r.doi);
+                        }
+                        Landing::Record((*rec).clone())
+                    }
+                    None => {
+                        let mut cite = Cite::of(kept);
+                        if learnt {
+                            // The article has no DOI; the record keeps the
+                            // one this copy gave, as the work's.
+                            cite.doi = clip(&r.doi, MAX_CITE_FIELD);
+                            cite.doi_key = key.doi.clone().unwrap_or_default();
+                        }
+                        Landing::Note(note.clone(), cite)
+                    }
                 }
             } else {
                 let cite = Cite::of(&r);
@@ -1858,8 +2090,12 @@ impl Workspace {
             };
             landings.push(landing);
         }
-        if model.records.len() + adds(&model, &landings) > MAX_SCREENING_RECORDS {
+        let (shown, kept) = adds(&model, &landings);
+        if model.live_records() + shown > MAX_SCREENING_RECORDS {
             return Err(bad("too many records"));
+        }
+        if model.records.len() + kept > MAX_KEPT_RECORDS {
+            return Err(bad("too many records kept"));
         }
 
         let folder = self.store.note(id)?.folder_id;
@@ -1881,6 +2117,19 @@ impl Workspace {
             format: format.name().to_owned(),
             found,
         }];
+        // Only a record kept without its DOI learns one; it may have
+        // learnt it from another device since the screening was read here.
+        ops.extend(learns.into_iter().filter_map(|(record, doi)| {
+            let lacks = model
+                .records
+                .get(&record)?
+                .cite
+                .as_ref()?
+                .work()
+                .doi
+                .is_none();
+            lacks.then_some(ScreeningOp::LearnDoi { record, doi })
+        }));
         let mut seen = HashSet::new();
         let mut new_records = 0u32;
         for landing in landings {
@@ -1942,9 +2191,25 @@ impl Workspace {
     fn trash_all(&mut self, notes: &[NoteSummary]) -> Vec<LeftNote> {
         notes
             .iter()
-            .filter(|n| self.trash_note(&n.id).is_err())
+            .filter(|n| !self.trashed_here(&n.id))
             .map(LeftNote::from)
             .collect()
+    }
+
+    /// Sends note `id` to the trash; whether it is in this device's trash
+    /// afterwards. The trash is written here first and then told to the
+    /// account's other devices: when only the telling fails, it is tried
+    /// once more, and the note, already in the trash here where the person
+    /// finds it, is not named as left in the folder.
+    fn trashed_here(&mut self, id: &str) -> bool {
+        if self.trash_note(id).is_ok() {
+            return true;
+        }
+        let here = self.store.note(id).is_ok_and(|r| r.trashed_at.is_some());
+        if here {
+            let _ = self.mirror_note(id);
+        }
+        here
     }
 
     /// The PRISMA 2020 diagram of screening `id` as an SVG image, in the
@@ -2232,6 +2497,9 @@ mod tests {
         );
         // A short line stays as it is.
         assert_eq!(wrap("  PubMed (n = 5)", room), ["  PubMed (n = 5)"]);
+        // Spaces typed before a source's name are not taken as indent.
+        let spaced = format!("  {}", counted(&format!("{}X", " ".repeat(100)), 2));
+        assert_eq!(wrap(&spaced, room), ["  X (n\u{a0}=\u{a0}2)"]);
         // The box grows with its lines.
         let short = panel(0, 380, &["PubMed".to_owned()]);
         let tall = panel(0, 380, &[long]);
@@ -2366,6 +2634,195 @@ mod tests {
         assert!(v.records.iter().all(|r| r.same_as.is_none()));
     }
 
+    /// The works of the references in RIS `text`, as an import keys them.
+    fn keys(text: &str) -> Vec<WorkKey> {
+        let (_, refs) = crate::library::read_reference_file(text).unwrap();
+        refs.iter().map(WorkKey::of).collect()
+    }
+
+    /// One invented RIS record.
+    fn ris(title: &str, year: u32, doi: &str) -> String {
+        let doi = if doi.is_empty() {
+            String::new()
+        } else {
+            format!("DO  - {doi}\n")
+        };
+        format!("TY  - JOUR\nTI  - {title}\nAU  - Rocha, Davi\nPY  - {year}\n{doi}ER  - \n\n")
+    }
+
+    #[test]
+    fn a_long_doi_or_title_is_known_whole() {
+        let long = "a".repeat(250);
+        let k = keys(
+            &[
+                ris("Sono", 2024, &format!("10.1000/{long}x")),
+                ris("Sono", 2024, &format!("10.1000/{long}y")),
+                ris("Sono", 2024, "https://doi.org/10.1000/AB"),
+                ris("Sono", 2024, "10.1000/ab"),
+            ]
+            .concat(),
+        );
+        assert_ne!(k[0].doi, k[1].doi, "a long shared start is not one DOI");
+        assert!(k[0].doi.as_ref().unwrap().chars().count() <= MAX_CITE_FIELD);
+        assert_eq!(k[2].doi, k[3].doi, "two spellings of one DOI");
+        let title = "Sono ".repeat(100);
+        let k = keys(
+            &[
+                ris(&title, 2023, ""),
+                ris(&title, 2024, ""),
+                ris(&title, 2024, ""),
+            ]
+            .concat(),
+        );
+        assert_ne!(k[0].title, k[1].title, "the year after a long title counts");
+        assert_eq!(k[1].title, k[2].title);
+        assert!(k[0].title.as_ref().unwrap().chars().count() <= MAX_CITE_WORK);
+        // A record keeps the same identity its import worked out.
+        let (_, refs) =
+            crate::library::read_reference_file(&ris(&title, 2024, "10.1000/AB")).unwrap();
+        let cite = Cite::of(&refs[0]);
+        assert_eq!(cite.clipped().work(), WorkKey::of(&refs[0]));
+    }
+
+    #[test]
+    fn a_copy_without_a_doi_goes_only_where_its_title_leaves_no_doubt() {
+        let copies =
+            |text: &str| -> Vec<(WorkKey, usize)> { keys(text).into_iter().zip(0..).collect() };
+        let (none, a, b) = (
+            ris("Sono", 2024, ""),
+            ris("Sono", 2024, "10.1000/a"),
+            ris("Sono", 2024, "10.1000/b"),
+        );
+        // One DOI of that title: the copy without one is of it, in any order.
+        for text in [
+            [none.clone(), a.clone()].concat(),
+            [a.clone(), none.clone()].concat(),
+        ] {
+            let (works, of) = Works::group(&copies(&text));
+            assert_eq!((works.works.len(), of[0] == of[1]), (1, true));
+        }
+        // Two DOIs: the copy without one joins neither, in any order.
+        for text in [
+            [none.clone(), a.clone(), b.clone()].concat(),
+            [a.clone(), b.clone(), none.clone()].concat(),
+        ] {
+            let (works, _) = Works::group(&copies(&text));
+            assert_eq!(works.works.len(), 3, "{text}");
+        }
+        // A work with no DOI yet takes one DOI's copy, and then no other.
+        let (mut works, _) = Works::group(&copies(&none));
+        let k = keys(&[a, b].concat());
+        assert_eq!(works.place(&k[0]), Some((0, true)), "it learns the DOI");
+        assert_eq!(works.place(&k[0]), Some((0, false)));
+        assert_eq!(works.place(&k[1]), None);
+    }
+
+    /// The four keys of one record that source `s1` found: its note, when
+    /// it came in, its citation and the hit that ties it to the source.
+    fn record(id: &str, at: &str, cite: &str) -> Vec<(String, String)> {
+        vec![
+            (format!("r:{id}:note"), format!("\"note-{id}\"")),
+            (format!("r:{id}:at"), at.to_owned()),
+            (format!("r:{id}:cite"), cite.to_owned()),
+            (format!("h:s1:{id}"), "true".to_owned()),
+        ]
+    }
+
+    #[test]
+    fn a_repeat_s_doi_finds_the_record_it_repeats() {
+        let mut owned = vec![
+            ("s:s1:name".to_owned(), r#""PubMed""#.to_owned()),
+            ("s:s1:found".to_owned(), "2".to_owned()),
+        ];
+        owned.extend(record(
+            "x",
+            "1",
+            r#"{"title":"Sono","work":"title:sono:2024:rocha"}"#,
+        ));
+        owned.extend(record(
+            "y",
+            "2",
+            r#"{"title":"Sono","doi":"10.1000/AB","work":"title:sono:2024:rocha"}"#,
+        ));
+        let pairs: Vec<(&str, &str)> = owned
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        let model = Model::read(&elements(&pairs));
+        let (mut works, twins) = model.works();
+        assert_eq!(twins.of.get("y").map(String::as_str), Some("x"));
+        // The same DOI under another title (a typo, another language) is
+        // still the work the first record stands for.
+        let other = WorkKey {
+            doi: doi_ident("10.1000/ab"),
+            title: Some("title:sleep:2024:rocha".into()),
+        };
+        assert_eq!(works.place(&other), Some(("x".to_owned(), false)));
+    }
+
+    #[test]
+    fn a_duplicate_mark_is_on_its_record_whichever_copy_carries_it() {
+        for marked in ["x", "y"] {
+            let mut pairs = twins_pairs();
+            let key = format!("r:{marked}:dup");
+            pairs.push((key.as_str(), "true"));
+            let model = Model::read(&elements(&pairs));
+            let v = model.view("ana", |_| MatrixArticle::default());
+            let dup: Vec<bool> = v.records.iter().map(|r| r.duplicate).collect();
+            let expected = [marked == "x", marked == "y"];
+            assert_eq!(dup, expected, "marked {marked}");
+            assert!(v.records.iter().all(|r| r.same_as.is_none()));
+            assert_eq!(v.prisma.screened, 1);
+        }
+        // Marking a copy in a save changes the repeats at once.
+        let mut model = Model::read(&elements(&twins_pairs()));
+        let mut edits = Edits::new();
+        let mark = ScreeningOp::MarkDuplicate {
+            record: "x".into(),
+            duplicate: true,
+        };
+        model.apply(&mark, &mut edits).unwrap();
+        let undo = decide("rui", Stage::Ta, "y", None, "");
+        model.apply(&undo, &mut edits).unwrap();
+    }
+
+    #[test]
+    fn a_record_without_a_doi_learns_one_once() {
+        let mut model = Model::read(&elements(&twins_pairs()));
+        let mut edits = Edits::new();
+        let learn = |record: &str, doi: &str| ScreeningOp::LearnDoi {
+            record: record.into(),
+            doi: doi.into(),
+        };
+        let e = model
+            .apply(&learn("x", "10.1000/zz"), &mut edits)
+            .unwrap_err();
+        assert!(e.to_string().contains("has its DOI"), "{e}");
+        let pairs = vec![
+            ("s:s1:name", r#""PubMed""#),
+            ("r:x:note", r#""note-x""#),
+            (
+                "r:x:cite",
+                r#"{"title":"Sono","work":"title:sono:2024:rocha"}"#,
+            ),
+            ("h:s1:x", "true"),
+        ];
+        let mut model = Model::read(&elements(&pairs));
+        assert!(model.apply(&learn("x", "não é DOI"), &mut edits).is_err());
+        assert!(model.apply(&learn("z", "10.1000/ab"), &mut edits).is_err());
+        model
+            .apply(&learn("x", "https://doi.org/10.1000/AB"), &mut edits)
+            .unwrap();
+        let cite = model.records["x"].cite.clone().unwrap();
+        assert_eq!(cite.work().doi, doi_ident("10.1000/ab"));
+        assert!(
+            edits
+                .get("r:x:cite")
+                .is_some_and(|v| v.as_ref().is_some_and(|j| j.contains("doi_key")))
+        );
+        assert!(model.apply(&learn("x", "10.1000/cd"), &mut edits).is_err());
+    }
+
     #[test]
     fn a_removed_search_keeps_decisions_until_its_record_is_taken_up_again() {
         let mut ops = base();
@@ -2425,11 +2882,36 @@ mod tests {
         let old = format!("{:024x}", 7);
         let all_known = [
             Landing::Record(old.clone()),
-            Landing::Note(old, Cite::default()),
+            Landing::Note(old.clone(), Cite::default()),
         ];
-        assert_eq!(adds(&model, &all_known), 0, "a full screening takes them");
+        assert_eq!(
+            adds(&model, &all_known),
+            (0, 0),
+            "a full screening takes them"
+        );
         let one_new = [Landing::New(Cite::default())];
-        assert_eq!(adds(&model, &one_new), 1);
+        assert_eq!(adds(&model, &one_new), (1, 1));
+        // Only the records a live search keeps count toward what is shown:
+        // with one search gone, its records leave room for new ones, and
+        // stay stored (a search imported elsewhere may still find them).
+        let mut model = model;
+        let mut edits = Edits::new();
+        model
+            .apply(&ScreeningOp::RemoveSource { id: "s1".into() }, &mut edits)
+            .unwrap();
+        model.apply(&source("s2", 1), &mut edits).unwrap();
+        assert_eq!(model.live_records(), 0);
+        let back = [Landing::Note(old, Cite::default())];
+        assert_eq!(adds(&model, &back), (1, 0), "shown again, stored already");
+        let fresh = ScreeningOp::AddRecord {
+            id: "f".repeat(MAX_ID),
+            note: "f".repeat(MAX_ID),
+            source: "s2".into(),
+            cite: Cite::default(),
+        };
+        model.apply(&fresh, &mut edits).unwrap();
+        assert_eq!(model.records.len(), MAX_SCREENING_RECORDS + 1);
+        assert_eq!(model.live_count(), 1);
     }
 
     /// A vault holding an empty screening (the vault comes from the
@@ -2466,16 +2948,19 @@ mod tests {
     #[test]
     fn a_stored_change_is_not_refused_when_the_note_cannot_be_read_again() {
         let (_d, mut w, id) = vault_with_a_screening();
+        let title = |t: &str| ScreeningOp::SetTitle { title: t.into() };
+        // The summary remade with the write is given back as it is: a
+        // reading that would fail afterwards is never needed.
         w.fail_kept_reread = true;
-        let title = ScreeningOp::SetTitle {
-            title: "Revisão".into(),
-        };
-        w.screening_apply(&id, &[title]).unwrap();
-        assert!(
-            !w.fail_kept_reread,
-            "the note was read again after the write"
-        );
-        assert_eq!(w.screening_read(&id).unwrap().title, "Revisão");
+        let made = w.screening_apply(&id, &[title("Revisão")]).unwrap();
+        assert_eq!(made.title, "Revisão");
+        assert!(w.fail_kept_reread, "the note was not read again");
+        // When the summary itself cannot be remade, the note is read again,
+        // and a failed reading still does not refuse the stored change.
+        w.fail_summarize_of = Some(id.clone());
+        w.screening_apply(&id, &[title("Revisão 2")]).unwrap();
+        assert!(!w.fail_kept_reread, "the note was read again");
+        assert_eq!(w.screening_read(&id).unwrap().title, "Revisão 2");
     }
 
     #[test]
@@ -2506,5 +2991,15 @@ mod tests {
             ("nao-existe", "Perdida")
         );
         assert_eq!(w.trashed().unwrap().len(), 1);
+        // A note trashed here whose news to the other devices failed is in
+        // the trash, not left in the folder: the news is sent again.
+        let other = w.create_note(None, NoteKind::Doc).unwrap();
+        w.manifest_stale = true;
+        w.fail_manifest_reload = true;
+        assert!(w.trash_all(std::slice::from_ref(&other)).is_empty());
+        assert!(!w.fail_manifest_reload, "the first news failed");
+        let mirrored = w.manifest.notes();
+        let row = mirrored.iter().find(|n| n.id == other.id).unwrap();
+        assert!(row.trashed.is_some(), "the news was sent again");
     }
 }

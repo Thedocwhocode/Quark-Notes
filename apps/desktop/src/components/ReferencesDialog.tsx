@@ -255,7 +255,7 @@ export function ReferencesDialog({
       {mode === "import" && left.length > 0 && !error && (
         <Alert severity="info">{t("references:left_hint", { count: left.length })}</Alert>
       )}
-      {mode === "import" && <LeftNotes notes={left} onOpenNote={onOpenNote} />}
+      {mode === "import" && <LeftNotes notes={left} disabled={busy || zoteroBusy} onOpenNote={onOpenNote} />}
       <div role="status" aria-live="polite" className="qn-sr-only">
         {busy ? (mode === "import" ? t("references:importing") : t("references:exporting")) : ""}
       </div>

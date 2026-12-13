@@ -201,6 +201,7 @@ export function SourceDialog({
       {error && <Alert severity="error">{error}</Alert>}
       <LeftNotes
         notes={left}
+        disabled={busy}
         onOpenNote={
           onOpenNote &&
           ((id) => {

@@ -12,8 +12,17 @@ import { useT } from "../i18n";
 export type LeftNote = { id: string; title: string };
 
 /** The list of `notes` (nothing when empty); `onOpenNote`, when given, adds
- * a button that opens each one. */
-export function LeftNotes({ notes, onOpenNote }: { notes: LeftNote[]; onOpenNote?: (id: string) => void }) {
+ * a button that opens each one. `disabled` holds those buttons while an
+ * import runs again, so leaving the dialog cannot hide how it ends. */
+export function LeftNotes({
+  notes,
+  onOpenNote,
+  disabled = false,
+}: {
+  notes: LeftNote[];
+  onOpenNote?: (id: string) => void;
+  disabled?: boolean;
+}) {
   const { t } = useT();
   if (notes.length === 0) return null;
   return (
@@ -28,6 +37,7 @@ export function LeftNotes({ notes, onOpenNote }: { notes: LeftNote[]; onOpenNote
               {onOpenNote && (
                 <Button
                   variant="text"
+                  disabled={disabled}
                   aria-label={t("references:open_note_label", { title })}
                   onClick={() => onOpenNote(n.id)}
                 >

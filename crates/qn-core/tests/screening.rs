@@ -487,3 +487,117 @@ fn the_window_cannot_write_a_count_no_import_made() {
     assert_eq!(after.prisma.identified, before.prisma.identified);
     assert_eq!(after.sources[0].found, before.sources[0].found);
 }
+
+/// The records of `v` with title `title`.
+fn titled<'a>(v: &'a ScreeningView, title: &str) -> Vec<&'a ScreeningRecord> {
+    v.records
+        .iter()
+        .filter(|r| r.article.title == title)
+        .collect()
+}
+
+#[test]
+fn two_dois_never_land_on_one_article_without_a_doi() {
+    let (_d, mut ws) = fresh();
+    let (none, a, b) = (
+        ris("Ruído e sono", "Alves, Ana", 2018, ""),
+        ris("Ruído e sono", "Alves, Ana", 2018, "10.1000/c1"),
+        ris("Ruído e sono", "Alves, Ana", 2018, "10.1000/c2"),
+    );
+    // In one file, in either order: the two DOIs are two articles, and the
+    // copy without one could be either, so it stays its own record.
+    for text in [
+        [none.clone(), a.clone(), b.clone()].concat(),
+        [a.clone(), b.clone(), none.clone()].concat(),
+    ] {
+        let id = ws.create_note(None, NoteKind::Screening).unwrap().id;
+        let r = ws.screening_import(&id, "PubMed", "", &text).unwrap();
+        assert_eq!((r.found, r.added, r.duplicates), (3, 3, 0));
+    }
+    // The library has the article without its DOI: the first DOI's copy
+    // is that article, and learns its DOI; the second is another article.
+    let (_d, mut ws) = fresh();
+    let lib = ws.import_references(None, &none).unwrap().added[0]
+        .id
+        .clone();
+    let id = ws.create_note(None, NoteKind::Screening).unwrap().id;
+    let r = ws
+        .screening_import(&id, "PubMed", "", &[a.clone(), b].concat())
+        .unwrap();
+    assert_eq!((r.added, r.new_articles), (2, 1));
+    let v = ws.screening_read(&id).unwrap();
+    assert!(v.records.iter().any(|r| r.note == lib));
+    assert!(v.records.iter().all(|r| !r.duplicate), "{:?}", v.records);
+    // A later search with the first DOI finds that record again.
+    let r = ws.screening_import(&id, "Scopus", "", &a).unwrap();
+    assert_eq!((r.added, r.duplicates), (0, 1));
+}
+
+#[test]
+fn a_record_without_a_doi_takes_one_doi_and_keeps_it() {
+    let (_d, mut ws) = fresh();
+    let id = ws.create_note(None, NoteKind::Screening).unwrap().id;
+    let none = ris("Ruído e sono", "Alves, Ana", 2018, "");
+    ws.screening_import(&id, "PubMed", "", &none).unwrap();
+    // The record has no DOI: the first copy with one is it, the second is
+    // another article, and the two stay apart in every later reading.
+    let both = [
+        ris("Ruído e sono", "Alves, Ana", 2018, "10.1000/c1"),
+        ris("Ruído e sono", "Alves, Ana", 2018, "10.1000/c2"),
+    ]
+    .concat();
+    let r = ws.screening_import(&id, "Scopus", "", &both).unwrap();
+    assert_eq!((r.added, r.duplicates), (1, 1));
+    let v = ws.screening_read(&id).unwrap();
+    let records = titled(&v, "Ruído e sono");
+    assert_eq!(records.len(), 2);
+    assert!(records.iter().all(|r| !r.duplicate && r.same_as.is_none()));
+    assert_eq!(v.prisma.screened, 2);
+}
+
+#[test]
+fn a_doi_filled_in_the_library_tells_a_new_doi_apart() {
+    let (_d, mut ws) = fresh();
+    let id = ws.create_note(None, NoteKind::Screening).unwrap().id;
+    ws.screening_import(
+        &id,
+        "PubMed",
+        "",
+        &ris("Ruído e sono", "Alves, Ana", 2018, ""),
+    )
+    .unwrap();
+    let note = ws.screening_read(&id).unwrap().records[0].note.clone();
+    // The person fills in the article's DOI in the library.
+    let mut found = ws.reference(&note).unwrap().unwrap();
+    found.doi = "10.1000/c1".into();
+    ws.fill_reference(&note, &found, None).unwrap();
+    let r = ws
+        .screening_import(
+            &id,
+            "Scopus",
+            "",
+            &ris("Ruído e sono", "Alves, Ana", 2018, "10.1000/c2"),
+        )
+        .unwrap();
+    assert_eq!(
+        (r.added, r.duplicates),
+        (1, 0),
+        "another DOI, another article"
+    );
+    let v = ws.screening_read(&id).unwrap();
+    assert!(
+        v.records
+            .iter()
+            .all(|r| !r.duplicate && r.same_as.is_none())
+    );
+    // The record learnt the library's DOI: that DOI finds it again.
+    let r = ws
+        .screening_import(
+            &id,
+            "Embase",
+            "",
+            &ris("Noise and sleep", "Alves, Ana", 2018, "10.1000/C1"),
+        )
+        .unwrap();
+    assert_eq!((r.added, r.duplicates), (0, 1));
+}

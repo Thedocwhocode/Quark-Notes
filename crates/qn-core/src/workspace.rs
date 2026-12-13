@@ -1298,17 +1298,25 @@ impl Workspace {
     /// remade stays owed (the next save remakes it) instead of failing a
     /// write that already landed. For a write other work hangs on, such as
     /// a PDF mark whose note is already made: reporting it as failed would
-    /// undo that work while the mark stays.
-    pub(crate) fn after_change_kept(&mut self, id: &str, update: Option<Vec<u8>>) -> Result<()> {
+    /// undo that work while the mark stays. Gives the summary it remade,
+    /// none when there was nothing to remake or remaking it failed (it is
+    /// then still owed): the caller reads it again only then.
+    pub(crate) fn after_change_kept(
+        &mut self,
+        id: &str,
+        update: Option<Vec<u8>>,
+    ) -> Result<Option<NoteSummary>> {
         let stored = self.store_change_kept(id, update)?.is_some();
-        if stored || self.summaries_owed.contains(id) {
-            let _ = self.owed_summary(id);
-        }
+        let made = if stored || self.summaries_owed.contains(id) {
+            self.owed_summary(id).ok()
+        } else {
+            None
+        };
         // Folding old updates is only tidying, done again next time.
         if stored {
             let _ = self.maybe_compact(id);
         }
-        Ok(())
+        Ok(made)
     }
 
     /// The summary of note `id` after a kept write, or `before` (read

@@ -869,7 +869,7 @@ impl Workspace {
     /// from another device in the meantime would look the same.
     pub fn matrix_apply_kept(&mut self, id: &str, ops: &[MatrixOp]) -> Result<()> {
         self.check_new_rows(ops)?;
-        self.apply_keyed_kept::<Model>(id, ops)
+        self.apply_keyed_kept::<Model>(id, ops).map(drop)
     }
 
     /// Refuses `ops` when one adds a row for a note that is not an article

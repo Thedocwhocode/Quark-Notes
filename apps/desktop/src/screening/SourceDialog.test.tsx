@@ -115,5 +115,11 @@ describe("the dialog of a search", () => {
     fireEvent.click(screen.getByShadowRole("button", { name: "Abrir “Sono e pressão”" }));
     expect(onClose).toHaveBeenCalled();
     expect(onOpenNote).toHaveBeenCalledWith("n1");
+    // While the import runs again, the notes cannot be opened: leaving the
+    // dialog would hide how the second try ends.
+    screeningImport.mockReturnValue(new Promise(() => {}));
+    pick("TY  - JOUR\nER  - \n");
+    const open = () => screen.getByShadowRole("button", { name: "Abrir “Sono e pressão”" });
+    await waitFor(() => expect(open().hasAttribute("disabled")).toBe(true));
   });
 });
