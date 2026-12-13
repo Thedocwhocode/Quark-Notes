@@ -938,12 +938,9 @@ mod tests {
         })
     }
 
-    /// The model's readings are stored, but the matrix can't remake its
-    /// title just then: the fill counts as written, the title stays owed,
-    /// and the vault's next open remakes it, with no save of the matrix
-    /// in between (a full row is never filled again).
-    #[test]
-    fn kept_readings_count_as_written_when_the_title_is_late() {
+    /// A vault holding one article and a matrix titled "Revisão" with one
+    /// variable ("pop") and a row ("a") for that article.
+    fn vault_with_a_matrix() -> (tempfile::TempDir, Workspace, String) {
         let d = tempfile::tempdir().unwrap();
         let mut w = Workspace::create(
             d.path(),
@@ -967,15 +964,23 @@ mod tests {
             ],
         )
         .unwrap();
+        (d, w, id)
+    }
+
+    /// The model's reading of the sample size in row "a".
+    fn sample_reading() -> MatrixOp {
+        reading("a", "pop", "84 adultos", 2, "foram incluídos 84 adultos")
+    }
+
+    /// The model's readings are stored, but the matrix can't remake its
+    /// title just then: the fill counts as written, the title stays owed,
+    /// and the vault's next open remakes it, with no save of the matrix
+    /// in between (a full row is never filled again).
+    #[test]
+    fn kept_readings_count_as_written_when_the_title_is_late() {
+        let (d, mut w, id) = vault_with_a_matrix();
         w.fail_summarize_of = Some(id.clone());
-        let reading = MatrixOp::Reading {
-            row: "a".into(),
-            col: "pop".into(),
-            text: "84 adultos".into(),
-            page: 2,
-            quote: "foram incluídos 84 adultos".into(),
-        };
-        w.matrix_apply_kept(&id, &[reading]).unwrap();
+        w.matrix_apply_kept(&id, &[sample_reading()]).unwrap();
         assert_eq!(w.fail_summarize_of, None, "the matrix was saved");
         assert!(w.summaries_owed.contains(&id));
         let cell = &w.matrix_read(&id).unwrap().rows[0].cells["pop"];
@@ -998,6 +1003,56 @@ mod tests {
         let w = Workspace::unlock(d.path(), "senha-de-teste-longa").unwrap();
         assert!(w.summaries_owed.is_empty());
         assert!(found(&w), "the reopened vault remade the search text");
+    }
+
+    /// The owed mark is written with the readings, in one transaction:
+    /// when the mark can't be written, the readings aren't either (an
+    /// error, nothing kept), and a later failure to clear the mark only
+    /// makes the next open remake a title once more. So a kept fill never
+    /// leaves a stale title known only to memory.
+    #[test]
+    fn kept_readings_and_their_owed_mark_land_together() {
+        let (d, mut w, id) = vault_with_a_matrix();
+        // An empty cell has no entry at all.
+        let has_reading = |w: &mut Workspace| {
+            w.matrix_read(&id).unwrap().rows[0]
+                .cells
+                .get("pop")
+                .is_some_and(|c| c.has_reading)
+        };
+        // The mark can't be written: the readings aren't kept either.
+        w.fail_owed_writes = true;
+        assert!(w.matrix_apply_kept(&id, &[sample_reading()]).is_err());
+        assert!(!has_reading(&mut w), "nothing was kept");
+        assert!(!w.summaries_owed.contains(&id));
+        // Kept with its mark; the title is late.
+        w.fail_owed_writes = false;
+        w.fail_summarize_of = Some(id.clone());
+        w.matrix_apply_kept(&id, &[sample_reading()]).unwrap();
+        assert!(has_reading(&mut w));
+        assert!(w.summaries_owed.contains(&id));
+        // The title is made by a later save, but clearing the mark in the
+        // store fails: memory says settled, the store still lists it.
+        w.fail_owed_writes = true;
+        w.matrix_apply(
+            &id,
+            &[MatrixOp::SetTitle {
+                title: "Revisão final".into(),
+            }],
+        )
+        .unwrap();
+        assert!(w.summaries_owed.is_empty());
+        drop(w);
+        // The next open remakes it once more and clears the list.
+        let w = Workspace::unlock(d.path(), "senha-de-teste-longa").unwrap();
+        assert!(w.summaries_owed.is_empty());
+        assert!(w.search("adultos").unwrap().iter().any(|h| h.note.id == id));
+        let stored = w
+            .store
+            .meta(Workspace::OWED_KEY)
+            .unwrap()
+            .unwrap_or_default();
+        assert!(stored.is_empty(), "the stored list was cleared");
     }
 
     #[test]

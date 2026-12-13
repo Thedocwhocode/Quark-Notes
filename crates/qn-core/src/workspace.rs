@@ -147,6 +147,10 @@ pub struct Workspace {
     /// leaving every other note's alone.
     #[cfg(test)]
     pub(crate) fail_summarize_of: Option<String>,
+    /// Makes every write of the owed-titles list fail (with the change it
+    /// goes with, when the two are written together), until turned off.
+    #[cfg(test)]
+    pub(crate) fail_owed_writes: bool,
     /// Makes the next read of a memory forgotten on another device fail.
     #[cfg(test)]
     pub(crate) fail_fact_read: bool,
@@ -363,6 +367,8 @@ impl Workspace {
             fail_summarize: false,
             #[cfg(test)]
             fail_summarize_of: None,
+            #[cfg(test)]
+            fail_owed_writes: false,
             #[cfg(test)]
             fail_fact_read: false,
             #[cfg(test)]
@@ -1268,7 +1274,7 @@ impl Workspace {
     /// a PDF mark whose note is already made: reporting it as failed would
     /// undo that work while the mark stays.
     pub(crate) fn after_change_kept(&mut self, id: &str, update: Option<Vec<u8>>) -> Result<()> {
-        let stored = self.store_change(id, update)?.is_some();
+        let stored = self.store_change_kept(id, update)?.is_some();
         if stored || self.summaries_owed.contains(id) {
             let _ = self.owed_summary(id);
         }
@@ -1291,24 +1297,38 @@ impl Workspace {
     /// line), so a note whose change was kept but whose title could not be
     /// made is remade when the vault next opens, even if no save of it
     /// ever comes (a full matrix row, a PDF mark never touched again).
-    const OWED_KEY: &'static str = "summaries_owed";
+    pub(crate) const OWED_KEY: &'static str = "summaries_owed";
 
     /// Marks note `id`'s title as owed or settled, in memory and in the
-    /// store. Writing the list is best-effort: a failed write only means
-    /// the next open does not remake that title by itself.
+    /// store. Writing the list here is best-effort: a kept write already
+    /// put its note on the stored list together with the change (see
+    /// `store_change_kept`), so a failed write here at worst leaves a
+    /// settled title on the list, made once more at the next open.
     fn mark_owed(&mut self, id: &str, owed: bool) {
         let changed = if owed {
             self.summaries_owed.insert(id.to_owned())
         } else {
             self.summaries_owed.remove(id)
         };
-        if changed {
-            let mut ids: Vec<&str> = self.summaries_owed.iter().map(String::as_str).collect();
-            ids.sort_unstable();
-            let _ = self
-                .store
-                .set_meta(Self::OWED_KEY, ids.join("\n").as_bytes());
+        #[cfg(test)]
+        if self.fail_owed_writes {
+            return;
         }
+        if changed {
+            let list = self.owed_list_with("");
+            let _ = self.store.set_meta(Self::OWED_KEY, list.as_bytes());
+        }
+    }
+
+    /// The owed list as kept in the store (sorted ids, one a line), with
+    /// `extra` added when it is not empty and not already there.
+    fn owed_list_with(&self, extra: &str) -> String {
+        let mut ids: Vec<&str> = self.summaries_owed.iter().map(String::as_str).collect();
+        if !extra.is_empty() && !self.summaries_owed.contains(extra) {
+            ids.push(extra);
+        }
+        ids.sort_unstable();
+        ids.join("\n")
     }
 
     /// On open, remakes the titles owed when the vault last closed. One
@@ -1341,11 +1361,57 @@ impl Workspace {
         id: &str,
         update: Option<Vec<u8>>,
     ) -> Result<Option<i64>> {
+        self.store_change_marked(id, update, false)
+    }
+
+    /// Stores a change to a note like `store_change`, and in the same
+    /// transaction puts the note on the owed list kept in the store, for a
+    /// write counted done once it is stored (its title, excerpt and search
+    /// text are best effort). The mark is cleared when the title is made;
+    /// if the vault closes first, or clearing it fails, the next open makes
+    /// the title again. Change and mark land together or not at all, so a
+    /// kept change never leaves a stale title that only memory knew about.
+    pub(crate) fn store_change_kept(
+        &mut self,
+        id: &str,
+        update: Option<Vec<u8>>,
+    ) -> Result<Option<i64>> {
+        self.store_change_marked(id, update, true)
+    }
+
+    /// The write behind `store_change` and `store_change_kept`.
+    fn store_change_marked(
+        &mut self,
+        id: &str,
+        update: Option<Vec<u8>>,
+        mark_owed: bool,
+    ) -> Result<Option<i64>> {
         let Some(update) = update else {
             return Ok(None);
         };
-        match self.store.append_update(id, &update, false, None) {
-            Ok(kept) => Ok(Some(kept.expect("a fresh random id is new"))),
+        let written = if mark_owed {
+            let list = self.owed_list_with(id);
+            #[cfg(test)]
+            let fail = self.fail_owed_writes;
+            self.store.transaction(|s| {
+                let kept = s.append_update(id, &update, false, None)?;
+                #[cfg(test)]
+                if fail {
+                    return Err(qn_store::StoreError::Invalid("test: owed list".into()));
+                }
+                s.set_meta(Self::OWED_KEY, list.as_bytes())?;
+                Ok(kept)
+            })
+        } else {
+            self.store.append_update(id, &update, false, None)
+        };
+        match written {
+            Ok(kept) => {
+                if mark_owed {
+                    self.summaries_owed.insert(id.to_owned());
+                }
+                Ok(Some(kept.expect("a fresh random id is new")))
+            }
             Err(e) => {
                 // Not stored: the copy in memory already holds the change,
                 // so it goes and is read again from the store. The change

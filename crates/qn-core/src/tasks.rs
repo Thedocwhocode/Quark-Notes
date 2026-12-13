@@ -578,7 +578,7 @@ impl Workspace {
             serde_json::from_str::<serde_json::Value>(json)?;
         }
         let update = self.doc(list)?.canvas_apply(puts, removes)?;
-        Ok(self.store_change(list, update)?.is_some())
+        Ok(self.store_change_kept(list, update)?.is_some())
     }
 
     /// Saves changed tasks, `(list, as read, as now)`, one stored change

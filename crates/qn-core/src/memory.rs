@@ -549,7 +549,7 @@ impl Workspace {
         let stored = self
             .doc(chat_id)
             .and_then(|d| d.canvas_apply(&puts, &[]))
-            .and_then(|update| self.store_change(chat_id, update));
+            .and_then(|update| self.store_change_kept(chat_id, update));
         match stored {
             Err(e) => {
                 self.docs.remove(chat_id);
