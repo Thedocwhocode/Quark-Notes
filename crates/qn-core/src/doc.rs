@@ -349,9 +349,16 @@ impl NoteDoc {
                     .doc
                     .get_change(ID::new(peer, counter))
                     .ok_or_else(|| CoreError::Crdt("a change of the note is missing".into()))?;
-                let len = i32::try_from(meta.len).map_err(crdt)?;
-                changes.push((meta.lamport, peer, counter, counter + len));
-                counter += len;
+                // The change holding `counter`, from there to its end: one
+                // that began earlier only lends its later ops, whose Lamport
+                // times follow its own.
+                let to = meta.id.counter + i32::try_from(meta.len).map_err(crdt)?;
+                if to <= counter {
+                    return Err(CoreError::Crdt("a change of the note is empty".into()));
+                }
+                let skipped = u32::try_from(counter - meta.id.counter).map_err(crdt)?;
+                changes.push((meta.lamport + skipped, peer, counter, to));
+                counter = to;
             }
         }
         changes.sort_unstable();
