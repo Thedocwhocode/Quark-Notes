@@ -10,6 +10,7 @@ mod attachment;
 mod citeid;
 mod cloud;
 mod code;
+mod compare;
 mod cover;
 mod dashboard;
 mod doc;
@@ -53,6 +54,7 @@ pub use attachment::{
 pub use citeid::{CiteId, CitedReference};
 pub use cloud::{CloudChoice, MAX_CLOUD_KEY_BYTES, check_cloud_key};
 pub use code::{CodeOp, CodeView, MAX_CODE_LANG, MAX_CODE_OPS, MAX_CODE_TITLE};
+pub use compare::{Change, Comparison, Paragraph, Piece};
 pub use cover::{
     COVER_ELEMENT, COVER_FIELDS, CoverChoice, CoverContext, CoverKind, CoverRequest, CoverTemplate,
     DEFAULT_SCIENTIFIC, MAX_COVER_NAME, MAX_COVER_SOURCE, MAX_COVER_TEMPLATES, NoteCover, ink_for,
@@ -74,8 +76,10 @@ pub use library::{
     STUDY_KEY, TITLE_FROM_FILE,
 };
 pub use manuscript::{
-    MAX_DEPTH, MAX_MANUSCRIPT_OPS, MAX_MANUSCRIPT_SECTIONS, MAX_MANUSCRIPT_TITLE, MAX_WORD_GOAL,
-    ManuscriptExport, ManuscriptOp, ManuscriptSection, ManuscriptView, SectionState, word_count,
+    MAX_DEPTH, MAX_MANUSCRIPT_HISTORY, MAX_MANUSCRIPT_OPS, MAX_MANUSCRIPT_SECTIONS,
+    MAX_MANUSCRIPT_TITLE, MAX_MANUSCRIPT_VERSIONS, MAX_VERSION_BYTES, MAX_VERSION_NAME,
+    MAX_VERSIONS_BYTES, MAX_WORD_GOAL, ManuscriptExport, ManuscriptOp, ManuscriptSection,
+    ManuscriptVersion, ManuscriptView, SectionState, VersionRefusal, VersionSaved, word_count,
 };
 pub use matrix::{
     MAX_MATRIX_CELL, MAX_MATRIX_COLUMNS, MAX_MATRIX_OPS, MAX_MATRIX_ROWS, MAX_MATRIX_TITLE,

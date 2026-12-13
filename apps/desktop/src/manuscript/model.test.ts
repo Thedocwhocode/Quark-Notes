@@ -1,8 +1,9 @@
 // The manuscript's screen-side rules: each change as the vault keeps it,
-// moves and levels at the ends, the picker's additions and typed goals.
+// moves and levels at the ends, the picker's additions and typed goals,
+// versions renamed and removed, and a comparison folded for the screen.
 import { describe, expect, it } from "vitest";
 import type { ManuscriptSection, ManuscriptView } from "../lib/types";
-import { MAX_SECTIONS, addSections, applyOp, needsReload, reached, readGoal, shiftDepth, shiftSection } from "./model";
+import { MAX_SECTIONS, addSections, applyOp, compareRows, needsReload, reached, readGoal, shiftDepth, shiftSection } from "./model";
 
 const section = (id: string, words: number, extra: Partial<ManuscriptSection> = {}): ManuscriptSection => ({
   id,
@@ -19,6 +20,7 @@ const view = (): ManuscriptView => ({
   goal: 0,
   words: 30,
   sections: [section("a", 10), section("b", 20), section("c", 5, { state: "trashed" })],
+  versions: [],
 });
 const ids = (v: ManuscriptView) => v.sections.map((s) => s.id);
 
@@ -76,7 +78,7 @@ describe("helpers", () => {
       { op: "addSection", id: "s1", note: "x", after: "c" },
       { op: "addSection", id: "s2", note: "y", after: "s1" },
     ]);
-    const empty: ManuscriptView = { title: "", goal: 0, words: 0, sections: [] };
+    const empty: ManuscriptView = { title: "", goal: 0, words: 0, sections: [], versions: [] };
     expect(addSections(empty, ["x"], next)).toEqual([{ op: "addSection", id: "s3", note: "x" }]);
     const full = { ...empty, sections: Array.from({ length: MAX_SECTIONS - 1 }, (_, i) => section(`f${i}`, 0)) };
     expect(addSections(full, ["x", "y"], next)).toHaveLength(1);
@@ -100,5 +102,43 @@ describe("helpers", () => {
     expect(reached(50, 0)).toBe(0);
     expect(reached(50, 200)).toBe(0.25);
     expect(reached(500, 200)).toBe(1);
+  });
+});
+
+describe("versions", () => {
+  const kept = (): ManuscriptView => ({
+    ...view(),
+    versions: [
+      { id: "v2", name: "Banca", at: 2, words: 30 },
+      { id: "v1", name: "Orientador", at: 1, words: 20 },
+    ],
+  });
+
+  it("renames and removes a version, leaving the others and the sections alone", () => {
+    const renamed = applyOp(kept(), { op: "renameVersion", id: "v1", name: "Primeira" });
+    expect(renamed.versions.map((v) => v.name)).toEqual(["Banca", "Primeira"]);
+    const removed = applyOp(renamed, { op: "removeVersion", id: "v2" });
+    expect(removed.versions.map((v) => v.id)).toEqual(["v1"]);
+    expect(ids(removed)).toEqual(["a", "b", "c"]);
+    expect(needsReload([{ op: "removeVersion", id: "v1" }])).toBe(false);
+  });
+});
+
+describe("compareRows", () => {
+  const same = (text: string) => ({ kind: "same" as const, text });
+
+  it("folds runs of unchanged paragraphs and keeps a lone one in view", () => {
+    const added = { kind: "added" as const, text: "novo" };
+    expect(compareRows([same("a"), same("b"), added, same("c"), added, same("d"), same("e"), same("f")])).toEqual([
+      { kind: "folded", texts: ["a", "b"] },
+      { kind: "paragraph", paragraph: added },
+      { kind: "paragraph", paragraph: same("c") },
+      { kind: "paragraph", paragraph: added },
+      { kind: "folded", texts: ["d", "e", "f"] },
+    ]);
+  });
+
+  it("gives nothing for nothing", () => {
+    expect(compareRows([])).toEqual([]);
   });
 });

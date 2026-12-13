@@ -308,6 +308,11 @@ pub(crate) trait KeyedNote: Sized {
     const MAX_OPS: usize;
     /// The note as its element map holds it.
     fn from_elements(elements: &[(String, String)]) -> Self;
+    /// Whether element `key` is read into the note; a key left out (a
+    /// large value read alone when needed) is neither copied nor parsed.
+    fn wanted(_key: &str) -> bool {
+        true
+    }
     /// Checks `op` against the note as earlier changes left it; when it
     /// fits, applies it here and adds its keys to `edits`.
     fn check(&mut self, op: &Self::Op, edits: &mut Edits) -> Result<()>;
@@ -396,7 +401,9 @@ impl Workspace {
     /// Keyed note `id` read under rules `N`; refused unless it is of their kind.
     pub(crate) fn read_keyed<N: KeyedNote>(&mut self, id: &str) -> Result<N> {
         self.ensure_kind(id, N::KIND)?;
-        Ok(N::from_elements(&self.doc(id)?.canvas_elements()))
+        Ok(N::from_elements(
+            &self.doc(id)?.canvas_elements_where(N::wanted),
+        ))
     }
 
     /// Checks `ops` in order against keyed note `id` and saves them all as
@@ -419,8 +426,19 @@ impl Workspace {
         id: &str,
         ops: &[N::Op],
     ) -> Result<Option<NoteSummary>> {
+        self.apply_keyed_kept_with::<N>(id, ops, None)
+    }
+
+    /// Like `apply_keyed_kept`, with `also` written in the same
+    /// transaction as the change (see `after_change_kept_with`).
+    pub(crate) fn apply_keyed_kept_with<N: KeyedNote>(
+        &mut self,
+        id: &str,
+        ops: &[N::Op],
+        also: Option<&crate::workspace::StoreHook<'_>>,
+    ) -> Result<Option<NoteSummary>> {
         let update = self.keyed_update::<N>(id, ops)?;
-        self.after_change_kept(id, update)
+        self.after_change_kept_with(id, update, also)
     }
 
     /// The one change `ops` make to keyed note `id`, checked in order and

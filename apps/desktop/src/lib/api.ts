@@ -22,6 +22,8 @@ import type {
   ManuscriptOp,
   ManuscriptSaved,
   ManuscriptView,
+  VersionSaved,
+  Comparison,
   MatrixFormat,
   MatrixLabels,
   MatrixFilled,
@@ -531,8 +533,18 @@ export const api = {
    * last section the vault holds when it is written. */
   manuscriptAddChapter: (id: string, section: string, title: string, depth: number) =>
     invoke<NoteSummary>("manuscript_add_chapter", { id, section, title, depth }),
-  /** Saves manuscript `id`, put together, as Markdown in the Downloads folder. */
-  manuscriptSave: (id: string) => invoke<ManuscriptSaved>("manuscript_save", { id }),
+  /** Saves manuscript `id` as Markdown in the Downloads folder: put
+   * together now or, with `version`, the text that version keeps. */
+  manuscriptSave: (id: string, version?: string) =>
+    invoke<ManuscriptSaved>("manuscript_save", { id, version: version ?? null }),
+  /** Keeps the text manuscript `id` puts together now as version `version`
+   * named `name` (phase 17, deliverable 1b). */
+  manuscriptSaveVersion: (id: string, version: string, name: string) =>
+    invoke<VersionSaved>("manuscript_save_version", { id, version, name }),
+  /** Manuscript `id`'s version `before` compared with version `after`, by
+   * paragraph and by word; `null` stands for the text now. */
+  manuscriptCompare: (id: string, before: string | null, after: string | null) =>
+    invoke<Comparison>("manuscript_compare", { id, before, after }),
   /** Code note `id`: its name, language and code (phase 11). */
   codeRead: (id: string) => invoke<CodeView>("code_read", { id }),
   /** Saves `ops` on code note `id`'s name and language in order, as one

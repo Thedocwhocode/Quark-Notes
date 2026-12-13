@@ -682,7 +682,7 @@ fn a_manuscript_reads_writes_chapters_and_saves_in_the_shape_the_window_reads() 
 
     let out = tmp.path().join("saida");
     std::fs::create_dir(&out).unwrap();
-    let saved = b.manuscript_save(&out, &n.id).unwrap();
+    let saved = b.manuscript_save(&out, &n.id, None).unwrap();
     assert!(saved.path.ends_with("Tese.md"), "{}", saved.path);
     assert_eq!(saved.skipped, 0);
     assert_eq!(
@@ -691,9 +691,68 @@ fn a_manuscript_reads_writes_chapters_and_saves_in_the_shape_the_window_reads() 
     );
     // A chapter in the trash is left out and counted; the file is new.
     b.trash_note(&first.id).unwrap();
-    let again = b.manuscript_save(&out, &n.id).unwrap();
+    let again = b.manuscript_save(&out, &n.id, None).unwrap();
     assert_ne!(again.path, saved.path);
     assert_eq!(again.skipped, 1);
     let shape = serde_json::to_value(b.manuscript_read(&n.id).unwrap()).unwrap();
     assert_eq!(shape["sections"][0]["state"], "trashed");
+}
+
+#[test]
+fn a_manuscript_version_is_kept_compared_and_saved_in_the_shape_the_window_reads() {
+    let (tmp, b, n) = vault_with_note("manuscript");
+    let chapter = b.manuscript_add_chapter(&n.id, "a", "Sono", 1).unwrap();
+    b.set_note_text(&chapter.id, "# Sono\n\nO sono curto piora a memória.\n")
+        .unwrap();
+    let kept = serde_json::to_value(
+        b.manuscript_save_version(&n.id, "v1", "Orientador")
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(kept["skipped"], 0);
+    assert_eq!(kept["summary"]["id"], n.id.as_str());
+    let view = serde_json::to_value(b.manuscript_read(&n.id).unwrap()).unwrap();
+    assert_eq!(view["versions"][0]["id"], "v1");
+    assert_eq!(view["versions"][0]["name"], "Orientador");
+    assert!(view["versions"][0]["at"].as_i64().unwrap() > 0);
+    assert_eq!(view["versions"][0]["words"], 7);
+
+    b.set_note_text(
+        &chapter.id,
+        "# Sono\n\nO sono fragmentado piora a memória.\n",
+    )
+    .unwrap();
+    let cmp = serde_json::to_value(b.manuscript_compare(&n.id, Some("v1"), None).unwrap()).unwrap();
+    assert_eq!(
+        (cmp["addedWords"].as_u64(), cmp["removedWords"].as_u64()),
+        (Some(1), Some(1))
+    );
+    assert_eq!(
+        cmp["paragraphs"][0],
+        serde_json::json!({"kind": "same", "text": "# Sono"})
+    );
+    assert_eq!(cmp["paragraphs"][1]["kind"], "changed");
+    assert_eq!(
+        cmp["paragraphs"][1]["pieces"][1],
+        serde_json::json!({"change": "removed", "text": "curto"})
+    );
+
+    let out = tmp.path().join("saida");
+    std::fs::create_dir(&out).unwrap();
+    let saved = b.manuscript_save(&out, &n.id, Some("v1")).unwrap();
+    assert!(saved.path.ends_with("Orientador.md"), "{}", saved.path);
+    assert_eq!(
+        std::fs::read_to_string(&saved.path).unwrap(),
+        "# Sono\n\nO sono curto piora a memória.\n"
+    );
+    // A version that a refusal names reaches the window as its own code.
+    let empty = vault_with_note("manuscript");
+    let err = serde_json::to_value(
+        empty
+            .1
+            .manuscript_save_version(&empty.2.id, "v1", "Vazia")
+            .unwrap_err(),
+    )
+    .unwrap();
+    assert_eq!(err["code"], "version_empty");
 }

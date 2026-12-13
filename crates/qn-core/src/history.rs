@@ -96,6 +96,23 @@ pub(crate) fn owe_scrubs<'a>(
     set_json_meta(st, NOTE_SCRUBS, &owed, false)
 }
 
+/// Takes notes out of the scrub debt in [`NOTE_SCRUBS`], once paid,
+/// inside the caller's transaction.
+pub(crate) fn scrubs_paid<'a>(
+    st: &qn_store::Store,
+    ids: impl IntoIterator<Item = &'a str>,
+) -> qn_store::Result<()> {
+    let mut left: BTreeSet<String> = json_meta(st, NOTE_SCRUBS)?;
+    let before = left.len();
+    for id in ids {
+        left.remove(id);
+    }
+    if left.len() == before {
+        return Ok(());
+    }
+    set_json_meta(st, NOTE_SCRUBS, &left, left.is_empty())
+}
+
 /// Adds notes to the fold debt in [`NOTE_FOLDS`], inside the caller's
 /// transaction: each gets a request numbered after every earlier one,
 /// paid or not. The count lives in [`NOTE_FOLD_COUNT`], so a number is
@@ -264,13 +281,8 @@ impl Workspace {
             for id in &done {
                 self.scrub_failed.remove(id);
             }
-            self.store.transaction(|st| {
-                let mut left: BTreeSet<String> = json_meta(st, NOTE_SCRUBS)?;
-                for id in &done {
-                    left.remove(id);
-                }
-                set_json_meta(st, NOTE_SCRUBS, &left, left.is_empty())
-            })?;
+            self.store
+                .transaction(|st| scrubs_paid(st, done.iter().map(String::as_str)))?;
         }
         failed.map_or(Ok(()), Err)
     }
@@ -303,7 +315,7 @@ impl Workspace {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use qn_crypto::KdfParams;
 
     use super::*;
@@ -321,7 +333,7 @@ mod tests {
 
     /// Everything note `id`'s history holds as the vault keeps it on disk
     /// (its snapshot and every update), decrypted, as JSON text.
-    fn stored_history(ws: &Workspace, id: &str) -> String {
+    pub(crate) fn stored_history(ws: &Workspace, id: &str) -> String {
         let snapshot = ws.store.snapshot(id).unwrap();
         let updates: Vec<Vec<u8>> = ws
             .store

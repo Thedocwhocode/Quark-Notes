@@ -14,7 +14,13 @@
 //! - `s:<id>:rank`: its place in reading order ([`qn_planner::rank`]);
 //! - `s:<id>:depth`: its level, 1 (a chapter) to [`MAX_DEPTH`];
 //! - `s:<id>:goal`: the words the section should reach;
-//! - `s:<id>:gone`: a section taken out of the manuscript for good.
+//! - `s:<id>:gone`: a section taken out of the manuscript for good;
+//! - `v:<id>:name`, `v:<id>:at`: a version (deliverable 1b), a dated copy
+//!   of the whole text as the export put it together then, and its name;
+//! - `v:<id>:body`: that copy's text, read only to compare or export it;
+//! - `v:<id>:words`, `v:<id>:bytes`: its words and size, counted once;
+//! - `v:<id>:gone`: a version deleted; its text leaves the note's history
+//!   too (see `crate::history`).
 //!
 //! The tree is kept as a list with a level per section, not as parents and
 //! children: two devices that move sections at the same time can never
@@ -25,14 +31,19 @@
 //! alone; the binder only holds them in order, with a tab of the right
 //! height on each, and a sticky note saying how many pages it should have.
 //! The book is bound (exported) from the booklets as they are that day.
+//! A version is a photocopy of the bound book, dated and labelled ("before
+//! the qualifying exam"), kept in the binder's back pocket to lay beside
+//! another and see what changed.
 //!
 //! The manuscript stores only the order, the levels and the goals. What a
 //! section says, its name (the note's title) and its word count are read
 //! from the note itself, so they are always current and never copied.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use crate::LeftNote;
+use crate::compare::Comparison;
 use crate::fences::Fences;
 use crate::keyed::prelude::*;
 
@@ -48,6 +59,61 @@ pub const MAX_WORD_GOAL: u32 = 10_000_000;
 pub const MAX_MANUSCRIPT_OPS: usize = 500;
 /// Deepest Markdown heading: the export never writes a deeper one.
 const MAX_HEADING: usize = 6;
+/// Most versions a manuscript keeps.
+pub const MAX_MANUSCRIPT_VERSIONS: usize = 50;
+/// Longest version name, in characters.
+pub const MAX_VERSION_NAME: usize = 120;
+/// Most text one version keeps, in bytes: a long thesis is well under a
+/// mebibyte of Markdown.
+pub const MAX_VERSION_BYTES: usize = 2 * 1024 * 1024;
+/// Most text all the versions of a manuscript keep together, in bytes:
+/// every device that syncs the manuscript holds them all, and the whole
+/// note must fit in one update to the server (see
+/// [`MAX_MANUSCRIPT_HISTORY`]).
+pub const MAX_VERSIONS_BYTES: usize = 6 * 1024 * 1024;
+/// Most bytes a manuscript note's whole history may take once a new
+/// version is in it: one update to the sync server
+/// (`ONE_UPDATE` in `doc.rs`), so a device that sets up sync sends it as
+/// one (`Workspace::seed_sync`) and a fold of it stays far below the
+/// largest base the server takes. A history past it (two devices merged)
+/// still goes up, cut between changes ([`crate::NoteDoc::export_in_pieces`]). The history
+/// holds the versions kept and whatever older text was not forgotten yet,
+/// so it is measured, not worked out from [`MAX_VERSIONS_BYTES`].
+///
+/// These limits are checked on the device that keeps a version. Two
+/// devices that each keep one while apart can, once they sync, go past
+/// the count or the sizes: nothing already kept is dropped for it, every
+/// reader takes any number of versions, and no new version is kept until
+/// enough are deleted.
+pub const MAX_MANUSCRIPT_HISTORY: usize = crate::doc::ONE_UPDATE;
+
+/// Why a version was not kept, as the window explains it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VersionRefusal {
+    /// The manuscript already keeps [`MAX_MANUSCRIPT_VERSIONS`].
+    Full,
+    /// The text is larger than [`MAX_VERSION_BYTES`].
+    TooLarge,
+    /// The versions kept and this one would pass [`MAX_VERSIONS_BYTES`].
+    NoRoom,
+    /// The manuscript's history with this version would pass
+    /// [`MAX_MANUSCRIPT_HISTORY`]: too large to sync as one note.
+    NoSyncRoom,
+    /// No section has text to keep.
+    Empty,
+}
+
+impl std::fmt::Display for VersionRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Full => "the manuscript keeps as many versions as it can",
+            Self::TooLarge => "the text is too large for a version",
+            Self::NoRoom => "the versions kept leave no room for this one",
+            Self::NoSyncRoom => "with this version the manuscript would be too large to sync",
+            Self::Empty => "no section has text to keep",
+        })
+    }
+}
 
 /// How a section's note stands, as the editor shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -80,8 +146,21 @@ pub struct ManuscriptSection {
     pub state: SectionState,
 }
 
+/// One version as the editor lists it; its text stays in the vault until
+/// it is compared or exported.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ManuscriptVersion {
+    pub id: String,
+    pub name: String,
+    /// When it was taken, in milliseconds since 1970 (UTC).
+    pub at: i64,
+    /// The words it holds, counted as [`word_count`] does.
+    pub words: u64,
+}
+
 /// A whole manuscript: its name, its goal and its sections in order, with
-/// the words of the sections that can be read.
+/// the words of the sections that can be read, and its versions, newest
+/// first.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ManuscriptView {
     pub title: String,
@@ -90,6 +169,15 @@ pub struct ManuscriptView {
     /// The words of every section that can be read.
     pub words: u64,
     pub sections: Vec<ManuscriptSection>,
+    pub versions: Vec<ManuscriptVersion>,
+}
+
+/// A version kept: the manuscript's new summary, and how many sections
+/// the version left out because their note could not be read.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct VersionSaved {
+    pub summary: NoteSummary,
+    pub skipped: usize,
 }
 
 /// A manuscript put together for export: its name, for naming the file,
@@ -142,6 +230,25 @@ pub enum ManuscriptOp {
     RemoveSection {
         id: String,
     },
+    /// Keeps `body`, the text the export makes now, as version `id`
+    /// named `name`, taken at `at` (milliseconds since 1970). Made by the
+    /// vault only ([`Workspace::manuscript_save_version`]), so the text
+    /// kept is always what the sections said: the editor cannot send it.
+    #[serde(skip_deserializing)]
+    SaveVersion {
+        id: String,
+        name: String,
+        at: i64,
+        body: String,
+    },
+    RenameVersion {
+        id: String,
+        name: String,
+    },
+    /// Deletes a version for good, its text with it.
+    RemoveVersion {
+        id: String,
+    },
 }
 
 /// The level a section takes when none is given: a chapter.
@@ -158,6 +265,15 @@ fn bad(why: &str) -> CoreError {
 fn check_goal(words: u32) -> Result<()> {
     if words > MAX_WORD_GOAL {
         return Err(bad(&format!("word goal over {MAX_WORD_GOAL}")));
+    }
+    Ok(())
+}
+
+/// Refuses a version name that is blank, too long or not on one line.
+fn check_version_name(name: &str) -> Result<()> {
+    check_label(Model::NAME, name, MAX_VERSION_NAME, "version name")?;
+    if name.trim().is_empty() {
+        return Err(bad("blank version name"));
     }
     Ok(())
 }
@@ -193,6 +309,22 @@ struct Section {
     goal: u32,
 }
 
+/// One version while a save is checked; its text is not read.
+#[derive(Clone, Debug, Default)]
+struct Version {
+    name: String,
+    at: i64,
+    words: u64,
+    bytes: u64,
+}
+
+/// Whether element `key` is read with the manuscript: every one but a
+/// version's text, which can be megabytes and is read alone, only to
+/// compare or export it.
+pub(crate) fn wanted(key: &str) -> bool {
+    !(key.starts_with("v:") && key.ends_with(":body"))
+}
+
 /// A manuscript read from its element map, changed op by op while a save
 /// is checked, so every op sees the ones before it.
 #[derive(Debug, Default)]
@@ -208,6 +340,22 @@ struct Model {
     /// by id, with their note: they neither show nor count, their ids are
     /// never reused, and taking the note out takes them out too.
     shadowed: HashMap<String, String>,
+    /// Live versions by id.
+    versions: HashMap<String, Version>,
+    /// Ids of deleted versions, never reused.
+    versions_gone: HashSet<String>,
+}
+
+/// Refuses a version of `body` when, with it, the manuscript's history
+/// (`history` bytes now, as one update) would pass
+/// [`MAX_MANUSCRIPT_HISTORY`]: the server could no longer take the note
+/// whole when a device sets up sync.
+fn check_sync_room(history: usize, body: &str) -> Result<()> {
+    // The body is kept as a JSON string, escapes included.
+    if history.saturating_add(json_str(body).len()) > MAX_MANUSCRIPT_HISTORY {
+        return Err(CoreError::ManuscriptVersion(VersionRefusal::NoSyncRoom));
+    }
+    Ok(())
 }
 
 impl Model {
@@ -218,12 +366,32 @@ impl Model {
     fn read(elements: &[(String, String)]) -> Self {
         let mut m = Self::default();
         let mut items = Items::default();
+        // Versions as read so far: a name and a time make one whole.
+        let mut versions: HashMap<String, (Option<String>, Option<i64>, Version)> = HashMap::new();
         for (parts, value) in entries(elements) {
             match (parts.as_slice(), value) {
                 (["title"], Value::String(s)) => m.title = s,
                 (["goal"], v) => m.goal = read_goal(&v),
                 (["s", id, field], value) if valid_id(id) => items.take(id, field, value),
+                (["v", id, "gone"], _) if valid_id(id) => {
+                    m.versions_gone.insert((*id).to_owned());
+                }
+                (["v", id, field], value) if valid_id(id) => {
+                    let v = versions.entry((*id).to_owned()).or_default();
+                    match (*field, value) {
+                        ("name", Value::String(s)) => v.0 = Some(s),
+                        ("at", value) => v.1 = value.as_i64(),
+                        ("words", value) => v.2.words = value.as_u64().unwrap_or(0),
+                        ("bytes", value) => v.2.bytes = value.as_u64().unwrap_or(0),
+                        _ => {}
+                    }
+                }
                 _ => {}
+            }
+        }
+        for (id, (name, at, v)) in versions {
+            if let (Some(name), Some(at), false) = (name, at, m.versions_gone.contains(&id)) {
+                m.versions.insert(id, Version { name, at, ..v });
             }
         }
         for (id, rank) in items.live() {
@@ -296,6 +464,55 @@ impl Model {
                 (id, s)
             })
             .collect()
+    }
+
+    /// The live versions, newest first (by time, then by id).
+    fn versions_newest_first(&self) -> Vec<ManuscriptVersion> {
+        let mut out: Vec<ManuscriptVersion> = self
+            .versions
+            .iter()
+            .map(|(id, v)| ManuscriptVersion {
+                id: id.clone(),
+                name: v.name.clone(),
+                at: v.at,
+                words: v.words,
+            })
+            .collect();
+        out.sort_by(|a, b| (b.at, &b.id).cmp(&(a.at, &a.id)));
+        out
+    }
+
+    /// Checks a new version `id` of `body` before it is kept: a fresh id,
+    /// a name on one line, room among the versions kept, and text that is
+    /// neither empty nor too large.
+    fn check_new_version(&self, id: &str, name: &str, body: &str) -> Result<()> {
+        check_new_item(
+            Model::NAME,
+            id,
+            (
+                self.versions.contains_key(id),
+                self.versions_gone.contains(id),
+            ),
+            // How many are kept is checked below, with a reason of its own.
+            (self.versions.len(), usize::MAX),
+            "versions",
+        )?;
+        check_version_name(name)?;
+        let refuse = |why| Err(CoreError::ManuscriptVersion(why));
+        if self.versions.len() >= MAX_MANUSCRIPT_VERSIONS {
+            return refuse(VersionRefusal::Full);
+        }
+        if body.trim().is_empty() {
+            return refuse(VersionRefusal::Empty);
+        }
+        if body.len() > MAX_VERSION_BYTES {
+            return refuse(VersionRefusal::TooLarge);
+        }
+        let kept: u64 = self.versions.values().map(|v| v.bytes).sum();
+        if kept.saturating_add(body.len() as u64) > MAX_VERSIONS_BYTES as u64 {
+            return refuse(VersionRefusal::NoRoom);
+        }
+        Ok(())
     }
 
     /// The live section `id`, or a refusal.
@@ -407,6 +624,44 @@ impl Model {
                     self.gone.insert(gone);
                 }
             }
+            ManuscriptOp::SaveVersion { id, name, at, body } => {
+                self.check_new_version(id, name, body)?;
+                let (words, bytes) = (word_count(body), body.len() as u64);
+                edits.insert(format!("v:{id}:name"), Some(json_str(name)));
+                edits.insert(format!("v:{id}:at"), Some(at.to_string()));
+                edits.insert(format!("v:{id}:body"), Some(json_str(body)));
+                edits.insert(format!("v:{id}:words"), Some(words.to_string()));
+                edits.insert(format!("v:{id}:bytes"), Some(bytes.to_string()));
+                let name = name.clone();
+                let at = *at;
+                self.versions.insert(
+                    id.clone(),
+                    Version {
+                        name,
+                        at,
+                        words,
+                        bytes,
+                    },
+                );
+            }
+            ManuscriptOp::RenameVersion { id, name } => {
+                check_version_name(name)?;
+                let v = self
+                    .versions
+                    .get_mut(id)
+                    .ok_or_else(|| bad("unknown version"))?;
+                v.name.clone_from(name);
+                edits.insert(format!("v:{id}:name"), Some(json_str(name)));
+            }
+            ManuscriptOp::RemoveVersion { id } => {
+                remove_item(
+                    Model::NAME,
+                    (&mut self.versions, &mut self.versions_gone),
+                    edits,
+                    ("v", id, "version"),
+                    &["name", "at", "body", "words", "bytes"],
+                )?;
+            }
         }
         Ok(())
     }
@@ -420,6 +675,10 @@ impl KeyedNote for Model {
 
     fn from_elements(elements: &[(String, String)]) -> Self {
         Model::read(elements)
+    }
+
+    fn wanted(key: &str) -> bool {
+        wanted(key)
     }
 
     fn check(&mut self, op: &ManuscriptOp, edits: &mut Edits) -> Result<()> {
@@ -440,7 +699,7 @@ fn prose_lines(text: &str) -> impl Iterator<Item = (&str, bool)> {
 /// CJK ideographs (with their extensions and compatibility forms) and the
 /// kana, halfwidth katakana included. Hangul is left out: Korean puts
 /// spaces between words.
-fn spaceless(c: char) -> bool {
+pub(crate) fn spaceless(c: char) -> bool {
     matches!(
         c,
         '\u{3040}'..='\u{30FF}'
@@ -460,38 +719,73 @@ fn counts_alone(c: char) -> bool {
     spaceless(c) && c.is_alphanumeric() && !matches!(c, '\u{FF9E}' | '\u{FF9F}')
 }
 
-/// The words of one run of non-blank characters: each CJK character on
-/// its own, plus each stretch between them that holds a letter or digit
-/// ("我爱Rust" is three words; "#" and "**" are none). A CJK mark is no
-/// word and starts no stretch.
-fn token_words(token: &str) -> u64 {
-    let mut words = 0u64;
-    let mut stretch = false;
-    for c in token.chars() {
+/// The words of one run of non-blank characters `run`, which starts at
+/// byte `from` of the text, each passed to `word` as its byte range: each
+/// CJK character on its own, plus each stretch between them that holds a
+/// letter or digit ("我爱Rust" is three words; "#" and "**" are none). A
+/// CJK mark is no word and starts no stretch.
+fn run_words(run: &str, from: usize, word: &mut impl FnMut(Range<usize>)) {
+    let mut stretch = 0;
+    let mut letters = false;
+    for (at, c) in run.char_indices() {
         if spaceless(c) {
             if counts_alone(c) {
-                words += 1 + u64::from(stretch);
-                stretch = false;
+                if letters {
+                    word(from + stretch..from + at);
+                }
+                let end = at + c.len_utf8();
+                word(from + at..from + end);
+                (stretch, letters) = (end, false);
             }
         } else if c.is_alphanumeric() {
-            stretch = true;
+            letters = true;
         }
     }
-    words + u64::from(stretch)
+    if letters {
+        word(from + stretch..from + run.len());
+    }
 }
 
-/// The words of a note's Quarkdown text, as a writer counts them for a
-/// goal: every run of non-blank characters holding a letter or digit,
-/// outside code, formula and math blocks, with each Chinese or Japanese
-/// character counted as one word (the unit the zh-CN screen calls 字).
-/// Marks alone ("#", "-", "**") are not words, and a heading's words
-/// count like any other.
+/// Every word of a note's Quarkdown text, as a writer counts them for a
+/// goal, passed in order to `word` as its byte range: every run of
+/// non-blank characters holding a letter or digit, outside code, formula
+/// and math blocks, with each Chinese or Japanese character counted as
+/// one word (the unit the zh-CN screen calls 字). Marks alone ("#", "-",
+/// "**") are not words, and a heading's words count like any other.
+fn each_word(text: &str, mut word: impl FnMut(Range<usize>)) {
+    let mut at = 0;
+    for (line, prose) in prose_lines(text) {
+        if prose {
+            let mut run: Option<usize> = None;
+            let ends = std::iter::once((line.len(), ' '));
+            for (i, c) in line.char_indices().chain(ends) {
+                if c.is_whitespace() {
+                    if let Some(start) = run.take() {
+                        run_words(&line[start..i], at + start, &mut word);
+                    }
+                } else if run.is_none() {
+                    run = Some(i);
+                }
+            }
+        }
+        at += line.len();
+    }
+}
+
+/// How many words a note's text holds (see [`each_word`]).
 pub fn word_count(text: &str) -> u64 {
-    prose_lines(text)
-        .filter(|(_, prose)| *prose)
-        .flat_map(|(line, _)| line.split_whitespace())
-        .map(token_words)
-        .sum()
+    let mut n = 0u64;
+    each_word(text, |_| n += 1);
+    n
+}
+
+/// The words of a text as [`word_count`] counts them, each as its byte
+/// range, in order: what a comparison needs to tell which words a change
+/// touched.
+pub(crate) fn word_spans(text: &str) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    each_word(text, |w| out.push(w));
+    out
 }
 
 /// `text` with every ATX heading outside code and math blocks moved
@@ -542,7 +836,9 @@ pub(crate) fn manuscript_summary(elements: &[(String, String)]) -> (String, Stri
 /// its name, its word goal, then one line per section in reading order,
 /// indented two spaces per level below a chapter, with the id of the note
 /// it is and its goal. Ids and numbers only: the chapters' titles and
-/// text live in their own notes, which travel apart.
+/// text live in their own notes, which travel apart. Then each version,
+/// newest first, by name and with the text it keeps: that text does
+/// travel inside the manuscript.
 pub(crate) fn manuscript_outline(elements: &[(String, String)]) -> String {
     // Writing into a String can't fail, so `write!`'s result is dropped.
     use std::fmt::Write as _;
@@ -558,6 +854,39 @@ pub(crate) fn manuscript_outline(elements: &[(String, String)]) -> String {
         if s.goal > 0 {
             let _ = write!(out, " · {}", s.goal);
         }
+    }
+    for v in m.versions_newest_first() {
+        let key = format!("v:{}:body", v.id);
+        let body: String = elements
+            .iter()
+            .find(|(k, _)| *k == key)
+            .and_then(|(_, json)| serde_json::from_str(json).ok())
+            .unwrap_or_default();
+        let _ = write!(out, "\n\n{}\n{}", v.name.trim(), body.trim_end());
+    }
+    out
+}
+
+/// The paragraphs of a Quarkdown text, as a comparison lines them up:
+/// runs of lines between blank ones, each without the line breaks at its
+/// end. A code, formula or math block stays one with the text around it
+/// even with blank lines inside.
+fn paragraphs(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let (mut start, mut at): (Option<usize>, usize) = (None, 0);
+    for (line, prose) in prose_lines(text) {
+        let blank = line.trim().is_empty();
+        if blank && prose {
+            if let Some(from) = start.take() {
+                out.push(text[from..at].trim_end());
+            }
+        } else if start.is_none() && !blank {
+            start = Some(at);
+        }
+        at += line.len();
+    }
+    if let Some(from) = start {
+        out.push(text[from..].trim_end());
     }
     out
 }
@@ -602,6 +931,7 @@ impl Workspace {
             });
         }
         Ok(ManuscriptView {
+            versions: model.versions_newest_first(),
             title: model.title,
             goal: model.goal,
             words,
@@ -630,9 +960,156 @@ impl Workspace {
     /// Checks `ops` in order against the manuscript and saves them all as
     /// one change, or none of them. A section may only be added for a
     /// text note not in the trash.
+    /// A version is kept only through [`Self::manuscript_save_version`],
+    /// which puts the text together itself. A change to the versions
+    /// (renamed, deleted) counts as done once stored, like a version kept:
+    /// a title that could not be remade stays owed. A deleted version's
+    /// text then leaves the manuscript's history (see
+    /// [`Self::forget_deleted_versions`]).
     pub fn manuscript_apply(&mut self, id: &str, ops: &[ManuscriptOp]) -> Result<NoteSummary> {
+        if ops
+            .iter()
+            .any(|op| matches!(op, ManuscriptOp::SaveVersion { .. }))
+        {
+            return Err(bad("a version is kept only from the manuscript itself"));
+        }
         self.check_section_notes(ops)?;
-        self.apply_keyed::<Model>(id, ops)
+        let removes = ops
+            .iter()
+            .any(|op| matches!(op, ManuscriptOp::RemoveVersion { .. }));
+        let renames = ops
+            .iter()
+            .any(|op| matches!(op, ManuscriptOp::RenameVersion { .. }));
+        if !removes && !renames {
+            return self.apply_keyed::<Model>(id, ops);
+        }
+        let before = self.store.note(id)?.into();
+        // A deletion owes, in its own transaction, the scrub of this
+        // device's history and (for a manuscript of ours that syncs) the
+        // fold of the server's: a crash right after it never leaves the
+        // deleted text with nothing asking to forget it.
+        let fold = removes && self.server_history_ours(id)?;
+        let owe = |st: &qn_store::Store| -> qn_store::Result<()> {
+            if removes {
+                crate::history::owe_scrubs(st, [id])?;
+                if fold {
+                    crate::history::owe_folds(st, [id])?;
+                }
+            }
+            Ok(())
+        };
+        let made = self.apply_keyed_kept_with::<Model>(id, ops, Some(&owe))?;
+        if removes {
+            self.forget_deleted_versions(id);
+        }
+        Ok(made.unwrap_or_else(|| self.summary_after_kept(id, before)))
+    }
+
+    /// After a version is deleted (its scrub already owed, see
+    /// [`Self::manuscript_apply`]): manuscript `id`'s history here
+    /// forgets its text now, and the debt is paid. The deletion is stored
+    /// already, so a failure here is not the person's to see: the debt
+    /// stays and a later pass pays it. The server's copy, for a manuscript
+    /// of ours that syncs, is folded at the next sync (the fold owed with
+    /// the deletion).
+    fn forget_deleted_versions(&mut self, id: &str) {
+        let paid = self.scrub_note_history(id, false).and_then(|()| {
+            Ok(self
+                .store
+                .transaction(|st| crate::history::scrubs_paid(st, [id]))?)
+        });
+        if let Err(e) = paid {
+            eprintln!("could not forget a deleted manuscript version yet, will try again: {e}");
+        }
+    }
+
+    /// Keeps the text manuscript `id` puts together now (what "Exportar
+    /// .md" would write) as version `version`, named `name` and dated now.
+    /// Says how many sections the version left out, their notes unread.
+    pub fn manuscript_save_version(
+        &mut self,
+        id: &str,
+        version: &str,
+        name: &str,
+    ) -> Result<VersionSaved> {
+        let export = self.manuscript_export(id)?;
+        let name = name.trim();
+        // The limits a version is held to are checked first, so a refusal
+        // names the one passed; the check is made again with the change.
+        self.read_keyed::<Model>(id)?
+            .check_new_version(version, name, &export.text)?;
+        check_sync_room(self.doc(id)?.export_all()?.len(), &export.text)?;
+        let before = self.store.note(id)?.into();
+        let op = ManuscriptOp::SaveVersion {
+            id: version.to_owned(),
+            name: name.to_owned(),
+            at: crate::now_ms(),
+            body: export.text,
+        };
+        // Kept once stored: a title that could not be remade stays owed,
+        // and the version is reported kept, since it is.
+        let made = self.apply_keyed_kept::<Model>(id, std::slice::from_ref(&op))?;
+        let summary = made.unwrap_or_else(|| self.summary_after_kept(id, before));
+        Ok(VersionSaved {
+            summary,
+            skipped: export.skipped,
+        })
+    }
+
+    /// The text version `version` of manuscript `model` (note `id`) keeps.
+    fn version_body(&mut self, id: &str, model: &Model, version: &str) -> Result<String> {
+        if !model.versions.contains_key(version) {
+            return Err(bad("unknown version"));
+        }
+        self.doc(id)?
+            .canvas_element(&format!("v:{version}:body"))
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .ok_or_else(|| bad("version text unreadable"))
+    }
+
+    /// Two texts of manuscript `id` compared, paragraph by paragraph and,
+    /// inside a paragraph rewritten, word by word: version `before` with
+    /// version `after`, either one `None` for the text the sections make
+    /// now (see [`crate::compare`]).
+    pub fn manuscript_compare(
+        &mut self,
+        id: &str,
+        before: Option<&str>,
+        after: Option<&str>,
+    ) -> Result<Comparison> {
+        let model = self.read_keyed::<Model>(id)?;
+        let mut side = |v: Option<&str>| match v {
+            Some(v) => self.version_body(id, &model, v),
+            None => Ok(self.manuscript_export(id)?.text),
+        };
+        let (a, b) = (side(before)?, side(after)?);
+        Ok(crate::compare::compare(
+            &paragraphs(&a),
+            &paragraphs(&b),
+            word_spans,
+        ))
+    }
+
+    /// Version `version` of manuscript `id` for export: named after the
+    /// manuscript and the version ("Tese - Antes da qualificação"), with
+    /// the text it keeps; no section is left out of a version's export.
+    pub fn manuscript_export_version(
+        &mut self,
+        id: &str,
+        version: &str,
+    ) -> Result<ManuscriptExport> {
+        let model = self.read_keyed::<Model>(id)?;
+        let text = self.version_body(id, &model, version)?;
+        let name = model.versions[version].name.trim();
+        let title = match model.title.trim() {
+            "" => name.to_owned(),
+            whole => format!("{whole} - {name}"),
+        };
+        Ok(ManuscriptExport {
+            title,
+            text,
+            skipped: 0,
+        })
     }
 
     /// Writes a new chapter for manuscript `id`: a text note in the
@@ -1056,6 +1533,88 @@ mod tests {
         (d, w, id)
     }
 
+    /// Three versions of `bytes` letters each, kept by device `peer` on its
+    /// own copy of `base` (the manuscript's history before), as the change
+    /// it sends. The letters vary, so nothing packs them smaller.
+    fn versions_kept_apart(base: &[u8], peer: u64, bytes: usize) -> Vec<u8> {
+        let device = crate::NoteDoc::new(peer).unwrap();
+        device.import(base).unwrap();
+        let before = device.version();
+        let mut seed = peer;
+        for n in 0..3 {
+            let body: String = (0..bytes)
+                .map(|_| {
+                    seed = seed
+                        .wrapping_mul(6364136223846793005)
+                        .wrapping_add(1442695040888963407);
+                    char::from(b'a' + (seed >> 59) as u8 % 26)
+                })
+                .collect();
+            let v = format!("d{peer}n{n}");
+            for (key, value) in [
+                ("name", crate::keyed::json_str(&v)),
+                ("at", "1000".to_string()),
+                ("body", crate::keyed::json_str(&body)),
+                ("words", "1".to_string()),
+                ("bytes", bytes.to_string()),
+            ] {
+                device.canvas_put(&format!("v:{v}:{key}"), &value).unwrap();
+            }
+        }
+        device.updates_since(&before).unwrap()
+    }
+
+    /// Two devices that each kept versions while apart, every one within
+    /// the limits there, merge into a history larger than one update to the
+    /// server. A move to a new server still sends the whole manuscript, in
+    /// pieces the server takes, and every version comes back from them.
+    #[test]
+    fn versions_kept_apart_past_one_update_still_move_to_a_new_server() {
+        let (_d, mut w, id) = vault_with_a_manuscript();
+        let base = w.doc(&id).unwrap().export_all().unwrap();
+        let bytes = MAX_VERSION_BYTES - 64 * 1024;
+        for peer in [7, 8] {
+            let change = versions_kept_apart(&base, peer, bytes);
+            assert!(change.len() < MAX_MANUSCRIPT_HISTORY, "each alone fits");
+            w.store.append_update(&id, &change, true, None).unwrap();
+        }
+        w.docs.remove(&id);
+        let whole = w.doc(&id).unwrap().export_all().unwrap();
+        assert!(
+            whole.len() > MAX_MANUSCRIPT_HISTORY,
+            "merged, past one update"
+        );
+        w.seed_sync().unwrap();
+        let sent: Vec<Vec<u8>> = w
+            .store
+            .updates(&id)
+            .unwrap()
+            .into_iter()
+            .filter(|u| !u.synced)
+            .map(|u| u.data)
+            .collect();
+        assert!(sent.len() > 1);
+        assert!(sent.iter().all(|u| u.len() <= MAX_MANUSCRIPT_HISTORY));
+        // What a device joining the new server reads: those pieces alone.
+        let joined = crate::NoteDoc::load(9, None, &sent).unwrap();
+        assert_eq!(joined.version(), w.doc(&id).unwrap().version());
+        assert_eq!(
+            joined.canvas_elements(),
+            w.doc(&id).unwrap().canvas_elements()
+        );
+        assert_eq!(w.manuscript_read(&id).unwrap().versions.len(), 6);
+    }
+
+    /// A manuscript whose one chapter holds a word that must not stay in
+    /// any history once the version keeping it is deleted.
+    fn manuscript_with_a_secret() -> (tempfile::TempDir, Workspace, String) {
+        let (d, mut w, id) = vault_with_a_manuscript();
+        let one = w.manuscript_add_chapter(&id, "a", "Um", 1).unwrap();
+        w.set_note_text(&one.id, "# Um\n\nRASCUNHOSECRETO\n")
+            .unwrap();
+        (d, w, id)
+    }
+
     #[test]
     fn a_chapter_stored_but_not_summarized_stays_linked() {
         let (_d, mut w, id) = vault_with_a_manuscript();
@@ -1189,6 +1748,293 @@ mod tests {
         let v = w.manuscript_read(&id).unwrap();
         let order: Vec<&str> = v.sections.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(order, ["b", "a", "c"]);
+    }
+
+    /// Keeps `body` as version `id` named `name`, taken at `at`.
+    fn keep(id: &str, name: &str, at: i64, body: &str) -> ManuscriptOp {
+        ManuscriptOp::SaveVersion {
+            id: id.into(),
+            name: name.into(),
+            at,
+            body: body.into(),
+        }
+    }
+
+    #[test]
+    fn versions_are_kept_renamed_and_deleted_for_good() {
+        let (m, edits) = built::<Model>(&[
+            keep(
+                "v1",
+                "Antes da qualificação",
+                1_000,
+                "# Um\n\nTexto antigo.",
+            ),
+            keep(
+                "v2",
+                "Depois da revisão",
+                2_000,
+                "# Um\n\nTexto novo e maior.",
+            ),
+            ManuscriptOp::RenameVersion {
+                id: "v1".into(),
+                name: "Qualificação".into(),
+            },
+        ])
+        .unwrap();
+        let again = Model::read(&stored(&edits));
+        let listed = again.versions_newest_first();
+        let names: Vec<(&str, &str, i64, u64)> = listed
+            .iter()
+            .map(|v| (v.id.as_str(), v.name.as_str(), v.at, v.words))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("v2", "Depois da revisão", 2_000, 5),
+                ("v1", "Qualificação", 1_000, 3),
+            ]
+        );
+        assert_eq!(m.versions.len(), 2);
+        // Deleted: its text and fields go, a tombstone stays, the id too.
+        let mut m = again;
+        let mut edits = Edits::new();
+        m.apply(&ManuscriptOp::RemoveVersion { id: "v1".into() }, &mut edits)
+            .unwrap();
+        assert_eq!(edits["v:v1:body"], None);
+        assert_eq!(edits["v:v1:gone"].as_deref(), Some("true"));
+        let err = m.apply(&keep("v1", "De novo", 3_000, "x"), &mut Edits::new());
+        assert!(matches!(err, Err(CoreError::Invalid(_))), "{err:?}");
+        // A rename from another device after the delete brings nothing back.
+        let late = elements(&[
+            ("v:v1:name", "\"Tarde\""),
+            ("v:v1:at", "1000"),
+            ("v:v1:gone", "true"),
+        ]);
+        assert!(Model::read(&late).versions.is_empty());
+    }
+
+    #[test]
+    fn a_version_is_refused_when_empty_too_large_or_past_the_caps() {
+        let refused = |ops: &[ManuscriptOp]| match built::<Model>(ops) {
+            Err(CoreError::ManuscriptVersion(why)) => Some(why),
+            Err(e) => panic!("{e}"),
+            Ok(_) => None,
+        };
+        assert_eq!(
+            refused(&[keep("v", "Nome", 1, " \n ")]),
+            Some(VersionRefusal::Empty)
+        );
+        let large = "a".repeat(MAX_VERSION_BYTES + 1);
+        assert_eq!(
+            refused(&[keep("v", "Nome", 1, &large)]),
+            Some(VersionRefusal::TooLarge)
+        );
+        let full: Vec<ManuscriptOp> = (0..=MAX_MANUSCRIPT_VERSIONS)
+            .map(|i| keep(&format!("v{i}"), "Nome", 1, "texto"))
+            .collect();
+        assert_eq!(refused(&full), Some(VersionRefusal::Full));
+        let big = "a".repeat(MAX_VERSION_BYTES);
+        let room: Vec<ManuscriptOp> = (0..=MAX_VERSIONS_BYTES / MAX_VERSION_BYTES)
+            .map(|i| keep(&format!("v{i}"), "Nome", 1, &big))
+            .collect();
+        assert_eq!(refused(&room), Some(VersionRefusal::NoRoom));
+        // A name must be on one line, not blank and not too long.
+        for name in ["", "  ", "a\nb", &"n".repeat(MAX_VERSION_NAME + 1)] {
+            let err = built::<Model>(&[keep("v", name, 1, "texto")]);
+            assert!(matches!(err, Err(CoreError::Invalid(_))), "{name:?}");
+        }
+        let err = built::<Model>(&[ManuscriptOp::RenameVersion {
+            id: "nada".into(),
+            name: "Nome".into(),
+        }]);
+        assert!(matches!(err, Err(CoreError::Invalid(_))));
+    }
+
+    #[test]
+    fn the_editor_cannot_send_a_version_text() {
+        let sent = r#"{"op":"saveVersion","id":"v","name":"N","at":1,"body":"inventado"}"#;
+        assert!(serde_json::from_str::<ManuscriptOp>(sent).is_err());
+        let rename = r#"{"op":"renameVersion","id":"v","name":"N"}"#;
+        assert!(serde_json::from_str::<ManuscriptOp>(rename).is_ok());
+    }
+
+    #[test]
+    fn paragraphs_split_at_blank_lines_outside_code() {
+        let text = "# Título\n\nUm\nparágrafo.\n\n\n```\ncódigo\n\nainda código\n```\n\nFim\n";
+        assert_eq!(
+            paragraphs(text),
+            [
+                "# Título",
+                "Um\nparágrafo.",
+                "```\ncódigo\n\nainda código\n```",
+                "Fim"
+            ]
+        );
+        assert!(paragraphs("\n \n").is_empty());
+    }
+
+    #[test]
+    fn the_outline_shows_the_versions_and_their_text() {
+        let (_, edits) = built::<Model>(&[
+            ManuscriptOp::SetTitle {
+                title: "Tese".into(),
+            },
+            keep("v1", "Primeira", 1, "Texto um\n"),
+            keep("v2", "Segunda", 2, "Texto dois\n"),
+        ])
+        .unwrap();
+        assert_eq!(
+            manuscript_outline(&stored(&edits)),
+            "Tese\n\nSegunda\nTexto dois\n\nPrimeira\nTexto um"
+        );
+        // Read for a save, the versions' text is left out.
+        let kept = stored(&edits);
+        let read: Vec<_> = kept.iter().filter(|(k, _)| wanted(k)).collect();
+        assert!(read.iter().all(|(k, _)| !k.ends_with(":body")));
+        assert_eq!(read.len(), kept.len() - 2);
+    }
+
+    #[test]
+    fn a_version_keeps_the_text_of_its_day_and_compares_with_now() {
+        let (_d, mut w, id) = vault_with_a_manuscript();
+        let one = w.manuscript_add_chapter(&id, "a", "Introdução", 1).unwrap();
+        w.set_note_text(&one.id, "# Introdução\n\nO estudo avaliou cem pacientes.\n")
+            .unwrap();
+        let saved = w
+            .manuscript_save_version(&id, "v1", "  Qualificação ")
+            .unwrap();
+        assert_eq!(saved.skipped, 0);
+        w.set_note_text(
+            &one.id,
+            "# Introdução\n\nO estudo avaliou duzentos pacientes.\n\nNovo parágrafo.\n",
+        )
+        .unwrap();
+        let v = w.manuscript_read(&id).unwrap();
+        assert_eq!(v.versions.len(), 1);
+        assert_eq!(
+            (v.versions[0].name.as_str(), v.versions[0].words),
+            ("Qualificação", 6)
+        );
+        let c = w.manuscript_compare(&id, Some("v1"), None).unwrap();
+        assert_eq!((c.added_words, c.removed_words), (3, 1));
+        assert!(
+            matches!(&c.paragraphs[0], crate::Paragraph::Same { text } if text == "# Introdução")
+        );
+        assert!(matches!(&c.paragraphs[1], crate::Paragraph::Changed { .. }));
+        assert!(
+            matches!(&c.paragraphs[2], crate::Paragraph::Added { text } if text == "Novo parágrafo.")
+        );
+        // The same text on both sides: nothing changed.
+        let same = w.manuscript_compare(&id, Some("v1"), Some("v1")).unwrap();
+        assert_eq!((same.added_words, same.removed_words), (0, 0));
+        let out = w.manuscript_export_version(&id, "v1").unwrap();
+        assert_eq!(out.title, "Qualificação");
+        assert_eq!(
+            out.text,
+            "# Introdução\n\nO estudo avaliou cem pacientes.\n"
+        );
+        assert!(w.manuscript_compare(&id, Some("nada"), None).is_err());
+        // The editor cannot hand the vault a version of its own.
+        let forged = keep("v2", "Inventada", 1, "texto que nenhuma seção tem");
+        assert!(w.manuscript_apply(&id, &[forged]).is_err());
+    }
+
+    #[test]
+    fn a_manuscript_with_no_text_keeps_no_version() {
+        let (_d, mut w, id) = vault_with_a_manuscript();
+        let err = w.manuscript_save_version(&id, "v1", "Vazia").unwrap_err();
+        assert!(
+            matches!(err, CoreError::ManuscriptVersion(VersionRefusal::Empty)),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn a_deleted_version_leaves_the_manuscript_history() {
+        let (_d, mut w, id) = manuscript_with_a_secret();
+        w.manuscript_save_version(&id, "v1", "Primeira").unwrap();
+        let stored = crate::history::tests::stored_history;
+        assert!(stored(&w, &id).contains("RASCUNHOSECRETO"));
+        w.manuscript_apply(&id, &[ManuscriptOp::RemoveVersion { id: "v1".into() }])
+            .unwrap();
+        assert!(!stored(&w, &id).contains("RASCUNHOSECRETO"));
+        assert!(
+            !w.doc(&id)
+                .unwrap()
+                .history_json()
+                .contains("RASCUNHOSECRETO")
+        );
+        assert!(w.manuscript_read(&id).unwrap().versions.is_empty());
+        // Forgotten, so the debt the deletion owed is paid.
+        assert!(w.store.meta(crate::history::NOTE_SCRUBS).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_version_change_stored_counts_as_done_when_the_title_fails() {
+        let (_d, mut w, id) = manuscript_with_a_secret();
+        // Kept: the title that could not be remade stays owed.
+        w.fail_summarize_of = Some(id.clone());
+        w.manuscript_save_version(&id, "v1", "Primeira").unwrap();
+        assert!(w.summaries_owed.contains(&id));
+        w.fail_summarize_of = Some(id.clone());
+        let rename = ManuscriptOp::RenameVersion {
+            id: "v1".into(),
+            name: "Qualificação".into(),
+        };
+        w.manuscript_apply(&id, &[rename]).unwrap();
+        assert_eq!(
+            w.manuscript_read(&id).unwrap().versions[0].name,
+            "Qualificação"
+        );
+        w.fail_summarize_of = Some(id.clone());
+        w.manuscript_apply(&id, &[ManuscriptOp::RemoveVersion { id: "v1".into() }])
+            .unwrap();
+        assert!(w.manuscript_read(&id).unwrap().versions.is_empty());
+        let stored = crate::history::tests::stored_history;
+        assert!(!stored(&w, &id).contains("RASCUNHOSECRETO"));
+        assert!(w.store.meta(crate::history::NOTE_SCRUBS).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_version_that_would_not_sync_whole_is_refused() {
+        let room = MAX_MANUSCRIPT_HISTORY;
+        // The body counts as kept: a JSON string, quotes and escapes in.
+        assert!(check_sync_room(room - 12, "abcdefghij").is_ok());
+        let err = check_sync_room(room - 11, "abcdefghij").unwrap_err();
+        assert!(
+            matches!(
+                err,
+                CoreError::ManuscriptVersion(VersionRefusal::NoSyncRoom)
+            ),
+            "{err}"
+        );
+        assert!(check_sync_room(room - 3, "\n").is_err());
+    }
+
+    #[test]
+    fn versions_at_the_limits_still_sync_as_one_update() {
+        let (_d, mut w, id) = vault_with_a_manuscript();
+        // Lines of prose filling a version, each line break kept as an
+        // escape: the room the versions take as the note keeps them.
+        let line = "Uma frase de tese com palavras comuns e acentuação.\n";
+        let body = line.repeat(MAX_VERSION_BYTES / line.len());
+        let kept = MAX_VERSIONS_BYTES / MAX_VERSION_BYTES;
+        for i in 0..kept {
+            let history = w.doc(&id).unwrap().export_all().unwrap().len();
+            check_sync_room(history, &body).unwrap();
+            let v = keep(&format!("v{i}"), "Cheia", 1, &body);
+            w.apply_keyed::<Model>(&id, &[v]).unwrap();
+        }
+        let history = w.doc(&id).unwrap().export_all().unwrap().len();
+        assert!(history <= MAX_MANUSCRIPT_HISTORY, "{history}");
+        const { assert!(MAX_MANUSCRIPT_HISTORY < qn_sync_proto::MAX_UPDATE) };
+        // One more is refused for the room among versions, before the sync.
+        let more = keep("mais", "Mais", 2, &body);
+        let err = w.apply_keyed::<Model>(&id, &[more]).unwrap_err();
+        assert!(
+            matches!(err, CoreError::ManuscriptVersion(VersionRefusal::NoRoom)),
+            "{err}"
+        );
     }
 
     #[test]

@@ -1357,19 +1357,49 @@ async fn manuscript_add_chapter(
     })
     .await
 }
-/// Saves manuscript `id`, put together, as a Markdown file in the Downloads folder,
-/// under a name not taken there; says where and how many sections were left out.
+/// Saves manuscript `id` as a Markdown file in the Downloads folder, under a name
+/// not taken there: put together now, or the text of version `version`; says where
+/// and how many sections were left out.
 #[tauri::command]
 async fn manuscript_save(
     app: tauri::AppHandle,
     b: B<'_>,
     id: String,
+    version: Option<String>,
 ) -> CmdResult<backend::ManuscriptSaved> {
     let dir = app
         .path()
         .download_dir()
         .map_err(|_| Msg::new("export_no_folder"))?;
-    blocking(&b, move |b| b.manuscript_save(&dir, &id)).await
+    blocking(&b, move |b| {
+        b.manuscript_save(&dir, &id, version.as_deref())
+    })
+    .await
+}
+/// Keeps the text manuscript `id` puts together now as version `version` named
+/// `name` (phase 17, deliverable 1b), and tells sync to push.
+#[tauri::command]
+async fn manuscript_save_version(
+    b: B<'_>,
+    id: String,
+    version: String,
+    name: String,
+) -> CmdResult<qn_core::VersionSaved> {
+    blocking(&b, move |b| b.manuscript_save_version(&id, &version, &name)).await
+}
+/// Two texts of manuscript `id` compared by paragraph and by word: version
+/// `before` with version `after`, either absent for the text now.
+#[tauri::command]
+async fn manuscript_compare(
+    b: B<'_>,
+    id: String,
+    before: Option<String>,
+    after: Option<String>,
+) -> CmdResult<qn_core::Comparison> {
+    blocking(&b, move |b| {
+        b.manuscript_compare(&id, before.as_deref(), after.as_deref())
+    })
+    .await
 }
 /// Code note `id` as the editor opens it (phase 11): name, language, code and version.
 #[tauri::command]
@@ -1838,6 +1868,8 @@ pub fn run() {
             manuscript_apply,
             manuscript_add_chapter,
             manuscript_save,
+            manuscript_save_version,
+            manuscript_compare,
             code_read,
             code_apply,
             engine_functions,

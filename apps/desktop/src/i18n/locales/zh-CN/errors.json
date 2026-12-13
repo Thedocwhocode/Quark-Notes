@@ -179,5 +179,10 @@
   "retraction_unreadable": "下载的文件不是撤稿数据库（格式已变或几乎为空）。你已有的数据库仍然有效。",
   "retraction_saved_unreadable": "无法读取这台电脑上保存的撤稿数据库。请重新下载。",
   "retraction_save_failed": "无法在这台电脑上保存撤稿数据库（{{detail}}）。",
-  "retraction_already_downloading": "撤稿数据库已在下载中。"
+  "retraction_already_downloading": "撤稿数据库已在下载中。",
+  "version_full": "书稿已有 {{count}} 个版本，已达上限。请删除一个版本后再保存新的版本。",
+  "version_too_large": "文本超过 {{megabytes}} MB，无法保存为版本。",
+  "version_no_room": "保存这个版本会让这部书稿的版本超过 {{megabytes}} MB 的上限。请删除某个版本后再保存新的版本。",
+  "version_no_sync_room": "加上这个版本，书稿将超过 {{megabytes}} MB，过大而无法同步。请删除某个版本后再保存新的版本。",
+  "version_empty": "书稿没有可保存为版本的文本。"
 }
