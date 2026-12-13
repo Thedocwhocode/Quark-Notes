@@ -22,6 +22,7 @@ mod history;
 mod keyed;
 mod library;
 mod manifest;
+mod matrix;
 #[cfg(test)]
 mod medida;
 mod memory;
@@ -33,6 +34,7 @@ mod refcheck;
 mod rotation;
 mod scrub_merge;
 mod semantic;
+mod sheet;
 mod summary;
 mod sync;
 mod table;
@@ -62,6 +64,11 @@ pub use guard::{FREE_ATTEMPTS, wait_after};
 pub use library::{
     CSL_ELEMENT, ImportError, ImportReport, LibraryEntry, MAX_IMPORT_BYTES, MAX_IMPORT_REFS,
     STUDY_KEY, TITLE_FROM_FILE,
+};
+pub use matrix::{
+    MAX_MATRIX_CELL, MAX_MATRIX_COLUMNS, MAX_MATRIX_OPS, MAX_MATRIX_ROWS, MAX_MATRIX_TITLE,
+    MAX_VARIABLE_ASK, MAX_VARIABLE_NAME, MatrixArticle, MatrixCell, MatrixColumn, MatrixFormat,
+    MatrixLabels, MatrixOp, MatrixRow, MatrixView,
 };
 pub use memory::{
     ChatMessage, ChatSource, ChatSummary, Fact, MAX_FACT_CHARS, MAX_FACTS, MAX_MESSAGE_CHARS, Role,

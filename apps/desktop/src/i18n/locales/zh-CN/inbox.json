@@ -8,6 +8,7 @@
   "mindmap_title": "{{title}}（思维导图）",
   "dashboard_title": "{{title}}（仪表板）",
   "code_title": "{{title}}（代码）",
+  "matrix_title": "{{title}}（矩阵）",
   "from": "来自：{{name}} · 指纹 {{fingerprint}}",
   "unnamed": "未命名的联系人",
   "reader": "只读",

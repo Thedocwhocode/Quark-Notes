@@ -193,17 +193,6 @@ fn bad(why: &str) -> CoreError {
     CoreError::Invalid(format!("{}: {why}", Model::NAME))
 }
 
-/// New ranks for moving `id` after `after` (first when `None`) in `order`,
-/// which may still hold `id` itself.
-fn reorder(
-    order: Vec<(String, String)>,
-    id: &str,
-    after: Option<&str>,
-) -> Result<Vec<(String, String)>> {
-    let rest: Vec<_> = order.into_iter().filter(|(o, _)| o != id).collect();
-    place(&rest, id, after).ok_or_else(|| bad("unknown place"))
-}
-
 /// Refuses a text longer than `max` characters.
 fn check_len(s: &str, max: usize, what: &str) -> Result<()> {
     if too_long(s, max) {
@@ -292,61 +281,31 @@ impl Model {
     /// table written by a newer version, or damaged, still opens.
     fn read(elements: &[(String, String)]) -> Self {
         let mut m = Self::default();
-        let mut names: HashMap<String, String> = HashMap::new();
-        let mut kinds: HashMap<String, ColumnType> = HashMap::new();
-        let mut opts: HashMap<String, Vec<String>> = HashMap::new();
-        let mut col_ranks: HashMap<String, String> = HashMap::new();
-        for (parts, value) in entries(elements) {
-            match (parts.as_slice(), &value) {
-                (["title"], Value::String(s)) => m.title.clone_from(s),
-                (["c", id, field], _) if valid_id(id) => {
-                    let id = (*id).to_owned();
-                    match (*field, &value) {
-                        ("name", Value::String(s)) => {
-                            names.insert(id, s.clone());
-                        }
-                        ("type", Value::String(s)) => {
-                            kinds.insert(id, ColumnType::parse(s));
-                        }
-                        ("opts", Value::Array(a)) => {
-                            let list = a.iter().filter_map(|o| o.as_str().map(str::to_owned));
-                            opts.insert(id, list.collect());
-                        }
-                        ("rank", Value::String(r)) if rank::is_valid(r) => {
-                            col_ranks.insert(id, r.clone());
-                        }
-                        ("gone", _) => {
-                            m.gone_cols.insert(id);
-                        }
-                        _ => {}
-                    }
-                }
-                (["r", id, "rank"], Value::String(r)) if valid_id(id) && rank::is_valid(r) => {
-                    m.rows.insert((*id).to_owned(), r.clone());
-                }
-                (["r", id, "gone"], _) if valid_id(id) => {
-                    m.gone_rows.insert((*id).to_owned());
-                }
-                (["v", row, col], _) if valid_id(row) && valid_id(col) => {
-                    m.cells
-                        .insert(((*row).to_owned(), (*col).to_owned()), value);
-                }
-                _ => {}
+        let (title, cols, rows) = read_grid(elements, |kind, place, value| {
+            if kind == "v" {
+                m.cells.insert(place, value);
             }
-        }
-        m.rows.retain(|id, _| !m.gone_rows.contains(id));
-        for (id, rank) in col_ranks {
-            if m.gone_cols.contains(&id) {
-                continue;
-            }
+        });
+        m.title = title;
+        for (id, rank) in cols.live() {
+            let options = cols.field(id, "opts").and_then(Value::as_array);
             let column = Column {
-                name: names.remove(&id).unwrap_or_default(),
-                kind: kinds.get(&id).copied().unwrap_or(ColumnType::Text),
-                options: opts.remove(&id).unwrap_or_default(),
-                rank,
+                name: cols.text(id, "name").unwrap_or_default().to_owned(),
+                kind: cols
+                    .text(id, "type")
+                    .map_or(ColumnType::Text, ColumnType::parse),
+                options: options.map_or_else(Vec::new, |a| {
+                    a.iter()
+                        .filter_map(|o| o.as_str().map(str::to_owned))
+                        .collect()
+                }),
+                rank: rank.clone(),
             };
-            m.columns.insert(id, column);
+            m.columns.insert(id.clone(), column);
         }
+        m.rows = rows.live().map(|(id, r)| (id.clone(), r.clone())).collect();
+        m.gone_cols = cols.gone;
+        m.gone_rows = rows.gone;
         m
     }
 
@@ -394,17 +353,6 @@ impl Model {
             columns,
             rows,
         }
-    }
-
-    /// Refuses an id that is malformed or already used (live or removed).
-    fn check_new_id(id: &str, live: bool, gone: bool) -> Result<()> {
-        if !valid_id(id) {
-            return Err(bad("malformed id"));
-        }
-        if live || gone {
-            return Err(bad("id already used"));
-        }
-        Ok(())
     }
 
     /// The live column `id`.
@@ -456,11 +404,9 @@ impl Model {
                 kind,
                 after,
             } => {
-                let live = self.columns.contains_key(id);
-                Self::check_new_id(id, live, self.gone_cols.contains(id))?;
-                if self.columns.len() >= MAX_TABLE_COLUMNS {
-                    return Err(bad("too many columns"));
-                }
+                let used = (self.columns.contains_key(id), self.gone_cols.contains(id));
+                let room = (self.columns.len(), MAX_TABLE_COLUMNS);
+                check_new_item(Self::NAME, id, used, room, "columns")?;
                 check_len(name, MAX_COLUMN_NAME, "column name")?;
                 let ranks = place(&self.column_order(), id, after.as_deref())
                     .ok_or_else(|| bad("unknown place"))?;
@@ -512,28 +458,19 @@ impl Model {
             }
             TableOp::MoveColumn { id, after } => {
                 self.column(id)?;
-                if after.as_deref() == Some(id.as_str()) {
-                    return Err(bad("a column cannot follow itself"));
-                }
-                let ranks = reorder(self.column_order(), id, after.as_deref())?;
+                let ranks = reorder(Self::NAME, self.column_order(), id, after.as_deref())?;
                 self.set_column_ranks(ranks, edits);
             }
             TableOp::RemoveColumn { id } => {
-                self.column(id)?;
-                self.columns.remove(id);
-                self.gone_cols.insert(id.clone());
-                for field in ["name", "type", "opts", "rank"] {
-                    edits.insert(format!("c:{id}:{field}"), None);
-                }
-                edits.insert(format!("c:{id}:gone"), Some("true".into()));
+                let items = (&mut self.columns, &mut self.gone_cols);
+                let fields = ["name", "type", "opts", "rank"];
+                remove_item(Self::NAME, items, edits, ("c", id, "column"), &fields)?;
                 self.drop_cells(|(_, col)| col == id, edits);
             }
             TableOp::AddRow { id, after } => {
-                let live = self.rows.contains_key(id);
-                Self::check_new_id(id, live, self.gone_rows.contains(id))?;
-                if self.rows.len() >= MAX_TABLE_ROWS {
-                    return Err(bad("too many rows"));
-                }
+                let used = (self.rows.contains_key(id), self.gone_rows.contains(id));
+                let room = (self.rows.len(), MAX_TABLE_ROWS);
+                check_new_item(Self::NAME, id, used, room, "rows")?;
                 let ranks = place(&self.row_order(), id, after.as_deref())
                     .ok_or_else(|| bad("unknown place"))?;
                 self.set_row_ranks(ranks, edits);
@@ -542,19 +479,12 @@ impl Model {
                 if !self.rows.contains_key(id) {
                     return Err(bad("unknown row"));
                 }
-                if after.as_deref() == Some(id.as_str()) {
-                    return Err(bad("a row cannot follow itself"));
-                }
-                let ranks = reorder(self.row_order(), id, after.as_deref())?;
+                let ranks = reorder(Self::NAME, self.row_order(), id, after.as_deref())?;
                 self.set_row_ranks(ranks, edits);
             }
             TableOp::RemoveRow { id } => {
-                if self.rows.remove(id).is_none() {
-                    return Err(bad("unknown row"));
-                }
-                self.gone_rows.insert(id.clone());
-                edits.insert(format!("r:{id}:rank"), None);
-                edits.insert(format!("r:{id}:gone"), Some("true".into()));
+                let items = (&mut self.rows, &mut self.gone_rows);
+                remove_item(Self::NAME, items, edits, ("r", id, "row"), &["rank"])?;
                 self.drop_cells(|(row, _)| row == id, edits);
             }
             TableOp::SetCell { row, col, value } => {
@@ -584,19 +514,8 @@ impl Model {
 /// column names as the excerpt, and every cell that reads as text.
 pub(crate) fn table_summary(elements: &[(String, String)]) -> (String, String, String) {
     let view = Model::read(elements).view();
-    let names: Vec<&str> = view
-        .columns
-        .iter()
-        .map(|c| c.name.trim())
-        .filter(|n| !n.is_empty())
-        .collect();
-    let title = match view.title.trim() {
-        "" => names.first().copied().unwrap_or_default(),
-        t => t,
-    };
-    let title: String = title.chars().take(80).collect();
-    let excerpt: String = names.join(" · ").chars().take(160).collect();
-    let mut index = SearchText::new(format!("{}\n{}", view.title, names.join("\n")));
+    let names: Vec<&str> = view.columns.iter().map(|c| c.name.as_str()).collect();
+    let (title, excerpt, mut index) = grid_heading(&view.title, &names);
     for row in &view.rows {
         for v in row.cells.values() {
             match v {

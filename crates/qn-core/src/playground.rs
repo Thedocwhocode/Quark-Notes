@@ -115,9 +115,9 @@ impl Workspace {
     /// the way an edit is, then checked. Nothing is sent.
     pub fn playground(&mut self, id: &str) -> Result<Playground> {
         let mut content = self.read_note(id)?;
-        // A table, a mind map and a dashboard keep no body text: a table
-        // shows its cells the way the search index reads them, a map its
-        // outline, a dashboard its block labels.
+        // A table, a mind map, a dashboard and a matrix keep no body text:
+        // a table and a matrix show their cells the way the search index
+        // reads them, a map its outline, a dashboard its block labels.
         match qn_store::NoteKind::parse(content.note.kind) {
             qn_store::NoteKind::Table => {
                 content.body = crate::table::table_summary(&self.doc(id)?.canvas_elements()).2;
@@ -128,6 +128,9 @@ impl Workspace {
             qn_store::NoteKind::Dashboard => {
                 content.body =
                     crate::dashboard::dashboard_summary(&self.doc(id)?.canvas_elements()).2;
+            }
+            qn_store::NoteKind::Matrix => {
+                content.body = crate::matrix::matrix_summary(&self.doc(id)?.canvas_elements()).2;
             }
             _ => {}
         }

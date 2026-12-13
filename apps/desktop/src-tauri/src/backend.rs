@@ -401,8 +401,8 @@ impl Backend {
         self.with(|ws| ws.trashed())
     }
 
-    /// A new empty note of `kind`, "doc", "canvas", "table", "mindmap", "dashboard" or
-    /// "code"; any other kind is refused.
+    /// A new empty note of `kind`, "doc", "canvas", "table", "mindmap", "dashboard",
+    /// "code" or "matrix"; any other kind is refused.
     pub fn create_note(&self, folder_id: Option<&str>, kind: &str) -> CmdResult<NoteSummary> {
         let kind = match kind {
             "doc" => NoteKind::Doc,
@@ -411,6 +411,7 @@ impl Backend {
             "mindmap" => NoteKind::Mindmap,
             "dashboard" => NoteKind::Dashboard,
             "code" => NoteKind::Code,
+            "matrix" => NoteKind::Matrix,
             other => return Err(Msg::new("unknown_note_kind").with("kind", other)),
         };
         self.change(|ws| ws.create_note(folder_id, kind))
@@ -633,6 +634,33 @@ impl Backend {
         self.change(|ws| ws.code_apply(id, &ops))
     }
 
+    /// Extraction matrix `id` as the editor shows it (phase 16, deliverable
+    /// 2): variables and rows in order, each row's article named, each cell
+    /// with its page and words.
+    pub fn matrix_read(&self, id: &str) -> CmdResult<qn_core::MatrixView> {
+        self.with(|ws| ws.matrix_read(id))
+    }
+
+    /// Checks `ops` in order and saves them on matrix note `id` as one
+    /// change; a refused op saves none of them.
+    pub fn matrix_apply(&self, id: &str, ops: Vec<qn_core::MatrixOp>) -> CmdResult<NoteSummary> {
+        self.change(|ws| ws.matrix_apply(id, &ops))
+    }
+
+    /// Writes matrix `id` in `format` into `dir`, named after its title
+    /// ("matriz" when it has none) under a name not taken there, with the
+    /// headings in `labels`; says where it went.
+    pub fn matrix_save(
+        &self,
+        dir: &Path,
+        id: &str,
+        format: qn_core::MatrixFormat,
+        labels: &qn_core::MatrixLabels,
+    ) -> CmdResult<PathBuf> {
+        let (title, bytes) = self.with(|ws| ws.matrix_export(id, format, labels))?;
+        save_matrix(dir, &title, format, &bytes)
+    }
+
     /// One request to the engine, as it is.
     pub(crate) fn render_request(&self, req: &RenderRequest) -> CmdResult<Rendered> {
         self.engine.render(req).map_err(engine_error)
@@ -731,6 +759,27 @@ pub fn save_qr(dir: &Path, qr: &qn_qr::Qr, format: &str) -> CmdResult<PathBuf> {
         _ => return Err(Msg::internal(format!("unknown QR format {format:?}"))),
     };
     save_export_with(dir, name, name, |f| f.write_all(&bytes))
+}
+
+/// Saves an exported matrix in `dir` as "<title>.csv" or "<title>.xlsx".
+/// The extension is always the format's own, so a title such as "a.exe"
+/// gives "a.exe.csv", never a program. A title with no letter or digit
+/// takes "matriz": cleaning "." would otherwise leave a bare "csv".
+pub fn save_matrix(
+    dir: &Path,
+    title: &str,
+    format: qn_core::MatrixFormat,
+    bytes: &[u8],
+) -> CmdResult<PathBuf> {
+    use std::io::Write;
+    let ext = format.extension();
+    let fallback = format!("matriz.{ext}");
+    let name = if title.chars().any(char::is_alphanumeric) {
+        format!("{}.{ext}", title.trim())
+    } else {
+        fallback.clone()
+    };
+    save_export_with(dir, &name, &fallback, |f| f.write_all(bytes))
 }
 
 /// The antivirus found on this computer, as the save dialog shows it
@@ -1083,7 +1132,7 @@ pub fn engine_path() -> PathBuf {
 mod tests {
     use super::{
         Antivirus, SaveOutcome, check_copy, header_text, qr_code, save_export, save_export_with,
-        save_pdf, save_qr, stop_for, user_error,
+        save_matrix, save_pdf, save_qr, stop_for, user_error,
     };
     use qn_core::{AttachmentError, CoreError, LeftNote};
     use std::path::Path;
@@ -1310,6 +1359,36 @@ mod tests {
             "internal"
         );
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 3);
+    }
+
+    #[test]
+    fn a_matrix_is_saved_under_its_title_and_always_its_format_s_ending() {
+        use qn_core::MatrixFormat::{Csv, Xlsx};
+        let dir = tempfile::tempdir().unwrap();
+        let names: Vec<String> = [
+            ("Revisão: sono", Csv),
+            ("Revisão: sono", Csv),
+            ("relatorio.exe", Xlsx),
+            (" . ", Csv),
+            ("", Xlsx),
+        ]
+        .into_iter()
+        .map(|(title, format)| {
+            let p = save_matrix(dir.path(), title, format, b"x").unwrap();
+            assert_eq!(std::fs::read(&p).unwrap(), b"x");
+            p.file_name().unwrap().to_string_lossy().into_owned()
+        })
+        .collect();
+        assert_eq!(
+            names,
+            [
+                "Revisão sono.csv",
+                "Revisão sono (2).csv",
+                "relatorio.exe.xlsx",
+                "matriz.csv",
+                "matriz.xlsx"
+            ]
+        );
     }
 
     #[test]

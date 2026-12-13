@@ -13,7 +13,7 @@ export interface Folder {
   color: string | null;
 }
 
-export type NoteKind = "doc" | "canvas" | "table" | "mindmap" | "dashboard" | "code";
+export type NoteKind = "doc" | "canvas" | "table" | "mindmap" | "dashboard" | "code" | "matrix";
 
 /** What a column of a table note holds (phase 11). */
 export type ColumnType = "text" | "number" | "date" | "select" | "check";
@@ -54,6 +54,83 @@ export type TableOp =
   | { op: "moveRow"; id: string; after?: string }
   | { op: "removeRow"; id: string }
   | { op: "setCell"; row: string; col: string; value: CellValue | null };
+
+/** One variable of an extraction matrix (phase 16): its name and what it
+ * asks of each article (may be empty). */
+export interface MatrixColumn {
+  id: string;
+  name: string;
+  ask: string;
+}
+
+/** One cell of a matrix as shown: the person's entry over what a reading
+ * found. An empty `text` written by the person means "not in the article". */
+export interface MatrixCell {
+  text: string;
+  /** The article's page that prints it (the first is 1). */
+  page: number | null;
+  /** The words of that page it comes from. */
+  quote: string;
+  by_person: boolean;
+  /** A reading also filled it, under the person's entry. */
+  has_reading: boolean;
+}
+
+/** The article a matrix row is for, as the library names it. */
+interface MatrixArticle {
+  title: string;
+  /** The key a citation uses (`@key`); empty when the record has none. */
+  key: string;
+  year: number | null;
+  doi: string;
+  /** The article note is in the trash or not on this device. */
+  missing: boolean;
+}
+
+/** One row of a matrix: the article note it is for and its filled cells, by variable id. */
+export interface MatrixRow {
+  id: string;
+  note: string;
+  article: MatrixArticle;
+  cells: Record<string, MatrixCell>;
+}
+
+/** A whole extraction matrix, variables and rows in their order. */
+export interface MatrixView {
+  title: string;
+  columns: MatrixColumn[];
+  rows: MatrixRow[];
+}
+
+/** One change to a matrix. `after` places a variable or row after the one
+ * it names (first when absent). A `setCell` with empty text says "not in
+ * the article"; a quote needs its page. */
+export type MatrixOp =
+  | { op: "setTitle"; title: string }
+  | { op: "addColumn"; id: string; name: string; ask?: string; after?: string }
+  | { op: "setColumn"; id: string; name?: string; ask?: string }
+  | { op: "moveColumn"; id: string; after?: string }
+  | { op: "removeColumn"; id: string }
+  | { op: "addRow"; id: string; note: string; after?: string }
+  | { op: "moveRow"; id: string; after?: string }
+  | { op: "removeRow"; id: string }
+  | { op: "setCell"; row: string; col: string; text: string; page?: number; quote?: string }
+  | { op: "resetCell"; row: string; col: string };
+
+/** The files a matrix exports to. */
+export type MatrixFormat = "csv" | "xlsx";
+
+/** The headings an export writes, in the window's language. */
+export interface MatrixLabels {
+  article: string;
+  key: string;
+  year: string;
+  doi: string;
+  page: string;
+  quote: string;
+  /** What a cell found not to be in the article says. */
+  none: string;
+}
 
 /** One node of a mind map; `parent` is null only for the central idea. */
 export interface MindNode {

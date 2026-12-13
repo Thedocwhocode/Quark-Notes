@@ -42,7 +42,7 @@
   "tasks_empty": "Nada para os próximos 7 dias.",
   "late": "atrasada",
   "open_note": "Abrir {{title}}",
-  "refused": "Uma mudança não foi salva e o painel voltou ao que está guardado. Feche este aviso para seguir.",
+  "refused": "Uma mudança não foi salva. Feche este aviso para reler o painel como está guardado e seguir.",
   "full": "O painel já tem {{max}} blocos, o máximo.",
   "hint": "No bloco: Alt+←→ move · Alt+Shift+←→ largura · Alt+Shift+↑↓ altura · Delete exclui",
   "count_one": "{{count}} bloco",

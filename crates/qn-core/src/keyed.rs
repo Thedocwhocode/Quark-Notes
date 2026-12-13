@@ -7,7 +7,7 @@
 //! tree file different cards, but the box, the rule for naming a card and
 //! the way cards are slotted in order are the same.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use qn_planner::rank;
 use serde_json::Value;
@@ -105,11 +105,167 @@ pub(crate) fn place(
     )
 }
 
+/// Refuses, for a note of kind `name`, a new item id that is malformed or
+/// already used, by a live item (`live`) or a removed one (`gone`): a
+/// removed id stays taken, so a late edit from another device cannot bring
+/// back a different item under it. Also refuses the item when `count`
+/// items of its kind (`what`, as "columns") already reach `max`.
+pub(crate) fn check_new_item(
+    name: &str,
+    id: &str,
+    (live, gone): (bool, bool),
+    (count, max): (usize, usize),
+    what: &str,
+) -> Result<()> {
+    let refuse = |why: &str| Err(CoreError::Invalid(format!("{name}: {why}")));
+    if !valid_id(id) {
+        return refuse("malformed id");
+    }
+    if live || gone {
+        return refuse("id already used");
+    }
+    if count >= max {
+        return refuse(&format!("too many {what}"));
+    }
+    Ok(())
+}
+
+/// New ranks, for a note of kind `name`, for moving `id` after `after`
+/// (first when `None`) in `order`, which may still hold `id` itself.
+/// Refuses an item placed after itself or after an unknown item.
+pub(crate) fn reorder(
+    name: &str,
+    order: Vec<(String, String)>,
+    id: &str,
+    after: Option<&str>,
+) -> Result<Vec<(String, String)>> {
+    if after == Some(id) {
+        return Err(CoreError::Invalid(format!(
+            "{name}: an item cannot follow itself"
+        )));
+    }
+    let rest: Vec<_> = order.into_iter().filter(|(o, _)| o != id).collect();
+    place(&rest, id, after).ok_or_else(|| CoreError::Invalid(format!("{name}: unknown place")))
+}
+
+/// Removes item `id` (a `what`, as "row") from the `live` items of a note
+/// of kind `name` and records it under `prefix` (as "r") in `edits`: its
+/// `fields` cleared and a `gone` mark left, the tombstone that keeps its id
+/// from coming back. Refuses an item that is not live.
+pub(crate) fn remove_item<T>(
+    name: &str,
+    (live, gone): (&mut HashMap<String, T>, &mut HashSet<String>),
+    edits: &mut Edits,
+    (prefix, id, what): (&str, &str, &str),
+    fields: &[&str],
+) -> Result<T> {
+    let item = live
+        .remove(id)
+        .ok_or_else(|| CoreError::Invalid(format!("{name}: unknown {what}")))?;
+    gone.insert(id.to_owned());
+    for field in fields {
+        edits.insert(format!("{prefix}:{id}:{field}"), None);
+    }
+    edits.insert(format!("{prefix}:{id}:gone"), Some("true".into()));
+    Ok(item)
+}
+
+/// Reads what every grid note (a table, a matrix) keeps in its element
+/// map: the title, the columns under "c" and the rows under "r". Every
+/// other entry keyed `kind:row:col` with valid ids, a cell, goes to `cell`.
+/// Anything malformed is left out, so a damaged note still opens.
+pub(crate) fn read_grid(
+    elements: &[(String, String)],
+    mut cell: impl FnMut(&str, (String, String), Value),
+) -> (String, Items, Items) {
+    let (mut title, mut cols, mut rows) = (String::new(), Items::default(), Items::default());
+    for (parts, value) in entries(elements) {
+        match (parts.as_slice(), &value) {
+            (["title"], Value::String(s)) => title.clone_from(s),
+            (["c", id, field], _) if valid_id(id) => cols.take(id, field, value),
+            (["r", id, field], _) if valid_id(id) => rows.take(id, field, value),
+            ([kind, row, col], _) if valid_id(row) && valid_id(col) => {
+                cell(kind, ((*row).to_owned(), (*col).to_owned()), value);
+            }
+            _ => {}
+        }
+    }
+    (title, cols, rows)
+}
+
+/// The note-list title, the excerpt and the start of the search text of a
+/// grid note (a table, a matrix) titled `title` with column `names`: the
+/// title, or untitled the first named column; the names as the excerpt;
+/// the title and the names to search, cells added by the caller.
+pub(crate) fn grid_heading(title: &str, names: &[&str]) -> (String, String, SearchText) {
+    let names: Vec<&str> = names
+        .iter()
+        .map(|n| n.trim())
+        .filter(|n| !n.is_empty())
+        .collect();
+    let shown = match title.trim() {
+        "" => names.first().copied().unwrap_or_default(),
+        t => t,
+    };
+    let shown: String = shown.chars().take(80).collect();
+    let excerpt: String = names.join(" · ").chars().take(160).collect();
+    let index = SearchText::new(format!("{title}\n{}", names.join("\n")));
+    (shown, excerpt, index)
+}
+
+/// What an element map holds about the items under one prefix (a grid's
+/// columns or rows), gathered while it is read: each item's rank when it is
+/// a valid one, the removed items, and every other field as stored.
+///
+/// Analogy: sorting a pile of index cards into one folder per item before
+/// deciding which folders make a whole item.
+#[derive(Default)]
+pub(crate) struct Items {
+    ranks: HashMap<String, String>,
+    /// The ids of removed items: their tombstones.
+    pub(crate) gone: HashSet<String>,
+    fields: HashMap<(String, String), Value>,
+}
+
+impl Items {
+    /// Keeps field `field` of item `id`, read from the map: a rank only
+    /// when valid, a `gone` mark whatever its value.
+    pub(crate) fn take(&mut self, id: &str, field: &str, value: Value) {
+        match (field, &value) {
+            ("rank", Value::String(r)) if rank::is_valid(r) => {
+                self.ranks.insert(id.to_owned(), r.clone());
+            }
+            ("rank", _) => {}
+            ("gone", _) => {
+                self.gone.insert(id.to_owned());
+            }
+            _ => {
+                self.fields.insert((id.to_owned(), field.to_owned()), value);
+            }
+        }
+    }
+
+    /// The live items as `(id, rank)`: those with a rank and no tombstone.
+    pub(crate) fn live(&self) -> impl Iterator<Item = (&String, &String)> {
+        self.ranks.iter().filter(|(id, _)| !self.gone.contains(*id))
+    }
+
+    /// Field `field` of item `id`, if stored.
+    pub(crate) fn field(&self, id: &str, field: &str) -> Option<&Value> {
+        self.fields.get(&(id.to_owned(), field.to_owned()))
+    }
+
+    /// Field `field` of item `id` as text, if stored as a string.
+    pub(crate) fn text(&self, id: &str, field: &str) -> Option<&str> {
+        self.field(id, field).and_then(Value::as_str)
+    }
+}
+
 /// What every keyed note's module uses, in one import.
 pub(crate) mod prelude {
     pub(crate) use super::{
-        Edits, KeyedNote, SearchText, check_label, entries, json_str, ordered, place, too_long,
-        valid_id,
+        Edits, KeyedNote, SearchText, check_label, check_new_item, entries, grid_heading, json_str,
+        ordered, place, read_grid, remove_item, reorder, too_long, valid_id,
     };
     pub(crate) use crate::{CoreError, NoteSummary, Result, Workspace};
     pub(crate) use qn_planner::rank;
@@ -154,6 +310,15 @@ pub(crate) fn built<N: KeyedNote>(ops: &[N::Op]) -> Result<(N, Edits)> {
         note.check(op, &mut edits)?;
     }
     Ok((note, edits))
+}
+
+/// Stored elements written as `(key, json)` pairs: for tests.
+#[cfg(test)]
+pub(crate) fn elements(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    pairs
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+        .collect()
 }
 
 /// The stored elements a save of `edits` would leave, from nothing: for tests.

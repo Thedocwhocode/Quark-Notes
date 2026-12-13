@@ -8,6 +8,7 @@
   "mindmap_title": "{{title}} (mapa mental)",
   "dashboard_title": "{{title}} (panel)",
   "code_title": "{{title}} (código)",
+  "matrix_title": "{{title}} (matriz)",
   "from": "De: {{name}} · huella digital {{fingerprint}}",
   "unnamed": "persona sin nombre",
   "reader": "Lector",

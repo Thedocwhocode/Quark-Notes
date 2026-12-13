@@ -63,6 +63,7 @@ const MindmapEditor = lazy(() => import("../mindmap/MindmapEditor").then((m) => 
 const DashboardEditor = lazy(() =>
   import("../dashboard/DashboardEditor").then((m) => ({ default: m.DashboardEditor })),
 );
+const MatrixEditor = lazy(() => import("../matrix/MatrixEditor").then((m) => ({ default: m.MatrixEditor })));
 const CodeEditor = lazy(() => import("../code/CodeEditor").then((m) => ({ default: m.CodeEditor })));
 
 type Dialog =
@@ -519,8 +520,8 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   // Sharing needs sync; a note you may only read is not yours to share.
   const canShare = (n: NoteSummary) => !!sync?.enabled && !readOnly[n.id];
 
-  // How many changes sync brought to any note: a dashboard reads its notes
-  // again when it goes up.
+  // How many changes sync brought to any note: a dashboard and a matrix
+  // read their notes again when it goes up.
   const remoteTotal = Object.values(remote).reduce((sum, v) => sum + v, 0);
 
   // An editor that loads its code on first use, with a spinner meanwhile.
@@ -530,7 +531,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
     </Suspense>
   );
 
-  // What the editors of keyed notes (table, mind map, dashboard, code) all take.
+  // What the editors of keyed notes (table, mind map, dashboard, code, matrix) all take.
   const keyedProps = (n: NoteSummary) => ({
     noteId: n.id,
     onSummary,
@@ -567,6 +568,18 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           key={n.id}
           {...keyedProps(n)}
           dataVersion={listVersion + remoteTotal}
+          onOpenNote={(id) => void openFromAll(id)}
+        />,
+      )
+    ) : n.kind === "matrix" ? (
+      lazily(
+        <MatrixEditor
+          key={n.id}
+          {...keyedProps(n)}
+          // A row shows its article's title, key and year, read from that
+          // article's note: a change sync brings to any note (the matrix's
+          // own included) reads the matrix again.
+          remoteVersion={remoteTotal}
           onOpenNote={(id) => void openFromAll(id)}
         />,
       )

@@ -132,7 +132,13 @@ pub use msg::{
 /// because an app before it reads a code note as a text note: it would
 /// show the code as formatted text, without its name or language, and
 /// typing there would mix text formatting into the code.
-pub const PROTOCOL_VERSION: u16 = 19;
+///
+/// Protocol 20 (v0.9.86): a new kind of note, `matrix` (phase 16,
+/// deliverable 2), named only in the encrypted index and in an invite's
+/// encrypted part. Nothing changes on the wire; the server and every device
+/// update together for the same reason as protocol 16: an app before it
+/// reads an extraction matrix as an empty text note.
+pub const PROTOCOL_VERSION: u16 = 20;
 /// The message of an [`ErrorCode::AccountClosed`] about the account this
 /// connection logged in as: another device changed the vault's keys and
 /// closed it. The same code with [`OTHER_ACCOUNT_CLOSED`] is about someone

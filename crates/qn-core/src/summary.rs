@@ -302,7 +302,7 @@ fn clean(key: &str, f: &SummaryField) -> SummaryField {
 
 /// Whitespace runs in a line made one space, blank lines dropped, the
 /// lines the person wrote kept, and the whole cut at `max` characters.
-fn clip(s: &str, max: usize) -> String {
+pub(crate) fn clip(s: &str, max: usize) -> String {
     let lines: Vec<String> = s
         .lines()
         .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
@@ -402,6 +402,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keyed::elements;
 
     fn f(key: &str, text: &str, page: Option<u32>, quote: &str) -> SummaryField {
         SummaryField {
@@ -469,19 +470,16 @@ mod tests {
 
     #[test]
     fn a_stored_summary_that_no_longer_reads_counts_as_none() {
-        let e = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
-            pairs
-                .iter()
-                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-                .collect()
-        };
-        assert_eq!(Summary::from_elements(&e(&[("summary", "not json")])), None);
         assert_eq!(
-            Summary::from_elements(&e(&[("summary", r#"{"outline":"future"}"#)])),
+            Summary::from_elements(&elements(&[("summary", "not json")])),
             None
         );
-        assert_eq!(Summary::from_elements(&e(&[("csl", "{}")])), None);
-        let s = Summary::from_elements(&e(&[
+        assert_eq!(
+            Summary::from_elements(&elements(&[("summary", r#"{"outline":"future"}"#)])),
+            None
+        );
+        assert_eq!(Summary::from_elements(&elements(&[("csl", "{}")])), None);
+        let s = Summary::from_elements(&elements(&[
             ("summary", r#"{"outline":"omrc"}"#),
             ("summary/omrc/read/method", "damaged"),
             (

@@ -249,8 +249,9 @@ fn zlib_stored(data: &[u8]) -> Vec<u8> {
 }
 
 /// O CRC-32 do PNG (polinômio 0xEDB88320, o mesmo do zip), bit a bit. Os
-/// arquivos são pequenos, então a tabela de 1 KB não compensa.
-fn crc32(data: &[u8]) -> u32 {
+/// arquivos são pequenos, então a tabela de 1 KB não compensa. Público
+/// porque a planilha da matriz de extração (`qn_core`) monta um zip.
+pub fn crc32(data: &[u8]) -> u32 {
     let mut crc = !0u32;
     for &byte in data {
         crc ^= u32::from(byte);

@@ -167,8 +167,8 @@ async fn notes_list(b: B<'_>, folder: Option<String>) -> CmdResult<Vec<NoteSumma
 async fn notes_trashed(b: B<'_>) -> CmdResult<Vec<NoteSummary>> {
     blocking(&b, |b| b.trashed()).await
 }
-/// A new empty note of `kind` ("doc", "canvas", "table", "mindmap", "dashboard" or "code") in
-/// `folder_id`; any other kind is refused.
+/// A new empty note of `kind` ("doc", "canvas", "table", "mindmap", "dashboard", "code" or
+/// "matrix") in `folder_id`; any other kind is refused.
 #[tauri::command]
 async fn note_create(b: B<'_>, folder_id: Option<String>, kind: String) -> CmdResult<NoteSummary> {
     blocking(&b, move |b| b.create_note(folder_id.as_deref(), &kind)).await
@@ -1139,6 +1139,37 @@ async fn dashboard_apply(
 ) -> CmdResult<NoteSummary> {
     blocking(&b, move |b| b.dashboard_apply(&id, ops)).await
 }
+/// Extraction matrix `id` as the editor shows it (phase 16, deliverable 2).
+#[tauri::command]
+async fn matrix_read(b: B<'_>, id: String) -> CmdResult<qn_core::MatrixView> {
+    blocking(&b, move |b| b.matrix_read(&id)).await
+}
+/// Saves the editor's changes to matrix note `id`, in order, as one change, and tells
+/// sync to push.
+#[tauri::command]
+async fn matrix_apply(b: B<'_>, id: String, ops: Vec<qn_core::MatrixOp>) -> CmdResult<NoteSummary> {
+    blocking(&b, move |b| b.matrix_apply(&id, ops)).await
+}
+/// Saves matrix `id` as a CSV or spreadsheet file in the Downloads folder, with the
+/// headings in the window's language, under a name not taken there, and says where.
+#[tauri::command]
+async fn matrix_save(
+    app: tauri::AppHandle,
+    b: B<'_>,
+    id: String,
+    format: qn_core::MatrixFormat,
+    labels: qn_core::MatrixLabels,
+) -> CmdResult<String> {
+    let dir = app
+        .path()
+        .download_dir()
+        .map_err(|_| Msg::new("export_no_folder"))?;
+    blocking(&b, move |b| {
+        b.matrix_save(&dir, &id, format, &labels)
+            .map(|p| p.display().to_string())
+    })
+    .await
+}
 /// Code note `id` as the editor opens it (phase 11): name, language, code and version.
 #[tauri::command]
 async fn code_read(b: B<'_>, id: String) -> CmdResult<qn_core::CodeView> {
@@ -1581,6 +1612,9 @@ pub fn run() {
             mindmap_to_note,
             dashboard_read,
             dashboard_apply,
+            matrix_read,
+            matrix_apply,
+            matrix_save,
             code_read,
             code_apply,
             engine_functions,

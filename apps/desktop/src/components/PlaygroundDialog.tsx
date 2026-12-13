@@ -30,6 +30,8 @@ function yours(t: I18n["t"], kind: string): string {
       return t("playground:yours_dashboard");
     case "code":
       return t("playground:yours_code");
+    case "matrix":
+      return t("playground:yours_matrix");
     default:
       return t("playground:yours_doc");
   }

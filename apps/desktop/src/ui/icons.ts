@@ -49,6 +49,7 @@ import formatStrikethrough from "@material-symbols/svg-400/outlined/format_strik
 import forum from "@material-symbols/svg-400/outlined/forum.svg?raw";
 import functionIcon from "@material-symbols/svg-400/outlined/function.svg?raw";
 import gesture from "@material-symbols/svg-400/outlined/gesture.svg?raw";
+import gridOn from "@material-symbols/svg-400/outlined/grid_on.svg?raw";
 import horizontalRule from "@material-symbols/svg-400/outlined/horizontal_rule.svg?raw";
 import image from "@material-symbols/svg-400/outlined/image.svg?raw";
 import hub from "@material-symbols/svg-400/outlined/hub.svg?raw";
@@ -59,6 +60,7 @@ import keepFill from "@material-symbols/svg-400/outlined/keep-fill.svg?raw";
 import key from "@material-symbols/svg-400/outlined/key.svg?raw";
 import keyboardArrowDown from "@material-symbols/svg-400/outlined/keyboard_arrow_down.svg?raw";
 import keyboardArrowUp from "@material-symbols/svg-400/outlined/keyboard_arrow_up.svg?raw";
+import libraryAdd from "@material-symbols/svg-400/outlined/library_add.svg?raw";
 import link from "@material-symbols/svg-400/outlined/link.svg?raw";
 import linkOff from "@material-symbols/svg-400/outlined/link_off.svg?raw";
 import lock from "@material-symbols/svg-400/outlined/lock.svg?raw";
@@ -96,6 +98,7 @@ import today from "@material-symbols/svg-400/outlined/today.svg?raw";
 import translate from "@material-symbols/svg-400/outlined/translate.svg?raw";
 import undo from "@material-symbols/svg-400/outlined/undo.svg?raw";
 import verticalSplit from "@material-symbols/svg-400/outlined/vertical_split.svg?raw";
+import viewColumn from "@material-symbols/svg-400/outlined/view_column.svg?raw";
 import visibility from "@material-symbols/svg-400/outlined/visibility.svg?raw";
 import visibilityOff from "@material-symbols/svg-400/outlined/visibility_off.svg?raw";
 import wandStars from "@material-symbols/svg-400/outlined/wand_stars.svg?raw";
@@ -149,6 +152,7 @@ export const icons = {
   "forum": forum,
   "function": functionIcon,
   "gesture": gesture,
+  "grid_on": gridOn,
   "horizontal_rule": horizontalRule,
   "hub": hub,
   "image": image,
@@ -159,6 +163,7 @@ export const icons = {
   "key": key,
   "keyboard_arrow_down": keyboardArrowDown,
   "keyboard_arrow_up": keyboardArrowUp,
+  "library_add": libraryAdd,
   "link": link,
   "link_off": linkOff,
   "lock": lock,
@@ -196,6 +201,7 @@ export const icons = {
   "translate": translate,
   "undo": undo,
   "vertical_split": verticalSplit,
+  "view_column": viewColumn,
   "visibility": visibility,
   "visibility_off": visibilityOff,
   "wand_stars": wandStars,

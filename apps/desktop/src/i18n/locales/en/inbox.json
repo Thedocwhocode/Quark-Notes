@@ -8,6 +8,7 @@
   "mindmap_title": "{{title}} (mind map)",
   "dashboard_title": "{{title}} (dashboard)",
   "code_title": "{{title}} (code)",
+  "matrix_title": "{{title}} (matrix)",
   "from": "From: {{name}} · fingerprint {{fingerprint}}",
   "unnamed": "unnamed person",
   "reader": "Viewer",
