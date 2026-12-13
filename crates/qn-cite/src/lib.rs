@@ -446,6 +446,14 @@ impl Reference {
         if let Some(doi) = normalize_doi(&self.doi) {
             return Some(format!("doi:{doi}"));
         }
+        self.title_key()
+    }
+
+    /// The work's title folded to lowercase letters and digits, with its
+    /// year and first author's family name, whatever its DOI: how a copy
+    /// with a DOI is matched to a copy without one when two databases
+    /// export the same article. None without a title.
+    pub fn title_key(&self) -> Option<String> {
         let title = fold(&self.title);
         if title.is_empty() {
             return None;

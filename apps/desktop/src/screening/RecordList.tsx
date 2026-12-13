@@ -216,7 +216,7 @@ function RecordRow({
         )}
         {!readOnly && !r.duplicate && (s.mine || excluding) && (
           <Tooltip title={t("screening:undo")}>
-            <IconButton size="small" icon="undo" label={t("screening:undo_for", { title: name })} onClick={() => (s.mine ? decide() : onExcluding(false))} />
+            <IconButton size="small" icon="undo" label={t("screening:undo_for", { title: name })} onClick={() => (excluding ? onExcluding(false) : decide())} />
           </Tooltip>
         )}
         {!readOnly && stage === "ta" && (

@@ -138,6 +138,25 @@ describe("screening note editor", () => {
     await waitFor(() => expect(sent(screeningApply)).toEqual([{ op: "decide", stage: "ft", record: "r2", verdict: "exclude", reason: "x" }]));
   });
 
+  it("backs out of a full-text exclusion without losing the decision already stored", async () => {
+    const decidedFt = {
+      ...SCREENING,
+      reasons: [{ id: "x", label: "População errada" }],
+      records: SCREENING.records.map((r) =>
+        r.id === "r2" ? { ...r, ft: stage({ mine: { verdict: "include" as const, reason: "" }, outcome: "include" as const, voters: 1 }) } : r,
+      ),
+    };
+    const { screeningApply } = show({}, false, decidedFt);
+    await openTab(/^Texto completo/);
+    fireEvent.click(await screen.findByShadowRole("button", { name: /^Todos/ }));
+    const group = await screen.findByShadowRole("group", { name: "Sua decisão sobre Sono e pressão" });
+    fireEvent.click(within(group).getByShadowRole("button", { name: "Excluir" }));
+    await waitFor(() => expect(within(group).getByShadowRole("button", { name: "Excluir" }).getAttribute("aria-pressed")).toBe("true"));
+    fireEvent.click(screen.getByShadowRole("button", { name: "Desfazer a decisão sobre Sono e pressão" }));
+    await waitFor(() => expect(within(group).getByShadowRole("button", { name: "Incluir" }).getAttribute("aria-pressed")).toBe("true"));
+    expect(screeningApply).not.toHaveBeenCalled();
+  });
+
   it("brings a search in from a file once the changes on screen are stored", async () => {
     const screeningImport = vi.fn(() => Promise.resolve({ format: "ris", found: 4, added: 3, duplicates: 1, new_articles: 2 }));
     const { screeningRead, onImported } = show({ screeningImport });

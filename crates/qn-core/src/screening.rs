@@ -359,7 +359,8 @@ struct Reason {
     rank: String,
 }
 
-/// Who decided what, and where: reviewer, stage and record.
+/// Where a decision is and who made it: record, stage and reviewer, in
+/// that order so a record's decisions sit together, sorted by reviewer.
 type DecisionKey = (String, Stage, String);
 
 /// A screening read from its element map, changed op by op while a save
@@ -375,7 +376,61 @@ struct Model {
     hits: HashMap<String, BTreeSet<String>>,
     reasons: HashMap<String, Reason>,
     gone_reasons: HashSet<String>,
-    decisions: HashMap<DecisionKey, Vote>,
+    decisions: BTreeMap<DecisionKey, Vote>,
+}
+
+/// The works an import has seen, each with what stands for it (a note,
+/// or nothing), to tell whether a reference is one of them: the same
+/// DOI, or the same title, year and first author when one of the two
+/// copies has no DOI, as databases often leave it out. Two copies with
+/// different DOIs stay two works.
+struct Works<T> {
+    /// By fingerprint: the DOI, or the title key without one.
+    by_print: HashMap<String, T>,
+    /// By title key, each copy with whether it had a DOI.
+    by_title: HashMap<String, Vec<(bool, T)>>,
+}
+
+impl<T> Default for Works<T> {
+    /// No work seen yet.
+    fn default() -> Self {
+        Self {
+            by_print: HashMap::new(),
+            by_title: HashMap::new(),
+        }
+    }
+}
+
+impl<T: Clone> Works<T> {
+    /// What stands for the work `r` is a copy of, if seen. A reference
+    /// with neither a DOI nor a title is never taken for another.
+    fn find(&self, r: &qn_cite::Reference) -> Option<T> {
+        if let Some(t) = self.by_print.get(&r.fingerprint()?) {
+            return Some(t.clone());
+        }
+        let doi = qn_cite::normalize_doi(&r.doi).is_some();
+        self.by_title
+            .get(&r.title_key()?)?
+            .iter()
+            .find(|(other, _)| !doi || !other)
+            .map(|(_, t)| t.clone())
+    }
+
+    /// Remembers `r` as a copy of the work `t` stands for. Always true,
+    /// so it can end a filter that keeps the first copy.
+    fn add(&mut self, r: &qn_cite::Reference, t: T) -> bool {
+        let doi = qn_cite::normalize_doi(&r.doi).is_some();
+        if let Some(title) = r.title_key() {
+            self.by_title
+                .entry(title)
+                .or_default()
+                .push((doi, t.clone()));
+        }
+        if let Some(print) = r.fingerprint() {
+            self.by_print.entry(print).or_insert(t);
+        }
+        true
+    }
 }
 
 /// Refuses an op with a short reason, the same way for every check.
@@ -448,7 +503,7 @@ impl Model {
                     });
                     if let (Some(stage), Some(vote)) = (Stage::parse(stage), vote) {
                         m.decisions
-                            .insert(((*who).to_owned(), stage, (*rec).to_owned()), vote);
+                            .insert(((*rec).to_owned(), stage, (*who).to_owned()), vote);
                     }
                 }
                 _ => {}
@@ -551,14 +606,11 @@ impl Model {
     /// Every reviewer's decision on `rec` at `stage`, the reviewers in
     /// order, as `(reviewer, vote)`.
     fn votes(&self, stage: Stage, rec: &str) -> Vec<(&String, &Vote)> {
-        let mut v: Vec<_> = self
-            .decisions
-            .iter()
-            .filter(|((_, s, r), _)| *s == stage && r == rec)
-            .map(|((who, _, _), vote)| (who, vote))
-            .collect();
-        v.sort_by(|a, b| a.0.cmp(b.0));
-        v
+        self.decisions
+            .range((rec.to_owned(), stage, String::new())..)
+            .take_while(|((r, s, _), _)| r == rec && *s == stage)
+            .map(|((_, _, who), vote)| (who, vote))
+            .collect()
     }
 
     /// Where `rec` stands at `stage`, seen by reviewer `me`.
@@ -756,12 +808,12 @@ impl Model {
     fn drop_decisions(&mut self, rec: &str, edits: &mut Edits) {
         let picked: Vec<DecisionKey> = self
             .decisions
-            .keys()
-            .filter(|(_, _, r)| r == rec)
-            .cloned()
+            .range((rec.to_owned(), Stage::Ta, String::new())..)
+            .take_while(|((r, _, _), _)| r == rec)
+            .map(|(k, _)| k.clone())
             .collect();
         for k in picked {
-            edits.insert(format!("d:{}:{}:{}", k.0, k.1.as_str(), k.2), None);
+            edits.insert(format!("d:{}:{}:{}", k.2, k.1.as_str(), k.0), None);
             self.decisions.remove(&k);
         }
     }
@@ -839,7 +891,7 @@ impl Model {
                     return Err(bad("unknown reviewer"));
                 }
                 let key = format!("d:{reviewer}:{}:{record}", stage.as_str());
-                let place = (reviewer.clone(), *stage, record.clone());
+                let place = (record.clone(), *stage, reviewer.clone());
                 match verdict {
                     Some(v) => {
                         let vote = Vote {
@@ -970,8 +1022,11 @@ impl Model {
         Ok(ranks)
     }
 
-    /// Removes search `id` for good, and every record no other search
-    /// found, with their decisions.
+    /// Removes search `id` for good, and the decisions on every record no
+    /// other search found. Such a record leaves the screening but stays
+    /// stored (one per article, so the count stays bounded): a new import
+    /// of the article takes it up again, even one made on another device
+    /// before this removal reached it.
     fn remove_source(&mut self, id: &str, edits: &mut Edits) -> Result<()> {
         if self.sources.remove(id).is_none() {
             return Err(bad("unknown search"));
@@ -991,13 +1046,14 @@ impl Model {
             if self.live(&rec) {
                 continue;
             }
-            // No search left found it: the record goes, and may come back
-            // with a new import of the same article.
-            self.records.remove(&rec);
-            for field in ["note", "at", "dup"] {
-                edits.insert(format!("r:{rec}:{field}"), None);
-            }
+            // No search left found it: it leaves the screening with its
+            // decisions and its duplicate mark, and comes back screened
+            // afresh if found again.
             self.drop_decisions(&rec, edits);
+            if let Some(r) = self.records.get_mut(&rec) {
+                r.dup = false;
+            }
+            edits.insert(format!("r:{rec}:dup"), None);
         }
         Ok(())
     }
@@ -1452,23 +1508,27 @@ impl Workspace {
             return Err(bad("too many searches"));
         }
         let found = u32::try_from(parsed.len()).unwrap_or(u32::MAX);
-        let (unique, _) = qn_cite::dedupe(parsed);
+        // Repeats within the file, matched the way the library is below.
+        let mut in_file = Works::default();
+        let unique: Vec<qn_cite::Reference> = parsed
+            .into_iter()
+            .filter(|r| in_file.find(r).is_none() && in_file.add(r, ()))
+            .collect();
         if model.records.len() + unique.len() > MAX_SCREENING_RECORDS {
             return Err(bad("too many records"));
         }
-        // The library's articles by fingerprint, so a work the vault has
-        // is screened as its own note.
+        // The library's articles, so a work the vault has is screened as
+        // its own note, even when one database gave its DOI and another
+        // did not.
         let library = self.references(None)?;
-        let mut known: HashMap<String, String> = HashMap::new();
+        let mut known = Works::default();
         for (note, r) in &library {
-            if let Some(f) = r.fingerprint() {
-                known.entry(f).or_insert_with(|| note.clone());
-            }
+            known.add(r, note.clone());
         }
         let mut notes: Vec<Option<String>> = Vec::with_capacity(unique.len());
         let mut fresh = Vec::new();
         for r in unique {
-            let note = r.fingerprint().and_then(|f| known.get(&f).cloned());
+            let note = known.find(&r);
             if note.is_none() {
                 fresh.push(r);
             }
@@ -1534,7 +1594,9 @@ impl Workspace {
                 }
             }
         }
-        if let Err(e) = self.apply_keyed::<Model>(id, &ops) {
+        // Kept: once the records are stored they point at the new notes,
+        // so only a write that stored nothing may trash them.
+        if let Err(e) = self.apply_keyed_kept::<Model>(id, &ops) {
             self.trash_all(&added);
             return Err(e);
         }

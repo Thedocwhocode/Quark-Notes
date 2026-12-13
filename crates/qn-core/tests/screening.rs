@@ -185,6 +185,37 @@ fn two_searches_leave_out_their_duplicates_and_the_counts_close() {
 }
 
 #[test]
+fn a_copy_without_its_doi_is_the_same_article_and_another_doi_is_not() {
+    let (_d, mut ws) = fresh();
+    let id = review(&mut ws);
+    let text = [
+        // The first search's article, exported here without its DOI.
+        ris("Sono e pressão", "Rocha, Davi", 2024, ""),
+        // A new article twice in this file, once without its DOI.
+        ris("Ruído e sono", "Alves, Ana", 2018, "10.1000/b1"),
+        ris("Ruído e sono", "Alves, Ana", 2018, ""),
+        // The same title as an article already found, but its own DOI.
+        ris("Natação e asma", "Reis, Leo", 2020, "10.1000/b2"),
+    ]
+    .concat();
+    let r = ws.screening_import(&id, "Embase", "", &text).unwrap();
+    assert_eq!(
+        (r.found, r.added, r.duplicates, r.new_articles),
+        (4, 2, 2, 2)
+    );
+    let v = ws.screening_read(&id).unwrap();
+    assert_eq!(v.records.len(), 8);
+    let sleep = v
+        .records
+        .iter()
+        .find(|r| r.article.title == "Sono e pressão")
+        .unwrap();
+    assert_eq!(sleep.sources.len(), 2, "found by PubMed and Embase");
+    let p = v.prisma;
+    assert_eq!((p.identified, p.duplicates, p.screened), (13, 5, 8));
+}
+
+#[test]
 fn an_article_the_library_has_is_screened_as_its_own_note() {
     let (_d, mut ws) = fresh();
     let before = ws.import_references(
@@ -307,6 +338,15 @@ fn removing_a_search_takes_only_the_records_it_alone_found() {
     let (_d, mut ws) = fresh();
     let (id, v) = decided(&mut ws);
     let second = v.sources[1].id.clone();
+    let (swim, read) = (
+        record(&v, "Natação e asma"),
+        record(&v, "Leitura e memória"),
+    );
+    ws.screening_apply(
+        &id,
+        &changes(json!([{"op": "markDuplicate", "record": read, "duplicate": true}])),
+    )
+    .unwrap();
     ws.screening_apply(&id, &changes(json!([{"op": "removeSource", "id": second}])))
         .unwrap();
     let v = ws.screening_read(&id).unwrap();
@@ -321,13 +361,13 @@ fn removing_a_search_takes_only_the_records_it_alone_found() {
     // articles stay the library's own.
     let again = ws.screening_import(&id, "Scopus", "", &scopus()).unwrap();
     assert_eq!((again.added, again.new_articles), (2, 0));
+    // The same records come back (a removal that reaches another device
+    // after its import still finds them there), with no decision and no
+    // duplicate mark.
     let v = ws.screening_read(&id).unwrap();
-    let swim = v
-        .records
-        .iter()
-        .find(|r| r.article.title == "Natação e asma")
-        .unwrap();
-    assert_eq!(swim.ta.outcome, Outcome::Pending);
+    let back = |id: &str| v.records.iter().find(|r| r.id == id).unwrap();
+    assert_eq!(back(&swim).ta.outcome, Outcome::Pending);
+    assert!(!back(&read).duplicate);
 }
 
 #[test]
