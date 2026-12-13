@@ -23,7 +23,7 @@
 // The library's book is never marked; your tracing goes in your folder,
 // with a slip naming the book and the page, and lies over the same page
 // whenever you open it again, on any desk.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Alert, Button, IconButton, Progress, Tooltip } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
@@ -80,6 +80,45 @@ function shutOutside(root: HTMLElement): () => void {
   return () => {
     for (const el of shut) el.inert = false;
   };
+}
+
+// What Tab can stop on inside the reader: plain controls, and the Material
+// buttons the reader is built from (each one a single stop, its own inner
+// button hidden in its shadow root).
+export const TAB_STOPS = [
+  "a[href]",
+  "button",
+  "input",
+  "select",
+  "textarea",
+  "md-filled-button",
+  "md-filled-tonal-button",
+  "md-outlined-button",
+  "md-text-button",
+  "md-icon-button",
+  "md-filled-icon-button",
+  "md-filled-tonal-icon-button",
+]
+  .map((tag) => `${tag}:not([disabled])`)
+  .concat('[tabindex]:not([tabindex="-1"])')
+  .join(", ");
+
+/** Keeps Tab inside `root`: Tab on its last stop goes to the first, and
+ * Shift+Tab on its first stop goes to the last. With the page behind made
+ * inert, this is what stops the focus from leaving the reader for the
+ * window itself (where nothing would show it) on the way round. */
+function keepTabInside(e: ReactKeyboardEvent<HTMLElement>, root: HTMLElement) {
+  if (e.key !== "Tab") return;
+  const stops = Array.from(root.querySelectorAll<HTMLElement>(TAB_STOPS));
+  if (stops.length === 0) return;
+  const first = stops[0];
+  const last = stops[stops.length - 1];
+  const here = document.activeElement;
+  const inside = here instanceof HTMLElement && root.contains(here);
+  if (e.shiftKey ? !inside || here === first : !inside || here === last) {
+    e.preventDefault();
+    (e.shiftKey ? last : first).focus();
+  }
 }
 
 /** Reads `target`. `readOnly` shows the marks without letting new ones be
@@ -343,7 +382,14 @@ export function PdfReader({
   const numbers = useMemo(() => Array.from({ length: pageCount }, (_, i) => i + 1), [pageCount]);
 
   return (
-    <div ref={dialog} className="qn-pdf-reader" role="dialog" aria-modal="true" aria-label={t("pdf:dialog_label", { name: target.name })}>
+    <div
+      ref={dialog}
+      className="qn-pdf-reader"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t("pdf:dialog_label", { name: target.name })}
+      onKeyDown={(e) => dialog.current && keepTabInside(e, dialog.current)}
+    >
       <div className="qn-pdf-bar">
         <span className="qn-pdf-name qn-text" title={target.name}>
           {target.name}

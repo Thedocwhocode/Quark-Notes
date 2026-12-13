@@ -605,7 +605,8 @@ describe("a note made from a PDF mark", () => {
     fireEvent.click(await screen.findByShadowText("A insulina reduziu a glicemia."));
     fireEvent.click(await screen.findByShadowRole("button", { name: "Abrir “silva2021.pdf” na página 3" }));
     expect(await screen.findByShadowRole("dialog", { name: "Leitor de PDF: silva2021.pdf" }, { timeout: 5000 })).toBeTruthy();
-    expect(attachmentView).toHaveBeenCalledWith("f1");
+    // The reader asks for the file once it is on screen, not before.
+    await waitFor(() => expect(attachmentView).toHaveBeenCalledWith("f1"));
     // It lands on page 3, the page the passage was marked on.
     await waitFor(() => expect(landed.some((el) => el instanceof HTMLElement && el.dataset.page === "3")).toBe(true));
     // The note holding the PDF's marks is asked whether it can be written,

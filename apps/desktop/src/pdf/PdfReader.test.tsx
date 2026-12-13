@@ -11,7 +11,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
-import { PdfReader, type ReadingTarget } from "./PdfReader";
+import { PdfReader, TAB_STOPS, type ReadingTarget } from "./PdfReader";
 import { fakeApi } from "../test/app";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
@@ -252,6 +252,39 @@ describe("PDF reader", () => {
       expect(document.activeElement).toBe(behind);
     } finally {
       behind.remove();
+    }
+  });
+
+  it("takes Tab round inside the reader, both ways", async () => {
+    setup();
+    await screen.findByText("p. 1 de 2");
+    const reader = await screen.findByShadowRole("dialog");
+    const stops = Array.from(reader.querySelectorAll<HTMLElement>(TAB_STOPS));
+    expect(stops.length).toBeGreaterThan(2);
+    const [first, middle, last] = [stops[0], stops[1], stops[stops.length - 1]];
+    // jsdom cannot move the focus into a Material button's shadow root, so
+    // say where the focus is and watch where the reader sends it.
+    const focused = vi.spyOn(document, "activeElement", "get");
+    const toFirst = vi.spyOn(first, "focus");
+    const toLast = vi.spyOn(last, "focus");
+    const press = (on: HTMLElement, shiftKey: boolean) => {
+      focused.mockReturnValue(on);
+      const e = new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true });
+      on.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    try {
+      expect(press(last, false)).toBe(true);
+      expect(toFirst).toHaveBeenCalledTimes(1);
+      expect(press(first, true)).toBe(true);
+      expect(toLast).toHaveBeenCalledTimes(1);
+      // In the middle, Tab is left to the window: nothing is forced.
+      expect(press(middle, false)).toBe(false);
+      expect(press(middle, true)).toBe(false);
+      expect(toFirst).toHaveBeenCalledTimes(1);
+      expect(toLast).toHaveBeenCalledTimes(1);
+    } finally {
+      focused.mockRestore();
     }
   });
 
