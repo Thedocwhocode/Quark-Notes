@@ -109,15 +109,23 @@ pub fn user_error(e: CoreError) -> Msg {
                 title: n.title,
             }))
             .because(user_error(*cause)),
-        // The chapter's note is still in the folder: the window names it,
-        // to open or delete by hand.
-        CoreError::ChapterLeft { cause, left } => Msg::new("chapter_left")
-            .with("title", &left.title)
-            .about_notes(std::iter::once(NoteRef {
-                id: left.id,
-                title: left.title,
-            }))
-            .because(user_error(*cause)),
+        // The chapter's note is still in the folder, or in this device's
+        // trash only (it may come back): the window names it, to open or
+        // delete by hand.
+        CoreError::ChapterLeft {
+            cause,
+            left,
+            trashed_here,
+        } => Msg::new(match trashed_here {
+            true => "chapter_left_trash_here",
+            false => "chapter_left",
+        })
+        .with("title", &left.title)
+        .about_notes(std::iter::once(NoteRef {
+            id: left.id,
+            title: left.title,
+        }))
+        .because(user_error(*cause)),
         other => Msg::internal(other),
     }
 }
@@ -1370,21 +1378,34 @@ mod tests {
     use qn_core::{AttachmentError, CoreError, LeftNote};
     use std::path::Path;
 
-    #[test]
-    fn a_chapter_left_in_the_folder_is_named_with_its_cause() {
+    /// Checks the message for chapter note "Métodos" (id "c") left by a
+    /// failed link, in the folder or in this device's trash only: the
+    /// code says which, and the note is named with the cause.
+    fn chapter_left_says(trashed_here: bool, code: &str) {
         let m = user_error(CoreError::ChapterLeft {
             cause: Box::new(CoreError::NotFound("manuscrito".into())),
             left: LeftNote {
                 id: "c".into(),
                 title: "Métodos".into(),
             },
+            trashed_here,
         });
-        assert_eq!(m.code, "chapter_left");
+        assert_eq!(m.code, code);
         assert_eq!(m.param("title"), Some("Métodos"));
         assert_eq!(m.cause.as_deref().map(|c| c.code), Some("not_found"));
         let ids: Vec<&str> = m.notes.iter().map(|n| n.id.as_str()).collect();
         assert_eq!(ids, ["c"]);
         assert_eq!(m.notes[0].title, "Métodos");
+    }
+
+    #[test]
+    fn a_chapter_left_in_the_folder_is_named_with_its_cause() {
+        chapter_left_says(false, "chapter_left");
+    }
+
+    #[test]
+    fn a_chapter_left_in_this_trash_only_says_it_may_come_back() {
+        chapter_left_says(true, "chapter_left_trash_here");
     }
 
     #[test]

@@ -436,11 +436,11 @@ fn prose_lines(text: &str) -> impl Iterator<Item = (&str, bool)> {
         .map(move |line| (line, fences.prose(line)))
 }
 
-/// Whether `c` is written without spaces between words, so each one
-/// counts as a word, as word processors count Chinese and Japanese: the
+/// Whether `c` is in a script written without spaces between words: the
 /// CJK ideographs (with their extensions and compatibility forms) and the
-/// kana, halfwidth katakana included. Hangul is left out: Korean puts spaces between words.
-fn counts_alone(c: char) -> bool {
+/// kana, halfwidth katakana included. Hangul is left out: Korean puts
+/// spaces between words.
+fn spaceless(c: char) -> bool {
     matches!(
         c,
         '\u{3040}'..='\u{30FF}'
@@ -452,16 +452,27 @@ fn counts_alone(c: char) -> bool {
     )
 }
 
+/// Whether `c`, in a script without spaces, counts as a word of its own,
+/// as word processors count Chinese and Japanese: its letters do, its
+/// marks do not. The middle dots (`・`, `･`) are punctuation, and the
+/// voicing marks (`゛`, `ﾞ`, `ﾟ`) go with the kana before them.
+fn counts_alone(c: char) -> bool {
+    spaceless(c) && c.is_alphanumeric() && !matches!(c, '\u{FF9E}' | '\u{FF9F}')
+}
+
 /// The words of one run of non-blank characters: each CJK character on
 /// its own, plus each stretch between them that holds a letter or digit
-/// ("我爱Rust" is three words; "#" and "**" are none).
+/// ("我爱Rust" is three words; "#" and "**" are none). A CJK mark is no
+/// word and starts no stretch.
 fn token_words(token: &str) -> u64 {
     let mut words = 0u64;
     let mut stretch = false;
     for c in token.chars() {
-        if counts_alone(c) {
-            words += 1 + u64::from(stretch);
-            stretch = false;
+        if spaceless(c) {
+            if counts_alone(c) {
+                words += 1 + u64::from(stretch);
+                stretch = false;
+            }
         } else if c.is_alphanumeric() {
             stretch = true;
         }
@@ -680,12 +691,20 @@ impl Workspace {
         };
         linked.map_err(|(e, note)| {
             if self.trashed_everywhere(&note.id) {
-                e
-            } else {
-                CoreError::ChapterLeft {
-                    cause: Box::new(e),
-                    left: LeftNote::from(&note),
-                }
+                return e;
+            }
+            // Neither the manifest nor the undo here took the trash: the
+            // note sits in this device's trash, and the next projection of
+            // the manifest brings it back to the folder. Said so, not
+            // named as plainly in the folder.
+            let trashed_here = self
+                .store
+                .note(&note.id)
+                .is_ok_and(|r| r.trashed_at.is_some());
+            CoreError::ChapterLeft {
+                cause: Box::new(e),
+                left: LeftNote::from(&note),
+                trashed_here,
             }
         })
     }
@@ -921,6 +940,10 @@ mod tests {
         assert_eq!(word_count("ひらがな カタカナ"), 8);
         // Halfwidth katakana, as older Japanese systems wrote it.
         assert_eq!(word_count("ｶｷ"), 2);
+        // Middle dots are punctuation; voicing marks go with their kana.
+        assert_eq!(word_count("･ ・"), 0);
+        assert_eq!(word_count("ｶﾞｷﾞ"), 2);
+        assert_eq!(word_count("か゛"), 1);
         // Korean writes spaces between words: each run is one word.
         assert_eq!(word_count("한국어 문장"), 2);
         assert_eq!(word_count("# 第一章\n\n**重要**"), 5);
@@ -1049,10 +1072,14 @@ mod tests {
     /// Checks that `err` names a chapter's note left loose in the folder
     /// (not in the trash) under `title`.
     fn named_as_left(w: &Workspace, err: CoreError, title: &str) {
-        let CoreError::ChapterLeft { left, .. } = err else {
+        let CoreError::ChapterLeft {
+            left, trashed_here, ..
+        } = err
+        else {
             panic!("{err:?}");
         };
         assert_eq!(left.title, title);
+        assert!(!trashed_here);
         assert!(w.store.note(&left.id).unwrap().trashed_at.is_none());
     }
 
@@ -1079,14 +1106,56 @@ mod tests {
         // The link fails; the manifest refuses the trash mark, so the row
         // goes back and the note, loose in the folder, is named.
         w.fail_owed_writes = true;
-        w.fail_trash_mirror = true;
+        w.fail_trash_mirror = 1;
         let err = w
             .manuscript_add_chapter(&id, "c1", "Revisão", 1)
             .unwrap_err();
         w.fail_owed_writes = false;
-        assert!(!w.fail_trash_mirror, "the manifest was asked");
+        assert_eq!(w.fail_trash_mirror, 0, "the manifest was asked");
         named_as_left(&w, err, "Revisão");
         assert!(w.trashed().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_chapter_trashed_only_here_is_said_to_be_in_this_trash() {
+        let (_d, mut w, id) = vault_with_a_manuscript();
+        // The link fails; the manifest refuses the trash mark twice (the
+        // trash and its retry), and the undo here fails between them.
+        w.fail_owed_writes = true;
+        w.fail_trash_mirror = 2;
+        w.store
+            .run_sql_for_tests(
+                "CREATE TEMP TRIGGER keep_trash BEFORE UPDATE ON notes \
+                 WHEN OLD.trashed_at IS NOT NULL AND NEW.trashed_at IS NULL \
+                 BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;",
+            )
+            .unwrap();
+        let err = w
+            .manuscript_add_chapter(&id, "c1", "Revisão", 1)
+            .unwrap_err();
+        w.fail_owed_writes = false;
+        assert_eq!(w.fail_trash_mirror, 0, "the retry was refused too");
+        let CoreError::ChapterLeft {
+            left, trashed_here, ..
+        } = err
+        else {
+            panic!("{err:?}");
+        };
+        // Said to be in this device's trash, which it is, while the
+        // manifest still has it in the folder.
+        assert!(trashed_here);
+        assert_eq!(left.title, "Revisão");
+        assert!(w.store.note(&left.id).unwrap().trashed_at.is_some());
+        let shared = w.manifest.notes();
+        let shared = shared.iter().find(|n| n.id == left.id).unwrap();
+        assert!(shared.trashed.is_none());
+        // So the next projection brings it back, as the message warns.
+        w.store
+            .run_sql_for_tests("DROP TRIGGER keep_trash;")
+            .unwrap();
+        w.project_manifest().unwrap();
+        assert!(w.store.note(&left.id).unwrap().trashed_at.is_none());
+        assert!(w.manuscript_read(&id).unwrap().sections.is_empty());
     }
 
     #[test]

@@ -191,6 +191,15 @@ describe("manuscript note editor", () => {
     expect(onChapterMade).toHaveBeenCalledTimes(1);
   });
 
+  it("says when a chapter's note went to this device's trash only, and lists it again", async () => {
+    const left = { code: "chapter_left_trash_here", params: { title: "Resultados" }, cause: { code: "wrong_password" } };
+    const { onChapterMade } = show({ manuscriptAddChapter: vi.fn(() => Promise.reject(left)) });
+    await newChapter("Resultados");
+    const dialog = await findDialog("Novo capítulo");
+    expect(await within(dialog).findByShadowText(/lixeira deste aparelho/)).toBeTruthy();
+    expect(onChapterMade).toHaveBeenCalledTimes(1);
+  });
+
   it("lets a chapter asked for before a cancel touch only that opening of the dialog", async () => {
     let answer: (e: unknown) => void = () => {};
     const manuscriptAddChapter = vi.fn(

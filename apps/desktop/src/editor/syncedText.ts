@@ -159,7 +159,8 @@ export function useTextRecovery(
  * again a moment later. Gives `behind`, true while the newest read failed
  * (the text on screen may be older than the vault's), and `retry`, which
  * reads once more the same way, as when the person asks to read the note
- * again.
+ * again. `onRead` runs after a read that shows what it read, so the editor
+ * can take off the error a failed read put on screen.
  */
 export function useRemoteText(
   remoteVersion: number,
@@ -169,13 +170,16 @@ export function useRemoteText(
   base: MutableRefObject<string>,
   onError: (e: unknown) => void,
   key: string,
+  onRead?: () => void,
 ) {
-  // The newest `read` and `onError`, so an attempt already waiting uses
-  // them without starting the effect again on every render.
+  // The newest `read`, `onError` and `onRead`, so an attempt already
+  // waiting uses them without starting the effect again on every render.
   const readRef = useRef(read);
   readRef.current = read;
   const errorRef = useRef(onError);
   errorRef.current = onError;
+  const readDoneRef = useRef(onRead);
+  readDoneRef.current = onRead;
   // How many times the person asked to read again, and whether the newest
   // read failed. A retry runs the same queue-aware read as a sync does.
   const [retries, setRetries] = useState(0);
@@ -199,11 +203,15 @@ export function useRemoteText(
         return;
       }
       const before = v.state.doc.toString();
+      // A save stored while the read was on its way moved the base on: the
+      // read's version is then older, and edits sent on it would fork from
+      // text already replaced, even when the text came back the same.
+      const baseBefore = base.current;
       try {
         const content = await readRef.current();
         const now = view.current;
         if (cancelled || !now) return;
-        if (!q.idle || now.composing || now.state.doc.toString() !== before) {
+        if (!q.idle || now.composing || base.current !== baseBefore || now.state.doc.toString() !== before) {
           later();
           return;
         }
@@ -216,6 +224,7 @@ export function useRemoteText(
           });
         }
         setBehind(false);
+        readDoneRef.current?.();
       } catch (e) {
         if (cancelled) return;
         setBehind(true);

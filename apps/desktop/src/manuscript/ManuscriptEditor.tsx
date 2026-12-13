@@ -31,6 +31,9 @@ import { ChapterDialog, GoalDialog, type GoalTarget } from "./Dialogs";
 import { NotePicker } from "./NotePicker";
 import { MAX_DEPTH, MAX_SECTIONS, MAX_TITLE, addSections, applyOp, needsReload, reached, shiftDepth, shiftSection } from "./model";
 
+/** The errors of a chapter whose note was made but not linked. */
+const LEFT = new Set(["chapter_left", "chapter_left_trash_here"]);
+
 /** The manuscript of note `noteId`. Another device's change comes in when
  * `remoteVersion` goes up; `readOnly` shows it without letting anything
  * change, though it still exports. `onOpenNote` opens a section's note;
@@ -86,8 +89,9 @@ export function ManuscriptEditor({
       await api.manuscriptAddChapter(noteId, newId(), title, 1);
     } catch (e) {
       // The chapter was not linked, but its note stayed in the folder (the
-      // trash failed too): the note list must show it, to open or delete.
-      if (isAppMessage(e) && e.code === "chapter_left") onChapterMade?.();
+      // trash failed too), or in this device's trash only, from where it
+      // may come back: the note list must show where it is.
+      if (isAppMessage(e) && LEFT.has(e.code)) onChapterMade?.();
       return errorText(e);
     }
     onChapterMade?.();

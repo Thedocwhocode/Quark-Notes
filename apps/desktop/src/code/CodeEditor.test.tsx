@@ -220,11 +220,42 @@ describe("code note editor", { timeout: 20_000 }, () => {
     fireEvent.click(await again());
     await waitFor(() => expect(readNote).toHaveBeenCalledTimes(2));
     expect(await again()).toBeTruthy();
-    // Both read: the other device's code is on screen and the warning goes.
+    expect(await screen.findByShadowText(/sem disco/)).toBeTruthy();
+    // Both read: the other device's code is on screen, and the warning and
+    // the failed read's error both go.
     codeFails = false;
     fireEvent.click(await again());
     await waitFor(() => expect(editor.state.doc.toString()).toBe("novo\n"));
     await waitFor(() => expect(screen.queryByShadowRole("button", { name: "Reler a nota" })).toBeNull());
+    await waitFor(() => expect(screen.queryByShadowText(/sem disco/)).toBeNull());
+  });
+
+  it("keeps a message shown after the code's read failed when that read works again", async () => {
+    let codeFails = true;
+    const readNote = vi.fn(() =>
+      codeFails ? Promise.reject(new Error("sem disco")) : Promise.resolve({ note: summary, body: "novo\n", version: "v2" }),
+    );
+    const api = fakeApi({ codeRead: vi.fn(() => Promise.resolve(NOTE)), codeApply: vi.fn(() => Promise.resolve(summary)), readNote });
+    const at = (remote: number) => (
+      <ApiContext.Provider value={api}>
+        <CodeEditor noteId="c1" onSummary={vi.fn()} remoteVersion={remote} />
+      </ApiContext.Provider>
+    );
+    const r = render(at(0));
+    const editor = await cm();
+    r.rerender(at(1));
+    expect(await screen.findByShadowText(/sem disco/)).toBeTruthy();
+    // A failed copy puts its own message in the read error's place.
+    const writeText = vi.fn(() => Promise.reject(new Error("negado")));
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    fireEvent.click(screen.getByShadowRole("button", { name: "Copiar código" }));
+    expect(await screen.findByShadowText(/Não deu para copiar: negado/)).toBeTruthy();
+    // The code reads now: the warning goes, the copy's message stays.
+    codeFails = false;
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Reler a nota" }));
+    await waitFor(() => expect(editor.state.doc.toString()).toBe("novo\n"));
+    await waitFor(() => expect(screen.queryByShadowRole("button", { name: "Reler a nota" })).toBeNull());
+    expect(screen.getByShadowText(/Não deu para copiar: negado/)).toBeTruthy();
   });
 
   it("leaves the code plain when the picked language's grammar fails to load", async () => {

@@ -64,15 +64,29 @@ export function useOrderedView<V, Op>({
   // the vault (a chapter made, another device's change), so the editor
   // offers to read it again. A read that shows what it read clears it.
   const [stale, setStale] = useState(false);
-  // The error text a failed read put on screen, while nothing else has
-  // replaced it: a later read that succeeds takes that text off, but never
-  // a save's error, a refusal or an editor's own message shown since.
+  // Which read put the error on screen ("view" for this hook's own, or a
+  // name an editor gives its other reads), while nothing else has replaced
+  // it: a later success of that same read takes the error off, but never a
+  // save's error, a refusal, an editor's own message or another read's
+  // failure shown since.
   const readFailure = useRef<string | null>(null);
   /** Shows `text` (or clears the notice), as anyone but a read. */
   const showError = useCallback((text: string | null) => {
     readFailure.current = null;
     setError(text);
   }, []);
+  /** Read `owner` failed: shows `text` as that read's error. */
+  const readFailed = useCallback((owner: string, text: string) => {
+    setError(text);
+    readFailure.current = owner;
+  }, []);
+  /** Read `owner` succeeded: its error, if still shown, goes. */
+  const readRecovered = useCallback(
+    (owner: string) => {
+      if (readFailure.current === owner) showError(null);
+    },
+    [showError],
+  );
   const writer = useRef<OrderedWriter<Op> | null>(null);
   const alive = useRef(true);
   // Counts loads started, so only the newest may show what it read: reads
@@ -108,20 +122,18 @@ export function useOrderedView<V, Op>({
         if (!noteSaves.busy(noteId) && noteSaves.version(noteId) === before) {
           setView(fresh);
           setStale(false);
-          if (readFailure.current !== null) showError(null);
+          readRecovered("view");
           return true;
         }
       }
     } catch (e) {
       if (alive.current && mine === loads.current) {
-        const text = errorText(e);
-        setError(text);
-        readFailure.current = text;
+        readFailed("view", errorText(e));
         setStale(true);
       }
       return false;
     }
-  }, [read, noteId, showError]);
+  }, [read, noteId, readFailed, readRecovered]);
 
   useEffect(() => {
     alive.current = true;
@@ -189,5 +201,17 @@ export function useOrderedView<V, Op>({
   // changed it outside this editor (a reading the model wrote); `true`
   // once shown, and the failed read's error, if still shown, goes with
   // it. `stale` is true while the newest read failed.
-  return { view, error, setError: showError, write, flush, refused, discard, reload: load, stale };
+  return {
+    view,
+    error,
+    setError: showError,
+    readFailed,
+    readRecovered,
+    write,
+    flush,
+    refused,
+    discard,
+    reload: load,
+    stale,
+  };
 }

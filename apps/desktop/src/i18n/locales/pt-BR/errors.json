@@ -126,6 +126,7 @@
   "import_left_notes_one": "A importação parou ({{cause}}) e {{count}} nota criada por ela não pôde ir para a lixeira; ela está listada abaixo. Apague-a à mão.",
   "import_left_notes_other": "A importação parou ({{cause}}) e {{count}} notas criadas por ela não puderam ir para a lixeira; elas estão listadas abaixo. Apague-as à mão.",
   "chapter_left": "O capítulo não entrou no manuscrito ({{cause}}) e a nota nova, “{{title}}”, não pôde ir para a lixeira: ela continua na pasta do manuscrito. Apague-a ou inclua-a à mão.",
+  "chapter_left_trash_here": "O capítulo não entrou no manuscrito ({{cause}}). A nota nova, “{{title}}”, foi para a lixeira deste aparelho, mas a sincronização não registrou isso: ela pode voltar à pasta do manuscrito. Se voltar, apague-a ou inclua-a à mão.",
   "import_unreadable": "O arquivo está com defeito e não foi importado: {{detail}}",
   "export_unknown_format": "Formato de exportação desconhecido: {{format}}",
   "export_no_folder": "Não achei a pasta Downloads deste computador. Use \"Copiar\".",

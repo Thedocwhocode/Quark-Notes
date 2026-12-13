@@ -3995,9 +3995,9 @@ mod tests {
         // A trash the manifest refused is undone here too: the note is
         // still in the folder, so it is named, and a new try sends it.
         let other = w.create_note(None, NoteKind::Doc).unwrap();
-        w.fail_trash_mirror = true;
+        w.fail_trash_mirror = 1;
         let left = w.trash_all(std::slice::from_ref(&other));
-        assert!(!w.fail_trash_mirror, "the manifest was asked");
+        assert_eq!(w.fail_trash_mirror, 0, "the manifest was asked");
         assert_eq!(left.len(), 1);
         assert_eq!(left[0].id, other.id);
         assert!(w.store.note(&other.id).unwrap().trashed_at.is_none());
@@ -4012,9 +4012,9 @@ mod tests {
                  BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;",
             )
             .unwrap();
-        w.fail_trash_mirror = true;
+        w.fail_trash_mirror = 1;
         assert!(w.trash_all(std::slice::from_ref(&third)).is_empty());
-        assert!(!w.fail_trash_mirror, "the first news failed");
+        assert_eq!(w.fail_trash_mirror, 0, "the first news failed");
         let mirrored = w.manifest.notes();
         let row = mirrored.iter().find(|n| n.id == third.id).unwrap();
         assert!(row.trashed.is_some(), "the news was sent again");

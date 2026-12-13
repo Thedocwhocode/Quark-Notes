@@ -168,10 +168,10 @@ pub struct Workspace {
     /// Makes the next move of a note to the trash fail.
     #[cfg(test)]
     pub(crate) fail_trash: bool,
-    /// Makes the manifest refuse the next trash mark, after the note's row
-    /// took it, as a failed write of the manifest's copy would.
+    /// How many of the next trash marks the manifest refuses, after the
+    /// note's row took each, as failed writes of the manifest's copy would.
     #[cfg(test)]
-    pub(crate) fail_trash_mirror: bool,
+    pub(crate) fail_trash_mirror: u8,
     /// Passage vectors kept in memory after the first semantic search.
     pub(crate) vectors: Option<crate::semantic::VectorCache>,
     /// A key arrived outside the sync session (an accepted invite): the
@@ -391,7 +391,7 @@ impl Workspace {
             #[cfg(test)]
             fail_trash: false,
             #[cfg(test)]
-            fail_trash_mirror: false,
+            fail_trash_mirror: 0,
             vectors: None,
             unpark_wanted: false,
             reread_wanted: Default::default(),
@@ -1087,16 +1087,7 @@ impl Workspace {
         let mut row = before.clone();
         change(&mut row);
         self.store.put_note(&row)?;
-        #[cfg(test)]
-        let refused = row.trashed_at.is_some() && std::mem::take(&mut self.fail_trash_mirror);
-        #[cfg(not(test))]
-        let refused = false;
-        let mirrored = if refused {
-            Err(CoreError::Invalid("test: trash mirror".into()))
-        } else {
-            self.mirror_note(id)
-        };
-        if let Err(e) = mirrored {
+        if let Err(e) = self.mirror_note(id) {
             let _ = self.store.put_note(&before);
             return Err(e);
         }
@@ -1860,6 +1851,11 @@ impl Workspace {
     /// Writes a note's current entry into the manifest.
     pub(crate) fn mirror_note(&mut self, id: &str) -> Result<()> {
         let n = self.manifest_note(id)?;
+        #[cfg(test)]
+        if n.trashed.is_some() && self.fail_trash_mirror > 0 {
+            self.fail_trash_mirror -= 1;
+            return Err(CoreError::Invalid("test: trash mirror".into()));
+        }
         self.write_manifest(|_, m| m.put_note(&n))
     }
 
