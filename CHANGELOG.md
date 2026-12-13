@@ -9,6 +9,35 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.88] - 2026-12-13
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **O modelo preenche a matriz de extração.** O botão "Preencher pelo modelo", no alto da matriz, entrega os artigos ao modelo do assistente, um de cada vez; cada linha também tem o seu botão (a varinha), para um artigo só. O modelo lê as quatro primeiras páginas do PDF anexado e responde só as células vazias. Enquanto lê, a matriz diz qual artigo está lendo e oferece "Parar".
+- **Toda resposta traz o trecho e a página.** Uma resposta só entra quando o trecho que o modelo cita está impresso na página que ele indica, com os números e as palavras em volta confirmando o que foi escrito, como no resumo estruturado da fase 9. O que a página não confirma fica vazio, e o aviso no fim diz quais variáveis ficaram para você, artigo por artigo. É como o estagiário que só pode entregar a ficha com a fotocópia da linha grampeada: sem fotocópia, a ficha volta em branco.
+- **O que você escreveu nunca é tocado.** As células que você preencheu, inclusive "não consta no artigo", não são perguntadas. A resposta do modelo fica marcada como "leitura", por baixo; o que você escrever por cima vale, e dá para voltar à leitura depois.
+- **Uma janela não consegue fingir uma leitura.** Só o app grava a leitura do modelo, depois da conferência na página; uma mudança vinda da janela com uma "leitura" é recusada.
+- **O motivo vem antes do modelo.** Sem PDF anexado, com PDF só de imagem (digitalizado), artigo apagado da biblioteca, linha removida ou tudo já respondido, o app avisa na hora, sem gastar o modelo.
+
+#### Limites conhecidos
+
+- O modelo lê só as quatro primeiras páginas de cada PDF (as mesmas do resumo estruturado). Um resultado que só aparece mais adiante no artigo fica vazio, para você preencher.
+- As variáveis vão em grupos de seis por pergunta, para caber na memória do modelo. Um grupo cuja resposta não pode ser lida duas vezes seguidas fica de fora e é nomeado no aviso; os outros grupos seguem.
+- Com a nuvem ligada, as páginas vão para o modelo da nuvem, com a sua chave, como nas outras ferramentas do assistente.
+
+### Adicionado
+
+- `crates/qn-ask/src/extract.rs`: `read` pergunta ao modelo as variáveis de um artigo em grupos de `BATCH` (6), com o nome e a pergunta de cada uma como texto JSON (cortado em 300 caracteres e sem `<`, para não fechar as marcas do prompt). Cada resposta passa por `ground` (trecho impresso na página citada, números, palavras e negação conferidos); o que não passa vai para `dropped`, e o grupo que não se deixa ler duas vezes vai para `failed`. Sem texto nas páginas, `NoText`, sem chamar o modelo; todos os grupos recusados, `Failed`. 6 testes.
+- `crates/qn-core/src/matrix.rs`: operação `MatrixOp::Reading` (com `#[serde(skip_deserializing)]`: só o Rust a monta), que grava `v:{linha}:{coluna}` com texto, página (1 a `MAX_PAGE`) e trecho, cortados nos limites da célula, e recusa linha ou coluna desconhecida, texto ou trecho vazio. `shown_twin` escolhe, entre as linhas gêmeas do mesmo artigo, a que aparece, e tira da outra a célula do mesmo tipo; `SetCell` passou a usá-lo. 2 testes.
+- Desktop: comando `matrix_fill(id, row, job)` e `Backend::matrix_fill_as` (`src-tauri/src/ask.rs`). Tudo é conferido com a trava antes do modelo (lixeira, só leitura, linha, células vazias, artigo, PDF) e de novo depois (lixeira, linha); só as respostas de colunas que ainda existem são gravadas. O preenchimento ocupa o modelo como `Job::Filling` (`model_busy_filling`). Devolve `MatrixFilled` (perguntadas, achadas, descartadas, com falha). Sete frases novas em `errors.json` nos quatro idiomas. 4 testes de integração.
+- Janela: `matrix/useMatrixFill.ts` (grava antes as edições pendentes, um artigo por vez, "Parar" entre dois artigos, a matriz relida depois de cada um, aviso com o total e as variáveis que ficaram vazias), botões na barra e em cada linha de `MatrixEditor.tsx`, linha de progresso e aviso. `useOrderedView` devolve `reload`. Frases em `matrix.json` nos quatro idiomas. 6 testes.
+
+### Mudado
+
+- `crates/qn-ask/src/summary.rs`: `Asked::twice` junta o "pergunta, e se a resposta não serve pergunta de novo dizendo o porquê", usado pela classificação, pelo resumo e pela matriz. A segunda pergunta da classificação agora também pede para seguir todas as regras.
+
 ## [v0.9.87] - 2026-12-13
 
 ### Em linguagem simples

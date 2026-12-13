@@ -181,6 +181,20 @@ pub enum MatrixOp {
         row: String,
         col: String,
     },
+    /// What a reading of the article found for a cell (deliverable 2b):
+    /// the answer, the page that prints it and the words of that page.
+    /// Only the app writes it, once the model's answer was checked against
+    /// the page (`extract` in the `qn-ask` crate); it is never read from a
+    /// window's JSON, so a window cannot pass its own text off as a
+    /// checked reading. It goes under the person's entry, never over it.
+    #[serde(skip_deserializing)]
+    Reading {
+        row: String,
+        col: String,
+        text: String,
+        page: u32,
+        quote: String,
+    },
 }
 
 /// A cell's entry as stored, the reading's or the person's.
@@ -455,6 +469,27 @@ impl Model {
         Ok(ranks)
     }
 
+    /// The row a cell of `row`'s article is written on: the article's
+    /// shown row, its first twin (see [`Model::twins`]). The same cell's
+    /// reading (`prefix` "v") or entry ("m") leaves the other twins, so an
+    /// editor still naming a twin that another device's row now stands in
+    /// front of saves where the answer will show.
+    fn shown_twin(&mut self, row: &str, col: &str, prefix: &str, edits: &mut Edits) -> String {
+        let twins = self.twins(row);
+        let shown = twins.first().map_or_else(|| row.to_owned(), Clone::clone);
+        let cells = if prefix == "v" {
+            &mut self.read
+        } else {
+            &mut self.mine
+        };
+        for twin in twins.iter().filter(|t| **t != shown) {
+            if cells.remove(&(twin.clone(), col.to_owned())).is_some() {
+                edits.insert(format!("{prefix}:{twin}:{col}"), None);
+            }
+        }
+        shown
+    }
+
     /// Removes every stored reading and entry that `pick` selects, from the
     /// model and on disk.
     fn drop_cells(&mut self, pick: impl Fn(&Place) -> bool, edits: &mut Edits) {
@@ -616,22 +651,38 @@ impl Model {
                 if entry.page.is_none() && !entry.quote.is_empty() {
                     return Err(bad("an excerpt needs its page"));
                 }
-                // The answer goes on the article's shown row, its first
-                // twin, and leaves the others: an editor still naming a
-                // twin that another device's row now stands in front of
-                // saves where the answer will show.
-                let twins = self.twins(row);
-                let shown = twins.first().map_or(row.as_str(), String::as_str);
-                for twin in twins.iter().filter(|t| t.as_str() != shown) {
-                    if self.mine.remove(&(twin.clone(), col.clone())).is_some() {
-                        edits.insert(format!("m:{twin}:{col}"), None);
-                    }
-                }
+                let shown = self.shown_twin(row, col, "m", edits);
                 edits.insert(
                     format!("m:{shown}:{col}"),
                     Some(serde_json::to_string(&entry)?),
                 );
-                self.mine.insert((shown.to_owned(), col.clone()), entry);
+                self.mine.insert((shown, col.clone()), entry);
+            }
+            MatrixOp::Reading {
+                row,
+                col,
+                text,
+                page,
+                quote,
+            } => {
+                self.place(row, col)?;
+                if text.trim().is_empty() || quote.trim().is_empty() {
+                    return Err(bad("a reading needs its text and excerpt"));
+                }
+                if !(1..=MAX_PAGE).contains(page) {
+                    return Err(bad("page out of range"));
+                }
+                let entry = Entry {
+                    text: clip(text, MAX_MATRIX_CELL),
+                    page: Some(*page),
+                    quote: clip(quote, MAX_QUOTE),
+                };
+                let shown = self.shown_twin(row, col, "v", edits);
+                edits.insert(
+                    format!("v:{shown}:{col}"),
+                    Some(serde_json::to_string(&entry)?),
+                );
+                self.read.insert((shown, col.clone()), entry);
             }
             MatrixOp::ResetCell { row, col } => {
                 self.place(row, col)?;
@@ -1132,5 +1183,65 @@ mod tests {
         // Found not to be in the article: said so, with no page.
         assert_eq!(g[2][4], Cell::Text("Not stated".into()));
         assert_eq!(g[2][5], Cell::Empty);
+    }
+
+    /// A checked reading for `row`'s cell in `col`, as the app writes it.
+    fn reading(row: &str, col: &str, text: &str, page: u32, quote: &str) -> MatrixOp {
+        MatrixOp::Reading {
+            row: row.into(),
+            col: col.into(),
+            text: text.into(),
+            page,
+            quote: quote.into(),
+        }
+    }
+
+    #[test]
+    fn a_reading_fills_the_cell_under_the_persons_entry() {
+        let start = [
+            col("pop", "Sample", None),
+            col("out", "Outcome", Some("pop")),
+            row("a", "note-a", None),
+        ];
+        let mut ops = start.to_vec();
+        ops.push(set("a", "out", "", None, ""));
+        ops.push(reading(
+            "a",
+            "pop",
+            "240 adults",
+            1,
+            "We enrolled 240 adults",
+        ));
+        ops.push(reading("a", "out", "31.5% died", 2, "Mortality was 31.5%"));
+        let (_, edits) = built::<Model>(&ops).unwrap();
+        let cells = &view_of(&edits).rows[0].cells;
+        let pop = &cells["pop"];
+        assert_eq!((pop.text.as_str(), pop.page), ("240 adults", Some(1)));
+        assert!(!pop.by_person && pop.has_reading);
+        // The person's "not found" stays over the reading, which waits under it.
+        assert!(cells["out"].by_person && cells["out"].text.is_empty());
+        assert!(cells["out"].has_reading);
+        assert!(edits.contains_key("v:a:out") && edits.contains_key("m:a:out"));
+
+        let refused = |op: MatrixOp| {
+            let mut ops = start.to_vec();
+            ops.push(op);
+            built::<Model>(&ops).is_err()
+        };
+        assert!(refused(reading("a", "pop", "", 1, "words")));
+        assert!(refused(reading("a", "pop", "x", 1, " ")));
+        assert!(refused(reading("a", "pop", "x", 0, "words")));
+        assert!(refused(reading("a", "pop", "x", MAX_PAGE + 1, "words")));
+        assert!(refused(reading("a", "nope", "x", 1, "words")));
+        assert!(refused(reading("zz", "pop", "x", 1, "words")));
+    }
+
+    #[test]
+    fn a_window_cannot_send_a_reading() {
+        let sent =
+            r#"{"op":"reading","row":"a","col":"pop","text":"made up","page":1,"quote":"made up"}"#;
+        assert!(serde_json::from_str::<MatrixOp>(sent).is_err());
+        let cell = r#"{"op":"setCell","row":"a","col":"pop","text":"mine"}"#;
+        assert!(serde_json::from_str::<MatrixOp>(cell).is_ok());
     }
 }

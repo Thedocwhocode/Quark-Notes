@@ -165,5 +165,8 @@ export function useOrderedView<V, Op>({
     if (await load()) noteSaves.discard(noteId);
   }, [load, noteId]);
 
-  return { view, error, setError, write, flush, refused, discard };
+  // `reload` reads the note from the vault again, as when the vault
+  // changed it outside this editor (a reading the model wrote); `true`
+  // once shown.
+  return { view, error, setError, write, flush, refused, discard, reload: load };
 }

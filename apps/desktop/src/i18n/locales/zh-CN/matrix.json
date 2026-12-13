@@ -71,5 +71,16 @@
   "pick_full": "矩阵最多容纳 {{max}} 篇文章。",
   "pick_add_other": "添加 {{count}} 篇文章",
   "count_articles_other": "{{count}} 篇文章",
-  "count_variables_other": "{{count}} 个变量"
+  "count_variables_other": "{{count}} 个变量",
+  "fill_all": "由模型填写",
+  "fill_hint": "助手的模型读取每篇文章 PDF 的前几页，只回答空着的单元格。每个回答都要有页面印出的原文；页面无法证实的内容留空，由你填写。",
+  "fill_hint_cloud": "已开启云端：每篇文章 PDF 的前几页会用你的密钥发送给云端模型。只回答空着的单元格，且只用页面印出的内容。",
+  "fill_row": "由模型填写 {{title}}",
+  "fill_running": "正在由模型填写",
+  "fill_reading": "正在读取 {{article}}…",
+  "fill_refused": "你对矩阵的一项修改被拒绝，所以模型没有开始。请检查矩阵后重试。",
+  "fill_done_other": "在 {{count}} 篇文章中填写了 {{asked}} 个单元格中的 {{found}} 个。",
+  "fill_dropped": "{{article}}：页面无法证实 {{variables}}，这些单元格保持为空。",
+  "fill_failed": "{{article}}：模型没有给出 {{variables}} 的可读回答。",
+  "fill_error": "{{article}}：{{error}}"
 }

@@ -8,14 +8,16 @@
 // A cell the person filled shows as theirs; a cell only a reading filled
 // (deliverable 2b, the model) is marked so, and the person can always
 // correct it or go back to it. "Não consta" is an answer too: the article
-// was read and does not say it.
+// was read and does not say it. "Preencher pelo modelo", for every
+// article or one row, has the model fill the empty cells, each answer
+// checked on its page (./useMatrixFill.ts).
 //
 // Analogy: the reading table of a systematic review. Each article is a row
 // of pigeonholes; each slip holds the answer with the photocopied line and
 // its page clipped on, so the committee can check any answer at its
 // source.
 import { useCallback, useMemo, useState } from "react";
-import { Alert, Button, Dialog, Icon, IconButton, Menu, MenuItem, Tooltip } from "../ui";
+import { Alert, Button, Dialog, Icon, IconButton, Menu, MenuItem, Progress, Tooltip } from "../ui";
 import { NoteLoading } from "../components/NoteLoading";
 import { NoteShareButtons } from "../components/ShareButton";
 import { KeyedNotices } from "../components/KeyedNotices";
@@ -30,6 +32,7 @@ import { ArticlePicker } from "./ArticlePicker";
 import { CellDialog, type OpenCell } from "./CellDialog";
 import { ColumnDialog, type ColumnTarget } from "./ColumnDialog";
 import { MAX_COLUMNS, MAX_ROWS, MAX_TITLE, addRows, applyOp, needsReload, shiftColumn, shiftRow } from "./model";
+import { fillable, useMatrixFill } from "./useMatrixFill";
 
 /** What the export did: where the file went, or why it did not go. */
 type Saved = { kind: "saved"; path: string } | { kind: "error"; text: string };
@@ -50,7 +53,7 @@ export function MatrixEditor({
   const { t } = useT();
   const read = useCallback((id: string) => api.matrixRead(id), [api]);
   const apply = useCallback((id: string, ops: MatrixOp[]) => api.matrixApply(id, ops), [api]);
-  const { view, error, setError, write, flush, refused, discard } = useOrderedView<MatrixView, MatrixOp>({
+  const { view, error, setError, write, flush, refused, discard, reload } = useOrderedView<MatrixView, MatrixOp>({
     noteId,
     read,
     apply,
@@ -73,10 +76,15 @@ export function MatrixEditor({
   const [removing, setRemoving] = useState<string | null>(null);
 
   const have = useMemo(() => new Set(view?.rows.map((r) => r.note)), [view]);
+  const articleName = (r: MatrixRow) => r.article.title || t("matrix:article_untitled");
+  const model = useMatrixFill({ noteId, readOnly, flush, reload, onSummary, name: articleName });
 
   if (!view) return <NoteLoading error={error} label={t("matrix:loading")} />;
 
-  const articleName = (r: MatrixRow) => r.article.title || t("matrix:article_untitled");
+  // The model may fill when it can answer, nothing else is being filled,
+  // and the row (or, for the bar's button, some row) has an empty cell.
+  const canFill = (rows: MatrixRow[]) => !model.noModel && model.reading === null && rows.some((r) => fillable(r, view.columns));
+  const fillHint = model.noModel ? t("tools:no_model") : model.cloud ? t("matrix:fill_hint_cloud") : t("matrix:fill_hint");
 
   // The dialogs read the matrix as it now stands, so a move or another
   // device's change shows in them at once; a variable or row removed
@@ -152,6 +160,11 @@ export function MatrixEditor({
                 {t("matrix:add_articles")}
               </Button>
             </Tooltip>
+            <Tooltip title={fillHint}>
+              <Button variant="tonal" icon="wand_stars" disabled={!canFill(view.rows)} onClick={() => void model.fill(view.rows, view.columns)}>
+                {t("matrix:fill_all")}
+              </Button>
+            </Tooltip>
           </>
         )}
         <Button variant="text" icon="download" onClick={(e) => setExporting(e.currentTarget)}>
@@ -174,6 +187,24 @@ export function MatrixEditor({
         refusedText={t("matrix:refused")}
         onDiscard={() => void discard()}
       />
+      {model.reading !== null && (
+        <div className="qn-mx-filling" role="status">
+          <Progress kind="circular" size={18} aria-label={t("matrix:fill_running")} />
+          <span>{model.loading ? t("reference:loading_model") : t("matrix:fill_reading", { article: model.reading })}</span>
+          <Button variant="text" onClick={model.stop}>
+            {t("reference:stop")}
+          </Button>
+        </div>
+      )}
+      {model.report && (
+        <Alert severity={model.report.kind} onClose={model.clearReport}>
+          {model.report.lines.map((line) => (
+            <p key={line} className="qn-mx-fill-line">
+              {line}
+            </p>
+          ))}
+        </Alert>
+      )}
       {saved?.kind === "saved" && (
         <Alert severity="success" onClose={() => setSaved(null)}>
           {t("matrix:saved", { path: saved.path })}
@@ -224,6 +255,8 @@ export function MatrixEditor({
                       last={i === view.rows.length - 1}
                       onOpen={onOpenNote && !r.article.missing ? () => onOpenNote(r.note) : undefined}
                       onShift={(by) => run(shiftRow(view, r.id, by))}
+                      onFill={canFill([r]) ? () => void model.fill([r], view.columns) : undefined}
+                      fillHint={fillHint}
                       onRemove={() =>
                         Object.keys(r.cells).length > 0 ? setRemoving(r.id) : write([{ op: "removeRow", id: r.id }])
                       }
@@ -320,7 +353,8 @@ function RemoveRowDialog({
 }
 
 /** The article cell of a row: its title (a link to its note when it can
- * open), key and year, a mark when the note is gone, and the row's tools. */
+ * open), key and year, a mark when the note is gone, and the row's tools
+ * (move, fill by the model, remove). */
 function ArticleHead({
   row: r,
   name,
@@ -330,6 +364,8 @@ function ArticleHead({
   onOpen,
   onShift,
   onRemove,
+  onFill,
+  fillHint,
 }: {
   row: MatrixRow;
   name: string;
@@ -339,6 +375,9 @@ function ArticleHead({
   onOpen?: () => void;
   onShift: (by: -1 | 1) => void;
   onRemove: () => void;
+  /** Has the model fill the row's empty cells; disabled without it. */
+  onFill?: () => void;
+  fillHint: string;
 }) {
   const { t } = useT();
   const meta = [r.article.key && `@${r.article.key}`, r.article.year].filter(Boolean).join(" · ");
@@ -366,6 +405,9 @@ function ArticleHead({
         <span className="qn-mx-row-tools">
           <IconButton size="small" icon="keyboard_arrow_up" label={t("matrix:move_up", { title: name })} disabled={first} onClick={() => onShift(-1)} />
           <IconButton size="small" icon="keyboard_arrow_down" label={t("matrix:move_down", { title: name })} disabled={last} onClick={() => onShift(1)} />
+          <Tooltip title={fillHint}>
+            <IconButton size="small" icon="wand_stars" label={t("matrix:fill_row", { title: name })} disabled={!onFill} onClick={onFill} />
+          </Tooltip>
           <IconButton size="small" icon="delete" label={t("matrix:remove_row", { title: name })} onClick={onRemove} />
         </span>
       )}

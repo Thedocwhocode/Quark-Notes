@@ -1,0 +1,187 @@
+//! The extraction matrix filled by the model through the window's commands
+//! (phase 16, deliverable 2b): the model reads the first pages of the PDF
+//! of a row's article and answers each empty cell; only answers whose
+//! excerpt is printed on the page they cite are kept, under whatever the
+//! person wrote. A scripted model stands in for llama-server.
+
+mod common;
+
+use std::sync::Arc;
+
+use common::{backend, held, never, pages_pdf, reference_note};
+use qn_ask::{ScriptedLlm, ScriptedReplies};
+use qn_core::MatrixOp;
+use quark_notes_desktop::backend::Backend;
+
+const PAGE_1: &[&str] = &[
+    "Statins after stroke: a randomised trial",
+    "We enrolled 240 adults after ischaemic stroke in four hospitals.",
+    "Patients received atorvastatin 80 mg daily or placebo.",
+];
+const PAGE_2: &[&str] = &[
+    "Results",
+    "Recurrent stroke at 12 months occurred in 8.1% versus 11.6%.",
+];
+
+/// The model's answer for the two empty cells: the sample, backed up by
+/// page 1, and an intervention whose excerpt no page prints.
+const ANSWER: &str = r#"{
+  "v1": {"text": "240 adults after ischaemic stroke", "page": 1,
+         "quote": "We enrolled 240 adults after ischaemic stroke"},
+  "v2": {"text": "Simvastatin 40 mg", "page": 1,
+         "quote": "Patients received simvastatin 40 mg daily"}
+}"#;
+
+/// The trial's article: a reference note with its two-page PDF.
+fn article(b: &Backend) -> String {
+    reference_note(b, "statins_trial.pdf", &pages_pdf(&[PAGE_1, PAGE_2]))
+}
+
+/// A vault with the trial's article and a matrix for it. Returns the
+/// vault's folder (kept while the test runs), the backend, the article's
+/// note and the matrix's id.
+fn vault() -> (tempfile::TempDir, Arc<Backend>, String, String) {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let note = article(&b);
+    let id = matrix(&b, &note);
+    (tmp, b, note, id)
+}
+
+/// A matrix with three variables and one row, for `note`, whose outcome
+/// the person already wrote. Returns the matrix's id.
+fn matrix(b: &Backend, note: &str) -> String {
+    let id = b.create_note(None, "matrix").unwrap().id;
+    let ops: Vec<MatrixOp> = serde_json::from_value(serde_json::json!([
+        {"op": "addColumn", "id": "pop", "name": "Sample", "ask": "who took part"},
+        {"op": "addColumn", "id": "int", "name": "Intervention", "after": "pop"},
+        {"op": "addColumn", "id": "out", "name": "Outcome", "after": "int"},
+        {"op": "addRow", "id": "r1", "note": note},
+        {"op": "setCell", "row": "r1", "col": "out", "text": "Recurrent stroke",
+         "page": 2, "quote": "Recurrent stroke at 12 months"},
+    ]))
+    .unwrap();
+    b.matrix_apply(&id, ops).unwrap();
+    id
+}
+
+#[test]
+fn the_model_fills_the_empty_cells_and_only_what_the_page_prints_is_kept() {
+    let (_tmp, b, _, id) = vault();
+
+    let llm = ScriptedReplies::new(&[ANSWER]);
+    let asked = Arc::clone(&llm.asked);
+    b.use_llm(Arc::new(llm));
+    let out = b.matrix_fill_as(&id, "r1", None).unwrap();
+
+    assert_eq!(out.summary.id, id);
+    assert_eq!(out.asked, 2);
+    assert_eq!(out.found, ["pop"]);
+    assert_eq!(out.dropped, ["int"]);
+    assert!(out.failed.is_empty());
+    // Only the empty cells were asked, the outcome the person wrote was not.
+    let asked = asked.lock().unwrap();
+    assert_eq!(asked.len(), 1);
+    assert!(asked[0].1.contains("\"Sample\", asking \"who took part\""));
+    assert!(asked[0].1.contains("\"v2\": \"Intervention\""));
+    assert!(!asked[0].1.contains("\"Outcome\""));
+
+    let view = b.matrix_read(&id).unwrap();
+    let cells = &view.rows[0].cells;
+    let pop = &cells["pop"];
+    assert_eq!(pop.text, "240 adults after ischaemic stroke");
+    assert_eq!(pop.page, Some(1));
+    assert!(!pop.by_person && pop.has_reading);
+    // What the page did not print stays empty, never a guess.
+    assert!(!cells.contains_key("int"));
+    assert!(cells["out"].by_person && !cells["out"].has_reading);
+
+    // The row is full now: there is nothing left to ask.
+    b.use_llm(Arc::new(never()));
+    let silent = serde_json::json!([{"op": "setCell", "row": "r1", "col": "int", "text": ""}]);
+    b.matrix_apply(&id, serde_json::from_value(silent).unwrap())
+        .unwrap();
+    assert_eq!(
+        b.matrix_fill_as(&id, "r1", None).unwrap_err().code,
+        "matrix_fill_full"
+    );
+}
+
+#[test]
+fn what_is_missing_is_said_before_the_model_is_asked() {
+    let (_tmp, b, note, id) = vault();
+    b.use_llm(Arc::new(never()));
+    assert_eq!(
+        b.matrix_fill_as(&id, "nope", None).unwrap_err().code,
+        "matrix_row_gone"
+    );
+
+    // An article imported from a reference list, with no PDF attached.
+    let imported = b
+        .import_references(
+            None,
+            r#"[{"id": "lima2020", "type": "article-journal",
+                 "title": "Aspirin after stroke", "issued": {"date-parts": [[2020]]}}]"#,
+        )
+        .unwrap();
+    let no_pdf = matrix(&b, &imported.added[0].id);
+    assert_eq!(
+        b.matrix_fill_as(&no_pdf, "r1", None).unwrap_err().code,
+        "matrix_no_pdf"
+    );
+
+    let scan = reference_note(&b, "scan.pdf", &pages_pdf(&[&[]]));
+    let of_scan = matrix(&b, &scan);
+    assert_eq!(
+        b.matrix_fill_as(&of_scan, "r1", None).unwrap_err().code,
+        "matrix_no_text"
+    );
+
+    b.trash_note(&note).unwrap();
+    assert_eq!(
+        b.matrix_fill_as(&id, "r1", None).unwrap_err().code,
+        "matrix_article_missing"
+    );
+    b.trash_note(&id).unwrap();
+    assert_eq!(
+        b.matrix_fill_as(&id, "r1", None).unwrap_err().code,
+        "tools_in_trash"
+    );
+}
+
+#[test]
+fn a_reply_that_cannot_be_read_twice_writes_nothing() {
+    let (_tmp, b, _, id) = vault();
+    b.use_llm(Arc::new(ScriptedLlm::new("The sample was 240 adults.")));
+    assert_eq!(
+        b.matrix_fill_as(&id, "r1", None).unwrap_err().code,
+        "matrix_fill_failed"
+    );
+    let view = b.matrix_read(&id).unwrap();
+    assert_eq!(view.rows[0].cells.len(), 1);
+}
+
+#[test]
+fn a_fill_holds_the_model_and_a_row_removed_meanwhile_keeps_nothing() {
+    let (_tmp, b, note, id) = vault();
+    let (go, wait) = std::sync::mpsc::channel();
+    let (started, asked) = std::sync::mpsc::channel();
+    b.use_llm(Arc::new(held(wait, started, ANSWER)));
+    let filling = {
+        let b = Arc::clone(&b);
+        let id = id.clone();
+        std::thread::spawn(move || b.matrix_fill_as(&id, "r1", None))
+    };
+    asked.recv().unwrap();
+    assert_eq!(
+        b.summary_make_as(&note, Some("picot"), None)
+            .unwrap_err()
+            .code,
+        "model_busy_filling"
+    );
+    let remove = serde_json::from_value(serde_json::json!([{"op": "removeRow", "id": "r1"}]));
+    b.matrix_apply(&id, remove.unwrap()).unwrap();
+    go.send(()).unwrap();
+    assert_eq!(filling.join().unwrap().unwrap_err().code, "matrix_row_gone");
+    assert!(b.matrix_read(&id).unwrap().rows.is_empty());
+}

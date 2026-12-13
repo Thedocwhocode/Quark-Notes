@@ -11,6 +11,15 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.88: el modelo rellena la matriz de extracción
+
+- **El modelo rellena la matriz de extracción.** "Rellenar con el modelo", arriba de la matriz, entrega los artículos al modelo del asistente uno a uno; cada fila tiene además su propio botón (la varita), para un solo artículo. El modelo lee las cuatro primeras páginas del PDF adjunto y responde solo las celdas vacías. Mientras lee, la matriz dice qué artículo está leyendo y ofrece "Parar".
+- **Cada respuesta trae su fragmento y su página.** Una respuesta entra solo cuando el fragmento que cita el modelo está impreso en la página que indica, con los números y las palabras de alrededor confirmando lo escrito, como en el resumen estructurado de la fase 9. Lo que la página no confirma queda vacío, y el aviso final dice qué variables quedan para ti, artículo por artículo.
+- **Lo que escribiste nunca se toca.** Las celdas que rellenaste, incluido "no consta en el artículo", no se preguntan. La respuesta del modelo queda marcada como "lectura", por debajo; lo que escribas encima vale, y puedes volver a la lectura después.
+- **Una ventana no puede fingir una lectura.** Solo la app graba la lectura del modelo, tras la verificación en la página; un cambio de la ventana con una "lectura" se rechaza.
+- **El motivo llega antes que el modelo.** Sin PDF adjunto, con un PDF solo de imagen (escaneado), un artículo borrado de la biblioteca, una fila quitada o todo ya respondido, la app avisa enseguida, sin usar el modelo.
+- **Límites conocidos.** El modelo lee solo las cuatro primeras páginas de cada PDF (las mismas del resumen estructurado), así que un resultado que aparece más adelante en el artículo queda vacío para ti. Las variables van de seis en seis por pregunta, para caber en la memoria del modelo; un grupo cuya respuesta no se puede leer dos veces seguidas queda fuera y se nombra en el aviso. Con la nube activada, las páginas van al modelo de la nube, con tu clave.
+
 ### v0.9.87: un lector de PDF cuyos resaltados se vuelven notas
 
 - **Un lector de PDF dentro de la app.** Un PDF adjunto gana "Leer en la app" (el ojo, junto a guardar). El lector se abre sobre la nota, con las páginas seguidas, zoom, página anterior y siguiente, y "p. 3 de 12" arriba. Antes había que guardar una copia y abrirla en otro programa.

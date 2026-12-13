@@ -74,5 +74,17 @@
   "count_articles_one": "{{count}} article",
   "count_articles_other": "{{count}} articles",
   "count_variables_one": "{{count}} variable",
-  "count_variables_other": "{{count}} variables"
+  "count_variables_other": "{{count}} variables",
+  "fill_all": "Fill with the model",
+  "fill_hint": "The assistant's model reads the first pages of each article's PDF and answers only the empty cells. Each answer needs an excerpt the page prints; what the page doesn't back up stays empty for you.",
+  "fill_hint_cloud": "The cloud is on: the first pages of each article's PDF go to the cloud model, with your key. Only the empty cells are answered, and only with what the page prints.",
+  "fill_row": "Fill {{title}} with the model",
+  "fill_running": "Filling with the model",
+  "fill_reading": "Reading {{article}}…",
+  "fill_refused": "A change of yours to the matrix was refused, so the model didn't start. Check the matrix and try again.",
+  "fill_done_one": "{{found}} of {{asked}} cells filled in {{count}} article.",
+  "fill_done_other": "{{found}} of {{asked}} cells filled in {{count}} articles.",
+  "fill_dropped": "{{article}}: the page didn't back up {{variables}}; those cells stay empty.",
+  "fill_failed": "{{article}}: the model didn't give a readable answer for {{variables}}.",
+  "fill_error": "{{article}}: {{error}}"
 }
