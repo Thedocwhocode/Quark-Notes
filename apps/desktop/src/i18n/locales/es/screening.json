@@ -77,6 +77,7 @@
   "not_duplicate": "{{title}} no es duplicado",
   "not_duplicate_hint": "No es duplicado: vuelve al cribado",
   "same_work": "Mismo artículo que otro registro: entró desde dos dispositivos a la vez y cuenta como duplicado",
+  "same_work_counts": "La decisión sobre este artículo está en el otro registro: {{outcome}}",
   "voters_one": "{{count}} revisor",
   "voters_other": "{{count}} revisores",
   "decision_for": "Tu decisión sobre {{title}}",

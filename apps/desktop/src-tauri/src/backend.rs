@@ -596,6 +596,15 @@ impl Backend {
         self.change(|ws| ws.drawing_apply(id, &puts, &[]))
     }
 
+    /// For tests: writes one element on note `id` of any kind, past the
+    /// note's own rules, as a sync from another device does, to try how
+    /// the app copes with a record changed under it. It is no window
+    /// command: the window writes only through [`Backend::canvas_apply`].
+    pub fn sync_put(&self, id: &str, element_id: &str, json: &str) -> CmdResult<NoteSummary> {
+        let puts = [(element_id.to_owned(), json.to_owned())];
+        self.change(|ws| ws.canvas_apply(id, &puts, &[]))
+    }
+
     /// Writes `puts` and removes `removes` on canvas note `id` in one change.
     /// Refused on any other kind of note: those change only through their
     /// own typed operations (see `Workspace::drawing_apply`).

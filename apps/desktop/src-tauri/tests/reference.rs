@@ -398,7 +398,7 @@ fn a_doi_changed_while_the_service_answers_takes_nothing() {
         };
         weak.upgrade()
             .unwrap()
-            .canvas_put(&note, "csl", &qn_cite::to_csl_item(&other))
+            .sync_put(&note, "csl", &qn_cite::to_csl_item(&other))
             .unwrap();
         Ok(registry_record())
     });
@@ -652,7 +652,7 @@ fn the_library_shows_each_article_with_its_record_and_its_pdfs() {
         .unwrap();
     let mut csl: serde_json::Value = serde_json::from_str(&csl).unwrap();
     csl[qn_core::STUDY_KEY] = "intervention".into();
-    b.canvas_put(&id, qn_core::CSL_ELEMENT, &csl.to_string())
+    b.sync_put(&id, qn_core::CSL_ELEMENT, &csl.to_string())
         .unwrap();
     let with_pdf = reference_note(&b, "scan.pdf", &pdf(&["Aspirin trial"]));
 

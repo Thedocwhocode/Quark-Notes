@@ -201,11 +201,16 @@ describe("screening note editor", () => {
   it("names a record two devices brought in at once as the same article, with no duplicate switch", async () => {
     const twins = {
       ...SCREENING,
-      records: [...SCREENING.records, record("r4", "Caminhada e glicemia", { duplicate: true, same_as: "r1" })],
+      records: [
+        ...SCREENING.records,
+        record("r4", "Caminhada e glicemia", { duplicate: true, same_as: "r1", ta: stage({ outcome: "include", voters: 1 }) }),
+      ],
     };
     show({}, false, twins);
     fireEvent.click(await screen.findByShadowRole("button", { name: /^Todos/ }));
     expect(await screen.findByShadowText(/Mesmo artigo de outro registro/)).toBeTruthy();
+    // Where the work stands shows on the repeat too.
+    expect(screen.getByShadowText("A decisão sobre este artigo fica no outro registro: Incluído")).toBeTruthy();
     // Its twin decides for both: marking it a duplicate or not changes nothing.
     expect(screen.queryAllByShadowRole("button", { name: /Caminhada e glicemia (não é duplicado|como duplicado)/ })).toHaveLength(1);
   });

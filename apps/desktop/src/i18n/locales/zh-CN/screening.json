@@ -72,6 +72,7 @@
   "not_duplicate": "{{title}} 不是重复",
   "not_duplicate_hint": "不是重复：回到筛选中",
   "same_work": "与另一条记录是同一篇文章：它同时从两台设备导入，计为重复",
+  "same_work_counts": "此文章的决定记在另一条记录上：{{outcome}}",
   "voters_other": "{{count}} 位评审者",
   "decision_for": "你对 {{title}} 的决定",
   "verdict_include": "纳入",

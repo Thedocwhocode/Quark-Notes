@@ -77,6 +77,7 @@
   "not_duplicate": "{{title}} is not a duplicate",
   "not_duplicate_hint": "Not a duplicate: it goes back into the screening",
   "same_work": "Same article as another record: it came in from two devices at once and counts as a duplicate",
+  "same_work_counts": "The decision on this article sits on the other record: {{outcome}}",
   "voters_one": "{{count}} reviewer",
   "voters_other": "{{count}} reviewers",
   "decision_for": "Your decision on {{title}}",

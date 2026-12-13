@@ -177,6 +177,8 @@ function RecordRow({
           {found.length > 0 && <span>{t("screening:found_in", { sources: found.join(" · ") })}</span>}
           {r.article.missing && <span className="qn-mx-missing">{t("matrix:article_missing")}</span>}
           {r.same_as && <span>{t("screening:same_work")}</span>}
+          {/* The work is decided on the record this one repeats (with any decision left here before the two met). */}
+          {r.same_as && s.voters > 0 && <span>{t("screening:same_work_counts", { outcome: t(`screening:outcome_${s.outcome}`) })}</span>}
         </span>
       </div>
       <div className="qn-sc-record-tools">

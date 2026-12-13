@@ -497,7 +497,25 @@ struct Model {
     /// The records that repeat an earlier one (see [`Model::works`]),
     /// worked out when a decision first needs them in a save, and again
     /// after a change to the records.
-    twins: Option<HashMap<String, String>>,
+    twins: Option<Twins>,
+}
+
+/// The records that repeat another, read both ways round, like a guest
+/// list that says who came with whom and, for each host, who came along.
+#[derive(Debug, Default, Clone)]
+struct Twins {
+    /// Each repeat, with the record it repeats.
+    of: HashMap<String, String>,
+    /// Each record that others repeat, with those repeats in the records'
+    /// order.
+    repeats: HashMap<String, Vec<String>>,
+}
+
+impl Twins {
+    /// The repeats of `rec`, in the records' order (none for most).
+    fn of_record(&self, rec: &str) -> &[String] {
+        self.repeats.get(rec).map_or(&[], Vec::as_slice)
+    }
 }
 
 /// The works an import has seen, each with what stands for it (a note,
@@ -728,16 +746,23 @@ impl Model {
     /// brought it in at once, each with its own note) repeats that one.
     /// Every device sees the records in the same order, so all pick the
     /// same one.
-    fn works(&self) -> (Works<String>, HashMap<String, String>) {
-        let mut works = Works::default();
-        let mut twins = HashMap::new();
+    fn works(&self) -> (Works<String>, Twins) {
+        let mut works: Works<String> = Works::default();
+        let mut twins = Twins::default();
         for (id, r) in self.record_order() {
             let Some(key) = r.cite.as_ref().map(Cite::work) else {
                 continue;
             };
             match works.find(&key) {
                 Some(first) => {
-                    twins.insert(id.clone(), first);
+                    // The records come in order, so each list of repeats
+                    // is in order too.
+                    twins
+                        .repeats
+                        .entry(first.clone())
+                        .or_default()
+                        .push(id.clone());
+                    twins.of.insert(id.clone(), first);
                 }
                 None => {
                     works.add(&key, id.clone());
@@ -749,7 +774,7 @@ impl Model {
 
     /// The records that repeat an earlier one, each with the one it
     /// repeats, worked out once per save.
-    fn twins(&mut self) -> &HashMap<String, String> {
+    fn twins(&mut self) -> &Twins {
         if self.twins.is_none() {
             self.twins = Some(self.works().1);
         }
@@ -769,18 +794,29 @@ impl Model {
     }
 
     /// Every reviewer's decision on `rec` at `stage`, the reviewers in
-    /// order, as `(reviewer, vote)`.
-    fn votes(&self, stage: Stage, rec: &str) -> Vec<(&String, &Vote)> {
-        self.decisions
-            .range((rec.to_owned(), stage, String::new())..)
-            .take_while(|((r, s, _), _)| r == rec && *s == stage)
-            .map(|((_, _, who), vote)| (who, vote))
-            .collect()
+    /// order, as `(reviewer, vote)`. A decision left on one of `repeats`
+    /// (the records found later to repeat `rec`, two devices having
+    /// brought the work in at once) counts for `rec`, as a letter sent to
+    /// an old address still reaches the person: per reviewer, the decision
+    /// on `rec` itself wins, else the one on the earliest repeat.
+    fn votes(&self, stage: Stage, rec: &str, repeats: &[String]) -> Vec<(&String, &Vote)> {
+        let mut by_who: BTreeMap<&String, &Vote> = BTreeMap::new();
+        for r in std::iter::once(rec).chain(repeats.iter().map(String::as_str)) {
+            let on_r = self
+                .decisions
+                .range((r.to_owned(), stage, String::new())..)
+                .take_while(|((at, s, _), _)| at == r && *s == stage);
+            for ((_, _, who), vote) in on_r {
+                by_who.entry(who).or_insert(vote);
+            }
+        }
+        by_who.into_iter().collect()
     }
 
-    /// Where `rec` stands at `stage`, seen by reviewer `me`.
-    fn stage(&self, stage: Stage, rec: &str, me: &str) -> StageState {
-        let votes = self.votes(stage, rec);
+    /// Where `rec` stands at `stage`, seen by reviewer `me`, with the
+    /// decisions left on its `repeats`.
+    fn stage(&self, stage: Stage, rec: &str, me: &str, repeats: &[String]) -> StageState {
+        let votes = self.votes(stage, rec, repeats);
         let all: Vec<&Vote> = votes.iter().map(|(_, v)| *v).collect();
         let (outcome, reason) = outcome_of(&all);
         StageState {
@@ -828,13 +864,18 @@ impl Model {
             .map(|(id, r)| {
                 let mut found: Vec<&String> = self.found_by(id).collect();
                 found.sort_by_key(|s| place.get(s.as_str()));
-                let ta = self.stage(Stage::Ta, id, me);
-                let ft = (ta.outcome == Outcome::Include).then(|| self.stage(Stage::Ft, id, me));
+                // A repeat shows where the work stands, decided on the
+                // record it repeats.
+                let same_as = twins.of.get(id).cloned();
+                let main = same_as.as_ref().unwrap_or(id);
+                let repeats = twins.of_record(main);
+                let ta = self.stage(Stage::Ta, main, me, repeats);
+                let ft = (ta.outcome == Outcome::Include)
+                    .then(|| self.stage(Stage::Ft, main, me, repeats));
                 let mut article = name(&r.note);
                 if let Some(cite) = &r.cite {
                     cite.name(&mut article);
                 }
-                let same_as = twins.get(id).cloned();
                 ScreeningRecord {
                     id: id.clone(),
                     note: r.note.clone(),
@@ -953,14 +994,14 @@ impl Model {
     /// only screened past the first stage, "missing" is only for the full
     /// text, a full-text exclusion needs its reason, and a reason goes only
     /// with an exclusion.
-    fn check_vote(&self, stage: Stage, rec: &str, vote: &Vote) -> Result<()> {
+    fn check_vote(&self, stage: Stage, rec: &str, vote: &Vote, repeats: &[String]) -> Result<()> {
         let record = self.record(rec)?;
         if record.dup {
             return Err(bad("a duplicate is not screened"));
         }
         if stage == Stage::Ft {
             let votes: Vec<&Vote> = self
-                .votes(Stage::Ta, rec)
+                .votes(Stage::Ta, rec, repeats)
                 .into_iter()
                 .map(|v| v.1)
                 .collect();
@@ -1070,10 +1111,11 @@ impl Model {
                             verdict: *v,
                             reason: reason.clone(),
                         };
-                        self.check_vote(*stage, record, &vote)?;
-                        if self.twins().contains_key(record) {
+                        if self.twins().of.contains_key(record) {
                             return Err(bad("the record repeats another"));
                         }
+                        let repeats = self.twins().of_record(record).to_vec();
+                        self.check_vote(*stage, record, &vote, &repeats)?;
                         edits.insert(key, Some(vote.json()?));
                         self.decisions.insert(place, vote);
                     }
@@ -1081,6 +1123,12 @@ impl Model {
                         self.record(record)?;
                         edits.insert(key, None);
                         self.decisions.remove(&place);
+                        // The reviewer's decision left on a repeat counted
+                        // for this record, so undoing here undoes it too.
+                        for r in self.twins().of_record(record).to_vec() {
+                            edits.insert(format!("d:{reviewer}:{}:{r}", stage.as_str()), None);
+                            self.decisions.remove(&(r, *stage, reviewer.clone()));
+                        }
                     }
                 }
             }
@@ -2271,6 +2319,40 @@ mod tests {
         assert!(v.records[1].duplicate);
         let p = &v.prisma;
         assert_eq!((p.identified, p.duplicates, p.screened), (2, 1, 1));
+        // Rui decided on the repeat before the two met: the decision
+        // counts for the work, and the repeat shows it too.
+        for r in &v.records {
+            assert_eq!(
+                (r.ta.outcome, r.ta.voters),
+                (Outcome::Include, 1),
+                "{}",
+                r.id
+            );
+        }
+        assert_eq!((p.sought, p.ta_pending), (1, 0));
+        // A decision on both records: the one on the record itself wins.
+        let mut both = pairs.clone();
+        both.push(("d:rui:ta:x", r#"{"v":"exclude"}"#));
+        both.push(("d:ana:ta:y", r#"{"v":"include"}"#));
+        let mut model = Model::read(&elements(&both));
+        let v = model.view("rui", |_| MatrixArticle::default());
+        let ta = &v.records[0].ta;
+        assert_eq!(
+            (ta.voters, ta.mine.as_ref().map(|m| m.verdict)),
+            (2, Some(Verdict::Exclude))
+        );
+        assert_eq!(v.records[1].ta.voters, 2);
+        // Undoing on the record undoes the one left on the repeat as well.
+        let mut edits = Edits::new();
+        model
+            .apply(&decide("rui", Stage::Ta, "x", None, ""), &mut edits)
+            .unwrap();
+        assert!(edits.contains_key("d:rui:ta:y") && edits["d:rui:ta:y"].is_none());
+        let v = model.view("rui", |_| MatrixArticle::default());
+        assert_eq!(
+            (v.records[0].ta.voters, v.records[0].ta.mine.is_none()),
+            (1, true)
+        );
         // The repeat is not screened; the record it repeats is.
         let mut model = Model::read(&elements(&pairs));
         let mut edits = Edits::new();
