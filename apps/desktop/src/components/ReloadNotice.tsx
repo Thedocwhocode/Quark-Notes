@@ -15,7 +15,7 @@ export function ReloadNotice({ onRetry, stale = false }: { onRetry: () => void; 
   const { t } = useT();
   return (
     <Alert severity="warning">
-      {t(stale ? "editor:reload_stale" : "editor:reload_stuck")}{" "}
+      {stale ? t("editor:reload_stale") : t("editor:reload_stuck")}{" "}
       <Button variant="text" onClick={onRetry}>
         {t("editor:reload_retry")}
       </Button>

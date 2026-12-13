@@ -519,17 +519,19 @@ pub(crate) fn manuscript_summary(elements: &[(String, String)]) -> (String, Stri
 /// it is and its goal. Ids and numbers only: the chapters' titles and
 /// text live in their own notes, which travel apart.
 pub(crate) fn manuscript_outline(elements: &[(String, String)]) -> String {
+    // Writing into a String can't fail, so `write!`'s result is dropped.
+    use std::fmt::Write as _;
     let m = Model::read(elements);
     let mut out = m.title.trim().to_owned();
     if m.goal > 0 {
-        out.push_str(&format!("\n{}", m.goal));
+        let _ = write!(out, "\n{}", m.goal);
     }
     for (_, s) in m.in_order() {
         out.push('\n');
         out.push_str(&"  ".repeat(usize::from(s.depth - 1)));
         out.push_str(&s.note);
         if s.goal > 0 {
-            out.push_str(&format!(" · {}", s.goal));
+            let _ = write!(out, " · {}", s.goal);
         }
     }
     out
@@ -653,12 +655,12 @@ impl Workspace {
             }
             Err(e) => Err((e, chapter)),
         };
-        linked.or_else(|(e, note)| match self.trash_note(&note.id) {
-            Ok(_) => Err(e),
-            Err(_) => Err(CoreError::ChapterLeft {
+        linked.map_err(|(e, note)| match self.trash_note(&note.id) {
+            Ok(_) => e,
+            Err(_) => CoreError::ChapterLeft {
                 cause: Box::new(e),
                 left: LeftNote::from(&note),
-            }),
+            },
         })
     }
 

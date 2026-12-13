@@ -11,7 +11,7 @@ import { useT } from "../i18n";
 import { Alert, Button, Dialog, TextField } from "../ui";
 
 /** The words a picker puts in the shared frame, already translated. */
-export type PickerWords = {
+type PickerWords = {
   title: string;
   filter: string;
   add: string;

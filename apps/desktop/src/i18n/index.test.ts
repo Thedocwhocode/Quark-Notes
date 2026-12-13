@@ -197,6 +197,9 @@ describe("the four languages", () => {
       setLocale(locale as Parameters<typeof setLocale>[0]);
       expect(t("manuscript:count_sections", { count: 0 })).toBe(text);
     }
+    // English has no `words_zero`: its own plural gives "0 words".
+    setLocale("en");
+    expect(t("manuscript:words", { count: 0, n: "0" })).toBe("0 words");
   });
 
   it("shows the key itself when no language has the phrase", () => {

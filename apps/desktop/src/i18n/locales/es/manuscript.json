@@ -19,7 +19,6 @@
   "refused": "Un cambio no se guardó. Cierra este aviso para releer el manuscrito tal como está guardado y seguir.",
   "skipped_one": "{{count}} sección quedó fuera del archivo: la nota está en la papelera, desapareció o no es de texto.",
   "skipped_other": "{{count}} secciones quedaron fuera del archivo: las notas están en la papelera, desaparecieron o no son de texto.",
-  "words_zero": "0 palabras",
   "words_one": "{{n}} palabra",
   "words_other": "{{n}} palabras",
   "goal_of": "meta de {{goal}} ({{pct}}%)",

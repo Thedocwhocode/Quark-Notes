@@ -19,7 +19,6 @@
   "refused": "A change was not saved. Close this notice to read the manuscript again as it is stored and carry on.",
   "skipped_one": "{{count}} section was left out of the file: its note is in the trash, gone or not a text note.",
   "skipped_other": "{{count}} sections were left out of the file: their notes are in the trash, gone or not text notes.",
-  "words_zero": "0 words",
   "words_one": "{{n}} word",
   "words_other": "{{n}} words",
   "goal_of": "goal of {{goal}} ({{pct}}%)",
