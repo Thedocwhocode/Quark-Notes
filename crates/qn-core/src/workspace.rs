@@ -899,12 +899,24 @@ impl Workspace {
         puts: &[(String, String)],
         removes: &[String],
     ) -> Result<NoteSummary> {
+        let update = self.canvas_update(id, puts, removes)?;
+        self.after_change(id, update)
+    }
+
+    /// The change `canvas_apply` stores, made in memory only: checks the
+    /// note may be changed and every element is valid JSON, then writes
+    /// them to the note's document. The caller stores it.
+    pub(crate) fn canvas_update(
+        &mut self,
+        id: &str,
+        puts: &[(String, String)],
+        removes: &[String],
+    ) -> Result<Option<Vec<u8>>> {
         self.ensure_writable(id)?;
         for (_, json) in puts {
             serde_json::from_str::<serde_json::Value>(json)?;
         }
-        let update = self.doc(id)?.canvas_apply(puts, removes)?;
-        self.after_change(id, update)
+        self.doc(id)?.canvas_apply(puts, removes)
     }
 
     /// Merges an update that arrived outside sync, refusing it on a
@@ -1264,6 +1276,14 @@ impl Workspace {
             let _ = self.maybe_compact(id);
         }
         Ok(())
+    }
+
+    /// Remakes note `id`'s title, excerpt and search text from what it
+    /// holds now. For a note whose last change was kept while its title
+    /// could not be made, when no save is coming to remake it (the owed
+    /// mark lives in memory only, so it is gone once the vault reopens).
+    pub fn remake_summary(&mut self, id: &str) -> Result<NoteSummary> {
+        self.owed_summary(id)
     }
 
     /// Remakes a note's title, excerpt and search text after a stored

@@ -846,6 +846,25 @@ impl Workspace {
     /// change, or none of them. A row may only be added for a note of the
     /// library: a text note, not in the trash, with a reference record.
     pub fn matrix_apply(&mut self, id: &str, ops: &[MatrixOp]) -> Result<NoteSummary> {
+        self.check_new_rows(ops)?;
+        self.apply_keyed::<Model>(id, ops)
+    }
+
+    /// Saves `ops` like [`Workspace::matrix_apply`], but counts them done
+    /// once stored: a title or search text that could not be remade stays
+    /// owed (the next save, or [`Workspace::remake_summary`], remakes it).
+    /// An error always means nothing was stored. For the model's readings,
+    /// whose job ends with the write: telling a stored fill from a refused
+    /// one must not hang on reading the matrix back, where a reading synced
+    /// from another device in the meantime would look the same.
+    pub fn matrix_apply_kept(&mut self, id: &str, ops: &[MatrixOp]) -> Result<()> {
+        self.check_new_rows(ops)?;
+        self.apply_keyed_kept::<Model>(id, ops)
+    }
+
+    /// Refuses `ops` when one adds a row for a note that is not an article
+    /// of the library: a text note, not in the trash, with a reference.
+    fn check_new_rows(&mut self, ops: &[MatrixOp]) -> Result<()> {
         for op in ops {
             if let MatrixOp::AddRow { note, .. } = op {
                 let article = self
@@ -858,7 +877,7 @@ impl Workspace {
                 }
             }
         }
-        self.apply_keyed::<Model>(id, ops)
+        Ok(())
     }
 
     /// The matrix as a file in `format`, with the headings in `labels`,
@@ -916,6 +935,60 @@ mod tests {
             title: format!("article {n}"),
             ..MatrixArticle::default()
         })
+    }
+
+    /// The model's readings are stored, but the matrix can't remake its
+    /// title just then: the fill counts as written, the title stays owed,
+    /// and remaking it on request clears what was owed.
+    #[test]
+    fn kept_readings_count_as_written_when_the_title_is_late() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = Workspace::create(
+            d.path(),
+            "senha-de-teste-longa",
+            crate::KdfParams::insecure_fast(),
+        )
+        .unwrap()
+        .0;
+        let bib = "@article{lima2023,\n  title = {Caminhada e glicemia},\n  \
+                   author = {Lima, Clara},\n  year = {2023}\n}";
+        let article = w.import_references(None, bib).unwrap().added[0].id.clone();
+        let id = w.create_note(None, NoteKind::Matrix).unwrap().id;
+        w.matrix_apply(
+            &id,
+            &[
+                MatrixOp::SetTitle {
+                    title: "Revisão".into(),
+                },
+                col("pop", "Sample", None),
+                row("a", &article, None),
+            ],
+        )
+        .unwrap();
+        w.fail_summarize_of = Some(id.clone());
+        let reading = MatrixOp::Reading {
+            row: "a".into(),
+            col: "pop".into(),
+            text: "84 adultos".into(),
+            page: 2,
+            quote: "foram incluídos 84 adultos".into(),
+        };
+        w.matrix_apply_kept(&id, &[reading]).unwrap();
+        assert_eq!(w.fail_summarize_of, None, "the matrix was saved");
+        assert!(w.summaries_owed.contains(&id));
+        let cell = &w.matrix_read(&id).unwrap().rows[0].cells["pop"];
+        assert!(cell.has_reading && !cell.by_person);
+        assert_eq!(w.remake_summary(&id).unwrap().title, "Revisão");
+        assert!(w.summaries_owed.is_empty());
+        // A refused fill is an error and stores nothing.
+        let gone = MatrixOp::Reading {
+            row: "nao-existe".into(),
+            col: "pop".into(),
+            text: "x".into(),
+            page: 1,
+            quote: "x".into(),
+        };
+        assert!(w.matrix_apply_kept(&id, &[gone]).is_err());
     }
 
     #[test]

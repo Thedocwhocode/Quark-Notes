@@ -2647,6 +2647,10 @@ impl Backend {
                 })
                 .collect();
             if variables.is_empty() {
+                // A full row may be one whose readings were kept while the
+                // matrix's title could not be remade, a mark lost when the
+                // vault closed: remade here, as no save is coming to do it.
+                let _ = ws.remake_summary(id);
                 return Err(Msg::new("matrix_fill_full"));
             }
             if r.article.missing {
@@ -2742,16 +2746,11 @@ impl Backend {
             let summary = if ops.is_empty() {
                 note
             } else {
-                match ws.matrix_apply(id, &ops) {
-                    Ok(summary) => summary,
-                    // Stored, but the title or search text could not be
-                    // remade (the next save remakes it): the readings are
-                    // there, so the fill counts as done.
-                    Err(_) if readings_landed(ws, id, row, &found) => {
-                        ws.read_note(id).map_err(user_error)?.note
-                    }
-                    Err(e) => return Err(user_error(e)),
-                }
+                // Done once stored: a title or search text that could not
+                // be remade stays owed and is remade later, so an error
+                // here means the readings were not written.
+                ws.matrix_apply_kept(id, &ops).map_err(user_error)?;
+                ws.read_note(id).map_err(user_error)?.note
             };
             (summary, found)
         };
@@ -2767,20 +2766,6 @@ impl Backend {
             failed: got.failed,
         })
     }
-}
-
-/// Whether every column in `cols` of row `row` of matrix `id` holds a
-/// reading now: after a save that reported an error, it tells a change
-/// that was stored (whose title alone could not be remade) from one that
-/// was not. The columns were empty when the model was asked, so a reading
-/// there is the one just saved.
-fn readings_landed(ws: &mut qn_core::Workspace, id: &str, row: &str, cols: &[String]) -> bool {
-    ws.matrix_read(id).is_ok_and(|view| {
-        view.rows.iter().find(|r| r.id == row).is_some_and(|r| {
-            cols.iter()
-                .all(|c| r.cells.get(c).is_some_and(|cell| cell.has_reading))
-        })
-    })
 }
 
 impl Llm for Engine {
