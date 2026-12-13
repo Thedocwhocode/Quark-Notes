@@ -67,7 +67,8 @@ export function ReviewView({ version, onOpen }: { version: number; onOpen: (card
     [],
   );
 
-  /** Reads the queue again; a newer read or answer makes this one moot. */
+  /** Reads the queue again; a newer read or answer makes this one moot
+   * (it then leaves `pending` to that newer request). */
   const load = useCallback(() => {
     const mine = ++latest.current;
     setPending(true);
@@ -115,12 +116,20 @@ export function ReviewView({ version, onOpen }: { version: number; onOpen: (card
         setQueue(null);
         load();
       } else if (mine === latest.current) {
+        // A fresh queue: it stands for the read it overtook, if any.
         setQueue(next);
+        setFailed(false);
       }
     } catch (e) {
       if (mounted.current) setError(errorText(e));
     } finally {
-      if (mounted.current) setBusy(false);
+      if (mounted.current) {
+        setBusy(false);
+        // A read this answer overtook drops its result without clearing
+        // `pending`, so the newest request clears it (a `null` answer has
+        // started a newer read, which clears it itself).
+        if (mine === latest.current) setPending(false);
+      }
     }
   }
 

@@ -55,6 +55,27 @@ async function firstReadFails() {
   expect(await screen.findByShadowRole("alert")).toBeTruthy();
 }
 
+/** Shows a due card, makes a later read fail, taps "Try again" and answers
+ * the card with `reviewAnswer` while that read is still on its way; the
+ * read then arrives late with the old queue. A read after that gives the
+ * queue with nothing due. */
+async function answerOvertakesRetry(reviewAnswer: Api["reviewAnswer"]) {
+  let late: (q: ReviewQueue) => void = () => undefined;
+  const reviewQueue = vi
+    .fn<() => Promise<ReviewQueue>>()
+    .mockResolvedValueOnce(due)
+    .mockRejectedValueOnce({ code: "io", params: {} })
+    .mockImplementationOnce(() => new Promise((resolve) => (late = resolve)))
+    .mockResolvedValueOnce(done);
+  const { synced } = show({ reviewQueue, reviewAnswer });
+  expect(await screen.findByShadowText("A insulina reduziu a glicemia.")).toBeTruthy();
+  synced(1);
+  fireEvent.click(await screen.findByShadowRole("button", { name: "Tentar de novo" }));
+  fireEvent.click(await screen.findByShadowRole("button", { name: `Fácil: volta ${waitText(15, "pt-BR")}` }));
+  await waitFor(() => expect(reviewAnswer).toHaveBeenCalled());
+  late(due);
+}
+
 describe("waitText", () => {
   it("says a wait in the largest unit that fits", () => {
     const say = (n: number, unit: Intl.RelativeTimeFormatUnit) => new Intl.RelativeTimeFormat("en", { numeric: "always", style: "short" }).format(n, unit);
@@ -166,6 +187,22 @@ describe("ReviewView", () => {
     expect(screen.getByShadowText("A insulina reduziu a glicemia.")).toBeTruthy();
     fireEvent.click(screen.getByShadowRole("button", { name: "Tentar de novo" }));
     expect(await screen.findByShadowText(/Tudo revisado por agora/)).toBeTruthy();
+    expect(screen.queryByShadowRole("button", { name: "Tentar de novo" })).toBeNull();
+  });
+
+  it("offers to try again when an answer overtakes the read tried again and then fails", async () => {
+    const reviewAnswer = vi.fn().mockRejectedValueOnce({ code: "io", params: {} });
+    // The answer fails: the read it overtook no longer counts, so nothing is
+    // on its way and the way to read again comes back.
+    await answerOvertakesRetry(reviewAnswer);
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Tentar de novo" }));
+    expect(await screen.findByShadowText(/Tudo revisado por agora/)).toBeTruthy();
+  });
+
+  it("takes the queue of an answer that overtakes the read tried again as a read that worked", async () => {
+    await answerOvertakesRetry(vi.fn(async () => done));
+    expect(await screen.findByShadowText(/Tudo revisado por agora/)).toBeTruthy();
+    expect(screen.queryByShadowText("A insulina reduziu a glicemia.")).toBeNull();
     expect(screen.queryByShadowRole("button", { name: "Tentar de novo" })).toBeNull();
   });
 
