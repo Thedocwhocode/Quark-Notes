@@ -910,6 +910,26 @@ impl Workspace {
         self.after_change(id, update)
     }
 
+    /// The window's change to a drawing: [`Workspace::canvas_apply`] on a
+    /// note that must be a drawing (kind canvas). The other kinds that keep
+    /// elements (tables, mind maps, matrices, screenings…) change only
+    /// through their typed operations, which check what each element may
+    /// hold: a raw write from the window could otherwise put on a screening
+    /// a count no import made, or on a matrix a model's reading no page
+    /// backed. Checked before anything is written.
+    ///
+    /// Analogy: the whiteboard marker works on the whiteboard; the ledger
+    /// next to it takes entries only from the clerk.
+    pub fn drawing_apply(
+        &mut self,
+        id: &str,
+        puts: &[(String, String)],
+        removes: &[String],
+    ) -> Result<NoteSummary> {
+        self.ensure_kind(id, NoteKind::Canvas)?;
+        self.canvas_apply(id, puts, removes)
+    }
+
     /// The change `canvas_apply` stores, made in memory only: checks the
     /// note may be changed and every element is valid JSON, then writes
     /// them to the note's document. The caller stores it.

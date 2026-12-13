@@ -521,7 +521,7 @@ fn all_or_none<T, N>(
 }
 
 /// `e`, with the notes in `left` named as still in the folder.
-fn left_notes(e: CoreError, mut left: Vec<LeftNote>) -> CoreError {
+pub(crate) fn left_notes(e: CoreError, mut left: Vec<LeftNote>) -> CoreError {
     if left.is_empty() {
         return e;
     }

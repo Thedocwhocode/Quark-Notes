@@ -21,6 +21,7 @@ const record = (id: string, over: Partial<ScreeningRecord> = {}): ScreeningRecor
   article,
   sources: ["s1"],
   duplicate: false,
+  same_as: null,
   ta: stage(),
   ft: null,
   ...over,
@@ -66,7 +67,15 @@ describe("screening model", () => {
   it("shows a lone reviewer's decision as the outcome and opens the full text on include", () => {
     const v = applyOp(VIEW, { op: "decide", stage: "ta", record: "r1", verdict: "include" });
     expect(at(v, "r1").ta).toEqual({ mine: { verdict: "include", reason: "" }, outcome: "include", reason: "", voters: 1 });
-    expect(at(v, "r1").ft).toEqual(stage());
+    // The full text opens with the read that follows: the vault may keep
+    // decisions on it that this screen does not see.
+    expect(at(v, "r1").ft).toBeNull();
+    expect(needsReload([{ op: "decide", stage: "ta", record: "r1", verdict: "include" }])).toBe(true);
+    // A full text already open stays as it is.
+    expect(at(applyOp(VIEW, { op: "decide", stage: "ta", record: "r2", verdict: "include" }), "r2").ft).toEqual(stage());
+    // Taken back and given again: never shown as undecided before the read.
+    const back = applyOp(VIEW, { op: "decide", stage: "ta", record: "r2" });
+    expect(at(applyOp(back, { op: "decide", stage: "ta", record: "r2", verdict: "include" }), "r2").ft).toBeNull();
     // A reason goes only with an exclusion.
     const out = applyOp(VIEW, { op: "decide", stage: "ta", record: "r1", verdict: "exclude", reason: "x" });
     expect(at(out, "r1").ta).toMatchObject({ outcome: "exclude", reason: "x" });
@@ -106,6 +115,16 @@ describe("screening model", () => {
     const named = applyOp(VIEW, { op: "setSource", id: "s1", name: "Embase" });
     expect(named.sources[0]).toMatchObject({ name: "Embase", date: "" });
     expect(applyOp(VIEW, { op: "removeSource", id: "s1" }).sources).toEqual([]);
+    // A record another search also found stays; one only that search found goes.
+    const two: ScreeningView = {
+      ...VIEW,
+      sources: [...VIEW.sources, { id: "s2", name: "Scopus", date: "", format: "ris", found: 1 }],
+      records: [record("r1", { sources: ["s1", "s2"] }), record("r2")],
+    };
+    const left = applyOp(two, { op: "removeSource", id: "s1" });
+    expect(ids(left.records)).toEqual(["r1"]);
+    expect(at(left, "r1").sources).toEqual(["s2"]);
+    expect(applyOp(VIEW, { op: "removeSource", id: "s1" }).records).toEqual([]);
   });
 
   it("adds, renames, moves and removes reasons", () => {

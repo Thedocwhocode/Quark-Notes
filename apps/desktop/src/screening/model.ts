@@ -33,9 +33,6 @@ export const MAX_SOURCE_NAME = 120;
  * decide, those the reviewers disagree on, or all. */
 export type Show = "todo" | "conflict" | "all";
 
-/** A stage nobody decided yet. */
-const UNDECIDED: ScreeningStageState = { mine: null, outcome: "pending", reason: "", voters: 0 };
-
 /** Stage `s` after this reviewer decided `verdict` (none: took it back).
  * When nobody else decided, the outcome is this decision; otherwise it
  * waits for the vault, which alone sees the others' decisions. */
@@ -69,7 +66,10 @@ export function applyOp(v: ScreeningView, op: ScreeningOp): ScreeningView {
         if (op.stage === "ft") return r.ft ? { ...r, ft: decided(r.ft, op.verdict, op.reason ?? "") } : r;
         const ta = decided(r.ta, op.verdict, op.reason ?? "");
         // The full text opens once the title and abstract let it through.
-        const ft = ta.outcome === "include" ? (r.ft ?? UNDECIDED) : null;
+        // A stage this screen hid may still hold decisions the vault kept
+        // (an inclusion taken back and given again), so it opens only with
+        // the read that follows, never as undecided.
+        const ft = ta.outcome === "include" ? r.ft : null;
         return { ...r, ta, ft };
       });
     case "markDuplicate":
@@ -80,7 +80,14 @@ export function applyOp(v: ScreeningView, op: ScreeningOp): ScreeningView {
         sources: v.sources.map((s) => (s.id === op.id ? { ...s, name: op.name, date: op.date ?? "" } : s)),
       };
     case "removeSource":
-      return { ...v, sources: dropped(v.sources, op.id) };
+      // A record only that search found leaves the screening with it.
+      return {
+        ...v,
+        sources: dropped(v.sources, op.id),
+        records: v.records
+          .map((r) => ({ ...r, sources: r.sources.filter((s) => s !== op.id) }))
+          .filter((r) => r.sources.length > 0),
+      };
   }
 }
 

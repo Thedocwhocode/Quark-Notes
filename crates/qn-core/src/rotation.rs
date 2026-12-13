@@ -878,6 +878,7 @@ mod tests {
         let (mut ws, m) = vault(d.path());
         let old_header = header(d.path());
         let old_identity = ws.public_identity();
+        let old_reviewer = ws.reviewer();
         let old_db_key = ws.mk.database_key();
         let old_mk = ws.mk.clone();
 
@@ -906,6 +907,8 @@ mod tests {
         assert_eq!(new_header.generation, old_header.generation + 1);
         assert_eq!(new_header.vault_id, old_header.vault_id);
         assert_ne!(ws.public_identity(), old_identity);
+        // A screening still knows this vault's decisions as its own.
+        assert_eq!(ws.reviewer(), old_reviewer);
         assert_ne!(ws.mk, old_mk);
         assert_reads(&mut ws, &m);
         // Every stored key is wrapped under the new Master Key, none under

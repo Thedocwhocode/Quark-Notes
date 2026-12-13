@@ -29,6 +29,7 @@ const record = (id: string, title: string, over: Partial<ScreeningRecord> = {}):
   article: { title, key: "", year: 2025, doi: "", missing: false },
   sources: ["s1"],
   duplicate: false,
+  same_as: null,
   ta: stage(),
   ft: null,
   ...over,
@@ -183,6 +184,30 @@ describe("screening note editor", () => {
     fireEvent.click(screen.getByShadowRole("button", { name: "Adicionar" }));
     await waitFor(() => expect(sent(screeningApply)).toHaveLength(1));
     expect(sent(screeningApply)[0]).toMatchObject({ op: "addReason", label: "Desenho errado" });
+  });
+
+  it("puts a reason's label back when it is cleared, since the vault refuses a blank one", async () => {
+    const withReasons = { ...SCREENING, reasons: [{ id: "x", label: "População errada" }] };
+    const { screeningApply } = show({}, false, withReasons);
+    await openTab(/^Motivos/);
+    const field = (await screen.findByShadowLabelText("Motivo 1")) as HTMLInputElement;
+    fireEvent.focus(field);
+    fireEvent.change(field, { target: { value: "   " } });
+    fireEvent.blur(field);
+    await waitFor(() => expect(field.value).toBe("População errada"));
+    expect(screeningApply).not.toHaveBeenCalled();
+  });
+
+  it("names a record two devices brought in at once as the same article, with no duplicate switch", async () => {
+    const twins = {
+      ...SCREENING,
+      records: [...SCREENING.records, record("r4", "Caminhada e glicemia", { duplicate: true, same_as: "r1" })],
+    };
+    show({}, false, twins);
+    fireEvent.click(await screen.findByShadowRole("button", { name: /^Todos/ }));
+    expect(await screen.findByShadowText(/Mesmo artigo de outro registro/)).toBeTruthy();
+    // Its twin decides for both: marking it a duplicate or not changes nothing.
+    expect(screen.queryAllByShadowRole("button", { name: /Caminhada e glicemia (não é duplicado|como duplicado)/ })).toHaveLength(1);
   });
 
   it("shows the PRISMA counts and saves the diagram in the window's language", async () => {

@@ -12,9 +12,8 @@ import { isAppMessage, useT } from "../i18n";
 import type { Folder, ImportReport, ReferenceFormat } from "../lib/types";
 import { REFERENCE_ACCEPT, readReferenceFile } from "../lib/referenceFile";
 import { ZoteroImport } from "./ZoteroImport";
+import { LeftNotes, type LeftNote } from "./LeftNotes";
 
-/** A note a failed import could not move to the trash. */
-export type LeftNote = { id: string; title: string };
 
 const EXTENSION: Record<ReferenceFormat, string> = { bibtex: "bib", ris: "ris", "csl-json": "json" };
 
@@ -256,30 +255,7 @@ export function ReferencesDialog({
       {mode === "import" && left.length > 0 && !error && (
         <Alert severity="info">{t("references:left_hint", { count: left.length })}</Alert>
       )}
-      {mode === "import" && left.length > 0 && (
-        <details className="qn-left-notes">
-          <summary>{t("references:left_notes", { count: left.length })}</summary>
-          <ul>
-            {left.map((n) => {
-              const title = n.title.trim() || t("notes:untitled");
-              return (
-                <li key={n.id}>
-                  <span>{title}</span>
-                  {onOpenNote && (
-                    <Button
-                      variant="text"
-                      aria-label={t("references:open_note_label", { title })}
-                      onClick={() => onOpenNote(n.id)}
-                    >
-                      {t("references:open_note")}
-                    </Button>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </details>
-      )}
+      {mode === "import" && <LeftNotes notes={left} onOpenNote={onOpenNote} />}
       <div role="status" aria-live="polite" className="qn-sr-only">
         {busy ? (mode === "import" ? t("references:importing") : t("references:exporting")) : ""}
       </div>

@@ -12,7 +12,7 @@ import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import { isAppMessage, useT } from "../i18n";
 import type { Folder, ZoteroCollection, ZoteroReport } from "../lib/types";
-import type { LeftNote } from "./ReferencesDialog";
+import type { LeftNote } from "./LeftNotes";
 
 /** A collection with how deep it sits, for the indented list. */
 export type Placed = { collection: ZoteroCollection; depth: number };

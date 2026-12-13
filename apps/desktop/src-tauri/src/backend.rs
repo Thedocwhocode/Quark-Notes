@@ -590,11 +590,15 @@ impl Backend {
 
     /// Writes one canvas element. The app sends its changes in batches through
     /// [`Backend::canvas_apply`]; the tests use this to set up one element.
+    /// Like it, only on a drawing.
     pub fn canvas_put(&self, id: &str, element_id: &str, json: &str) -> CmdResult<NoteSummary> {
-        self.change(|ws| ws.canvas_put(id, element_id, json))
+        let puts = [(element_id.to_owned(), json.to_owned())];
+        self.change(|ws| ws.drawing_apply(id, &puts, &[]))
     }
 
     /// Writes `puts` and removes `removes` on canvas note `id` in one change.
+    /// Refused on any other kind of note: those change only through their
+    /// own typed operations (see `Workspace::drawing_apply`).
     pub fn canvas_apply(
         &self,
         id: &str,
@@ -602,7 +606,7 @@ impl Backend {
         removes: Vec<String>,
     ) -> CmdResult<NoteSummary> {
         let puts: Vec<(String, String)> = puts.into_iter().map(|e| (e.id, e.json)).collect();
-        self.change(|ws| ws.canvas_apply(id, &puts, &removes))
+        self.change(|ws| ws.drawing_apply(id, &puts, &removes))
     }
 
     /// Table note `id` as the editor shows it: columns and rows in order,

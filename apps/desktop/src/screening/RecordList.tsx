@@ -176,6 +176,7 @@ function RecordRow({
           {meta && <span>{meta}</span>}
           {found.length > 0 && <span>{t("screening:found_in", { sources: found.join(" · ") })}</span>}
           {r.article.missing && <span className="qn-mx-missing">{t("matrix:article_missing")}</span>}
+          {r.same_as && <span>{t("screening:same_work")}</span>}
         </span>
       </div>
       <div className="qn-sc-record-tools">
@@ -219,7 +220,7 @@ function RecordRow({
             <IconButton size="small" icon="undo" label={t("screening:undo_for", { title: name })} onClick={() => (excluding ? onExcluding(false) : decide())} />
           </Tooltip>
         )}
-        {!readOnly && stage === "ta" && (
+        {!readOnly && stage === "ta" && !r.same_as && (
           <Tooltip title={r.duplicate ? t("screening:not_duplicate_hint") : t("screening:mark_duplicate_hint")}>
             <IconButton
               size="small"

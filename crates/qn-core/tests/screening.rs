@@ -428,6 +428,9 @@ fn the_diagram_and_the_file_carry_every_count_and_escape_names() {
     let (title, svg) = ws.screening_prisma_svg(&id, &labels).unwrap();
     assert_eq!(title, "Revisão");
     assert!(svg.starts_with("<svg") && svg.ends_with("</svg>"));
+    // Each count is held to its words by no-break spaces.
+    assert!(!svg.contains("(n = "));
+    let svg = svg.replace('\u{a0}', " ");
     for line in [
         "Bases de dados (n = 9)",
         "PubMed &lt;&amp;&gt; &quot;MEDLINE&quot; (n = 5)",
@@ -467,4 +470,20 @@ fn the_diagram_and_the_file_carry_every_count_and_escape_names() {
     assert!(lines.iter().any(|l| l.contains("Dieta e humor")
         && l.contains("Incluído")
         && l.contains("Excluído,Desenho errado")));
+}
+
+#[test]
+fn the_window_cannot_write_a_count_no_import_made() {
+    // Only the app's own operations add searches and records: a raw
+    // element written as a drawing would be is refused before anything is
+    // stored, and the diagram keeps the count the import made.
+    let (_d, mut ws) = fresh();
+    let id = review(&mut ws);
+    let before = ws.screening_read(&id).unwrap();
+    let source = before.sources[0].id.clone();
+    let fake = [(format!("s:{source}:found"), "900".to_owned())];
+    assert!(ws.drawing_apply(&id, &fake, &[]).is_err());
+    let after = ws.screening_read(&id).unwrap();
+    assert_eq!(after.prisma.identified, before.prisma.identified);
+    assert_eq!(after.sources[0].found, before.sources[0].found);
 }

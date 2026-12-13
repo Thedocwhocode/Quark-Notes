@@ -34,7 +34,8 @@ import { PomodoroView } from "../components/PomodoroView";
 import { QrView } from "../components/QrView";
 import { usePomodoro } from "../lib/pomodoro";
 import { NameDialog, ConfirmDialog } from "../components/NameDialog";
-import { ReferencesDialog, type LeftNote } from "../components/ReferencesDialog";
+import { ReferencesDialog } from "../components/ReferencesDialog";
+import type { LeftNote } from "../components/LeftNotes";
 import { PdfDialog } from "../components/PdfDialog";
 import { AttachPdfButton, AttachmentsBar } from "../components/Attachments";
 import { CoverButton } from "../components/CoverDialog";
@@ -134,6 +135,16 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   // dialog, so after opening one the person can come back for the others;
   // a note leaves the list once it is moved to the trash.
   const [leftBehind, setLeftBehind] = useState<Record<string, LeftNote[]>>({});
+  /** Adds `more` to the notes failed imports left in folder `folderId`. */
+  const addLeft = useCallback(
+    (folderId: string, more: LeftNote[]) =>
+      setLeftBehind((m) => {
+        const had = m[folderId] ?? [];
+        const known = new Set(had.map((n) => n.id));
+        return { ...m, [folderId]: [...had, ...more.filter((n) => !known.has(n.id))] };
+      }),
+    [],
+  );
   const [styling, setStyling] = useState<Folder | null>(null);
   // The folder "Adicionar PDF" was opened from.
   const [addingPdf, setAddingPdf] = useState<Folder | null>(null);
@@ -630,6 +641,9 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           remoteVersion={remoteTotal}
           onOpenNote={(id) => void openFromAll(id)}
           onImported={() => void loadNotesRef.current()}
+          // The new articles land in the screening's folder, whose import
+          // dialog then lists them too until they are trashed.
+          onLeft={(notes) => n.folder_id && addLeft(n.folder_id, notes)}
         />,
       )
     ) : n.kind === "canvas" ? (
@@ -934,13 +948,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           void loadNotes();
         }}
         left={references ? (leftBehind[references.folder.id] ?? []) : []}
-        onLeft={(folderId, more) =>
-          setLeftBehind((m) => {
-            const had = m[folderId] ?? [];
-            const known = new Set(had.map((n) => n.id));
-            return { ...m, [folderId]: [...had, ...more.filter((n) => !known.has(n.id))] };
-          })
-        }
+        onLeft={addLeft}
         onOpenNote={(id) => {
           // All notes list it wherever it was moved since; the notice
           // says where the rest of the list still is.

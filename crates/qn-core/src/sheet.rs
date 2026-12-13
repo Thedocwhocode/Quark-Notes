@@ -85,7 +85,7 @@ fn markup(s: &str) -> String {
 
 /// `s` made safe inside XML text or an attribute (see [`xml_chars`] and
 /// [`markup`]).
-fn xml(s: &str) -> String {
+pub(crate) fn xml(s: &str) -> String {
     markup(&xml_chars(s))
 }
 

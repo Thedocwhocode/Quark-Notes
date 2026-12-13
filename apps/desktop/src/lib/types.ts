@@ -181,7 +181,12 @@ export interface ScreeningRecord {
   note: string;
   article: MatrixArticle;
   sources: string[];
+  /** Out of the screening: marked by the person, or a second record of a
+   * work (`same_as`). */
   duplicate: boolean;
+  /** The record this one repeats, when two devices brought the same work
+   * in at once: it counts as a duplicate and is not screened. */
+  same_as: string | null;
   ta: ScreeningStageState;
   ft: ScreeningStageState | null;
 }

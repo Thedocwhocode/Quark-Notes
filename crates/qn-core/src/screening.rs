@@ -15,7 +15,12 @@
 //!   list; `s:<src>:gone` once removed for good;
 //! - `r:<rec>:note`, `r:<rec>:at`: a record and the article note of the
 //!   library it is for, with its place; `r:<rec>:dup` when the person
-//!   marked it a duplicate the import missed;
+//!   marked it a duplicate the import missed; `r:<rec>:cite`, what the
+//!   import saw of the article (title, key, year, DOI and the title key
+//!   that matches copies without a DOI): it names the record for someone
+//!   the screening was shared with who has not the article's note, and
+//!   tells two records of one work brought in by two devices at once,
+//!   the later of which counts as a duplicate of the earlier;
 //! - `h:<src>:<rec>`: search `src` found record `rec` (a record found by
 //!   two searches has two of these, and counts once);
 //! - `x:<reason>:label`, `x:<reason>:rank`: a reason for excluding,
@@ -38,10 +43,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 
+use crate::LeftNote;
 use crate::keyed::prelude::*;
 use crate::keyed::{Items, MAX_ID};
 use crate::matrix::{MatrixArticle, valid_note};
-use crate::sheet::{Cell, csv};
+use crate::sheet::{Cell, csv, xml};
 
 /// Most searches a screening holds.
 pub const MAX_SCREENING_SOURCES: usize = 50;
@@ -60,6 +66,13 @@ pub const MAX_SCREENING_OPS: usize = crate::library::MAX_IMPORT_REFS + 100;
 /// Longest label of a diagram or a file heading, in characters: the window
 /// sends them, and a longer one would only break the drawing.
 const MAX_LABEL: usize = 120;
+/// Longest title a record keeps of its article, in characters.
+const MAX_CITE_TITLE: usize = 300;
+/// Longest citation key or DOI a record keeps, in characters.
+const MAX_CITE_FIELD: usize = 200;
+/// Longest title key a record keeps, in characters (the same cut on both
+/// sides, so a long title still matches its copy).
+const MAX_CITE_WORK: usize = 400;
 
 /// The two stages of the screening.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -165,8 +178,13 @@ pub struct ScreeningRecord {
     pub article: MatrixArticle,
     /// The searches that found it, in their order.
     pub sources: Vec<String>,
-    /// Marked a duplicate by the person: out of the screening.
+    /// Out of the screening as a duplicate: marked by the person, or a
+    /// second record of a work (see `same_as`).
     pub duplicate: bool,
+    /// The record this one repeats, when two devices brought the same work
+    /// in at once: it counts as a duplicate of that one, and only that one
+    /// is screened.
+    pub same_as: Option<String>,
     pub ta: StageState,
     /// The full-text stage, once the record passed the first.
     pub ft: Option<StageState>,
@@ -324,9 +342,11 @@ pub enum ScreeningOp {
         id: String,
         note: String,
         source: String,
+        cite: Cite,
     },
     /// Search `source` found record `record` again: one record, counted
-    /// once. Only the app writes it.
+    /// once. A record no live search kept comes back screened afresh, its
+    /// old decisions and duplicate mark dropped. Only the app writes it.
     #[serde(skip_deserializing)]
     Found {
         source: String,
@@ -350,6 +370,103 @@ struct Record {
     note: String,
     at: u64,
     dup: bool,
+    cite: Option<Cite>,
+}
+
+/// What a record keeps of its article when it is brought in: enough to
+/// name it without the article's note (a screening shared with someone
+/// who does not have it), and to tell it is the same work as another
+/// record. Every field is cut to a bounded length, here and when read.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Cite {
+    pub title: String,
+    pub key: String,
+    pub year: Option<i32>,
+    pub doi: String,
+    /// The title key ([`qn_cite::Reference::title_key`]).
+    pub work: String,
+}
+
+/// `s` on one line and at most `max` characters.
+fn clip(s: &str, max: usize) -> String {
+    s.trim()
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(max)
+        .collect()
+}
+
+impl Cite {
+    /// What a record keeps of reference `r`.
+    fn of(r: &qn_cite::Reference) -> Self {
+        Self {
+            title: r.title.clone(),
+            key: r.usable_key().unwrap_or_default().to_owned(),
+            year: r.issued.map(|d| d.year),
+            doi: r.doi.clone(),
+            work: r.title_key().unwrap_or_default(),
+        }
+        .clipped()
+    }
+
+    /// The same, every field cut to its length: a value synced from
+    /// elsewhere may be anything.
+    fn clipped(self) -> Self {
+        Self {
+            title: clip(&self.title, MAX_CITE_TITLE),
+            key: clip(&self.key, MAX_CITE_FIELD),
+            year: self.year,
+            doi: clip(&self.doi, MAX_CITE_FIELD),
+            work: clip(&self.work, MAX_CITE_WORK),
+        }
+    }
+
+    /// The work this copy is of.
+    fn work(&self) -> WorkKey {
+        WorkKey {
+            doi: qn_cite::normalize_doi(&self.doi),
+            title: Some(self.work.clone()).filter(|w| !w.is_empty()),
+        }
+    }
+
+    /// Names `a` from this copy when its note is not on this device (or
+    /// was never shared): it stays marked missing.
+    fn name(&self, a: &mut MatrixArticle) {
+        if a.missing && a.title.is_empty() {
+            a.title.clone_from(&self.title);
+            a.key.clone_from(&self.key);
+            a.year = self.year;
+            a.doi.clone_from(&self.doi);
+        }
+    }
+}
+
+/// What tells one work from another: its DOI, and its title key (title,
+/// year and first author), either of which may be missing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct WorkKey {
+    doi: Option<String>,
+    title: Option<String>,
+}
+
+impl WorkKey {
+    /// The work reference `r` is a copy of, the title key cut as a
+    /// record's is.
+    fn of(r: &qn_cite::Reference) -> Self {
+        Self {
+            doi: qn_cite::normalize_doi(&r.doi),
+            title: r.title_key().map(|t| clip(&t, MAX_CITE_WORK)),
+        }
+    }
+
+    /// The DOI, or the title key without one ([`qn_cite::Reference::fingerprint`]).
+    fn print(&self) -> Option<String> {
+        match &self.doi {
+            Some(doi) => Some(format!("doi:{doi}")),
+            None => self.title.clone(),
+        }
+    }
 }
 
 /// A reason as read from the element map.
@@ -377,6 +494,10 @@ struct Model {
     reasons: HashMap<String, Reason>,
     gone_reasons: HashSet<String>,
     decisions: BTreeMap<DecisionKey, Vote>,
+    /// The records that repeat an earlier one (see [`Model::works`]),
+    /// worked out when a decision first needs them in a save, and again
+    /// after a change to the records.
+    twins: Option<HashMap<String, String>>,
 }
 
 /// The works an import has seen, each with what stands for it (a note,
@@ -402,31 +523,29 @@ impl<T> Default for Works<T> {
 }
 
 impl<T: Clone> Works<T> {
-    /// What stands for the work `r` is a copy of, if seen. A reference
-    /// with neither a DOI nor a title is never taken for another.
-    fn find(&self, r: &qn_cite::Reference) -> Option<T> {
-        if let Some(t) = self.by_print.get(&r.fingerprint()?) {
+    /// What stands for work `k`, if seen. A copy with neither a DOI nor a
+    /// title is never taken for another.
+    fn find(&self, k: &WorkKey) -> Option<T> {
+        if let Some(t) = self.by_print.get(&k.print()?) {
             return Some(t.clone());
         }
-        let doi = qn_cite::normalize_doi(&r.doi).is_some();
         self.by_title
-            .get(&r.title_key()?)?
+            .get(k.title.as_ref()?)?
             .iter()
-            .find(|(other, _)| !doi || !other)
+            .find(|(other, _)| k.doi.is_none() || !other)
             .map(|(_, t)| t.clone())
     }
 
-    /// Remembers `r` as a copy of the work `t` stands for. Always true,
-    /// so it can end a filter that keeps the first copy.
-    fn add(&mut self, r: &qn_cite::Reference, t: T) -> bool {
-        let doi = qn_cite::normalize_doi(&r.doi).is_some();
-        if let Some(title) = r.title_key() {
+    /// Remembers a copy of work `k` as the work `t` stands for. Always
+    /// true, so it can end a filter that keeps the first copy.
+    fn add(&mut self, k: &WorkKey, t: T) -> bool {
+        if let Some(title) = &k.title {
             self.by_title
-                .entry(title)
+                .entry(title.clone())
                 .or_default()
-                .push((doi, t.clone()));
+                .push((k.doi.is_some(), t.clone()));
         }
-        if let Some(print) = r.fingerprint() {
+        if let Some(print) = k.print() {
             self.by_print.entry(print).or_insert(t);
         }
         true
@@ -538,7 +657,19 @@ impl Model {
             if valid_note(&note) {
                 let at = number(&f, "at").unwrap_or_default();
                 let dup = f.get("dup").and_then(Value::as_bool).unwrap_or_default();
-                m.records.insert(id, Record { note, at, dup });
+                let cite = f
+                    .get("cite")
+                    .and_then(|v| serde_json::from_value::<Cite>(v.clone()).ok())
+                    .map(Cite::clipped);
+                m.records.insert(
+                    id,
+                    Record {
+                        note,
+                        at,
+                        dup,
+                        cite,
+                    },
+                );
             }
         }
         for (id, rank) in reasons.live() {
@@ -589,6 +720,40 @@ impl Model {
             .collect();
         v.sort_by(|a, b| (a.1.at, a.0).cmp(&(b.1.at, b.0)));
         v
+    }
+
+    /// The works of the live records, and the records that repeat one.
+    /// Going through the records in their order, the first record of a
+    /// work stands for it; a later record of the same work (two devices
+    /// brought it in at once, each with its own note) repeats that one.
+    /// Every device sees the records in the same order, so all pick the
+    /// same one.
+    fn works(&self) -> (Works<String>, HashMap<String, String>) {
+        let mut works = Works::default();
+        let mut twins = HashMap::new();
+        for (id, r) in self.record_order() {
+            let Some(key) = r.cite.as_ref().map(Cite::work) else {
+                continue;
+            };
+            match works.find(&key) {
+                Some(first) => {
+                    twins.insert(id.clone(), first);
+                }
+                None => {
+                    works.add(&key, id.clone());
+                }
+            }
+        }
+        (works, twins)
+    }
+
+    /// The records that repeat an earlier one, each with the one it
+    /// repeats, worked out once per save.
+    fn twins(&mut self) -> &HashMap<String, String> {
+        if self.twins.is_none() {
+            self.twins = Some(self.works().1);
+        }
+        self.twins.get_or_insert_default()
     }
 
     /// The reasons in their order, as `(id, rank)`.
@@ -656,6 +821,7 @@ impl Model {
             .enumerate()
             .map(|(i, s)| (s.id.as_str(), i))
             .collect();
+        let (_, twins) = self.works();
         let records: Vec<ScreeningRecord> = self
             .record_order()
             .into_iter()
@@ -664,12 +830,18 @@ impl Model {
                 found.sort_by_key(|s| place.get(s.as_str()));
                 let ta = self.stage(Stage::Ta, id, me);
                 let ft = (ta.outcome == Outcome::Include).then(|| self.stage(Stage::Ft, id, me));
+                let mut article = name(&r.note);
+                if let Some(cite) = &r.cite {
+                    cite.name(&mut article);
+                }
+                let same_as = twins.get(id).cloned();
                 ScreeningRecord {
                     id: id.clone(),
                     note: r.note.clone(),
-                    article: name(&r.note),
+                    article,
                     sources: found.into_iter().cloned().collect(),
-                    duplicate: r.dup,
+                    duplicate: r.dup || same_as.is_some(),
+                    same_as,
                     ta,
                     ft,
                 }
@@ -899,6 +1071,9 @@ impl Model {
                             reason: reason.clone(),
                         };
                         self.check_vote(*stage, record, &vote)?;
+                        if self.twins().contains_key(record) {
+                            return Err(bad("the record repeats another"));
+                        }
                         edits.insert(key, Some(vote.json()?));
                         self.decisions.insert(place, vote);
                     }
@@ -958,7 +1133,12 @@ impl Model {
                 };
                 self.sources.insert(id.clone(), source);
             }
-            ScreeningOp::AddRecord { id, note, source } => {
+            ScreeningOp::AddRecord {
+                id,
+                note,
+                source,
+                cite,
+            } => {
                 if !self.sources.contains_key(source) {
                     return Err(bad("unknown search"));
                 }
@@ -975,21 +1155,41 @@ impl Model {
                 edits.insert(format!("r:{id}:note"), Some(json_str(note)));
                 edits.insert(format!("r:{id}:at"), Some(at.to_string()));
                 edits.insert(format!("h:{source}:{id}"), Some("true".into()));
-                let (note, dup) = (note.clone(), false);
-                self.records.insert(id.clone(), Record { note, at, dup });
+                let cite = cite.clone().clipped();
+                edits.insert(format!("r:{id}:cite"), Some(serde_json::to_string(&cite)?));
+                let (note, dup, cite) = (note.clone(), false, Some(cite));
+                self.records.insert(
+                    id.clone(),
+                    Record {
+                        note,
+                        at,
+                        dup,
+                        cite,
+                    },
+                );
                 self.hit(source, id);
+                self.twins = None;
             }
             ScreeningOp::Found { source, record } => {
                 if !self.sources.contains_key(source) {
                     return Err(bad("unknown search"));
                 }
                 // A stored record no live search keeps may be taken up
-                // again by a new search.
+                // again by a new search: it comes back screened afresh,
+                // without the decisions and the duplicate mark it had.
                 if !self.records.contains_key(record) {
                     return Err(bad("unknown record"));
                 }
+                if !self.live(record) {
+                    self.drop_decisions(record, edits);
+                    if let Some(r) = self.records.get_mut(record) {
+                        r.dup = false;
+                    }
+                    edits.insert(format!("r:{record}:dup"), None);
+                }
                 edits.insert(format!("h:{source}:{record}"), Some("true".into()));
                 self.hit(source, record);
+                self.twins = None;
             }
         }
         Ok(())
@@ -1022,11 +1222,12 @@ impl Model {
         Ok(ranks)
     }
 
-    /// Removes search `id` for good, and the decisions on every record no
-    /// other search found. Such a record leaves the screening but stays
-    /// stored (one per article, so the count stays bounded): a new import
-    /// of the article takes it up again, even one made on another device
-    /// before this removal reached it.
+    /// Removes search `id` for good. A record no other search found leaves
+    /// the screening but stays stored, with its decisions (one record per
+    /// article, so the count stays bounded): a search imported on another
+    /// device before this removal reached it still finds it, decisions and
+    /// all. A later import that takes it up again, once no search kept it,
+    /// screens it afresh (see [`ScreeningOp::Found`]).
     fn remove_source(&mut self, id: &str, edits: &mut Edits) -> Result<()> {
         if self.sources.remove(id).is_none() {
             return Err(bad("unknown search"));
@@ -1043,18 +1244,8 @@ impl Model {
             .collect();
         for rec in found {
             edits.insert(format!("h:{id}:{rec}"), None);
-            if self.live(&rec) {
-                continue;
-            }
-            // No search left found it: it leaves the screening with its
-            // decisions and its duplicate mark, and comes back screened
-            // afresh if found again.
-            self.drop_decisions(&rec, edits);
-            if let Some(r) = self.records.get_mut(&rec) {
-                r.dup = false;
-            }
-            edits.insert(format!("r:{rec}:dup"), None);
         }
+        self.twins = None;
         Ok(())
     }
 }
@@ -1160,15 +1351,8 @@ fn label(s: &str) -> String {
         .collect()
 }
 
-/// `s` written safely inside an SVG text: the five XML specials escaped
-/// (labels are already on one line, with no control characters).
-fn xml(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    qn_cite::escape_markup(&mut out, s);
-    out
-}
-
-/// One box of the diagram: where it is and its lines of text.
+/// One box of the diagram: where it is and its lines of text, already cut
+/// to its width.
 struct Panel {
     x: u32,
     y: u32,
@@ -1176,9 +1360,78 @@ struct Panel {
     lines: Vec<String>,
 }
 
-/// Height of one line of the diagram's text, and the box's padding.
+/// Height of one line of the diagram's text, the box's padding, and the
+/// room left beside the text inside a box.
 const LINE: u32 = 18;
 const PAD: u32 = 12;
+const SIDE: u32 = 10;
+
+/// About how wide `c` is in the diagram's 13 px sans-serif, in tenths of
+/// a pixel: wide letters count wide and every character not Latin a full
+/// square, so a line measured short of the box still fits.
+fn char_width(c: char) -> u32 {
+    match c {
+        'W' | 'M' | 'm' | 'w' | '@' | '%' => 125,
+        'i' | 'j' | 'l' | 'I' | '.' | ',' | ':' | ';' | '\'' | '|' | '!' | ' ' | '\u{a0}' => 45,
+        c if c.is_ascii_uppercase() || c.is_ascii_digit() => 95,
+        c if c.is_ascii() => 80,
+        _ => 130,
+    }
+}
+
+/// How wide `s` is, in tenths of a pixel.
+fn text_width(s: &str) -> u32 {
+    s.chars().map(char_width).sum()
+}
+
+/// `line` cut into lines no wider than `room` pixels: at spaces where it
+/// can (a no-break space holds a count to its words), inside a word only
+/// when the word alone is wider. Every line after the first keeps the
+/// first one's indent.
+fn wrap(line: &str, room: u32) -> Vec<String> {
+    let body = line.trim_start_matches(' ');
+    let indent = &line[..line.len() - body.len()];
+    let room = room * 10;
+    let mut out = Vec::new();
+    let mut current = indent.to_owned();
+    let mut started = false;
+    for word in body.split(' ').filter(|w| !w.is_empty()) {
+        let joined = if started {
+            format!("{current} {word}")
+        } else {
+            format!("{current}{word}")
+        };
+        if text_width(&joined) <= room {
+            current = joined;
+            started = true;
+            continue;
+        }
+        if started {
+            out.push(std::mem::replace(&mut current, indent.to_owned()));
+        }
+        // A word wider than the whole box is cut where it reaches the edge.
+        for c in word.chars() {
+            if text_width(&current) + char_width(c) > room && current.len() > indent.len() {
+                out.push(std::mem::replace(&mut current, indent.to_owned()));
+            }
+            current.push(c);
+        }
+        started = true;
+    }
+    out.push(current);
+    out
+}
+
+/// A box at `x`, `w` pixels wide, with `lines` cut to fit inside it.
+fn panel(x: u32, w: u32, lines: &[String]) -> Panel {
+    let room = w.saturating_sub(SIDE * 2);
+    Panel {
+        x,
+        y: 0,
+        w,
+        lines: lines.iter().flat_map(|l| wrap(l, room)).collect(),
+    }
+}
 
 impl Panel {
     /// The box's height: its lines and the padding above and below.
@@ -1195,14 +1448,20 @@ impl Panel {
         );
         for (i, line) in self.lines.iter().enumerate() {
             let ty = y + PAD + LINE * u32::try_from(i).unwrap_or(0) + 13;
-            let _ = write!(out, r#"<text x="{}" y="{ty}">{}</text>"#, x + 10, xml(line));
+            let _ = write!(
+                out,
+                r#"<text x="{}" y="{ty}">{}</text>"#,
+                x + SIDE,
+                xml(line)
+            );
         }
     }
 }
 
-/// `words (n = count)`.
+/// `words (n = count)`, the count held together by no-break spaces so a
+/// wrapped line never splits it.
 fn counted(words: &str, count: u32) -> String {
-    format!("{} (n = {count})", label(words))
+    format!("{} (n\u{a0}=\u{a0}{count})", label(words))
 }
 
 /// The PRISMA 2020 flow diagram of `p` as an SVG image, in the words of
@@ -1212,61 +1471,17 @@ fn counted(words: &str, count: u32) -> String {
 pub fn prisma_svg(p: &Prisma, l: &PrismaLabels) -> String {
     let (left, right, lw, rw) = (20, 440, 380, 300);
     let pending = |n: u32| (n > 0).then(|| counted(&l.pending, n));
-    let mut boxes: Vec<(String, Panel, Option<Panel>)> = Vec::new();
+    let main = |lines: &[String]| panel(left, lw, lines);
+    let side = |lines: &[String]| Some(panel(right, rw, lines));
     let mut identified = vec![label(&l.identified), counted(&l.databases, p.identified)];
     identified.extend(
         p.sources
             .iter()
             .map(|s| format!("  {}", counted(&s.name, s.found))),
     );
-    let removed = vec![label(&l.removed), counted(&l.duplicates, p.duplicates)];
-    boxes.push((
-        label(&l.identification),
-        Panel {
-            x: left,
-            y: 0,
-            w: lw,
-            lines: identified,
-        },
-        Some(Panel {
-            x: right,
-            y: 0,
-            w: rw,
-            lines: removed,
-        }),
-    ));
+    let removed = [label(&l.removed), counted(&l.duplicates, p.duplicates)];
     let mut excluded = vec![counted(&l.excluded, p.ta_excluded)];
     excluded.extend(pending(p.ta_pending));
-    boxes.push((
-        label(&l.screening),
-        Panel {
-            x: left,
-            y: 0,
-            w: lw,
-            lines: vec![counted(&l.screened, p.screened)],
-        },
-        Some(Panel {
-            x: right,
-            y: 0,
-            w: rw,
-            lines: excluded,
-        }),
-    ));
-    boxes.push((
-        String::new(),
-        Panel {
-            x: left,
-            y: 0,
-            w: lw,
-            lines: vec![counted(&l.sought, p.sought)],
-        },
-        Some(Panel {
-            x: right,
-            y: 0,
-            w: rw,
-            lines: vec![counted(&l.not_retrieved, p.not_retrieved)],
-        }),
-    ));
     let mut reports = vec![label(&l.reports_excluded)];
     reports.extend(p.ft_excluded.iter().map(|r| {
         let words = if r.label.trim().is_empty() {
@@ -1277,31 +1492,29 @@ pub fn prisma_svg(p: &Prisma, l: &PrismaLabels) -> String {
         format!("  {}", counted(words, r.count))
     }));
     reports.extend(pending(p.ft_pending));
-    boxes.push((
-        String::new(),
-        Panel {
-            x: left,
-            y: 0,
-            w: lw,
-            lines: vec![counted(&l.assessed, p.assessed)],
-        },
-        Some(Panel {
-            x: right,
-            y: 0,
-            w: rw,
-            lines: reports,
-        }),
-    ));
-    boxes.push((
-        label(&l.included_phase),
-        Panel {
-            x: left,
-            y: 0,
-            w: lw,
-            lines: vec![counted(&l.included, p.included)],
-        },
-        None,
-    ));
+    let boxes: Vec<(String, Panel, Option<Panel>)> = vec![
+        (label(&l.identification), main(&identified), side(&removed)),
+        (
+            label(&l.screening),
+            main(&[counted(&l.screened, p.screened)]),
+            side(&excluded),
+        ),
+        (
+            String::new(),
+            main(&[counted(&l.sought, p.sought)]),
+            side(&[counted(&l.not_retrieved, p.not_retrieved)]),
+        ),
+        (
+            String::new(),
+            main(&[counted(&l.assessed, p.assessed)]),
+            side(&reports),
+        ),
+        (
+            label(&l.included_phase),
+            main(&[counted(&l.included, p.included)]),
+            None,
+        ),
+    ];
 
     // Lays the rows out top to bottom: a phase heading where one starts,
     // then the main box and its side box, the taller setting the row.
@@ -1434,9 +1647,11 @@ fn grid(view: &ScreeningView, l: &ScreeningLabels) -> Vec<Vec<Cell>> {
 }
 
 /// The record id for article note `note`: its id's first 24 hex digits,
-/// so two devices that import the same article of the vault make the same
-/// record, which then counts once. A note id that is not a UUID gets a
-/// fresh random id.
+/// so two devices that import an article the vault already had make the
+/// same record, which then counts once. (A new article brought in by two
+/// devices at once gets two notes and two records; the later record
+/// counts as a duplicate of the earlier, see [`Model::works`].) A note id
+/// that is not a UUID gets a fresh random id.
 fn record_id(note: &str) -> String {
     let hex: String = note
         .chars()
@@ -1447,18 +1662,49 @@ fn record_id(note: &str) -> String {
     if hex.len() == MAX_ID { hex } else { fresh_id() }
 }
 
+/// Where one work of an imported file goes.
+enum Landing {
+    /// A live record of the screening: the search found it again.
+    Record(String),
+    /// An article note the library has, with what the record keeps of it.
+    Note(String, Cite),
+    /// A new article: its note is made by the import.
+    New(Cite),
+}
+
+/// How many records `landings` add to `model`. Only those count toward the
+/// limit: a work already in the screening, or an article whose stored
+/// record a search takes up again, adds none, so a file whose works are
+/// all in the screening still comes in when it is full.
+fn adds(model: &Model, landings: &[Landing]) -> usize {
+    landings
+        .iter()
+        .filter(|l| match l {
+            Landing::Record(_) => false,
+            Landing::Note(note, _) => !model.records.contains_key(&record_id(note)),
+            Landing::New(_) => true,
+        })
+        .count()
+}
+
 /// A random id for a search.
 fn fresh_id() -> String {
     uuid::Uuid::new_v4().simple().to_string()[..MAX_ID].to_owned()
 }
 
 impl Workspace {
-    /// This vault's reviewer id: the first 24 hex digits of its public
-    /// identity's fingerprint. Every device of one person has it, and two
-    /// people have different ones.
-    fn reviewer(&self) -> String {
-        let print = self.public_identity().fingerprint().replace(' ', "");
-        print.chars().take(MAX_ID).collect()
+    /// This vault's reviewer id: 24 hex digits of a hash of the vault's
+    /// id. Every device of one vault has it, it stays the same when the
+    /// vault changes its keys (the id does not change, unlike the public
+    /// identity), and two people have different ones. The hash keeps the
+    /// vault's id itself out of the screening others read.
+    pub(crate) fn reviewer(&self) -> String {
+        let mut seed = b"qn/screening/reviewer".to_vec();
+        seed.extend_from_slice(&self.header.vault_id);
+        qn_crypto::file_fingerprint(&seed)
+            .chars()
+            .take(MAX_ID)
+            .collect()
     }
 
     /// A screening note as the editor shows it: the searches, the reasons,
@@ -1471,6 +1717,10 @@ impl Workspace {
 
     /// Checks `ops` in order against the screening and saves them all as
     /// one change, or none of them. Every decision is this vault's own.
+    /// An error means nothing was stored: once the change is stored, a
+    /// title or search text that could not be remade stays owed (the
+    /// next save, or the vault's next open, remakes it), so a decision
+    /// that was kept is never shown as refused.
     pub fn screening_apply(&mut self, id: &str, ops: &[ScreeningOp]) -> Result<NoteSummary> {
         let me = self.reviewer();
         let ops: Vec<ScreeningOp> = ops
@@ -1483,16 +1733,18 @@ impl Workspace {
                 op
             })
             .collect();
-        self.apply_keyed::<Model>(id, &ops)
+        self.apply_keyed_kept::<Model>(id, &ops)?;
+        Ok(self.store.note(id)?.into())
     }
 
     /// Brings a search's file (RIS, BibTeX or CSL-JSON) into screening
     /// `id` as search `name` run on `date` (`YYYY-MM-DD`, or empty).
-    /// Repeats within the file are left out; an article the library
-    /// already has is used as it is, and a new one gets a note in the
-    /// screening's folder; an article already in the screening counts as a
-    /// duplicate. The search, its records and the new notes come all or
-    /// none.
+    /// Repeats within the file are left out; a work already in the
+    /// screening counts as a duplicate; an article the library already has
+    /// is used as it is, and a new one gets a note in the screening's
+    /// folder. The search, its records and the new notes come all or none:
+    /// if the screening refuses the change, the new notes go to the trash,
+    /// and any that could not are named in the error.
     pub fn screening_import(
         &mut self,
         id: &str,
@@ -1501,6 +1753,9 @@ impl Workspace {
         text: &str,
     ) -> Result<ScreeningImport> {
         self.ensure_kind(id, NoteKind::Screening)?;
+        // Before any article note is made: a screening shared read-only
+        // would refuse the change only after the notes were written.
+        self.ensure_writable(id)?;
         Model::check_source(name, date)?;
         let (format, parsed) = crate::library::read_reference_file(text)?;
         let model = self.read_keyed::<Model>(id)?;
@@ -1508,45 +1763,64 @@ impl Workspace {
             return Err(bad("too many searches"));
         }
         let found = u32::try_from(parsed.len()).unwrap_or(u32::MAX);
-        // Repeats within the file, matched the way the library is below.
+        // Repeats within the file, matched the way the screening and the
+        // library are below.
         let mut in_file = Works::default();
         let unique: Vec<qn_cite::Reference> = parsed
             .into_iter()
-            .filter(|r| in_file.find(r).is_none() && in_file.add(r, ()))
+            .filter(|r| {
+                let key = WorkKey::of(r);
+                in_file.find(&key).is_none() && in_file.add(&key, ())
+            })
             .collect();
-        if model.records.len() + unique.len() > MAX_SCREENING_RECORDS {
-            return Err(bad("too many records"));
-        }
-        // The library's articles, so a work the vault has is screened as
-        // its own note, even when one database gave its DOI and another
-        // did not.
+        // Where each work goes: a record the screening has (by its work,
+        // even when one database gave the DOI and another did not, or by
+        // its note), an article of the library, or a new article.
+        let (screened, _) = model.works();
+        let by_note: HashMap<&str, &String> = model
+            .records
+            .iter()
+            .filter(|(r, _)| model.live(r))
+            .map(|(r, rec)| (rec.note.as_str(), r))
+            .collect();
         let library = self.references(None)?;
         let mut known = Works::default();
-        for (note, r) in &library {
-            known.add(r, note.clone());
+        for (i, (_, r)) in library.iter().enumerate() {
+            known.add(&WorkKey::of(r), i);
         }
-        let mut notes: Vec<Option<String>> = Vec::with_capacity(unique.len());
         let mut fresh = Vec::new();
+        let mut landings = Vec::with_capacity(unique.len());
         for r in unique {
-            let note = known.find(&r);
-            if note.is_none() {
+            let key = WorkKey::of(&r);
+            let landing = if let Some(rec) = screened.find(&key) {
+                Landing::Record(rec)
+            } else if let Some(i) = known.find(&key) {
+                let (note, kept) = &library[i];
+                match by_note.get(note.as_str()) {
+                    Some(rec) => Landing::Record((*rec).clone()),
+                    None => Landing::Note(note.clone(), Cite::of(kept)),
+                }
+            } else {
+                let cite = Cite::of(&r);
                 fresh.push(r);
-            }
-            notes.push(note);
+                Landing::New(cite)
+            };
+            landings.push(landing);
         }
+        if model.records.len() + adds(&model, &landings) > MAX_SCREENING_RECORDS {
+            return Err(bad("too many records"));
+        }
+
         let folder = self.store.note(id)?.folder_id;
         let existing: Vec<qn_cite::Reference> = library.into_iter().map(|(_, r)| r).collect();
         let wanted = fresh.len();
         let (added, _) = self.add_new_references(folder.as_deref(), &existing, fresh)?;
         if added.len() != wanted {
-            self.trash_all(&added);
-            return Err(bad("the library refused some of the new articles"));
+            let left = self.trash_all(&added);
+            let e = bad("the library refused some of the new articles");
+            return Err(crate::library::left_notes(e, left));
         }
         let mut added_ids = added.iter().map(|n| n.id.clone());
-        let notes: Vec<String> = notes
-            .into_iter()
-            .filter_map(|n| n.or_else(|| added_ids.next()))
-            .collect();
 
         let source = fresh_id();
         let mut ops = vec![ScreeningOp::AddSource {
@@ -1556,49 +1830,52 @@ impl Workspace {
             format: format.name().to_owned(),
             found,
         }];
-        let by_note: HashMap<&str, &String> = model
-            .records
-            .iter()
-            .filter(|(r, _)| model.live(r))
-            .map(|(r, rec)| (rec.note.as_str(), r))
-            .collect();
         let mut seen = HashSet::new();
         let mut new_records = 0u32;
-        for note in &notes {
-            if !seen.insert(note.as_str()) {
-                continue;
-            }
-            match by_note.get(note.as_str()) {
-                Some(rec) => ops.push(ScreeningOp::Found {
-                    source: source.clone(),
-                    record: (*rec).clone(),
-                }),
-                None => {
-                    // A stored record of this article no search keeps
-                    // (its search was removed) is taken up again.
-                    let rec = record_id(note);
-                    let op = if model.records.contains_key(&rec) {
-                        ScreeningOp::Found {
+        for landing in landings {
+            let (note, cite) = match landing {
+                Landing::Record(rec) => {
+                    if seen.insert(rec.clone()) {
+                        ops.push(ScreeningOp::Found {
                             source: source.clone(),
                             record: rec,
-                        }
-                    } else {
-                        ScreeningOp::AddRecord {
-                            id: rec,
-                            note: note.clone(),
-                            source: source.clone(),
-                        }
-                    };
-                    ops.push(op);
-                    new_records += 1;
+                        });
+                    }
+                    continue;
                 }
+                Landing::Note(note, cite) => (note, cite),
+                Landing::New(cite) => match added_ids.next() {
+                    Some(note) => (note, cite),
+                    None => continue,
+                },
+            };
+            let rec = record_id(&note);
+            if !seen.insert(rec.clone()) {
+                continue;
             }
+            // A stored record of this article no search keeps (its search
+            // was removed) is taken up again, screened afresh.
+            let op = if model.records.contains_key(&rec) {
+                ScreeningOp::Found {
+                    source: source.clone(),
+                    record: rec,
+                }
+            } else {
+                ScreeningOp::AddRecord {
+                    id: rec,
+                    note,
+                    source: source.clone(),
+                    cite,
+                }
+            };
+            ops.push(op);
+            new_records += 1;
         }
         // Kept: once the records are stored they point at the new notes,
         // so only a write that stored nothing may trash them.
         if let Err(e) = self.apply_keyed_kept::<Model>(id, &ops) {
-            self.trash_all(&added);
-            return Err(e);
+            let left = self.trash_all(&added);
+            return Err(crate::library::left_notes(e, left));
         }
         Ok(ScreeningImport {
             format: format.name(),
@@ -1609,12 +1886,14 @@ impl Workspace {
         })
     }
 
-    /// Sends the notes an import made to the trash after the import failed
-    /// (best effort: a note that stays is still a whole reference).
-    fn trash_all(&mut self, notes: &[NoteSummary]) {
-        for n in notes {
-            let _ = self.trash_note(&n.id);
-        }
+    /// Sends the notes an import made to the trash after the import failed,
+    /// and names those that could not go (each is still a whole article).
+    fn trash_all(&mut self, notes: &[NoteSummary]) -> Vec<LeftNote> {
+        notes
+            .iter()
+            .filter(|n| self.trash_note(&n.id).is_err())
+            .map(LeftNote::from)
+            .collect()
     }
 
     /// The PRISMA 2020 diagram of screening `id` as an SVG image, in the
@@ -1663,6 +1942,11 @@ mod tests {
             id: id.into(),
             note: note.into(),
             source: src.into(),
+            cite: Cite {
+                title: format!("Article {note}"),
+                work: format!("title:{note}::"),
+                ..Cite::default()
+            },
         }
     }
 
@@ -1848,5 +2132,279 @@ mod tests {
             xml(r#"<a href="x">&'"#),
             "&lt;a href=&quot;x&quot;&gt;&amp;&#39;"
         );
+        // Characters XML cannot hold never reach the drawing.
+        assert_eq!(xml("A\u{FFFE}B\u{FFFF}C"), "ABC");
+        let p = Prisma {
+            sources: vec![PrismaSource {
+                name: "Base\u{FFFE}".into(),
+                found: 1,
+            }],
+            identified: 1,
+            ..Prisma::default()
+        };
+        let labels: PrismaLabels = serde_json::from_value(serde_json::json!({
+            "identification": "I", "screening": "S", "includedPhase": "In",
+            "identified": "Id", "databases": "D", "removed": "R", "duplicates": "Du",
+            "screened": "Sc", "excluded": "E", "sought": "So", "notRetrieved": "N",
+            "assessed": "A", "reportsExcluded": "RE", "noReason": "NR",
+            "included": "Inc", "pending": "P"
+        }))
+        .unwrap();
+        assert!(!prisma_svg(&p, &labels).contains('\u{FFFE}'));
+    }
+
+    #[test]
+    fn a_long_name_wraps_inside_its_box_and_keeps_its_count_whole() {
+        let room = 380 - SIDE * 2;
+        let long = counted(&"W".repeat(120), 12);
+        let lines = wrap(&format!("  {long}"), room);
+        assert!(lines.len() > 1, "{lines:?}");
+        for l in &lines {
+            assert!(text_width(l) <= room * 10, "{l} is too wide");
+            assert!(l.starts_with("  "), "the indent stays: {l}");
+        }
+        assert!(lines.last().unwrap().ends_with("(n\u{a0}=\u{a0}12)"));
+        let words = counted(
+            "Registros excluídos com motivo longo demais para uma linha",
+            3,
+        );
+        let lines = wrap(&words, 200);
+        assert!(lines.len() > 1);
+        assert!(lines.iter().all(|l| text_width(l) <= 2000));
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|l| l.contains("(n\u{a0}=\u{a0}3)"))
+                .count(),
+            1,
+            "the count is never split: {lines:?}"
+        );
+        // A short line stays as it is.
+        assert_eq!(wrap("  PubMed (n = 5)", room), ["  PubMed (n = 5)"]);
+        // The box grows with its lines.
+        let short = panel(0, 380, &["PubMed".to_owned()]);
+        let tall = panel(0, 380, &[long]);
+        assert!(tall.h() > short.h());
+    }
+
+    #[test]
+    fn a_record_names_its_article_when_the_note_is_not_here() {
+        let ops = base();
+        let (_, edits) = built::<Model>(&ops).unwrap();
+        let model = Model::read(&stored(&edits));
+        // Neither note is on this device (a screening shared without them).
+        let v = model.view("ana", |_| MatrixArticle {
+            missing: true,
+            ..MatrixArticle::default()
+        });
+        assert_eq!(v.records[0].article.title, "Article note-a");
+        assert!(
+            v.records[0].article.missing,
+            "it still says the note is missing"
+        );
+        // Where the note is here, the note names it.
+        let v = model.view("ana", |n| MatrixArticle {
+            title: format!("Note {n}"),
+            ..MatrixArticle::default()
+        });
+        assert_eq!(v.records[1].article.title, "Note note-b");
+        // A cite synced from elsewhere is cut to its lengths.
+        let long = format!(r#"{{"title":"{}","doi":"x"}}"#, "t".repeat(900));
+        let pairs = [
+            ("s:s1:name", r#""PubMed""#.to_owned()),
+            ("s:s1:found", "1".to_owned()),
+            ("r:a:note", r#""note-a""#.to_owned()),
+            ("r:a:cite", long),
+            ("h:s1:a", "true".to_owned()),
+        ];
+        let pairs: Vec<(&str, &str)> = pairs.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let v = Model::read(&elements(&pairs)).view("ana", |_| MatrixArticle {
+            missing: true,
+            ..MatrixArticle::default()
+        });
+        assert_eq!(v.records[0].article.title.chars().count(), MAX_CITE_TITLE);
+    }
+
+    /// Two devices brought in the same new article at once, each with its
+    /// own note: one DOI written two ways, one record a day later.
+    fn twins_pairs() -> Vec<(&'static str, &'static str)> {
+        vec![
+            ("s:s1:name", r#""PubMed""#),
+            ("s:s1:found", "1"),
+            ("s:s1:at", "0"),
+            ("s:s2:name", r#""Scopus""#),
+            ("s:s2:found", "1"),
+            ("s:s2:at", "1"),
+            ("r:x:note", r#""note-x""#),
+            ("r:x:at", "2"),
+            (
+                "r:x:cite",
+                r#"{"title":"Sono","doi":"10.1000/AB","work":"title:sono:2024:rocha"}"#,
+            ),
+            ("h:s1:x", "true"),
+            ("r:y:note", r#""note-y""#),
+            ("r:y:at", "2"),
+            (
+                "r:y:cite",
+                r#"{"title":"Sono","doi":"https://doi.org/10.1000/ab","work":"title:sono:2024:rocha"}"#,
+            ),
+            ("h:s2:y", "true"),
+            ("d:rui:ta:y", r#"{"v":"include"}"#),
+        ]
+    }
+
+    #[test]
+    fn a_work_two_devices_brought_in_at_once_counts_once() {
+        let pairs = twins_pairs();
+        let model = Model::read(&elements(&pairs));
+        let v = model.view("ana", |_| MatrixArticle::default());
+        assert_eq!(v.records.len(), 2);
+        assert_eq!(
+            (v.records[0].id.as_str(), v.records[0].same_as.as_deref()),
+            ("x", None)
+        );
+        assert!(!v.records[0].duplicate);
+        assert_eq!(v.records[1].same_as.as_deref(), Some("x"));
+        assert!(v.records[1].duplicate);
+        let p = &v.prisma;
+        assert_eq!((p.identified, p.duplicates, p.screened), (2, 1, 1));
+        // The repeat is not screened; the record it repeats is.
+        let mut model = Model::read(&elements(&pairs));
+        let mut edits = Edits::new();
+        let on = |rec: &str| decide("ana", Stage::Ta, rec, Some(Verdict::Include), "");
+        assert!(model.apply(&on("y"), &mut edits).is_err());
+        model.apply(&on("x"), &mut edits).unwrap();
+        // Two works with different DOIs and the same title stay two.
+        let mut other = pairs.clone();
+        other[12].1 = r#"{"title":"Sono","doi":"10.1000/zz","work":"title:sono:2024:rocha"}"#;
+        let v = Model::read(&elements(&other)).view("ana", |_| MatrixArticle::default());
+        assert!(v.records.iter().all(|r| r.same_as.is_none()));
+    }
+
+    #[test]
+    fn a_removed_search_keeps_decisions_until_its_record_is_taken_up_again() {
+        let mut ops = base();
+        ops.push(decide("ana", Stage::Ta, "a", Some(Verdict::Include), ""));
+        ops.push(ScreeningOp::MarkDuplicate {
+            record: "b".into(),
+            duplicate: true,
+        });
+        ops.push(ScreeningOp::RemoveSource { id: "s".into() });
+        let (_, edits) = built::<Model>(&ops).unwrap();
+        let removed = stored(&edits);
+        assert!(removed.iter().any(|(k, _)| k == "d:ana:ta:a"), "kept");
+        // Another device imported a search that found the record before
+        // the removal reached it: after the merge, the decision is there.
+        let mut merged = removed.clone();
+        for (k, v) in [
+            ("s:s2:name", r#""Scopus""#),
+            ("s:s2:found", "1"),
+            ("h:s2:a", "true"),
+        ] {
+            merged.push((k.into(), v.into()));
+        }
+        let v = Model::read(&merged).view("ana", |_| MatrixArticle::default());
+        assert_eq!(v.records.len(), 1);
+        assert_eq!(v.records[0].ta.outcome, Outcome::Include);
+        // Taken up again once no search kept it: screened afresh, the
+        // duplicate mark gone too.
+        let mut model = Model::read(&removed);
+        let mut edits = Edits::new();
+        model.apply(&source("s3", 2), &mut edits).unwrap();
+        for rec in ["a", "b"] {
+            let op = ScreeningOp::Found {
+                source: "s3".into(),
+                record: rec.into(),
+            };
+            model.apply(&op, &mut edits).unwrap();
+        }
+        let v = model.view("ana", |_| MatrixArticle::default());
+        assert_eq!(v.records[0].ta.outcome, Outcome::Pending);
+        assert!(!v.records[1].duplicate);
+        assert_eq!(edits.get("d:ana:ta:a"), Some(&None));
+    }
+
+    #[test]
+    fn only_new_records_count_toward_the_limit() {
+        let mut pairs = vec![
+            ("s:s1:name".to_owned(), r#""PubMed""#.to_owned()),
+            ("s:s1:found".to_owned(), "1".to_owned()),
+        ];
+        for i in 0..MAX_SCREENING_RECORDS {
+            let id = format!("{i:024x}");
+            pairs.push((format!("r:{id}:note"), format!(r#""{id}""#)));
+            pairs.push((format!("h:s1:{id}"), "true".to_owned()));
+        }
+        let model = Model::read(&pairs);
+        assert_eq!(model.records.len(), MAX_SCREENING_RECORDS);
+        let old = format!("{:024x}", 7);
+        let all_known = [
+            Landing::Record(old.clone()),
+            Landing::Note(old, Cite::default()),
+        ];
+        assert_eq!(adds(&model, &all_known), 0, "a full screening takes them");
+        let one_new = [Landing::New(Cite::default())];
+        assert_eq!(adds(&model, &one_new), 1);
+    }
+
+    /// A vault holding an empty screening (the vault comes from the
+    /// library's test helper, so the setup lives in one place).
+    fn vault_with_a_screening() -> (tempfile::TempDir, Workspace, String) {
+        let (d, mut w) = crate::library::tests::ws();
+        let id = w.create_note(None, NoteKind::Screening).unwrap().id;
+        (d, w, id)
+    }
+
+    /// One invented RIS record.
+    const RIS: &str =
+        "TY  - JOUR\nTI  - Caminhada e glicemia\nAU  - Lima, Clara\nPY  - 2023\nER  - \n";
+
+    #[test]
+    fn a_stored_change_is_not_refused_when_the_title_is_late() {
+        let (_d, mut w, id) = vault_with_a_screening();
+        w.fail_summarize_of = Some(id.clone());
+        let title = ScreeningOp::SetTitle {
+            title: "Revisão".into(),
+        };
+        w.screening_apply(&id, &[title]).unwrap();
+        assert_eq!(w.fail_summarize_of, None, "the screening was saved");
+        assert!(w.summaries_owed.contains(&id));
+        // An import whose screening's title is late keeps its new articles.
+        w.fail_summarize_of = Some(id.clone());
+        let report = w.screening_import(&id, "PubMed", "", RIS).unwrap();
+        assert_eq!((report.added, report.new_articles), (1, 1));
+        let v = w.screening_read(&id).unwrap();
+        assert!(!v.records[0].article.missing, "the article was not trashed");
+        assert!(w.trashed().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_read_only_screening_takes_no_import_and_makes_no_note() {
+        let (_d, mut w, id) = vault_with_a_screening();
+        w.store.set_note_owner(&id, &[7; 16]).unwrap();
+        w.store.set_shared_role(&id, "reader").unwrap();
+        let before = w.notes(None).unwrap().len();
+        let e = w.screening_import(&id, "PubMed", "", RIS).unwrap_err();
+        assert!(matches!(e, CoreError::ReadOnly(_)), "{e:?}");
+        assert_eq!(w.notes(None).unwrap().len(), before);
+        assert!(w.trashed().unwrap().is_empty());
+    }
+
+    #[test]
+    fn notes_the_trash_could_not_take_are_named() {
+        let (_d, mut w, id) = vault_with_a_screening();
+        let real = w.store.note(&id).unwrap().into();
+        let gone = NoteSummary {
+            id: "nao-existe".into(),
+            title: "Perdida".into(),
+            ..w.store.note(&id).unwrap().into()
+        };
+        let left = w.trash_all(&[real, gone]);
+        assert_eq!(left.len(), 1);
+        assert_eq!(
+            (left[0].id.as_str(), left[0].title.as_str()),
+            ("nao-existe", "Perdida")
+        );
+        assert_eq!(w.trashed().unwrap().len(), 1);
     }
 }

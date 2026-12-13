@@ -28,6 +28,7 @@ import { PrismaFlow } from "./PrismaFlow";
 import { RecordList } from "./RecordList";
 import { ReasonsPanel, SourcesPanel } from "./Panels";
 import { SourceDialog, type SourceTarget } from "./SourceDialog";
+import type { LeftNote } from "../components/LeftNotes";
 
 
 /** The tabs, in order. */
@@ -37,7 +38,8 @@ type Tab = (typeof TABS)[number];
 /** The screening of note `noteId`. Another device's change comes in when
  * `remoteVersion` goes up; `readOnly` shows it without letting anything
  * change, though it still exports. `onOpenNote` opens an article's note,
- * and `onImported` tells the list that an import changed the folder. */
+ * `onImported` tells the list that an import changed the folder (also
+ * when it failed), and `onLeft` names the notes a failed import left. */
 export function ScreeningEditor({
   noteId,
   onSummary,
@@ -47,9 +49,11 @@ export function ScreeningEditor({
   onPlayground,
   onOpenNote,
   onImported,
+  onLeft,
 }: KeyedEditorProps & {
   onOpenNote?: (id: string) => void;
   onImported?: () => void;
+  onLeft?: (notes: LeftNote[]) => void;
 }) {
   const api = useApi();
   const { t } = useT();
@@ -83,9 +87,11 @@ export function ScreeningEditor({
     reasons: t("screening:tab_reasons", { count: view.reasons.length }),
     prisma: t("screening:tab_prisma"),
   };
-  // A search open in its dialog that another device removed closes it.
+  // A search open in its dialog is read from the latest view, so the
+  // dialog sees another device's rename; one that device removed closes it.
+  const latestSource = source?.kind === "edit" ? view.sources.find((s) => s.id === source.source.id) : undefined;
   const sourceTarget: SourceTarget | null =
-    source?.kind === "edit" ? (view.sources.some((s) => s.id === source.source.id) ? source : null) : source;
+    source?.kind === "edit" ? (latestSource ? { kind: "edit", source: latestSource } : null) : source;
 
   /** Writes the diagram or the CSV to the Downloads folder once every
    * change is stored; a refused change not yet discarded stops it, since
@@ -203,6 +209,13 @@ export function ScreeningEditor({
           // joined the library: the list is read again.
           onImported?.();
         }}
+        // A failed import's new articles it could not trash are in the
+        // library: the list is read again so they show there too.
+        onLeft={(notes) => {
+          onLeft?.(notes);
+          onImported?.();
+        }}
+        onOpenNote={onOpenNote}
         onSave={(id, name, date) => write([{ op: "setSource", id, name, date }])}
         onRemove={(id) => {
           write([{ op: "removeSource", id }]);

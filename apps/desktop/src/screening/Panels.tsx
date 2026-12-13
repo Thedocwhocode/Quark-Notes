@@ -93,7 +93,8 @@ export function ReasonsPanel({
               readOnly={readOnly}
               maxLength={MAX_REASON_LABEL}
               label={t("screening:reason_label", { n: i + 1 })}
-              onCommit={(text) => text.trim() && write({ op: "setReason", id: r.id, label: text.trim() })}
+              required
+              onCommit={(text) => write({ op: "setReason", id: r.id, label: text.trim() })}
             />
             {!readOnly && (
               <>
