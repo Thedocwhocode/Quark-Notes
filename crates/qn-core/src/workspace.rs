@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use qn_crypto::{
@@ -122,6 +122,11 @@ pub struct Workspace {
     /// and reading it again from the store failed too. No change is made
     /// until it has been read again.
     pub(crate) manifest_stale: bool,
+    /// Notes whose change was stored but whose title, excerpt and search
+    /// text could not be made again. The next save of the note remakes
+    /// them, even one with nothing new to store (the same cell typed
+    /// again), so a stored answer is never left out of the search.
+    pub(crate) summaries_owed: HashSet<String>,
     /// Makes the next reading of the manifest from the store fail.
     #[cfg(test)]
     pub(crate) fail_manifest_reload: bool,
@@ -341,6 +346,7 @@ impl Workspace {
             docs: HashMap::new(),
             manifest,
             manifest_stale: false,
+            summaries_owed: HashSet::new(),
             #[cfg(test)]
             fail_manifest_reload: false,
             #[cfg(test)]
@@ -1217,18 +1223,35 @@ impl Workspace {
 
     /// Stores a change to a note, refreshes its title and excerpt, and folds
     /// old updates when there are many (a failed fold is tried again later).
+    /// A save with nothing new still remakes a title owed by an earlier
+    /// save whose change was kept but whose title could not be made.
     pub(crate) fn after_change(
         &mut self,
         id: &str,
         update: Option<Vec<u8>>,
     ) -> Result<NoteSummary> {
-        if self.store_change(id, update)?.is_none() {
+        let stored = self.store_change(id, update)?.is_some();
+        if !stored && !self.summaries_owed.contains(id) {
             return Ok(self.store.note(id)?.into());
         }
-        let summary = self.refresh_summary(id)?;
+        let summary = self.owed_summary(id)?;
         // Folding old updates is only tidying, done again next time.
-        let _ = self.maybe_compact(id);
+        if stored {
+            let _ = self.maybe_compact(id);
+        }
         Ok(summary)
+    }
+
+    /// Remakes a note's title, excerpt and search text after a stored
+    /// change, keeping it owed when that fails so the next save tries again.
+    fn owed_summary(&mut self, id: &str) -> Result<NoteSummary> {
+        let made = self.refresh_summary(id);
+        if made.is_ok() {
+            self.summaries_owed.remove(id);
+        } else {
+            self.summaries_owed.insert(id.to_owned());
+        }
+        made
     }
 
     /// Stores a change to a note and nothing else; returns where it was
@@ -1257,7 +1280,7 @@ impl Workspace {
     /// The change is kept whatever happens here, so nothing is reported:
     /// the next change does them again.
     pub(crate) fn after_stored_change(&mut self, id: &str) {
-        let _ = self.refresh_summary(id);
+        let _ = self.owed_summary(id);
         let _ = self.maybe_compact(id);
     }
 
@@ -2260,6 +2283,23 @@ mod tests {
     const PW: &str = "correct horse battery staple 42";
     const PW2: &str = "another long passphrase here 99";
     const FAST: KdfParams = KdfParams::insecure_fast();
+
+    /// A change kept while its search text could not be made is found
+    /// after the same change is saved again, though nothing new is stored.
+    #[test]
+    fn saving_the_same_change_again_makes_the_owed_search_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut ws, _) = Workspace::create(dir.path(), PW, FAST).unwrap();
+        let id = ws.create_note(None, crate::NoteKind::Doc).unwrap().id;
+        ws.fail_summarize = true;
+        assert!(ws.set_note_text(&id, "Glicemia em jejum").is_err());
+        assert!(ws.search("glicemia").unwrap().is_empty());
+        // The text is already stored: this save has nothing new to keep.
+        let summary = ws.set_note_text(&id, "Glicemia em jejum").unwrap();
+        assert_eq!(summary.title, "Glicemia em jejum");
+        assert_eq!(ws.search("glicemia").unwrap().len(), 1);
+        assert!(ws.summaries_owed.is_empty());
+    }
 
     /// A credential change whose folder sync failed is in use, but the
     /// header before it still opens if a power cut brings it back.

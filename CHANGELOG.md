@@ -40,6 +40,7 @@ com os nomes dos arquivos e das funções. Cada correção tem um teste que falh
 
 ### Mudado
 
+- `workspace.rs`: quando a mudança é guardada mas o título, o resumo e o texto de busca não podem ser refeitos, a nota fica devendo (`summaries_owed`) e o próximo salvamento os refaz, mesmo sem nada novo a guardar (a mesma célula salva de novo). Antes a resposta guardada ficava fora da busca até outra edição. 1 teste.
 - Os botões de nota nova ficam numa linha própria, abaixo do título da lista, que assim não perde espaço com os sete tipos de nota.
 - O aviso de mudança recusada no painel, no mapa mental e na matriz diz o que fechá-lo faz (relê a nota como está guardada), em vez de dizer que a nota já voltou.
 - Peças de grade em comum, para a tabela e a matriz não repetirem código: `keyed.rs` ganha `Items` (o que o mapa guarda de colunas ou linhas), `read_grid`, `check_new_item`, `remove_item`, `reorder` e `grid_heading`, e `table.rs` passa a usá-las; na janela, `lib/grid.ts` (`reshaped`: mover e remover colunas e linhas) e, em `lib/placed.ts`, `moved`, `dropped` e `shifted`, usados também pelo painel. O `clip` do resumo estruturado e o escape de XML/HTML do `qn-cite` (`escape_markup`) servem também à matriz e à planilha.
