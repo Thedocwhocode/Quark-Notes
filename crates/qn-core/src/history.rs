@@ -303,7 +303,7 @@ impl Workspace {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use qn_crypto::KdfParams;
 
     use super::*;
@@ -321,7 +321,7 @@ mod tests {
 
     /// Everything note `id`'s history holds as the vault keeps it on disk
     /// (its snapshot and every update), decrypted, as JSON text.
-    fn stored_history(ws: &Workspace, id: &str) -> String {
+    pub(crate) fn stored_history(ws: &Workspace, id: &str) -> String {
         let snapshot = ws.store.snapshot(id).unwrap();
         let updates: Vec<Vec<u8>> = ws
             .store

@@ -182,5 +182,9 @@
   "retraction_unreadable": "El archivo descargado no es la base de retractaciones (cambió el formato o llegó casi vacío). La base que ya tenía sigue valiendo.",
   "retraction_saved_unreadable": "No se pudo leer la base de retractaciones guardada en este ordenador. Descárguela de nuevo.",
   "retraction_save_failed": "No se pudo guardar la base de retractaciones en este ordenador ({{detail}}).",
-  "retraction_already_downloading": "La base de retractaciones ya se está descargando."
+  "retraction_already_downloading": "La base de retractaciones ya se está descargando.",
+  "version_full": "El manuscrito ya tiene {{count}} versiones, el límite. Borre una para guardar otra.",
+  "version_too_large": "El texto pasa de {{megabytes}} MB y no cabe en una versión.",
+  "version_no_room": "Las versiones de este manuscrito ya suman {{megabytes}} MB. Borre alguna para guardar otra.",
+  "version_empty": "El manuscrito no tiene texto para guardar en una versión."
 }

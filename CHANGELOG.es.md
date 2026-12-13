@@ -11,6 +11,13 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.94: fotos de versión del manuscrito
+
+- **Fotos de versión del manuscrito.** "Guardar versión", bajo el índice, guarda una copia fechada del manuscrito entero tal como está ahora, con un nombre tuyo ("Enviada al director", "Después de la defensa"). La lista muestra las versiones de la más nueva a la más antigua, con la fecha y las palabras de cada una. Como las fotocopias fechadas que se guardan en el bolsillo trasero de la carpeta: cada una es la tesis entera como estaba ese día.
+- **Compara dos versiones, o una versión con el texto actual.** "Comparar" muestra tachado lo que salió y subrayado lo que entró. Los párrafos se emparejan por su contenido, así que un párrafo reescrito aparece como uno solo, con las palabras cambiadas marcadas dentro, y no como uno borrado más uno nuevo. Los tramos sin cambios se recogen en una línea ("3 párrafos sin cambios") que se abre con un clic, y arriba se cuentan las palabras que entraron y salieron.
+- **Renombra, exporta y borra.** Cada versión puede cambiar de nombre, salir como archivo .md en Descargas o borrarse. Borrar pide confirmación y borra para siempre, también del historial de la nota; el texto actual del manuscrito no cambia.
+- **Límites conocidos.** Un manuscrito guarda hasta 50 versiones, cada una con hasta 4 MB de texto y todas juntas hasta 32 MB; un manuscrito sin texto no guarda versión. La versión guarda el texto armado como en la exportación, así que una sección cuya nota está en la papelera o no es de texto queda fuera, y el aviso dice cuántas. La sincronización sigue en el protocolo 22: un dispositivo todavía en la v0.9.93 no muestra las versiones, pero tampoco las borra. Comparar textos muy largos y muy distintos, pasado un límite de trabajo, muestra el tramo del medio como todo quitado y todo puesto en vez de buscar el cambio más pequeño, así nunca congela la pantalla.
+
 ### v0.9.93: la tesis en capítulos
 
 - **La tesis en capítulos.** "Nuevo manuscrito", en la lista de notas, abre el índice de una tesis, disertación o artículo: cada capítulo, sección o subsección es una nota de texto tuya, y el manuscrito guarda el orden, el nivel de cada una y las metas. El texto sigue donde siempre estuvo, en las notas, con el editor, el historial y la sincronización de siempre. Como una carpeta de anillas: cada capítulo es un fajo de hojas, y la carpeta solo guarda los separadores en orden, con la meta de páginas anotada a lápiz en cada uno.

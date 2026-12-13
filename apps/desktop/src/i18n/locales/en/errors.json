@@ -182,5 +182,9 @@
   "retraction_unreadable": "The downloaded file is not the retraction database (its format changed or it came almost empty). The database you already had still stands.",
   "retraction_saved_unreadable": "The retraction database saved on this computer could not be read. Download it again.",
   "retraction_save_failed": "The retraction database could not be saved on this computer ({{detail}}).",
-  "retraction_already_downloading": "The retraction database is already downloading."
+  "retraction_already_downloading": "The retraction database is already downloading.",
+  "version_full": "The manuscript already has {{count}} versions, the limit. Delete one to keep another.",
+  "version_too_large": "The text is over {{megabytes}} MB and does not fit in a version.",
+  "version_no_room": "This manuscript's versions already add up to {{megabytes}} MB. Delete one to keep another.",
+  "version_empty": "The manuscript has no text to keep in a version."
 }

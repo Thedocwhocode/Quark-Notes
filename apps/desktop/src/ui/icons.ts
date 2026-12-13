@@ -34,6 +34,7 @@ import flag from "@material-symbols/svg-400/outlined/flag.svg?raw";
 import formatIndentDecrease from "@material-symbols/svg-400/outlined/format_indent_decrease.svg?raw";
 import formatIndentIncrease from "@material-symbols/svg-400/outlined/format_indent_increase.svg?raw";
 import menuBook from "@material-symbols/svg-400/outlined/menu_book.svg?raw";
+import difference from "@material-symbols/svg-400/outlined/difference.svg?raw";
 import download from "@material-symbols/svg-400/outlined/download.svg?raw";
 import edit from "@material-symbols/svg-400/outlined/edit.svg?raw";
 import editNote from "@material-symbols/svg-400/outlined/edit_note.svg?raw";
@@ -81,6 +82,7 @@ import notes from "@material-symbols/svg-400/outlined/notes.svg?raw";
 import notifications from "@material-symbols/svg-400/outlined/notifications.svg?raw";
 import pause from "@material-symbols/svg-400/outlined/pause.svg?raw";
 import panTool from "@material-symbols/svg-400/outlined/pan_tool.svg?raw";
+import photoCamera from "@material-symbols/svg-400/outlined/photo_camera.svg?raw";
 import playArrow from "@material-symbols/svg-400/outlined/play_arrow.svg?raw";
 import pictureAsPdf from "@material-symbols/svg-400/outlined/picture_as_pdf.svg?raw";
 import personAdd from "@material-symbols/svg-400/outlined/person_add.svg?raw";
@@ -140,6 +142,7 @@ export const icons = {
   "delete": deleteIcon,
   "description": description,
   "east": east,
+  "difference": difference,
   "download": download,
   "edit": edit,
   "edit_note": editNote,
@@ -192,6 +195,7 @@ export const icons = {
   "notifications": notifications,
   "pan_tool": panTool,
   "pause": pause,
+  "photo_camera": photoCamera,
   "picture_as_pdf": pictureAsPdf,
   "play_arrow": playArrow,
   "person_add": personAdd,

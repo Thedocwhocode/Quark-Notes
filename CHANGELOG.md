@@ -9,6 +9,31 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.94] - 2026-12-13
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Fotos de versão do manuscrito.** "Guardar versão", abaixo do sumário, guarda uma cópia datada do manuscrito inteiro como ele está agora, com um nome seu ("Enviada ao orientador", "Depois da banca"). A lista mostra as versões da mais nova para a mais antiga, com a data e as palavras de cada uma. É como as fotocópias datadas que se guardam no bolso de trás do fichário: cada uma é a tese inteira como estava naquele dia.
+- **Compare duas versões, ou uma versão com o texto de agora.** "Comparar" mostra o que saiu riscado e o que entrou sublinhado. Os parágrafos são casados pelo conteúdo, então um parágrafo reescrito aparece como um só, com as palavras trocadas marcadas dentro dele, e não como um parágrafo apagado mais um novo. Os trechos que não mudaram ficam recolhidos numa linha ("3 parágrafos sem mudança") que se abre com um clique, e o topo conta as palavras que entraram e saíram.
+- **Renomeie, exporte e apague.** Cada versão pode ganhar outro nome, sair como arquivo .md na pasta Downloads, ou ser apagada. Apagar pede confirmação e apaga de vez, também do histórico da nota, e o texto atual do manuscrito não muda.
+
+#### Limites conhecidos
+
+- Um manuscrito guarda até 50 versões, cada uma com até 4 MB de texto e todas juntas até 32 MB. Um manuscrito sem texto não guarda versão.
+- A versão guarda o texto montado como na exportação: uma seção cuja nota está na lixeira ou não é de texto fica de fora, e o aviso diz quantas.
+- A sincronização continua no protocolo 22. Um aparelho ainda na v0.9.93 não mostra as versões, mas também não as apaga; elas aparecem quando ele for atualizado.
+- A comparação de textos muito longos e muito diferentes, além de um limite de trabalho, mostra o trecho do meio como tudo saiu e tudo entrou, em vez de procurar a menor troca. Assim ela nunca trava a tela.
+
+### Adicionado
+
+- `crates/qn-core/src/compare.rs` (novo): `steps` acha a menor sequência de manter, tirar e pôr entre duas listas (Myers, com o começo e o fim comuns cortados antes e `whole` como saída quando passa de `MAX_EDITS` trocas). `compare` casa primeiro os parágrafos e, entre os que mudaram, junta os parecidos (Dice nas palavras ≥ 0,5, em ordem), comparando então palavra por palavra; `tokens` corta em palavras, espaços e sinais, com cada caractere chinês ou japonês sozinho e os acentos combinados presos à palavra. Tipos `Comparison`, `Paragraph`, `Piece` e `Change`. 8 testes, entre eles um texto longo e todo diferente que termina em menos de 5 s.
+- `crates/qn-core/src/manuscript.rs`: chaves `v:<id>:name`, `at`, `body`, `words`, `bytes` e a lápide `gone`. Operações `SaveVersion` (só o próprio cofre a monta, com `#[serde(skip_deserializing)]`, e `manuscript_apply` a recusa), `RenameVersion` e `RemoveVersion`. `VersionRefusal` (`Full`, `TooLarge`, `NoRoom`, `Empty`) com os limites `MAX_MANUSCRIPT_VERSIONS`, `MAX_VERSION_BYTES`, `MAX_VERSIONS_BYTES` e `MAX_VERSION_NAME`. `Workspace::manuscript_save_version`, `manuscript_compare` (`None` é o texto de agora) e `manuscript_export_version`. Apagar uma versão limpa o histórico da nota (`scrub_note_history`), e o que falhar fica devido para a próxima abertura. A leitura do manuscrito e o resumo da nota não carregam o texto das versões (`KeyedNote::wanted`, `canvas_elements_where`); "O que o servidor vê" mostra cada versão com o seu texto (`manuscript_outline`), porque ele viaja cifrado dentro do manuscrito. 8 testes.
+- `crates/qn-core/src/doc.rs`: `canvas_elements_where` e `canvas_element`. `keyed.rs`: `KeyedNote::wanted`.
+- Desktop: comandos `manuscript_save_version` e `manuscript_compare`; `manuscript_save` aceita `version`. `user_error` traduz cada `VersionRefusal` com o limite que bateu. 1 teste de unidade e 1 em `src-tauri/tests/backend.rs` com o formato que a janela lê (versão guardada, comparada e exportada).
+- Janela: `manuscript/Versions.tsx` (lista, guardar, renomear, apagar e exportar) e `manuscript/Compare.tsx` (escolha dos dois lados, palavras riscadas e sublinhadas, trechos sem mudança recolhidos, a resposta mais nova vence). `Dialogs.tsx` ganha `NamingDialog`, que o capítulo novo e as versões usam. `model.ts`: `renameVersion`, `removeVersion` e `compareRows`. Frases nos quatro idiomas. 3 testes do modelo e 9 do editor.
+
 ## [v0.9.93] - 2026-12-13
 
 ### Em linguagem simples

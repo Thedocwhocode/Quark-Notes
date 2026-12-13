@@ -308,6 +308,11 @@ pub(crate) trait KeyedNote: Sized {
     const MAX_OPS: usize;
     /// The note as its element map holds it.
     fn from_elements(elements: &[(String, String)]) -> Self;
+    /// Whether element `key` is read into the note; a key left out (a
+    /// large value read alone when needed) is neither copied nor parsed.
+    fn wanted(_key: &str) -> bool {
+        true
+    }
     /// Checks `op` against the note as earlier changes left it; when it
     /// fits, applies it here and adds its keys to `edits`.
     fn check(&mut self, op: &Self::Op, edits: &mut Edits) -> Result<()>;
@@ -396,7 +401,9 @@ impl Workspace {
     /// Keyed note `id` read under rules `N`; refused unless it is of their kind.
     pub(crate) fn read_keyed<N: KeyedNote>(&mut self, id: &str) -> Result<N> {
         self.ensure_kind(id, N::KIND)?;
-        Ok(N::from_elements(&self.doc(id)?.canvas_elements()))
+        Ok(N::from_elements(
+            &self.doc(id)?.canvas_elements_where(N::wanted),
+        ))
     }
 
     /// Checks `ops` in order against keyed note `id` and saves them all as

@@ -2061,7 +2061,12 @@ entregar em DOCX e em PDF.
    manuscrito e a liga numa operação só (a nota vai para a lixeira se a ligação falhar);
    "Incluir notas" traz as notas de texto já escritas. "Exportar .md" junta as seções
    legíveis em ordem, descendo os títulos ao nível de cada seção, e diz quantas ficaram
-   de fora. *Falta (1b):* as fotos de versão e a comparação entre duas fotos.
+   de fora. *Feito na v0.9.94 (1b, fotos de versão):* "Guardar versão" guarda no próprio
+   manuscrito (chaves `v:<id>:*`, sem mudar o protocolo) uma cópia datada do texto
+   montado, com nome; até 50 versões, 4 MB cada e 32 MB no todo. "Comparar" casa os
+   parágrafos pelo conteúdo e, dentro de um parágrafo reescrito, marca palavra por
+   palavra (Myers com limite de trabalho); os trechos sem mudança ficam recolhidos.
+   Renomear, exportar como .md e apagar de vez (o histórico da nota é limpo).
 2. Modo tese ABNT com saída em PDF.
 3. Saída em DOCX.
 4. Comentários e controle de alterações.

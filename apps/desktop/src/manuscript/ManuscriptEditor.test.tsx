@@ -6,6 +6,9 @@
 // last section once the changes are stored, and none while one is
 // refused; the export says where the file
 // went and what it left out; a read-only manuscript changes nothing.
+// Versions (deliverable 1b) are kept under a name once the changes are
+// stored, renamed, deleted after a confirmation, exported, and compared
+// with the text now, the unchanged paragraphs folded.
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, waitFor } from "@testing-library/react";
 import { screen, within } from "shadow-dom-testing-library";
@@ -14,7 +17,7 @@ import { fakeApi } from "../test/app";
 import { findDialog } from "../test/dialog";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
-import type { ManuscriptOp, ManuscriptView, NoteSummary } from "../lib/types";
+import type { Comparison, ManuscriptOp, ManuscriptView, NoteSummary } from "../lib/types";
 
 /** A thesis of three sections: a chapter with a goal, a section under it,
  * and a chapter whose note is in the trash. */
@@ -26,6 +29,16 @@ const THESIS: ManuscriptView = {
     { id: "s1", note: "n1", depth: 1, goal: 400, title: "Introdução", words: 200, state: "ready" },
     { id: "s2", note: "n2", depth: 2, goal: 0, title: "Objetivos", words: 50, state: "ready" },
     { id: "s3", note: "n3", depth: 1, goal: 0, title: "Métodos", words: 90, state: "trashed" },
+  ],
+  versions: [],
+};
+
+/** The thesis with two versions kept, newest first. */
+const KEPT: ManuscriptView = {
+  ...THESIS,
+  versions: [
+    { id: "v2", name: "Depois da banca", at: Date.UTC(2026, 10, 20, 15), words: 240 },
+    { id: "v1", name: "Enviada ao orientador", at: Date.UTC(2026, 9, 2, 12), words: 180 },
   ],
 };
 
@@ -273,9 +286,136 @@ describe("manuscript note editor", () => {
   });
 
   it("invites a first chapter when empty", async () => {
-    show({}, false, { title: "", goal: 0, words: 0, sections: [] });
+    show({}, false, { title: "", goal: 0, words: 0, sections: [], versions: [] });
     expect(await screen.findByShadowText(/Nenhum capítulo ainda/)).toBeTruthy();
     expect(screen.getByShadowText("0 palavras")).toBeTruthy();
     expect(screen.getByShadowText("Nenhuma seção")).toBeTruthy();
+  });
+
+  it("keeps a version under the name typed once the changes are stored, and reads the manuscript again", async () => {
+    const manuscriptSaveVersion = vi.fn(() => Promise.resolve({ summary, skipped: 1 }));
+    const { manuscriptRead } = show({ manuscriptSaveVersion });
+    expect(await screen.findByShadowText(/Nenhuma versão guardada/)).toBeTruthy();
+    await press("Guardar versão");
+    const dialog = await findDialog("Guardar versão");
+    // The name starts as the date, and can be changed.
+    expect((within(dialog).getByShadowLabelText("Nome da versão") as HTMLInputElement).value).toMatch(/^Versão de /);
+    type(dialog, "Nome da versão", " Enviada ao orientador\t");
+    fireEvent.click(within(dialog).getByShadowRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(manuscriptSaveVersion).toHaveBeenCalledWith("m1", expect.stringMatching(/^[a-z0-9]{12}$/), "Enviada ao orientador"));
+    await waitFor(() => expect(manuscriptRead).toHaveBeenCalledTimes(2));
+    expect(await screen.findByShadowText(/A versão foi guardada sem 1 seção/)).toBeTruthy();
+    await waitFor(() => expect(screen.queryByShadowRole("dialog", { name: "Guardar versão" })).toBeNull());
+  });
+
+  it("keeps the version dialog open with the reason when the vault refuses it", async () => {
+    const refused = { code: "version_no_room", params: { megabytes: 32 } };
+    show({ manuscriptSaveVersion: vi.fn(() => Promise.reject(refused)) });
+    await press("Guardar versão");
+    const dialog = await findDialog("Guardar versão");
+    fireEvent.click(within(dialog).getByShadowRole("button", { name: "Guardar" }));
+    expect(await within(dialog).findByShadowText(/já somam 32 MB/)).toBeTruthy();
+  });
+
+  it("keeps no version while a change on screen is refused", async () => {
+    const manuscriptSaveVersion = vi.fn(() => Promise.resolve({ summary, skipped: 0 }));
+    show({ manuscriptSaveVersion, manuscriptApply: vi.fn(() => Promise.reject(new Error("refused"))) });
+    await press("Tirar Métodos do manuscrito (a nota continua)");
+    await press("Guardar versão");
+    const dialog = await findDialog("Guardar versão");
+    fireEvent.click(within(dialog).getByShadowRole("button", { name: "Guardar" }));
+    expect(await within(dialog).findByShadowText(/Feche o aviso para voltar ao manuscrito salvo/)).toBeTruthy();
+    expect(manuscriptSaveVersion).not.toHaveBeenCalled();
+  });
+
+  it("allows no new version at the limit", async () => {
+    const versions = Array.from({ length: 50 }, (_, i) => ({ id: `v${i}`, name: `V${i}`, at: i, words: 1 }));
+    show({}, false, { ...THESIS, versions });
+    expect(await screen.findByShadowText("50 de 50")).toBeTruthy();
+    expect((screen.getByShadowRole("button", { name: "Guardar versão" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("lists the versions, renames one, and deletes one only after a confirmation", async () => {
+    const { manuscriptApply } = show({}, false, KEPT);
+    expect(await screen.findByShadowText("Depois da banca")).toBeTruthy();
+    expect(screen.getByShadowText("2 de 50")).toBeTruthy();
+    await press("Renomear Enviada ao orientador");
+    const rename = await findDialog("Renomear versão");
+    expect((within(rename).getByShadowLabelText("Nome da versão") as HTMLInputElement).value).toBe("Enviada ao orientador");
+    type(rename, "Nome da versão", "Primeira entrega");
+    fireEvent.click(within(rename).getByShadowRole("button", { name: "Salvar" }));
+    expect(await screen.findByShadowText("Primeira entrega")).toBeTruthy();
+    await press("Apagar Depois da banca");
+    const confirm = await findDialog("Apagar versão?");
+    expect(within(confirm).getByShadowText(/será apagada de vez/)).toBeTruthy();
+    fireEvent.click(within(confirm).getByShadowRole("button", { name: "Apagar" }));
+    await waitFor(() => expect(screen.queryByShadowText("Depois da banca")).toBeNull());
+    await waitFor(() =>
+      expect(sent(manuscriptApply)).toEqual([
+        { op: "renameVersion", id: "v1", name: "Primeira entrega" },
+        { op: "removeVersion", id: "v2" },
+      ]),
+    );
+  });
+
+  it("exports a version's own text", async () => {
+    const manuscriptSave = vi.fn(() => Promise.resolve({ path: "/tmp/Tese - Depois da banca.md", skipped: 0 }));
+    show({ manuscriptSave }, false, KEPT);
+    await press("Exportar Depois da banca como .md");
+    expect(await screen.findByShadowText("Salvo em /tmp/Tese - Depois da banca.md")).toBeTruthy();
+    expect(manuscriptSave).toHaveBeenCalledWith("m1", "v2");
+  });
+
+  it("compares a version with the text now, marking words and folding unchanged paragraphs", async () => {
+    const manuscriptCompare = vi.fn(() =>
+      Promise.resolve<Comparison>({
+        paragraphs: [
+          { kind: "same", text: "Um." },
+          { kind: "same", text: "Dois." },
+          { kind: "same", text: "Três." },
+          {
+            kind: "changed",
+            pieces: [
+              { change: "same", text: "O sono " },
+              { change: "removed", text: "curto" },
+              { change: "added", text: "fragmentado" },
+              { change: "same", text: " piora a memória." },
+            ],
+          },
+          { kind: "added", text: "Parágrafo novo da revisão." },
+        ],
+        addedWords: 4,
+        removedWords: 1,
+      }),
+    );
+    show({ manuscriptCompare }, false, KEPT);
+    await press("Comparar Enviada ao orientador com o texto de agora");
+    const dialog = await findDialog("Comparar versões");
+    expect(await within(dialog).findByShadowText("+4 palavras · −1 palavras")).toBeTruthy();
+    expect(manuscriptCompare).toHaveBeenCalledWith("m1", "v1", null);
+    expect(within(dialog).getByShadowText("curto").tagName).toBe("DEL");
+    expect(within(dialog).getByShadowText("fragmentado").tagName).toBe("INS");
+    expect(within(dialog).getByShadowText("Parágrafo novo da revisão.").tagName).toBe("INS");
+    // Three unchanged paragraphs fold into one line that opens them.
+    expect(within(dialog).queryByShadowText("Dois.")).toBeNull();
+    fireEvent.click(within(dialog).getByShadowRole("button", { name: "3 parágrafos sem mudança" }));
+    expect(within(dialog).getByShadowText("Dois.")).toBeTruthy();
+  });
+
+  it("shows why a comparison failed", async () => {
+    show({ manuscriptCompare: vi.fn(() => Promise.reject(new Error("disk busy"))) }, false, KEPT);
+    await press("Comparar");
+    const dialog = await findDialog("Comparar versões");
+    expect(await within(dialog).findByShadowText(/disk busy/)).toBeTruthy();
+  });
+
+  it("compares and exports versions when read-only, but keeps, renames and deletes none", async () => {
+    show({}, true, KEPT);
+    expect(await screen.findByShadowText("Depois da banca")).toBeTruthy();
+    for (const name of ["Guardar versão", "Renomear Depois da banca", "Apagar Depois da banca"]) {
+      expect(screen.queryByShadowRole("button", { name })).toBeNull();
+    }
+    expect(screen.getByShadowRole("button", { name: "Comparar Depois da banca com o texto de agora" })).toBeTruthy();
+    expect(screen.getByShadowRole("button", { name: "Exportar Depois da banca como .md" })).toBeTruthy();
   });
 });

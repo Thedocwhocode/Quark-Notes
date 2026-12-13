@@ -11,7 +11,7 @@
 // Analogy: the ring binder of a thesis. These functions are the assistant
 // who moves the tabbed dividers and pencils the page targets on them; the
 // binder itself (the vault) counts the pages again before it closes.
-import type { ManuscriptOp, ManuscriptSection, ManuscriptView } from "../lib/types";
+import type { CompareParagraph, ManuscriptOp, ManuscriptSection, ManuscriptView } from "../lib/types";
 import { dropped, moved, placed, shifted } from "../lib/placed";
 
 /** Limits the vault keeps (same values as in manuscript.rs). */
@@ -19,6 +19,9 @@ export const MAX_SECTIONS = 500;
 export const MAX_TITLE = 200;
 export const MAX_DEPTH = 3;
 export const MAX_WORD_GOAL = 10_000_000;
+/** Versions a manuscript keeps, and the longest name of one. */
+export const MAX_VERSIONS = 50;
+export const MAX_VERSION_NAME = 120;
 
 /** The words of the sections the vault can read, as it counts the whole. */
 function totalWords(sections: ManuscriptSection[]): number {
@@ -53,6 +56,10 @@ export function applyOp(v: ManuscriptView, op: ManuscriptOp): ManuscriptView {
       const sections = dropped(v.sections, op.id);
       return { ...v, sections, words: totalWords(sections) };
     }
+    case "renameVersion":
+      return { ...v, versions: v.versions.map((x) => (x.id === op.id ? { ...x, name: op.name } : x)) };
+    case "removeVersion":
+      return { ...v, versions: v.versions.filter((x) => x.id !== op.id) };
   }
 }
 
@@ -113,4 +120,34 @@ export function readGoal(s: string): number | null {
  * without a goal. */
 export function reached(words: number, goal: number): number {
   return goal > 0 ? Math.min(1, words / goal) : 0;
+}
+
+/** A comparison as the screen lays it out: every paragraph that changed,
+ * and each run of unchanged paragraphs folded into one line that counts
+ * them (and opens to show them), so a long text with a few edits shows
+ * the edits rather than pages of the same words. A single unchanged
+ * paragraph between changes stays in view, as the context they sit in. */
+export type CompareRow =
+  | { kind: "paragraph"; paragraph: CompareParagraph }
+  | { kind: "folded"; texts: string[] };
+
+/** The rows of a comparison's `paragraphs`, in order, as described above. */
+export function compareRows(paragraphs: CompareParagraph[]): CompareRow[] {
+  const rows: CompareRow[] = [];
+  let same: string[] = [];
+  const close = () => {
+    if (same.length === 1) rows.push({ kind: "paragraph", paragraph: { kind: "same", text: same[0] } });
+    else if (same.length > 1) rows.push({ kind: "folded", texts: same });
+    same = [];
+  };
+  for (const p of paragraphs) {
+    if (p.kind === "same") {
+      same.push(p.text);
+      continue;
+    }
+    close();
+    rows.push({ kind: "paragraph", paragraph: p });
+  }
+  close();
+  return rows;
 }

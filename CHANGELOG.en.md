@@ -11,6 +11,13 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.94: snapshots of the manuscript
+
+- **Snapshots of the manuscript.** "Keep version", under the outline, keeps a dated copy of the whole manuscript as it is now, under a name of yours ("Sent to advisor", "After the defense"). The list shows the versions newest first, with each one's date and words. Like the dated photocopies kept in the binder's back pocket: each is the whole thesis as it stood that day.
+- **Compare two versions, or a version with the text now.** "Compare" shows what went out struck through and what came in underlined. Paragraphs are matched by their content, so a rewritten paragraph shows as one, with the changed words marked inside it, rather than as one deleted and one new. Runs that did not change fold into one line ("3 unchanged paragraphs") that opens with a click, and the top counts the words in and out.
+- **Rename, export, delete.** Each version can be renamed, saved as an .md file in Downloads, or deleted. Deleting asks first and deletes for good, from the note's history too; the manuscript's current text does not change.
+- **Known limits.** A manuscript keeps up to 50 versions, each up to 4 MB of text and all together up to 32 MB; a manuscript with no text keeps no version. A version holds the text put together as in the export, so a section whose note is in the trash or is not text is left out, and the notice says how many. Sync stays on protocol 22: a device still on v0.9.93 does not show the versions, but does not delete them either. Comparing very long, very different texts past a work limit shows the middle as all removed and all added instead of searching for the smallest change, so it never freezes the screen.
+
 ### v0.9.93: the thesis in chapters
 
 - **The thesis in chapters.** "New manuscript", in the note list, opens the outline of a thesis, dissertation or article: each chapter, section or subsection is a text note of yours, and the manuscript keeps the order, each one's level and the goals. The text stays where it always was, in the notes, with the usual editor, history and sync. Like a ring binder: each chapter is a sheaf of pages, and the binder only holds the dividers in order, with the target page count pencilled on each.

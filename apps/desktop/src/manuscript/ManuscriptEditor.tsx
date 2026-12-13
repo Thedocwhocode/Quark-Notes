@@ -6,6 +6,9 @@
 // in from a picker. The export puts every readable chapter together, in
 // order, as one Markdown file with each heading moved to its level.
 //
+// Below the outline, the versions: dated copies of the whole text that
+// can be compared with each other or with the text now (Versions.tsx).
+//
 // The outline is kept field by field in the vault
 // (crates/qn-core/src/manuscript.rs), so two devices that move different
 // sections keep both moves; the chapters' text stays in their own notes,
@@ -29,6 +32,7 @@ import { ExportNotice, exportStored, type ExportResult } from "../components/Exp
 import { NoteLoading } from "../components/NoteLoading";
 import { ChapterDialog, GoalDialog, type GoalTarget } from "./Dialogs";
 import { NotePicker } from "./NotePicker";
+import { Versions } from "./Versions";
 import { MAX_DEPTH, MAX_SECTIONS, MAX_TITLE, addSections, applyOp, needsReload, reached, shiftDepth, shiftSection } from "./model";
 
 /** The errors of a chapter whose note was made but not linked. */
@@ -196,6 +200,7 @@ export function ManuscriptEditor({
             ))}
           </ol>
         )}
+        <Versions noteId={noteId} versions={view.versions} readOnly={readOnly} flush={flush} write={write} reload={reload} onSummary={onSummary} />
       </div>
       <p className="qn-mx-count">{t("manuscript:count_sections", { count: view.sections.length })}</p>
       <GoalDialog

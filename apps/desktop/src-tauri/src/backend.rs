@@ -126,7 +126,25 @@ pub fn user_error(e: CoreError) -> Msg {
             title: left.title,
         }))
         .because(user_error(*cause)),
+        CoreError::ManuscriptVersion(why) => version_refused(why),
         other => Msg::internal(other),
+    }
+}
+
+/// A manuscript version not kept, as the message the window shows, with
+/// the limit it hit.
+fn version_refused(why: qn_core::VersionRefusal) -> Msg {
+    use qn_core::VersionRefusal as R;
+    const MIB: usize = 1024 * 1024;
+    match why {
+        R::Full => {
+            Msg::new("version_full").number("count", qn_core::MAX_MANUSCRIPT_VERSIONS as u64)
+        }
+        R::TooLarge => Msg::new("version_too_large")
+            .number("megabytes", (qn_core::MAX_VERSION_BYTES / MIB) as u64),
+        R::NoRoom => Msg::new("version_no_room")
+            .number("megabytes", (qn_core::MAX_VERSIONS_BYTES / MIB) as u64),
+        R::Empty => Msg::new("version_empty"),
     }
 }
 
@@ -868,17 +886,49 @@ impl Backend {
         self.change(|ws| ws.manuscript_add_chapter(id, section, title, depth))
     }
 
-    /// Writes manuscript `id`, put together, as a Markdown file into `dir`,
-    /// named after its title ("manuscrito" when it has none); says where it
-    /// went and how many sections were left out because their note could
-    /// not be read.
-    pub fn manuscript_save(&self, dir: &Path, id: &str) -> CmdResult<ManuscriptSaved> {
-        let out = self.with(|ws| ws.manuscript_export(id))?;
+    /// Writes manuscript `id` as a Markdown file into `dir`: put together
+    /// now, or, with `version`, the text that version keeps. Named after
+    /// the title ("manuscrito" when it has none); says where it went and
+    /// how many sections were left out because their note could not be
+    /// read (none for a version).
+    pub fn manuscript_save(
+        &self,
+        dir: &Path,
+        id: &str,
+        version: Option<&str>,
+    ) -> CmdResult<ManuscriptSaved> {
+        let out = self.with(|ws| match version {
+            Some(v) => ws.manuscript_export_version(id, v),
+            None => ws.manuscript_export(id),
+        })?;
         let path = save_titled(dir, &out.title, "manuscrito", "md", out.text.as_bytes())?;
         Ok(ManuscriptSaved {
             path: path.display().to_string(),
             skipped: out.skipped,
         })
+    }
+
+    /// Keeps the text manuscript `id` puts together now as version
+    /// `version` named `name` (phase 17, deliverable 1b); says how many
+    /// sections it left out.
+    pub fn manuscript_save_version(
+        &self,
+        id: &str,
+        version: &str,
+        name: &str,
+    ) -> CmdResult<qn_core::VersionSaved> {
+        self.change(|ws| ws.manuscript_save_version(id, version, name))
+    }
+
+    /// Two texts of manuscript `id` compared by paragraph and by word:
+    /// version `before` with version `after`, `None` for the text now.
+    pub fn manuscript_compare(
+        &self,
+        id: &str,
+        before: Option<&str>,
+        after: Option<&str>,
+    ) -> CmdResult<qn_core::Comparison> {
+        self.with(|ws| ws.manuscript_compare(id, before, after))
     }
 
     /// One request to the engine, as it is.
@@ -1732,6 +1782,24 @@ mod tests {
         ] {
             assert_eq!(user_error(CoreError::Attachment(e)).code, code);
         }
+    }
+
+    #[test]
+    fn each_version_refusal_names_its_limit() {
+        use qn_core::VersionRefusal as R;
+        let full = user_error(CoreError::ManuscriptVersion(R::Full));
+        assert_eq!(full.code, "version_full");
+        assert_eq!(full.number_param("count"), Some(50));
+        let large = user_error(CoreError::ManuscriptVersion(R::TooLarge));
+        assert_eq!(large.code, "version_too_large");
+        assert_eq!(large.number_param("megabytes"), Some(4));
+        let room = user_error(CoreError::ManuscriptVersion(R::NoRoom));
+        assert_eq!(room.code, "version_no_room");
+        assert_eq!(room.number_param("megabytes"), Some(32));
+        assert_eq!(
+            user_error(CoreError::ManuscriptVersion(R::Empty)).code,
+            "version_empty"
+        );
     }
 
     #[test]

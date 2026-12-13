@@ -73,40 +73,59 @@ export function GoalDialog({
   );
 }
 
-/** The dialog that names a new chapter, open while `open`. `onMake` gets
- * the title on one line, trimmed, writes the chapter and resolves to an
- * error text, or null once the chapter exists: the dialog closes only
- * then, so a failed chapter keeps its title on screen with the reason.
- * The answer counts only in the opening that asked for it. */
-export function ChapterDialog({
+/** A dialog that asks for a name and then does something with it that
+ * may fail: a new chapter, a version kept, a version renamed. It opens on
+ * `initial`; `onMake` gets the name on one line, trimmed, and resolves to
+ * an error text, or null once the work is done: the dialog closes only
+ * then, so a failed attempt keeps the name on screen with the reason. The
+ * answer counts only in the opening that asked for it. */
+export function NamingDialog({
   open,
+  title,
+  confirm,
+  label,
+  placeholder,
+  hint,
+  initial = "",
+  maxLength,
   onClose,
   onMake,
 }: {
   open: boolean;
+  title: string;
+  confirm: string;
+  label: string;
+  placeholder?: string;
+  hint?: string;
+  initial?: string;
+  maxLength: number;
   onClose: () => void;
-  onMake: (title: string) => Promise<string | null>;
+  onMake: (name: string) => Promise<string | null>;
 }) {
   const { t } = useT();
-  const [title, setTitle] = useState("");
+  const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   // Which opening of the dialog this is: each open and each close counts
-  // one more. A chapter asked for in one opening finishes in that opening
-  // only; should the person cancel and open the dialog again meanwhile,
-  // the late answer neither closes the new one nor shows its error there.
+  // one more. Work asked for in one opening finishes in that opening only;
+  // should the person cancel and open the dialog again meanwhile, the late
+  // answer neither closes the new one nor shows its error there. `initial`
+  // is read only as the dialog opens, so a name computed at each render (a
+  // date) does not wipe what is being typed.
   const opening = useRef(0);
+  const first = useRef(initial);
+  first.current = initial;
   useEffect(() => {
     opening.current += 1;
     if (open) {
-      setTitle("");
+      setName(first.current);
       setFailed(null);
       setBusy(false);
     }
   }, [open]);
   // A pasted line break or tab becomes a space: the vault refuses them in
-  // a title and would make no chapter.
-  const clean = title.replace(/\p{Cc}/gu, " ").trim();
+  // a name and would do nothing.
+  const clean = name.replace(/\p{Cc}/gu, " ").trim();
   const make = async () => {
     if (!clean || busy) return;
     setBusy(true);
@@ -123,27 +142,46 @@ export function ChapterDialog({
       open={open}
       onClose={onClose}
       size="sm"
-      title={t("manuscript:chapter_new")}
+      title={title}
       onSubmit={() => void make()}
       actions={
         <>
           <Button onClick={onClose}>{t("ui:cancel")}</Button>
           <Button type="submit" variant="filled" disabled={!clean || busy}>
-            {t("manuscript:chapter_make")}
+            {confirm}
           </Button>
         </>
       }
     >
       {failed && <Alert severity="error">{failed}</Alert>}
-      <TextField
-        autoFocus
-        label={t("manuscript:chapter_title")}
-        placeholder={t("manuscript:chapter_placeholder")}
-        helperText={t("manuscript:chapter_hint")}
-        value={title}
-        maxLength={MAX_TITLE}
-        onValue={setTitle}
-      />
+      <TextField autoFocus label={label} placeholder={placeholder} helperText={hint} value={name} maxLength={maxLength} onValue={setName} />
     </Dialog>
+  );
+}
+
+/** The dialog that names a new chapter, open while `open`; see
+ * `NamingDialog` for how `onMake` answers. */
+export function ChapterDialog({
+  open,
+  onClose,
+  onMake,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onMake: (title: string) => Promise<string | null>;
+}) {
+  const { t } = useT();
+  return (
+    <NamingDialog
+      open={open}
+      onClose={onClose}
+      onMake={onMake}
+      title={t("manuscript:chapter_new")}
+      confirm={t("manuscript:chapter_make")}
+      label={t("manuscript:chapter_title")}
+      placeholder={t("manuscript:chapter_placeholder")}
+      hint={t("manuscript:chapter_hint")}
+      maxLength={MAX_TITLE}
+    />
   );
 }

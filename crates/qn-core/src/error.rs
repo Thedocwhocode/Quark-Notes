@@ -43,6 +43,9 @@ pub enum CoreError {
         left: LeftNote,
         trashed_here: bool,
     },
+    /// A manuscript version was not kept (phase 17, deliverable 1b).
+    #[error("{0}")]
+    ManuscriptVersion(crate::manuscript::VersionRefusal),
     #[error(transparent)]
     Crypto(#[from] qn_crypto::CryptoError),
     #[error(transparent)]

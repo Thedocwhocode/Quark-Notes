@@ -379,13 +379,25 @@ export interface ManuscriptSection {
   state: SectionState;
 }
 
+/** One version of a manuscript (phase 17, deliverable 1b): a dated copy
+ * of the whole text as it was put together then, its name, and its words.
+ * Its text stays in the vault until it is compared or exported. */
+export interface ManuscriptVersion {
+  id: string;
+  name: string;
+  /** When it was taken, in milliseconds since 1970 (UTC). */
+  at: number;
+  words: number;
+}
+
 /** A whole manuscript: name, word goal (0: none), the words of every
- * readable section, and the sections in order. */
+ * readable section, the sections in order and the versions, newest first. */
 export interface ManuscriptView {
   title: string;
   goal: number;
   words: number;
   sections: ManuscriptSection[];
+  versions: ManuscriptVersion[];
 }
 
 /** One change to a manuscript. `after` places a section after another;
@@ -397,7 +409,41 @@ export type ManuscriptOp =
   | { op: "moveSection"; id: string; after?: string }
   | { op: "setDepth"; id: string; depth: number }
   | { op: "setSectionGoal"; id: string; words: number }
-  | { op: "removeSection"; id: string };
+  | { op: "removeSection"; id: string }
+  | { op: "renameVersion"; id: string; name: string }
+  | { op: "removeVersion"; id: string };
+
+/** A version kept: the manuscript's new summary, and how many sections the
+ * version left out because their note could not be read. */
+export interface VersionSaved {
+  summary: NoteSummary;
+  skipped: number;
+}
+
+/** What became of a piece of text between two versions. */
+type TextChange = "same" | "added" | "removed";
+
+/** A stretch of words inside a paragraph rewritten. */
+interface ComparePiece {
+  change: TextChange;
+  text: string;
+}
+
+/** One paragraph of a comparison: kept, added, removed, or rewritten (its
+ * words lined up as pieces). */
+export type CompareParagraph =
+  | { kind: "same"; text: string }
+  | { kind: "added"; text: string }
+  | { kind: "removed"; text: string }
+  | { kind: "changed"; pieces: ComparePiece[] };
+
+/** Two texts of a manuscript compared, with the words that came in and
+ * went out. */
+export interface Comparison {
+  paragraphs: CompareParagraph[];
+  addedWords: number;
+  removedWords: number;
+}
 
 /** Where an exported manuscript went, and how many sections were left
  * out because their note could not be read. */

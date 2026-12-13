@@ -207,6 +207,26 @@ button.qn-ms-title { cursor: pointer; color: var(--md-sys-color-primary); }
 .qn-ms-depth-1 .qn-ms-title { font-size: 16px; }
 .qn-ms-words { flex: none; font-size: 12px; color: var(--md-sys-color-on-surface-variant); }
 
+/* Versions of a manuscript (phase 17, deliverable 1b): a heading with the
+   count and the buttons, then one row per version like a section row. The
+   comparison underlines what came in and strikes what went out, each in
+   its own tone, and a folded run of unchanged paragraphs is a quiet
+   button. */
+.qn-ms-versions { margin-top: 20px; display: flex; flex-direction: column; gap: 8px; }
+.qn-ms-versions-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.qn-ms-versions-head h3 { margin: 0; font: 600 15px/1.35 inherit; }
+.qn-ms-version-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.qn-ms-version { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 6px 10px; border-radius: 12px; border: 1px solid var(--md-sys-color-outline-variant); }
+.qn-ms-compare-sides { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
+.qn-ms-compare-count { margin: 0 0 8px; font-size: 13px; color: var(--md-sys-color-on-surface-variant); }
+.qn-ms-compare { display: flex; flex-direction: column; gap: 8px; font-size: 14px; line-height: 1.55; }
+.qn-ms-compare p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.qn-ms-compare ins { text-decoration: underline; text-decoration-thickness: 2px; color: var(--md-sys-color-on-tertiary-container); background: var(--md-sys-color-tertiary-container); }
+.qn-ms-compare del { text-decoration: line-through; color: var(--md-sys-color-on-error-container); background: var(--md-sys-color-error-container); }
+.qn-ms-same { color: var(--md-sys-color-on-surface-variant); }
+.qn-ms-compare-fold { align-self: flex-start; padding: 4px 10px; border: 1px dashed var(--md-sys-color-outline-variant); border-radius: 8px; background: transparent; color: var(--md-sys-color-primary); font: inherit; font-size: 13px; cursor: pointer; }
+.qn-ms-compare-fold:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 2px; }
+
 /* Code note (phase 11): name, language and copy on top, the code below
    filling the rest, a quiet line count and reminder at the foot. */
 .qn-code-editor { display: flex; flex-direction: column; flex: 1; min-height: 0; }

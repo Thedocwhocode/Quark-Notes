@@ -273,16 +273,29 @@ impl NoteDoc {
 
     /// Canvas elements as `(id, json)`, sorted by id for stable output.
     pub fn canvas_elements(&self) -> Vec<(String, String)> {
+        self.canvas_elements_where(|_| true)
+    }
+
+    /// The elements whose id `keep` accepts, sorted by id: the others'
+    /// JSON is never copied (a manuscript's versions, megabytes each).
+    pub fn canvas_elements_where(&self, keep: impl Fn(&str) -> bool) -> Vec<(String, String)> {
         let mut out = Vec::new();
-        if let LoroValue::Map(m) = self.doc.get_map("elements").get_value() {
-            for (k, v) in m.iter() {
-                if let LoroValue::String(s) = v {
-                    out.push((k.clone(), s.to_string()));
-                }
+        let map = self.doc.get_map("elements");
+        map.for_each(|k, v| {
+            if let (true, ValueOrContainer::Value(LoroValue::String(s))) = (keep(k), v) {
+                out.push((k.to_owned(), s.to_string()));
             }
-        }
+        });
         out.sort();
         out
+    }
+
+    /// Element `id`'s JSON, when the map holds it.
+    pub fn canvas_element(&self, id: &str) -> Option<String> {
+        match self.doc.get_map("elements").get(id) {
+            Some(ValueOrContainer::Value(LoroValue::String(s))) => Some(s.to_string()),
+            _ => None,
+        }
     }
 
     /// Merges an update from elsewhere (another device or a collaborator).

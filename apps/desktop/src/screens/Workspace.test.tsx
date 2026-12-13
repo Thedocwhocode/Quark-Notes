@@ -309,6 +309,7 @@ describe("a manuscript open while one of its chapters is trashed", () => {
         goal: 0,
         words: 3,
         sections: [{ ...section, state: listed.includes(chapter) ? "ready" : "trashed" }],
+        versions: [],
       }),
     );
     const trashNote = vi.fn((id: string) => {
