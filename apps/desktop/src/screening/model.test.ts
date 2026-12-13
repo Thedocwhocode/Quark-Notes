@@ -2,10 +2,12 @@
 // a decision shown at once only when no other reviewer decided, the full
 // text opening and closing with the first stage, which records each list
 // shows, the moves of the reasons, which changes read the vault again and
-// which days a search may carry.
+// which days a search may carry; and (deliverable 3b) blind stages that
+// keep the outcome for the vault, each reviewer's name and finish, the
+// settled disagreements listed with the others, and the bands of kappa.
 import { describe, expect, it } from "vitest";
 import type { ScreeningRecord, ScreeningStageState, ScreeningView } from "../lib/types";
-import { applyOp, listed, needsReload, shiftReason, validDay } from "./model";
+import { applyOp, kappaBand, listed, needsReload, reviewerNames, shiftReason, validDay } from "./model";
 
 const article = { title: "Sono", key: "rocha2025", year: 2025, doi: "", missing: false };
 const stage = (over: Partial<ScreeningStageState> = {}): ScreeningStageState => ({
@@ -13,6 +15,9 @@ const stage = (over: Partial<ScreeningStageState> = {}): ScreeningStageState => 
   outcome: "pending",
   reason: "",
   voters: 0,
+  resolved: false,
+  hidden: false,
+  votes: [],
   ...over,
 });
 const record = (id: string, over: Partial<ScreeningRecord> = {}): ScreeningRecord => ({
@@ -58,6 +63,11 @@ const VIEW: ScreeningView = {
     ft_pending: 1,
     included: 0,
   },
+  blind: false,
+  reviewers: [],
+  ta: { records: 3, revealed: true },
+  ft: { records: 1, revealed: true },
+  agreement: [],
 };
 
 const ids = (rs: ScreeningRecord[]) => rs.map((r) => r.id);
@@ -66,7 +76,7 @@ const at = (v: ScreeningView, id: string) => v.records.find((r) => r.id === id)!
 describe("screening model", () => {
   it("shows a lone reviewer's decision as the outcome and opens the full text on include", () => {
     const v = applyOp(VIEW, { op: "decide", stage: "ta", record: "r1", verdict: "include" });
-    expect(at(v, "r1").ta).toEqual({ mine: { verdict: "include", reason: "" }, outcome: "include", reason: "", voters: 1 });
+    expect(at(v, "r1").ta).toEqual(stage({ mine: { verdict: "include", reason: "" }, outcome: "include", voters: 1 }));
     // The full text opens with the read that follows: the vault may keep
     // decisions on it that this screen does not see.
     expect(at(v, "r1").ft).toBeNull();
@@ -97,7 +107,7 @@ describe("screening model", () => {
   it("leaves the outcome to the vault when another reviewer decided too", () => {
     const v = applyOp(VIEW, { op: "decide", stage: "ta", record: "r3", verdict: "exclude", reason: "x" });
     // Only this reviewer's own decision changes; the vault says where it stands.
-    expect(at(v, "r3").ta).toEqual({ mine: { verdict: "exclude", reason: "x" }, outcome: "conflict", reason: "", voters: 2 });
+    expect(at(v, "r3").ta).toEqual(stage({ mine: { verdict: "exclude", reason: "x" }, outcome: "conflict", voters: 2 }));
   });
 
   it("lists each stage's records by what is left, disagreements or all", () => {
@@ -142,6 +152,109 @@ describe("screening model", () => {
     expect(needsReload([{ op: "decide", stage: "ta", record: "r1", verdict: "include" }])).toBe(true);
     expect(needsReload([{ op: "removeReason", id: "x" }])).toBe(true);
     expect(needsReload([{ op: "setSource", id: "s1", name: "B" }])).toBe(true);
+    // A reviewer's name moves nothing; finishing, settling or the blind
+    // switch can each make a stage show.
+    expect(needsReload([{ op: "setName", name: "Ana" }])).toBe(false);
+    expect(needsReload([{ op: "finish", stage: "ta", done: true }])).toBe(true);
+    expect(needsReload([{ op: "resolve", stage: "ta", record: "r3", verdict: "include" }])).toBe(true);
+    expect(needsReload([{ op: "setBlind", blind: true }])).toBe(true);
+  });
+
+  it("keeps a hidden stage's outcome for the vault, even for a lone reviewer", () => {
+    const blind: ScreeningView = { ...VIEW, blind: true, records: [record("r1", { ta: stage({ hidden: true }) })] };
+    const v = applyOp(blind, { op: "decide", stage: "ta", record: "r1", verdict: "include" });
+    expect(at(v, "r1").ta).toEqual(stage({ hidden: true, mine: { verdict: "include", reason: "" }, voters: 1 }));
+    expect(applyOp(VIEW, { op: "setBlind", blind: true }).blind).toBe(true);
+  });
+
+  it("names, finishes for this reviewer only and leaves a settlement to the vault", () => {
+    const me = VIEW.me;
+    const other = "b".repeat(24);
+    const two: ScreeningView = {
+      ...VIEW,
+      reviewers: [
+        { id: me, name: "", ta: { decided: 3, finished: false }, ft: { decided: 0, finished: false } },
+        { id: other, name: "", ta: { decided: 1, finished: false }, ft: { decided: 0, finished: false } },
+      ],
+    };
+    const named = applyOp(two, { op: "setName", name: "  Ana  " });
+    expect(named.reviewers.map((r) => r.name)).toEqual(["Ana", ""]);
+    const done = applyOp(two, { op: "finish", stage: "ta", done: true });
+    expect(done.reviewers.map((r) => r.ta.finished)).toEqual([true, false]);
+    expect(done.reviewers[0].ft.finished).toBe(false);
+    expect(applyOp(two, { op: "resolve", stage: "ta", record: "r3", verdict: "include" })).toBe(two);
+    // This reviewer shows as "you", with their name when they gave one;
+    // the others by name, or numbered in the reviewers' order.
+    const names = (v: ScreeningView) => [...reviewerNames(v, "você", (n) => `Revisor ${n}`).values()];
+    expect(names(two)).toEqual(["você", "Revisor 2"]);
+    expect(names({ ...named, reviewers: [named.reviewers[0], { ...named.reviewers[1], name: "Bia" }] })).toEqual(["Ana (você)", "Bia"]);
+  });
+
+  it("hides a blind stage at once when it may close, and never shows one before the vault", () => {
+    const other = "b".repeat(24);
+    const settled = stage({
+      mine: { verdict: "include", reason: "" },
+      outcome: "include",
+      voters: 2,
+      resolved: true,
+      votes: [
+        { reviewer: VIEW.me, verdict: "include", reason: "" },
+        { reviewer: other, verdict: "exclude", reason: "x" },
+      ],
+    });
+    const open: ScreeningView = {
+      ...VIEW,
+      blind: true,
+      records: [record("r1", { ta: settled, ft: stage({ voters: 1, outcome: "include" }) }), record("r2", { ta: stage({ voters: 1, outcome: "exclude" }) })],
+      reviewers: [{ id: VIEW.me, name: "", ta: { decided: 2, finished: true }, ft: { decided: 0, finished: false } }],
+      agreement: [{ stage: "ta", a: VIEW.me, b: other, records: 2, agreed: 1, kappa: 0 }],
+    };
+    // "Not finished yet": only this reviewer's own decision stays, not even
+    // how many others decided, and the full text closes with the first stage.
+    const undone = applyOp(open, { op: "finish", stage: "ta", done: false });
+    expect(undone.ta.revealed).toBe(false);
+    expect(undone.ft).toEqual({ records: 0, revealed: false });
+    expect(undone.agreement).toEqual([]);
+    expect(at(undone, "r1").ta).toEqual(stage({ mine: { verdict: "include", reason: "" }, hidden: true, voters: 1 }));
+    expect(at(undone, "r1").ft).toBeNull();
+    expect(at(undone, "r2").ta).toEqual(stage({ hidden: true }));
+    expect(undone.reviewers[0].ta.finished).toBe(false);
+    // Hiding the full text leaves the first stage as it was.
+    const ftUndone = applyOp(open, { op: "finish", stage: "ft", done: false });
+    expect(ftUndone.ta.revealed).toBe(true);
+    expect(at(ftUndone, "r1").ta).toBe(settled);
+    expect(at(ftUndone, "r1").ft).toEqual(stage({ hidden: true }));
+    expect(ftUndone.ft.revealed).toBe(false);
+    // A decision taken back, or blindness turned on, hides it the same way;
+    // finishing never shows a stage before the read that follows.
+    expect(applyOp(open, { op: "decide", stage: "ta", record: "r2" }).ta.revealed).toBe(false);
+    expect(applyOp(VIEW, { op: "setBlind", blind: true }).ta.revealed).toBe(false);
+    expect(at(applyOp(VIEW, { op: "setBlind", blind: true }), "r3").ta.outcome).toBe("pending");
+    const hidden = { ...open, ta: { records: 3, revealed: false } };
+    expect(applyOp(hidden, { op: "finish", stage: "ta", done: true }).ta.revealed).toBe(false);
+    // Turned off, what shows again waits for the vault too.
+    expect(applyOp(hidden, { op: "setBlind", blind: false }).ta.revealed).toBe(false);
+  });
+
+  it("lists a settled disagreement with the disagreements", () => {
+    const settled = [record("r5", { ta: stage({ outcome: "include", resolved: true, voters: 2 }) })];
+    expect(ids(listed(settled, "ta", "conflict"))).toEqual(["r5"]);
+  });
+
+  it("reads kappa in the bands of Landis and Koch", () => {
+    const cases: [number, string][] = [
+      [-0.3, "poor"],
+      [0, "slight"],
+      [0.2, "slight"],
+      [0.21, "fair"],
+      [0.4, "fair"],
+      [0.5, "moderate"],
+      [0.61, "substantial"],
+      [0.8, "substantial"],
+      [0.81, "perfect"],
+      [1, "perfect"],
+    ];
+    for (const [k, band] of cases) expect([k, kappaBand(k)]).toEqual([k, band]);
   });
 
   it("takes only real days for a search, as the vault does", () => {

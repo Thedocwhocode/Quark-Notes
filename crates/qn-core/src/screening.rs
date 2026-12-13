@@ -26,12 +26,27 @@
 //! - `x:<reason>:label`, `x:<reason>:rank`: a reason for excluding,
 //!   `x:<reason>:gone` once removed;
 //! - `d:<reviewer>:<stage>:<rec>`: a reviewer's decision on a record at a
-//!   stage (`ta`, title and abstract; `ft`, full text), as `{v, why}`.
+//!   stage (`ta`, title and abstract; `ft`, full text), as `{v, why}`;
+//! - `blind`: `true` when the screening is blind (deliverable 3b): each
+//!   reviewer sees only their own decisions until every reviewer has
+//!   finished the stage;
+//! - `v:<reviewer>:name`: the name a reviewer goes by in the screening;
+//! - `f:<reviewer>:<stage>`: the reviewer said they finished the stage;
+//! - `z:<stage>:<rec>`: the decision that settles a disagreement on a
+//!   record, as `{v, why, by, on}` (`by`, the reviewer who settled it;
+//!   `on`, the decisions it settled, so that it settles only those).
 //!
 //! Each decision is kept under the reviewer who made it, so two people
 //! who screen the same records keep their own decisions; the outcome of
-//! a record is what they agree on (deliverable 3b adds the blind screening,
-//! the agreement index and the resolution of a disagreement).
+//! a record is what they agree on, or the settlement of their
+//! disagreement. How far two reviewers agree is told by Cohen's kappa:
+//! the share of records they decided alike, beyond what chance alone
+//! would give.
+//!
+//! The blindness is kept by the editor, not by a lock: the decisions sync
+//! like any other field, so someone who reads the note's raw data sees
+//! them. It is the sealed envelope of a trial, which keeps honest people
+//! from peeking by accident, not a safe.
 //!
 //! Analogy: the sorting table of a review. Every search pours its cards
 //! onto the table; a card that is already there goes on the pile of
@@ -67,6 +82,8 @@ pub const MAX_SCREENING_TITLE: usize = 200;
 pub const MAX_SOURCE_NAME: usize = 120;
 /// Longest reason for excluding, in characters.
 pub const MAX_REASON_LABEL: usize = 120;
+/// Longest name a reviewer goes by, in characters.
+pub const MAX_REVIEWER_NAME: usize = 80;
 /// Most changes one save may carry: an import's records, and some room.
 pub const MAX_SCREENING_OPS: usize = crate::library::MAX_IMPORT_REFS + 100;
 /// Longest label of a diagram or a file heading, in characters: the window
@@ -129,23 +146,62 @@ pub struct Vote {
     pub reason: String,
 }
 
-/// A decision as stored, in short keys: many thousands of them may be kept.
+/// A decision as stored, in short keys: many thousands of them may be
+/// kept. `by` is only for a settlement: who settled the disagreement.
 #[derive(Serialize, Deserialize)]
 struct Stored {
     v: Verdict,
     #[serde(default)]
     why: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    by: String,
+    /// For a settlement: the decisions it settled (see [`fingerprint`]).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    on: String,
 }
 
 impl Vote {
-    /// The decision's stored JSON.
-    fn json(&self) -> Result<String> {
+    /// The decision's stored JSON, with `by` and `on` for a settlement.
+    fn json(&self, by: &str, on: &str) -> Result<String> {
         let stored = Stored {
             v: self.verdict,
             why: self.reason.clone(),
+            by: by.to_owned(),
+            on: on.to_owned(),
         };
         Ok(serde_json::to_string(&stored)?)
     }
+}
+
+/// The decision that settles a disagreement, who settled it, and the
+/// decisions it settled (see [`fingerprint`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Settlement {
+    vote: Vote,
+    by: String,
+    on: String,
+}
+
+/// The decisions on a record at a stage, written down in one line
+/// (`ana=include/;rui=exclude/pop`), so that a settlement settles only
+/// them: once a reviewer changes theirs, the disagreement is a new one and
+/// waits for the team again. Reviewer and reason ids are lowercase
+/// letters and digits, so the marks cannot be mistaken for them.
+fn fingerprint(votes: &[(&String, &Vote)]) -> String {
+    let each: Vec<String> = votes
+        .iter()
+        .map(|(who, v)| format!("{who}={}/{}", v.verdict.as_str(), v.reason))
+        .collect();
+    each.join(";")
+}
+
+/// One reviewer's decision as the editor shows it next to the others',
+/// when they disagree.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ReviewerVote {
+    pub reviewer: String,
+    pub verdict: Verdict,
+    pub reason: String,
 }
 
 /// Where a record stands at one stage, all reviewers taken together.
@@ -174,6 +230,16 @@ pub struct StageState {
     pub reason: String,
     /// How many reviewers decided.
     pub voters: usize,
+    /// The outcome is a settlement: the reviewers disagree and someone
+    /// settled it.
+    pub resolved: bool,
+    /// A blind stage not yet finished by every reviewer: the outcome is
+    /// withheld (shown as pending) and only `mine` is told.
+    pub hidden: bool,
+    /// Every reviewer's decision, in the reviewers' order, when they
+    /// disagree (settled or not) and the stage is not hidden; empty
+    /// otherwise.
+    pub votes: Vec<ReviewerVote>,
 }
 
 /// One record as the editor shows it.
@@ -259,15 +325,70 @@ pub struct Prisma {
     pub included: u32,
 }
 
-/// A whole screening.
+/// One reviewer's progress at one stage.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct ReviewerStage {
+    /// Records of the stage this reviewer decided.
+    pub decided: u32,
+    /// The reviewer said they finished the stage.
+    pub finished: bool,
+}
+
+/// One reviewer of the screening: anyone who decided a record or said
+/// they finished a stage.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ScreeningReviewer {
+    pub id: String,
+    /// The name they go by; empty when they gave none.
+    pub name: String,
+    pub ta: ReviewerStage,
+    pub ft: ReviewerStage,
+}
+
+/// One stage of the screening as a whole.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct StageRound {
+    /// The records to screen at the stage (duplicates left out; at the
+    /// full text, those that passed the first stage).
+    pub records: u32,
+    /// The outcomes show: always, unless the screening is blind and some
+    /// reviewer has not yet finished the stage (or fewer than two did).
+    pub revealed: bool,
+}
+
+/// How far two reviewers agree at one stage, over the records both
+/// decided.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Agreement {
+    pub stage: Stage,
+    pub a: String,
+    pub b: String,
+    /// Records both decided.
+    pub records: u32,
+    /// Records both decided alike.
+    pub agreed: u32,
+    /// Cohen's kappa, from -1 to 1 (1: full agreement; 0: what chance
+    /// alone gives). None when it cannot be worked out: no record, or
+    /// both put every record in one and the same class.
+    pub kappa: Option<f64>,
+}
+
+/// A whole screening.
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ScreeningView {
     pub title: String,
     /// This vault's reviewer id: the key its decisions are kept under.
     pub me: String,
+    pub blind: bool,
     pub sources: Vec<ScreeningSource>,
     pub reasons: Vec<ScreeningReason>,
     pub records: Vec<ScreeningRecord>,
+    /// The reviewers, by id.
+    pub reviewers: Vec<ScreeningReviewer>,
+    pub ta: StageRound,
+    pub ft: StageRound,
+    /// Each pair of reviewers at each revealed stage.
+    pub agreement: Vec<Agreement>,
     pub prisma: Prisma,
 }
 
@@ -304,6 +425,40 @@ pub enum ScreeningOp {
     /// never read from a window's JSON, so no window can decide as someone
     /// else.
     Decide {
+        stage: Stage,
+        record: String,
+        #[serde(default)]
+        verdict: Option<Verdict>,
+        #[serde(default)]
+        reason: String,
+        #[serde(skip_deserializing)]
+        reviewer: String,
+    },
+    /// Makes the screening blind, or open again. Opening a blind
+    /// screening shows every decision at once, so the editor asks first.
+    SetBlind {
+        blind: bool,
+    },
+    /// The name this reviewer goes by in the screening (empty: none). The
+    /// reviewer is the vault's own, as for [`ScreeningOp::Decide`].
+    SetName {
+        name: String,
+        #[serde(skip_deserializing)]
+        reviewer: String,
+    },
+    /// This reviewer finished `stage` (every record of it decided), or
+    /// takes that back. The reviewer is the vault's own.
+    Finish {
+        stage: Stage,
+        done: bool,
+        #[serde(skip_deserializing)]
+        reviewer: String,
+    },
+    /// Settles the reviewers' disagreement on `record` at `stage`, or
+    /// takes the settlement back (no verdict). Only a disagreement the
+    /// stage shows can be settled. `reviewer`, the vault's own, is kept as
+    /// the one who settled it.
+    Resolve {
         stage: Stage,
         record: String,
         #[serde(default)]
@@ -531,6 +686,18 @@ struct Model {
     reasons: HashMap<String, Reason>,
     gone_reasons: HashSet<String>,
     decisions: BTreeMap<DecisionKey, Vote>,
+    /// Blind screening: outcomes show only once every reviewer finished.
+    blind: bool,
+    /// The names reviewers go by, by reviewer.
+    names: HashMap<String, String>,
+    /// The stages each reviewer said they finished.
+    finished: HashSet<(String, Stage)>,
+    /// The settled disagreements, by record and stage.
+    settled: HashMap<(String, Stage), Settlement>,
+    /// Whether the title-and-abstract stage shows its outcomes (the full
+    /// text opens only then), worked out when a full-text decision first
+    /// needs it in a save, and again after any change that may move it.
+    ta_open: Option<bool>,
     /// The records that repeat an earlier one (see [`Model::works`]),
     /// worked out when a decision first needs them in a save, and again
     /// after a change to the records.
@@ -689,13 +856,101 @@ fn outcome_of(votes: &[&Vote]) -> (Outcome, String) {
     if votes.iter().any(|v| v.verdict != first.verdict) {
         return (Outcome::Conflict, String::new());
     }
-    let outcome = match first.verdict {
-        Verdict::Include => Outcome::Include,
-        Verdict::Exclude => Outcome::Exclude,
-        Verdict::Maybe => Outcome::Maybe,
-        Verdict::Missing => Outcome::Missing,
+    (first.verdict.outcome(), first.reason.clone())
+}
+
+impl Verdict {
+    /// Every verdict, for counting them.
+    const ALL: [Self; 4] = [Self::Include, Self::Exclude, Self::Maybe, Self::Missing];
+
+    /// The verdict as its stored JSON writes it.
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Include => "include",
+            Self::Exclude => "exclude",
+            Self::Maybe => "maybe",
+            Self::Missing => "missing",
+        }
+    }
+
+    /// Whether a decision at `stage` may be this verdict: "missing" is
+    /// only for the full text.
+    fn fits(self, stage: Stage) -> bool {
+        !(self == Self::Missing && stage == Stage::Ta)
+    }
+
+    /// What a stage comes to when every decision is this one.
+    fn outcome(self) -> Outcome {
+        match self {
+            Self::Include => Outcome::Include,
+            Self::Exclude => Outcome::Exclude,
+            Self::Maybe => Outcome::Maybe,
+            Self::Missing => Outcome::Missing,
+        }
+    }
+}
+
+/// Cohen's kappa of two reviewers' decisions on the same records, as
+/// `(a, b)` pairs: how far they agree beyond what chance alone gives,
+/// `(observed - chance) / (1 - chance)`. None for no record, or when
+/// chance alone already makes them agree on every record (both put all
+/// the records in one and the same class), where the formula divides by
+/// zero.
+///
+/// Analogy: two judges scoring the same dives. Agreeing on 9 of 10 means
+/// little if both give every dive the same score; kappa takes off the
+/// share they would have matched by luck.
+fn kappa(pairs: &[(Verdict, Verdict)]) -> Option<f64> {
+    if pairs.is_empty() {
+        return None;
+    }
+    let share = |n: usize, of: usize| {
+        let at_most = |k: usize| f64::from(u32::try_from(k).unwrap_or(u32::MAX));
+        at_most(n) / at_most(of)
     };
-    (outcome, first.reason.clone())
+    let n = pairs.len();
+    let observed = share(pairs.iter().filter(|(a, b)| a == b).count(), n);
+    let chance: f64 = Verdict::ALL
+        .iter()
+        .map(|c| {
+            let by_a = share(pairs.iter().filter(|(a, _)| a == c).count(), n);
+            let by_b = share(pairs.iter().filter(|(_, b)| b == c).count(), n);
+            by_a * by_b
+        })
+        .sum();
+    if (1.0 - chance).abs() < 1e-12 {
+        return None;
+    }
+    Some((observed - chance) / (1.0 - chance))
+}
+
+/// One stage of the screening as a whole: the records to screen at it
+/// (each the record a work is decided on), how many of them each reviewer
+/// decided, and whether its outcomes show.
+struct Round<'a> {
+    records: Vec<&'a str>,
+    decided: BTreeMap<&'a str, usize>,
+    revealed: bool,
+}
+
+impl Round<'_> {
+    /// The stage as the editor shows it.
+    fn view(&self) -> StageRound {
+        StageRound {
+            records: u32::try_from(self.records.len()).unwrap_or(u32::MAX),
+            revealed: self.revealed,
+        }
+    }
+
+    /// What reviewer `who` did at the stage, finished being told by
+    /// `finished`.
+    fn of(&self, who: &str, finished: bool) -> ReviewerStage {
+        let decided = self.decided.get(who).copied().unwrap_or_default();
+        ReviewerStage {
+            decided: u32::try_from(decided).unwrap_or(u32::MAX),
+            finished,
+        }
+    }
 }
 
 impl Model {
@@ -731,6 +986,39 @@ impl Model {
                     m.hit(src, rec);
                 }
                 ["x", id, field] if valid_id(id) => reasons.take(id, field, value),
+                ["blind"] => m.blind = value == Value::Bool(true),
+                ["v", who, "name"] if valid_id(who) => {
+                    if let Value::String(name) = value {
+                        m.names.insert((*who).to_owned(), name);
+                    }
+                }
+                ["f", who, stage] if valid_id(who) && value == Value::Bool(true) => {
+                    if let Some(stage) = Stage::parse(stage) {
+                        m.finished.insert(((*who).to_owned(), stage));
+                    }
+                }
+                ["z", stage, rec] if valid_id(rec) => {
+                    let stored = serde_json::from_value::<Stored>(value).ok();
+                    let stored = stored.filter(|s| valid_id(&s.by));
+                    // A settlement the stage could not take (a damaged
+                    // "missing" at title and abstract) is left out; an
+                    // exclusion whose reason was removed since still
+                    // counts, under "no reason".
+                    let stage = Stage::parse(stage);
+                    let fits = |s: &Stored| stage.is_some_and(|st| s.v.fits(st));
+                    if let (Some(stage), Some(s)) = (stage, stored.filter(fits)) {
+                        let vote = Vote {
+                            verdict: s.v,
+                            reason: s.why,
+                        };
+                        let settlement = Settlement {
+                            vote,
+                            by: s.by,
+                            on: s.on,
+                        };
+                        m.settled.insert(((*rec).to_owned(), stage), settlement);
+                    }
+                }
                 ["d", who, stage, rec] if valid_id(who) && valid_id(rec) => {
                     let vote = serde_json::from_value::<Stored>(value).ok().map(|s| Vote {
                         verdict: s.v,
@@ -933,21 +1221,257 @@ impl Model {
         by_who.into_iter().collect()
     }
 
-    /// Where `rec` stands at `stage`, seen by reviewer `me`, with the
-    /// decisions left on its `repeats`.
-    fn stage(&self, stage: Stage, rec: &str, me: &str, repeats: &[String]) -> StageState {
-        let votes = self.votes(stage, rec, repeats);
-        let all: Vec<&Vote> = votes.iter().map(|(_, v)| *v).collect();
+    /// The settlement of a disagreement on `rec` at `stage`: the one on
+    /// `rec` itself, else on the earliest of its `repeats`.
+    fn settlement(&self, stage: Stage, rec: &str, repeats: &[String]) -> Option<&Settlement> {
+        std::iter::once(rec)
+            .chain(repeats.iter().map(String::as_str))
+            .find_map(|r| self.settled.get(&(r.to_owned(), stage)))
+    }
+
+    /// What `votes` (every decision on `rec` at `stage`, by reviewer)
+    /// come to, a disagreement giving way to its settlement when the
+    /// settlement was made on these very decisions: the outcome, its
+    /// reason, and whether it is a settlement.
+    fn settle(
+        &self,
+        stage: Stage,
+        rec: &str,
+        repeats: &[String],
+        votes: &[(&String, &Vote)],
+    ) -> (Outcome, String, bool) {
+        let all: Vec<&Vote> = votes.iter().map(|v| v.1).collect();
         let (outcome, reason) = outcome_of(&all);
-        StageState {
-            mine: votes
+        if outcome == Outcome::Conflict
+            && let Some(s) = self.settlement(stage, rec, repeats)
+            && s.on == fingerprint(votes)
+        {
+            return (s.vote.verdict.outcome(), s.vote.reason.clone(), true);
+        }
+        (outcome, reason, false)
+    }
+
+    /// Where `rec` stands at `stage`, every decision taken together (see
+    /// [`Model::settle`]).
+    fn outcome(&self, stage: Stage, rec: &str, repeats: &[String]) -> Outcome {
+        let votes = self.votes(stage, rec, repeats);
+        self.settle(stage, rec, repeats, &votes).0
+    }
+
+    /// Where `rec` stands at `stage`, seen by reviewer `me`, with the
+    /// decisions left on its `repeats`. A stage not `revealed` (blind and
+    /// not yet finished by every reviewer) tells only `me`'s decision.
+    fn stage(
+        &self,
+        stage: Stage,
+        rec: &str,
+        me: &str,
+        repeats: &[String],
+        revealed: bool,
+    ) -> StageState {
+        let votes = self.votes(stage, rec, repeats);
+        let mine = votes
+            .iter()
+            .find(|(w, _)| *w == me)
+            .map(|(_, v)| (*v).clone());
+        if !revealed {
+            // Only `me`'s own decision: not even how many others decided.
+            let voters = usize::from(mine.is_some());
+            return StageState {
+                mine,
+                outcome: Outcome::Pending,
+                reason: String::new(),
+                voters,
+                resolved: false,
+                hidden: true,
+                votes: Vec::new(),
+            };
+        }
+        let voters = votes.len();
+        let (outcome, reason, resolved) = self.settle(stage, rec, repeats, &votes);
+        // The decisions side by side, for the team to settle or look back
+        // on a disagreement.
+        let disagree = resolved || outcome == Outcome::Conflict;
+        let votes = if disagree {
+            votes
                 .iter()
-                .find(|(w, _)| *w == me)
-                .map(|(_, v)| (*v).clone()),
+                .map(|(w, v)| ReviewerVote {
+                    reviewer: (*w).clone(),
+                    verdict: v.verdict,
+                    reason: v.reason.clone(),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        StageState {
+            mine,
             outcome,
             reason,
-            voters: votes.len(),
+            voters,
+            resolved,
+            hidden: false,
+            votes,
         }
+    }
+
+    /// Whether the outcomes of `stage` show, given how many records of it
+    /// each reviewer `decided` out of `records`: always in an open
+    /// screening; in a blind one, once at least two reviewers took part
+    /// and each of them decided every record and said they finished. A new
+    /// search brought in later hides the stage again until its records are
+    /// decided too.
+    fn revealed(&self, stage: Stage, decided: &BTreeMap<&str, usize>, records: usize) -> bool {
+        if !self.blind {
+            return true;
+        }
+        let mut roster: BTreeSet<&str> = decided.keys().copied().collect();
+        let done = self.finished.iter().filter(|(_, s)| *s == stage);
+        roster.extend(done.map(|(w, _)| w.as_str()));
+        roster.len() >= 2
+            && roster.iter().all(|w| {
+                // A reviewer known only by "finished" decided nothing:
+                // enough for a stage with no record, never for one with.
+                self.finished.contains(&((*w).to_owned(), stage))
+                    && decided.get(w).copied().unwrap_or_default() == records
+            })
+    }
+
+    /// The round of `stage` over `records`, which shows only when `open`
+    /// (the full text, once the first stage shows) and [`Model::revealed`].
+    fn round<'a>(
+        &'a self,
+        stage: Stage,
+        records: Vec<&'a str>,
+        twins: &Twins,
+        open: bool,
+    ) -> Round<'a> {
+        let mut decided: BTreeMap<&str, usize> = BTreeMap::new();
+        for id in &records {
+            for (who, _) in self.votes(stage, id, twins.of_record(id)) {
+                *decided.entry(who.as_str()).or_default() += 1;
+            }
+        }
+        let revealed = open && self.revealed(stage, &decided, records.len());
+        Round {
+            records,
+            decided,
+            revealed,
+        }
+    }
+
+    /// The title-and-abstract round: every live record that is neither
+    /// marked a duplicate nor repeats another.
+    fn round_ta<'a>(&'a self, twins: &Twins) -> Round<'a> {
+        let records = self
+            .record_order()
+            .into_iter()
+            .filter(|(id, r)| !r.dup && !twins.of.contains_key(*id))
+            .map(|(id, _)| id.as_str())
+            .collect();
+        self.round(Stage::Ta, records, twins, true)
+    }
+
+    /// The full-text round: the records the first stage let through, once
+    /// it shows.
+    fn round_ft<'a>(&'a self, twins: &Twins, ta: &Round<'a>) -> Round<'a> {
+        let records = if ta.revealed {
+            ta.records
+                .iter()
+                .copied()
+                .filter(|id| self.outcome(Stage::Ta, id, twins.of_record(id)) == Outcome::Include)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        self.round(Stage::Ft, records, twins, ta.revealed)
+    }
+
+    /// Whether the title-and-abstract stage shows its outcomes, kept until
+    /// a change may move it (see [`Model::apply`]).
+    fn ta_open(&mut self) -> bool {
+        if !self.blind {
+            return true;
+        }
+        if let Some(open) = self.ta_open {
+            return open;
+        }
+        self.twins();
+        let open = self
+            .twins
+            .as_ref()
+            // Kept right above, so always there; were it not, the stage
+            // stays closed rather than shown.
+            .is_some_and(|twins| self.round_ta(twins).revealed);
+        self.ta_open = Some(open);
+        open
+    }
+
+    /// The round of `stage` as the saves so far left it, worked out with
+    /// `f`.
+    fn with_round<T>(&mut self, stage: Stage, f: impl FnOnce(&Round<'_>) -> T) -> Option<T> {
+        self.twins();
+        let twins = self.twins.as_ref()?;
+        let ta = self.round_ta(twins);
+        Some(match stage {
+            Stage::Ta => f(&ta),
+            Stage::Ft => f(&self.round_ft(twins, &ta)),
+        })
+    }
+
+    /// Each pair of reviewers at the stage of `round`, when it shows, over
+    /// the records both decided.
+    fn agreement(&self, stage: Stage, round: &Round<'_>, twins: &Twins) -> Vec<Agreement> {
+        if !round.revealed {
+            return Vec::new();
+        }
+        let mut pairs: BTreeMap<(&str, &str), Vec<(Verdict, Verdict)>> = BTreeMap::new();
+        for id in &round.records {
+            let votes = self.votes(stage, id, twins.of_record(id));
+            for (i, (a, va)) in votes.iter().enumerate() {
+                for (b, vb) in &votes[i + 1..] {
+                    let pair = (a.as_str(), b.as_str());
+                    pairs
+                        .entry(pair)
+                        .or_default()
+                        .push((va.verdict, vb.verdict));
+                }
+            }
+        }
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        pairs
+            .into_iter()
+            .map(|((a, b), p)| Agreement {
+                stage,
+                a: a.to_owned(),
+                b: b.to_owned(),
+                records: count(p.len()),
+                agreed: count(p.iter().filter(|(x, y)| x == y).count()),
+                kappa: kappa(&p),
+            })
+            .collect()
+    }
+
+    /// The reviewers: everyone who decided a record of a stage or said
+    /// they finished one, and `me`, by id, with their progress.
+    fn reviewers(&self, me: &str, ta: &Round<'_>, ft: &Round<'_>) -> Vec<ScreeningReviewer> {
+        let mut ids: BTreeSet<&str> = ta
+            .decided
+            .keys()
+            .chain(ft.decided.keys())
+            .copied()
+            .collect();
+        ids.extend(self.finished.iter().map(|(w, _)| w.as_str()));
+        ids.insert(me);
+        let finished = |w: &str, s: Stage| self.finished.contains(&(w.to_owned(), s));
+        ids.into_iter()
+            .map(|w| ScreeningReviewer {
+                id: w.to_owned(),
+                name: self.names.get(w).cloned().unwrap_or_default(),
+                ta: ta.of(w, finished(w, Stage::Ta)),
+                ft: ft.of(w, finished(w, Stage::Ft)),
+            })
+            .collect()
     }
 
     /// The screening as the editor shows it, seen by reviewer `me`, every
@@ -978,6 +1502,8 @@ impl Model {
             .map(|(i, s)| (s.id.as_str(), i))
             .collect();
         let (_, twins) = self.works();
+        let ta_round = self.round_ta(&twins);
+        let ft_round = self.round_ft(&twins, &ta_round);
         let records: Vec<ScreeningRecord> = self
             .record_order()
             .into_iter()
@@ -989,9 +1515,9 @@ impl Model {
                 let same_as = twins.of.get(id).cloned();
                 let main = same_as.as_ref().unwrap_or(id);
                 let repeats = twins.of_record(main);
-                let ta = self.stage(Stage::Ta, main, me, repeats);
+                let ta = self.stage(Stage::Ta, main, me, repeats, ta_round.revealed);
                 let ft = (ta.outcome == Outcome::Include)
-                    .then(|| self.stage(Stage::Ft, main, me, repeats));
+                    .then(|| self.stage(Stage::Ft, main, me, repeats, ft_round.revealed));
                 let mut article = name(&r.note);
                 if let Some(cite) = &r.cite {
                     cite.name(&mut article);
@@ -1009,12 +1535,19 @@ impl Model {
             })
             .collect();
         let prisma = Self::prisma(&sources, &reasons, &records);
+        let mut agreement = self.agreement(Stage::Ta, &ta_round, &twins);
+        agreement.extend(self.agreement(Stage::Ft, &ft_round, &twins));
         ScreeningView {
             title: self.title.clone(),
             me: me.to_owned(),
+            blind: self.blind,
             sources,
             reasons,
             records,
+            reviewers: self.reviewers(me, &ta_round, &ft_round),
+            ta: ta_round.view(),
+            ft: ft_round.view(),
+            agreement,
             prisma,
         }
     }
@@ -1110,27 +1643,30 @@ impl Model {
         Ok(())
     }
 
-    /// Checks a decision against the stage it is for: the full text is
-    /// only screened past the first stage, "missing" is only for the full
-    /// text, a full-text exclusion needs its reason, and a reason goes only
-    /// with an exclusion.
-    fn check_vote(&self, stage: Stage, rec: &str, vote: &Vote, repeats: &[String]) -> Result<()> {
-        let record = self.record(rec)?;
-        if record.dup {
+    /// Checks that `rec` (with its `repeats`) is screened at `stage`: a
+    /// live record that is not a duplicate, and at the full text one the
+    /// first stage let through, once that stage shows.
+    fn check_screened(&mut self, stage: Stage, rec: &str, repeats: &[String]) -> Result<()> {
+        if self.record(rec)?.dup {
             return Err(bad("a duplicate is not screened"));
         }
-        if stage == Stage::Ft {
-            let votes: Vec<&Vote> = self
-                .votes(Stage::Ta, rec, repeats)
-                .into_iter()
-                .map(|v| v.1)
-                .collect();
-            if outcome_of(&votes).0 != Outcome::Include {
-                return Err(bad("the record did not pass title and abstract"));
-            }
+        if self.twins().of.contains_key(rec) {
+            return Err(bad("the record repeats another"));
         }
+        if stage == Stage::Ft
+            && !(self.ta_open() && self.outcome(Stage::Ta, rec, repeats) == Outcome::Include)
+        {
+            return Err(bad("the record did not pass title and abstract"));
+        }
+        Ok(())
+    }
+
+    /// Checks a decision against the stage it is for: "missing" is only
+    /// for the full text, a full-text exclusion needs its reason, and a
+    /// reason goes only with an exclusion.
+    fn check_verdict(&self, stage: Stage, vote: &Vote) -> Result<()> {
         match vote.verdict {
-            Verdict::Missing if stage == Stage::Ta => Err(bad("only a full text can be missing")),
+            v if !v.fits(stage) => Err(bad("only a full text can be missing")),
             Verdict::Exclude => self.check_reason(&vote.reason, stage == Stage::Ta),
             _ if !vote.reason.is_empty() => Err(bad("a reason goes only with an exclusion")),
             _ => Ok(()),
@@ -1149,11 +1685,42 @@ impl Model {
             edits.insert(format!("d:{}:{}:{}", k.2, k.1.as_str(), k.0), None);
             self.decisions.remove(&k);
         }
+        for stage in [Stage::Ta, Stage::Ft] {
+            if self.settled.remove(&(rec.to_owned(), stage)).is_some() {
+                edits.insert(format!("z:{}:{rec}", stage.as_str()), None);
+            }
+        }
+    }
+
+    /// Whether `op` may move the outcomes of the first stage or who
+    /// finished it, so that whether it shows must be asked again: any
+    /// change but those of the full text alone, a settlement (it moves
+    /// outcomes, never whether they show), and words.
+    fn moves_ta_round(op: &ScreeningOp) -> bool {
+        !matches!(
+            op,
+            ScreeningOp::Decide {
+                stage: Stage::Ft,
+                ..
+            } | ScreeningOp::Finish {
+                stage: Stage::Ft,
+                ..
+            } | ScreeningOp::Resolve { .. }
+                | ScreeningOp::SetName { .. }
+                | ScreeningOp::SetTitle { .. }
+                | ScreeningOp::AddReason { .. }
+                | ScreeningOp::SetReason { .. }
+                | ScreeningOp::MoveReason { .. }
+                | ScreeningOp::SetSource { .. }
+        )
     }
 
     /// Checks one op against the screening as the earlier ops left it,
     /// then records it in the model and in `edits`.
     fn apply(&mut self, op: &ScreeningOp, edits: &mut Edits) -> Result<()> {
+        if Self::moves_ta_round(op) {
+            self.ta_open = None;
+        }
         match op {
             ScreeningOp::SetTitle { title } => {
                 check_label(Self::NAME, title, MAX_SCREENING_TITLE, "title")?;
@@ -1231,12 +1798,10 @@ impl Model {
                             verdict: *v,
                             reason: reason.clone(),
                         };
-                        if self.twins().of.contains_key(record) {
-                            return Err(bad("the record repeats another"));
-                        }
                         let repeats = self.twins().of_record(record).to_vec();
-                        self.check_vote(*stage, record, &vote, &repeats)?;
-                        edits.insert(key, Some(vote.json()?));
+                        self.check_screened(*stage, record, &repeats)?;
+                        self.check_verdict(*stage, &vote)?;
+                        edits.insert(key, Some(vote.json("", "")?));
                         self.decisions.insert(place, vote);
                     }
                     None => {
@@ -1252,6 +1817,36 @@ impl Model {
                     }
                 }
             }
+            ScreeningOp::SetBlind { blind } => {
+                edits.insert("blind".into(), blind.then(|| "true".to_owned()));
+                self.blind = *blind;
+            }
+            ScreeningOp::SetName { name, reviewer } => {
+                if !valid_id(reviewer) {
+                    return Err(bad("unknown reviewer"));
+                }
+                check_label(Self::NAME, name, MAX_REVIEWER_NAME, "reviewer name")?;
+                let key = format!("v:{reviewer}:name");
+                if name.trim().is_empty() {
+                    edits.insert(key, None);
+                    self.names.remove(reviewer);
+                } else {
+                    edits.insert(key, Some(json_str(name)));
+                    self.names.insert(reviewer.clone(), name.clone());
+                }
+            }
+            ScreeningOp::Finish {
+                stage,
+                done,
+                reviewer,
+            } => self.finish(*stage, *done, reviewer, edits)?,
+            ScreeningOp::Resolve {
+                stage,
+                record,
+                verdict,
+                reason,
+                reviewer,
+            } => self.resolve(*stage, record, verdict.as_ref(), reason, reviewer, edits)?,
             ScreeningOp::MarkDuplicate { record, duplicate } => {
                 self.record(record)?;
                 let key = format!("r:{record}:dup");
@@ -1390,6 +1985,95 @@ impl Model {
                 self.twins = None;
             }
         }
+        Ok(())
+    }
+
+    /// Reviewer `who` finished `stage` (`done`) or takes it back. Finishing
+    /// asks that every record of the stage be decided, and the full text
+    /// that the first stage show.
+    fn finish(&mut self, stage: Stage, done: bool, who: &str, edits: &mut Edits) -> Result<()> {
+        if !valid_id(who) {
+            return Err(bad("unknown reviewer"));
+        }
+        let key = format!("f:{who}:{}", stage.as_str());
+        let place = (who.to_owned(), stage);
+        if !done {
+            edits.insert(key, None);
+            self.finished.remove(&place);
+            return Ok(());
+        }
+        if stage == Stage::Ft && !self.ta_open() {
+            return Err(bad("the title and abstract stage is not finished"));
+        }
+        let left = self.with_round(stage, |r| {
+            r.records.len() - r.decided.get(who).copied().unwrap_or_default()
+        });
+        if left.is_none_or(|n| n > 0) {
+            return Err(bad("decide every record of the stage first"));
+        }
+        edits.insert(key, Some("true".into()));
+        self.finished.insert(place);
+        Ok(())
+    }
+
+    /// Settles the disagreement on `rec` at `stage` with `verdict` (and
+    /// its `reason`), kept as settled by `who`; no verdict takes the
+    /// settlement back. A settlement needs a disagreement the stage
+    /// shows, and follows the rules of any decision there.
+    fn resolve(
+        &mut self,
+        stage: Stage,
+        rec: &str,
+        verdict: Option<&Verdict>,
+        reason: &str,
+        who: &str,
+        edits: &mut Edits,
+    ) -> Result<()> {
+        if !valid_id(who) {
+            return Err(bad("unknown reviewer"));
+        }
+        let repeats = self.twins().of_record(rec).to_vec();
+        self.check_screened(stage, rec, &repeats)?;
+        let key = format!("z:{}:{rec}", stage.as_str());
+        let Some(verdict) = verdict else {
+            edits.insert(key, None);
+            self.settled.remove(&(rec.to_owned(), stage));
+            // A settlement left on a repeat counted for this record, so
+            // taking it back here takes that one back too.
+            for r in repeats {
+                edits.insert(format!("z:{}:{r}", stage.as_str()), None);
+                self.settled.remove(&(r, stage));
+            }
+            return Ok(());
+        };
+        let vote = Vote {
+            verdict: *verdict,
+            reason: reason.to_owned(),
+        };
+        self.check_verdict(stage, &vote)?;
+        // An open screening shows every stage that `check_screened` let
+        // through, so only a blind one asks whether the round shows.
+        let open = !self.blind
+            || match stage {
+                Stage::Ta => self.ta_open(),
+                Stage::Ft => self.with_round(stage, |r| r.revealed).unwrap_or(false),
+            };
+        if !open {
+            return Err(bad("the stage is not finished by every reviewer"));
+        }
+        let votes = self.votes(stage, rec, &repeats);
+        let all: Vec<&Vote> = votes.iter().map(|v| v.1).collect();
+        if outcome_of(&all).0 != Outcome::Conflict {
+            return Err(bad("the reviewers do not disagree"));
+        }
+        let on = fingerprint(&votes);
+        edits.insert(key, Some(vote.json(who, &on)?));
+        let settlement = Settlement {
+            vote,
+            by: who.to_owned(),
+            on,
+        };
+        self.settled.insert((rec.to_owned(), stage), settlement);
         Ok(())
     }
 
@@ -1935,8 +2619,14 @@ impl Workspace {
             .iter()
             .cloned()
             .map(|mut op| {
-                if let ScreeningOp::Decide { reviewer, .. } = &mut op {
-                    reviewer.clone_from(&me);
+                // Decisions, names, finished stages and settlements are
+                // always this vault's own.
+                match &mut op {
+                    ScreeningOp::Decide { reviewer, .. }
+                    | ScreeningOp::SetName { reviewer, .. }
+                    | ScreeningOp::Finish { reviewer, .. }
+                    | ScreeningOp::Resolve { reviewer, .. } => reviewer.clone_from(&me),
+                    _ => {}
                 }
                 op
             })
@@ -2297,13 +2987,19 @@ mod tests {
         Model::read(&stored(&edits)).view(me, |_| MatrixArticle::default())
     }
 
-    #[test]
-    fn two_reviewers_who_disagree_hold_the_record_back() {
-        let mut ops = base();
+    /// `ops` with ana and rui disagreeing on record `a` at the first
+    /// stage and both letting `b` through.
+    fn split_on_a(mut ops: Vec<ScreeningOp>) -> Vec<ScreeningOp> {
         ops.push(decide("ana", Stage::Ta, "a", Some(Verdict::Include), ""));
         ops.push(decide("rui", Stage::Ta, "a", Some(Verdict::Exclude), "pop"));
         ops.push(decide("ana", Stage::Ta, "b", Some(Verdict::Include), ""));
         ops.push(decide("rui", Stage::Ta, "b", Some(Verdict::Include), ""));
+        ops
+    }
+
+    #[test]
+    fn two_reviewers_who_disagree_hold_the_record_back() {
+        let mut ops = split_on_a(base());
         let v = view(&ops, "ana");
         assert_eq!(v.records[0].ta.outcome, Outcome::Conflict);
         assert_eq!(v.records[0].ta.voters, 2);
@@ -2322,6 +3018,300 @@ mod tests {
         // A record in conflict cannot go on to its full text.
         ops.push(decide("ana", Stage::Ft, "a", Some(Verdict::Include), ""));
         assert!(built::<Model>(&ops).is_err());
+    }
+
+    /// Reviewer `who` finished `stage`, or takes it back.
+    fn finish(who: &str, stage: Stage, done: bool) -> ScreeningOp {
+        ScreeningOp::Finish {
+            stage,
+            done,
+            reviewer: who.into(),
+        }
+    }
+
+    /// `who` settles the disagreement on `record` at `stage`.
+    fn resolve(
+        who: &str,
+        stage: Stage,
+        record: &str,
+        v: Option<Verdict>,
+        why: &str,
+    ) -> ScreeningOp {
+        ScreeningOp::Resolve {
+            stage,
+            record: record.into(),
+            verdict: v,
+            reason: why.into(),
+            reviewer: who.into(),
+        }
+    }
+
+    /// The example screening made blind, with ana and rui disagreeing on
+    /// record `a` and both letting `b` through.
+    fn blind_pair() -> Vec<ScreeningOp> {
+        let mut ops = base();
+        ops.push(ScreeningOp::SetBlind { blind: true });
+        split_on_a(ops)
+    }
+
+    #[test]
+    fn a_blind_stage_shows_the_disagreements_only_once_both_finished() {
+        let mut ops = blind_pair();
+        // Before anyone finished, each sees only their own decision: the
+        // outcomes, the disagreement and the counts wait.
+        let v = view(&ops, "ana");
+        assert!(v.blind && !v.ta.revealed);
+        let a = &v.records[0].ta;
+        assert!(a.hidden && a.votes.is_empty());
+        assert_eq!(a.outcome, Outcome::Pending);
+        // Not even how many others decided shows: only ana's own decision.
+        assert_eq!(a.voters, 1);
+        assert_eq!(view(&ops, "eva").records[0].ta.voters, 0);
+        assert_eq!(a.mine.as_ref().map(|m| m.verdict), Some(Verdict::Include));
+        assert_eq!((v.prisma.ta_pending, v.prisma.sought), (2, 0));
+        assert!(v.agreement.is_empty());
+        // No full text before the first stage shows.
+        let mut early = ops.clone();
+        early.push(decide("ana", Stage::Ft, "b", Some(Verdict::Include), ""));
+        assert!(built::<Model>(&early).is_err());
+        // One reviewer finished is not enough.
+        ops.push(finish("ana", Stage::Ta, true));
+        assert!(!view(&ops, "rui").ta.revealed);
+        ops.push(finish("rui", Stage::Ta, true));
+        let v = view(&ops, "rui");
+        assert!(v.ta.revealed);
+        let a = &v.records[0].ta;
+        assert_eq!(a.outcome, Outcome::Conflict);
+        assert!(!a.hidden && !a.resolved);
+        let who: Vec<(&str, Verdict)> = a
+            .votes
+            .iter()
+            .map(|x| (x.reviewer.as_str(), x.verdict))
+            .collect();
+        assert_eq!(who, [("ana", Verdict::Include), ("rui", Verdict::Exclude)]);
+        assert_eq!(v.records[1].ta.outcome, Outcome::Include);
+        assert!(
+            v.records[1].ta.votes.is_empty(),
+            "an agreement needs no side by side"
+        );
+        // Agreeing on one record of two, with ana including both: kappa 0.
+        assert_eq!(v.agreement.len(), 1);
+        let k = &v.agreement[0];
+        assert_eq!(
+            (k.a.as_str(), k.b.as_str(), k.records, k.agreed),
+            ("ana", "rui", 2, 1)
+        );
+        assert!(k.kappa.is_some_and(|x| x.abs() < 1e-9));
+        let names: Vec<(&str, u32, bool)> = v
+            .reviewers
+            .iter()
+            .map(|r| (r.id.as_str(), r.ta.decided, r.ta.finished))
+            .collect();
+        assert_eq!(names, [("ana", 2, true), ("rui", 2, true)]);
+        // The full text now opens for the record both let through.
+        assert_eq!(v.ft.records, 1);
+        ops.push(decide("ana", Stage::Ft, "b", Some(Verdict::Include), ""));
+        assert!(built::<Model>(&ops).is_ok());
+    }
+
+    #[test]
+    fn finishing_asks_every_record_decided() {
+        let mut ops = base();
+        ops.push(ScreeningOp::SetBlind { blind: true });
+        ops.push(decide("ana", Stage::Ta, "a", Some(Verdict::Include), ""));
+        ops.push(finish("ana", Stage::Ta, true));
+        assert!(built::<Model>(&ops).is_err(), "record b is still to decide");
+        ops.pop();
+        ops.push(decide("ana", Stage::Ta, "b", Some(Verdict::Maybe), ""));
+        ops.push(finish("ana", Stage::Ta, true));
+        // Alone, a blind screening never shows: it waits for the second.
+        let v = view(&ops, "ana");
+        assert!(!v.ta.revealed && v.records[0].ta.hidden);
+        // The full text cannot be finished before the first stage shows.
+        ops.push(finish("ana", Stage::Ft, true));
+        assert!(built::<Model>(&ops).is_err());
+        ops.pop();
+        // Taking the finish back is always allowed; opening the screening
+        // shows everything.
+        ops.push(finish("ana", Stage::Ta, false));
+        ops.push(ScreeningOp::SetBlind { blind: false });
+        let v = view(&ops, "ana");
+        assert!(v.ta.revealed && !v.blind);
+        assert_eq!(v.records[0].ta.outcome, Outcome::Include);
+        assert!(!v.reviewers[0].ta.finished);
+    }
+
+    #[test]
+    fn a_new_search_hides_a_blind_stage_until_its_records_are_decided() {
+        let mut ops = blind_pair();
+        ops.push(finish("ana", Stage::Ta, true));
+        ops.push(finish("rui", Stage::Ta, true));
+        ops.push(source("t", 1));
+        ops.push(rec("c", "note-c", "t"));
+        let v = view(&ops, "ana");
+        assert!(!v.ta.revealed && v.records[0].ta.hidden);
+        assert_eq!(v.ta.records, 3);
+        for who in ["ana", "rui"] {
+            ops.push(decide(who, Stage::Ta, "c", Some(Verdict::Exclude), ""));
+        }
+        assert!(
+            view(&ops, "ana").ta.revealed,
+            "both still finished, now with c"
+        );
+    }
+
+    #[test]
+    fn a_disagreement_the_stage_shows_can_be_settled_and_unsettled() {
+        let mut ops = blind_pair();
+        // Not while the stage is hidden.
+        let mut early = ops.clone();
+        early.push(resolve("ana", Stage::Ta, "a", Some(Verdict::Include), ""));
+        assert!(built::<Model>(&early).is_err());
+        ops.push(finish("ana", Stage::Ta, true));
+        ops.push(finish("rui", Stage::Ta, true));
+        // Not where the reviewers agree, nor against the stage's rules.
+        for bad_op in [
+            resolve("ana", Stage::Ta, "b", Some(Verdict::Exclude), ""),
+            resolve("ana", Stage::Ta, "a", Some(Verdict::Missing), ""),
+            resolve("ana", Stage::Ta, "a", Some(Verdict::Include), "pop"),
+            resolve("ana", Stage::Ta, "a", Some(Verdict::Exclude), "nope"),
+        ] {
+            let mut tried = ops.clone();
+            tried.push(bad_op);
+            assert!(built::<Model>(&tried).is_err());
+        }
+        ops.push(resolve("ana", Stage::Ta, "a", Some(Verdict::Include), ""));
+        let (_, edits) = built::<Model>(&ops).unwrap();
+        assert_eq!(
+            edits.get("z:ta:a").cloned().flatten().as_deref(),
+            Some(r#"{"v":"include","why":"","by":"ana","on":"ana=include/;rui=exclude/pop"}"#)
+        );
+        let v = view(&ops, "rui");
+        let a = &v.records[0].ta;
+        assert_eq!(
+            (a.outcome, a.resolved, a.votes.len()),
+            (Outcome::Include, true, 2)
+        );
+        assert_eq!(
+            v.ft.records, 2,
+            "the settled record goes on to its full text"
+        );
+        let p = &v.prisma;
+        assert_eq!((p.screened, p.ta_pending, p.sought), (2, 0, 2));
+        // The settlement taken back, the disagreement is open again.
+        ops.push(resolve("rui", Stage::Ta, "a", None, ""));
+        let v = view(&ops, "rui");
+        assert_eq!(v.records[0].ta.outcome, Outcome::Conflict);
+        assert!(!v.records[0].ta.resolved);
+    }
+
+    #[test]
+    fn kappa_takes_off_what_chance_alone_gives() {
+        use Verdict::{Exclude as E, Include as I, Maybe as M};
+        // 50 records: both include 20, both exclude 15, they split on 15.
+        let mut pairs = vec![(I, I); 20];
+        pairs.extend(vec![(I, E); 5]);
+        pairs.extend(vec![(E, I); 10]);
+        pairs.extend(vec![(E, E); 15]);
+        let k = kappa(&pairs).unwrap();
+        assert!((k - 0.4).abs() < 1e-9, "{k}");
+        assert!(kappa(&[(I, I), (E, E), (M, M)]).is_some_and(|k| (k - 1.0).abs() < 1e-9));
+        // Opposite on every record of two classes: as far below chance as
+        // can be.
+        assert!(kappa(&[(I, E), (E, I)]).is_some_and(|k| (k + 1.0).abs() < 1e-9));
+        assert!(kappa(&[]).is_none());
+        assert!(
+            kappa(&[(I, I), (I, I)]).is_none(),
+            "one class: chance agrees on all"
+        );
+    }
+
+    #[test]
+    fn a_reviewer_name_stays_on_one_line_and_can_be_taken_off() {
+        let name = |n: &str| ScreeningOp::SetName {
+            name: n.into(),
+            reviewer: "ana".into(),
+        };
+        let mut ops = base();
+        ops.push(name("Ana Lima"));
+        let v = view(&ops, "ana");
+        assert_eq!(v.reviewers.len(), 1);
+        assert_eq!(v.reviewers[0].name, "Ana Lima");
+        for bad_name in ["a\nb".to_owned(), "x".repeat(MAX_REVIEWER_NAME + 1)] {
+            let mut tried = ops.clone();
+            tried.push(name(&bad_name));
+            assert!(built::<Model>(&tried).is_err(), "{bad_name:?}");
+        }
+        ops.push(name("  "));
+        assert_eq!(view(&ops, "ana").reviewers[0].name, "");
+    }
+
+    #[test]
+    fn damaged_blind_entries_are_left_out() {
+        let pairs = [
+            ("blind", "\"yes\""),
+            ("f:ana:ta", "1"),
+            ("f:ana:zz", "true"),
+            ("z:ta:b", r#"{"v":"include"}"#),
+            ("z:zz:b", r#"{"v":"include","by":"ana"}"#),
+            ("z:ta:a", r#"{"v":"missing","by":"ana"}"#),
+            ("v:ana:name", "3"),
+        ];
+        let m = Model::read(&elements(&pairs));
+        assert!(!m.blind && m.finished.is_empty() && m.settled.is_empty() && m.names.is_empty());
+        // "Missing" is a settlement the full text can take.
+        let m = Model::read(&elements(&[("z:ft:a", r#"{"v":"missing","by":"ana"}"#)]));
+        assert!(m.settled.contains_key(&("a".to_owned(), Stage::Ft)));
+        // An exclusion whose reason was later removed from the list still
+        // reads, so it counts under "no reason" rather than vanishing.
+        let m = Model::read(&elements(&[(
+            "z:ft:a",
+            r#"{"v":"exclude","why":"gone","by":"ana"}"#,
+        )]));
+        let s = &m.settled[&("a".to_owned(), Stage::Ft)];
+        assert_eq!(
+            (s.vote.verdict, s.vote.reason.as_str()),
+            (Verdict::Exclude, "gone")
+        );
+    }
+
+    #[test]
+    fn a_settlement_holds_only_for_the_decisions_it_settled() {
+        // An open screening settles without asking whether a round shows.
+        let mut ops = split_on_a(base());
+        ops.push(resolve("ana", Stage::Ta, "a", Some(Verdict::Include), ""));
+        assert!(view(&ops, "ana").records[0].ta.resolved);
+        // Rui changes his mind: a new disagreement, which waits for the
+        // team again instead of taking the old settlement.
+        ops.push(decide("rui", Stage::Ta, "a", Some(Verdict::Maybe), ""));
+        let v = view(&ops, "ana");
+        let a = &v.records[0].ta;
+        assert_eq!((a.outcome, a.resolved), (Outcome::Conflict, false));
+        assert_eq!(v.ft.records, 1, "only b goes on to its full text");
+        // Back to the very decisions it settled, the settlement holds again.
+        ops.push(decide("rui", Stage::Ta, "a", Some(Verdict::Exclude), "pop"));
+        let a = &view(&ops, "ana").records[0].ta;
+        assert_eq!((a.outcome, a.resolved), (Outcome::Include, true));
+    }
+
+    #[test]
+    fn a_blind_stage_with_no_record_shows_once_everyone_finished_it() {
+        let mut ops = base();
+        ops.push(ScreeningOp::SetBlind { blind: true });
+        for who in ["ana", "rui"] {
+            for r in ["a", "b"] {
+                ops.push(decide(who, Stage::Ta, r, Some(Verdict::Exclude), ""));
+            }
+            ops.push(finish(who, Stage::Ta, true));
+        }
+        let v = view(&ops, "ana");
+        assert!(v.ta.revealed);
+        assert_eq!((v.ft.records, v.ft.revealed), (0, false));
+        // Nobody has a record to decide, so "finished" is all it takes.
+        ops.push(finish("ana", Stage::Ft, true));
+        assert!(!view(&ops, "ana").ft.revealed, "rui has not finished");
+        ops.push(finish("rui", Stage::Ft, true));
+        assert!(view(&ops, "ana").ft.revealed);
     }
 
     #[test]
@@ -2925,6 +3915,33 @@ mod tests {
     /// One invented RIS record.
     const RIS: &str =
         "TY  - JOUR\nTI  - Caminhada e glicemia\nAU  - Lima, Clara\nPY  - 2023\nER  - \n";
+
+    #[test]
+    fn a_settlement_through_the_workspace_is_the_vault_s_own() {
+        let (_d, mut w, id) = vault_with_a_screening();
+        w.screening_import(&id, "PubMed", "", RIS).unwrap();
+        let rec = w.screening_read(&id).unwrap().records[0].id.clone();
+        // Another member's decision, as a sync brings it in.
+        let theirs = decide("rui", Stage::Ta, &rec, Some(Verdict::Exclude), "");
+        w.apply_keyed_kept::<Model>(&id, &[theirs]).unwrap();
+        // This vault's own, whatever reviewer the request names.
+        let mine = decide("someoneelse", Stage::Ta, &rec, Some(Verdict::Include), "");
+        w.screening_apply(&id, &[mine]).unwrap();
+        let v = w.screening_read(&id).unwrap();
+        assert_eq!(v.records[0].ta.outcome, Outcome::Conflict);
+        let settle = resolve("someoneelse", Stage::Ta, &rec, Some(Verdict::Include), "");
+        w.screening_apply(&id, &[settle]).unwrap();
+        let me = w.reviewer();
+        let m = w.read_keyed::<Model>(&id).unwrap();
+        let s = &m.settled[&(rec, Stage::Ta)];
+        assert_eq!(s.by, me);
+        assert!(!m.settled.values().any(|s| s.by == "someoneelse"));
+        let v = w.screening_read(&id).unwrap();
+        assert_eq!(
+            (v.records[0].ta.outcome, v.records[0].ta.resolved),
+            (Outcome::Include, true)
+        );
+    }
 
     #[test]
     fn a_stored_change_is_not_refused_when_the_title_is_late() {

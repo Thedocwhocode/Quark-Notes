@@ -179,6 +179,10 @@ button.qn-mx-cell:hover { background: var(--md-sys-color-surface-container-high)
 .qn-sc-reason { flex: 1; min-width: 0; font: inherit; border: none; background: transparent; color: var(--md-sys-color-on-surface); padding: 6px 4px; }
 .qn-sc-reason:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 2px; border-radius: 6px; }
 .qn-sc-add { display: flex; align-items: center; gap: 8px; }
+.qn-sc-stagebar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 8px; padding: 8px 12px; border-radius: 12px; background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
+.qn-sc-stagebar > span { flex: 1; min-width: 200px; }
+.qn-sc-heading { margin: 12px 0 0; font-size: 15px; font-weight: 600; color: var(--md-sys-color-on-surface); }
+.qn-sc-votes { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; color: var(--md-sys-color-on-surface-variant); }
 .qn-sc-prisma { display: grid; grid-template-columns: max-content minmax(220px, 380px) 32px minmax(200px, 300px); gap: 12px 8px; align-items: center; color: var(--md-sys-color-on-surface); }
 .qn-sc-phase { font-weight: 700; font-size: 13px; color: var(--md-sys-color-primary); writing-mode: horizontal-tb; }
 .qn-sc-box { border: 1.5px solid var(--md-sys-color-outline); border-radius: 8px; padding: 8px 12px; background: var(--md-sys-color-surface); font-size: 14px; }

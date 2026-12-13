@@ -1,7 +1,9 @@
 //! The screening of a systematic review (phase 16, deliverable 3): two
 //! searches imported with their duplicates left out, each record decided by
 //! title and abstract and then by full text, and the PRISMA 2020 counts
-//! that always close, kept across a restart and drawn as a diagram.
+//! that always close, kept across a restart and drawn as a diagram; and
+//! (3b) the blind screening, whose names, finished stages and settlements
+//! are always this vault's own.
 
 mod common;
 
@@ -108,6 +110,23 @@ fn decided(ws: &mut Workspace) -> (String, ScreeningView) {
     decide_all(ws, &id);
     let v = ws.screening_read(&id).unwrap();
     (id, v)
+}
+
+/// Decides every record by title and abstract: two out and four
+/// through.
+fn decide_ta(ws: &mut Workspace, id: &str) {
+    let v = ws.screening_read(id).unwrap();
+    let ops: Vec<Value> = v
+        .records
+        .iter()
+        .filter(|r| !r.duplicate)
+        .map(|r| {
+            let out = ["Natação e asma", "Leitura e memória"].contains(&r.article.title.as_str());
+            let verdict = if out { "exclude" } else { "include" };
+            json!({"op": "decide", "stage": "ta", "record": r.id, "verdict": verdict})
+        })
+        .collect();
+    ws.screening_apply(id, &changes(Value::Array(ops))).unwrap();
 }
 
 /// Decides every record: by title and abstract, two out (one with a
@@ -600,4 +619,47 @@ fn a_doi_filled_in_the_library_tells_a_new_doi_apart() {
         )
         .unwrap();
     assert_eq!((r.added, r.duplicates), (0, 1));
+}
+
+#[test]
+fn blind_names_finishes_and_settlements_are_the_vault_s_own() {
+    let (_d, mut ws) = fresh();
+    let id = review(&mut ws);
+    ws.screening_apply(
+        &id,
+        &changes(json!([
+            {"op": "setBlind", "blind": true},
+            {"op": "setName", "name": "Clara", "reviewer": "someoneelse"},
+        ])),
+    )
+    .unwrap();
+    decide_ta(&mut ws, &id);
+    ws.screening_apply(
+        &id,
+        &changes(json!([{"op": "finish", "stage": "ta", "done": true, "reviewer": "someoneelse"}])),
+    )
+    .unwrap();
+    let v = ws.screening_read(&id).unwrap();
+    assert_eq!(v.reviewers.len(), 1);
+    let me = &v.reviewers[0];
+    assert_eq!((me.id.as_str(), me.name.as_str()), (v.me.as_str(), "Clara"));
+    assert_eq!((me.ta.decided, me.ta.finished), (6, true));
+    // Alone in a blind screening: nothing shows, and the full text and a
+    // settlement wait for a second reviewer.
+    assert!(v.blind && !v.ta.revealed);
+    assert!(v.records.iter().all(|r| r.ta.hidden && r.ft.is_none()));
+    assert_eq!(v.prisma.ta_pending, v.prisma.screened);
+    let walk = record(&v, "Caminhada e glicemia");
+    for op in [
+        json!({"op": "decide", "stage": "ft", "record": walk, "verdict": "include"}),
+        json!({"op": "resolve", "stage": "ta", "record": walk, "verdict": "include"}),
+    ] {
+        assert!(ws.screening_apply(&id, &changes(json!([op]))).is_err());
+    }
+    // Opened again, every outcome shows.
+    ws.screening_apply(&id, &changes(json!([{"op": "setBlind", "blind": false}])))
+        .unwrap();
+    let v = ws.screening_read(&id).unwrap();
+    assert!(v.ta.revealed && v.records.iter().all(|r| !r.ta.hidden));
+    assert_eq!(v.prisma.sought, 4);
 }

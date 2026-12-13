@@ -161,16 +161,28 @@ interface ScreeningVote {
   reason: string;
 }
 
+/** One reviewer's decision shown next to the others' when they disagree. */
+interface ScreeningReviewerVote extends ScreeningVote {
+  reviewer: string;
+}
+
 /** Where a record stands at one stage, all reviewers taken together. */
 export type ScreeningOutcome = "pending" | "include" | "exclude" | "maybe" | "missing" | "conflict";
 
 /** One stage of one record: this reviewer's decision, what all the
- * decisions come to, the agreed reason of an exclusion and how many decided. */
+ * decisions come to (or the settlement of a disagreement, `resolved`), the
+ * agreed reason of an exclusion and how many decided. In a blind stage not
+ * yet finished by every reviewer, `hidden` withholds the outcome (shown
+ * as pending). `votes` puts every decision side by side when they
+ * disagree and the stage shows. */
 export interface ScreeningStageState {
   mine: ScreeningVote | null;
   outcome: ScreeningOutcome;
   reason: string;
   voters: number;
+  resolved: boolean;
+  hidden: boolean;
+  votes: ScreeningReviewerVote[];
 }
 
 /** One record to screen: the library article it is for, the searches that
@@ -233,19 +245,58 @@ export interface Prisma {
   included: number;
 }
 
+/** One reviewer's progress at one stage. */
+interface ScreeningReviewerStage {
+  decided: number;
+  finished: boolean;
+}
+
+/** One reviewer of a screening and the name they go by (empty: none). */
+export interface ScreeningReviewer {
+  id: string;
+  name: string;
+  ta: ScreeningReviewerStage;
+  ft: ScreeningReviewerStage;
+}
+
+/** One stage as a whole: how many records it screens, and whether its
+ * outcomes show (always, unless blind and not finished by every reviewer). */
+interface ScreeningRound {
+  records: number;
+  revealed: boolean;
+}
+
+/** How far two reviewers agree at one stage: Cohen's kappa over the
+ * records both decided (null when it cannot be worked out). */
+interface ScreeningAgreement {
+  stage: ScreeningStage;
+  a: string;
+  b: string;
+  records: number;
+  agreed: number;
+  kappa: number | null;
+}
+
 /** A whole screening; `me` is this vault's reviewer id. */
 export interface ScreeningView {
   title: string;
   me: string;
+  blind: boolean;
   sources: ScreeningSource[];
   reasons: ScreeningReason[];
   records: ScreeningRecord[];
+  reviewers: ScreeningReviewer[];
+  ta: ScreeningRound;
+  ft: ScreeningRound;
+  agreement: ScreeningAgreement[];
   prisma: Prisma;
 }
 
 /** One change to a screening a window may make. Searches and records come
  * only from an import, so no window can change what the diagram counts. A
- * `decide` without `verdict` takes the decision back. */
+ * `decide` without `verdict` takes the decision back, as a `resolve`
+ * without one takes a settlement back. Decisions, names, finished stages
+ * and settlements are always this vault's reviewer's. */
 export type ScreeningOp =
   | { op: "setTitle"; title: string }
   | { op: "addReason"; id: string; label: string; after?: string }
@@ -255,7 +306,11 @@ export type ScreeningOp =
   | { op: "decide"; stage: ScreeningStage; record: string; verdict?: ScreeningVerdict; reason?: string }
   | { op: "markDuplicate"; record: string; duplicate: boolean }
   | { op: "setSource"; id: string; name: string; date?: string }
-  | { op: "removeSource"; id: string };
+  | { op: "removeSource"; id: string }
+  | { op: "setBlind"; blind: boolean }
+  | { op: "setName"; name: string }
+  | { op: "finish"; stage: ScreeningStage; done: boolean }
+  | { op: "resolve"; stage: ScreeningStage; record: string; verdict?: ScreeningVerdict; reason?: string };
 
 /** What importing a search's file did. */
 export interface ScreeningImport {
