@@ -13,7 +13,7 @@ export interface Folder {
   color: string | null;
 }
 
-export type NoteKind = "doc" | "canvas" | "table" | "mindmap" | "dashboard" | "code" | "matrix" | "screening";
+export type NoteKind = "doc" | "canvas" | "table" | "mindmap" | "dashboard" | "code" | "matrix" | "screening" | "manuscript";
 
 /** What a column of a table note holds (phase 11). */
 export type ColumnType = "text" | "number" | "date" | "select" | "check";
@@ -359,6 +359,51 @@ export interface ScreeningLabels {
   conflict: string;
   pending: string;
   yes: string;
+}
+
+/** How a manuscript section's note stands (phase 17): readable, in the
+ * trash, gone from this device, or not a text note. Only a ready section
+ * goes into the export. */
+type SectionState = "ready" | "trashed" | "missing" | "notText";
+
+/** One section of a manuscript: the text note it is, its level (1 is a
+ * chapter, up to 3), its word goal (0: none) and, read from the note, its
+ * title and words. */
+export interface ManuscriptSection {
+  id: string;
+  note: string;
+  depth: number;
+  goal: number;
+  title: string;
+  words: number;
+  state: SectionState;
+}
+
+/** A whole manuscript: name, word goal (0: none), the words of every
+ * readable section, and the sections in order. */
+export interface ManuscriptView {
+  title: string;
+  goal: number;
+  words: number;
+  sections: ManuscriptSection[];
+}
+
+/** One change to a manuscript. `after` places a section after another;
+ * without it, the section goes first. */
+export type ManuscriptOp =
+  | { op: "setTitle"; title: string }
+  | { op: "setGoal"; words: number }
+  | { op: "addSection"; id: string; note: string; after?: string; depth?: number }
+  | { op: "moveSection"; id: string; after?: string }
+  | { op: "setDepth"; id: string; depth: number }
+  | { op: "setSectionGoal"; id: string; words: number }
+  | { op: "removeSection"; id: string };
+
+/** Where an exported manuscript went, and how many sections were left
+ * out because their note could not be read. */
+export interface ManuscriptSaved {
+  path: string;
+  skipped: number;
 }
 
 /** One node of a mind map; `parent` is null only for the central idea. */

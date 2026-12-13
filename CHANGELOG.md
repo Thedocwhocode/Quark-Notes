@@ -9,6 +9,31 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.93] - 2026-12-13
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **A tese em capítulos.** "Novo manuscrito", na lista de notas, abre o sumário de uma tese, dissertação ou artigo: cada capítulo, seção ou subseção é uma nota de texto sua, e o manuscrito guarda a ordem, o nível de cada uma e as metas. O texto continua onde sempre esteve, nas notas, com o editor, o histórico e a sincronização de sempre. É como um fichário de argolas: cada capítulo é um maço de folhas, e o fichário só guarda as divisórias na ordem, com a meta de páginas anotada a lápis em cada uma.
+- **Capítulo novo ou nota que você já escreveu.** "Novo capítulo" pede o título e cria a nota na pasta do manuscrito, já com o título no topo, no fim do sumário. "Incluir notas" lista as notas de texto que ainda não estão no manuscrito, para você marcar; elas entram na ordem em que foram marcadas.
+- **Mova, suba e desça de nível.** As setas trocam a posição de uma seção; os botões de recuo fazem um capítulo virar seção (e subseção) ou voltar a ser capítulo, até três níveis. "Tirar do manuscrito" só tira a divisória: a nota continua na lista.
+- **Meta de palavras no todo e em cada seção.** "Meta" define quantas palavras o manuscrito deve ter, e a bandeira de cada seção define a dela. O topo mostra as palavras do todo, a meta e uma barra de quanto falta; cada seção mostra as suas. As palavras contadas são as do texto, sem os blocos de código e de fórmulas. A meta aceita "80.000" escrito do jeito brasileiro.
+- **Um arquivo só, na ordem.** "Exportar .md" junta os capítulos em ordem num arquivo Markdown na pasta Downloads, e cada título desce ao nível da seção (o "# Métodos" de uma seção vira "## Métodos"). Uma seção cuja nota foi para a lixeira aparece marcada no sumário, fica fora do arquivo, e o aviso diz quantas ficaram de fora.
+
+#### Limites conhecidos
+
+- As fotos de cada versão do manuscrito (antes da qualificação, depois da revisão) e a comparação entre duas fotos vêm na próxima entrega (1b). A saída em PDF no modo ABNT e em DOCX vêm nas entregas 2 e 3.
+- A sincronização muda de protocolo (22): o servidor e todos os aparelhos precisam ser atualizados juntos, porque uma versão anterior leria o manuscrito como uma nota de texto vazia.
+- Ao exportar, os títulos de cada capítulo descem de nível conforme a posição dele no sumário. Isso vale para títulos com `#`; um título sublinhado com `===` ou `---` fica no nível em que foi escrito.
+
+### Adicionado
+
+- `crates/qn-core/src/manuscript.rs`: nota nova `manuscript` no mapa de elementos, um valor por campo (`title`, `goal`, `s:<id>:note`, `s:<id>:rank`, `s:<id>:depth`, `s:<id>:goal`, `s:<id>:gone`), então dois aparelhos que movem seções diferentes ficam com os dois movimentos. Operações `SetTitle`, `SetGoal`, `AddSection`, `MoveSection`, `SetDepth`, `SetSectionGoal` e `RemoveSection` (só a lápide é gravada, como na matriz); recusas para id de nota inválido, nota repetida, nível fora de 1 a 3, meta acima de `MAX_WORD_GOAL` e mais de `MAX_MANUSCRIPT_SECTIONS` seções; a leitura é tolerante (nível ou meta estragados viram 1 e 0). `word_count` conta as palavras fora dos blocos de código e de fórmula; `deepen_headings` desce os títulos ATX fora dos blocos, até `######`. `Workspace::manuscript_read` lê o título e as palavras de cada nota e diz se ela está pronta, na lixeira, sumida ou não é de texto (`SectionState`); `manuscript_apply` recusa como seção uma nota que não é de texto, está na lixeira ou é o próprio manuscrito; `manuscript_add_chapter` confere tudo antes (rodada de teste com a nota provisória), cria a nota de texto na pasta do manuscrito com `# Título` e a liga, e manda a nota para a lixeira se a ligação falhar; `manuscript_export` junta as seções legíveis e conta as que ficaram de fora. 8 testes de unidade e 6 de integração (contagem que sobrevive a um reinício, recusas que não gravam nada, lixeira e nota apagada, exportação em ordem, capítulo novo na pasta certa, dois aparelhos na mesma seção).
+- `qn-store`: `NoteKind::Manuscript` (e na lista de tipos do SQL). `qn-sync-proto`: protocolo 22.
+- Desktop: comandos `manuscript_read`, `manuscript_apply`, `manuscript_add_chapter` e `manuscript_save` (grava em Downloads com `save_titled` e devolve o caminho e quantas seções ficaram de fora); `note_create` aceita `manuscript`. 1 teste em `src-tauri/tests/backend.rs` com o formato que a janela lê.
+- Janela: `manuscript/ManuscriptEditor.tsx` (sumário, metas, exportação e avisos), `manuscript/Dialogs.tsx` (meta e capítulo novo), `manuscript/NotePicker.tsx` (incluir notas na ordem marcada) e `manuscript/model.ts` (as mudanças como o cofre as guarda, movimentos, níveis e a leitura da meta com separador de milhar). Tipos `ManuscriptView`, `ManuscriptSection`, `ManuscriptOp`, `SectionState` e `ManuscriptSaved`; frases em `manuscript.json` nos quatro idiomas; o tipo novo na lista de notas, na caixa de entrada e no playground. O capítulo novo só é criado depois que as mudanças da tela foram gravadas, e entra depois da última seção de então. 9 testes do modelo e 10 do editor.
+
 ## [v0.9.92] - 2026-12-13
 
 ### Em linguagem simples

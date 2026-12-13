@@ -136,6 +136,10 @@ impl Workspace {
                 content.body =
                     crate::screening::screening_summary(&self.doc(id)?.canvas_elements()).2;
             }
+            qn_store::NoteKind::Manuscript => {
+                content.body =
+                    crate::manuscript::manuscript_summary(&self.doc(id)?.canvas_elements()).2;
+            }
             _ => {}
         }
         let (doc, _) = self.note_doc(id)?;

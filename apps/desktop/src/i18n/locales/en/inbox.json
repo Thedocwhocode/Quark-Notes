@@ -10,6 +10,7 @@
   "code_title": "{{title}} (code)",
   "matrix_title": "{{title}} (matrix)",
   "screening_title": "{{title}} (screening)",
+  "manuscript_title": "{{title}} (manuscript)",
   "from": "From: {{name}} · fingerprint {{fingerprint}}",
   "unnamed": "unnamed person",
   "reader": "Viewer",

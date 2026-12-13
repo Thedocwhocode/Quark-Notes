@@ -14,6 +14,8 @@
   "new_matrix_hint": "新建提取矩阵（每行一篇文章，每列一个变量，每个单元格附页码和原文摘录）",
   "new_screening": "新建筛选",
   "new_screening_hint": "新建系统综述筛选（导入的检索、重复、两阶段决定和 PRISMA 2020 流程图）",
+  "new_manuscript": "新建书稿",
+  "new_manuscript_hint": "新建论文或文章书稿（章节各自成为笔记，字数目标，导出全文）",
   "untitled": "无标题",
   "by_meaning": "按语义",
   "in_pdf_page": "PDF 第 {{page}} 页",

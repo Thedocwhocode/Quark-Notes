@@ -34,6 +34,8 @@ function yours(t: I18n["t"], kind: string): string {
       return t("playground:yours_matrix");
     case "screening":
       return t("playground:yours_screening");
+    case "manuscript":
+      return t("playground:yours_manuscript");
     default:
       return t("playground:yours_doc");
   }

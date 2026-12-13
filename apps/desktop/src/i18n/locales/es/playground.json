@@ -16,6 +16,7 @@
   "yours_code": "El código de la nota, tal como lo escribiste.",
   "yours_matrix": "El título, las variables y lo que extrajiste de cada artículo, con página y fragmento. Los artículos quedan en sus propias notas.",
   "yours_screening": "El título, las búsquedas (nombre, día y cuántos registros), los motivos de exclusión y las decisiones de cada revisor. Los artículos quedan en sus propias notas.",
+  "yours_manuscript": "El título, la meta de palabras y, de cada sección, qué nota es, su nivel y su meta. El texto de los capítulos queda en sus propias notas.",
   "empty": "(nota vacía)",
   "server": "Lo que recibe el servidor",
   "held_read_only": "Esta nota se compartió contigo solo para leer: no envías nada por ella.",

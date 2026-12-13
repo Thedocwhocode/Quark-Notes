@@ -118,6 +118,7 @@ Para quem vive de artigos: a aba Científico transforma uma pasta numa bibliotec
 - **Matriz de extração**: uma linha por artigo e uma coluna por variável, cada resposta pode levar a página e o trecho que a sustentam; exporta para CSV e planilha.
 - **Triagem de revisão sistemática**: importa as buscas das bases (RIS, BibTeX, CSL-JSON), tira os duplicados, decide por título e resumo e depois pelo texto completo, com motivo, e desenha o diagrama PRISMA 2020 com contas que fecham; dois revisores triam às cegas, com as divergências lado a lado, a resolução da equipe e o kappa de Cohen; exporta em SVG e CSV.
 - **Revisão espaçada dos destaques**: um destaque do PDF vira cartão num clique, e a aba Revisão o traz de volta na hora certa, com a agenda do algoritmo FSRS e a sua resposta (Esqueci, Difícil, Bom, Fácil) decidindo quando ele volta.
+- **Manuscrito em capítulos**: a tese ou o artigo como um sumário de notas, uma por capítulo, seção ou subseção, cada uma com as suas palavras contadas e uma meta, e a meta do todo numa barra; exporta tudo em ordem num só arquivo Markdown.
 
 ## Compartilhe sem entregar a chave do cofre
 

@@ -1,5 +1,5 @@
 // The toolbar of the editors of a literature review's notes (extraction
-// matrix, screening): the note's title, edited in place, the editor's own
+// matrix, screening) and of the manuscript: the note's title, edited in place, the editor's own
 // buttons, and the buttons that share the note or open the playground.
 //
 // Analogy: the spine label of a binder, with the binder's own tabs beside

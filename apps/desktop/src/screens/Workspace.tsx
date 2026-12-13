@@ -71,6 +71,9 @@ const MatrixEditor = lazy(() => import("../matrix/MatrixEditor").then((m) => ({ 
 const ScreeningEditor = lazy(() =>
   import("../screening/ScreeningEditor").then((m) => ({ default: m.ScreeningEditor })),
 );
+const ManuscriptEditor = lazy(() =>
+  import("../manuscript/ManuscriptEditor").then((m) => ({ default: m.ManuscriptEditor })),
+);
 const CodeEditor = lazy(() => import("../code/CodeEditor").then((m) => ({ default: m.CodeEditor })));
 // The PDF reader carries pdf.js, so it loads the first time a PDF is read.
 const PdfReader = lazy(() => import("../pdf/PdfReader").then((m) => ({ default: m.PdfReader })));
@@ -577,8 +580,8 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   // Sharing needs sync; a note you may only read is not yours to share.
   const canShare = (n: NoteSummary) => !!sync?.enabled && !readOnly[n.id];
 
-  // How many changes sync brought to any note: a dashboard, a matrix and a
-  // screening read their notes again when it goes up.
+  // How many changes sync brought to any note: a dashboard, a matrix, a
+  // screening and a manuscript read their notes again when it goes up.
   const remoteTotal = Object.values(remote).reduce((sum, v) => sum + v, 0);
 
   // An editor that loads its code on first use, with a spinner meanwhile.
@@ -588,7 +591,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
     </Suspense>
   );
 
-  // What the editors of keyed notes (table, mind map, dashboard, code, matrix, screening) all take.
+  // What the editors of keyed notes (table, mind map, dashboard, code, matrix, screening, manuscript) all take.
   const keyedProps = (n: NoteSummary) => ({
     noteId: n.id,
     onSummary,
@@ -655,6 +658,19 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           // The new articles land in the screening's folder, whose import
           // dialog then lists them too until they are trashed.
           onLeft={(notes) => n.folder_id && addLeft(n.folder_id, notes)}
+        />,
+      )
+    ) : n.kind === "manuscript" ? (
+      lazily(
+        <ManuscriptEditor
+          key={n.id}
+          {...keyedProps(n)}
+          // A section shows its note's title and words: a change sync
+          // brings to any note reads the manuscript again.
+          remoteVersion={remoteTotal}
+          onOpenNote={(id) => void openFromAll(id)}
+          // A new chapter is a new text note in the manuscript's folder.
+          onChapterMade={() => void loadNotesRef.current()}
         />,
       )
     ) : n.kind === "canvas" ? (

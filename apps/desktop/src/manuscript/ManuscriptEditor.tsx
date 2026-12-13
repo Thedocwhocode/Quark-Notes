@@ -1,0 +1,302 @@
+// The manuscript's editor (phase 17, deliverable 1): a thesis or article
+// as an ordered outline of text notes, one per chapter, section or
+// subsection, each with its words counted from the note and an optional
+// word goal, plus a goal for the whole. A new chapter is written as a text
+// note of its own in the manuscript's folder; notes already written come
+// in from a picker. The export puts every readable chapter together, in
+// order, as one Markdown file with each heading moved to its level.
+//
+// The outline is kept field by field in the vault
+// (crates/qn-core/src/manuscript.rs), so two devices that move different
+// sections keep both moves; the chapters' text stays in their own notes,
+// where the text editor and its history already work.
+//
+// Analogy: the ring binder of a thesis. Each chapter is its own sheaf of
+// pages; the binder holds the tabbed dividers in order, with the target
+// page count pencilled on each, and the photocopier copies the sheaves in
+// binder order into one bound volume.
+import { useCallback, useMemo, useRef, useState } from "react";
+import { Alert, Button, Icon, IconButton, Progress, Tooltip } from "../ui";
+import { useT } from "../i18n";
+import { useApi } from "../lib/context";
+import { errorText } from "../lib/api";
+import { newId } from "../lib/newId";
+import { useOrderedView, type KeyedEditorProps } from "../lib/useOrderedView";
+import type { ManuscriptOp, ManuscriptSection, ManuscriptView } from "../lib/types";
+import { KeyedBar } from "../components/KeyedBar";
+import { KeyedNotices } from "../components/KeyedNotices";
+import { ExportNotice, exportStored, type ExportResult } from "../components/ExportNotice";
+import { NoteLoading } from "../components/NoteLoading";
+import { ChapterDialog, GoalDialog, type GoalTarget } from "./Dialogs";
+import { NotePicker } from "./NotePicker";
+import { MAX_DEPTH, MAX_SECTIONS, MAX_TITLE, addSections, applyOp, needsReload, reached, shiftDepth, shiftSection } from "./model";
+
+/** The manuscript of note `noteId`. Another device's change comes in when
+ * `remoteVersion` goes up; `readOnly` shows it without letting anything
+ * change, though it still exports. `onOpenNote` opens a section's note;
+ * `onChapterMade` runs once a new chapter's note exists, so the note list
+ * can show it. */
+export function ManuscriptEditor({
+  noteId,
+  onSummary,
+  remoteVersion = 0,
+  readOnly = false,
+  onShare,
+  onPlayground,
+  onOpenNote,
+  onChapterMade,
+}: KeyedEditorProps & { onOpenNote?: (id: string) => void; onChapterMade?: () => void }) {
+  const api = useApi();
+  const { t } = useT();
+  const read = useCallback((id: string) => api.manuscriptRead(id), [api]);
+  const apply = useCallback((id: string, ops: ManuscriptOp[]) => api.manuscriptApply(id, ops), [api]);
+  const { view, error, setError, write, flush, refused, discard, reload } = useOrderedView<ManuscriptView, ManuscriptOp>({
+    noteId,
+    read,
+    apply,
+    applyOp,
+    onSummary,
+    remoteVersion,
+    reloadAfter: needsReload,
+  });
+  // The goal dialog's target, the chapter dialog, the picker, the last
+  // export's outcome and how many sections it left out.
+  const [goal, setGoal] = useState<GoalTarget | null>(null);
+  const [naming, setNaming] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [saved, setSaved] = useState<ExportResult | null>(null);
+  const [skipped, setSkipped] = useState(0);
+  // The manuscript as it now stands, for work that waits on the vault
+  // first (a new chapter goes after the last section once every change is
+  // stored, not after the last section when the button was pressed).
+  const latest = useRef(view);
+  latest.current = view;
+
+  const have = useMemo(() => new Set(view?.sections.map((s) => s.note)), [view]);
+
+  if (!view) return <NoteLoading error={error} label={t("manuscript:loading")} />;
+
+  const name = (s: ManuscriptSection) => s.title || t("manuscript:untitled");
+  const full = view.sections.length >= MAX_SECTIONS;
+  const run = (op: ManuscriptOp | null) => op && write([op]);
+
+  /** Writes a chapter titled `title` as a new text note, after the last
+   * section, once every change on screen is stored; the manuscript is
+   * then read again, since the vault named and linked the note. */
+  const makeChapter = async (title: string) => {
+    if (!(await flush())) return setError(t("manuscript:export_refused"));
+    try {
+      const last = latest.current?.sections.at(-1)?.id ?? null;
+      await api.manuscriptAddChapter(noteId, newId(), title, last, 1);
+      await reload();
+      onChapterMade?.();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
+  /** Writes the manuscript, put together, to the Downloads folder once
+   * every change is stored; a refused change not yet discarded stops it. */
+  const exportMd = async () => {
+    setSaved(null);
+    setSkipped(0);
+    setSaved(
+      await exportStored(flush, t("manuscript:export_refused"), async () => {
+        const r = await api.manuscriptSave(noteId);
+        setSkipped(r.skipped);
+        return r.path;
+      }),
+    );
+  };
+
+  // The goal dialog reads its section as it now stands: a section removed
+  // meanwhile (by another device) closes it.
+  const goalSection = goal?.kind === "section" ? view.sections.find((s) => s.id === goal.id) : undefined;
+  const goalTarget: GoalTarget | null =
+    goal?.kind === "whole"
+      ? { kind: "whole", goal: view.goal }
+      : goalSection
+        ? { kind: "section", id: goalSection.id, title: name(goalSection), goal: goalSection.goal }
+        : null;
+
+  return (
+    <div className="qn-mx-editor">
+      <KeyedBar
+        title={view.title}
+        readOnly={readOnly}
+        maxLength={MAX_TITLE}
+        placeholder={t("manuscript:title_placeholder")}
+        label={t("manuscript:title_label")}
+        onTitle={(title) => write([{ op: "setTitle", title }])}
+        onShare={onShare}
+        onPlayground={onPlayground}
+      >
+        {!readOnly && (
+          <>
+            <Tooltip title={t("manuscript:chapter_new_hint")}>
+              <Button variant="tonal" icon="add" disabled={full} onClick={() => setNaming(true)}>
+                {t("manuscript:chapter_new")}
+              </Button>
+            </Tooltip>
+            <Tooltip title={t("manuscript:include_hint")}>
+              <Button variant="tonal" icon="library_add" disabled={full} onClick={() => setPicking(true)}>
+                {t("manuscript:include")}
+              </Button>
+            </Tooltip>
+            <Tooltip title={t("manuscript:goal_button_hint")}>
+              <Button variant="text" icon="flag" onClick={() => setGoal({ kind: "whole", goal: view.goal })}>
+                {t("manuscript:goal_button")}
+              </Button>
+            </Tooltip>
+          </>
+        )}
+        <Tooltip title={t("manuscript:export_hint")}>
+          <Button variant="text" icon="download" onClick={() => void exportMd()}>
+            {t("manuscript:export")}
+          </Button>
+        </Tooltip>
+      </KeyedBar>
+      <KeyedNotices
+        error={error}
+        onClose={() => setError(null)}
+        refused={refused}
+        refusedText={t("manuscript:refused")}
+        onDiscard={() => void discard()}
+      />
+      <ExportNotice result={saved} onClose={() => setSaved(null)} />
+      {saved?.kind === "saved" && skipped > 0 && (
+        <Alert severity="warning" onClose={() => setSkipped(0)}>
+          {t("manuscript:skipped", { count: skipped })}
+        </Alert>
+      )}
+      <Total view={view} />
+      <div className="qn-mx-scroll">
+        {view.sections.length === 0 ? (
+          <p className="qn-mx-empty">{readOnly ? t("manuscript:empty_read_only") : t("manuscript:empty")}</p>
+        ) : (
+          <ol className="qn-ms-outline" aria-label={view.title || t("manuscript:title_placeholder")}>
+            {view.sections.map((s, i) => (
+              <SectionRow
+                key={s.id}
+                section={s}
+                name={name(s)}
+                readOnly={readOnly}
+                first={i === 0}
+                last={i === view.sections.length - 1}
+                onOpen={onOpenNote && (s.state === "ready" || s.state === "notText") ? () => onOpenNote(s.note) : undefined}
+                onShift={(by) => run(shiftSection(view, s.id, by))}
+                onDepth={(by) => run(shiftDepth(s, by))}
+                onGoal={() => setGoal({ kind: "section", id: s.id, title: name(s), goal: s.goal })}
+                onRemove={() => write([{ op: "removeSection", id: s.id }])}
+              />
+            ))}
+          </ol>
+        )}
+      </div>
+      <p className="qn-mx-count">{t("manuscript:count_sections", { count: view.sections.length })}</p>
+      <GoalDialog
+        target={readOnly ? null : goalTarget}
+        onClose={() => setGoal(null)}
+        onSave={(words) => {
+          if (goalTarget?.kind === "section") write([{ op: "setSectionGoal", id: goalTarget.id, words }]);
+          else write([{ op: "setGoal", words }]);
+        }}
+      />
+      <ChapterDialog open={naming && !readOnly} onClose={() => setNaming(false)} onMake={(title) => void makeChapter(title)} />
+      <NotePicker
+        open={picking && !readOnly}
+        have={have}
+        room={MAX_SECTIONS - view.sections.length}
+        onClose={() => setPicking(false)}
+        onAdd={(notes) => write(addSections(view, notes, newId))}
+      />
+    </div>
+  );
+}
+
+/** "1.234 palavras" and, with a goal, "meta de 2.000 (61%)", in the
+ * app's language, for the whole and for each section alike. */
+function useWordsText(words: number, goal: number): { words: string; of: string | null; share: number } {
+  const { t, locale } = useT();
+  const share = reached(words, goal);
+  return {
+    words: t("manuscript:words", { count: words, n: words.toLocaleString(locale) }),
+    of: goal > 0 ? t("manuscript:goal_of", { goal: goal.toLocaleString(locale), pct: Math.floor(share * 100) }) : null,
+    share,
+  };
+}
+
+/** The words of the whole and, with a goal, a bar of how far they go. */
+function Total({ view }: { view: ManuscriptView }) {
+  const { words, of, share } = useWordsText(view.words, view.goal);
+  if (of === null) return <p className="qn-ms-total">{words}</p>;
+  return (
+    <div className="qn-ms-total">
+      <span>
+        {words} · {of}
+      </span>
+      <Progress value={share} tone={share >= 1 ? "success" : undefined} aria-label={of} className="qn-ms-bar" />
+    </div>
+  );
+}
+
+/** One section of the outline: its title (a link to its note when it can
+ * open), indented by level, a mark when the note cannot go into the
+ * export, its words against its goal, and its tools (move, level, goal,
+ * take out of the manuscript; the note itself stays). */
+function SectionRow({
+  section: s,
+  name,
+  readOnly,
+  first,
+  last,
+  onOpen,
+  onShift,
+  onDepth,
+  onGoal,
+  onRemove,
+}: {
+  section: ManuscriptSection;
+  name: string;
+  readOnly: boolean;
+  first: boolean;
+  last: boolean;
+  onOpen?: () => void;
+  onShift: (by: -1 | 1) => void;
+  onDepth: (by: -1 | 1) => void;
+  onGoal: () => void;
+  onRemove: () => void;
+}) {
+  const { t } = useT();
+  const { words, of } = useWordsText(s.words, s.goal);
+  const count = of === null ? words : `${words} · ${of}`;
+  return (
+    <li className={`qn-ms-section qn-ms-depth-${s.depth}`}>
+      <span className="qn-ms-level">{t(`manuscript:level_${s.depth}`)}</span>
+      {onOpen ? (
+        <button type="button" className="qn-ms-title" aria-label={t("manuscript:open_section", { title: name })} onClick={onOpen}>
+          {name}
+        </button>
+      ) : (
+        <span className="qn-ms-title">{name}</span>
+      )}
+      {s.state !== "ready" && (
+        <span className="qn-mx-missing">
+          <Icon name="warning" size={14} />
+          {t(`manuscript:state_${s.state}`)}
+        </span>
+      )}
+      {s.state === "ready" && <span className="qn-ms-words">{count}</span>}
+      {!readOnly && (
+        <span className="qn-mx-row-tools">
+          <IconButton size="small" icon="keyboard_arrow_up" label={t("manuscript:move_up", { title: name })} disabled={first} onClick={() => onShift(-1)} />
+          <IconButton size="small" icon="keyboard_arrow_down" label={t("manuscript:move_down", { title: name })} disabled={last} onClick={() => onShift(1)} />
+          <IconButton size="small" icon="format_indent_decrease" label={t("manuscript:outdent", { title: name })} disabled={s.depth <= 1} onClick={() => onDepth(-1)} />
+          <IconButton size="small" icon="format_indent_increase" label={t("manuscript:indent", { title: name })} disabled={s.depth >= MAX_DEPTH} onClick={() => onDepth(1)} />
+          <IconButton size="small" icon="flag" label={t("manuscript:goal_set", { title: name })} onClick={onGoal} />
+          <IconButton size="small" icon="link_off" label={t("manuscript:remove", { title: name })} onClick={onRemove} />
+        </span>
+      )}
+    </li>
+  );
+}

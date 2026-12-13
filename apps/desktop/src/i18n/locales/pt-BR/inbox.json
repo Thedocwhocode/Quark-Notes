@@ -10,6 +10,7 @@
   "code_title": "{{title}} (código)",
   "matrix_title": "{{title}} (matriz)",
   "screening_title": "{{title}} (triagem)",
+  "manuscript_title": "{{title}} (manuscrito)",
   "from": "De: {{name}} · impressão digital {{fingerprint}}",
   "unnamed": "pessoa sem nome",
   "reader": "Só leitura",

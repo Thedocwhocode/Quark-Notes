@@ -1,0 +1,118 @@
+// The manuscript's two small dialogs (phase 17, deliverable 1): the word
+// goal of the whole or of one section, and the title of a new chapter,
+// which the vault writes as a text note of its own in the manuscript's
+// folder.
+//
+// Analogy: the pencilled target on a binder's divider, and the blank
+// divider slipped in at the back with the new chapter's name on its tab.
+import { useEffect, useRef, useState } from "react";
+import { Button, Dialog, TextField } from "../ui";
+import { useT } from "../i18n";
+import { MAX_TITLE, MAX_WORD_GOAL, readGoal } from "./model";
+
+/** Whose goal the dialog sets: the whole manuscript's, or one section's
+ * (named by its title). */
+export type GoalTarget = { kind: "whole"; goal: number } | { kind: "section"; id: string; title: string; goal: number };
+
+/** The goal dialog for `target` (closed while `null`). `onSave` gets the
+ * goal typed, 0 for none; an unreadable number keeps Salvar off. */
+export function GoalDialog({
+  target,
+  onClose,
+  onSave,
+}: {
+  target: GoalTarget | null;
+  onClose: () => void;
+  onSave: (words: number) => void;
+}) {
+  const { t, locale } = useT();
+  const [typed, setTyped] = useState("");
+  // The field starts from the goal each time the dialog opens on a target,
+  // and only then, so another device's change does not wipe what is typed.
+  // `target` is new at every render, so it is read through a ref and only
+  // a new session (another target, or a reopening) resets the field.
+  const latest = useRef(target);
+  latest.current = target;
+  const session = target && (target.kind === "whole" ? "whole" : target.id);
+  useEffect(() => {
+    const opened = latest.current;
+    if (opened) setTyped(opened.goal > 0 ? String(opened.goal) : "");
+  }, [session]);
+  if (!target) return <Dialog open={false} />;
+  const words = readGoal(typed);
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      size="xs"
+      title={target.kind === "whole" ? t("manuscript:goal_whole") : t("manuscript:goal_section", { title: target.title })}
+      onSubmit={() => {
+        if (words === null) return;
+        onSave(words);
+        onClose();
+      }}
+      actions={
+        <>
+          <Button onClick={onClose}>{t("ui:cancel")}</Button>
+          <Button type="submit" variant="filled" disabled={words === null}>
+            {t("manuscript:save")}
+          </Button>
+        </>
+      }
+    >
+      <TextField
+        autoFocus
+        label={t("manuscript:goal_words")}
+        value={typed}
+        onValue={setTyped}
+        error={words === null}
+        errorText={t("manuscript:goal_bad", { max: MAX_WORD_GOAL.toLocaleString(locale) })}
+        helperText={t("manuscript:goal_hint")}
+      />
+    </Dialog>
+  );
+}
+
+/** The dialog that names a new chapter, open while `open`. `onMake` gets
+ * the title on one line, trimmed. */
+export function ChapterDialog({ open, onClose, onMake }: { open: boolean; onClose: () => void; onMake: (title: string) => void }) {
+  const { t } = useT();
+  const [title, setTitle] = useState("");
+  useEffect(() => {
+    if (open) setTitle("");
+  }, [open]);
+  // A pasted line break or tab becomes a space: the vault refuses them in
+  // a title and would make no chapter.
+  const clean = title.replace(/\p{Cc}/gu, " ").trim();
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      size="sm"
+      title={t("manuscript:chapter_new")}
+      onSubmit={() => {
+        if (!clean) return;
+        onMake(clean);
+        onClose();
+      }}
+      actions={
+        <>
+          <Button onClick={onClose}>{t("ui:cancel")}</Button>
+          <Button type="submit" variant="filled" disabled={!clean}>
+            {t("manuscript:chapter_make")}
+          </Button>
+        </>
+      }
+    >
+      <TextField
+        autoFocus
+        label={t("manuscript:chapter_title")}
+        placeholder={t("manuscript:chapter_placeholder")}
+        helperText={t("manuscript:chapter_hint")}
+        value={title}
+        maxLength={MAX_TITLE}
+        onValue={setTitle}
+      />
+    </Dialog>
+  );
+}

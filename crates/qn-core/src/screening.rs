@@ -59,9 +59,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 
 use crate::LeftNote;
+use crate::keyed::MAX_ID;
 use crate::keyed::prelude::*;
-use crate::keyed::{Items, MAX_ID};
-use crate::matrix::{MatrixArticle, valid_note};
+use crate::matrix::MatrixArticle;
 use crate::sheet::{Cell, csv, xml};
 
 /// Most searches a screening holds.

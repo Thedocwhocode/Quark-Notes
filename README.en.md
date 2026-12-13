@@ -119,6 +119,8 @@ For people who live on papers: the Scientific tab turns a folder into a library.
 - **Folders with an icon and a colour**, to spot each subject at a glance.
 - **Extraction matrix**: one row per article and one column per variable, each answer can carry the page and excerpt that back it up; exports to CSV and spreadsheet.
 - **Systematic review screening**: imports the databases' searches (RIS, BibTeX, CSL-JSON), removes duplicates, decides on title and abstract and then on full text, with a reason, and draws the PRISMA 2020 diagram with counts that add up; two reviewers screen blind, with the disagreements side by side, the team's settlement and Cohen's kappa; exports to SVG and CSV.
+- **Spaced review of highlights**: a PDF highlight becomes a card in one click, and the Review tab brings it back at the right time, with the FSRS algorithm's schedule and your answer (Forgot, Hard, Good, Easy) deciding when it returns.
+- **Manuscript in chapters**: the thesis or article as an outline of notes, one per chapter, section or subsection, each with its words counted and a goal, and the whole's goal on a bar; exports everything in order to one Markdown file.
 
 ## Share without handing over the vault's key
 

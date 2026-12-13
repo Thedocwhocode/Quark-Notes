@@ -37,7 +37,8 @@ pub struct ManifestFolder {
 pub struct ManifestNote {
     pub id: String,
     /// `"doc"`, `"canvas"`, `"table"`, `"mindmap"`, `"dashboard"`, `"code"`, `"matrix"`,
-    /// `"screening"`, `"chat"`, `"memory"` or `"tasks"` (older versions read a kind they do not know as `"doc"`).
+    /// `"screening"`, `"manuscript"`, `"chat"`, `"memory"` or `"tasks"` (older versions read a
+    /// kind they do not know as `"doc"`).
     pub kind: String,
     pub folder: Option<String>,
     pub pinned: bool,

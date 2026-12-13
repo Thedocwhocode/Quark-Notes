@@ -2052,6 +2052,16 @@ entregar em DOCX e em PDF.
 ### Entregas, em PRs separados
 
 1. Manuscrito em capítulos e fotos de versão.
+   *Feito na v0.9.93 (1a, capítulos):* tipo de nota novo `manuscript` (protocolo 22),
+   guardado campo a campo no mapa de elementos: título, meta do todo e, por seção, a
+   nota de texto que ela é, a posição, o nível (capítulo, seção, subseção) e a meta. O
+   texto fica nas notas dos capítulos, com o editor e o histórico de sempre; o manuscrito
+   lê de cada uma o título e as palavras (fora dos blocos de código e de fórmula) e diz
+   quando ela foi para a lixeira ou sumiu. "Novo capítulo" cria a nota na pasta do
+   manuscrito e a liga numa operação só (a nota vai para a lixeira se a ligação falhar);
+   "Incluir notas" traz as notas de texto já escritas. "Exportar .md" junta as seções
+   legíveis em ordem, descendo os títulos ao nível de cada seção, e diz quantas ficaram
+   de fora. *Falta (1b):* as fotos de versão e a comparação entre duas fotos.
 2. Modo tese ABNT com saída em PDF.
 3. Saída em DOCX.
 4. Comentários e controle de alterações.

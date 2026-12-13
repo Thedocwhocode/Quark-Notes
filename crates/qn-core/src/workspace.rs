@@ -1570,6 +1570,9 @@ impl Workspace {
             NoteKind::Screening => {
                 crate::screening::screening_summary(&self.doc(id)?.canvas_elements())
             }
+            NoteKind::Manuscript => {
+                crate::manuscript::manuscript_summary(&self.doc(id)?.canvas_elements())
+            }
             NoteKind::Code => {
                 let doc = self.doc(id)?;
                 crate::code::code_summary(&doc.canvas_elements(), &doc.text())

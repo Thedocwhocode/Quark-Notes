@@ -19,6 +19,9 @@ import type {
   MindmapView,
   DashboardOp,
   DashboardView,
+  ManuscriptOp,
+  ManuscriptSaved,
+  ManuscriptView,
   MatrixFormat,
   MatrixLabels,
   MatrixFilled,
@@ -519,6 +522,16 @@ export const api = {
   screeningSavePrisma: (id: string, labels: PrismaLabels) => invoke<string>("screening_save_prisma", { id, labels }),
   /** Saves screening `id`'s decisions as CSV in the Downloads folder; returns where. */
   screeningSaveCsv: (id: string, labels: ScreeningLabels) => invoke<string>("screening_save_csv", { id, labels }),
+  /** Manuscript `id` as the editor shows it (phase 17): sections in order with their words. */
+  manuscriptRead: (id: string) => invoke<ManuscriptView>("manuscript_read", { id }),
+  /** Saves `ops` on manuscript `id` in order, as one change; a refused op saves none. */
+  manuscriptApply: (id: string, ops: ManuscriptOp[]) => invoke<NoteSummary>("manuscript_apply", { id, ops }),
+  /** Writes a new chapter titled `title` (a text note in the manuscript's
+   * folder) and links it as section `section` at level `depth` after `after`. */
+  manuscriptAddChapter: (id: string, section: string, title: string, after: string | null, depth: number) =>
+    invoke<NoteSummary>("manuscript_add_chapter", { id, section, title, after, depth }),
+  /** Saves manuscript `id`, put together, as Markdown in the Downloads folder. */
+  manuscriptSave: (id: string) => invoke<ManuscriptSaved>("manuscript_save", { id }),
   /** Code note `id`: its name, language and code (phase 11). */
   codeRead: (id: string) => invoke<CodeView>("code_read", { id }),
   /** Saves `ops` on code note `id`'s name and language in order, as one

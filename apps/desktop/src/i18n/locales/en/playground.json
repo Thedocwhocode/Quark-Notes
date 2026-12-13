@@ -16,6 +16,7 @@
   "yours_code": "The note's code, as you wrote it.",
   "yours_matrix": "The title, the variables and what you extracted from each article, with page and excerpt. The articles stay in their own notes.",
   "yours_screening": "The title, the searches (name, day and how many records), the reasons for excluding and each reviewer's decisions. The articles stay in their own notes.",
+  "yours_manuscript": "The title, the word goal and, for each section, which note it is, its level and its goal. The chapters' text stays in their own notes.",
   "empty": "(empty note)",
   "server": "What the server receives",
   "held_read_only": "This note was shared with you to read only: you send nothing for it.",

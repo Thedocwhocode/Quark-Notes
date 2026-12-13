@@ -5,59 +5,23 @@
 //
 // Analogy: pulling cards from the reference drawer. You flip through,
 // pick the ones you will read, and each gets its own row on the table.
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Alert, Button, Checkbox, Dialog, Progress, TextField } from "../ui";
 import { useApi } from "../lib/context";
-import { errorText } from "../lib/api";
-import { useAlive } from "../lib/alive";
+import { usePickerList, type PickerProps } from "../lib/pickerList";
 import { useT } from "../i18n";
 import { fold } from "../components/LibraryView";
-import type { LibraryRow } from "../lib/types";
 import { MAX_ROWS } from "./model";
 
-/** The picker, open while `open`. `have` are the article notes the matrix
- * already has, `room` how many more it takes. `onAdd` gets the notes
- * ticked, sorted by title, the ones the filter hides included. */
-export function ArticlePicker({
-  open,
-  have,
-  room,
-  onClose,
-  onAdd,
-}: {
-  open: boolean;
-  have: Set<string>;
-  room: number;
-  onClose: () => void;
-  onAdd: (notes: string[]) => void;
-}) {
+/** The picker of articles for a matrix: `have` are the article notes it
+ * already has (shown ticked), and `onAdd` gets the notes ticked, sorted
+ * by title, the ones the filter hides included. */
+export function ArticlePicker({ open, have, room, onClose, onAdd }: PickerProps) {
   const { t } = useT();
   const api = useApi();
-  const alive = useAlive();
-  const [rows, setRows] = useState<LibraryRow[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [filter, setFilter] = useState("");
   const [picked, setPicked] = useState<Set<string>>(new Set());
-
   // Each opening reads the library afresh and starts with nothing ticked.
-  // The picker stays mounted between openings, so a read from an earlier
-  // opening that comes back late is dropped (`current` turns false when
-  // the picker closes or opens again).
-  useEffect(() => {
-    if (!open) return;
-    let current = true;
-    setRows(null);
-    setError(null);
-    setFilter("");
-    setPicked(new Set());
-    api.libraryList(null).then(
-      (r) => current && alive.current && setRows(r),
-      (e: unknown) => current && alive.current && setError(errorText(e)),
-    );
-    return () => {
-      current = false;
-    };
-  }, [open, api, alive]);
+  const { items: rows, error, filter, setFilter } = usePickerList(open, () => api.libraryList(null), () => setPicked(new Set()));
 
   // Every article that can be picked (title, authors and year), sorted by
   // title; the filter only narrows what is shown, so a ticked article the

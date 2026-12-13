@@ -11,6 +11,15 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.93: the thesis in chapters
+
+- **The thesis in chapters.** "New manuscript", in the note list, opens the outline of a thesis, dissertation or article: each chapter, section or subsection is a text note of yours, and the manuscript keeps the order, each one's level and the goals. The text stays where it always was, in the notes, with the usual editor, history and sync. Like a ring binder: each chapter is a sheaf of pages, and the binder only holds the dividers in order, with the target page count pencilled on each.
+- **A new chapter, or a note you already wrote.** "New chapter" asks for the title and makes the note in the manuscript's folder, with the title already at the top, at the end of the outline. "Add notes" lists the text notes not yet in the manuscript for you to tick; they go in in the order you ticked them.
+- **Move it, raise it, lower it.** The arrows change a section's place; the indent buttons turn a chapter into a section (and a subsection) or back into a chapter, up to three levels. "Take out of the manuscript" only removes the divider: the note stays in the list.
+- **Word goals for the whole and for each section.** "Goal" sets how many words the manuscript should have, and each section's flag sets its own. The top shows the whole's words, the goal and a bar of how far along it is; each section shows its own. Words are counted in the text, leaving out code and formula blocks.
+- **One file, in order.** "Export .md" puts the chapters together in order in a Markdown file in the Downloads folder, and each heading moves down to the section's level (a section's "# Methods" becomes "## Methods"). A section whose note went to the trash is flagged in the outline, left out of the file, and the notice says how many were left out.
+- **Known limits.** Snapshots of each version of the manuscript (before the qualifying exam, after review) and comparing two snapshots come in the next deliverable (1b); ABNT PDF and DOCX output come in deliverables 2 and 3. Sync moves to protocol 22: the server and every device must update together, because an older version would read the manuscript as an empty text note. On export, headings move down only when written with `#`; a heading underlined with `===` or `---` keeps the level it was written at.
+
 ### v0.9.92: the review learns your pace
 
 - **The review learns your pace.** Under the cards, in the "Review" tab, the "Fit to your memory" box shows whether the schedule uses FSRS's default weights, the same for everyone, or weights fitted to your answers. Once you have 64 answers to cards seen before, given some time after the one before, the "Fit to my memory" button lights up: FSRS studies your history (which cards you remembered, after how long) and from then on schedules at your pace. Every card's due date changes at once. Like a running coach who starts everyone on the book's plan and, after a few weeks of your times, rewrites the plan for your legs.
