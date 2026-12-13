@@ -5,7 +5,7 @@
 // unticked, so nothing ticked is ever dropped without the person seeing.
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, waitFor } from "@testing-library/react";
-import { screen, within } from "shadow-dom-testing-library";
+import { within } from "shadow-dom-testing-library";
 import type { ComponentType } from "react";
 import { stillToAdd, type PickerProps } from "./pickerList";
 import { NotePicker } from "../manuscript/NotePicker";

@@ -6,7 +6,8 @@
 // Analogy: pulling cards from the reference drawer. You flip through,
 // pick the ones you will read, and each gets its own row on the table.
 import { useMemo, useState } from "react";
-import { Alert, Button, Checkbox, Dialog, Progress, TextField } from "../ui";
+import { Checkbox, Progress } from "../ui";
+import { PickerShell } from "../components/PickerShell";
 import { useApi } from "../lib/context";
 import { stillToAdd, usePickerList, type PickerProps } from "../lib/pickerList";
 import { useT } from "../i18n";
@@ -63,34 +64,24 @@ export function ArticlePicker({ open, have, room, onClose, onAdd }: PickerProps)
     });
 
   return (
-    <Dialog
+    <PickerShell
       open={open}
       onClose={onClose}
-      size="md"
-      title={t("matrix:pick_title")}
-      actions={
-        <>
-          <Button onClick={onClose}>{t("ui:cancel")}</Button>
-          <Button
-            variant="filled"
-            disabled={add.length === 0 || over > 0}
-            onClick={() => {
-              onAdd(add);
-              onClose();
-            }}
-          >
-            {t("matrix:pick_add", { count: add.length })}
-          </Button>
-        </>
-      }
+      words={{
+        title: t("matrix:pick_title"),
+        filter: t("matrix:pick_filter"),
+        add: t("matrix:pick_add", { count: add.length }),
+        over: t("matrix:pick_over", { count: over }),
+        full: t("matrix:pick_full", { max: MAX_ROWS }),
+      }}
+      add={add}
+      over={over}
+      full={full}
+      filter={filter}
+      onFilter={setFilter}
+      error={error}
+      onAdd={onAdd}
     >
-      <TextField autoFocus type="search" label={t("matrix:pick_filter")} value={filter} onValue={setFilter} />
-      {error && <Alert severity="error">{error}</Alert>}
-      {over > 0 ? (
-        <Alert severity="warning">{t("matrix:pick_over", { count: over })}</Alert>
-      ) : (
-        full && <p className="qn-mx-dialog-note">{t("matrix:pick_full", { max: MAX_ROWS })}</p>
-      )}
       {rows === null && !error ? (
         <Progress kind="circular" size={24} aria-label={t("matrix:pick_loading")} style={{ margin: "16px auto" }} />
       ) : listed.length === 0 && !error ? (
@@ -120,6 +111,6 @@ export function ArticlePicker({ open, have, room, onClose, onAdd }: PickerProps)
           })}
         </ul>
       )}
-    </Dialog>
+    </PickerShell>
   );
 }

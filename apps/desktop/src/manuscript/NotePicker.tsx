@@ -7,7 +7,8 @@
 // that belong to the thesis into the binder, in the order you pick them.
 import { useMemo, useState } from "react";
 import { useT } from "../i18n";
-import { Alert, Button, Checkbox, Dialog, Progress, TextField } from "../ui";
+import { Checkbox, Progress } from "../ui";
+import { PickerShell } from "../components/PickerShell";
 import { fold } from "../components/LibraryView";
 import { useApi } from "../lib/context";
 import { stillToAdd, usePickerList, type PickerProps } from "../lib/pickerList";
@@ -40,34 +41,24 @@ export function NotePicker({ open, have, room, onClose, onAdd }: PickerProps) {
   const toggle = (id: string, on: boolean) => setPicked((p) => (on ? [...p, id] : p.filter((x) => x !== id)));
 
   return (
-    <Dialog
+    <PickerShell
       open={open}
       onClose={onClose}
-      size="md"
-      title={t("manuscript:pick_title")}
-      actions={
-        <>
-          <Button onClick={onClose}>{t("ui:cancel")}</Button>
-          <Button
-            variant="filled"
-            disabled={add.length === 0 || over > 0}
-            onClick={() => {
-              onAdd(add);
-              onClose();
-            }}
-          >
-            {t("manuscript:pick_add", { count: add.length })}
-          </Button>
-        </>
-      }
+      words={{
+        title: t("manuscript:pick_title"),
+        filter: t("manuscript:pick_filter"),
+        add: t("manuscript:pick_add", { count: add.length }),
+        over: t("manuscript:pick_over", { count: over }),
+        full: t("manuscript:pick_full"),
+      }}
+      add={add}
+      over={over}
+      full={full}
+      filter={filter}
+      onFilter={setFilter}
+      error={error}
+      onAdd={onAdd}
     >
-      <TextField autoFocus type="search" label={t("manuscript:pick_filter")} value={filter} onValue={setFilter} />
-      {error && <Alert severity="error">{error}</Alert>}
-      {over > 0 ? (
-        <Alert severity="warning">{t("manuscript:pick_over", { count: over })}</Alert>
-      ) : (
-        full && <p className="qn-mx-dialog-note">{t("manuscript:pick_full")}</p>
-      )}
       {notes === null && !error ? (
         <Progress kind="circular" size={24} aria-label={t("manuscript:pick_loading")} style={{ margin: "16px auto" }} />
       ) : listed.length === 0 && !error ? (
@@ -96,6 +87,6 @@ export function NotePicker({ open, have, room, onClose, onAdd }: PickerProps) {
           })}
         </ul>
       )}
-    </Dialog>
+    </PickerShell>
   );
 }
