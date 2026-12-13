@@ -3,9 +3,10 @@
 // pages and their text. Nothing here touches the disk or the network: the
 // bytes come from the vault (the clean copy made in the isolated reader
 // process, never the original), the helper files pdf.js needs (character
-// maps, colour profiles, the 14 standard fonts, image decoders) ship inside
-// the app and are fetched from the app's own origin, and the parsing runs in
-// a Web Worker from that same origin.
+// maps, colour profiles, the Foxit stand-ins for Times, Courier, Symbol and
+// Dingbats, image decoders) ship inside the app and are fetched from the
+// app's own origin, and the parsing runs in a Web Worker from that same
+// origin.
 //
 // pdf.js is loaded the first time a PDF is opened, as its own chunk, so the
 // app does not carry its weight until someone reads a PDF. We use its

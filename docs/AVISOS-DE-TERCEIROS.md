@@ -58,7 +58,7 @@ na mesma pasta (`pdfjs/` dentro do app):
 |---|---|---|
 | `cmaps` | Tabelas de caracteres da Adobe, para textos em chinês, japonês e coreano | BSD-3-Clause, © 1990-2009 Adobe Systems Incorporated |
 | `iccs` | Perfil de cor CGATS001 | CC0 1.0 (domínio público) |
-| `standard_fonts` | As fontes Foxit que substituem as 14 fontes padrão do PDF | BSD-3-Clause, © 2014 PDFium Authors |
+| `standard_fonts` | As fontes Foxit que substituem Times, Courier, Symbol e Dingbats quando o PDF não as traz | BSD-3-Clause, © 2014 PDFium Authors |
 | `wasm` (JBIG2) | Decodificador de imagens JBIG2 | BSD-3-Clause (PDFium) e Apache-2.0 (Mozilla) |
 | `wasm` (OpenJPEG) | Decodificador de imagens JPEG 2000 | BSD-2-Clause (OpenJPEG e Mozilla) |
 | `wasm` (qcms) | Gerenciador de cores | MIT (© Mozilla Corporation, © Marti Maria) e MIT (Mozilla) |
