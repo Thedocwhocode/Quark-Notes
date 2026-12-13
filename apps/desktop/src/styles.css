@@ -138,7 +138,8 @@ body { line-height: 1.5; }
 .qn-mx-grid th, .qn-mx-grid td { border-right: 1px solid var(--md-sys-color-outline-variant); border-bottom: 1px solid var(--md-sys-color-outline-variant); padding: 0; min-width: 160px; max-width: 280px; vertical-align: top; text-align: left; }
 .qn-mx-grid thead th { background: var(--md-sys-color-surface-container); position: sticky; top: 0; z-index: 2; font-weight: 600; }
 .qn-mx-grid th[scope="row"], .qn-mx-corner { position: sticky; left: 0; z-index: 1; background: var(--md-sys-color-surface-container-low); min-width: 220px; }
-.qn-mx-corner { z-index: 3; padding: 8px 10px; }
+/* Above the variable headings it meets when the grid scrolls sideways. */
+.qn-mx-grid thead th.qn-mx-corner { z-index: 3; padding: 8px 10px; }
 .qn-mx-colname { display: block; width: 100%; padding: 8px 10px; border: none; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 span.qn-mx-colname { cursor: default; }
 .qn-mx-article-box { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px 6px 10px; font-weight: 400; }

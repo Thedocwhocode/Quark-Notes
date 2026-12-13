@@ -9,7 +9,7 @@
 // Analogy: the slip of a pigeonhole. You write the answer, clip on the
 // photocopied line and note its page; or you write "not stated" so the next
 // reader knows the hole was checked.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, Dialog, TextField } from "../ui";
 import { useT } from "../i18n";
 import type { MatrixCell, MatrixColumn, MatrixOp } from "../lib/types";
@@ -39,13 +39,19 @@ export function CellDialog({
   const [text, setText] = useState("");
   const [page, setPage] = useState("");
   const [quote, setQuote] = useState("");
-  // Each opening starts from the cell as shown.
+  // Each opening starts from the cell as shown, and only the opening: the
+  // matrix hands a new `open` at each change (a save elsewhere, another
+  // device's edit), which must not wipe what is being typed.
+  const latest = useRef(open);
+  latest.current = open;
+  const session = open ? `${open.row}:${open.column.id}` : null;
   useEffect(() => {
-    if (!open) return;
-    setText(open.cell?.text ?? "");
-    setPage(open.cell?.page ? String(open.cell.page) : "");
-    setQuote(open.cell?.quote ?? "");
-  }, [open]);
+    const opened = latest.current;
+    if (!opened) return;
+    setText(opened.cell?.text ?? "");
+    setPage(opened.cell?.page ? String(opened.cell.page) : "");
+    setQuote(opened.cell?.quote ?? "");
+  }, [session]);
   if (!open) return <Dialog open={false} />;
 
   const where = { row: open.row, col: open.column.id };

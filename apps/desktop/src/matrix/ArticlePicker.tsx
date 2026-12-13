@@ -1,6 +1,6 @@
 // The dialog that adds articles of the library to the extraction matrix:
 // it lists the notes that hold an article record, filtered by the words
-// typed, and adds the ticked ones as new rows, in the order listed. An
+// typed, and adds the ticked ones as new rows, sorted by title. An
 // article the matrix already has shows ticked and cannot be added twice.
 //
 // Analogy: pulling cards from the reference drawer. You flip through,
@@ -17,7 +17,7 @@ import { MAX_ROWS } from "./model";
 
 /** The picker, open while `open`. `have` are the article notes the matrix
  * already has, `room` how many more it takes. `onAdd` gets the notes
- * ticked, in the order listed. */
+ * ticked, sorted by title, the ones the filter hides included. */
 export function ArticlePicker({
   open,
   have,
@@ -40,33 +40,46 @@ export function ArticlePicker({
   const [picked, setPicked] = useState<Set<string>>(new Set());
 
   // Each opening reads the library afresh and starts with nothing ticked.
+  // The picker stays mounted between openings, so a read from an earlier
+  // opening that comes back late is dropped (`current` turns false when
+  // the picker closes or opens again).
   useEffect(() => {
     if (!open) return;
+    let current = true;
     setRows(null);
     setError(null);
     setFilter("");
     setPicked(new Set());
     api.libraryList(null).then(
-      (r) => alive.current && setRows(r),
-      (e: unknown) => alive.current && setError(errorText(e)),
+      (r) => current && alive.current && setRows(r),
+      (e: unknown) => current && alive.current && setError(errorText(e)),
     );
+    return () => {
+      current = false;
+    };
   }, [open, api, alive]);
 
-  // Title, authors and year, sorted by title.
+  // Every article that can be picked (title, authors and year), sorted by
+  // title; the filter only narrows what is shown, so a ticked article the
+  // filter hides is still added.
+  const articles = useMemo(
+    () =>
+      (rows ?? [])
+        .filter((r) => !r.note.trashed)
+        .map((r) => ({
+          id: r.note.id,
+          title: r.reference.title || r.note.title || t("matrix:article_untitled"),
+          meta: [r.reference.authors.join(", "), r.reference.year]
+            .filter(Boolean)
+            .join(" · "),
+        }))
+        .sort((a, z) => a.title.localeCompare(z.title)),
+    [rows, t],
+  );
   const listed = useMemo(() => {
     const words = fold(filter.trim());
-    return (rows ?? [])
-      .filter((r) => !r.note.trashed)
-      .map((r) => ({
-        id: r.note.id,
-        title: r.reference.title || r.note.title || t("matrix:article_untitled"),
-        meta: [r.reference.authors.join(", "), r.reference.year]
-          .filter(Boolean)
-          .join(" · "),
-      }))
-      .filter((r) => !words || fold(`${r.title} ${r.meta}`).includes(words))
-      .sort((a, z) => a.title.localeCompare(z.title));
-  }, [rows, filter, t]);
+    return articles.filter((r) => !words || fold(`${r.title} ${r.meta}`).includes(words));
+  }, [articles, filter]);
 
   const full = picked.size >= room;
   const toggle = (id: string, on: boolean) =>
@@ -90,7 +103,7 @@ export function ArticlePicker({
             variant="filled"
             disabled={picked.size === 0}
             onClick={() => {
-              onAdd(listed.filter((r) => picked.has(r.id)).map((r) => r.id));
+              onAdd(articles.filter((r) => picked.has(r.id)).map((r) => r.id));
               onClose();
             }}
           >

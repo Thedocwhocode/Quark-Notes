@@ -1,7 +1,8 @@
 // Checks the extraction matrix as a person uses it: the grid shows each
 // article with its answers and pages; a cell is filled with its page and
 // words, or marked "not in the article"; variables are added and moved;
-// articles come from the library once each; the export goes with the
+// articles come from the library once each, and leave asking first when
+// they have answers; a draft survives a move; the export goes with the
 // headings in the window's language; a read-only matrix changes nothing.
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, waitFor } from "@testing-library/react";
@@ -78,6 +79,25 @@ function show(extra: Partial<Api> = {}, readOnly = false, matrix: MatrixView = M
 const sent = (apply: ReturnType<typeof vi.fn>) => apply.mock.calls.flatMap((c) => c[1] as MatrixOp[]);
 const type = (scope: HTMLElement, label: string, value: string) =>
   fireEvent.input(within(scope).getByShadowLabelText(label), { target: { value } });
+
+/** Opens the library picker and waits for its list. */
+async function openPicker() {
+  fireEvent.click(await screen.findByShadowRole("button", { name: "Artigos" }));
+  const dialog = await findDialog("Artigos da biblioteca");
+  await within(dialog).findByShadowRole("checkbox", { name: "Café e atenção" });
+  return dialog;
+}
+
+/** Ticks an article in the picker. */
+const tick = (dialog: HTMLElement, title: string) => fireEvent.click(within(dialog).getByShadowRole("checkbox", { name: title }));
+
+/** Adds the two picked articles and checks both were sent, sorted by title. */
+async function addTwo(dialog: HTMLElement, apply: ReturnType<typeof vi.fn>) {
+  fireEvent.click(within(dialog).getByShadowRole("button", { name: "Adicionar 2 artigos" }));
+  await waitFor(() => expect(sent(apply)).toHaveLength(2));
+  // Sorted by title: "Ansiedade" before "Café".
+  expect(sent(apply).map((o) => ("note" in o ? o.note : null))).toEqual(["n4", "n3"]);
+}
 
 describe("matrix note editor", () => {
   it("shows each article with its answers, pages and what a reading filled", async () => {
@@ -158,18 +178,53 @@ describe("matrix note editor", () => {
 
   it("adds articles from the library once each, in the order listed", async () => {
     const { matrixApply, matrixRead } = show();
-    fireEvent.click(await screen.findByShadowRole("button", { name: "Artigos" }));
-    const dialog = await findDialog("Artigos da biblioteca");
-    expect(await within(dialog).findByShadowText("já está na matriz")).toBeTruthy();
-    fireEvent.click(within(dialog).getByShadowRole("checkbox", { name: "Café e atenção" }));
-    fireEvent.click(within(dialog).getByShadowRole("checkbox", { name: "Ansiedade e sono" }));
-    fireEvent.click(within(dialog).getByShadowRole("button", { name: "Adicionar 2 artigos" }));
-    await waitFor(() => expect(sent(matrixApply)).toHaveLength(2));
-    // Sorted by title: "Ansiedade" before "Café".
-    expect(sent(matrixApply).map((o) => ("note" in o ? o.note : null))).toEqual(["n4", "n3"]);
+    const dialog = await openPicker();
+    expect(within(dialog).getByShadowText("já está na matriz")).toBeTruthy();
+    tick(dialog, "Café e atenção");
+    tick(dialog, "Ansiedade e sono");
+    await addTwo(dialog, matrixApply);
     expect(sent(matrixApply)[0]).toMatchObject({ op: "addRow", after: "r2" });
     // The vault names the new articles: the matrix is read again.
     await waitFor(() => expect(matrixRead).toHaveBeenCalledTimes(2));
+  });
+
+  it("keeps the picks the filter hides when adding articles", async () => {
+    const { matrixApply } = show();
+    const dialog = await openPicker();
+    tick(dialog, "Café e atenção");
+    // Filtering for the other one hides "Café e atenção", which stays picked.
+    type(dialog, "Filtrar por título, autor ou ano", "ansiedade");
+    await waitFor(() => expect(within(dialog).queryByShadowRole("checkbox", { name: "Café e atenção" })).toBeNull());
+    tick(dialog, "Ansiedade e sono");
+    await addTwo(dialog, matrixApply);
+  });
+
+  it("asks before removing an article with answers, which go with it", async () => {
+    const { matrixApply } = show();
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Tirar Sono e pressão da matriz" }));
+    const dialog = await findDialog("Tirar Sono e pressão da matriz");
+    expect(within(dialog).getByShadowText(/saem junto com ele/)).toBeTruthy();
+    expect(matrixApply).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByShadowRole("button", { name: "Tirar mesmo assim" }));
+    await waitFor(() => expect(sent(matrixApply)).toEqual([{ op: "removeRow", id: "r2" }]));
+  });
+
+  it("removes an article with no answers at once", async () => {
+    const empty: MatrixView = { ...MATRIX, rows: [{ ...MATRIX.rows[1], cells: {} }] };
+    const { matrixApply } = show({}, false, empty);
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Tirar Sono e pressão da matriz" }));
+    await waitFor(() => expect(sent(matrixApply)).toEqual([{ op: "removeRow", id: "r2" }]));
+  });
+
+  it("keeps what is being typed in a variable when it moves", async () => {
+    const { matrixApply } = show();
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Editar a variável Amostra" }));
+    const dialog = await findDialog("Variável");
+    type(dialog, "Nome", "Tamanho da amostra");
+    fireEvent.click(within(dialog).getByShadowRole("button", { name: "Mover para a direita" }));
+    await waitFor(() => expect(sent(matrixApply)).toEqual([{ op: "moveColumn", id: "a", after: "d" }]));
+    // The matrix hands the dialog its column again, moved: the draft stays.
+    expect((within(dialog).getByShadowLabelText("Nome") as HTMLInputElement).value).toBe("Tamanho da amostra");
   });
 
   it("exports with the headings in the window's language", async () => {

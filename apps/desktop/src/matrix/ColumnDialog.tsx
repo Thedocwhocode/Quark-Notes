@@ -4,7 +4,7 @@
 //
 // Analogy: the label over a column of pigeonholes, with a note under it
 // that says exactly what goes in each hole.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, Dialog, IconButton, TextField } from "../ui";
 import { useT } from "../i18n";
 import type { MatrixColumn } from "../lib/types";
@@ -34,12 +34,19 @@ export function ColumnDialog({
   const [ask, setAsk] = useState("");
   // Asks before a removal, which takes every cell of the variable with it.
   const [confirming, setConfirming] = useState(false);
+  // The draft starts from the variable when the dialog opens on it, and
+  // only then: the matrix hands a new `target` at each change (a move,
+  // another device's edit), which must not wipe what is being typed.
+  const latest = useRef(target);
+  latest.current = target;
+  const session = target ? (target.kind === "edit" ? `edit:${target.column.id}` : "new") : null;
   useEffect(() => {
-    if (!target) return;
-    setName(target.kind === "edit" ? target.column.name : "");
-    setAsk(target.kind === "edit" ? target.column.ask : "");
+    const opened = latest.current;
+    if (!opened) return;
+    setName(opened.kind === "edit" ? opened.column.name : "");
+    setAsk(opened.kind === "edit" ? opened.column.ask : "");
     setConfirming(false);
-  }, [target]);
+  }, [session]);
   if (!target) return <Dialog open={false} />;
 
   // A pasted line break or tab becomes a space: the vault refuses them in

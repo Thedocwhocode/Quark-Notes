@@ -81,6 +81,27 @@ fn xml(s: &str) -> String {
     out
 }
 
+/// `s` with every `_xHHHH_` it holds kept as written: a spreadsheet reads
+/// that pattern in a cell's text as an escaped character (`_x0041_` is
+/// "A"), so its first underscore is itself escaped (`_x005F_`), as the
+/// format asks for text that only looks like an escape.
+fn literal_escapes(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = String::with_capacity(s.len());
+    for (i, ch) in s.char_indices() {
+        let looks = ch == '_'
+            && b.get(i + 1) == Some(&b'x')
+            && b.get(i + 2..i + 6)
+                .is_some_and(|h| h.iter().all(u8::is_ascii_hexdigit))
+            && b.get(i + 6) == Some(&b'_');
+        if looks {
+            out.push_str("_x005F");
+        }
+        out.push(ch);
+    }
+    out
+}
+
 /// A column's letters, as a spreadsheet names it: 0 is A, 25 is Z, 26 is AA.
 fn column_name(mut i: usize) -> String {
     let mut name = Vec::new();
@@ -139,7 +160,7 @@ fn worksheet(rows: &[Vec<Cell>]) -> String {
                 Cell::Text(s) => write!(
                     out,
                     r#"<c r="{at}"{style} t="inlineStr"><is><t xml:space="preserve">{}</t></is></c>"#,
-                    xml(s)
+                    xml(&literal_escapes(s))
                 ),
             };
         }
@@ -262,6 +283,15 @@ mod tests {
         assert_eq!(sheet_name("  ''  "), "Matrix");
         assert_eq!(sheet_name(&"x".repeat(40)).len(), 31);
         assert_eq!(xml("a<b & \"c\"\u{1}\td"), "a&lt;b &amp; &quot;c&quot;\td");
+    }
+
+    #[test]
+    fn text_that_looks_like_an_escape_is_kept_as_typed() {
+        assert_eq!(literal_escapes("_x0041_"), "_x005F_x0041_");
+        assert_eq!(literal_escapes("a_x00e9_b_x41_"), "a_x005F_x00e9_b_x41_");
+        assert_eq!(literal_escapes("já _x_ ok"), "já _x_ ok");
+        let sheet = worksheet(&[vec![t("_x0041_")]]);
+        assert!(sheet.contains(">_x005F_x0041_</t>"), "{sheet}");
     }
 
     /// Reads a stored zip back: each file's name and bytes, with the CRC,

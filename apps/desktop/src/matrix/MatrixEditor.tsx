@@ -15,7 +15,7 @@
 // its page clipped on, so the committee can check any answer at its
 // source.
 import { useCallback, useMemo, useState } from "react";
-import { Alert, Button, Icon, IconButton, Menu, MenuItem, Tooltip } from "../ui";
+import { Alert, Button, Dialog, Icon, IconButton, Menu, MenuItem, Tooltip } from "../ui";
 import { NoteLoading } from "../components/NoteLoading";
 import { NoteShareButtons } from "../components/ShareButton";
 import { KeyedNotices } from "../components/KeyedNotices";
@@ -66,6 +66,8 @@ export function MatrixEditor({
   const [picking, setPicking] = useState(false);
   const [exporting, setExporting] = useState<HTMLElement | null>(null);
   const [saved, setSaved] = useState<Saved | null>(null);
+  // The row whose removal waits for a yes: it has answers, which go with it.
+  const [removing, setRemoving] = useState<string | null>(null);
 
   const have = useMemo(() => new Set(view?.rows.map((r) => r.note)), [view]);
 
@@ -217,7 +219,9 @@ export function MatrixEditor({
                       last={i === view.rows.length - 1}
                       onOpen={onOpenNote && !r.article.missing ? () => onOpenNote(r.note) : undefined}
                       onShift={(by) => run(shiftRow(view, r.id, by))}
-                      onRemove={() => write([{ op: "removeRow", id: r.id }])}
+                      onRemove={() =>
+                        Object.keys(r.cells).length > 0 ? setRemoving(r.id) : write([{ op: "removeRow", id: r.id }])
+                      }
                     />
                   </th>
                   {view.columns.map((c) => (
@@ -253,6 +257,15 @@ export function MatrixEditor({
           setColumn(null);
         }}
       />
+      <RemoveRowDialog
+        row={readOnly ? undefined : view.rows.find((r) => r.id === removing)}
+        name={articleName}
+        onClose={() => setRemoving(null)}
+        onRemove={(id) => {
+          write([{ op: "removeRow", id }]);
+          setRemoving(null);
+        }}
+      />
       <CellDialog open={readOnly ? null : openCell} onClose={() => setCell(null)} onSave={(op) => write([op])} />
       <ArticlePicker
         open={picking && !readOnly}
@@ -262,6 +275,42 @@ export function MatrixEditor({
         onAdd={(notes) => write(addRows(view, notes, newId))}
       />
     </div>
+  );
+}
+
+/** Asks before taking `row` out of the matrix, since its answers go with
+ * it and adding the article again starts an empty row. A row removed
+ * meanwhile (by another device) closes it. */
+function RemoveRowDialog({
+  row,
+  name,
+  onClose,
+  onRemove,
+}: {
+  row?: MatrixRow;
+  name: (r: MatrixRow) => string;
+  onClose: () => void;
+  onRemove: (id: string) => void;
+}) {
+  const { t } = useT();
+  if (!row) return <Dialog open={false} />;
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      size="sm"
+      title={t("matrix:remove_row", { title: name(row) })}
+      actions={
+        <>
+          <Button onClick={onClose}>{t("ui:cancel")}</Button>
+          <Button variant="filled" tone="error" onClick={() => onRemove(row.id)}>
+            {t("matrix:remove_row_confirm")}
+          </Button>
+        </>
+      }
+    >
+      <p className="qn-mx-dialog-note">{t("matrix:remove_row_warning")}</p>
+    </Dialog>
   );
 }
 

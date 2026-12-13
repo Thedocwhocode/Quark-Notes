@@ -100,7 +100,7 @@ export function NoteList(props: NoteListProps) {
 
   return (
     <div style={{ height: "100%", display: "flex", flexDirection: "column", background: "var(--qn-list)", borderRight: "1px solid var(--md-sys-color-outline-variant)" }}>
-      <div style={{ display: "flex", alignItems: "center", paddingLeft: 16, paddingRight: 16, paddingTop: 16, paddingBottom: 8, gap: 4 }}>
+      <div style={{ display: "flex", alignItems: "center", paddingLeft: 16, paddingRight: 16, paddingTop: 16, paddingBottom: canCreate ? 0 : 8, gap: 4 }}>
         <p className="qn-text" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: 700, flex: 1 }}>
           {title}
         </p>
@@ -109,21 +109,23 @@ export function NoteList(props: NoteListProps) {
             <IconButton size="small" toggle selected={!!library} onClick={onLibrary} label={t("library:show")} icon="table_chart" />
           </Tooltip>
         )}
-        {canCreate && (
-          <>
-            {CREATED.map((kind) => {
-              // The plain note's button says just "new note"; the others
-              // name their kind and say what it holds.
-              const label = kind === "doc" ? t("notes:new_note") : t(`notes:new_${kind}`);
-              return (
-                <Tooltip key={kind} title={kind === "doc" ? label : t(`notes:new_${kind}_hint`)}>
-                  <IconButton size="small" onClick={() => onCreate(kind)} label={label} icon={KIND_ICON[kind]} />
-                </Tooltip>
-              );
-            })}
-          </>
-        )}
       </div>
+      {canCreate && (
+        // The buttons for a new note sit on their own row, so the place's
+        // title keeps the width of the pane however many kinds there are.
+        <div style={{ display: "flex", flexWrap: "wrap", paddingLeft: 12, paddingRight: 12, paddingBottom: 8, gap: 4 }}>
+          {CREATED.map((kind) => {
+            // The plain note's button says just "new note"; the others
+            // name their kind and say what it holds.
+            const label = kind === "doc" ? t("notes:new_note") : t(`notes:new_${kind}`);
+            return (
+              <Tooltip key={kind} title={kind === "doc" ? label : t(`notes:new_${kind}_hint`)}>
+                <IconButton size="small" onClick={() => onCreate(kind)} label={label} icon={KIND_ICON[kind]} />
+              </Tooltip>
+            );
+          })}
+        </div>
+      )}
       <List style={{ flex: 1, overflow: "auto", padding: "0 8px" }}>
         {notes.map((n) => (
           <ListItem

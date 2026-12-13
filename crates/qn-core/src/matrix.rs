@@ -336,7 +336,30 @@ impl Model {
         }
     }
 
+    /// The live rows of `id`'s article, `id` included, smallest id first.
+    /// Two devices that add the same article while apart each make a row;
+    /// once their saves meet, both rows are stored. The first of them is
+    /// the one shown (see [`Model::view`]); a removal or a reset acts on
+    /// all of them, so neither comes back.
+    fn twins(&self, id: &str) -> Vec<String> {
+        let Some(note) = self.rows.get(id).map(|r| &r.note) else {
+            return Vec::new();
+        };
+        let mut ids: Vec<String> = self
+            .rows
+            .iter()
+            .filter(|(_, r)| r.note == *note)
+            .map(|(i, _)| i.clone())
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
     /// The matrix as the editor shows it, every article named by `name`.
+    /// An article with twin rows (see [`Model::twins`]) shows once, at the
+    /// place of its first row, each cell taken from the first row the
+    /// person filled (else the first a reading filled), so the answers
+    /// given on either device are kept.
     fn view(&self, mut name: impl FnMut(&str) -> MatrixArticle) -> MatrixView {
         let columns: Vec<MatrixColumn> = self
             .order("c")
@@ -353,12 +376,25 @@ impl Model {
         let rows = self
             .order("r")
             .into_iter()
-            .map(|(id, _)| {
+            .filter_map(|(id, _)| {
+                let twins = self.twins(&id);
+                (twins.first() == Some(&id)).then_some((id, twins))
+            })
+            .map(|(id, twins)| {
                 let cells = columns
                     .iter()
                     .filter_map(|c| {
-                        let place = (id.clone(), c.id.clone());
-                        let cell = merge(self.read.get(&place), self.mine.get(&place))?;
+                        // A twin the person filled comes before one only
+                        // a reading filled, as within one row.
+                        let places: Vec<Place> = twins
+                            .iter()
+                            .map(|row| (row.clone(), c.id.clone()))
+                            .collect();
+                        let place = places
+                            .iter()
+                            .find(|p| self.mine.contains_key(*p))
+                            .or_else(|| places.iter().find(|p| self.read.contains_key(*p)))?;
+                        let cell = merge(self.read.get(place), self.mine.get(place))?;
                         Some((c.id.clone(), cell))
                     })
                     .collect();
@@ -531,15 +567,24 @@ impl Model {
                 }
             }
             MatrixOp::RemoveRow { id } => {
-                let items = (&mut self.rows, &mut self.gone_rows);
-                remove_item(
-                    Self::NAME,
-                    items,
-                    edits,
-                    ("r", id, "row"),
-                    &["rank", "note"],
-                )?;
-                self.drop_cells(|(row, _)| row == id, edits);
+                // The twins go too: left, one of them would show again.
+                let twins = self.twins(id);
+                let gone = if twins.is_empty() {
+                    vec![id.clone()]
+                } else {
+                    twins
+                };
+                for row in &gone {
+                    let items = (&mut self.rows, &mut self.gone_rows);
+                    remove_item(
+                        Self::NAME,
+                        items,
+                        edits,
+                        ("r", row, "row"),
+                        &["rank", "note"],
+                    )?;
+                }
+                self.drop_cells(|(row, _)| gone.contains(row), edits);
             }
             MatrixOp::SetCell {
                 row,
@@ -578,9 +623,13 @@ impl Model {
                 self.mine.insert(place, entry);
             }
             MatrixOp::ResetCell { row, col } => {
-                let place = self.place(row, col)?;
-                edits.insert(format!("m:{row}:{col}"), None);
-                self.mine.remove(&place);
+                self.place(row, col)?;
+                // The person's entry goes from every twin row, so none of
+                // theirs shows in its place.
+                for twin in self.twins(row) {
+                    edits.insert(format!("m:{twin}:{col}"), None);
+                    self.mine.remove(&(twin, col.clone()));
+                }
             }
         }
         Ok(())
@@ -925,6 +974,52 @@ mod tests {
         let cells = m.view(|_| MatrixArticle::default()).rows[0].cells.clone();
         assert_eq!(cells["pop"].text, "120 adults");
         assert!(!cells["pop"].by_person);
+    }
+
+    #[test]
+    fn an_article_added_on_two_devices_shows_once_with_both_answers() {
+        let base = [
+            col("pop", "Sample", None),
+            col("out", "Outcome", Some("pop")),
+        ];
+        let apart = |rest: &[MatrixOp]| {
+            let ops: Vec<MatrixOp> = base.iter().cloned().chain(rest.iter().cloned()).collect();
+            built::<Model>(&ops).unwrap().1
+        };
+        // Each device adds the same article, with its own row, and fills
+        // a different cell; then the saves meet.
+        let mut met = apart(&[
+            row("a", "note-x", None),
+            set("a", "pop", "40 adults", Some(2), ""),
+        ]);
+        met.extend(apart(&[
+            row("b", "note-x", None),
+            set("b", "out", "lower HbA1c", None, ""),
+            set("b", "pop", "41 adults", None, ""),
+        ]));
+        let mut m = Model::read(&stored(&met));
+        let v = m.view(|_| MatrixArticle::default());
+        assert_eq!(v.rows.len(), 1);
+        assert_eq!(v.rows[0].id, "a");
+        // The first row's answer wins where both answered.
+        assert_eq!(v.rows[0].cells["pop"].text, "40 adults");
+        assert_eq!(v.rows[0].cells["out"].text, "lower HbA1c");
+        // Going back on a cell clears it on every twin.
+        let mut more = Edits::new();
+        let reset = MatrixOp::ResetCell {
+            row: "a".into(),
+            col: "out".into(),
+        };
+        m.apply(&reset, &mut more).unwrap();
+        assert_eq!(more.get("m:b:out"), Some(&None));
+        let v = m.view(|_| MatrixArticle::default());
+        assert!(!v.rows[0].cells.contains_key("out"));
+        // Removing the article takes both rows, so neither comes back.
+        m.apply(&MatrixOp::RemoveRow { id: "a".into() }, &mut more)
+            .unwrap();
+        assert_eq!(more.get("r:b:gone"), Some(&Some("true".into())));
+        assert_eq!(more.get("m:b:pop"), Some(&None));
+        assert!(m.view(|_| MatrixArticle::default()).rows.is_empty());
     }
 
     #[test]

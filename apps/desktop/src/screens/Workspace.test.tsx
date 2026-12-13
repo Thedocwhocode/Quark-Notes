@@ -553,7 +553,9 @@ describe("a code note", () => {
     });
     render(<App api={api} />);
     fireEvent.click(await screen.findByShadowText("Média"));
-    expect(await screen.findByShadowRole("button", { name: "Copiar código" })).toBeTruthy();
+    // The code editor is a lazy chunk (CodeMirror and its languages): its
+    // first load in a busy test worker can pass the 1 s default wait.
+    expect(await screen.findByShadowRole("button", { name: "Copiar código" }, { timeout: 5000 })).toBeTruthy();
     fireEvent.click(screen.getByShadowRole("button", { name: "Nova nota de código" }));
     await waitFor(() => expect(createNote).toHaveBeenCalledWith(null, "code"));
   });

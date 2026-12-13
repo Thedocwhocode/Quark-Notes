@@ -42,7 +42,7 @@
   "tasks_empty": "Nada para los próximos 7 días.",
   "late": "atrasada",
   "open_note": "Abrir {{title}}",
-  "refused": "Un cambio no se guardó y el panel volvió a lo que está guardado. Cierra este aviso para seguir.",
+  "refused": "Un cambio no se guardó. Cierra este aviso para volver a leer el panel como está guardado y seguir.",
   "full": "El panel ya tiene {{max}} bloques, el máximo.",
   "hint": "En un bloque: Alt+←→ mueve · Alt+Shift+←→ ancho · Alt+Shift+↑↓ alto · Supr elimina",
   "count_one": "{{count}} bloque",

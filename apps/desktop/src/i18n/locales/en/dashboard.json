@@ -42,7 +42,7 @@
   "tasks_empty": "Nothing for the next 7 days.",
   "late": "late",
   "open_note": "Open {{title}}",
-  "refused": "A change was not saved and the dashboard went back to what is stored. Close this notice to go on.",
+  "refused": "A change was not saved. Close this notice to read the dashboard again as stored and go on.",
   "full": "The dashboard already has {{max}} blocks, the most it can hold.",
   "hint": "On a block: Alt+←→ moves · Alt+Shift+←→ width · Alt+Shift+↑↓ height · Delete removes",
   "count_one": "{{count}} block",

@@ -42,7 +42,7 @@
   "tasks_empty": "未来 7 天没有任务。",
   "late": "已逾期",
   "open_note": "打开 {{title}}",
-  "refused": "有一项更改未保存，仪表板已恢复为已保存的状态。关闭此提示后继续。",
+  "refused": "有一项更改未保存。关闭此提示即可重新读取已保存的仪表板并继续。",
   "full": "仪表板已有 {{max}} 个区块，已达上限。",
   "hint": "在区块上：Alt+←→ 移动 · Alt+Shift+←→ 宽度 · Alt+Shift+↑↓ 高度 · Delete 删除",
   "count_other": "{{count}} 个区块"

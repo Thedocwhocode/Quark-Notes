@@ -620,8 +620,9 @@ fn write_html(out: &mut String, run: &Run) {
 }
 
 /// Writes text with the five HTML and XML special characters escaped (the
-/// apostrophe as `&#39;`, which both read), so it is safe inside markup
-/// text or a quoted attribute.
+/// apostrophe as `&#39;`, which both read), so it is safe inside HTML text
+/// or a quoted attribute. Control characters pass unchanged: an XML caller
+/// leaves out first those XML 1.0 forbids (as `sheet.rs` in qn-core does).
 pub fn escape_markup(out: &mut String, text: &str) {
     for c in text.chars() {
         match c {
