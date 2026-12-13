@@ -11,6 +11,7 @@ import type {
   HighlightRect,
   ReviewGrade,
   ReviewQueue,
+  ReviewWeights,
   PdfSource,
   QrFormat,
   QrLevel,
@@ -260,6 +261,12 @@ export const api = {
   reviewAnswer: (card: string, grade: ReviewGrade) => invoke<ReviewQueue | null>("review_answer", { card, grade }),
   reviewMarks: (attachment: string) => invoke<string[]>("review_marks", { attachment }),
   reviewSet: (attachment: string, mark: string, on: boolean) => invoke<void>("review_set", { attachment, mark, on }),
+  /** The schedule's weights (deliverable 4b): where they stand, fitting
+   *  them to the answers so far (each gives back where they stand after),
+   *  and setting them back to FSRS's defaults. */
+  reviewWeights: () => invoke<ReviewWeights>("review_weights"),
+  reviewFit: () => invoke<ReviewWeights>("review_fit"),
+  reviewResetWeights: () => invoke<ReviewWeights>("review_reset_weights"),
   /** The file and page a note made from a mark came from, or null. */
   notePdfSource: (noteId: string) => invoke<PdfSource | null>("note_pdf_source", { noteId }),
   moveNote: (id: string, folderId: string | null) =>

@@ -16,5 +16,18 @@
   "hard": "Difícil",
   "good": "Bien",
   "easy": "Fácil",
-  "retry": "Reintentar"
+  "retry": "Reintentar",
+  "weights_title": "Ajuste a tu memoria",
+  "weights_default": "La agenda usa los pesos predeterminados de FSRS, los mismos para todos.",
+  "weights_fitted_one": "La agenda usa pesos ajustados a tus respuestas el {{when}}, a partir de {{count}} respuesta.",
+  "weights_fitted_other": "La agenda usa pesos ajustados a tus respuestas el {{when}}, a partir de {{count}} respuestas.",
+  "weights_needed": "Con {{needed}} respuestas a tarjetas ya vistas, la agenda aprende tu ritmo. Hasta ahora: {{usable}}.",
+  "weights_ready_one": "{{count}} respuesta puede enseñar el ajuste.",
+  "weights_ready_other": "{{count}} respuestas pueden enseñar el ajuste.",
+  "fit": "Ajustar a mi memoria",
+  "fitting": "Ajustando la agenda…",
+  "fit_done": "Agenda ajustada. Las fechas de las tarjetas ya siguen los nuevos pesos.",
+  "fit_short": "Todavía no se puede ajustar: faltan respuestas dadas un día o más después de la anterior.",
+  "reset": "Volver a lo predeterminado",
+  "reset_done": "La agenda volvió a los pesos predeterminados de FSRS."
 }

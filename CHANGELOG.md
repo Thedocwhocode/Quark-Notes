@@ -9,6 +9,26 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.92] - 2026-12-13
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **A revisão aprende o seu ritmo.** Embaixo dos cartões, na aba "Revisão", o quadro "Ajuste à sua memória" mostra se a agenda usa os pesos padrão do FSRS, os mesmos para todo mundo, ou pesos ajustados às suas respostas. Quando você tiver 64 respostas a cartões já vistos antes, dadas algum tempo depois da anterior, o botão "Ajustar à minha memória" acende: o FSRS estuda o seu histórico (quais cartões você lembrou, depois de quanto tempo) e passa a marcar as voltas no seu passo. Os prazos de todos os cartões mudam na hora. É como um treinador de corrida que começa todo mundo na planilha do livro e, depois de algumas semanas vendo os seus tempos, reescreve a planilha para as suas pernas.
+- **O ajuste vale em todos os aparelhos e pode ser desfeito.** Os pesos ajustados ficam guardados no cofre e sincronizam, então o notebook e o outro computador marcam as mesmas datas. "Voltar ao padrão" devolve os pesos do FSRS a qualquer momento, e ajustar de novo mais adiante aproveita as respostas novas. O ajuste roda no seu computador, leva alguns segundos e o resto do app continua respondendo enquanto isso.
+
+#### Limites conhecidos
+
+- O ajuste não é automático: você decide quando ajustar de novo. Se o histórico ainda não ensina nada além do padrão (por exemplo, respostas todas no mesmo dia), a aba avisa e mantém os pesos que estavam em uso.
+- Continua valendo o limite da v0.9.91 sobre os cartões de destaques apagados por outra pessoa numa nota compartilhada: o cartão some da revisão e as respostas ficam guardadas. Não fizemos a limpeza automática dessas sobras porque a sincronização pode trazer o cartão antes do destaque, e uma limpeza apressada apagaria um cartão válido.
+
+### Adicionado
+
+- `crates/qn-core/src/tasks/review.rs`: os pesos ajustados ficam numa chave nova da lista de tarefas da conta, `r:params` (`{w, n, at}`: os pesos, quantas respostas os ensinaram e quando), ignorada pelo leitor de tarefas e por versões antigas, sem protocolo novo. `read_params` lê o que vem da sincronização como não confiável (tantos pesos quanto os do FSRS-7, todos finitos, aceitos por `FSRS::new`; `n` e `at` dentro dos limites), e de duas listas com pesos vale o ajuste mais novo. `scheduler(&Read)` usa os pesos ajustados quando existem, na fila e na resposta. `training_set` monta o histórico como o FSRS aprende (`fsrs::CardPrefixes`, memória linear nas respostas): as respostas de cada cartão em ordem (`counted`, a mesma ordenação de `replay`, que passou a usá-la), um item por resposta a um cartão já visto e dada algum tempo depois da anterior, itens do mais antigo ao mais novo, só cartões que ainda existem e até `MAX_FIT_ANSWERS` respostas, dos cartões respondidos mais recentemente. `ReviewTraining::fit` chama `compute_parameters_from_card_prefixes` (FSRS-7, semente fixa: as mesmas respostas dão os mesmos pesos em qualquer aparelho) e devolve `None` abaixo de `MIN_FIT_ANSWERS` (64, o mesmo piso da biblioteca) ou quando o FSRS devolve os pesos padrão. `Workspace::review_weights`, `review_training`, `save_review_weights` (recusa pesos que não agendam) e `reset_review_weights` (tira `r:params` de todas as listas). 4 testes de unidade novos, entre eles um ajuste de verdade sobre 360 respostas.
+- `apps/desktop/src-tauri`: comandos `review_weights`, `review_fit` e `review_reset_weights`. `Backend::review_fit` lê as respostas com o cofre em uso, ajusta fora dele (o ajuste leva segundos e os outros comandos seguem) e só então grava os pesos.
+- Janela: `components/ReviewWeightsPanel.tsx`, o quadro "Ajuste à sua memória" embaixo da aba Revisão (só aparece quando há cartões), com o estado dos pesos, quantas respostas podem ensinar o ajuste, "Ajustar à minha memória", "Voltar ao padrão" e o resultado de cada ação; descarta leituras atrasadas e, depois de mudar os pesos, a aba relê a fila. Tipo `ReviewWeights`, chamadas `reviewWeights`, `reviewFit` e `reviewResetWeights`, frases em `review.json` nos quatro idiomas. A aba e o quadro passam a usar o `useAlive` compartilhado em vez de repetir a guarda de "ainda na tela". 7 testes novos do quadro e 2 da aba.
+
 ## [v0.9.91] - 2026-12-13
 
 ### Em linguagem simples

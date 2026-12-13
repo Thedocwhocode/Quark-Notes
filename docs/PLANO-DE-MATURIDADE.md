@@ -1977,8 +1977,16 @@ sistemática até o diagrama PRISMA 2020, tudo no cofre cifrado.
    escreve na nota dos outros. A agenda refaz o histórico com os pesos padrão do FSRS-7 e
    retenção de 90%, e o que a sincronização traz é lido como não confiável. Sem tipo novo
    de nota e sem protocolo novo: versões antigas ignoram essas chaves.
-   *A fazer (4b):* ajustar os pesos ao histórico de respostas da própria pessoa
-   (`compute_parameters`), guardados na mesma lista.
+   *Feito na v0.9.92 (4b, pesos ajustados ao histórico):* embaixo da aba "Revisão", o
+   quadro "Ajuste à sua memória" diz se a agenda usa os pesos padrão ou os ajustados e,
+   com 64 respostas a cartões já vistos (o piso da própria biblioteca), "Ajustar à minha
+   memória" treina o FSRS-7 nas respostas (`compute_parameters_from_card_prefixes`,
+   semente fixa) com o cofre livre e guarda os pesos em `r:params`, na mesma lista. Todos
+   os aparelhos agendam com eles; de duas listas vale o ajuste mais novo; "Voltar ao
+   padrão" os tira. Os pesos que chegam pela sincronização são conferidos antes de valer.
+   Não fizemos a limpeza automática dos cartões de destaques apagados por outra pessoa: a
+   sincronização pode trazer o cartão antes do destaque, e a limpeza apagaria um cartão
+   válido.
 
 ### Entregas, em PRs separados
 
@@ -1988,7 +1996,7 @@ sistemática até o diagrama PRISMA 2020, tudo no cofre cifrado.
 3. Triagem e diagrama PRISMA 2020: 3a, a triagem de um revisor, com o diagrama (feita na
    v0.9.89); 3b, dois revisores às cegas, concordância e resolução (feita na v0.9.90).
 4. Revisão espaçada: 4a, cartões e agenda com os pesos padrão (feita na v0.9.91); 4b,
-   os pesos ajustados ao histórico da pessoa.
+   os pesos ajustados ao histórico da pessoa (feita na v0.9.92).
 
 **Pronto quando:** um destaque reabre o PDF na página certa em outro aparelho, depois
 de sincronizar; cada célula da matriz preenchida pelo modelo mostra um trecho que

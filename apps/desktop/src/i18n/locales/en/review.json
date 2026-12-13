@@ -16,5 +16,18 @@
   "hard": "Hard",
   "good": "Good",
   "easy": "Easy",
-  "retry": "Try again"
+  "retry": "Try again",
+  "weights_title": "Fit to your memory",
+  "weights_default": "The schedule uses FSRS's default weights, the same for everyone.",
+  "weights_fitted_one": "The schedule uses weights fitted to your answers on {{when}}, from {{count}} answer.",
+  "weights_fitted_other": "The schedule uses weights fitted to your answers on {{when}}, from {{count}} answers.",
+  "weights_needed": "With {{needed}} answers to cards seen before, the schedule learns your pace. So far: {{usable}}.",
+  "weights_ready_one": "{{count}} answer can teach the fit.",
+  "weights_ready_other": "{{count}} answers can teach the fit.",
+  "fit": "Fit to my memory",
+  "fitting": "Fitting the schedule…",
+  "fit_done": "Schedule fitted. The cards' due dates already follow the new weights.",
+  "fit_short": "Not enough to fit yet: it needs answers given a day or more after the one before.",
+  "reset": "Back to the default",
+  "reset_done": "The schedule is back on FSRS's default weights."
 }

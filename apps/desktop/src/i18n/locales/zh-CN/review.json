@@ -15,5 +15,16 @@
   "hard": "困难",
   "good": "良好",
   "easy": "容易",
-  "retry": "重试"
+  "retry": "重试",
+  "weights_title": "按你的记忆调整",
+  "weights_default": "日程使用 FSRS 的默认权重，对所有人都一样。",
+  "weights_fitted_other": "日程使用于 {{when}} 根据你的 {{count}} 次回答调整的权重。",
+  "weights_needed": "对已复习过的卡片作答 {{needed}} 次后，日程即可学习你的节奏。目前：{{usable}} 次。",
+  "weights_ready_other": "有 {{count}} 次回答可用于调整。",
+  "fit": "按我的记忆调整",
+  "fitting": "正在调整日程…",
+  "fit_done": "日程已调整。卡片的到期时间已按新权重计算。",
+  "fit_short": "暂时无法调整：还需要在上一次回答至少一天后作答。",
+  "reset": "恢复默认",
+  "reset_done": "日程已恢复为 FSRS 的默认权重。"
 }

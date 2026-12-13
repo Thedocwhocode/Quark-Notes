@@ -11,6 +11,12 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.92: the review learns your pace
+
+- **The review learns your pace.** Under the cards, in the "Review" tab, the "Fit to your memory" box shows whether the schedule uses FSRS's default weights, the same for everyone, or weights fitted to your answers. Once you have 64 answers to cards seen before, given some time after the one before, the "Fit to my memory" button lights up: FSRS studies your history (which cards you remembered, after how long) and from then on schedules at your pace. Every card's due date changes at once. Like a running coach who starts everyone on the book's plan and, after a few weeks of your times, rewrites the plan for your legs.
+- **The fit holds on every device and can be undone.** The fitted weights are kept in the vault and sync, so the laptop and the other computer set the same dates. "Back to the default" brings FSRS's weights back at any time, and fitting again later uses the new answers. The fit runs on your computer, takes a few seconds, and the rest of the app keeps responding meanwhile.
+- **Known limits.** The fit is not automatic: you decide when to fit again. If the history teaches nothing beyond the default yet (for example, answers all on the same day), the tab says so and keeps the weights in use. The v0.9.91 limit on cards of highlights someone else deletes in a shared note still holds: we did not tidy those leftovers automatically, because sync can bring the card before the highlight, and a hasty cleanup would delete a valid card.
+
 ### v0.9.91: spaced review of PDF highlights
 
 - **PDF highlights become review cards.** In the PDF reader's list of highlights, the cards button beside a highlight puts it in spaced review; tapping it again takes it out, along with the answers it had. It works with the highlights of a note shared with you to read, too: the review is yours and stays in your own list, never in the others' note.

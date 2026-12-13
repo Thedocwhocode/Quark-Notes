@@ -522,6 +522,19 @@ export interface ReviewQueue {
   next: number | null;
 }
 
+/** Where the review schedule's weights stand (phase 16, deliverable 4b):
+ *  FSRS's defaults, or fitted to the person's own answers. */
+export interface ReviewWeights {
+  /** When the weights in use were fitted; null with FSRS's defaults. */
+  fitted_at: number | null;
+  /** How many answers the weights in use learned from (0 with defaults). */
+  fitted_answers: number;
+  /** How many answers could teach a fit now. */
+  usable: number;
+  /** How many it takes. */
+  needed: number;
+}
+
 /** The answer to a review card: 1 again, 2 hard, 3 good, 4 easy. */
 export type ReviewGrade = 1 | 2 | 3 | 4;
 
