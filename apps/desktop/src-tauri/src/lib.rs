@@ -168,7 +168,7 @@ async fn notes_trashed(b: B<'_>) -> CmdResult<Vec<NoteSummary>> {
     blocking(&b, |b| b.trashed()).await
 }
 /// A new empty note of `kind` ("doc", "canvas", "table", "mindmap", "dashboard", "code",
-/// "matrix" or "screening") in `folder_id`; any other kind is refused.
+/// "matrix", "screening" or "manuscript") in `folder_id`; any other kind is refused.
 #[tauri::command]
 async fn note_create(b: B<'_>, folder_id: Option<String>, kind: String) -> CmdResult<NoteSummary> {
     blocking(&b, move |b| b.create_note(folder_id.as_deref(), &kind)).await
@@ -1326,6 +1326,51 @@ async fn screening_save_csv(
     })
     .await
 }
+/// Manuscript `id` as the editor shows it (phase 17, deliverable 1).
+#[tauri::command]
+async fn manuscript_read(b: B<'_>, id: String) -> CmdResult<qn_core::ManuscriptView> {
+    blocking(&b, move |b| b.manuscript_read(&id)).await
+}
+/// Saves the editor's changes to manuscript `id`, in order, as one change, and tells
+/// sync to push.
+#[tauri::command]
+async fn manuscript_apply(
+    b: B<'_>,
+    id: String,
+    ops: Vec<qn_core::ManuscriptOp>,
+) -> CmdResult<NoteSummary> {
+    blocking(&b, move |b| b.manuscript_apply(&id, ops)).await
+}
+/// Writes a new chapter for manuscript `id`: a text note titled `title` in the
+/// manuscript's folder, linked as section `section` at level `depth` after the
+/// last section the vault holds.
+#[tauri::command]
+async fn manuscript_add_chapter(
+    b: B<'_>,
+    id: String,
+    section: String,
+    title: String,
+    depth: u8,
+) -> CmdResult<NoteSummary> {
+    blocking(&b, move |b| {
+        b.manuscript_add_chapter(&id, &section, &title, depth)
+    })
+    .await
+}
+/// Saves manuscript `id`, put together, as a Markdown file in the Downloads folder,
+/// under a name not taken there; says where and how many sections were left out.
+#[tauri::command]
+async fn manuscript_save(
+    app: tauri::AppHandle,
+    b: B<'_>,
+    id: String,
+) -> CmdResult<backend::ManuscriptSaved> {
+    let dir = app
+        .path()
+        .download_dir()
+        .map_err(|_| Msg::new("export_no_folder"))?;
+    blocking(&b, move |b| b.manuscript_save(&dir, &id)).await
+}
 /// Code note `id` as the editor opens it (phase 11): name, language, code and version.
 #[tauri::command]
 async fn code_read(b: B<'_>, id: String) -> CmdResult<qn_core::CodeView> {
@@ -1789,6 +1834,10 @@ pub fn run() {
             screening_import,
             screening_save_prisma,
             screening_save_csv,
+            manuscript_read,
+            manuscript_apply,
+            manuscript_add_chapter,
+            manuscript_save,
             code_read,
             code_apply,
             engine_functions,

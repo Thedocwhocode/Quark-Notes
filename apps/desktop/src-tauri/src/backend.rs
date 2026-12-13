@@ -109,6 +109,23 @@ pub fn user_error(e: CoreError) -> Msg {
                 title: n.title,
             }))
             .because(user_error(*cause)),
+        // The chapter's note is still in the folder, or in this device's
+        // trash only (it may come back): the window names it, to open or
+        // delete by hand.
+        CoreError::ChapterLeft {
+            cause,
+            left,
+            trashed_here,
+        } => Msg::new(match trashed_here {
+            true => "chapter_left_trash_here",
+            false => "chapter_left",
+        })
+        .with("title", &left.title)
+        .about_notes(std::iter::once(NoteRef {
+            id: left.id,
+            title: left.title,
+        }))
+        .because(user_error(*cause)),
         other => Msg::internal(other),
     }
 }
@@ -402,7 +419,7 @@ impl Backend {
     }
 
     /// A new empty note of `kind`, "doc", "canvas", "table", "mindmap", "dashboard",
-    /// "code", "matrix" or "screening"; any other kind is refused.
+    /// "code", "matrix", "screening" or "manuscript"; any other kind is refused.
     pub fn create_note(&self, folder_id: Option<&str>, kind: &str) -> CmdResult<NoteSummary> {
         let kind = match kind {
             "doc" => NoteKind::Doc,
@@ -413,6 +430,7 @@ impl Backend {
             "code" => NoteKind::Code,
             "matrix" => NoteKind::Matrix,
             "screening" => NoteKind::Screening,
+            "manuscript" => NoteKind::Manuscript,
             other => return Err(Msg::new("unknown_note_kind").with("kind", other)),
         };
         self.change(|ws| ws.create_note(folder_id, kind))
@@ -820,6 +838,49 @@ impl Backend {
         save_titled(dir, &title, "triagem", "csv", text.as_bytes())
     }
 
+    /// Manuscript `id` as the editor shows it (phase 17, deliverable 1):
+    /// its name, its word goal and its sections in order, each with its
+    /// note's title, words and state.
+    pub fn manuscript_read(&self, id: &str) -> CmdResult<qn_core::ManuscriptView> {
+        self.with(|ws| ws.manuscript_read(id))
+    }
+
+    /// Checks `ops` in order and saves them on manuscript `id` as one
+    /// change; a refused op saves none of them.
+    pub fn manuscript_apply(
+        &self,
+        id: &str,
+        ops: Vec<qn_core::ManuscriptOp>,
+    ) -> CmdResult<NoteSummary> {
+        self.change(|ws| ws.manuscript_apply(id, &ops))
+    }
+
+    /// Writes a new chapter titled `title` for manuscript `id`, as section
+    /// `section` at level `depth` after the last section the vault holds;
+    /// gives the new text note.
+    pub fn manuscript_add_chapter(
+        &self,
+        id: &str,
+        section: &str,
+        title: &str,
+        depth: u8,
+    ) -> CmdResult<NoteSummary> {
+        self.change(|ws| ws.manuscript_add_chapter(id, section, title, depth))
+    }
+
+    /// Writes manuscript `id`, put together, as a Markdown file into `dir`,
+    /// named after its title ("manuscrito" when it has none); says where it
+    /// went and how many sections were left out because their note could
+    /// not be read.
+    pub fn manuscript_save(&self, dir: &Path, id: &str) -> CmdResult<ManuscriptSaved> {
+        let out = self.with(|ws| ws.manuscript_export(id))?;
+        let path = save_titled(dir, &out.title, "manuscrito", "md", out.text.as_bytes())?;
+        Ok(ManuscriptSaved {
+            path: path.display().to_string(),
+            skipped: out.skipped,
+        })
+    }
+
     /// One request to the engine, as it is.
     pub(crate) fn render_request(&self, req: &RenderRequest) -> CmdResult<Rendered> {
         self.engine.render(req).map_err(engine_error)
@@ -952,6 +1013,14 @@ pub fn save_titled(
         fallback.clone()
     };
     save_export_with(dir, &name, &fallback, |f| f.write_all(bytes))
+}
+
+/// Where an exported manuscript went, and how many of its sections were
+/// left out because their note could not be read (in the trash, deleted).
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub struct ManuscriptSaved {
+    pub path: String,
+    pub skipped: usize,
 }
 
 /// The antivirus found on this computer, as the save dialog shows it
@@ -1308,6 +1377,36 @@ mod tests {
     };
     use qn_core::{AttachmentError, CoreError, LeftNote};
     use std::path::Path;
+
+    /// Checks the message for chapter note "Métodos" (id "c") left by a
+    /// failed link, in the folder or in this device's trash only: the
+    /// code says which, and the note is named with the cause.
+    fn chapter_left_says(trashed_here: bool, code: &str) {
+        let m = user_error(CoreError::ChapterLeft {
+            cause: Box::new(CoreError::NotFound("manuscrito".into())),
+            left: LeftNote {
+                id: "c".into(),
+                title: "Métodos".into(),
+            },
+            trashed_here,
+        });
+        assert_eq!(m.code, code);
+        assert_eq!(m.param("title"), Some("Métodos"));
+        assert_eq!(m.cause.as_deref().map(|c| c.code), Some("not_found"));
+        let ids: Vec<&str> = m.notes.iter().map(|n| n.id.as_str()).collect();
+        assert_eq!(ids, ["c"]);
+        assert_eq!(m.notes[0].title, "Métodos");
+    }
+
+    #[test]
+    fn a_chapter_left_in_the_folder_is_named_with_its_cause() {
+        chapter_left_says(false, "chapter_left");
+    }
+
+    #[test]
+    fn a_chapter_left_in_this_trash_only_says_it_may_come_back() {
+        chapter_left_says(true, "chapter_left_trash_here");
+    }
 
     #[test]
     fn an_import_that_left_notes_says_how_many_and_why() {

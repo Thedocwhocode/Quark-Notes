@@ -5,6 +5,7 @@
   "loading": "正在加载笔记",
   "preview_down": "预览不可用：{{error}}",
   "reload_stuck": "被拒绝的修改之后无法重新读取笔记，编辑器已锁定，以免丢失内容。",
+  "reload_stale": "无法重新读取笔记，屏幕上可能不是最新保存的版本。",
   "reload_retry": "重新读取笔记",
   "cite_with": "引用 {{key}}",
   "cite_lookup_in": "在 {{service}} 查找并引用",

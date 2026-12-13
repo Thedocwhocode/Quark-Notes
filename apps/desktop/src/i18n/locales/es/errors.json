@@ -125,6 +125,8 @@
   "import_over_limit": "El archivo tiene {{count}} referencias; una importación acepta hasta {{max}}. Divídalo en partes.",
   "import_left_notes_one": "La importación se detuvo ({{cause}}) y {{count}} nota creada por ella no pudo ir a la papelera; aparece abajo. Bórrela a mano.",
   "import_left_notes_other": "La importación se detuvo ({{cause}}) y {{count}} notas creadas por ella no pudieron ir a la papelera; aparecen abajo. Bórrelas a mano.",
+  "chapter_left": "El capítulo no entró en el manuscrito ({{cause}}) y la nota nueva, «{{title}}», no pudo ir a la papelera: sigue en la carpeta del manuscrito. Bórrela o inclúyala a mano.",
+  "chapter_left_trash_here": "El capítulo no entró en el manuscrito ({{cause}}). La nota nueva, «{{title}}», fue a la papelera de este dispositivo, pero la sincronización no pudo registrarlo: puede volver a la carpeta del manuscrito. Si vuelve, bórrela o inclúyala a mano.",
   "import_unreadable": "El archivo está dañado y no se importó: {{detail}}",
   "export_unknown_format": "Formato de exportación desconocido: {{format}}",
   "export_no_folder": "No encontré la carpeta Descargas de este equipo. Use \"Copiar\".",

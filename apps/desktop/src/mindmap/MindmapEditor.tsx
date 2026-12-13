@@ -62,7 +62,7 @@ export function MindmapEditor({
   const { t } = useT();
   const read = useCallback((id: string) => api.mindmapRead(id), [api]);
   const apply = useCallback((id: string, ops: MindmapOp[]) => api.mindmapApply(id, ops), [api]);
-  const { view, error, setError, write, flush, refused, discard } = useOrderedView<MindmapView, MindmapOp>({
+  const { view, error, setError, write, flush, refused, discard, reload, stale } = useOrderedView<MindmapView, MindmapOp>({
     noteId,
     read,
     apply,
@@ -306,7 +306,7 @@ export function MindmapEditor({
         refused={refused}
         refusedText={t("mindmap:refused")}
         onDiscard={() => void discard()}
-      />
+       stale={stale} onReload={() => void reload()} />
       {notice && (
         <Alert severity="success" onClose={() => setNotice(null)}>
           {notice}

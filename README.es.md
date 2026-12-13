@@ -118,6 +118,8 @@ Para quien vive de artículos: la pestaña Científico convierte una carpeta en 
 - **Carpetas con icono y color**, para encontrar cada tema de un vistazo.
 - **Matriz de extracción**: una fila por artículo y una columna por variable, cada respuesta puede llevar la página y el fragmento que la respaldan; exporta a CSV y hoja de cálculo.
 - **Cribado de revisión sistemática**: importa las búsquedas de las bases (RIS, BibTeX, CSL-JSON), quita los duplicados, decide por título y resumen y después por texto completo, con motivo, y dibuja el diagrama PRISMA 2020 con cuentas que cuadran; dos revisores criban a ciegas, con las discrepancias lado a lado, la resolución del equipo y el kappa de Cohen; exporta a SVG y CSV.
+- **Repaso espaciado de los resaltados**: un resaltado del PDF se vuelve tarjeta con un clic, y la pestaña Repaso la trae de vuelta en el momento justo, con la agenda del algoritmo FSRS y tu respuesta (Lo olvidé, Difícil, Bien, Fácil) decidiendo cuándo vuelve.
+- **Manuscrito en capítulos**: la tesis o el artículo como un índice de notas, una por capítulo, sección o subsección, cada una con sus palabras contadas y una meta, y la meta del todo en una barra; exporta todo en orden en un solo archivo Markdown.
 
 ## Comparte sin entregar la llave de la bóveda
 

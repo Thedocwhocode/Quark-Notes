@@ -5,6 +5,7 @@
   "loading": "Carregando a nota",
   "preview_down": "Visualização indisponível: {{error}}",
   "reload_stuck": "Não consegui reler a nota depois de uma alteração recusada, então o editor está travado para nada se perder.",
+  "reload_stale": "Não consegui reler a nota, então a tela pode não mostrar a última versão guardada.",
   "reload_retry": "Reler a nota",
   "cite_with": "Citar {{key}}",
   "cite_lookup_in": "Buscar no {{service}} e citar",

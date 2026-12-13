@@ -69,6 +69,8 @@
   "pick_none_match": "No article has these words.",
   "pick_already": "already in the matrix",
   "pick_full": "The matrix holds up to {{max}} articles.",
+  "pick_over_one": "Untick {{count}} article: the matrix no longer has room for all the ticked ones.",
+  "pick_over_other": "Untick {{count}} articles: the matrix no longer has room for all the ticked ones.",
   "pick_add_one": "Add {{count}} article",
   "pick_add_other": "Add {{count}} articles",
   "count_articles_one": "{{count}} article",

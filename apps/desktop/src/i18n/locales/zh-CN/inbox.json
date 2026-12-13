@@ -10,6 +10,7 @@
   "code_title": "{{title}}（代码）",
   "matrix_title": "{{title}}（矩阵）",
   "screening_title": "{{title}}（筛选）",
+  "manuscript_title": "{{title}}（书稿）",
   "from": "来自：{{name}} · 指纹 {{fingerprint}}",
   "unnamed": "未命名的联系人",
   "reader": "只读",

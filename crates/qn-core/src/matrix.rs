@@ -52,8 +52,6 @@ pub const MAX_VARIABLE_ASK: usize = 300;
 pub const MAX_MATRIX_CELL: usize = 2_000;
 /// Most changes one save may carry.
 pub const MAX_MATRIX_OPS: usize = 5_000;
-/// Longest id of the article note a row is for (a UUID is 36).
-const MAX_NOTE_ID: usize = 64;
 
 /// One variable as the editor shows it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -258,15 +256,6 @@ struct Model {
 /// Refuses an op with a short reason, the same way for every check.
 fn bad(why: &str) -> CoreError {
     CoreError::Invalid(format!("{}: {why}", Model::NAME))
-}
-
-/// Whether `s` may name the article note of a row (of a matrix, or a
-/// screening's record): short, and only letters, digits and `-`, as the
-/// vault's ids are.
-pub(crate) fn valid_note(s: &str) -> bool {
-    !s.is_empty()
-        && s.len() <= MAX_NOTE_ID
-        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
 /// A stored entry held to the limits when read: a page out of range points

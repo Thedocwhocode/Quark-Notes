@@ -30,6 +30,10 @@ import deleteIcon from "@material-symbols/svg-400/outlined/delete.svg?raw";
 import description from "@material-symbols/svg-400/outlined/description.svg?raw";
 import east from "@material-symbols/svg-400/outlined/east.svg?raw";
 import factCheck from "@material-symbols/svg-400/outlined/fact_check.svg?raw";
+import flag from "@material-symbols/svg-400/outlined/flag.svg?raw";
+import formatIndentDecrease from "@material-symbols/svg-400/outlined/format_indent_decrease.svg?raw";
+import formatIndentIncrease from "@material-symbols/svg-400/outlined/format_indent_increase.svg?raw";
+import menuBook from "@material-symbols/svg-400/outlined/menu_book.svg?raw";
 import download from "@material-symbols/svg-400/outlined/download.svg?raw";
 import edit from "@material-symbols/svg-400/outlined/edit.svg?raw";
 import editNote from "@material-symbols/svg-400/outlined/edit_note.svg?raw";
@@ -141,6 +145,10 @@ export const icons = {
   "edit_note": editNote,
   "error": error,
   "fact_check": factCheck,
+  "flag": flag,
+  "format_indent_decrease": formatIndentDecrease,
+  "format_indent_increase": formatIndentIncrease,
+  "menu_book": menuBook,
   "fit_screen": fitScreen,
   "flip_to_back": flipToBack,
   "flip_to_front": flipToFront,

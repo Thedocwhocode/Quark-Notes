@@ -184,6 +184,24 @@ describe("the four languages", () => {
     expect(t("errors:too_many_attempts_minutes", { count: 1 })).toContain("1 分钟");
   });
 
+  // A count of 0 takes the `_zero` form of the active language only: a
+  // language without one falls to its own plural, never to Portuguese text.
+  it("shows zero in the language on screen", () => {
+    const zero: Record<string, string> = {
+      "pt-BR": "Nenhuma seção",
+      en: "No sections",
+      es: "Ninguna sección",
+      "zh-CN": "没有部分",
+    };
+    for (const [locale, text] of Object.entries(zero)) {
+      setLocale(locale as Parameters<typeof setLocale>[0]);
+      expect(t("manuscript:count_sections", { count: 0 })).toBe(text);
+    }
+    // English has no `words_zero`: its own plural gives "0 words".
+    setLocale("en");
+    expect(t("manuscript:words", { count: 0, n: "0" })).toBe("0 words");
+  });
+
   it("shows the key itself when no language has the phrase", () => {
     expect(t("notes:nao_existe")).toBe("notes:nao_existe");
     expect(hasKey("notes:new_note")).toBe(true);

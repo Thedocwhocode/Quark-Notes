@@ -327,15 +327,27 @@ export function DocEditor({
     };
   }, [api, noteId, scheduleRender]);
 
-  // Another device changed this note: bring in only the difference.
+  // Another device changed this note: bring in only the difference. A
+  // failed read's error goes once a later read works, unless another
+  // message took its place meanwhile.
+  const syncFailure = useRef<string | null>(null);
   useRemoteText(
     remoteVersion,
     () => api.readNote(noteId),
     viewRef,
     queueRef,
     baseRef,
-    (e) => setError(errorText(e)),
+    (e) => {
+      const text = errorText(e);
+      syncFailure.current = text;
+      setError(text);
+    },
     noteId,
+    () => {
+      const text = syncFailure.current;
+      syncFailure.current = null;
+      if (text !== null) setError((shown) => (shown === text ? null : shown));
+    },
   );
 
   const locked = readOnly || recovery.locked;

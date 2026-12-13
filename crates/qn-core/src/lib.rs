@@ -15,6 +15,7 @@ mod dashboard;
 mod doc;
 mod edits;
 mod error;
+mod fences;
 pub mod folder_style;
 mod grobid;
 mod guard;
@@ -23,6 +24,7 @@ mod history;
 mod keyed;
 mod library;
 mod manifest;
+mod manuscript;
 mod matrix;
 #[cfg(test)]
 mod medida;
@@ -70,6 +72,10 @@ pub use highlight::{
 pub use library::{
     CSL_ELEMENT, ImportError, ImportReport, LibraryEntry, MAX_IMPORT_BYTES, MAX_IMPORT_REFS,
     STUDY_KEY, TITLE_FROM_FILE,
+};
+pub use manuscript::{
+    MAX_DEPTH, MAX_MANUSCRIPT_OPS, MAX_MANUSCRIPT_SECTIONS, MAX_MANUSCRIPT_TITLE, MAX_WORD_GOAL,
+    ManuscriptExport, ManuscriptOp, ManuscriptSection, ManuscriptView, SectionState, word_count,
 };
 pub use matrix::{
     MAX_MATRIX_CELL, MAX_MATRIX_COLUMNS, MAX_MATRIX_OPS, MAX_MATRIX_ROWS, MAX_MATRIX_TITLE,

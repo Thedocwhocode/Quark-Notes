@@ -60,14 +60,15 @@ export function CodeEditor({
   const { t } = useT();
   const read = useCallback((id: string) => api.codeRead(id), [api]);
   const apply = useCallback((id: string, ops: CodeOp[]) => api.codeApply(id, ops), [api]);
-  const { view, error, setError, write, refused, discard } = useOrderedView<CodeView, CodeOp>({
-    noteId,
-    read,
-    apply,
-    applyOp,
-    onSummary,
-    remoteVersion,
-  });
+  const { view, error, setError, readFailed, readRecovered, write, refused, discard, reload, stale } =
+    useOrderedView<CodeView, CodeOp>({
+      noteId,
+      read,
+      apply,
+      applyOp,
+      onSummary,
+      remoteVersion,
+    });
   const [notice, setNotice] = useState<string | null>(null);
   const [lines, setLines] = useState(0);
   // The text the diagram is drawn from; kept only while the language is
@@ -158,15 +159,20 @@ export function CodeEditor({
     };
   }, [api, noteId, opened]);
 
-  // Another device changed the code: bring in only the difference.
-  useRemoteText(
+  // Another device changed the code: bring in only the difference. The
+  // body has its own read, apart from the language and the title: asking
+  // to read the note again retries both, and the warning stays until both
+  // have been read. A failed body read shows its error as the "body"
+  // read's, so the body's next good read takes it off.
+  const body = useRemoteText(
     remoteVersion,
     () => api.readNote(noteId),
     cm,
     queue,
     base,
-    (e) => setError(errorText(e)),
+    (e) => readFailed("body", errorText(e)),
     noteId,
+    () => readRecovered("body"),
   );
 
   const locked = readOnly || recovery.locked;
@@ -264,6 +270,11 @@ export function CodeEditor({
         refused={refused}
         refusedText={t("code:refused")}
         onDiscard={() => void discard()}
+        stale={stale || body.behind}
+        onReload={() => {
+          body.retry();
+          void reload();
+        }}
       />
       {recovery.stuck && <ReloadNotice onRetry={recovery.recover} />}
       {/* The editor's box stays the first child either way, so switching the

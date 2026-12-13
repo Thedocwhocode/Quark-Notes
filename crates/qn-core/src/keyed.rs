@@ -38,6 +38,18 @@ pub(crate) fn valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
 }
 
+/// Longest id of a note another note points to (a UUID is 36).
+const MAX_NOTE_ID: usize = 64;
+
+/// Whether `s` may name a note that another note points to (a matrix row's
+/// article, a screening record's article, a manuscript's section): short,
+/// and only letters, digits and `-`, as the vault's ids are.
+pub(crate) fn valid_note(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= MAX_NOTE_ID
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
 /// Whether `s` is longer than `max` characters (code points, as a person
 /// counts them, not bytes).
 pub(crate) fn too_long(s: &str, max: usize) -> bool {
@@ -264,8 +276,8 @@ impl Items {
 /// What every keyed note's module uses, in one import.
 pub(crate) mod prelude {
     pub(crate) use super::{
-        Edits, KeyedNote, SearchText, check_label, check_new_item, entries, grid_heading, json_str,
-        ordered, place, read_grid, remove_item, reorder, too_long, valid_id,
+        Edits, Items, KeyedNote, SearchText, check_label, check_new_item, entries, grid_heading,
+        json_str, ordered, place, read_grid, remove_item, reorder, too_long, valid_id, valid_note,
     };
     pub(crate) use crate::{CoreError, NoteSummary, Result, Workspace};
     pub(crate) use qn_planner::rank;

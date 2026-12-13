@@ -5,6 +5,7 @@
   "loading": "Loading the note",
   "preview_down": "Preview unavailable: {{error}}",
   "reload_stuck": "Couldn’t read the note again after a refused change, so the editor is locked to keep anything from being lost.",
+  "reload_stale": "Couldn’t read the note again, so the screen may not show the latest stored version.",
   "reload_retry": "Read the note again",
   "cite_with": "Cite {{key}}",
   "cite_lookup_in": "Look up in {{service}} and cite",

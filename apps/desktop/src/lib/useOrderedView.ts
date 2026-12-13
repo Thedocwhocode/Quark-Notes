@@ -60,6 +60,33 @@ export function useOrderedView<V, Op>({
 }: OrderedViewOptions<V, Op>) {
   const [view, setView] = useState<V | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Whether the newest read failed: the note on screen may then be behind
+  // the vault (a chapter made, another device's change), so the editor
+  // offers to read it again. A read that shows what it read clears it.
+  const [stale, setStale] = useState(false);
+  // Which read put the error on screen ("view" for this hook's own, or a
+  // name an editor gives its other reads), while nothing else has replaced
+  // it: a later success of that same read takes the error off, but never a
+  // save's error, a refusal, an editor's own message or another read's
+  // failure shown since.
+  const readFailure = useRef<string | null>(null);
+  /** Shows `text` (or clears the notice), as anyone but a read. */
+  const showError = useCallback((text: string | null) => {
+    readFailure.current = null;
+    setError(text);
+  }, []);
+  /** Read `owner` failed: shows `text` as that read's error. */
+  const readFailed = useCallback((owner: string, text: string) => {
+    setError(text);
+    readFailure.current = owner;
+  }, []);
+  /** Read `owner` succeeded: its error, if still shown, goes. */
+  const readRecovered = useCallback(
+    (owner: string) => {
+      if (readFailure.current === owner) showError(null);
+    },
+    [showError],
+  );
   const writer = useRef<OrderedWriter<Op> | null>(null);
   const alive = useRef(true);
   // Counts loads started, so only the newest may show what it read: reads
@@ -94,14 +121,19 @@ export function useOrderedView<V, Op>({
         if (!alive.current || mine !== loads.current) return false;
         if (!noteSaves.busy(noteId) && noteSaves.version(noteId) === before) {
           setView(fresh);
+          setStale(false);
+          readRecovered("view");
           return true;
         }
       }
     } catch (e) {
-      if (alive.current && mine === loads.current) setError(errorText(e));
+      if (alive.current && mine === loads.current) {
+        readFailed("view", errorText(e));
+        setStale(true);
+      }
       return false;
     }
-  }, [read, noteId]);
+  }, [read, noteId, readFailed, readRecovered]);
 
   useEffect(() => {
     alive.current = true;
@@ -116,7 +148,7 @@ export function useOrderedView<V, Op>({
         noteSaves.refuse(noteId);
         // A writer left behind by another note shows nothing on this one.
         if (writer.current !== w) return;
-        setError(errorText(e));
+        showError(errorText(e));
         void load();
       },
     );
@@ -128,7 +160,7 @@ export function useOrderedView<V, Op>({
       // Its queued changes still go out; it leaves the note's list once done.
       noteSaves.leave(noteId, w);
     };
-  }, [apply, noteId, onSummary, load]);
+  }, [apply, noteId, onSummary, load, showError]);
 
   useEffect(() => {
     if (remoteVersion > 0) void load();
@@ -138,12 +170,12 @@ export function useOrderedView<V, Op>({
   const write = useCallback(
     (ops: Op[]) => {
       if (ops.length === 0) return;
-      setError(null);
+      showError(null);
       setView((v) => (v ? ops.reduce(applyOp, v) : v));
       noteSaves.pushed(noteId);
       writer.current?.push(ops);
     },
-    [applyOp, noteId],
+    [applyOp, noteId, showError],
   );
 
   /** Resolves once every change made so far is stored, by this editor or
@@ -167,6 +199,19 @@ export function useOrderedView<V, Op>({
 
   // `reload` reads the note from the vault again, as when the vault
   // changed it outside this editor (a reading the model wrote); `true`
-  // once shown.
-  return { view, error, setError, write, flush, refused, discard, reload: load };
+  // once shown, and the failed read's error, if still shown, goes with
+  // it. `stale` is true while the newest read failed.
+  return {
+    view,
+    error,
+    setError: showError,
+    readFailed,
+    readRecovered,
+    write,
+    flush,
+    refused,
+    discard,
+    reload: load,
+    stale,
+  };
 }

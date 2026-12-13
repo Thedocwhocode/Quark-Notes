@@ -122,6 +122,8 @@
   "import_unknown_format": "此文件不是 BibTeX、RIS 或 CSL-JSON。",
   "import_over_limit": "文件包含 {{count}} 条参考文献；一次导入最多 {{max}} 条。请分批导入。",
   "import_left_notes_other": "导入已中止（{{cause}}），它创建的 {{count}} 条笔记无法移到废纸篓，列在下方。请手动删除。",
+  "chapter_left": "该章没有加入书稿（{{cause}}），新笔记“{{title}}”也无法移到废纸篓：它仍在书稿所在的文件夹中。请手动删除或加入。",
+  "chapter_left_trash_here": "该章没有加入书稿（{{cause}}）。新笔记“{{title}}”已移到本设备的废纸篓，但同步未能记录：它可能会回到书稿所在的文件夹。若回来了，请手动删除或加入。",
   "import_unreadable": "文件已损坏，未导入：{{detail}}",
   "export_unknown_format": "未知的导出格式：{{format}}",
   "export_no_folder": "找不到这台电脑的“下载”文件夹。请使用“复制”。",

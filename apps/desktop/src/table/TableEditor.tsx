@@ -70,7 +70,7 @@ export function TableEditor({
   const locale = getLocale();
   const read = useCallback((id: string) => api.tableRead(id), [api]);
   const apply = useCallback((id: string, ops: TableOp[]) => api.tableApply(id, ops), [api]);
-  const { view, error, setError, write } = useOrderedView<TableView, TableOp>({
+  const { view, error, setError, write, reload, stale } = useOrderedView<TableView, TableOp>({
     noteId,
     read,
     apply,
@@ -152,7 +152,7 @@ export function TableEditor({
         </label>
         <NoteShareButtons onShare={onShare} onPlayground={onPlayground} />
       </div>
-      <KeyedNotices error={error} onClose={() => setError(null)} />
+      <KeyedNotices error={error} onClose={() => setError(null)}  stale={stale} onReload={() => void reload()} />
       {columns.length === 0 ? (
         <div className="qn-table-empty">
           <p className="qn-text">{t("table:empty")}</p>

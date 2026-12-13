@@ -59,9 +59,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 
 use crate::LeftNote;
+use crate::keyed::MAX_ID;
 use crate::keyed::prelude::*;
-use crate::keyed::{Items, MAX_ID};
-use crate::matrix::{MatrixArticle, valid_note};
+use crate::matrix::MatrixArticle;
 use crate::sheet::{Cell, csv, xml};
 
 /// Most searches a screening holds.
@@ -2881,25 +2881,9 @@ impl Workspace {
     fn trash_all(&mut self, notes: &[NoteSummary]) -> Vec<LeftNote> {
         notes
             .iter()
-            .filter(|n| !self.trashed_here(&n.id))
+            .filter(|n| !self.trashed_everywhere(&n.id))
             .map(LeftNote::from)
             .collect()
-    }
-
-    /// Sends note `id` to the trash; whether it is in this device's trash
-    /// afterwards. The trash is written here first and then told to the
-    /// account's other devices: when only the telling fails, it is tried
-    /// once more, and the note, already in the trash here where the person
-    /// finds it, is not named as left in the folder.
-    fn trashed_here(&mut self, id: &str) -> bool {
-        if self.trash_note(id).is_ok() {
-            return true;
-        }
-        let here = self.store.note(id).is_ok_and(|r| r.trashed_at.is_some());
-        if here {
-            let _ = self.mirror_note(id);
-        }
-        here
     }
 
     /// The PRISMA 2020 diagram of screening `id` as an SVG image, in the
@@ -4008,15 +3992,31 @@ mod tests {
             ("nao-existe", "Perdida")
         );
         assert_eq!(w.trashed().unwrap().len(), 1);
-        // A note trashed here whose news to the other devices failed is in
-        // the trash, not left in the folder: the news is sent again.
+        // A trash the manifest refused is undone here too: the note is
+        // still in the folder, so it is named, and a new try sends it.
         let other = w.create_note(None, NoteKind::Doc).unwrap();
-        w.manifest_stale = true;
-        w.fail_manifest_reload = true;
+        w.fail_trash_mirror = 1;
+        let left = w.trash_all(std::slice::from_ref(&other));
+        assert_eq!(w.fail_trash_mirror, 0, "the manifest was asked");
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].id, other.id);
+        assert!(w.store.note(&other.id).unwrap().trashed_at.is_none());
         assert!(w.trash_all(std::slice::from_ref(&other)).is_empty());
-        assert!(!w.fail_manifest_reload, "the first news failed");
+        // When even the undo fails, the row keeps its trash mark: the
+        // manifest is told once more, and the note is not named as left.
+        let third = w.create_note(None, NoteKind::Doc).unwrap();
+        w.store
+            .run_sql_for_tests(
+                "CREATE TEMP TRIGGER keep_trash BEFORE UPDATE ON notes \
+                 WHEN OLD.trashed_at IS NOT NULL AND NEW.trashed_at IS NULL \
+                 BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;",
+            )
+            .unwrap();
+        w.fail_trash_mirror = 1;
+        assert!(w.trash_all(std::slice::from_ref(&third)).is_empty());
+        assert_eq!(w.fail_trash_mirror, 0, "the first news failed");
         let mirrored = w.manifest.notes();
-        let row = mirrored.iter().find(|n| n.id == other.id).unwrap();
+        let row = mirrored.iter().find(|n| n.id == third.id).unwrap();
         assert!(row.trashed.is_some(), "the news was sent again");
     }
 }

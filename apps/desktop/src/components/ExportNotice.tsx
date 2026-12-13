@@ -1,5 +1,5 @@
-// Exporting a literature review's note to a file (extraction matrix,
-// screening): every change on screen is stored first, then the file is
+// Exporting a literature review's note or a manuscript to a file
+// (extraction matrix, screening, manuscript): every change on screen is stored first, then the file is
 // written, and a notice under the toolbar says where it went or why not.
 //
 // Analogy: the photocopier at the end of the hall. Before copying, the

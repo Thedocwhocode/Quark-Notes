@@ -123,7 +123,7 @@ fn canvas_elements_round_trip() {
 fn the_window_writes_raw_elements_only_on_a_drawing() {
     // A screening or a matrix changes only through its typed operations:
     // a raw element from the window is refused and nothing is written.
-    for kind in ["screening", "matrix", "table"] {
+    for kind in ["screening", "matrix", "table", "manuscript"] {
         let (_tmp, b, n) = vault_with_note(kind);
         let before = b.canvas_elements(&n.id).unwrap();
         let put = CanvasElement {
@@ -654,4 +654,46 @@ fn the_notices_show_a_reminder_once_and_follow_the_choices() {
         Duration::from_secs(15)
     );
     assert_eq!(shown.lock().unwrap().len(), 3);
+}
+
+#[test]
+fn a_manuscript_reads_writes_chapters_and_saves_in_the_shape_the_window_reads() {
+    let (tmp, b, n) = vault_with_note("manuscript");
+    let ops: Vec<qn_core::ManuscriptOp> = serde_json::from_str(
+        r#"[{"op": "setTitle", "title": "Tese"}, {"op": "setGoal", "words": 50}]"#,
+    )
+    .unwrap();
+    b.manuscript_apply(&n.id, ops).unwrap();
+    let first = b
+        .manuscript_add_chapter(&n.id, "a", "Introdução", 1)
+        .unwrap();
+    b.set_note_text(&first.id, "# Introdução\n\nO sono importa.\n")
+        .unwrap();
+    let second = b.manuscript_add_chapter(&n.id, "b", "Métodos", 2).unwrap();
+    let view = serde_json::to_value(b.manuscript_read(&n.id).unwrap()).unwrap();
+    assert_eq!(view["title"], "Tese");
+    assert_eq!(
+        (view["goal"].as_u64(), view["words"].as_u64()),
+        (Some(50), Some(5))
+    );
+    assert_eq!(view["sections"][0]["state"], "ready");
+    assert_eq!(view["sections"][1]["depth"], 2);
+    assert_eq!(view["sections"][1]["note"], second.id.as_str());
+
+    let out = tmp.path().join("saida");
+    std::fs::create_dir(&out).unwrap();
+    let saved = b.manuscript_save(&out, &n.id).unwrap();
+    assert!(saved.path.ends_with("Tese.md"), "{}", saved.path);
+    assert_eq!(saved.skipped, 0);
+    assert_eq!(
+        std::fs::read_to_string(&saved.path).unwrap(),
+        "# Introdução\n\nO sono importa.\n\n## Métodos\n"
+    );
+    // A chapter in the trash is left out and counted; the file is new.
+    b.trash_note(&first.id).unwrap();
+    let again = b.manuscript_save(&out, &n.id).unwrap();
+    assert_ne!(again.path, saved.path);
+    assert_eq!(again.skipped, 1);
+    let shape = serde_json::to_value(b.manuscript_read(&n.id).unwrap()).unwrap();
+    assert_eq!(shape["sections"][0]["state"], "trashed");
 }

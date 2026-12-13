@@ -156,7 +156,11 @@ export function useTextRecovery(
  * Another device changed the note: once our own edits are stored, read the
  * merged text and apply only the difference, so the cursor and the undo
  * history of untouched text survive. If the person typed meanwhile, try
- * again a moment later.
+ * again a moment later. Gives `behind`, true while the newest read failed
+ * (the text on screen may be older than the vault's), and `retry`, which
+ * reads once more the same way, as when the person asks to read the note
+ * again. `onRead` runs after a read that shows what it read, so the editor
+ * can take off the error a failed read put on screen.
  */
 export function useRemoteText(
   remoteVersion: number,
@@ -166,15 +170,22 @@ export function useRemoteText(
   base: MutableRefObject<string>,
   onError: (e: unknown) => void,
   key: string,
+  onRead?: () => void,
 ) {
-  // The newest `read` and `onError`, so an attempt already waiting uses
-  // them without starting the effect again on every render.
+  // The newest `read`, `onError` and `onRead`, so an attempt already
+  // waiting uses them without starting the effect again on every render.
   const readRef = useRef(read);
   readRef.current = read;
   const errorRef = useRef(onError);
   errorRef.current = onError;
+  const readDoneRef = useRef(onRead);
+  readDoneRef.current = onRead;
+  // How many times the person asked to read again, and whether the newest
+  // read failed. A retry runs the same queue-aware read as a sync does.
+  const [retries, setRetries] = useState(0);
+  const [behind, setBehind] = useState(false);
   useEffect(() => {
-    if (remoteVersion === 0) return;
+    if (remoteVersion === 0 && retries === 0) return;
     let cancelled = false;
     let timer: number | undefined;
     // Tries again for as long as the person types or composes; the
@@ -192,11 +203,15 @@ export function useRemoteText(
         return;
       }
       const before = v.state.doc.toString();
+      // A save stored while the read was on its way moved the base on: the
+      // read's version is then older, and edits sent on it would fork from
+      // text already replaced, even when the text came back the same.
+      const baseBefore = base.current;
       try {
         const content = await readRef.current();
         const now = view.current;
         if (cancelled || !now) return;
-        if (!q.idle || now.composing || now.state.doc.toString() !== before) {
+        if (!q.idle || now.composing || base.current !== baseBefore || now.state.doc.toString() !== before) {
           later();
           return;
         }
@@ -208,8 +223,12 @@ export function useRemoteText(
             annotations: [fromStore.of(true), Transaction.addToHistory.of(false)],
           });
         }
+        setBehind(false);
+        readDoneRef.current?.();
       } catch (e) {
-        if (!cancelled) errorRef.current(e);
+        if (cancelled) return;
+        setBehind(true);
+        errorRef.current(e);
       }
     };
     void attempt();
@@ -217,5 +236,7 @@ export function useRemoteText(
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [key, remoteVersion, view, queue, base]);
+  }, [key, remoteVersion, view, queue, base, retries]);
+  const retry = useCallback(() => setRetries((n) => n + 1), []);
+  return { behind, retry };
 }

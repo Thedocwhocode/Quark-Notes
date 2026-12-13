@@ -52,7 +52,7 @@ pub struct Folder {
 /// same kinds; a test checks it against `is_note`.
 macro_rules! note_kinds {
     () => {
-        "('doc', 'canvas', 'table', 'mindmap', 'dashboard', 'code', 'matrix', 'screening')"
+        "('doc', 'canvas', 'table', 'mindmap', 'dashboard', 'code', 'matrix', 'screening', 'manuscript')"
     };
 }
 
@@ -86,12 +86,16 @@ pub enum NoteKind {
     /// search found, each included or excluded at two stages, and the
     /// PRISMA 2020 counts.
     Screening,
+    /// A manuscript (phase 17): a thesis or an article as an ordered tree
+    /// of sections, each a text note, with word goals, put together into
+    /// one document when exported.
+    Manuscript,
 }
 
 impl NoteKind {
     /// Every kind, so a check that must cover them all (the SQL list, a
     /// round trip) gains a new kind as soon as it is added here.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Doc,
         Self::Canvas,
         Self::Chat,
@@ -103,6 +107,7 @@ impl NoteKind {
         Self::Code,
         Self::Matrix,
         Self::Screening,
+        Self::Manuscript,
     ];
 
     /// The kind as the `notes.kind` column stores it.
@@ -119,6 +124,7 @@ impl NoteKind {
             Self::Code => "code",
             Self::Matrix => "matrix",
             Self::Screening => "screening",
+            Self::Manuscript => "manuscript",
         }
     }
 
@@ -135,6 +141,7 @@ impl NoteKind {
             "code" => Self::Code,
             "matrix" => Self::Matrix,
             "screening" => Self::Screening,
+            "manuscript" => Self::Manuscript,
             _ => Self::Doc,
         }
     }
@@ -151,6 +158,7 @@ impl NoteKind {
                 | Self::Code
                 | Self::Matrix
                 | Self::Screening
+                | Self::Manuscript
         )
     }
 }

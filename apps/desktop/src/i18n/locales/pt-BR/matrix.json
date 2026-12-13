@@ -69,6 +69,8 @@
   "pick_none_match": "Nenhum artigo com essas palavras.",
   "pick_already": "já está na matriz",
   "pick_full": "A matriz chega a {{max}} artigos.",
+  "pick_over_one": "Desmarque {{count}} artigo: a matriz ficou sem espaço para todos os marcados.",
+  "pick_over_other": "Desmarque {{count}} artigos: a matriz ficou sem espaço para todos os marcados.",
   "pick_add_one": "Adicionar {{count}} artigo",
   "pick_add_other": "Adicionar {{count}} artigos",
   "count_articles_one": "{{count}} artigo",
