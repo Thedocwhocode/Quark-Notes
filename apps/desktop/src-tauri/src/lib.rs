@@ -428,9 +428,14 @@ async fn review_queue(b: B<'_>) -> CmdResult<qn_core::ReviewQueue> {
     blocking(&b, move |b| b.review_queue()).await
 }
 /// Records an answer to a review card (1 again, 2 hard, 3 good, 4 easy) and
-/// gives back the queue that follows.
+/// gives back the queue that follows (`None`: kept, but the queue could not
+/// be read; the window reads it again).
 #[tauri::command]
-async fn review_answer(b: B<'_>, card: String, grade: u8) -> CmdResult<qn_core::ReviewQueue> {
+async fn review_answer(
+    b: B<'_>,
+    card: String,
+    grade: u8,
+) -> CmdResult<Option<qn_core::ReviewQueue>> {
     blocking(&b, move |b| b.review_answer(&card, grade)).await
 }
 /// The marks of a PDF that are review cards.

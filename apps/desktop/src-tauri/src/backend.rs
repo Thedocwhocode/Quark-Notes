@@ -548,9 +548,16 @@ impl Backend {
         self.with(|ws| ws.review_queue(qn_core::now_ms()))
     }
 
-    /// Records an answer (1 again to 4 easy) to a review card, now.
-    pub fn review_answer(&self, card: &str, grade: u8) -> CmdResult<qn_core::ReviewQueue> {
-        self.change(|ws| ws.review_answer(card, grade, qn_core::now_ms()))
+    /// Records an answer (1 again to 4 easy) to a review card, now, and
+    /// reads the queue that follows. `None` when the answer was kept but the
+    /// queue could not be read: the window reads it again instead of
+    /// offering the same card, which would invite a second answer.
+    pub fn review_answer(&self, card: &str, grade: u8) -> CmdResult<Option<qn_core::ReviewQueue>> {
+        self.change(|ws| {
+            let now = qn_core::now_ms();
+            ws.review_answer(card, grade, now)?;
+            Ok(ws.review_queue(now).ok())
+        })
     }
 
     /// The marks of a PDF that are review cards.

@@ -28,7 +28,7 @@
 //! the book; each time you test yourself you drop a slip in the box saying
 //! how it went, and the slips decide when the card comes up again.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use fsrs::{FSRS, MemoryState, NextStates};
 use serde::{Deserialize, Serialize};
@@ -239,6 +239,12 @@ fn waits_now(fsrs: &FSRS, s: &Standing, now: i64) -> Vec<f32> {
         .unwrap_or_default()
 }
 
+/// The FSRS scheduler with its default weights (deliverable 4b fits them
+/// to the person's answers).
+fn scheduler() -> Result<FSRS> {
+    FSRS::new(&[]).map_err(|e| CoreError::Invalid(e.to_string()))
+}
+
 /// A mark's content as a card shows it: file, owner note, name, page, text.
 struct Content {
     attachment: String,
@@ -281,12 +287,14 @@ impl Workspace {
         &mut self,
         cards: &BTreeMap<String, (String, i64)>,
     ) -> HashMap<String, Content> {
-        let mut by_file: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        // A set per file: a file can hold thousands of cards, and each of
+        // its marks is looked up once.
+        let mut by_file: BTreeMap<&str, HashSet<&str>> = BTreeMap::new();
         for (mark, (file, _)) in cards {
             by_file
                 .entry(file.as_str())
                 .or_default()
-                .push(mark.as_str());
+                .insert(mark.as_str());
         }
         let mut out = HashMap::new();
         for (file, marks) in by_file {
@@ -324,7 +332,7 @@ impl Workspace {
     pub fn review_queue(&mut self, now: i64) -> Result<ReviewQueue> {
         let mut read = self.read_review()?;
         let contents = self.card_contents(&read.cards);
-        let fsrs = FSRS::new(&[]).map_err(|e| CoreError::Invalid(e.to_string()))?;
+        let fsrs = scheduler()?;
         let mut out = ReviewQueue::default();
         let mut due: Vec<(i64, String, Standing, &Content)> = Vec::new();
         for (mark, (_, since)) in &read.cards {
@@ -332,8 +340,7 @@ impl Workspace {
                 continue;
             };
             out.cards += 1;
-            let standing = replay(&fsrs, read.logs.get_mut(mark).map_or(&mut [], |v| v));
-            let when = due_at(&standing, *since);
+            let (standing, when) = standing(&mut read.logs, &fsrs, mark, *since);
             if when <= now {
                 due.push((when, mark.clone(), standing, content));
             } else {
@@ -425,16 +432,26 @@ impl Workspace {
     }
 
     /// Records answer `grade` (1 again, 2 hard, 3 good, 4 easy) to card
-    /// `mark` at moment `now` and gives back the queue that follows.
-    pub fn review_answer(&mut self, mark: &str, grade: u8, now: i64) -> Result<ReviewQueue> {
+    /// `mark` at moment `now`. Gives back whether it was recorded: a card
+    /// that is not due at `now` keeps its schedule and takes no answer
+    /// (`false`), so a card shown twice (a stale screen, a double tap, a
+    /// second device) is answered once. The queue that follows is read
+    /// apart ([`Self::review_queue`]): a failure there must not make a saved
+    /// answer look refused and invite a second one.
+    pub fn review_answer(&mut self, mark: &str, grade: u8, now: i64) -> Result<bool> {
         if !(1..=4).contains(&grade) {
             return Err(CoreError::Invalid(format!("grade {grade} is not 1 to 4")));
         }
-        if !valid_id(mark) || !self.read_review()?.cards.contains_key(mark) {
-            return Err(CoreError::NotFound(format!("review card {mark}")));
-        }
         if !(1..=MAX_AT).contains(&now) {
             return Err(CoreError::Invalid("the clock is out of range".into()));
+        }
+        let mut read = self.read_review()?;
+        let since = match read.cards.get(mark) {
+            Some((_, since)) if valid_id(mark) => *since,
+            _ => return Err(CoreError::NotFound(format!("review card {mark}"))),
+        };
+        if standing(&mut read.logs, &scheduler()?, mark, since).1 > now {
+            return Ok(false);
         }
         let json = serde_json::to_string(&StoredLog {
             c: mark.to_owned(),
@@ -443,8 +460,22 @@ impl Workspace {
         })?;
         let home = self.home_task_list()?;
         self.write_task_list(&home, &[(format!("{LOG}{}", new_log_id()), json)], &[])?;
-        self.review_queue(now)
+        Ok(true)
     }
+}
+
+/// Where card `mark`, a card since `since`, stands after its answers in
+/// `logs`, and when it is due. It takes the answers alone (not the whole
+/// `Read`) so the queue can walk the cards while it replays them.
+fn standing(
+    logs: &mut HashMap<String, Vec<Answer>>,
+    fsrs: &FSRS,
+    mark: &str,
+    since: i64,
+) -> (Standing, i64) {
+    let standing = replay(fsrs, logs.get_mut(mark).map_or(&mut [], |v| v));
+    let when = due_at(&standing, since);
+    (standing, when)
 }
 
 #[cfg(test)]
@@ -571,13 +602,18 @@ mod tests {
         assert_eq!((first.reviews, first.waits.len()), (0, 4));
 
         // Answering "good" sends the card days ahead; the other stays due.
-        let q = w.review_answer(&a.id, 3, T0 + 20).unwrap();
+        assert!(w.review_answer(&a.id, 3, T0 + 20).unwrap());
+        let q = w.review_queue(T0 + 20).unwrap();
         assert_eq!((q.cards, q.due_count), (2, 1));
         assert_eq!(q.due[0].id, b.id);
         let next = q.next.unwrap();
         assert!(next >= T0 + DAY, "{next}");
         assert!(w.review_answer(&a.id, 0, T0).is_err());
         assert!(w.review_answer("abcdef", 3, T0).is_err());
+        // A card answered again before it is due (a stale screen, a double
+        // tap) keeps its one answer and its schedule.
+        assert!(!w.review_answer(&a.id, 1, T0 + 30).unwrap());
+        assert_eq!(w.review_queue(T0 + 30).unwrap(), q);
 
         // Kept after the vault is locked and opened again, and due once
         // its time comes.

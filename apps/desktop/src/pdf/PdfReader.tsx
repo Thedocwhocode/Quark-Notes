@@ -130,11 +130,15 @@ function keepTabInside(e: ReactKeyboardEvent<HTMLElement>, root: HTMLElement) {
  * made is handed to `onNoteMade`; `onOpenNote` opens a mark's note (the
  * reader closes first). `revision` changes whenever the note holding the
  * file's marks changes (a mark made or removed on another device): the
- * marks are read again, and the file stays open. */
+ * marks are read again, and the file stays open. `cardsVersion` changes
+ * when the account's task list changes (where review cards are kept, so a
+ * card made or taken out on another device): which marks are cards is read
+ * again. */
 export function PdfReader({
   target,
   readOnly = false,
   revision = 0,
+  cardsVersion = 0,
   onClose,
   onOpenNote,
   onNoteMade,
@@ -142,6 +146,7 @@ export function PdfReader({
   target: ReadingTarget;
   readOnly?: boolean | "unknown";
   revision?: number;
+  cardsVersion?: number;
   onClose: () => void;
   onOpenNote: (id: string) => void;
   onNoteMade: (note: NoteSummary) => void;
@@ -162,6 +167,9 @@ export function PdfReader({
   // cards are the person's own, kept in their task list, so a mark on a note
   // shared to read can be studied too.
   const [cards, setCards] = useState<ReadonlySet<string>>(new Set());
+  // Counts card changes made here, so a read of the cards that started
+  // before one does not undo it when it arrives after it.
+  const cardWrites = useRef(0);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -221,17 +229,19 @@ export function PdfReader({
     };
   }, [api, target.attachment, revision]);
 
-  // The marks that are review cards, read again with the marks.
+  // The marks that are review cards, read again with the marks and when the
+  // task list holding the cards changes.
   useEffect(() => {
     let alive = true;
+    const writes = cardWrites.current;
     api.reviewMarks(target.attachment).then(
-      (ids) => alive && setCards(new Set(ids)),
+      (ids) => alive && writes === cardWrites.current && setCards(new Set(ids)),
       (e: unknown) => alive && setError(errorText(e)),
     );
     return () => {
       alive = false;
     };
-  }, [api, target.attachment, revision]);
+  }, [api, target.attachment, revision, cardsVersion]);
 
   const pageCount = doc?.pages ?? 0;
   const goTo = useCallback((n: number, smooth = false) => {
@@ -384,6 +394,7 @@ export function PdfReader({
   const toggleReview = async (h: Highlight) => {
     const on = !cards.has(h.id);
     setError(null);
+    cardWrites.current += 1;
     try {
       await api.reviewSet(target.attachment, h.id, on);
       setCards((now) => {

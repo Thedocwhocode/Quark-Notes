@@ -8,7 +8,7 @@
 //
 // Analogy: a teacher who hands you back each flash card just before you
 // would forget it, and asks how well you still knew it.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Button, Icon, Progress } from "../ui";
 import { useT } from "../i18n";
 import { errorText } from "../lib/api";
@@ -47,20 +47,39 @@ export function ReviewView({ version, onOpen }: { version: number; onOpen: (card
   const [queue, setQueue] = useState<ReviewQueue | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Whether a read of the queue is on its way (the loading sign shows only
+  // then; a failed first read offers to try again instead).
+  const [pending, setPending] = useState(false);
+  // Numbers each read and each answer: only the newest one's queue is shown,
+  // so a read that started before an answer cannot bring back the card just
+  // answered when it arrives after it.
+  const latest = useRef(0);
+  // Cleared when the tab closes, so a late answer sets nothing.
+  const mounted = useRef(true);
+  useEffect(
+    () => () => {
+      mounted.current = false;
+    },
+    [],
+  );
 
+  /** Reads the queue again; a newer read or answer makes this one moot. */
   const load = useCallback(() => {
-    let alive = true;
+    const mine = ++latest.current;
+    setPending(true);
     api.reviewQueue().then(
       (q) => {
-        if (!alive) return;
+        if (!mounted.current || mine !== latest.current) return;
         setQueue(q);
         setError(null);
+        setPending(false);
       },
-      (e: unknown) => alive && setError(errorText(e)),
+      (e: unknown) => {
+        if (!mounted.current || mine !== latest.current) return;
+        setError(errorText(e));
+        setPending(false);
+      },
     );
-    return () => {
-      alive = false;
-    };
   }, [api]);
 
   useEffect(() => load(), [load, version]);
@@ -70,27 +89,32 @@ export function ReviewView({ version, onOpen }: { version: number; onOpen: (card
   useEffect(() => {
     if (!queue || queue.due.length > 0 || queue.next === null) return;
     const wait = Math.min(Math.max(queue.next - Date.now(), 0) + 500, MAX_TIMER_MS);
-    let stop: (() => void) | undefined;
-    const timer = setTimeout(() => {
-      stop = load();
-    }, wait);
-    return () => {
-      clearTimeout(timer);
-      stop?.();
-    };
+    const timer = setTimeout(load, wait);
+    return () => clearTimeout(timer);
   }, [queue, load]);
 
   /** Sends the answer to the card on screen; the vault gives back the queue
-   * that follows. One answer at a time, so a double click is one answer. */
+   * that follows. One answer at a time, so a double click is one answer.
+   * When the answer was kept but the queue could not be read, the card
+   * leaves the screen and the queue is read again: showing it would invite
+   * a second answer. */
   async function answer(card: ReviewCard, grade: ReviewGrade) {
+    const mine = ++latest.current;
     setBusy(true);
     setError(null);
     try {
-      setQueue(await api.reviewAnswer(card.id, grade));
+      const next = await api.reviewAnswer(card.id, grade);
+      if (!mounted.current) return;
+      if (next === null) {
+        setQueue(null);
+        load();
+      } else if (mine === latest.current) {
+        setQueue(next);
+      }
     } catch (e) {
-      setError(errorText(e));
+      if (mounted.current) setError(errorText(e));
     } finally {
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   }
 
@@ -104,7 +128,15 @@ export function ReviewView({ version, onOpen }: { version: number; onOpen: (card
         </Alert>
       )}
       {!queue ? (
-        !error && <Progress kind="circular" size={32} aria-label={t("review:loading")} />
+        pending ? (
+          <Progress kind="circular" size={32} aria-label={t("review:loading")} />
+        ) : (
+          error && (
+            <Button variant="tonal" onClick={load} style={{ alignSelf: "flex-start" }}>
+              {t("review:retry")}
+            </Button>
+          )
+        )
       ) : queue.cards === 0 ? (
         <p className="qn-text qn-muted">{t("review:empty")}</p>
       ) : !card ? (

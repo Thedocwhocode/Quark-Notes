@@ -1,7 +1,9 @@
 // The spaced review tab: an empty box says how to make cards, a due card
 // shows its passage and the four answers with their waits, an answer goes
 // to the vault and the queue it gives back is shown, and a card opens its
-// PDF at the mark.
+// PDF at the mark. A read that started before an answer never brings the
+// answered card back, an answer kept with a queue that could not be read
+// reads it again, and a failed read offers to try again.
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
@@ -31,12 +33,15 @@ const done: ReviewQueue = { due: [], due_count: 0, cards: 1, next: T0 + 3 * 86_4
 
 function show(api: Partial<Api>, onOpen = vi.fn()) {
   const provided = fakeApi(api);
-  render(
+  const at = (version: number) => (
     <ApiContext.Provider value={provided}>
-      <ReviewView version={0} onOpen={onOpen} />
-    </ApiContext.Provider>,
+      <ReviewView version={version} onOpen={onOpen} />
+    </ApiContext.Provider>
   );
-  return { onOpen };
+  const { rerender } = render(at(0));
+  // A sync that changed the account's list: the tab reads its queue again.
+  const synced = (version: number) => rerender(at(version));
+  return { onOpen, synced };
 }
 
 describe("waitText", () => {
@@ -52,6 +57,11 @@ describe("waitText", () => {
 });
 
 describe("ReviewView", () => {
+  it("shows the loading sign while the first read is on its way", () => {
+    show({ reviewQueue: vi.fn(() => new Promise<ReviewQueue>(() => undefined)) });
+    expect(document.querySelector(`md-circular-progress[aria-label="Lendo os cartões…"]`)).not.toBeNull();
+  });
+
   it("says how to make cards when there are none", async () => {
     show({ reviewQueue: vi.fn(async () => ({ due: [], due_count: 0, cards: 0, next: null })) });
     expect(await screen.findByShadowText(/No leitor de PDF, toque no ícone de cartões/)).toBeTruthy();
@@ -83,6 +93,47 @@ describe("ReviewView", () => {
     fireEvent.click(await screen.findByShadowRole("button", { name: `Esqueci: volta ${waitText(0.001, "pt-BR")}` }));
     expect(await screen.findByShadowRole("alert")).toBeTruthy();
     expect(screen.getByShadowText("A insulina reduziu a glicemia.")).toBeTruthy();
+  });
+
+  it("does not let a read that started before an answer bring the card back", async () => {
+    let late: (q: ReviewQueue) => void = () => undefined;
+    const reviewQueue = vi
+      .fn<() => Promise<ReviewQueue>>()
+      .mockResolvedValueOnce(due)
+      .mockImplementationOnce(() => new Promise((ok) => (late = ok)));
+    const { synced } = show({ reviewQueue, reviewAnswer: vi.fn(async () => done) });
+    const good = await screen.findByShadowRole("button", { name: `Bom: volta ${waitText(3, "pt-BR")}` });
+    synced(1);
+    await waitFor(() => expect(reviewQueue).toHaveBeenCalledTimes(2));
+    fireEvent.click(good);
+    expect(await screen.findByShadowText(/Tudo revisado por agora/)).toBeTruthy();
+    // The older read arrives last, still listing the card just answered.
+    late(due);
+    await new Promise((ok) => setTimeout(ok, 0));
+    expect(screen.queryByShadowText("A insulina reduziu a glicemia.")).toBeNull();
+    expect(screen.getByShadowText(/Tudo revisado por agora/)).toBeTruthy();
+  });
+
+  it("reads the queue again when the answer was kept but the queue was not read", async () => {
+    const reviewQueue = vi.fn<() => Promise<ReviewQueue>>().mockResolvedValueOnce(due).mockResolvedValueOnce(done);
+    show({ reviewQueue, reviewAnswer: vi.fn(async () => null) });
+    fireEvent.click(await screen.findByShadowRole("button", { name: `Fácil: volta ${waitText(15, "pt-BR")}` }));
+    expect(await screen.findByShadowText(/Tudo revisado por agora/)).toBeTruthy();
+    expect(reviewQueue).toHaveBeenCalledTimes(2);
+  });
+
+  it("offers to try again when the queue could not be read", async () => {
+    const reviewQueue = vi
+      .fn<() => Promise<ReviewQueue>>()
+      .mockRejectedValueOnce({ code: "io", params: {} })
+      .mockResolvedValueOnce(due);
+    show({ reviewQueue });
+    expect(await screen.findByShadowRole("alert")).toBeTruthy();
+    // No loading sign while no read is on its way.
+    expect(document.querySelector(`md-circular-progress[aria-label="Lendo os cartões…"]`)).toBeNull();
+    fireEvent.click(screen.getByShadowRole("button", { name: "Tentar de novo" }));
+    expect(await screen.findByShadowText("A insulina reduziu a glicemia.")).toBeTruthy();
+    expect(screen.queryByShadowRole("alert")).toBeNull();
   });
 
   it("shows the answers without waits when the schedule could not be worked out", async () => {

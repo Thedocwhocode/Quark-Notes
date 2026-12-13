@@ -461,6 +461,14 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   // The PDF open in the reader, with the note it is attached to (whose
   // being read-only decides whether marks can be made).
   const [reading, setReading] = useState<(ReadingTarget & { owner: string | null }) | null>(null);
+  // Bumped each time the reader closes: cards may have been made or taken
+  // out there (or a mark removed with its card), so the review tab reads its
+  // queue again even with sync off.
+  const [readerClosed, setReaderClosed] = useState(0);
+  const closeReader = useCallback(() => {
+    setReading(null);
+    setReaderClosed((v) => v + 1);
+  }, []);
   useEffect(() => {
     if (selectedNote) setOpenNote(selectedNote);
   }, [selectedNote]);
@@ -781,7 +789,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
             <PomodoroView pomodoro={pomodoro} version={listVersion} />
           ) : place.kind === "review" ? (
             <ReviewView
-              version={listVersion}
+              version={listVersion + readerClosed}
               // A card opens the PDF at its mark, as a note made from it does.
               onOpen={(c) => setReading({ attachment: c.attachment, name: c.file, page: c.page, highlight: c.id, owner: c.owner })}
             />
@@ -1105,9 +1113,12 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
             // A mark made or removed on another device changes the note
             // holding the marks: the reader reads them again.
             revision={reading.owner ? (remote[reading.owner] ?? 0) : 0}
-            onClose={() => setReading(null)}
+            // The review cards live in the account's task list: a sync that
+            // brought a change there reads which marks are cards again.
+            cardsVersion={tasksVersion}
+            onClose={closeReader}
             onOpenNote={(id) => {
-              setReading(null);
+              closeReader();
               void openFromAll(id);
             }}
             // A mark made a note: show it in the list if the list is where it went.
