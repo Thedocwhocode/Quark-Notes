@@ -168,8 +168,8 @@ pub struct Workspace {
     /// Makes the next move of a note to the trash fail.
     #[cfg(test)]
     pub(crate) fail_trash: bool,
-    /// Makes the next move of a note to the trash fail after its trash
-    /// mark is stored, as a failed write of the manifest's copy would.
+    /// Makes the manifest refuse the next trash mark, after the note's row
+    /// took it, as a failed write of the manifest's copy would.
     #[cfg(test)]
     pub(crate) fail_trash_mirror: bool,
     /// Passage vectors kept in memory after the first semantic search.
@@ -1033,21 +1033,15 @@ impl Workspace {
         if let Some(f) = folder_id {
             self.require_folder(f)?;
         }
-        let mut row = self.store.note(id)?;
-        row.folder_id = folder_id.map(Into::into);
-        row.updated_at = now_ms();
-        self.store.put_note(&row)?;
-        self.mirror_note(id)?;
-        Ok(row.into())
+        self.change_note_row(id, |row| {
+            row.folder_id = folder_id.map(Into::into);
+            row.updated_at = now_ms();
+        })
     }
 
     /// Pins a note to the top of its list, or unpins it.
     pub fn set_pinned(&mut self, id: &str, pinned: bool) -> Result<NoteSummary> {
-        let mut row = self.store.note(id)?;
-        row.pinned = pinned;
-        self.store.put_note(&row)?;
-        self.mirror_note(id)?;
-        Ok(row.into())
+        self.change_note_row(id, |row| row.pinned = pinned)
     }
 
     /// Moves a note to the trash.
@@ -1056,23 +1050,56 @@ impl Workspace {
         if std::mem::take(&mut self.fail_trash) {
             return Err(CoreError::Invalid("test: trash".into()));
         }
-        let mut row = self.store.note(id)?;
-        row.trashed_at = Some(now_ms());
-        self.store.put_note(&row)?;
-        #[cfg(test)]
-        if std::mem::take(&mut self.fail_trash_mirror) {
-            return Err(CoreError::Invalid("test: trash mirror".into()));
+        self.change_note_row(id, |row| row.trashed_at = Some(now_ms()))
+    }
+
+    /// Sends note `id` to the trash; whether it is in the trash afterwards,
+    /// here and in the manifest. A trash the manifest refuses is undone
+    /// here (see [`Self::change_note_row`]); should even that fail, the
+    /// row says "trash" while the manifest does not, so the manifest is
+    /// told once more, and the note counts as trashed only if that works:
+    /// otherwise the next projection of the manifest brings it back.
+    pub(crate) fn trashed_everywhere(&mut self, id: &str) -> bool {
+        if self.trash_note(id).is_ok() {
+            return true;
         }
-        self.mirror_note(id)?;
-        Ok(row.into())
+        self.store.note(id).is_ok_and(|r| r.trashed_at.is_some()) && self.mirror_note(id).is_ok()
     }
 
     /// Takes a note back out of the trash.
     pub fn restore_note(&mut self, id: &str) -> Result<NoteSummary> {
-        let mut row = self.store.note(id)?;
-        row.trashed_at = None;
+        self.change_note_row(id, |row| row.trashed_at = None)
+    }
+
+    /// Changes note `id`'s row with `change`, in the store and then in the
+    /// manifest. When the manifest cannot take it, the store goes back to
+    /// the row as it was, so this device never keeps a folder, a pin or a
+    /// trash mark the other devices will not hear of (and that the next
+    /// projection of the manifest would undo unseen). The manifest's error
+    /// is the one given; if the store cannot go back either, that next
+    /// projection puts the row back as the manifest has it.
+    fn change_note_row(
+        &mut self,
+        id: &str,
+        change: impl FnOnce(&mut NoteRow),
+    ) -> Result<NoteSummary> {
+        let before = self.store.note(id)?;
+        let mut row = before.clone();
+        change(&mut row);
         self.store.put_note(&row)?;
-        self.mirror_note(id)?;
+        #[cfg(test)]
+        let refused = row.trashed_at.is_some() && std::mem::take(&mut self.fail_trash_mirror);
+        #[cfg(not(test))]
+        let refused = false;
+        let mirrored = if refused {
+            Err(CoreError::Invalid("test: trash mirror".into()))
+        } else {
+            self.mirror_note(id)
+        };
+        if let Err(e) = mirrored {
+            let _ = self.store.put_note(&before);
+            return Err(e);
+        }
         Ok(row.into())
     }
 
@@ -2519,6 +2546,40 @@ mod tests {
         assert_eq!(summary.title, "Glicemia em jejum");
         assert_eq!(ws.search("glicemia").unwrap().len(), 1);
         assert!(ws.summaries_owed.is_empty());
+    }
+
+    /// A move, pin, trash or restore the manifest cannot take is undone
+    /// here too, so the next projection of the manifest finds nothing to
+    /// put back and no other device is left believing otherwise.
+    #[test]
+    fn a_note_change_the_manifest_cannot_take_is_undone_here_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut ws, _) = Workspace::create(dir.path(), PW, FAST).unwrap();
+        let f = ws.create_folder("Clínica", None).unwrap();
+        let id = ws.create_note(None, crate::NoteKind::Doc).unwrap().id;
+        let gone = ws.create_note(None, crate::NoteKind::Doc).unwrap().id;
+        ws.trash_note(&gone).unwrap();
+        let rows = |ws: &Workspace| (ws.store.note(&id).unwrap(), ws.store.note(&gone).unwrap());
+        let before = rows(&ws);
+        ws.store()
+            .run_sql_for_tests(
+                "CREATE TEMP TRIGGER fail_manifest BEFORE INSERT ON manifest_updates \
+                 BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;",
+            )
+            .unwrap();
+        assert!(ws.trash_note(&id).is_err());
+        assert!(!ws.trashed_everywhere(&id));
+        assert!(ws.set_pinned(&id, true).is_err());
+        assert!(ws.rename_note_folder(&id, Some(&f.id)).is_err());
+        assert!(ws.restore_note(&gone).is_err());
+        assert_eq!(rows(&ws), before);
+        ws.store()
+            .run_sql_for_tests("DROP TRIGGER fail_manifest")
+            .unwrap();
+        // The manifest projected again agrees with the rows kept.
+        ws.project_manifest().unwrap();
+        assert_eq!(rows(&ws), before);
+        assert!(ws.trashed_everywhere(&id));
     }
 
     /// A credential change whose folder sync failed is in use, but the

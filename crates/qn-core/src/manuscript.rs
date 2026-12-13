@@ -678,25 +678,16 @@ impl Workspace {
                 },
             )),
         };
-        linked.map_err(|(e, note)| match self.trash_note(&note.id) {
-            Ok(_) => e,
-            // The trash can fail after its mark is stored (writing the
-            // manifest's copy failed): the note is in the trash all the
-            // same, not loose in the folder, so it is not named as left.
-            Err(_) if self.is_trashed(&note.id) => e,
-            Err(_) => CoreError::ChapterLeft {
-                cause: Box::new(e),
-                left: LeftNote::from(&note),
-            },
+        linked.map_err(|(e, note)| {
+            if self.trashed_everywhere(&note.id) {
+                e
+            } else {
+                CoreError::ChapterLeft {
+                    cause: Box::new(e),
+                    left: LeftNote::from(&note),
+                }
+            }
         })
-    }
-
-    /// Whether note `id` is stored as in the trash; a note that cannot be
-    /// read counts as not.
-    fn is_trashed(&self, id: &str) -> bool {
-        self.store
-            .note(id)
-            .is_ok_and(|row| row.trashed_at.is_some())
     }
 
     /// Manuscript `id` put together as one Quarkdown text for export: each
@@ -1083,17 +1074,19 @@ mod tests {
     }
 
     #[test]
-    fn a_chapter_trashed_before_the_manifest_failed_is_not_named_as_left() {
+    fn a_chapter_whose_trash_the_manifest_refused_is_named_as_left() {
         let (_d, mut w, id) = vault_with_a_manuscript();
-        // The link fails; the trash stores its mark, then fails.
+        // The link fails; the manifest refuses the trash mark, so the row
+        // goes back and the note, loose in the folder, is named.
         w.fail_owed_writes = true;
         w.fail_trash_mirror = true;
         let err = w
             .manuscript_add_chapter(&id, "c1", "Revisão", 1)
             .unwrap_err();
         w.fail_owed_writes = false;
-        assert!(!matches!(err, CoreError::ChapterLeft { .. }), "{err:?}");
-        assert_eq!(w.trashed().unwrap().len(), 1);
+        assert!(!w.fail_trash_mirror, "the manifest was asked");
+        named_as_left(&w, err, "Revisão");
+        assert!(w.trashed().unwrap().is_empty());
     }
 
     #[test]
