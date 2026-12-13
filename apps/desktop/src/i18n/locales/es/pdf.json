@@ -31,5 +31,9 @@
   "read_only": "Puedes leer este PDF y ver sus resaltados, pero no crear ni quitar resaltados: la nota es solo de lectura.",
   "source_open": "Abrir en el PDF · p. {{page}}",
   "source_open_label": "Abrir «{{name}}» en la página {{page}}",
-  "source_missing": "El PDF del que salió esta nota no está en este dispositivo (p. {{page}})."
+  "source_missing": "El PDF del que salió esta nota no está en este dispositivo (p. {{page}}).",
+  "review_add": "Estudiar este resaltado en el repaso espaciado",
+  "review_remove": "Quitar este resaltado del repaso espaciado",
+  "review_added": "Resaltado en el repaso espaciado: aparece en la pestaña Repaso.",
+  "review_removed": "Resaltado fuera del repaso espaciado, con las respuestas que tenía."
 }

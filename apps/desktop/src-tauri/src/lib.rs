@@ -422,6 +422,27 @@ async fn pdf_highlight_add(
 async fn pdf_highlight_remove(b: B<'_>, attachment: String, id: String) -> CmdResult<()> {
     blocking(&b, move |b| b.remove_pdf_highlight(&attachment, &id)).await
 }
+/// The spaced review's queue now: the cards due and when the next one is.
+#[tauri::command]
+async fn review_queue(b: B<'_>) -> CmdResult<qn_core::ReviewQueue> {
+    blocking(&b, move |b| b.review_queue()).await
+}
+/// Records an answer to a review card (1 again, 2 hard, 3 good, 4 easy) and
+/// gives back the queue that follows.
+#[tauri::command]
+async fn review_answer(b: B<'_>, card: String, grade: u8) -> CmdResult<qn_core::ReviewQueue> {
+    blocking(&b, move |b| b.review_answer(&card, grade)).await
+}
+/// The marks of a PDF that are review cards.
+#[tauri::command]
+async fn review_marks(b: B<'_>, attachment: String) -> CmdResult<Vec<String>> {
+    blocking(&b, move |b| b.review_marks(&attachment)).await
+}
+/// Makes a mark of a PDF a review card (`on`) or takes it out.
+#[tauri::command]
+async fn review_set(b: B<'_>, attachment: String, mark: String, on: bool) -> CmdResult<()> {
+    blocking(&b, move |b| b.set_review(&attachment, &mark, on)).await
+}
 /// The file and page a note made from a mark came from, if it was.
 #[tauri::command]
 async fn note_pdf_source(b: B<'_>, note_id: String) -> CmdResult<Option<qn_core::PdfSource>> {
@@ -1718,6 +1739,10 @@ pub fn run() {
             pdf_highlights,
             pdf_highlight_add,
             pdf_highlight_remove,
+            review_queue,
+            review_answer,
+            review_marks,
+            review_set,
             note_pdf_source,
             attachment_remove,
             dictation_start,

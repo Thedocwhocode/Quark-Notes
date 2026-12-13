@@ -11,6 +11,7 @@ import arrowUpward from "@material-symbols/svg-400/outlined/arrow_upward.svg?raw
 import attachFile from "@material-symbols/svg-400/outlined/attach_file.svg?raw";
 import audioFile from "@material-symbols/svg-400/outlined/audio_file.svg?raw";
 import borderColor from "@material-symbols/svg-400/outlined/border_color.svg?raw";
+import cardsStack from "@material-symbols/svg-400/outlined/cards_stack.svg?raw";
 import check from "@material-symbols/svg-400/outlined/check.svg?raw";
 import checkCircle from "@material-symbols/svg-400/outlined/check_circle.svg?raw";
 import checklist from "@material-symbols/svg-400/outlined/checklist.svg?raw";
@@ -116,6 +117,8 @@ export const icons = {
   "attach_file": attachFile,
   "audio_file": audioFile,
   "border_color": borderColor,
+
+  "cards_stack": cardsStack,
   "check": check,
   "check_circle": checkCircle,
   "checklist": checklist,

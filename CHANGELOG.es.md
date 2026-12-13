@@ -11,6 +11,13 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.91: repaso espaciado de los resaltados del PDF
+
+- **Los resaltados del PDF se vuelven tarjetas de repaso.** En la lista de resaltados del lector de PDF, el botón de tarjetas junto a un resaltado lo pone en el repaso espaciado; tocarlo de nuevo lo quita, junto con las respuestas que tenía. Funciona también con los resaltados de una nota compartida contigo solo para leer: el repaso es tuyo y queda en tu propia lista, nunca en la nota de los demás.
+- **La pestaña "Repaso" trae cada tarjeta en el momento justo.** En la barra lateral, "Repaso" muestra una tarjeta a la vez, con el fragmento, el archivo y la página, y el botón "Abrir en el PDF" para releer el contexto. Respondes cómo te fue: "Lo olvidé", "Difícil", "Bien" o "Fácil", y cada botón ya dice cuándo vuelve la tarjeta (por ejemplo, "dentro de 3 días"). Cuando terminas, la pestaña dice cuándo llega la siguiente. Como un profesor que te devuelve cada ficha justo antes de que la olvides y pregunta cuánto la recordabas.
+- **La agenda es la del algoritmo FSRS.** El intervalo de cada tarjeta viene de FSRS (la biblioteca de código abierto `fsrs`), la que usan apps de tarjetas conocidas, buscando que aún recuerdes el 90% de las tarjetas cuando vuelven. Las respuestas se sincronizan: lo que repasaste en el portátil ya cuenta en el otro ordenador.
+- **Límites conocidos.** Por ahora la agenda usa los pesos por defecto de FSRS; ajustarlos a tus propias respuestas es la próxima entrega. Borrar un resaltado borra su tarjeta. Un resaltado que otra persona borra en una nota compartida sale del repaso, pero sus respuestas quedan guardadas hasta que abras ese PDF y quites la tarjeta (o hasta que la próxima entrega limpie esos restos).
+
 ### v0.9.90: cribado a ciegas por dos revisores
 
 - **Dos revisores pueden cribar a ciegas.** En la nueva pestaña "Revisores", el interruptor "Cribado a ciegas" hace que cada revisor vea solo sus propias decisiones en una etapa hasta que todos la terminen. Como dos examinadores corrigiendo los mismos exámenes en salas separadas: cada uno entrega su hoja, y solo cuando llegan las dos el coordinador las pone lado a lado.

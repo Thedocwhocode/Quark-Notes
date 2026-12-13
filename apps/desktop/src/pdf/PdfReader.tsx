@@ -13,7 +13,9 @@
 // To mark: select a passage on one page and press "Destacar". The core
 // makes a text note with the passage, its citation (ABNT, from the
 // article's reference, with the page) and a way back here, and the mark
-// shows on the page from then on.
+// shows on the page from then on. The cards button beside a mark in the
+// list makes it a spaced review card (phase 16, deliverable 4a), studied
+// in the Review tab.
 //
 // Only the pages near the screen are drawn, and a page that scrolls far
 // away gives its picture back, so a book of five hundred pages costs about
@@ -156,6 +158,10 @@ export function PdfReader({
   const [scale, setScale] = useState(START_ZOOM);
   const [current, setCurrent] = useState(target.page);
   const [marks, setMarks] = useState<Highlight[]>([]);
+  // Which marks are spaced review cards (phase 16, deliverable 4a). The
+  // cards are the person's own, kept in their task list, so a mark on a note
+  // shared to read can be studied too.
+  const [cards, setCards] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -208,6 +214,18 @@ export function PdfReader({
     let alive = true;
     api.pdfHighlights(target.attachment).then(
       (list) => alive && setMarks(inOrder(list)),
+      (e: unknown) => alive && setError(errorText(e)),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [api, target.attachment, revision]);
+
+  // The marks that are review cards, read again with the marks.
+  useEffect(() => {
+    let alive = true;
+    api.reviewMarks(target.attachment).then(
+      (ids) => alive && setCards(new Set(ids)),
       (e: unknown) => alive && setError(errorText(e)),
     );
     return () => {
@@ -362,6 +380,24 @@ export function PdfReader({
     }
   };
 
+  /** Makes mark `h` a review card, or takes it out with its answers. */
+  const toggleReview = async (h: Highlight) => {
+    const on = !cards.has(h.id);
+    setError(null);
+    try {
+      await api.reviewSet(target.attachment, h.id, on);
+      setCards((now) => {
+        const next = new Set(now);
+        if (on) next.add(h.id);
+        else next.delete(h.id);
+        return next;
+      });
+      setNotice(on ? t("pdf:review_added") : t("pdf:review_removed"));
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
   const remove = async (h: Highlight) => {
     setError(null);
     try {
@@ -497,6 +533,16 @@ export function PdfReader({
                       {h.text}
                     </span>
                     <span style={{ display: "flex" }}>
+                      <Tooltip title={cards.has(h.id) ? t("pdf:review_remove") : t("pdf:review_add")}>
+                        <IconButton
+                          size="small"
+                          icon="cards_stack"
+                          label={cards.has(h.id) ? t("pdf:review_remove") : t("pdf:review_add")}
+                          toggle
+                          selected={cards.has(h.id)}
+                          onClick={() => void toggleReview(h)}
+                        />
+                      </Tooltip>
                       {h.note && (
                         <Tooltip title={t("pdf:open_note")}>
                           <IconButton size="small" icon="description" label={t("pdf:open_note")} onClick={() => onOpenNote(h.note as string)} />

@@ -31,5 +31,9 @@
   "read_only": "Você pode ler este PDF e ver os destaques, mas não criar nem remover destaques: a nota é só para leitura.",
   "source_open": "Abrir no PDF · p. {{page}}",
   "source_open_label": "Abrir “{{name}}” na página {{page}}",
-  "source_missing": "O PDF de onde veio esta nota não está neste aparelho (p. {{page}})."
+  "source_missing": "O PDF de onde veio esta nota não está neste aparelho (p. {{page}}).",
+  "review_add": "Estudar este destaque na revisão espaçada",
+  "review_remove": "Tirar este destaque da revisão espaçada",
+  "review_added": "Destaque na revisão espaçada: ele aparece na aba Revisão.",
+  "review_removed": "Destaque fora da revisão espaçada, com as respostas que tinha."
 }

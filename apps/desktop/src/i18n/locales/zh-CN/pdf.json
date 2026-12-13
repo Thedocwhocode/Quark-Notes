@@ -31,5 +31,9 @@
   "read_only": "你可以阅读此 PDF 并查看高亮，但不能添加或移除高亮：该笔记为只读。",
   "source_open": "在 PDF 中打开 · 第 {{page}} 页",
   "source_open_label": "在第 {{page}} 页打开“{{name}}”",
-  "source_missing": "这条笔记来源的 PDF 不在此设备上（第 {{page}} 页）。"
+  "source_missing": "这条笔记来源的 PDF 不在此设备上（第 {{page}} 页）。",
+  "review_add": "在间隔复习中学习这条高亮",
+  "review_remove": "将这条高亮移出间隔复习",
+  "review_added": "高亮已加入间隔复习：它会出现在“复习”标签页中。",
+  "review_removed": "高亮已移出间隔复习，连同其回答记录。"
 }

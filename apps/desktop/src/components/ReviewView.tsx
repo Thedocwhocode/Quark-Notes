@@ -1,0 +1,158 @@
+// The spaced review tab (phase 16, deliverable 4a): the PDF marks the
+// person turned into cards come back one at a time, when the FSRS schedule
+// says they are due. Each card shows the passage, the file and the page,
+// a button to open the PDF there, and the four answers (again, hard, good,
+// easy), each with the wait it would set. Cards are made in the PDF
+// reader's list of marks; the schedule is worked out in Rust from the
+// answers kept in the vault, so every device agrees on what is due.
+//
+// Analogy: a teacher who hands you back each flash card just before you
+// would forget it, and asks how well you still knew it.
+import { useCallback, useEffect, useState } from "react";
+import { Alert, Button, Icon, Progress } from "../ui";
+import { useT } from "../i18n";
+import { errorText } from "../lib/api";
+import { useApi } from "../lib/context";
+import type { ReviewCard, ReviewGrade, ReviewQueue } from "../lib/types";
+
+/** The four answers, from forgot to effortless, with their phrase keys. */
+const GRADES: { grade: ReviewGrade; key: string }[] = [
+  { grade: 1, key: "again" },
+  { grade: 2, key: "hard" },
+  { grade: 3, key: "good" },
+  { grade: 4, key: "easy" },
+];
+
+/** The longest a timer may wait in a browser (about 24.8 days). */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/** A wait in days said the way people say it: "in 10 minutes", "in 3
+ * days", in the app's language. Exported for the tests. */
+export function waitText(days: number, locale: string): string {
+  const say = new Intl.RelativeTimeFormat(locale, { numeric: "always", style: "short" });
+  const minutes = days * 24 * 60;
+  if (minutes < 60) return say.format(Math.max(1, Math.round(minutes)), "minute");
+  if (days < 1) return say.format(Math.round(minutes / 60), "hour");
+  if (days < 30) return say.format(Math.round(days), "day");
+  if (days < 365) return say.format(Math.round(days / 30), "month");
+  return say.format(Math.round(days / 365), "year");
+}
+
+/** The review tab. `version` changes when sync brought a change to the
+ * account's list (where the cards and answers are kept): the queue is read
+ * again. `onOpen` opens the PDF at the card's mark. */
+export function ReviewView({ version, onOpen }: { version: number; onOpen: (card: ReviewCard) => void }) {
+  const { t, locale, fmt } = useT();
+  const api = useApi();
+  const [queue, setQueue] = useState<ReviewQueue | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(() => {
+    let alive = true;
+    api.reviewQueue().then(
+      (q) => {
+        if (!alive) return;
+        setQueue(q);
+        setError(null);
+      },
+      (e: unknown) => alive && setError(errorText(e)),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [api]);
+
+  useEffect(() => load(), [load, version]);
+
+  // When nothing is due, the queue is read again as the next card falls due,
+  // so a card answered "again" comes back without leaving the tab.
+  useEffect(() => {
+    if (!queue || queue.due.length > 0 || queue.next === null) return;
+    const wait = Math.min(Math.max(queue.next - Date.now(), 0) + 500, MAX_TIMER_MS);
+    let stop: (() => void) | undefined;
+    const timer = setTimeout(() => {
+      stop = load();
+    }, wait);
+    return () => {
+      clearTimeout(timer);
+      stop?.();
+    };
+  }, [queue, load]);
+
+  /** Sends the answer to the card on screen; the vault gives back the queue
+   * that follows. One answer at a time, so a double click is one answer. */
+  async function answer(card: ReviewCard, grade: ReviewGrade) {
+    setBusy(true);
+    setError(null);
+    try {
+      setQueue(await api.reviewAnswer(card.id, grade));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const card = queue?.due[0];
+  return (
+    <div style={{ height: "100%", overflow: "auto", padding: 24, display: "flex", flexDirection: "column", gap: 16, maxWidth: 760 }}>
+      <span className="qn-headline">{t("review:title")}</span>
+      {error && (
+        <Alert severity="error" onClose={() => setError(null)}>
+          {error}
+        </Alert>
+      )}
+      {!queue ? (
+        !error && <Progress kind="circular" size={32} aria-label={t("review:loading")} />
+      ) : queue.cards === 0 ? (
+        <p className="qn-text qn-muted">{t("review:empty")}</p>
+      ) : !card ? (
+        <p className="qn-text qn-muted" role="status">
+          {queue.next === null
+            ? t("review:done")
+            : t("review:done_next", { when: fmt.date(queue.next, { dateStyle: "medium", timeStyle: "short" }) })}
+        </p>
+      ) : (
+        <section aria-label={t("review:card_label")} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <span className="qn-caption qn-muted" role="status">
+            {t("review:left", { count: queue.due_count })}
+          </span>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <Icon name="picture_as_pdf" />
+            <span className="qn-text">{t("review:source", { file: card.file, page: card.page })}</span>
+            <Button variant="text" icon="picture_as_pdf" onClick={() => onOpen(card)}>
+              {t("review:open")}
+            </Button>
+          </div>
+          <blockquote
+            className="qn-text"
+            style={{ margin: 0, padding: "12px 16px", borderLeft: "4px solid var(--md-sys-color-primary)", background: "var(--md-sys-color-surface-container)", borderRadius: 8, whiteSpace: "pre-wrap" }}
+          >
+            {card.text}
+          </blockquote>
+          <p className="qn-caption qn-muted" style={{ margin: 0 }}>
+            {t("review:ask")}
+          </p>
+          <div role="group" aria-label={t("review:answers")} style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {GRADES.map(({ grade, key }) => {
+              const wait = card.waits[grade - 1];
+              const label = t(`review:${key}`);
+              return (
+                <Button
+                  key={grade}
+                  variant={grade === 3 ? "filled" : "tonal"}
+                  disabled={busy}
+                  onClick={() => void answer(card, grade)}
+                  aria-label={wait === undefined ? label : t("review:answer_label", { answer: label, wait: waitText(wait, locale) })}
+                >
+                  {wait === undefined ? label : `${label} · ${waitText(wait, locale)}`}
+                </Button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
