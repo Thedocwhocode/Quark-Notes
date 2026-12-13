@@ -2647,10 +2647,6 @@ impl Backend {
                 })
                 .collect();
             if variables.is_empty() {
-                // A full row may be one whose readings were kept while the
-                // matrix's title could not be remade, a mark lost when the
-                // vault closed: remade here, as no save is coming to do it.
-                let _ = ws.remake_summary(id);
                 return Err(Msg::new("matrix_fill_full"));
             }
             if r.article.missing {
@@ -2750,10 +2746,14 @@ impl Backend {
                 // be remade stays owed and is remade later, so an error
                 // here means the readings were not written.
                 ws.matrix_apply_kept(id, &ops).map_err(user_error)?;
-                ws.read_note(id).map_err(user_error)?.note
+                // Written from here on: a note that can't be read back
+                // just now keeps the summary from before, and the fill
+                // still counts (and still goes to sync below).
+                ws.read_note(id).map_or(note, |n| n.note)
             };
             (summary, found)
         };
+        // Readings were written exactly when some were found.
         if !found.is_empty() {
             self.poke();
         }

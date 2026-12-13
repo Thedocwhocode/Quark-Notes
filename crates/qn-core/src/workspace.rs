@@ -404,6 +404,7 @@ impl Workspace {
         }
         ws.backfill_text_hashes()?;
         ws.backfill_board_titles()?;
+        ws.settle_owed_summaries();
         // A row an older version kept as a text note is set right here,
         // not only when the manifest next changes.
         ws.retype_from_manifest()?;
@@ -1278,24 +1279,59 @@ impl Workspace {
         Ok(())
     }
 
-    /// Remakes note `id`'s title, excerpt and search text from what it
-    /// holds now. For a note whose last change was kept while its title
-    /// could not be made, when no save is coming to remake it (the owed
-    /// mark lives in memory only, so it is gone once the vault reopens).
-    pub fn remake_summary(&mut self, id: &str) -> Result<NoteSummary> {
-        self.owed_summary(id)
-    }
-
     /// Remakes a note's title, excerpt and search text after a stored
     /// change, keeping it owed when that fails so the next save tries again.
     fn owed_summary(&mut self, id: &str) -> Result<NoteSummary> {
         let made = self.refresh_summary(id);
-        if made.is_ok() {
-            self.summaries_owed.remove(id);
-        } else {
-            self.summaries_owed.insert(id.to_owned());
-        }
+        self.mark_owed(id, made.is_err());
         made
+    }
+
+    /// Notes whose title is owed, kept in the store's meta too (one id a
+    /// line), so a note whose change was kept but whose title could not be
+    /// made is remade when the vault next opens, even if no save of it
+    /// ever comes (a full matrix row, a PDF mark never touched again).
+    const OWED_KEY: &'static str = "summaries_owed";
+
+    /// Marks note `id`'s title as owed or settled, in memory and in the
+    /// store. Writing the list is best-effort: a failed write only means
+    /// the next open does not remake that title by itself.
+    fn mark_owed(&mut self, id: &str, owed: bool) {
+        let changed = if owed {
+            self.summaries_owed.insert(id.to_owned())
+        } else {
+            self.summaries_owed.remove(id)
+        };
+        if changed {
+            let mut ids: Vec<&str> = self.summaries_owed.iter().map(String::as_str).collect();
+            ids.sort_unstable();
+            let _ = self
+                .store
+                .set_meta(Self::OWED_KEY, ids.join("\n").as_bytes());
+        }
+    }
+
+    /// On open, remakes the titles owed when the vault last closed. One
+    /// that still cannot be made (or whose note is gone) is kept owed or
+    /// dropped; nothing here stops the vault from opening.
+    fn settle_owed_summaries(&mut self) {
+        let Ok(Some(list)) = self.store.meta(Self::OWED_KEY) else {
+            return;
+        };
+        let ids: Vec<String> = String::from_utf8_lossy(&list)
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned)
+            .collect();
+        self.summaries_owed.extend(ids.iter().cloned());
+        for id in ids {
+            let still_owed = self.store.note(&id).is_ok() && self.summarize(&id, false).is_err();
+            if still_owed {
+                // A failed load must not be cached as if it were the note.
+                self.docs.remove(&id);
+            }
+            self.mark_owed(&id, still_owed);
+        }
     }
 
     /// Stores a change to a note and nothing else; returns where it was

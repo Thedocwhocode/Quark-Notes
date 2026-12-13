@@ -852,7 +852,8 @@ impl Workspace {
 
     /// Saves `ops` like [`Workspace::matrix_apply`], but counts them done
     /// once stored: a title or search text that could not be remade stays
-    /// owed (the next save, or [`Workspace::remake_summary`], remakes it).
+    /// owed (the next save of the matrix, or the vault's next open,
+    /// remakes it).
     /// An error always means nothing was stored. For the model's readings,
     /// whose job ends with the write: telling a stored fill from a refused
     /// one must not hang on reading the matrix back, where a reading synced
@@ -939,7 +940,8 @@ mod tests {
 
     /// The model's readings are stored, but the matrix can't remake its
     /// title just then: the fill counts as written, the title stays owed,
-    /// and remaking it on request clears what was owed.
+    /// and the vault's next open remakes it, with no save of the matrix
+    /// in between (a full row is never filled again).
     #[test]
     fn kept_readings_count_as_written_when_the_title_is_late() {
         let d = tempfile::tempdir().unwrap();
@@ -978,8 +980,6 @@ mod tests {
         assert!(w.summaries_owed.contains(&id));
         let cell = &w.matrix_read(&id).unwrap().rows[0].cells["pop"];
         assert!(cell.has_reading && !cell.by_person);
-        assert_eq!(w.remake_summary(&id).unwrap().title, "Revisão");
-        assert!(w.summaries_owed.is_empty());
         // A refused fill is an error and stores nothing.
         let gone = MatrixOp::Reading {
             row: "nao-existe".into(),
@@ -989,6 +989,15 @@ mod tests {
             quote: "x".into(),
         };
         assert!(w.matrix_apply_kept(&id, &[gone]).is_err());
+        assert!(w.summaries_owed.contains(&id));
+        // The owed mark outlives the vault being closed; the next open
+        // remakes the title and settles it.
+        let found = |w: &Workspace| w.search("adultos").unwrap().iter().any(|h| h.note.id == id);
+        assert!(!found(&w), "the answer is not searchable yet");
+        drop(w);
+        let w = Workspace::unlock(d.path(), "senha-de-teste-longa").unwrap();
+        assert!(w.summaries_owed.is_empty());
+        assert!(found(&w), "the reopened vault remade the search text");
     }
 
     #[test]
