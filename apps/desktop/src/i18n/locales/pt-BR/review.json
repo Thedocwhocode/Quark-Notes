@@ -16,5 +16,18 @@
   "hard": "Difícil",
   "good": "Bom",
   "easy": "Fácil",
-  "retry": "Tentar de novo"
+  "retry": "Tentar de novo",
+  "weights_title": "Ajuste à sua memória",
+  "weights_default": "A agenda usa os pesos padrão do FSRS, os mesmos para todo mundo.",
+  "weights_fitted_one": "A agenda usa pesos ajustados às suas respostas em {{when}}, a partir de {{count}} resposta.",
+  "weights_fitted_other": "A agenda usa pesos ajustados às suas respostas em {{when}}, a partir de {{count}} respostas.",
+  "weights_needed": "Com {{needed}} respostas a cartões já vistos antes, a agenda aprende o seu ritmo. Até agora: {{usable}}.",
+  "weights_ready_one": "{{count}} resposta pode ensinar o ajuste.",
+  "weights_ready_other": "{{count}} respostas podem ensinar o ajuste.",
+  "fit": "Ajustar à minha memória",
+  "fitting": "Ajustando a agenda…",
+  "fit_done": "Agenda ajustada. Os prazos dos cartões já seguem os novos pesos.",
+  "fit_short": "Nenhum ajuste novo foi gravado; a agenda segue com os pesos que já usava.",
+  "reset": "Voltar ao padrão",
+  "reset_done": "A agenda voltou aos pesos padrão do FSRS."
 }

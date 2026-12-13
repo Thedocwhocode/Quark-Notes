@@ -9,6 +9,26 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.92] - 2026-12-13
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **A revisão aprende o seu ritmo.** Embaixo dos cartões, na aba "Revisão", o quadro "Ajuste à sua memória" mostra se a agenda usa os pesos padrão do FSRS, os mesmos para todo mundo, ou pesos ajustados às suas respostas. Quando você tiver 64 respostas a cartões já vistos antes, dadas algum tempo depois da anterior, o botão "Ajustar à minha memória" acende: o FSRS estuda o seu histórico (quais cartões você lembrou, depois de quanto tempo) e passa a marcar as voltas no seu passo. Os prazos de todos os cartões mudam na hora. É como um treinador de corrida que começa todo mundo na planilha do livro e, depois de algumas semanas vendo os seus tempos, reescreve a planilha para as suas pernas.
+- **O ajuste vale em todos os aparelhos e pode ser desfeito.** Os pesos ajustados ficam guardados no cofre e sincronizam, então o notebook e o outro computador marcam as mesmas datas. "Voltar ao padrão" devolve os pesos do FSRS a qualquer momento, e ajustar de novo mais adiante aproveita as respostas novas. Se você voltar ao padrão enquanto um ajuste ainda roda, esse ajuste é descartado; e o quadro continua lá depois que o último cartão sai, para os pesos ajustados sempre poderem voltar ao padrão. Os cartões de um PDF que você removeu não entram no ajuste. O ajuste roda no seu computador, leva alguns segundos e o resto do app continua respondendo enquanto isso.
+
+#### Limites conhecidos
+
+- O ajuste não é automático: você decide quando ajustar de novo. Se o histórico ainda não ensina nada além do padrão (por exemplo, respostas todas no mesmo dia), a aba avisa que nenhum ajuste novo foi gravado e mantém os pesos que estavam em uso.
+- Continua valendo o limite da v0.9.91 sobre os cartões de destaques apagados por outra pessoa numa nota compartilhada: o cartão some da revisão e as respostas ficam guardadas. Não fizemos a limpeza automática dessas sobras porque a sincronização pode trazer o cartão antes do destaque, e uma limpeza apressada apagaria um cartão válido.
+
+### Adicionado
+
+- `crates/qn-core/src/tasks/review.rs`: os pesos ajustados ficam numa chave nova da lista de tarefas da conta, `r:params` (`{w, n, at}`: os pesos, quantas respostas os ensinaram e quando), ignorada pelo leitor de tarefas e por versões antigas, sem protocolo novo. `read_params` lê o que vem da sincronização como não confiável (tantos pesos quanto os do FSRS-7, todos finitos, aceitos por `FSRS::new`; `n` e `at` dentro dos limites), e de duas listas com pesos vale o ajuste mais novo. `scheduler(&Read)` usa os pesos ajustados quando existem, na fila e na resposta. `training_set` monta o histórico como o FSRS aprende (`fsrs::CardPrefixes`, memória linear nas respostas): as respostas de cada cartão em ordem (`counted`, a mesma ordenação de `replay`, que passou a usá-la), um item por resposta a um cartão já visto e dada algum tempo depois da anterior, itens do mais antigo ao mais novo, só cartões que ainda existem e cujo arquivo ainda existe (`training_read` confere a linha do anexo, não se a nota está neste aparelho, para o ajuste não variar entre aparelhos). Com mais de `MAX_FIT_ANSWERS` respostas, entram os itens mais novos primeiro, cada um com o histórico de que precisa, e não cartões inteiros. `ReviewTraining::fit` chama `compute_parameters_from_card_prefixes` (FSRS-7, semente fixa: as mesmas respostas dão os mesmos pesos em qualquer aparelho) e devolve `None` abaixo de `MIN_FIT_ANSWERS` (64, o mesmo piso da biblioteca) ou quando o FSRS devolve os pesos padrão. `Workspace::review_weights`, `review_training`, `keep_review_fit` (recusa pesos que não agendam e só grava se os pesos em uso não mudaram desde a leitura: um reset ou outro ajuste feito enquanto este rodava vence; respostas novas não contam como mudança) e `reset_review_weights` (tira `r:params` de todas as listas). 5 testes de unidade novos, entre eles um ajuste de verdade sobre 360 respostas.
+- `apps/desktop/src-tauri`: comandos `review_weights`, `review_fit` e `review_reset_weights`. `Backend::review_fit` lê as respostas com o cofre em uso, ajusta fora dele (o ajuste leva segundos e os outros comandos seguem) e só então grava os pesos.
+- Janela: `components/ReviewWeightsPanel.tsx`, o quadro "Ajuste à sua memória" embaixo da aba Revisão (aparece quando há cartões ou pesos ajustados, para estes sempre poderem voltar ao padrão), com o estado dos pesos, quantas respostas podem ensinar o ajuste, "Ajustar à minha memória", "Voltar ao padrão" e o resultado de cada ação; descarta leituras atrasadas e, depois de mudar os pesos, a aba relê a fila. Um ajuste que termina depois que o quadro fechou avisa o quadro aberto no lugar dele, e uma falha relê pesos e fila (a mudança pode ter sido gravada antes de a leitura falhar). Tipo `ReviewWeights`, chamadas `reviewWeights`, `reviewFit` e `reviewResetWeights`, frases em `review.json` nos quatro idiomas. A aba e o quadro passam a usar o `useAlive` compartilhado em vez de repetir a guarda de "ainda na tela". 8 testes novos do quadro e 3 da aba.
+
 ## [v0.9.91] - 2026-12-13
 
 ### Em linguagem simples

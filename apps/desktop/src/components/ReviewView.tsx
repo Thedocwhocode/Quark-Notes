@@ -4,15 +4,19 @@
 // a button to open the PDF there, and the four answers (again, hard, good,
 // easy), each with the wait it would set. Cards are made in the PDF
 // reader's list of marks; the schedule is worked out in Rust from the
-// answers kept in the vault, so every device agrees on what is due.
+// answers kept in the vault, so every device agrees on what is due. Under
+// the cards, a panel fits the schedule to the person's own answers
+// (deliverable 4b, `ReviewWeightsPanel`).
 //
 // Analogy: a teacher who hands you back each flash card just before you
 // would forget it, and asks how well you still knew it.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Button, Icon, Progress } from "../ui";
 import { useT } from "../i18n";
+import { ReviewWeightsPanel } from "./ReviewWeightsPanel";
 import { errorText } from "../lib/api";
 import { useApi } from "../lib/context";
+import { useAlive } from "../lib/alive";
 import type { ReviewCard, ReviewGrade, ReviewQueue } from "../lib/types";
 
 /** The four answers, from forgot to effortless, with their phrase keys. */
@@ -59,13 +63,7 @@ export function ReviewView({ version, onOpen }: { version: number; onOpen: (card
   // answered when it arrives after it.
   const latest = useRef(0);
   // Cleared when the tab closes, so a late answer sets nothing.
-  const mounted = useRef(true);
-  useEffect(
-    () => () => {
-      mounted.current = false;
-    },
-    [],
-  );
+  const mounted = useAlive();
 
   /** Reads the queue again; a newer read or answer makes this one moot
    * (it then leaves `pending` to that newer request). */
@@ -87,7 +85,7 @@ export function ReviewView({ version, onOpen }: { version: number; onOpen: (card
         setPending(false);
       },
     );
-  }, [api]);
+  }, [api, mounted]);
 
   useEffect(() => load(), [load, version]);
 
@@ -197,6 +195,7 @@ export function ReviewView({ version, onOpen }: { version: number; onOpen: (card
           </div>
         </section>
       )}
+      {queue && <ReviewWeightsPanel stamp={queue} cards={queue.cards} onChanged={load} />}
     </div>
   );
 }

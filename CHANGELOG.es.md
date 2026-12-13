@@ -11,6 +11,12 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.92: el repaso aprende tu ritmo
+
+- **El repaso aprende tu ritmo.** Debajo de las tarjetas, en la pestaña "Repaso", el cuadro "Ajuste a tu memoria" muestra si la agenda usa los pesos predeterminados de FSRS, los mismos para todos, o pesos ajustados a tus respuestas. Cuando tengas 64 respuestas a tarjetas ya vistas, dadas un tiempo después de la anterior, el botón "Ajustar a mi memoria" se enciende: FSRS estudia tu historial (qué tarjetas recordaste y después de cuánto tiempo) y desde entonces agenda a tu paso. Las fechas de todas las tarjetas cambian al instante. Como un entrenador de carrera que empieza a todos con el plan del libro y, tras unas semanas viendo tus tiempos, reescribe el plan para tus piernas.
+- **El ajuste vale en todos los dispositivos y se puede deshacer.** Los pesos ajustados se guardan en la bóveda y se sincronizan, así que el portátil y el otro ordenador marcan las mismas fechas. "Volver a lo predeterminado" devuelve los pesos de FSRS en cualquier momento, y ajustar de nuevo más adelante aprovecha las respuestas nuevas. Si vuelves a lo predeterminado mientras un ajuste todavía corre, ese ajuste se descarta; y el cuadro sigue ahí cuando sale la última tarjeta, para que los pesos ajustados siempre puedan volver a lo predeterminado. Las tarjetas de un PDF que quitaste no entran en el ajuste. El ajuste corre en tu ordenador, tarda unos segundos y el resto de la app sigue respondiendo mientras tanto.
+- **Límites conocidos.** El ajuste no es automático: tú decides cuándo ajustar de nuevo. Si el historial todavía no enseña nada más allá de lo predeterminado (por ejemplo, respuestas todas el mismo día), la pestaña avisa que no se guardó ningún ajuste nuevo y mantiene los pesos en uso. Sigue valiendo el límite de la v0.9.91 sobre las tarjetas de resaltados que otra persona borra en una nota compartida: no limpiamos esos restos automáticamente porque la sincronización puede traer la tarjeta antes que el resaltado, y una limpieza apresurada borraría una tarjeta válida.
+
 ### v0.9.91: repaso espaciado de los resaltados del PDF
 
 - **Los resaltados del PDF se vuelven tarjetas de repaso.** En la lista de resaltados del lector de PDF, el botón de tarjetas junto a un resaltado lo pone en el repaso espaciado; tocarlo de nuevo lo quita, junto con las respuestas que tenía. Funciona también con los resaltados de una nota compartida contigo solo para leer: el repaso es tuyo y queda en tu propia lista, nunca en la nota de los demás.

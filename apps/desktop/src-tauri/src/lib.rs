@@ -438,6 +438,22 @@ async fn review_answer(
 ) -> CmdResult<Option<qn_core::ReviewQueue>> {
     blocking(&b, move |b| b.review_answer(&card, grade)).await
 }
+/// Where the review schedule's weights stand: FSRS's defaults or fitted
+/// to the answers, and how many answers a fit could learn from.
+#[tauri::command]
+async fn review_weights(b: B<'_>) -> CmdResult<qn_core::ReviewWeights> {
+    blocking(&b, move |b| b.review_weights()).await
+}
+/// Fits the review schedule's weights to the answers so far.
+#[tauri::command]
+async fn review_fit(b: B<'_>) -> CmdResult<qn_core::ReviewWeights> {
+    blocking(&b, move |b| b.review_fit()).await
+}
+/// Sets the review schedule back to FSRS's default weights.
+#[tauri::command]
+async fn review_reset_weights(b: B<'_>) -> CmdResult<qn_core::ReviewWeights> {
+    blocking(&b, move |b| b.review_reset_weights()).await
+}
 /// The marks of a PDF that are review cards.
 #[tauri::command]
 async fn review_marks(b: B<'_>, attachment: String) -> CmdResult<Vec<String>> {
@@ -1748,6 +1764,9 @@ pub fn run() {
             review_answer,
             review_marks,
             review_set,
+            review_weights,
+            review_fit,
+            review_reset_weights,
             note_pdf_source,
             attachment_remove,
             dictation_start,

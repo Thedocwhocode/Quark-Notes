@@ -51,7 +51,10 @@ mod reminders;
 mod review;
 pub use pomodoro::{FocusDay, PomodoroView, TimerView};
 pub use reminders::{CATCH_UP_MS, DueReminder, ReminderPrefs, RemindersDue};
-pub use review::{MAX_REVIEW_CARDS, MAX_REVIEW_QUEUE, ReviewCard, ReviewQueue};
+pub use review::{
+    MAX_REVIEW_CARDS, MAX_REVIEW_QUEUE, MIN_FIT_ANSWERS, ReviewCard, ReviewQueue, ReviewTraining,
+    ReviewWeights,
+};
 
 /// Prefix of a task's field keys: `t:<id>:<field>`.
 const TASK: &str = "t:";
