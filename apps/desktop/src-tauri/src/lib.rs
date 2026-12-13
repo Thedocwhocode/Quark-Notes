@@ -167,8 +167,8 @@ async fn notes_list(b: B<'_>, folder: Option<String>) -> CmdResult<Vec<NoteSumma
 async fn notes_trashed(b: B<'_>) -> CmdResult<Vec<NoteSummary>> {
     blocking(&b, |b| b.trashed()).await
 }
-/// A new empty note of `kind` ("doc", "canvas", "table", "mindmap", "dashboard", "code" or
-/// "matrix") in `folder_id`; any other kind is refused.
+/// A new empty note of `kind` ("doc", "canvas", "table", "mindmap", "dashboard", "code",
+/// "matrix" or "screening") in `folder_id`; any other kind is refused.
 #[tauri::command]
 async fn note_create(b: B<'_>, folder_id: Option<String>, kind: String) -> CmdResult<NoteSummary> {
     blocking(&b, move |b| b.create_note(folder_id.as_deref(), &kind)).await
@@ -1219,6 +1219,71 @@ async fn matrix_save(
     })
     .await
 }
+/// Screening `id` as the editor shows it (phase 16, deliverable 3).
+#[tauri::command]
+async fn screening_read(b: B<'_>, id: String) -> CmdResult<qn_core::ScreeningView> {
+    blocking(&b, move |b| b.screening_read(&id)).await
+}
+/// Saves the editor's changes to screening note `id`, in order, as one change, and
+/// tells sync to push.
+#[tauri::command]
+async fn screening_apply(
+    b: B<'_>,
+    id: String,
+    ops: Vec<qn_core::ScreeningOp>,
+) -> CmdResult<NoteSummary> {
+    blocking(&b, move |b| b.screening_apply(&id, ops)).await
+}
+/// Brings a search's file (RIS, BibTeX or CSL-JSON) into screening `id` as search
+/// `name` run on `date`, and reports what was added and left out as duplicates.
+#[tauri::command]
+async fn screening_import(
+    b: B<'_>,
+    id: String,
+    name: String,
+    date: String,
+    text: String,
+) -> CmdResult<qn_core::ScreeningImport> {
+    blocking(&b, move |b| b.screening_import(&id, &name, &date, &text)).await
+}
+/// Saves screening `id`'s PRISMA diagram as an SVG image in the Downloads folder, in
+/// the window's language, under a name not taken there, and says where.
+#[tauri::command]
+async fn screening_save_prisma(
+    app: tauri::AppHandle,
+    b: B<'_>,
+    id: String,
+    labels: qn_core::PrismaLabels,
+) -> CmdResult<String> {
+    let dir = app
+        .path()
+        .download_dir()
+        .map_err(|_| Msg::new("export_no_folder"))?;
+    blocking(&b, move |b| {
+        b.screening_save_prisma(&dir, &id, &labels)
+            .map(|p| p.display().to_string())
+    })
+    .await
+}
+/// Saves screening `id` as a CSV file in the Downloads folder, with the headings in
+/// the window's language, under a name not taken there, and says where.
+#[tauri::command]
+async fn screening_save_csv(
+    app: tauri::AppHandle,
+    b: B<'_>,
+    id: String,
+    labels: qn_core::ScreeningLabels,
+) -> CmdResult<String> {
+    let dir = app
+        .path()
+        .download_dir()
+        .map_err(|_| Msg::new("export_no_folder"))?;
+    blocking(&b, move |b| {
+        b.screening_save_csv(&dir, &id, &labels)
+            .map(|p| p.display().to_string())
+    })
+    .await
+}
 /// Code note `id` as the editor opens it (phase 11): name, language, code and version.
 #[tauri::command]
 async fn code_read(b: B<'_>, id: String) -> CmdResult<qn_core::CodeView> {
@@ -1670,6 +1735,11 @@ pub fn run() {
             matrix_read,
             matrix_apply,
             matrix_save,
+            screening_read,
+            screening_apply,
+            screening_import,
+            screening_save_prisma,
+            screening_save_csv,
             code_read,
             code_apply,
             engine_functions,

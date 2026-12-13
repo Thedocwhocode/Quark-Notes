@@ -7,7 +7,8 @@ import type { Api } from "../lib/api";
 import type { Folder, ImportReport } from "../lib/types";
 import { t } from "../i18n";
 import { articles as folder, madeNote as note } from "../test/references";
-import { MAX_IMPORT_BYTES, ReferencesDialog, exportName, type LeftNote } from "./ReferencesDialog";
+import { ReferencesDialog, exportName, type LeftNote } from "./ReferencesDialog";
+import { MAX_IMPORT_BYTES } from "../lib/referenceFile";
 
 function show(mode: "import" | "export", extra: Partial<Api>) {
   const onImported = vi.fn();

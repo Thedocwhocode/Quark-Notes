@@ -600,7 +600,7 @@ fn note_kinds_round_trip_and_unknown_ones_read_as_text() {
     assert!(
         NoteKind::Mindmap.is_note() && NoteKind::Dashboard.is_note() && NoteKind::Code.is_note()
     );
-    assert!(NoteKind::Matrix.is_note());
+    assert!(NoteKind::Matrix.is_note() && NoteKind::Screening.is_note());
     assert!(!NoteKind::Chat.is_note() && !NoteKind::Memory.is_note());
 }
 

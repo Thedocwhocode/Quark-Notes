@@ -118,6 +118,7 @@ For people who live on papers: the Scientific tab turns a folder into a library.
 - **References** in BibTeX, RIS and CSL-JSON, to and from Zotero, Mendeley or EndNote.
 - **Folders with an icon and a colour**, to spot each subject at a glance.
 - **Extraction matrix**: one row per article and one column per variable, each answer can carry the page and excerpt that back it up; exports to CSV and spreadsheet.
+- **Systematic review screening**: imports the databases' searches (RIS, BibTeX, CSL-JSON), removes duplicates, decides on title and abstract and then on full text, with a reason, and draws the PRISMA 2020 diagram with counts that add up; exports to SVG and CSV.
 
 ## Share without handing over the vault's key
 

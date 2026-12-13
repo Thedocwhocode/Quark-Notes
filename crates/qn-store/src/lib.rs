@@ -52,7 +52,7 @@ pub struct Folder {
 /// same kinds; a test checks it against `is_note`.
 macro_rules! note_kinds {
     () => {
-        "('doc', 'canvas', 'table', 'mindmap', 'dashboard', 'code', 'matrix')"
+        "('doc', 'canvas', 'table', 'mindmap', 'dashboard', 'code', 'matrix', 'screening')"
     };
 }
 
@@ -82,12 +82,16 @@ pub enum NoteKind {
     /// one column per variable, each cell with the page and the words that
     /// back it up.
     Matrix,
+    /// The screening of a systematic review (phase 16): the records a
+    /// search found, each included or excluded at two stages, and the
+    /// PRISMA 2020 counts.
+    Screening,
 }
 
 impl NoteKind {
     /// Every kind, so a check that must cover them all (the SQL list, a
     /// round trip) gains a new kind as soon as it is added here.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Doc,
         Self::Canvas,
         Self::Chat,
@@ -98,6 +102,7 @@ impl NoteKind {
         Self::Dashboard,
         Self::Code,
         Self::Matrix,
+        Self::Screening,
     ];
 
     /// The kind as the `notes.kind` column stores it.
@@ -113,6 +118,7 @@ impl NoteKind {
             Self::Dashboard => "dashboard",
             Self::Code => "code",
             Self::Matrix => "matrix",
+            Self::Screening => "screening",
         }
     }
 
@@ -128,6 +134,7 @@ impl NoteKind {
             "dashboard" => Self::Dashboard,
             "code" => Self::Code,
             "matrix" => Self::Matrix,
+            "screening" => Self::Screening,
             _ => Self::Doc,
         }
     }
@@ -143,6 +150,7 @@ impl NoteKind {
                 | Self::Dashboard
                 | Self::Code
                 | Self::Matrix
+                | Self::Screening
         )
     }
 }

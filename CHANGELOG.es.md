@@ -11,6 +11,18 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.89: cribado de revisión sistemática y el diagrama PRISMA
+
+- **Llegó el cribado de revisión sistemática.** "Nuevo cribado", en la lista de notas, abre la mesa de cribado: las búsquedas que hiciste en las bases, cada registro decidido primero por título y resumen y después por texto completo, y el diagrama de flujo PRISMA 2020 armado solo a partir de tus decisiones.
+- **Cada búsqueda viene del archivo que exporta la base.** "Importar búsqueda" pide el nombre de la base (PubMed, Scopus, Embase…) y el día de la búsqueda, como exige PRISMA, y después el archivo en RIS, BibTeX o CSL-JSON. Los artículos nuevos entran en la biblioteca, en la carpeta del cribado; los que la biblioteca ya tiene se usan tal cual.
+- **Los repetidos salen solos y cuentan como duplicados.** Un artículo repetido en el mismo archivo, o que otra búsqueda ya trajo, queda fuera y entra en la cuenta de duplicados. Un repetido que la importación no detectó (sin DOI, con el título escrito distinto) puede marcarse a mano, y vuelve si lo desmarcas.
+- **Incluir, excluir, quizás.** Cada registro tiene los botones de tu decisión. En título y resumen el motivo de exclusión es opcional; en texto completo toda exclusión pide un motivo de la lista que armas en la pestaña "Motivos", y también existe "Sin acceso", para el texto que no se pudo obtener. Solo pasa a texto completo lo que se incluyó en título y resumen.
+- **La lista muestra lo que falta.** Cada etapa abre en "Por decidir", con lo que aún no decidiste; "Discrepancias" y "Todos" quedan al lado. ¿Te equivocaste? "Deshacer la decisión" devuelve el registro a la cola.
+- **El diagrama PRISMA cuadra.** La pestaña "Diagrama PRISMA" muestra identificados (por base), duplicados, cribados, excluidos, textos buscados, no obtenidos, evaluados, excluidos por motivo e incluidos, y las cuentas siempre cuadran: identificados menos duplicados menos excluidos da los incluidos, con lo que falta decidir aparte. Es como el cuadro en la pared de la sala de cribado: cada pila de fichas tiene su número, y las pilas suman las fichas que llegaron.
+- **Exporta para el artículo.** "Exportar" guarda el diagrama en SVG, con los textos en el idioma de la ventana, y las decisiones en CSV (cada registro con sus búsquedas, las dos etapas y el motivo), en la carpeta Descargas.
+- **Dos personas en registros distintos no pierden nada.** Cada decisión se guarda aparte, a nombre de quien decidió, y la sincronización lo junta todo.
+- **Límites conocidos.** El cribado a ciegas por dos revisores, con el índice de concordancia (kappa) y la resolución de discrepancias, llega en la próxima entrega (3b). Por ahora, cuando dos revisores deciden distinto, el registro aparece como "Discrepancia" y no cuenta como incluido ni excluido. La sincronización cambia de protocolo (21): el servidor y todos los dispositivos deben actualizarse juntos, porque una versión anterior leería el cribado como una nota de texto vacía.
+
 ### v0.9.88: el modelo rellena la matriz de extracción
 
 - **El modelo rellena la matriz de extracción.** "Rellenar con el modelo", arriba de la matriz, entrega los artículos al modelo del asistente uno a uno; cada fila tiene además su propio botón (la varita), para un solo artículo. El modelo lee las cuatro primeras páginas del PDF adjunto y responde solo las celdas vacías. Mientras lee, la matriz dice qué artículo está leyendo y ofrece "Parar".

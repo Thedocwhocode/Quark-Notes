@@ -9,6 +9,7 @@
   "dashboard_title": "{{title}} (panel)",
   "code_title": "{{title}} (código)",
   "matrix_title": "{{title}} (matriz)",
+  "screening_title": "{{title}} (cribado)",
   "from": "De: {{name}} · huella digital {{fingerprint}}",
   "unnamed": "persona sin nombre",
   "reader": "Lector",

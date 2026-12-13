@@ -1,0 +1,132 @@
+// Checks the screening's screen-side rules against what the vault keeps:
+// a decision shown at once only when no other reviewer decided, the full
+// text opening and closing with the first stage, which records each list
+// shows, the moves of the reasons, which changes read the vault again and
+// which days a search may carry.
+import { describe, expect, it } from "vitest";
+import type { ScreeningRecord, ScreeningStageState, ScreeningView } from "../lib/types";
+import { applyOp, listed, needsReload, shiftReason, validDay } from "./model";
+
+const article = { title: "Sono", key: "rocha2025", year: 2025, doi: "", missing: false };
+const stage = (over: Partial<ScreeningStageState> = {}): ScreeningStageState => ({
+  mine: null,
+  outcome: "pending",
+  reason: "",
+  voters: 0,
+  ...over,
+});
+const record = (id: string, over: Partial<ScreeningRecord> = {}): ScreeningRecord => ({
+  id,
+  note: `n-${id}`,
+  article,
+  sources: ["s1"],
+  duplicate: false,
+  ta: stage(),
+  ft: null,
+  ...over,
+});
+
+/** Four records: one to decide, one included (full text open), one the
+ * reviewers disagree on, one marked a duplicate. */
+const VIEW: ScreeningView = {
+  title: "Revisão do sono",
+  me: "a".repeat(24),
+  sources: [{ id: "s1", name: "PubMed", date: "2026-03-02", format: "ris", found: 4 }],
+  reasons: [
+    { id: "x", label: "População errada" },
+    { id: "y", label: "Desenho errado" },
+  ],
+  records: [
+    record("r1"),
+    record("r2", { ta: stage({ mine: { verdict: "include", reason: "" }, outcome: "include", voters: 1 }), ft: stage() }),
+    record("r3", { ta: stage({ mine: { verdict: "include", reason: "" }, outcome: "conflict", voters: 2 }) }),
+    record("r4", { duplicate: true }),
+  ],
+  prisma: {
+    sources: [{ name: "PubMed", found: 4 }],
+    identified: 4,
+    duplicates: 1,
+    screened: 3,
+    ta_excluded: 0,
+    ta_pending: 2,
+    sought: 1,
+    not_retrieved: 0,
+    assessed: 0,
+    ft_excluded: [],
+    ft_excluded_total: 0,
+    ft_pending: 1,
+    included: 0,
+  },
+};
+
+const ids = (rs: ScreeningRecord[]) => rs.map((r) => r.id);
+const at = (v: ScreeningView, id: string) => v.records.find((r) => r.id === id)!;
+
+describe("screening model", () => {
+  it("shows a lone reviewer's decision as the outcome and opens the full text on include", () => {
+    const v = applyOp(VIEW, { op: "decide", stage: "ta", record: "r1", verdict: "include" });
+    expect(at(v, "r1").ta).toEqual({ mine: { verdict: "include", reason: "" }, outcome: "include", reason: "", voters: 1 });
+    expect(at(v, "r1").ft).toEqual(stage());
+    // A reason goes only with an exclusion.
+    const out = applyOp(VIEW, { op: "decide", stage: "ta", record: "r1", verdict: "exclude", reason: "x" });
+    expect(at(out, "r1").ta).toMatchObject({ outcome: "exclude", reason: "x" });
+    expect(at(out, "r1").ft).toBeNull();
+    const kept = applyOp(VIEW, { op: "decide", stage: "ta", record: "r1", verdict: "maybe", reason: "x" });
+    expect(at(kept, "r1").ta.mine).toEqual({ verdict: "maybe", reason: "" });
+  });
+
+  it("closes the full text when the first stage stops letting the record through", () => {
+    const back = applyOp(VIEW, { op: "decide", stage: "ta", record: "r2" });
+    expect(at(back, "r2").ta).toEqual(stage());
+    expect(at(back, "r2").ft).toBeNull();
+    // Deciding the full text of a record whose full text is closed changes nothing.
+    expect(at(applyOp(VIEW, { op: "decide", stage: "ft", record: "r1", verdict: "missing" }), "r1")).toEqual(at(VIEW, "r1"));
+    const ft = applyOp(VIEW, { op: "decide", stage: "ft", record: "r2", verdict: "exclude", reason: "y" });
+    expect(at(ft, "r2").ft).toMatchObject({ outcome: "exclude", reason: "y", voters: 1 });
+  });
+
+  it("leaves the outcome to the vault when another reviewer decided too", () => {
+    const v = applyOp(VIEW, { op: "decide", stage: "ta", record: "r3", verdict: "exclude", reason: "x" });
+    // Only this reviewer's own decision changes; the vault says where it stands.
+    expect(at(v, "r3").ta).toEqual({ mine: { verdict: "exclude", reason: "x" }, outcome: "conflict", reason: "", voters: 2 });
+  });
+
+  it("lists each stage's records by what is left, disagreements or all", () => {
+    expect(ids(listed(VIEW.records, "ta", "all"))).toEqual(["r1", "r2", "r3", "r4"]);
+    // A duplicate is never screened, so it is not left to do.
+    expect(ids(listed(VIEW.records, "ta", "todo"))).toEqual(["r1"]);
+    expect(ids(listed(VIEW.records, "ta", "conflict"))).toEqual(["r3"]);
+    expect(ids(listed(VIEW.records, "ft", "all"))).toEqual(["r2"]);
+    const dup = VIEW.records.map((r) => (r.id === "r2" ? { ...r, duplicate: true } : r));
+    expect(listed(dup, "ft", "all")).toEqual([]);
+  });
+
+  it("marks duplicates, renames and removes searches", () => {
+    expect(at(applyOp(VIEW, { op: "markDuplicate", record: "r1", duplicate: true }), "r1").duplicate).toBe(true);
+    const named = applyOp(VIEW, { op: "setSource", id: "s1", name: "Embase" });
+    expect(named.sources[0]).toMatchObject({ name: "Embase", date: "" });
+    expect(applyOp(VIEW, { op: "removeSource", id: "s1" }).sources).toEqual([]);
+  });
+
+  it("adds, renames, moves and removes reasons", () => {
+    const added = applyOp(VIEW, { op: "addReason", id: "z", label: "Idioma", after: "x" });
+    expect(added.reasons.map((r) => r.id)).toEqual(["x", "z", "y"]);
+    expect(applyOp(VIEW, { op: "setReason", id: "y", label: "Outro desenho" }).reasons[1].label).toBe("Outro desenho");
+    expect(shiftReason(VIEW, "x", -1)).toBeNull();
+    expect(shiftReason(VIEW, "y", 1)).toBeNull();
+    expect(applyOp(VIEW, shiftReason(VIEW, "x", 1)!).reasons.map((r) => r.id)).toEqual(["y", "x"]);
+    expect(applyOp(VIEW, { op: "removeReason", id: "x" }).reasons.map((r) => r.id)).toEqual(["y"]);
+  });
+
+  it("reads the vault again after every change that can move a count", () => {
+    expect(needsReload([{ op: "setTitle", title: "T" }, { op: "addReason", id: "z", label: "Z" }])).toBe(false);
+    expect(needsReload([{ op: "decide", stage: "ta", record: "r1", verdict: "include" }])).toBe(true);
+    expect(needsReload([{ op: "removeReason", id: "x" }])).toBe(true);
+    expect(needsReload([{ op: "setSource", id: "s1", name: "B" }])).toBe(true);
+  });
+
+  it("takes only real days for a search, as the vault does", () => {
+    for (const ok of ["", "2026-03-02", "2024-02-29"]) expect(validDay(ok)).toBe(true);
+    for (const bad of ["2026-02-31", "2026-13-01", "2025-02-29", "2026-3-2", "ontem"]) expect(validDay(bad)).toBe(false);
+  });
+});

@@ -9,6 +9,37 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.89] - 2026-12-13
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **A triagem de revisão sistemática chegou.** "Nova triagem", na lista de notas, abre a mesa de triagem: as buscas que você fez nas bases, cada registro decidido primeiro por título e resumo e depois pelo texto completo, e o diagrama de fluxo PRISMA 2020 montado sozinho a partir das suas decisões.
+- **Cada busca vem do arquivo que a base exporta.** "Importar busca" pede o nome da base (PubMed, Scopus, Embase…) e o dia da busca, como o PRISMA exige, e depois o arquivo em RIS, BibTeX ou CSL-JSON. Os artigos novos entram na biblioteca, na pasta da triagem; os que a biblioteca já tem são usados como estão.
+- **Os repetidos saem sozinhos e contam como duplicados.** Um artigo repetido no mesmo arquivo, ou que outra busca já trouxe, fica de fora e entra na contagem de duplicados. Um repetido que a importação não pegou (sem DOI, com o título escrito diferente) pode ser marcado à mão, e volta se você desmarcar.
+- **Incluir, excluir, talvez.** Cada registro tem os botões da sua decisão. No título e resumo o motivo da exclusão é opcional; no texto completo toda exclusão pede um motivo da lista que você monta na aba "Motivos", e existe também "Sem acesso", para o texto que não foi possível obter. Só passa para o texto completo o que foi incluído no título e resumo.
+- **A lista mostra o que falta.** Cada etapa abre em "A decidir", com o que você ainda não decidiu; "Divergências" e "Todos" ficam ao lado. Errou? "Desfazer a decisão" volta o registro para a fila.
+- **O diagrama PRISMA fecha as contas.** A aba "Diagrama PRISMA" mostra identificados (por base), duplicados, triados, excluídos, textos buscados, não obtidos, avaliados, excluídos por motivo e incluídos, e as contas sempre fecham: identificados menos duplicados menos excluídos dá os incluídos, com o que ainda falta decidir à parte. É como o quadro na parede da sala de triagem: cada pilha de fichas tem o seu número, e as pilhas somam as fichas que chegaram.
+- **Exporta para o artigo.** "Exportar" salva o diagrama em SVG, com os textos no idioma da janela, e as decisões em CSV (cada registro com as buscas, as duas etapas e o motivo), na pasta Downloads.
+- **Duas pessoas em registros diferentes não perdem nada.** Cada decisão fica guardada separada, em nome de quem decidiu, e a sincronização junta tudo.
+
+#### Limites conhecidos
+
+- A triagem às cegas por dois revisores, com o índice de concordância (kappa) e a resolução das divergências, vem na próxima entrega (3b). Por enquanto, quando dois revisores decidem diferente, o registro aparece como "Divergência" e não conta como incluído nem excluído.
+- A sincronização muda de protocolo (21): o servidor e todos os aparelhos precisam ser atualizados juntos, porque uma versão anterior leria a triagem como uma nota de texto vazia.
+
+### Adicionado
+
+- `crates/qn-core/src/screening.rs`: nota nova `screening` no mapa de elementos, um valor por campo, como a matriz (`title`, `s:<busca>:*`, `r:<registro>:*`, `h:<busca>:<registro>`, `x:<motivo>:*`, `d:<revisor>:<etapa>:<registro>`). O revisor é a impressão digital do cofre (24 dígitos), o registro vem do id da nota do artigo (24 dígitos), então dois aparelhos que importam o mesmo artigo ficam com um registro só. Buscas e registros só entram pelo app (`AddSource`, `AddRecord` e `Found` com `#[serde(skip_deserializing)]`): nenhuma janela mexe no que o diagrama conta. `decide` recusa decisão em duplicado, texto completo sem inclusão no título e resumo, "sem acesso" fora do texto completo, exclusão no texto completo sem motivo válido e motivo sem exclusão; sem veredito, a decisão é desfeita. `Prisma` deriva os duplicados (identificados menos triados), então as contas sempre fecham. `prisma_svg` desenha o PRISMA 2020 em SVG escapado, com rótulos de uma linha só. CSV com proteção contra fórmula. `Workspace::screening_read`, `screening_apply`, `screening_import` (RIS, BibTeX ou CSL-JSON por `library::read_reference_file`, `qn_cite::dedupe`, artigos da biblioteca achados pela impressão digital, novos criados na pasta da triagem, tudo ou nada, com as notas novas para a lixeira se a gravação falhar), `screening_prisma_svg` e `screening_csv`. `valid_date` usa a data do planejador (sem 31 de fevereiro). 9 testes de unidade e 8 de integração.
+- `qn-store`: `NoteKind::Screening`. `qn-sync-proto`: protocolo 21.
+- Desktop: comandos `screening_read`, `screening_apply`, `screening_import`, `screening_save_prisma` e `screening_save_csv` (os dois últimos gravam em Downloads com `save_titled`).
+- Janela: `screening/ScreeningEditor.tsx` (abas título e resumo, texto completo, buscas, motivos e diagrama; importação, exportação e avisos), `screening/RecordList.tsx` (filtro, decisões, motivo, desfazer, duplicado, de 100 em 100), `screening/SourceDialog.tsx`, `screening/Panels.tsx`, `screening/PrismaFlow.tsx` (o diagrama em HTML, lido pelo leitor de tela e no tema da janela), `screening/model.ts` e `screening/labels.ts`. `lib/referenceFile.ts` junta a leitura do arquivo de referências (tamanho e UTF-8) que a importação da biblioteca já fazia. Frases em `screening.json` nos quatro idiomas. 8 testes do modelo e 8 do editor.
+
+### Mudado
+
+- A matriz e a triagem dividem o mesmo código onde fazem a mesma coisa: a barra do alto (`components/KeyedBar.tsx`: título, botões da nota, compartilhar), a exportação (`components/ExportNotice.tsx`: guarda as mudanças, salva o arquivo e avisa onde ficou), as primeiras células de um artigo no arquivo exportado (`MatrixArticle::cells`), a conferência do id da nota do artigo (`matrix::valid_note`) e o escape de texto no SVG (`qn_cite::escape_markup`).
+
 ## [v0.9.88] - 2026-12-13
 
 ### Em linguagem simples

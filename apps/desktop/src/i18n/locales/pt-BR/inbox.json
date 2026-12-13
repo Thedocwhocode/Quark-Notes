@@ -9,6 +9,7 @@
   "dashboard_title": "{{title}} (painel)",
   "code_title": "{{title}} (código)",
   "matrix_title": "{{title}} (matriz)",
+  "screening_title": "{{title}} (triagem)",
   "from": "De: {{name}} · impressão digital {{fingerprint}}",
   "unnamed": "pessoa sem nome",
   "reader": "Só leitura",

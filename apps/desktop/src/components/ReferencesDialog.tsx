@@ -10,13 +10,8 @@ import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import { isAppMessage, useT } from "../i18n";
 import type { Folder, ImportReport, ReferenceFormat } from "../lib/types";
+import { REFERENCE_ACCEPT, readReferenceFile } from "../lib/referenceFile";
 import { ZoteroImport } from "./ZoteroImport";
-
-/** What the file picker offers; Rust tells the format from the text. */
-const REFERENCE_ACCEPT = ".bib,.bibtex,.ris,.json,.txt";
-
-/** The largest file the import takes, as Rust checks it again. */
-export const MAX_IMPORT_BYTES = 20 * 1024 * 1024;
 
 /** A note a failed import could not move to the trash. */
 export type LeftNote = { id: string; title: string };
@@ -103,21 +98,12 @@ export function ReferencesDialog({
     setError(null);
     setReport(null);
     try {
-      // Too big a file is refused before it is read into memory at all.
-      if (f.size > MAX_IMPORT_BYTES) {
-        setError(t("errors:import_too_large", { megabytes: MAX_IMPORT_BYTES / (1024 * 1024) }));
+      const read = await readReferenceFile(f, t);
+      if ("error" in read) {
+        if (mine === opening.current) setError(read.error);
         return;
       }
-      let text: string;
-      try {
-        // A file in another encoding (Latin-1, Windows-1252) would come in
-        // with its accents turned into replacement marks; it is refused.
-        text = new TextDecoder("utf-8", { fatal: true }).decode(await f.arrayBuffer());
-      } catch {
-        if (mine === opening.current) setError(t("references:not_utf8"));
-        return;
-      }
-      const r = await api.importReferences(folder.id, text);
+      const r = await api.importReferences(folder.id, read.text);
       if (mine !== opening.current) return;
       setReport(r);
       if (r.added.length > 0) onImported(r);

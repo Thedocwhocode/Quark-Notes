@@ -132,6 +132,10 @@ impl Workspace {
             qn_store::NoteKind::Matrix => {
                 content.body = crate::matrix::matrix_summary(&self.doc(id)?.canvas_elements()).2;
             }
+            qn_store::NoteKind::Screening => {
+                content.body =
+                    crate::screening::screening_summary(&self.doc(id)?.canvas_elements()).2;
+            }
             _ => {}
         }
         let (doc, _) = self.note_doc(id)?;
