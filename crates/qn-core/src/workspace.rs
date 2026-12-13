@@ -161,6 +161,10 @@ pub struct Workspace {
     /// reader had failed.
     #[cfg(test)]
     pub(crate) fail_pdf_reader: bool,
+    /// Makes the next reading of a note's summary after a kept write
+    /// fail, as a store hiccup between the write and the read would.
+    #[cfg(test)]
+    pub(crate) fail_kept_reread: bool,
     /// Passage vectors kept in memory after the first semantic search.
     pub(crate) vectors: Option<crate::semantic::VectorCache>,
     /// A key arrived outside the sync session (an accepted invite): the
@@ -375,6 +379,8 @@ impl Workspace {
             fail_handovers_store: false,
             #[cfg(test)]
             fail_pdf_reader: false,
+            #[cfg(test)]
+            fail_kept_reread: false,
             vectors: None,
             unpark_wanted: false,
             reread_wanted: Default::default(),
@@ -1303,6 +1309,19 @@ impl Workspace {
             let _ = self.maybe_compact(id);
         }
         Ok(())
+    }
+
+    /// The summary of note `id` after a kept write, or `before` (read
+    /// before the write) when it cannot be read again just now: the
+    /// change landed, so a failed reading must not report it as refused.
+    /// Like a receipt printed from the till's copy when the printer jams:
+    /// the sale is made either way.
+    pub(crate) fn summary_after_kept(&mut self, id: &str, before: NoteSummary) -> NoteSummary {
+        #[cfg(test)]
+        if std::mem::take(&mut self.fail_kept_reread) {
+            return before;
+        }
+        self.store.note(id).map(Into::into).unwrap_or(before)
     }
 
     /// Remakes a note's title, excerpt and search text after a stored

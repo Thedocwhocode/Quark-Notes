@@ -1733,8 +1733,11 @@ impl Workspace {
                 op
             })
             .collect();
+        // Read before the write: a failure here stores nothing, and the
+        // summary stands in if the note cannot be read again after it.
+        let before: NoteSummary = self.store.note(id)?.into();
         self.apply_keyed_kept::<Model>(id, &ops)?;
-        Ok(self.store.note(id)?.into())
+        Ok(self.summary_after_kept(id, before))
     }
 
     /// Brings a search's file (RIS, BibTeX or CSL-JSON) into screening
@@ -2376,6 +2379,21 @@ mod tests {
         let v = w.screening_read(&id).unwrap();
         assert!(!v.records[0].article.missing, "the article was not trashed");
         assert!(w.trashed().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_stored_change_is_not_refused_when_the_note_cannot_be_read_again() {
+        let (_d, mut w, id) = vault_with_a_screening();
+        w.fail_kept_reread = true;
+        let title = ScreeningOp::SetTitle {
+            title: "Revisão".into(),
+        };
+        w.screening_apply(&id, &[title]).unwrap();
+        assert!(
+            !w.fail_kept_reread,
+            "the note was read again after the write"
+        );
+        assert_eq!(w.screening_read(&id).unwrap().title, "Revisão");
     }
 
     #[test]
