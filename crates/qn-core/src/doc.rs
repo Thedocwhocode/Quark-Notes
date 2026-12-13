@@ -28,6 +28,11 @@ pub struct NoteDoc {
     doc: LoroDoc,
 }
 
+/// The most a note's update may hold here to go to the sync server as
+/// one: [`qn_sync_proto::MAX_UPDATE`] less a mebibyte for the signature,
+/// the seal and the padding around it.
+pub const ONE_UPDATE: usize = qn_sync_proto::MAX_UPDATE - 1024 * 1024;
+
 /// Wraps a Loro error as [`CoreError::Crdt`].
 pub(crate) fn crdt(e: impl std::fmt::Display) -> CoreError {
     CoreError::Crdt(e.to_string())
@@ -320,6 +325,60 @@ impl NoteDoc {
         self.updates_since(&VersionVector::default())
     }
 
+    /// The whole history as updates of at most `limit` bytes each where it
+    /// can be cut that way: one update when it fits (as [`NoteDoc::export_all`]),
+    /// else runs of changes in Lamport order, halved until each fits. Such a
+    /// run holds every change it depends on or an earlier run does, since a
+    /// change always comes after what it builds on: each update merges
+    /// as it comes, with nothing left waiting. A single change larger than
+    /// `limit` goes alone, as it is.
+    ///
+    /// > Analogy: a thesis too thick for one envelope goes in several, the
+    /// > chapters in order, so whoever opens them one by one never holds a
+    /// > page that points to one not yet arrived.
+    pub fn export_in_pieces(&self, limit: usize) -> Result<Vec<Vec<u8>>> {
+        let all = self.export_all()?;
+        if all.len() <= limit {
+            return Ok(vec![all]);
+        }
+        let mut changes = Vec::new();
+        for (&peer, &end) in self.version().iter() {
+            let mut counter = 0;
+            while counter < end {
+                let meta = self
+                    .doc
+                    .get_change(ID::new(peer, counter))
+                    .ok_or_else(|| CoreError::Crdt("a change of the note is missing".into()))?;
+                let len = i32::try_from(meta.len).map_err(crdt)?;
+                changes.push((meta.lamport, peer, counter, counter + len));
+                counter += len;
+            }
+        }
+        changes.sort_unstable();
+        let mut pieces = Vec::new();
+        // Runs still to send, the next one on top: each run that does not
+        // fit goes back as its two halves, the first half on top.
+        let mut runs = vec![&changes[..]];
+        while let Some(run) = runs.pop() {
+            let spans: Vec<loro::IdSpan> = run
+                .iter()
+                .map(|&(_, peer, from, to)| loro::IdSpan::new(peer, from, to))
+                .collect();
+            let piece = self
+                .doc
+                .export(ExportMode::updates_in_range(spans))
+                .map_err(crdt)?;
+            if piece.len() <= limit || run.len() == 1 {
+                pieces.push(piece);
+            } else {
+                let (first, second) = run.split_at(run.len() / 2);
+                runs.push(second);
+                runs.push(first);
+            }
+        }
+        Ok(pieces)
+    }
+
     /// The whole document as one snapshot.
     pub fn snapshot(&self) -> Result<Vec<u8>> {
         self.doc.export(ExportMode::Snapshot).map_err(crdt)
@@ -441,6 +500,65 @@ impl NoteDoc {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two devices that wrote in turns, each building on the other's last
+    /// change: a history of many changes from both peers.
+    fn written_in_turns(turns: usize) -> NoteDoc {
+        let (a, b) = (NoteDoc::new(1).unwrap(), NoteDoc::new(2).unwrap());
+        for i in 0..turns {
+            let mine = a
+                .canvas_put(&format!("a{i}"), &"x".repeat(200))
+                .unwrap()
+                .unwrap();
+            b.import(&mine).unwrap();
+            let theirs = b
+                .canvas_put(&format!("b{i}"), &"y".repeat(200))
+                .unwrap()
+                .unwrap();
+            a.import(&theirs).unwrap();
+        }
+        a
+    }
+
+    /// A history larger than one update goes in several, each within the
+    /// limit, and merged one by one in order they leave nothing waiting
+    /// and rebuild the same note.
+    #[test]
+    fn a_history_too_large_for_one_update_goes_in_pieces_that_merge_in_order() {
+        let a = written_in_turns(40);
+        let limit = 2_000;
+        assert!(a.export_all().unwrap().len() > limit);
+        let pieces = a.export_in_pieces(limit).unwrap();
+        assert!(pieces.len() > 1);
+        let fresh = LoroDoc::new();
+        for piece in &pieces {
+            assert!(piece.len() <= limit, "a piece of {} bytes", piece.len());
+            let status = fresh.import(piece).unwrap();
+            assert!(status.pending.is_none(), "a piece waited for a later one");
+        }
+        assert_eq!(fresh.oplog_vv(), a.version());
+        assert_eq!(fresh.get_deep_value(), a.doc.get_deep_value());
+    }
+
+    /// A history that fits goes as one update, the same as `export_all`.
+    #[test]
+    fn a_history_that_fits_goes_as_one_update() {
+        let a = written_in_turns(3);
+        let all = a.export_all().unwrap();
+        assert_eq!(a.export_in_pieces(all.len()).unwrap(), vec![all]);
+    }
+
+    /// A change larger than the limit cannot be cut: it goes alone, whole.
+    #[test]
+    fn a_change_larger_than_the_limit_goes_alone() {
+        let a = NoteDoc::new(1).unwrap();
+        a.canvas_put("big", &"z".repeat(5_000)).unwrap();
+        let pieces = a.export_in_pieces(1_000).unwrap();
+        assert_eq!(pieces.len(), 1);
+        let fresh = LoroDoc::new();
+        fresh.import(&pieces[0]).unwrap();
+        assert_eq!(fresh.get_deep_value(), a.doc.get_deep_value());
+    }
 
     /// Text typed and deleted leaves the history; what the note shows, the
     /// ids and the old versions' offsets stay.

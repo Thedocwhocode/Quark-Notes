@@ -72,10 +72,11 @@ pub const MAX_VERSION_BYTES: usize = 2 * 1024 * 1024;
 /// [`MAX_MANUSCRIPT_HISTORY`]).
 pub const MAX_VERSIONS_BYTES: usize = 6 * 1024 * 1024;
 /// Most bytes a manuscript note's whole history may take once a new
-/// version is in it. The sync server takes at most
-/// [`qn_sync_proto::MAX_UPDATE`] in one update, and a device that sets up
-/// sync sends each note's whole history as one (`Workspace::seed_sync`);
-/// a mebibyte stays free for the seal and for later changes. The history
+/// version is in it: one update to the sync server
+/// (`ONE_UPDATE` in `doc.rs`), so a device that sets up sync sends it as
+/// one (`Workspace::seed_sync`) and a fold of it stays far below the
+/// largest base the server takes. A history past it (two devices merged)
+/// still goes up, cut between changes ([`crate::NoteDoc::export_in_pieces`]). The history
 /// holds the versions kept and whatever older text was not forgotten yet,
 /// so it is measured, not worked out from [`MAX_VERSIONS_BYTES`].
 ///
@@ -84,7 +85,7 @@ pub const MAX_VERSIONS_BYTES: usize = 6 * 1024 * 1024;
 /// the count or the sizes: nothing already kept is dropped for it, every
 /// reader takes any number of versions, and no new version is kept until
 /// enough are deleted.
-pub const MAX_MANUSCRIPT_HISTORY: usize = qn_sync_proto::MAX_UPDATE - 1024 * 1024;
+pub const MAX_MANUSCRIPT_HISTORY: usize = crate::doc::ONE_UPDATE;
 
 /// Why a version was not kept, as the window explains it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1530,6 +1531,78 @@ mod tests {
         let (d, mut w) = crate::library::tests::ws();
         let id = w.create_note(None, NoteKind::Manuscript).unwrap().id;
         (d, w, id)
+    }
+
+    /// Three versions of `bytes` letters each, kept by device `peer` on its
+    /// own copy of `base` (the manuscript's history before), as the change
+    /// it sends. The letters vary, so nothing packs them smaller.
+    fn versions_kept_apart(base: &[u8], peer: u64, bytes: usize) -> Vec<u8> {
+        let device = crate::NoteDoc::new(peer).unwrap();
+        device.import(base).unwrap();
+        let before = device.version();
+        let mut seed = peer;
+        for n in 0..3 {
+            let body: String = (0..bytes)
+                .map(|_| {
+                    seed = seed
+                        .wrapping_mul(6364136223846793005)
+                        .wrapping_add(1442695040888963407);
+                    char::from(b'a' + (seed >> 59) as u8 % 26)
+                })
+                .collect();
+            let v = format!("d{peer}n{n}");
+            for (key, value) in [
+                ("name", crate::keyed::json_str(&v)),
+                ("at", "1000".to_string()),
+                ("body", crate::keyed::json_str(&body)),
+                ("words", "1".to_string()),
+                ("bytes", bytes.to_string()),
+            ] {
+                device.canvas_put(&format!("v:{v}:{key}"), &value).unwrap();
+            }
+        }
+        device.updates_since(&before).unwrap()
+    }
+
+    /// Two devices that each kept versions while apart, every one within
+    /// the limits there, merge into a history larger than one update to the
+    /// server. A move to a new server still sends the whole manuscript, in
+    /// pieces the server takes, and every version comes back from them.
+    #[test]
+    fn versions_kept_apart_past_one_update_still_move_to_a_new_server() {
+        let (_d, mut w, id) = vault_with_a_manuscript();
+        let base = w.doc(&id).unwrap().export_all().unwrap();
+        let bytes = MAX_VERSION_BYTES - 64 * 1024;
+        for peer in [7, 8] {
+            let change = versions_kept_apart(&base, peer, bytes);
+            assert!(change.len() < MAX_MANUSCRIPT_HISTORY, "each alone fits");
+            w.store.append_update(&id, &change, true, None).unwrap();
+        }
+        w.docs.remove(&id);
+        let whole = w.doc(&id).unwrap().export_all().unwrap();
+        assert!(
+            whole.len() > MAX_MANUSCRIPT_HISTORY,
+            "merged, past one update"
+        );
+        w.seed_sync().unwrap();
+        let sent: Vec<Vec<u8>> = w
+            .store
+            .updates(&id)
+            .unwrap()
+            .into_iter()
+            .filter(|u| !u.synced)
+            .map(|u| u.data)
+            .collect();
+        assert!(sent.len() > 1);
+        assert!(sent.iter().all(|u| u.len() <= MAX_MANUSCRIPT_HISTORY));
+        // What a device joining the new server reads: those pieces alone.
+        let joined = crate::NoteDoc::load(9, None, &sent).unwrap();
+        assert_eq!(joined.version(), w.doc(&id).unwrap().version());
+        assert_eq!(
+            joined.canvas_elements(),
+            w.doc(&id).unwrap().canvas_elements()
+        );
+        assert_eq!(w.manuscript_read(&id).unwrap().versions.len(), 6);
     }
 
     /// A manuscript whose one chapter holds a word that must not stay in

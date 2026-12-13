@@ -2236,9 +2236,14 @@ impl Workspace {
         let all = self.manifest.export_all()?;
         let id: [u8; 16] = qn_crypto::random_bytes()?;
         self.store.append_manifest_update(&all, false, &id)?;
+        // A note's history goes up whole, cut into pieces the server takes
+        // when it is larger than one update: two devices that each kept a
+        // manuscript version while apart may have merged past the limit
+        // either checked alone (see `MAX_MANUSCRIPT_HISTORY`).
         for note in self.store.all_note_ids()? {
-            let update = self.doc(&note)?.export_all()?;
-            self.store.append_update(&note, &update, false, None)?;
+            for piece in self.doc(&note)?.export_in_pieces(crate::doc::ONE_UPDATE)? {
+                self.store.append_update(&note, &piece, false, None)?;
+            }
         }
         Ok(())
     }

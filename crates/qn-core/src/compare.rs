@@ -413,13 +413,16 @@ fn matches(gone: &[&str], came: &[&str], work: &mut usize) -> Vec<(usize, usize)
 struct Bag {
     words: HashMap<String, u32>,
     total: u32,
+    /// The bytes of all the distinct words, summed once: walking the bag
+    /// hashes each of them, so this is what a walk costs.
+    bytes: usize,
 }
 
 impl Bag {
     /// The bag of paragraph `text`, or none when it has more than
     /// [`MAX_TOKENS`] tokens: so long a paragraph is never weighed.
     fn of(text: &str) -> Option<Self> {
-        let mut words = HashMap::new();
+        let mut words: HashMap<String, u32> = HashMap::new();
         let mut total = 0u32;
         for (seen, t) in token_iter(text).enumerate() {
             if seen >= MAX_TOKENS {
@@ -430,25 +433,32 @@ impl Bag {
                 total += 1;
             }
         }
-        Some(Self { words, total })
+        let bytes = words.keys().map(String::len).sum();
+        Some(Self {
+            words,
+            total,
+            bytes,
+        })
     }
 
     /// Whether the two paragraphs share at least [`SIMILAR`] of their
     /// words. Two bags too far apart in size can't, and are told so at
-    /// once; otherwise the smaller is walked, at the cost of its words in
-    /// `work`, and with too little left they don't read alike.
+    /// once; otherwise the bag with fewer bytes of words is walked, at the
+    /// cost of those bytes in `work` (each word is hashed whole, so one
+    /// very long word costs as much as its length), and with too little
+    /// left they don't read alike.
     fn alike(&self, other: &Self, work: &mut usize) -> bool {
         let total = f64::from(self.total) + f64::from(other.total);
         let most = f64::from(self.total.min(other.total));
         if total == 0.0 || 2.0 * most < SIMILAR * total {
             return false;
         }
-        let (small, large) = if self.words.len() <= other.words.len() {
+        let (small, large) = if self.bytes <= other.bytes {
             (self, other)
         } else {
             (other, self)
         };
-        match work.checked_sub(small.words.len()) {
+        match work.checked_sub(small.bytes) {
             Some(left) => *work = left,
             None => return false,
         }
@@ -907,6 +917,25 @@ mod tests {
         // A word changed in part ("e-mail" to "e-mails") is one word.
         let part = compare(&["mande o e-mail hoje"], &["mande os e-mails hoje"], words);
         assert_eq!((part.added_words, part.removed_words), (2, 2));
+    }
+
+    #[test]
+    fn weighing_two_paragraphs_costs_the_bytes_of_the_shorter_words() {
+        // One very long word costs its length, not one step: a paragraph
+        // of it weighed against many short ones spends the work allowed.
+        let long = Bag::of(&"w".repeat(100_000)).unwrap();
+        let short = Bag::of("w").unwrap();
+        let mut work = WORK;
+        assert!(long.alike(&long, &mut work));
+        assert_eq!(WORK - work, 100_000);
+        // Against a short word, the short one is walked: one byte.
+        let mut work = WORK;
+        assert!(!long.alike(&short, &mut work));
+        assert_eq!(WORK - work, 1);
+        // With too little work left, the long one is not walked at all.
+        let mut work = 10;
+        assert!(!long.alike(&long, &mut work));
+        assert_eq!(work, 10);
     }
 
     #[test]

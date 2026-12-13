@@ -2066,8 +2066,9 @@ entregar em DOCX e em PDF.
    montado, com nome; até 50 versões, 2 MB cada e 6 MB no todo, o manuscrito com histórico abaixo de 7 MB para sincronizar inteiro. "Comparar" casa os
    parágrafos pelo conteúdo e, dentro de um parágrafo reescrito, marca palavra por
    palavra (Myers com limite de trabalho); os trechos sem mudança ficam recolhidos.
-   Renomear, exportar como .md e apagar (o histórico da nota neste aparelho é limpo, e
-   o do servidor, num manuscrito nosso, na próxima sincronização).
+   Renomear, exportar como .md e apagar (o histórico da nota neste aparelho é limpo, com
+   nova tentativa se falhar, e o do servidor, num manuscrito nosso, quando a sincronização
+   permitir; um histórico limpo grande demais para o servidor espera uma limpeza que caiba).
 2. Modo tese ABNT com saída em PDF.
 3. Saída em DOCX.
 4. Comentários e controle de alterações.
