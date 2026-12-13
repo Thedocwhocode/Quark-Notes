@@ -6,6 +6,10 @@ import { listen } from "@tauri-apps/api/event";
 import { isAppMessage, messageText } from "../i18n";
 import { vaultLocks } from "./session";
 import type {
+  Highlight,
+  HighlightMade,
+  HighlightRect,
+  PdfSource,
   QrFormat,
   QrLevel,
   MindmapOp,
@@ -229,6 +233,19 @@ export const api = {
   saveAttachment: (id: string, original: boolean, scan: boolean, allowSend: boolean) =>
     invoke<SaveOutcome>("attachment_save", { id, original, scan, allowSend }),
   removeAttachment: (id: string) => invoke<void>("attachment_remove", { id }),
+  /** The clean copy of a PDF for the reader, as bytes kept in memory only
+   *  (phase 16, deliverable 1). */
+  attachmentView: (id: string) => invoke<ArrayBuffer>("attachment_view", { id }),
+  /** The marks on a PDF, by page and from the top of each page down. */
+  pdfHighlights: (attachment: string) => invoke<Highlight[]>("pdf_highlights", { attachment }),
+  /** Marks a passage and makes a text note with it, its citation and page. */
+  pdfHighlightAdd: (attachment: string, page: number, rects: HighlightRect[], text: string) =>
+    invoke<HighlightMade>("pdf_highlight_add", { attachment, page, rects, text }),
+  /** Takes a mark off; the note it made stays. */
+  pdfHighlightRemove: (attachment: string, id: string) =>
+    invoke<void>("pdf_highlight_remove", { attachment, id }),
+  /** The file and page a note made from a mark came from, or null. */
+  notePdfSource: (noteId: string) => invoke<PdfSource | null>("note_pdf_source", { noteId }),
   moveNote: (id: string, folderId: string | null) =>
     invoke<NoteSummary>("note_move", { id, folderId }),
   pinNote: (id: string, pinned: boolean) =>

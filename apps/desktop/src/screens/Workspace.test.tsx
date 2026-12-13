@@ -9,6 +9,23 @@ import { findDialog } from "../test/dialog";
 import { fakeApi, off } from "../test/app";
 import { ready } from "../test/askStatus";
 
+// pdf.js can't draw in the test window: the reader gets a one-page file.
+vi.mock("../pdf/engine", () => ({
+  PdfError: class extends Error {},
+  openPdf: async () => ({
+    pages: 1,
+    page: async () => ({
+      number: 1,
+      width: 100,
+      height: 200,
+      userUnit: 1,
+      draw: () => ({ done: Promise.resolve(), cancel: () => undefined }),
+      drawText: () => ({ done: Promise.resolve(), cancel: () => undefined }),
+    }),
+    destroy: async () => undefined,
+  }),
+}));
+
 const note: NoteSummary = {
   id: "n1",
   title: "Pauta",
@@ -558,5 +575,34 @@ describe("a code note", () => {
     expect(await screen.findByShadowRole("button", { name: "Copiar código" }, { timeout: 5000 })).toBeTruthy();
     fireEvent.click(screen.getByShadowRole("button", { name: "Nova nota de código" }));
     await waitFor(() => expect(createNote).toHaveBeenCalledWith(null, "code"));
+  });
+});
+
+describe("a note made from a PDF mark", () => {
+  it("opens its PDF at the page it came from, and the reader leads to a mark's note", async () => {
+    const quote: NoteSummary = { ...note, id: "q1", title: "A insulina reduziu a glicemia." };
+    const readNote = vi.fn((id: string) => Promise.resolve({ note: id === "q1" ? quote : note, body: "", version: "v0" }));
+    const attachmentView = vi.fn(() => Promise.resolve(new ArrayBuffer(4)));
+    const api = fakeApi({
+      ...unlocked,
+      notes: () => Promise.resolve([quote, note]),
+      readNote,
+      attachments: () => Promise.resolve([]),
+      incomingAttachments: () => Promise.resolve([]),
+      notePdfSource: (id: string) =>
+        Promise.resolve(id === "q1" ? { attachment: "f1", page: 3, highlight: "h1", name: "silva2021.pdf", owner: "n1" } : null),
+      attachmentView,
+      pdfHighlights: () =>
+        Promise.resolve([{ id: "h1", attachment: "f1", page: 1, rects: [{ x: 0.1, y: 0.1, w: 0.5, h: 0.05 }], text: "Trecho", note: "n1", created_at: 1 }]),
+    } as Partial<Api>);
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("A insulina reduziu a glicemia."));
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Abrir “silva2021.pdf” na página 3" }));
+    expect(await screen.findByShadowRole("dialog", { name: "Leitor de PDF: silva2021.pdf" }, { timeout: 5000 })).toBeTruthy();
+    expect(attachmentView).toHaveBeenCalledWith("f1");
+    // The mark's note opens in place of the reader.
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Abrir a nota do destaque" }));
+    await waitFor(() => expect(screen.queryByShadowRole("dialog", { name: "Leitor de PDF: silva2021.pdf" })).toBeNull());
+    await waitFor(() => expect(readNote).toHaveBeenLastCalledWith("n1"));
   });
 });

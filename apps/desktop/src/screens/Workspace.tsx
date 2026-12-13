@@ -40,6 +40,8 @@ import { AttachPdfButton, AttachmentsBar } from "../components/Attachments";
 import { CoverButton } from "../components/CoverDialog";
 import { COVERS_PER_CALL, coverContext } from "../lib/cover";
 import { ReferencePanel } from "../components/ReferencePanel";
+import { PdfSourceChip } from "../pdf/PdfSourceChip";
+import type { ReadingTarget } from "../pdf/PdfReader";
 import { FolderStyleDialog } from "../components/FolderStyleDialog";
 import { DocEditor } from "../editor/DocEditor";
 import { SyncDialog } from "../components/SyncDialog";
@@ -65,6 +67,8 @@ const DashboardEditor = lazy(() =>
 );
 const MatrixEditor = lazy(() => import("../matrix/MatrixEditor").then((m) => ({ default: m.MatrixEditor })));
 const CodeEditor = lazy(() => import("../code/CodeEditor").then((m) => ({ default: m.CodeEditor })));
+// The PDF reader carries pdf.js, so it loads the first time a PDF is read.
+const PdfReader = lazy(() => import("../pdf/PdfReader").then((m) => ({ default: m.PdfReader })));
 
 type Dialog =
   | { kind: "new-folder"; parentId: string | null }
@@ -430,6 +434,9 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   const [translating, setTranslating] = useState<NoteSummary | null>(null);
   // The note shown beside what the sync server would receive for it.
   const [peeking, setPeeking] = useState<NoteSummary | null>(null);
+  // The PDF open in the reader, with the note it is attached to (whose
+  // being read-only decides whether marks can be made).
+  const [reading, setReading] = useState<(ReadingTarget & { owner: string | null }) | null>(null);
   useEffect(() => {
     if (selectedNote) setOpenNote(selectedNote);
   }, [selectedNote]);
@@ -499,6 +506,15 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           readOnly={!!readOnly[n.id]}
           onNotice={setNotice}
           onError={setError}
+          onRead={(a) => setReading({ attachment: a.id, name: a.name, page: 1, owner: a.note_id })}
+        />
+      )}
+      {n.kind === "doc" && (
+        <PdfSourceChip
+          key={`source:${n.id}`}
+          noteId={n.id}
+          version={(attached[n.id] ?? 0) + (arriving[n.id] ?? 0) + (remote[n.id] ?? 0)}
+          onOpen={(s) => setReading({ attachment: s.attachment, name: s.name, page: s.page, highlight: s.highlight, owner: s.owner })}
         />
       )}
       {n.kind === "doc" && (
@@ -1029,6 +1045,22 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           void loadNotes();
         }}
       />
+      {reading && (
+        <Suspense fallback={null}>
+          <PdfReader
+            key={`${reading.attachment}:${reading.page}:${reading.highlight ?? ""}`}
+            target={reading}
+            readOnly={!!(reading.owner && readOnly[reading.owner])}
+            onClose={() => setReading(null)}
+            onOpenNote={(id) => {
+              setReading(null);
+              void openFromAll(id);
+            }}
+            // A mark made a note: show it in the list if the list is where it went.
+            onNoteMade={() => void loadNotes()}
+          />
+        </Suspense>
+      )}
       <Snackbar
         open={!!notice}
         autoHideDuration={5000}

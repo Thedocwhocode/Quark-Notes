@@ -107,3 +107,6 @@ if (typeof window !== "undefined" && !("IntersectionObserver" in window)) {
 if (typeof Element !== "undefined" && !Element.prototype.scrollTo) {
   Element.prototype.scrollTo = function () {};
 }
+if (typeof Element !== "undefined" && !Element.prototype.scrollIntoView) {
+  Element.prototype.scrollIntoView = function () {};
+}

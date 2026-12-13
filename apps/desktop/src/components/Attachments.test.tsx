@@ -32,7 +32,7 @@ const att = (id: string, note_id = "n1"): AttachmentInfo => ({
 /** What the app answers for a copy saved in Downloads. */
 const saved = (path = "/home/a/Downloads/a1.pdf"): SaveOutcome => ({ kind: "saved", path });
 
-function bar(extra: Partial<Api>, props: { noteId?: string; readOnly?: boolean } = {}) {
+function bar(extra: Partial<Api>, props: { noteId?: string; readOnly?: boolean; onRead?: (a: AttachmentInfo) => void } = {}) {
   const onNotice = vi.fn();
   const onError = vi.fn();
   const api = {
@@ -42,7 +42,14 @@ function bar(extra: Partial<Api>, props: { noteId?: string; readOnly?: boolean }
   } as unknown as Api;
   const view = render(
     <ApiContext.Provider value={api}>
-      <AttachmentsBar noteId={props.noteId ?? "n1"} version={0} readOnly={props.readOnly} onNotice={onNotice} onError={onError} />
+      <AttachmentsBar
+        noteId={props.noteId ?? "n1"}
+        version={0}
+        readOnly={props.readOnly}
+        onNotice={onNotice}
+        onError={onError}
+        onRead={props.onRead}
+      />
     </ApiContext.Provider>,
   );
   const rerender = (noteId: string, version = 0) =>
@@ -171,6 +178,17 @@ describe("attachments bar", () => {
     bar({ attachments: vi.fn().mockResolvedValue([att("a1")]) }, { readOnly: true });
     expect(await screen.findByShadowRole("button", { name: t("attachments:save_copy_label", { name: "a1.pdf" }) })).toBeTruthy();
     expect(screen.queryByShadowRole("button", { name: t("attachments:remove_label", { name: "a1.pdf" }) })).toBeNull();
+  });
+
+  it("opens a PDF in the reader, also on a note shared to read only, and offers no reader when none is given", async () => {
+    const onRead = vi.fn();
+    bar({ attachments: vi.fn().mockResolvedValue([att("a1")]) }, { readOnly: true, onRead });
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("attachments:read_label", { name: "a1.pdf" }) }));
+    expect(onRead).toHaveBeenCalledWith(att("a1"));
+    // A bar given no reader shows no button for it.
+    bar({ attachments: vi.fn().mockResolvedValue([att("a2")]) });
+    await screen.findByShadowRole("button", { name: t("attachments:save_copy_label", { name: "a2.pdf" }) });
+    expect(screen.queryByShadowRole("button", { name: t("attachments:read_label", { name: "a2.pdf" }) })).toBeNull();
   });
 
   it("never shows a list that arrives after another note was opened", async () => {

@@ -1,12 +1,14 @@
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import { folderIcons } from "./scripts/folder-icons.mjs";
+import { pdfAssets } from "./scripts/pdf-assets.mjs";
 
 // Tauri expects a fixed dev port and serves the built files itself.
 export default defineConfig({
   // The folder icon catalogs come from the icon packages, checked and turned
-  // into plain data at build time (scripts/folder-icons.mjs).
-  plugins: [react(), folderIcons()],
+  // into plain data at build time (scripts/folder-icons.mjs); the PDF
+  // reader's data files are served from the app (scripts/pdf-assets.mjs).
+  plugins: [react(), folderIcons(), pdfAssets()],
   clearScreen: false,
   server: { port: 1420, strictPort: true },
   envPrefix: ["VITE_", "TAURI_ENV_"],

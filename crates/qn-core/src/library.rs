@@ -595,7 +595,7 @@ pub(crate) fn reference_text(r: &Reference) -> String {
 /// A field on one line: a line break inside a title or a name (CSL-JSON
 /// keeps them) would otherwise start a heading, a list or a block function
 /// in the note.
-fn one_line(s: &str) -> String {
+pub(crate) fn one_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 

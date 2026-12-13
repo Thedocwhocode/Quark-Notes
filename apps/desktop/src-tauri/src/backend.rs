@@ -513,6 +513,39 @@ impl Backend {
         self.with(|ws| ws.attachment_copy(id, clean))
     }
 
+    /// The PDF the reader shows (phase 16, deliverable 1): always the
+    /// clean copy, made in the isolated reader, so the webview never parses
+    /// the file as it came, scripts, forms and embedded files included.
+    pub fn attachment_view(&self, id: &str) -> CmdResult<Vec<u8>> {
+        self.with(|ws| ws.attachment_copy(id, true).map(|(_, bytes)| bytes))
+    }
+
+    /// The marks on attachment `attachment`, by page and from the top down.
+    pub fn pdf_highlights(&self, attachment: &str) -> CmdResult<Vec<qn_core::Highlight>> {
+        self.with(|ws| ws.pdf_highlights(attachment))
+    }
+
+    /// Marks a passage of a PDF and makes a text note from it.
+    pub fn add_pdf_highlight(
+        &self,
+        attachment: &str,
+        page: u32,
+        rects: &[qn_core::HighlightRect],
+        text: &str,
+    ) -> CmdResult<qn_core::HighlightMade> {
+        self.change(|ws| ws.add_pdf_highlight(attachment, page, rects, text))
+    }
+
+    /// Takes a mark off a PDF; the note it made stays.
+    pub fn remove_pdf_highlight(&self, attachment: &str, id: &str) -> CmdResult<()> {
+        self.change(|ws| ws.remove_pdf_highlight(attachment, id))
+    }
+
+    /// The file and page a note made from a mark came from.
+    pub fn pdf_source(&self, note_id: &str) -> CmdResult<Option<qn_core::PdfSource>> {
+        self.with(|ws| ws.pdf_source(note_id))
+    }
+
     /// Erases an attachment for good, here and on the account's other devices.
     pub fn remove_attachment(&self, id: &str) -> CmdResult<()> {
         self.change(|ws| ws.remove_attachment(id))

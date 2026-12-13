@@ -1,2 +1,6 @@
 packages:
   - apps/*
+
+ignoredOptionalDependencies:
+  # pdfjs-dist names a canvas for Node only; the app draws in the webview.
+  - "@napi-rs/canvas"

@@ -18,6 +18,7 @@ mod error;
 pub mod folder_style;
 mod grobid;
 mod guard;
+mod highlight;
 mod history;
 mod keyed;
 mod library;
@@ -61,6 +62,10 @@ pub use doc::{NoteDoc, TextEdit};
 pub use error::{CoreError, LeftNote, Result};
 pub use grobid::{GrobidServer, GrobidUrlProblem, MAX_GROBID_URL_BYTES, parse_grobid_url};
 pub use guard::{FREE_ATTEMPTS, wait_after};
+pub use highlight::{
+    HIGHLIGHT_PREFIX, Highlight, HighlightMade, HighlightRect, MAX_HIGHLIGHT_CHARS,
+    MAX_HIGHLIGHT_PAGE, MAX_HIGHLIGHT_RECTS, MAX_HIGHLIGHTS, PdfSource, SOURCE_ELEMENT,
+};
 pub use library::{
     CSL_ELEMENT, ImportError, ImportReport, LibraryEntry, MAX_IMPORT_BYTES, MAX_IMPORT_REFS,
     STUDY_KEY, TITLE_FROM_FILE,

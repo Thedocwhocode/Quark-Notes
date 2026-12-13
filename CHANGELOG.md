@@ -9,6 +9,35 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.87] - 2026-12-13
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Leitor de PDF dentro do app.** Um PDF anexado ganha o botão "Ler no app" (o olho, ao lado de salvar). O leitor abre por cima da nota, com as páginas em sequência, zoom, página anterior e seguinte, e "p. 3 de 12" no alto. Antes era preciso salvar uma cópia e abrir em outro programa.
+- **O arquivo nunca sai do cofre decifrado.** O leitor recebe a cópia limpa do PDF (a mesma do "Salvar cópia", feita no processo isolado da fase 14) direto na memória; nada é gravado no disco. Formulários, scripts, links e anotações do PDF não são desenhados nem rodados: só a imagem da página e o texto. Um PDF com senha é recusado com aviso, sem pedir a senha.
+- **Destacar um trecho cria uma nota.** Selecione o texto na página e toque em "Destacar". O app cria uma nota com o trecho entre aspas, a citação em ABNT com a página (quando o PDF está anexado a uma referência da biblioteca; senão, o nome do arquivo e a página) e um botão "Abrir no PDF · p. 7", que reabre o leitor naquela página. É como o marcador de página com o post-it: o post-it fica no seu caderno, não no livro da biblioteca, e diz onde voltar.
+- **O destaque fica no cofre, não no PDF.** O arquivo continua igual; a marca amarela é guardada na nota do PDF e vai para os outros aparelhos pela sincronização, como qualquer mudança de nota. Na outra máquina, o botão da nota reabre o PDF na página certa, com a marca desenhada.
+- **Painel de destaques.** O botão de notas, no alto do leitor, lista as marcas da página 1 até a última, com o trecho, o número da página, "Abrir a nota do destaque" e "Remover destaque". Remover tira a marca do PDF; a nota que ela criou fica.
+- **Nota compartilhada só para ler.** O leitor abre normalmente, mas sem "Destacar" nem "Remover".
+
+#### Limites conhecidos
+
+- Um destaque fica numa página só: um trecho que passa de uma página para a outra é recusado, com aviso.
+- As marcas aparecem na página, mas o clique nelas ainda não abre a nota: use o painel de destaques.
+- A citação sai em ABNT, o único estilo embutido por enquanto.
+- Se o PDF de onde a nota veio não está neste aparelho, o botão diz isso, com a página, em vez de abrir.
+- Até 4.000 caracteres por destaque. A sincronização não muda de protocolo: aparelhos com a versão anterior recebem as notas, sem o botão de voltar ao PDF.
+
+### Adicionado
+
+- `crates/qn-core/src/highlight.rs`: a nota a que o PDF está anexado guarda cada marca no mapa `elements` como `highlight/{id}` (anexo, página, caixas em frações da página, texto e a nota criada); a nota criada guarda `quark-source` (anexo, página, marca). Sem tipo de nota novo, sem protocolo novo. `pdf_highlights` (marcas por página e de cima para baixo, até 10.000; uma marca vinda da sincronização que não se sustenta, com página 0, caixa fora da página ou texto demais, é deixada de fora), `add_pdf_highlight` (cria a nota com título dos primeiros 80 caracteres, o trecho em citação e a referência pela `citation` do `qn-cite` em ABNT, na pasta da nota do PDF; se a nota não pode ser preenchida, vai para a lixeira), `remove_pdf_highlight` e `pdf_source` (arquivo, página, marca, nome do arquivo e a nota dona, quando o arquivo está aqui). Limites: 4.000 caracteres, 256 caixas, página até 100.000, id de anexo só UUID. Nota compartilhada só para ler é recusada. 8 testes.
+- Desktop: comandos `attachment_view` (os bytes da cópia limpa, como `tauri::ipc::Response`, sem passar por JSON), `pdf_highlights`, `pdf_highlight_add`, `pdf_highlight_remove` e `note_pdf_source`.
+- `pdfjs-dist` 6.5.438 (Apache-2.0, aprovado na conversa de 12/12), build "legacy" para os webviews de hoje, carregado só no primeiro PDF, como pedaço próprio, com o worker da mesma origem. `scripts/pdf-assets.mjs`: plugin do Vite que leva para `dist/pdfjs` os mapas de caracteres, os perfis de cor, as fontes padrão Foxit e os decodificadores wasm (JBIG2, OpenJPEG, qcms), com as licenças, e deixa de fora as fontes Liberation e o QuickJS. O CSP não muda. `@napi-rs/canvas` (só do Node) fica fora da instalação.
+- Janela: `pdf/engine.ts` (abre a partir dos bytes, XFA desligado, sem fontes do sistema, imagem até 64 Mpx, desenho e texto canceláveis, erro como `locked`, `damaged` ou `failed`), `pdf/geometry.ts` (seleção em caixas: corta na página, junta a mesma linha e pedaços vizinhos, até 256; o trecho junta palavras hifenizadas na quebra de linha), `pdf/PdfReader.tsx` (diálogo, um `IntersectionObserver` só para desenhar as páginas perto da tela e liberar as longe, chegada na página e na marca pedidas, Esc fecha), `pdf/PdfSourceChip.tsx` (o botão "Abrir no PDF" da nota) e `pdf/reader.css` (com as regras da camada de texto do pdf.js, Apache-2.0). `AttachmentsBar` ganha `onRead`. Frases em `pdf.json` nos quatro idiomas. Testes: 5 do motor, 9 da geometria, 7 do leitor, 3 do botão, 1 dos anexos e 1 da área de trabalho.
+- `docs/AVISOS-DE-TERCEIROS.md`: créditos do pdf.js, do core-js embutido e dos arquivos de dados, com a licença de cada um.
+
 ## [v0.9.86] - 2026-12-12
 
 ### Em linguagem simples

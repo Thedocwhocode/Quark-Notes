@@ -42,6 +42,31 @@ sob a escolha "EPL-2.0 ou GPL-3.0-ou-posterior"; o Quark Notes o usa sob a
 <https://github.com/kieler/elkjs>, e o texto da EPL-2.0 vai junto do pacote
 (`LICENSE.md`) e em <https://www.eclipse.org/legal/epl-2.0/>.
 
+## Leitor de PDF (fase 16, entrega 1)
+
+O leitor de PDF usa o [pdf.js](https://mozilla.github.io/pdf.js/) (`pdfjs-dist`,
+Apache-2.0, © Mozilla Foundation), sem alteração, na versão "legacy" do pacote. Essa
+versão traz embutidas partes do [core-js](https://github.com/zloirock/core-js) (MIT,
+© Denis Pushkarev), que completam o JavaScript de webviews mais antigos. As regras de
+estilo da camada de texto (`apps/desktop/src/pdf/reader.css`) foram copiadas do
+`pdf_viewer.css` do próprio pdf.js e dizem isso no topo do arquivo.
+
+Junto com o app vão estes arquivos de apoio do pdf.js, cada um com o texto da sua licença
+na mesma pasta (`pdfjs/` dentro do app):
+
+| Pasta | O que é | Licença |
+|---|---|---|
+| `cmaps` | Tabelas de caracteres da Adobe, para textos em chinês, japonês e coreano | BSD-3-Clause, © 1990-2009 Adobe Systems Incorporated |
+| `iccs` | Perfil de cor CGATS001 | CC0 1.0 (domínio público) |
+| `standard_fonts` | As fontes Foxit que substituem as 14 fontes padrão do PDF | BSD-3-Clause, © 2014 PDFium Authors |
+| `wasm` (JBIG2) | Decodificador de imagens JBIG2 | BSD-3-Clause (PDFium) e Apache-2.0 (Mozilla) |
+| `wasm` (OpenJPEG) | Decodificador de imagens JPEG 2000 | BSD-2-Clause (OpenJPEG e Mozilla) |
+| `wasm` (qcms) | Gerenciador de cores | MIT (© Mozilla Corporation, © Marti Maria) e MIT (Mozilla) |
+
+Ficam de fora, de propósito: as fontes Liberation (GPL-2.0 com exceção de fontes), porque
+as fontes Foxit já cobrem o que falta, e o QuickJS, que só serviria para rodar os
+scripts de um PDF, coisa que o leitor nunca faz.
+
 ## Base de retratações (fase 15, entrega 5)
 
 O alerta de retratação usa a base do [Retraction Watch](https://retractionwatch.com),

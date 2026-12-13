@@ -126,14 +126,14 @@ Copyleft fraco (MPL-2.0 ou EPL-2.0): `cssparser` 0.38.0, `cssparser-macros` 0.7.
 
 ### Frontend (dependências que vão para o app)
 
-195 pacotes.
+196 pacotes.
 
 | Licença usada | Pacotes |
 |---|---:|
 | MIT | 131 |
 | ISC | 34 |
+| Apache-2.0 | 12 |
 | BSD-3-Clause | 12 |
-| Apache-2.0 | 11 |
 | OFL-1.1 | 3 |
 | 0BSD | 1 |
 | CC0-1.0 | 1 |
@@ -145,7 +145,7 @@ Copyleft fraco (MPL-2.0 ou EPL-2.0): `elkjs` 0.12.2.
 <details><summary>Lista completa</summary>
 
 - **0BSD:** tslib 2.9.1
-- **Apache-2.0:** @chevrotain/cst-dts-gen 13.2.0, @chevrotain/gast 13.2.0, @chevrotain/regexp-to-ast 13.2.0, @chevrotain/types 13.2.0, @chevrotain/utils 13.2.0, @material-symbols/svg-400 0.49.0, @material/material-color-utilities 0.4.0, @material/web 2.5.0, @tauri-apps/api 2.13.0, chevrotain 13.2.0, dompurify 3.5.0
+- **Apache-2.0:** @chevrotain/cst-dts-gen 13.2.0, @chevrotain/gast 13.2.0, @chevrotain/regexp-to-ast 13.2.0, @chevrotain/types 13.2.0, @chevrotain/utils 13.2.0, @material-symbols/svg-400 0.49.0, @material/material-color-utilities 0.4.0, @material/web 2.5.0, @tauri-apps/api 2.13.0, chevrotain 13.2.0, dompurify 3.5.0, pdfjs-dist 6.5.438
 - **BSD-3-Clause:** @lit-labs/ssr-dom-shim 1.6.0, @lit/context 1.1.6, @lit/reactive-element 2.1.2, d3-array 2.12.1, d3-ease 3.0.2, d3-path 1.0.9, d3-sankey 0.12.3, d3-shape 1.3.7, lit 3.3.3, lit-element 4.2.2, lit-html 3.3.3, rw 1.3.3
 - **CC0-1.0:** healthicons 3.1.0
 - **EPL-2.0:** elkjs 0.12.2

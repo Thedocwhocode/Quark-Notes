@@ -1,0 +1,556 @@
+// The PDF reader (phase 16, deliverable 1): reads a PDF kept in the vault
+// and turns marked passages into notes. Opened from a PDF's chip ("Ler")
+// or from a note a mark made ("Abrir no PDF"), it fills the window, shows
+// the pages one under the other, and lists the file's marks at the side.
+//
+// What it never does: write the file to disk (the bytes go from the vault
+// to the engine in memory, and the copy it reads is the clean one the
+// isolated reader process made, never the file as it came in), run the
+// PDF's scripts, follow its links or fill its forms. A mark is kept in the
+// vault, beside the file, so the PDF itself is never changed and the mark
+// comes to the other devices with sync.
+//
+// To mark: select a passage on one page and press "Destacar". The core
+// makes a text note with the passage, its citation (ABNT, from the
+// article's reference, with the page) and a way back here, and the mark
+// shows on the page from then on.
+//
+// Only the pages near the screen are drawn, and a page that scrolls far
+// away gives its picture back, so a book of five hundred pages costs about
+// as much memory as a short article.
+//
+// Analogy: a reading room with a highlighter that writes on tracing paper.
+// The library's book is never marked; your tracing goes in your folder,
+// with a slip naming the book and the page, and lies over the same page
+// whenever you open it again, on any desk.
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { Alert, Button, IconButton, Progress, Tooltip } from "../ui";
+import { useApi } from "../lib/context";
+import { errorText } from "../lib/api";
+import { useT } from "../i18n";
+import type { Highlight, NoteSummary } from "../lib/types";
+import { openPdf, PdfError, type PdfDoc, type PdfPage } from "./engine";
+import { MAX_HIGHLIGHT_CHARS, passageOf, toFractions, tooLong } from "./geometry";
+import "./reader.css";
+
+/** What to open: a file of the vault, at a page, maybe on one of its marks. */
+export interface ReadingTarget {
+  attachment: string;
+  name: string;
+  page: number;
+  /** A mark to point out on arrival (the one a note came from). */
+  highlight?: string | null;
+}
+
+/** The zoom steps, as a share of the page's printed size. */
+const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3];
+const START_ZOOM = 1.25;
+
+/** How far beyond the screen a page starts being drawn, so it is ready
+ * before it scrolls into view. */
+const AHEAD = "800px 0px";
+
+/** The marks in reading order: by page, then from the top of the page down
+ * (the order the core gives them in). */
+function inOrder(marks: Highlight[]): Highlight[] {
+  return [...marks].sort((a, b) => a.page - b.page || (a.rects[0]?.y ?? 0) - (b.rects[0]?.y ?? 0) || a.created_at - b.created_at);
+}
+
+/** The page element (`data-page`) holding `node`, if any. */
+function pageOf(node: Node | null): HTMLElement | null {
+  const el = node instanceof Element ? node : (node?.parentElement ?? null);
+  return el?.closest<HTMLElement>("[data-page]") ?? null;
+}
+
+/** Reads `target`. `readOnly` shows the marks without letting new ones be
+ * made or old ones removed (a note shared with you to read). A note a mark
+ * made is handed to `onNoteMade`; `onOpenNote` opens a mark's note (the
+ * reader closes first). */
+export function PdfReader({
+  target,
+  readOnly = false,
+  onClose,
+  onOpenNote,
+  onNoteMade,
+}: {
+  target: ReadingTarget;
+  readOnly?: boolean;
+  onClose: () => void;
+  onOpenNote: (id: string) => void;
+  onNoteMade: (note: NoteSummary) => void;
+}) {
+  const api = useApi();
+  const { t, locale } = useT();
+  const [doc, setDoc] = useState<PdfDoc | null>(null);
+  // The first page's size, used for every page until its own is known.
+  const [guess, setGuess] = useState<{ width: number; height: number } | null>(null);
+  // Why the file did not open (a PdfError, or the vault's error).
+  const [problem, setProblem] = useState<unknown>(null);
+  const [scale, setScale] = useState(START_ZOOM);
+  const [current, setCurrent] = useState(target.page);
+  const [marks, setMarks] = useState<Highlight[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [panel, setPanel] = useState(true);
+  // The passage selected on a page, kept apart from the window's selection
+  // so pressing a button that moves the focus does not lose it.
+  const picked = useRef<Range | null>(null);
+  const [hasPick, setHasPick] = useState(false);
+  const scroller = useRef<HTMLDivElement>(null);
+  // One watcher for all the pages, telling each whether it is near the screen.
+  const [observer, setObserver] = useState<IntersectionObserver | null>(null);
+  const nearness = useRef(new Map<Element, (near: boolean) => void>());
+  const closeRef = useRef<HTMLElement | null>(null);
+  const pages = useRef(new Map<number, HTMLDivElement>());
+  const currentRef = useRef(current);
+  currentRef.current = current;
+  // The target page is scrolled to once on arrival, then again once its
+  // real size is known (pages above it may have been a guess).
+  const arrived = useRef(false);
+
+  // Open the file: its clean copy, straight from the vault into memory.
+  useEffect(() => {
+    let alive = true;
+    let opened: PdfDoc | null = null;
+    setDoc(null);
+    setProblem(null);
+    void (async () => {
+      try {
+        const bytes = new Uint8Array(await api.attachmentView(target.attachment));
+        const d = await openPdf(bytes);
+        if (!alive) return void d.destroy();
+        opened = d;
+        const first = await d.page(1);
+        if (!alive) return;
+        setGuess({ width: first.width, height: first.height });
+        setDoc(d);
+      } catch (e) {
+        if (alive) setProblem(e ?? new PdfError("failed"));
+      }
+    })();
+    return () => {
+      alive = false;
+      void opened?.destroy();
+    };
+  }, [api, target.attachment]);
+
+  // The file's marks.
+  useEffect(() => {
+    let alive = true;
+    api.pdfHighlights(target.attachment).then(
+      (list) => alive && setMarks(inOrder(list)),
+      (e: unknown) => alive && setError(errorText(e)),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [api, target.attachment]);
+
+  const pageCount = doc?.pages ?? 0;
+  const goTo = useCallback((n: number, smooth = false) => {
+    pages.current.get(n)?.scrollIntoView({ block: "start", behavior: smooth ? "smooth" : "auto" });
+  }, []);
+
+  // Arrive at the page asked for, as soon as the pages are laid out.
+  useLayoutEffect(() => {
+    if (!doc || !guess || arrived.current) return;
+    goTo(Math.min(Math.max(1, target.page), doc.pages));
+  }, [doc, guess, goTo, target.page]);
+
+  // A page learned its real size: if it is the page we came for, land on
+  // it again, now that everything above it is the right height.
+  const onSized = useCallback(
+    (n: number) => {
+      if (arrived.current || n !== target.page) return;
+      arrived.current = true;
+      goTo(n);
+    },
+    [goTo, target.page],
+  );
+
+  // A new zoom keeps the page being read in view.
+  const zoomTo = (next: number) => {
+    const keep = currentRef.current;
+    setScale(next);
+    requestAnimationFrame(() => goTo(keep));
+  };
+  const zoomIndex = ZOOMS.indexOf(scale);
+
+  // Which page is being read: the one crossing the top third of the view.
+  const onScroll = useCallback(() => {
+    const box = scroller.current?.getBoundingClientRect();
+    if (!box) return;
+    const line = box.top + box.height / 3;
+    for (const [n, el] of pages.current) {
+      const r = el.getBoundingClientRect();
+      if (r.top <= line && r.bottom >= line) {
+        if (n !== currentRef.current) setCurrent(n);
+        return;
+      }
+    }
+  }, []);
+
+  // Keep the passage selected on a page (and only there). A selection that
+  // is cleared (a click elsewhere) clears the kept one too, so "Destacar"
+  // never marks a passage the person no longer sees selected.
+  useEffect(() => {
+    const onChange = () => {
+      const sel = document.getSelection();
+      const range = sel && sel.rangeCount > 0 && !sel.isCollapsed ? sel.getRangeAt(0) : null;
+      const inside = !!range && (scroller.current?.contains(range.commonAncestorContainer) ?? false);
+      picked.current = inside ? range.cloneRange() : null;
+      setHasPick(inside);
+    };
+    document.addEventListener("selectionchange", onChange);
+    return () => document.removeEventListener("selectionchange", onChange);
+  }, []);
+
+  // The shared watcher. A webview without one draws every page (slower,
+  // but still right).
+  useEffect(() => {
+    if (typeof IntersectionObserver === "undefined" || !scroller.current) return;
+    const seen = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) nearness.current.get(e.target)?.(e.isIntersecting);
+      },
+      { root: scroller.current, rootMargin: AHEAD },
+    );
+    setObserver(seen);
+    return () => seen.disconnect();
+  }, []);
+  const watch = useCallback<Watch>(
+    (el, onNear) => {
+      if (typeof IntersectionObserver === "undefined") {
+        onNear(true);
+        return () => undefined;
+      }
+      if (!observer) return null; // not made yet: the page asks again once it is
+      nearness.current.set(el, onNear);
+      observer.observe(el);
+      return () => {
+        observer.unobserve(el);
+        nearness.current.delete(el);
+      };
+    },
+    [observer],
+  );
+
+  // Escape closes the reader.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  useEffect(() => {
+    closeRef.current?.focus();
+  }, []);
+
+  // Turn the selected passage into a mark and a note.
+  const mark = async () => {
+    const range = picked.current;
+    const start = pageOf(range?.startContainer ?? null);
+    const end = pageOf(range?.endContainer ?? null);
+    if (!range || !start || !end) return setError(t("pdf:select_first"));
+    if (start !== end) return setError(t("pdf:one_page"));
+    const text = passageOf(range.toString());
+    if (!text) return setError(t("pdf:select_first"));
+    if (tooLong(text)) return setError(t("pdf:too_long", { max: MAX_HIGHLIGHT_CHARS }));
+    const rects = toFractions(Array.from(range.getClientRects()), start.getBoundingClientRect());
+    if (rects.length === 0) return setError(t("pdf:select_first"));
+    setBusy(true);
+    setError(null);
+    try {
+      const made = await api.pdfHighlightAdd(target.attachment, Number(start.dataset.page), rects, text);
+      setMarks((list) => inOrder([...list, made.highlight]));
+      document.getSelection()?.removeAllRanges();
+      picked.current = null;
+      setHasPick(false);
+      onNoteMade(made.note);
+      setNotice(t("pdf:made", { title: made.note.title }));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (h: Highlight) => {
+    setError(null);
+    try {
+      await api.pdfHighlightRemove(target.attachment, h.id);
+      setMarks((list) => list.filter((m) => m.id !== h.id));
+      setNotice(t("pdf:removed"));
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
+  const byPage = useMemo(() => {
+    const map = new Map<number, Highlight[]>();
+    for (const m of marks) map.set(m.page, [...(map.get(m.page) ?? []), m]);
+    return map;
+  }, [marks]);
+  const percent = new Intl.NumberFormat(locale, { style: "percent" }).format(scale);
+  const numbers = useMemo(() => Array.from({ length: pageCount }, (_, i) => i + 1), [pageCount]);
+
+  return (
+    <div className="qn-pdf-reader" role="dialog" aria-modal="true" aria-label={t("pdf:dialog_label", { name: target.name })}>
+      <div className="qn-pdf-bar">
+        <span className="qn-pdf-name qn-text" title={target.name}>
+          {target.name}
+        </span>
+        {doc && (
+          <>
+            <Tooltip title={t("pdf:prev")}>
+              <IconButton icon="chevron_left" label={t("pdf:prev")} disabled={current <= 1} onClick={() => goTo(current - 1, true)} />
+            </Tooltip>
+            <span className="qn-text" aria-live="polite" style={{ whiteSpace: "nowrap" }}>
+              {t("pdf:page_of", { page: current, pages: pageCount })}
+            </span>
+            <Tooltip title={t("pdf:next")}>
+              <IconButton icon="chevron_right" label={t("pdf:next")} disabled={current >= pageCount} onClick={() => goTo(current + 1, true)} />
+            </Tooltip>
+            <Tooltip title={t("pdf:zoom_out")}>
+              <IconButton icon="remove" label={t("pdf:zoom_out")} disabled={zoomIndex <= 0} onClick={() => zoomTo(ZOOMS[zoomIndex - 1])} />
+            </Tooltip>
+            <span className="qn-text" style={{ minWidth: 48, textAlign: "center" }}>
+              {percent}
+            </span>
+            <Tooltip title={t("pdf:zoom_in")}>
+              <IconButton
+                icon="add"
+                label={t("pdf:zoom_in")}
+                disabled={zoomIndex >= ZOOMS.length - 1}
+                onClick={() => zoomTo(ZOOMS[zoomIndex + 1])}
+              />
+            </Tooltip>
+            {!readOnly && (
+              <Tooltip title={t("pdf:mark_hint")}>
+                <Button
+                  variant="filled"
+                  icon="border_color"
+                  disabled={busy || !hasPick}
+                  // Keep the selection: pressing the button must not clear it first.
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => void mark()}
+                >
+                  {t("pdf:mark")}
+                </Button>
+              </Tooltip>
+            )}
+            <Tooltip title={t("pdf:toggle_marks")}>
+              <IconButton icon="notes" label={t("pdf:toggle_marks")} toggle selected={panel} onClick={() => setPanel((p) => !p)} />
+            </Tooltip>
+          </>
+        )}
+        <Tooltip title={t("pdf:close")}>
+          <IconButton ref={closeRef} icon="close" label={t("pdf:close")} onClick={onClose} />
+        </Tooltip>
+      </div>
+      <div className="qn-pdf-body" style={{ gridTemplateColumns: panel && doc ? undefined : "minmax(0, 1fr)" }}>
+        <div className="qn-pdf-scroll" ref={scroller} onScroll={onScroll}>
+          {(error || notice || readOnly) && (
+            <div style={{ width: "min(720px, 100%)", display: "grid", gap: 8 }}>
+              {readOnly && <Alert severity="info">{t("pdf:read_only")}</Alert>}
+              {error && (
+                <Alert severity="error" onClose={() => setError(null)}>
+                  {error}
+                </Alert>
+              )}
+              {notice && (
+                <Alert severity="success" onClose={() => setNotice(null)}>
+                  {notice}
+                </Alert>
+              )}
+            </div>
+          )}
+          {problem ? (
+            <Alert severity="error">{problem instanceof PdfError ? t(`pdf:problem_${problem.problem}`) : errorText(problem)}</Alert>
+          ) : !doc || !guess ? (
+            <Progress kind="circular" size={32} aria-label={t("pdf:loading")} style={{ margin: "auto" }} />
+          ) : (
+            numbers.map((n) => (
+              <PageView
+                key={n}
+                doc={doc}
+                number={n}
+                scale={scale}
+                guess={guess}
+                marks={byPage.get(n)}
+                focused={target.highlight ?? null}
+                onSized={onSized}
+                watch={watch}
+                register={(el) => (el ? pages.current.set(n, el) : pages.current.delete(n))}
+              />
+            ))
+          )}
+        </div>
+        {panel && doc && (
+          <aside className="qn-pdf-panel" aria-label={t("pdf:marks_label")}>
+            {marks.length === 0 ? (
+              <p className="qn-text" style={{ margin: "8px 12px", color: "var(--md-sys-color-on-surface-variant)" }}>
+                {readOnly ? t("pdf:marks_empty") : t("pdf:marks_empty_hint")}
+              </p>
+            ) : (
+              <ul>
+                {marks.map((h) => (
+                  <li key={h.id}>
+                    <Button onClick={() => goTo(h.page, true)} aria-label={t("pdf:go_page", { page: h.page })}>
+                      {t("pdf:page_short", { page: h.page })}
+                    </Button>
+                    <span className="qn-text qn-pdf-panel-text" title={h.text}>
+                      {h.text}
+                    </span>
+                    <span style={{ display: "flex" }}>
+                      {h.note && (
+                        <Tooltip title={t("pdf:open_note")}>
+                          <IconButton size="small" icon="description" label={t("pdf:open_note")} onClick={() => onOpenNote(h.note as string)} />
+                        </Tooltip>
+                      )}
+                      {!readOnly && (
+                        <Tooltip title={t("pdf:remove")}>
+                          <IconButton size="small" icon="delete" label={t("pdf:remove")} onClick={() => void remove(h)} />
+                        </Tooltip>
+                      )}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </aside>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Starts telling `onNear` whether `el` is near the screen; gives back how
+ * to stop, or null while the watcher is not ready. */
+type Watch = (el: Element, onNear: (near: boolean) => void) => (() => void) | null;
+
+/** One page: its picture, its marks and its selectable text, drawn only
+ * while it is near the screen. Before its own size is known it takes the
+ * first page's (`guess`). */
+function PageView({
+  doc,
+  number,
+  scale,
+  guess,
+  marks,
+  focused,
+  onSized,
+  watch,
+  register,
+}: {
+  doc: PdfDoc;
+  number: number;
+  scale: number;
+  guess: { width: number; height: number };
+  marks: Highlight[] | undefined;
+  focused: string | null;
+  onSized: (n: number) => void;
+  watch: Watch;
+  register: (el: HTMLDivElement | null) => void;
+}) {
+  const { t } = useT();
+  const root = useRef<HTMLDivElement | null>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const text = useRef<HTMLDivElement>(null);
+  const [page, setPage] = useState<PdfPage | null>(null);
+  const [near, setNear] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  // Learn whether the page is near the screen.
+  useEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    return watch(el, setNear) ?? undefined;
+  }, [watch]);
+
+  // The page itself, fetched the first time it comes near.
+  useEffect(() => {
+    if (!near || page) return;
+    let alive = true;
+    doc.page(number).then(
+      (p) => {
+        if (!alive) return;
+        setPage(p);
+        onSized(number);
+      },
+      () => alive && setFailed(true),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [near, page, doc, number, onSized]);
+
+  // Draw while near; give the picture and the text back when it goes away
+  // or before drawing at a new zoom.
+  useEffect(() => {
+    const c = canvas.current;
+    const layer = text.current;
+    if (!near || !page || !c || !layer) return;
+    const picture = page.draw(c, scale);
+    const words = page.drawText(layer, scale);
+    picture.done.catch(() => setFailed(true));
+    // Without its text the page still reads; it just can't be marked.
+    words.done.catch(() => undefined);
+    return () => {
+      picture.cancel();
+      words.cancel();
+      c.width = 0;
+      c.height = 0;
+      layer.replaceChildren();
+    };
+  }, [near, page, scale]);
+
+  const width = Math.floor((page?.width ?? guess.width) * scale);
+  const height = Math.floor((page?.height ?? guess.height) * scale);
+  const style = {
+    width,
+    height,
+    "--scale-factor": scale,
+    "--user-unit": page?.userUnit ?? 1,
+  } as CSSProperties;
+
+  return (
+    <div
+      className="qn-pdf-page"
+      data-page={number}
+      ref={(el) => {
+        root.current = el;
+        register(el);
+      }}
+      style={style}
+      aria-label={t("pdf:page_label", { page: number })}
+      role="region"
+    >
+      <canvas ref={canvas} aria-hidden="true" />
+      {(failed || !page) && (
+        <span className="qn-pdf-page-number qn-text" aria-hidden={!failed}>
+          {failed ? t("pdf:page_failed", { page: number }) : number}
+        </span>
+      )}
+      <div className="qn-pdf-marks" aria-hidden="true">
+        {marks?.flatMap((m) =>
+          m.rects.map((r, i) => (
+            <div
+              key={`${m.id}:${i}`}
+              className="qn-pdf-mark"
+              data-focused={m.id === focused}
+              style={{ left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` }}
+            />
+          )),
+        )}
+      </div>
+      <div className="textLayer" ref={text} />
+    </div>
+  );
+}
