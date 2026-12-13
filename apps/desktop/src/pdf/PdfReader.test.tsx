@@ -3,7 +3,11 @@
 // becomes a mark and a note; a selection across pages, or none, is
 // refused with a reason and nothing is asked of the vault; a mark can be
 // removed and its note opened; a read-only note shows its marks but makes
-// none; a locked file says why; Escape closes.
+// none, and neither does a note whose permission is not known yet; marks
+// changed on another device show without reopening the file; a passage
+// over too many lines is refused whole; while open the reader is all the
+// keyboard reaches, and the focus goes back on close; a locked file says
+// why; Escape closes.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
@@ -62,7 +66,7 @@ const mark = (id: string, page: number, text: string, note: string | null = "n-"
 
 const madeNote = { id: "n-new", title: "A insulina reduziu a glicemia na página 1." } as NoteSummary;
 
-function setup(marks: Highlight[] = [], readOnly = false) {
+function setup(marks: Highlight[] = [], readOnly: boolean | "unknown" = false) {
   const api = {
     attachmentView: vi.fn(async () => new ArrayBuffer(4)),
     pdfHighlights: vi.fn(async () => marks),
@@ -73,12 +77,16 @@ function setup(marks: Highlight[] = [], readOnly = false) {
     pdfHighlightRemove: vi.fn(async () => undefined),
   };
   const props = { onClose: vi.fn(), onOpenNote: vi.fn(), onNoteMade: vi.fn() };
-  const view = render(
-    <ApiContext.Provider value={fakeApi(api as Partial<Api>)}>
-      <PdfReader target={target} readOnly={readOnly} {...props} />
-    </ApiContext.Provider>,
+  const provided = fakeApi(api as Partial<Api>);
+  const reader = (revision: number) => (
+    <ApiContext.Provider value={provided}>
+      <PdfReader target={target} readOnly={readOnly} revision={revision} {...props} />
+    </ApiContext.Provider>
   );
-  return { api, ...props, view };
+  const view = render(reader(0));
+  // The note holding the marks changed (sync): the same reader, a new revision.
+  const changed = (revision: number) => view.rerender(reader(revision));
+  return { api, ...props, view, changed };
 }
 
 /** Selects the text of page `from` through page `to` and tells the reader. */
@@ -197,6 +205,54 @@ describe("PDF reader", () => {
     expect(screen.queryByShadowRole("button", { name: "Destacar" })).toBeNull();
     expect(screen.queryByShadowRole("button", { name: "Remover destaque" })).toBeNull();
     expect(screen.getByText(/a nota é só para leitura/)).toBeTruthy();
+  });
+
+  it("holds the controls back while it is not known whether the note can be written", async () => {
+    setup([mark("m1", 1, "Primeiro trecho.")], "unknown");
+    await screen.findByText("Primeiro trecho.");
+    expect(screen.queryByShadowRole("button", { name: "Destacar" })).toBeNull();
+    expect(screen.queryByShadowRole("button", { name: "Remover destaque" })).toBeNull();
+    // Nothing says the note is read-only: it may well not be.
+    expect(screen.queryByText(/a nota é só para leitura/)).toBeNull();
+  });
+
+  it("shows marks made on another device without reopening the file", async () => {
+    const { api, changed } = setup([mark("m1", 1, "Primeiro trecho.")]);
+    await screen.findByText("Primeiro trecho.");
+    api.pdfHighlights.mockResolvedValue([mark("m1", 1, "Primeiro trecho."), mark("m2", 2, "Trecho de outro aparelho.")]);
+    changed(1);
+    expect(await screen.findByText("Trecho de outro aparelho.")).toBeTruthy();
+    expect(api.pdfHighlights).toHaveBeenCalledTimes(2);
+    // The file itself was read once and is still open.
+    expect(api.attachmentView).toHaveBeenCalledTimes(1);
+    expect(engine.destroyed).toBe(0);
+  });
+
+  it("refuses whole a passage over more lines than a mark can hold", async () => {
+    const { api } = setup();
+    const button = await selectFirstPage();
+    // A long page, one box per line down it: none can be merged with another.
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width: 100, height: 4000 } as DOMRect);
+    const lines = Array.from({ length: 257 }, (_, i) => ({ left: 10, top: i * 12, width: 50, height: 10 }));
+    vi.spyOn(Range.prototype, "getClientRects").mockReturnValue(lines as unknown as DOMRectList);
+    fireEvent.click(button);
+    expect(await screen.findByText("O trecho ocupa linhas demais para um destaque: selecione uma parte menor.")).toBeTruthy();
+    expect(api.pdfHighlightAdd).not.toHaveBeenCalled();
+  });
+
+  it("is all the keyboard reaches while open, and gives the focus back on close", async () => {
+    const behind = document.body.appendChild(Object.assign(document.createElement("button"), { textContent: "Ler" }));
+    behind.focus();
+    try {
+      const { view } = setup();
+      await screen.findByText("p. 1 de 2");
+      expect(behind.inert).toBe(true);
+      view.unmount();
+      expect(behind.inert).toBe(false);
+      expect(document.activeElement).toBe(behind);
+    } finally {
+      behind.remove();
+    }
   });
 
   it("says why a locked file does not open", async () => {

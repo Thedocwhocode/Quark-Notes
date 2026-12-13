@@ -63,9 +63,12 @@ na mesma pasta (`pdfjs/` dentro do app):
 | `wasm` (OpenJPEG) | Decodificador de imagens JPEG 2000 | BSD-2-Clause (OpenJPEG e Mozilla) |
 | `wasm` (qcms) | Gerenciador de cores | MIT (© Mozilla Corporation, © Marti Maria) e MIT (Mozilla) |
 
-Ficam de fora, de propósito: as fontes Liberation (GPL-2.0 com exceção de fontes), porque
-as fontes Foxit já cobrem o que falta, e o QuickJS, que só serviria para rodar os
-scripts de um PDF, coisa que o leitor nunca faz.
+Ficam de fora, de propósito: as fontes Liberation (GPL-2.0 com exceção de fontes) e o
+QuickJS, que só serviria para rodar os scripts de um PDF, coisa que o leitor nunca faz.
+As fontes Foxit cobrem Times, Courier, Symbol e Dingbats; um PDF que pede Helvetica ou
+Arial sem trazer a fonte é desenhado com a fonte sem serifa genérica da janela, porque o
+Foxit não tem uma. O texto pode sair um pouco mais largo ou mais estreito que o original,
+mas a seleção e o destaque seguem a página.
 
 ## Base de retratações (fase 15, entrega 5)
 

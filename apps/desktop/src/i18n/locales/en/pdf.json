@@ -22,6 +22,7 @@
   "select_first": "Select a passage of text on one page before highlighting.",
   "one_page": "The passage runs from one page into another: highlight one page at a time.",
   "too_long": "The passage has more than {{max}} characters: highlight a shorter part.",
+  "too_many_lines": "The passage covers too many lines for one highlight: select a shorter part.",
   "loading": "Opening the PDF…",
   "problem_locked": "This PDF has a password and can't be opened here.",
   "problem_damaged": "This PDF is damaged and could not be opened.",

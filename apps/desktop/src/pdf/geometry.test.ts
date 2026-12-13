@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_HIGHLIGHT_CHARS, MAX_HIGHLIGHT_RECTS, passageOf, toFractions, tooLong } from "./geometry";
+import { MAX_HIGHLIGHT_CHARS, MAX_HIGHLIGHT_RECTS, passageOf, rangeText, toFractions, tooLong } from "./geometry";
 
 // A page 200 px wide and 400 px tall, drawn 100 px from the left and 50 from the top.
 const page = { left: 100, top: 50, width: 200, height: 400 };
@@ -46,10 +46,10 @@ describe("toFractions", () => {
     expect(toFractions([{ left: 0, top: 0, width: 10, height: 10 }], { ...page, width: 0 })).toEqual([]);
   });
 
-  it("keeps no more boxes than the vault takes", () => {
+  it("gives every box, even past the vault's limit, so the reader can refuse the passage whole", () => {
     const many = Array.from({ length: MAX_HIGHLIGHT_RECTS + 20 }, (_, i) => ({ left: 110, top: 50 + i, width: 20, height: 1 }));
     // One-pixel lines one pixel apart: each is a line of its own.
-    expect(toFractions(many, { ...page, height: 1000 })).toHaveLength(MAX_HIGHLIGHT_RECTS);
+    expect(toFractions(many, { ...page, height: 1000 })).toHaveLength(MAX_HIGHLIGHT_RECTS + 20);
   });
 
   it("keeps every fraction within the page", () => {
@@ -62,6 +62,27 @@ describe("toFractions", () => {
 });
 
 describe("passageOf", () => {
+  it("reads a selection over several lines of the text layer with its line breaks", () => {
+    // The text layer as pdf.js lays it out: a span per run, a <br> per line end.
+    const layer = document.createElement("div");
+    layer.innerHTML = "<span>A insulina reduziu a</span><br><span>glicemia em adul-</span><br><span>tos jovens.</span>";
+    document.body.append(layer);
+    try {
+      const [first, , last] = Array.from(layer.querySelectorAll("span"), (s) => s.firstChild!);
+      const range = document.createRange();
+      range.setStart(first, 2);
+      range.setEnd(last, 10);
+      expect(range.toString()).toBe("insulina reduziu aglicemia em adul-tos jovens");
+      expect(rangeText(range)).toBe("insulina reduziu a\nglicemia em adul-\ntos jovens");
+      expect(passageOf(rangeText(range))).toBe("insulina reduziu a glicemia em adultos jovens");
+      // Inside one run it is the plain text.
+      range.setEnd(first, 10);
+      expect(rangeText(range)).toBe("insulina");
+    } finally {
+      layer.remove();
+    }
+  });
+
   it("makes one line and joins a word cut at the end of a line", () => {
     expect(passageOf("  A insulina  foi\nadministra-\nda em  jejum.\n")).toBe("A insulina foi administrada em jejum.");
   });

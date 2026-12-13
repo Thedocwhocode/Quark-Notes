@@ -7,7 +7,9 @@
 //
 // Left out on purpose:
 // - the Liberation fonts (GPL-2.0 with a font exception): a PDF that names
-//   Helvetica or Times without carrying it is drawn with a system font;
+//   Helvetica or Arial without carrying it is drawn with the window's
+//   generic sans-serif font (Foxit has no sans); Times, Courier, Symbol and
+//   Dingbats still come from the Foxit fonts kept here;
 // - QuickJS (the engine pdf.js runs a PDF's scripts with): the reader never
 //   runs a PDF's scripts, and the copy it reads has none left.
 //

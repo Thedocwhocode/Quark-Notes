@@ -340,8 +340,9 @@ impl Workspace {
         }))
     }
 
-    /// Stores one mark in the note its PDF is attached to.
-    fn put_mark(&mut self, owner: &str, mark: &Highlight) -> Result<NoteSummary> {
+    /// Stores one mark in the note its PDF is attached to. Fails only when
+    /// the mark was not stored.
+    fn put_mark(&mut self, owner: &str, mark: &Highlight) -> Result<()> {
         let json = serde_json::to_string(&Stored {
             attachment: mark.attachment.clone(),
             page: mark.page,
@@ -350,7 +351,13 @@ impl Workspace {
             note: mark.note.clone(),
             at: mark.created_at,
         })?;
-        self.canvas_put(owner, &format!("{HIGHLIGHT_PREFIX}{}", mark.id), &json)
+        self.ensure_writable(owner)?;
+        let update = self
+            .doc(owner)?
+            .canvas_put(&format!("{HIGHLIGHT_PREFIX}{}", mark.id), &json)?;
+        // Once stored, the mark is kept even if the note's title could not
+        // be remade: the note it points at must not go to the trash then.
+        self.after_change_kept(owner, update)
     }
 }
 
@@ -541,6 +548,34 @@ mod tests {
                 .is_err()
         );
         assert!(w.pdf_highlights(&file).unwrap().is_empty());
+    }
+
+    /// The mark is stored but the PDF's note can't remake its title just
+    /// then: the mark and its note both stay, and the title is remade later.
+    #[test]
+    fn a_stored_mark_keeps_its_note_when_the_title_is_late() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut w, reference, file) = vault_with_pdf(d.path());
+        w.fail_summarize_of = Some(reference.id.clone());
+        let made = w
+            .add_pdf_highlight(&file, 1, &[rect(0.1, 0.1, 0.5, 0.02)], "Trecho guardado.")
+            .unwrap();
+        assert_eq!(w.fail_summarize_of, None, "the PDF's note was saved");
+        let marks = w.pdf_highlights(&file).unwrap();
+        assert_eq!(marks[0].note.as_deref(), Some(made.note.id.as_str()));
+        // The note is in its folder, not in the trash.
+        let folder = made.note.folder_id.as_deref();
+        assert!(
+            w.notes(folder)
+                .unwrap()
+                .iter()
+                .any(|n| n.id == made.note.id)
+        );
+        assert!(w.summaries_owed.contains(&reference.id));
+        // The next save of that note remakes what was owed.
+        w.add_pdf_highlight(&file, 2, &[rect(0.1, 0.1, 0.5, 0.02)], "Outro.")
+            .unwrap();
+        assert!(w.summaries_owed.is_empty());
     }
 
     #[test]

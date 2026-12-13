@@ -22,6 +22,7 @@
   "select_first": "Selecciona un pasaje del texto de una página antes de resaltar.",
   "one_page": "El pasaje pasa de una página a otra: resalta una página a la vez.",
   "too_long": "El pasaje tiene más de {{max}} caracteres: resalta una parte más corta.",
+  "too_many_lines": "El pasaje ocupa demasiadas líneas para un resaltado: selecciona una parte más corta.",
   "loading": "Abriendo el PDF…",
   "problem_locked": "Este PDF tiene contraseña y no se puede abrir aquí.",
   "problem_damaged": "Este PDF está dañado y no se pudo abrir.",

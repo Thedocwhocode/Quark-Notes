@@ -22,6 +22,7 @@
   "select_first": "高亮前，请先在一页上选中一段文字。",
   "one_page": "所选文字跨越了两页：请一次只高亮一页。",
   "too_long": "所选文字超过 {{max}} 个字符：请高亮较短的一部分。",
+  "too_many_lines": "这段文字占的行数太多，无法作为一个高亮：请选择较短的部分。",
   "loading": "正在打开 PDF…",
   "problem_locked": "此 PDF 设有密码，无法在此打开。",
   "problem_damaged": "此 PDF 已损坏，无法打开。",

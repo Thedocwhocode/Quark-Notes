@@ -30,7 +30,7 @@ import { errorText } from "../lib/api";
 import { useT } from "../i18n";
 import type { Highlight, NoteSummary } from "../lib/types";
 import { openPdf, PdfError, type PdfDoc, type PdfPage } from "./engine";
-import { MAX_HIGHLIGHT_CHARS, passageOf, toFractions, tooLong } from "./geometry";
+import { MAX_HIGHLIGHT_CHARS, MAX_HIGHLIGHT_RECTS, passageOf, rangeText, toFractions, tooLong } from "./geometry";
 import "./reader.css";
 
 /** What to open: a file of the vault, at a page, maybe on one of its marks. */
@@ -62,25 +62,53 @@ function pageOf(node: Node | null): HTMLElement | null {
   return el?.closest<HTMLElement>("[data-page]") ?? null;
 }
 
+/** Shuts everything outside `root` away from the keyboard, the mouse and
+ * screen readers (`inert`) while the reader is open, so Tab cannot wander
+ * into the workspace behind it. Gives back how to undo it: each element
+ * goes back to how it was, and an element that was already inert stays so.
+ * Analogy: drawing the curtains round the reading room while you read. */
+function shutOutside(root: HTMLElement): () => void {
+  const shut: HTMLElement[] = [];
+  for (let el: HTMLElement | null = root; el && el !== document.body; el = el.parentElement) {
+    for (const other of Array.from(el.parentElement?.children ?? [])) {
+      if (other !== el && other instanceof HTMLElement && !other.inert) {
+        other.inert = true;
+        shut.push(other);
+      }
+    }
+  }
+  return () => {
+    for (const el of shut) el.inert = false;
+  };
+}
+
 /** Reads `target`. `readOnly` shows the marks without letting new ones be
- * made or old ones removed (a note shared with you to read). A note a mark
+ * made or old ones removed (a note shared with you to read); "unknown"
+ * (the answer still on its way) holds the controls back the same way,
+ * without saying the note is read-only. A note a mark
  * made is handed to `onNoteMade`; `onOpenNote` opens a mark's note (the
- * reader closes first). */
+ * reader closes first). `revision` changes whenever the note holding the
+ * file's marks changes (a mark made or removed on another device): the
+ * marks are read again, and the file stays open. */
 export function PdfReader({
   target,
   readOnly = false,
+  revision = 0,
   onClose,
   onOpenNote,
   onNoteMade,
 }: {
   target: ReadingTarget;
-  readOnly?: boolean;
+  readOnly?: boolean | "unknown";
+  revision?: number;
   onClose: () => void;
   onOpenNote: (id: string) => void;
   onNoteMade: (note: NoteSummary) => void;
 }) {
   const api = useApi();
   const { t, locale } = useT();
+  // Marks can be made or removed only once the note is known to be writable.
+  const locked = readOnly !== false;
   const [doc, setDoc] = useState<PdfDoc | null>(null);
   // The first page's size, used for every page until its own is known.
   const [guess, setGuess] = useState<{ width: number; height: number } | null>(null);
@@ -102,6 +130,7 @@ export function PdfReader({
   const [observer, setObserver] = useState<IntersectionObserver | null>(null);
   const nearness = useRef(new Map<Element, (near: boolean) => void>());
   const closeRef = useRef<HTMLElement | null>(null);
+  const dialog = useRef<HTMLDivElement>(null);
   const pages = useRef(new Map<number, HTMLDivElement>());
   const currentRef = useRef(current);
   currentRef.current = current;
@@ -135,7 +164,7 @@ export function PdfReader({
     };
   }, [api, target.attachment]);
 
-  // The file's marks.
+  // The file's marks, read again whenever the note holding them changes.
   useEffect(() => {
     let alive = true;
     api.pdfHighlights(target.attachment).then(
@@ -145,7 +174,7 @@ export function PdfReader({
     return () => {
       alive = false;
     };
-  }, [api, target.attachment]);
+  }, [api, target.attachment, revision]);
 
   const pageCount = doc?.pages ?? 0;
   const goTo = useCallback((n: number, smooth = false) => {
@@ -248,8 +277,16 @@ export function PdfReader({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
+  // While open, the reader is the only thing the keyboard reaches; on close
+  // the focus goes back to where it was (the "Ler" button, say).
   useEffect(() => {
+    const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const reopen = dialog.current ? shutOutside(dialog.current) : () => undefined;
     closeRef.current?.focus();
+    return () => {
+      reopen();
+      if (before?.isConnected) before.focus();
+    };
   }, []);
 
   // Turn the selected passage into a mark and a note.
@@ -259,11 +296,16 @@ export function PdfReader({
     const end = pageOf(range?.endContainer ?? null);
     if (!range || !start || !end) return setError(t("pdf:select_first"));
     if (start !== end) return setError(t("pdf:one_page"));
-    const text = passageOf(range.toString());
+    // Read line by line, so the end of one line and the start of the next
+    // are not glued into one word.
+    const text = passageOf(rangeText(range));
     if (!text) return setError(t("pdf:select_first"));
     if (tooLong(text)) return setError(t("pdf:too_long", { max: MAX_HIGHLIGHT_CHARS }));
     const rects = toFractions(Array.from(range.getClientRects()), start.getBoundingClientRect());
     if (rects.length === 0) return setError(t("pdf:select_first"));
+    // The vault takes so many boxes per mark; a passage past that is refused
+    // whole rather than marked only in part.
+    if (rects.length > MAX_HIGHLIGHT_RECTS) return setError(t("pdf:too_many_lines"));
     setBusy(true);
     setError(null);
     try {
@@ -301,7 +343,7 @@ export function PdfReader({
   const numbers = useMemo(() => Array.from({ length: pageCount }, (_, i) => i + 1), [pageCount]);
 
   return (
-    <div className="qn-pdf-reader" role="dialog" aria-modal="true" aria-label={t("pdf:dialog_label", { name: target.name })}>
+    <div ref={dialog} className="qn-pdf-reader" role="dialog" aria-modal="true" aria-label={t("pdf:dialog_label", { name: target.name })}>
       <div className="qn-pdf-bar">
         <span className="qn-pdf-name qn-text" title={target.name}>
           {target.name}
@@ -331,7 +373,7 @@ export function PdfReader({
                 onClick={() => zoomTo(ZOOMS[zoomIndex + 1])}
               />
             </Tooltip>
-            {!readOnly && (
+            {!locked && (
               <Tooltip title={t("pdf:mark_hint")}>
                 <Button
                   variant="filled"
@@ -356,9 +398,9 @@ export function PdfReader({
       </div>
       <div className="qn-pdf-body" style={{ gridTemplateColumns: panel && doc ? undefined : "minmax(0, 1fr)" }}>
         <div className="qn-pdf-scroll" ref={scroller} onScroll={onScroll}>
-          {(error || notice || readOnly) && (
+          {(error || notice || readOnly === true) && (
             <div style={{ width: "min(720px, 100%)", display: "grid", gap: 8 }}>
-              {readOnly && <Alert severity="info">{t("pdf:read_only")}</Alert>}
+              {readOnly === true && <Alert severity="info">{t("pdf:read_only")}</Alert>}
               {error && (
                 <Alert severity="error" onClose={() => setError(null)}>
                   {error}
@@ -396,7 +438,7 @@ export function PdfReader({
           <aside className="qn-pdf-panel" aria-label={t("pdf:marks_label")}>
             {marks.length === 0 ? (
               <p className="qn-text" style={{ margin: "8px 12px", color: "var(--md-sys-color-on-surface-variant)" }}>
-                {readOnly ? t("pdf:marks_empty") : t("pdf:marks_empty_hint")}
+                {locked ? t("pdf:marks_empty") : t("pdf:marks_empty_hint")}
               </p>
             ) : (
               <ul>
@@ -414,7 +456,7 @@ export function PdfReader({
                           <IconButton size="small" icon="description" label={t("pdf:open_note")} onClick={() => onOpenNote(h.note as string)} />
                         </Tooltip>
                       )}
-                      {!readOnly && (
+                      {!locked && (
                         <Tooltip title={t("pdf:remove")}>
                           <IconButton size="small" icon="delete" label={t("pdf:remove")} onClick={() => void remove(h)} />
                         </Tooltip>

@@ -99,6 +99,26 @@ function problemOf(err: unknown): PdfProblem {
   return "failed";
 }
 
+/** The largest canvas a page is drawn on, in pixels (about 33 million, what
+ * pdf.js's own viewer allows), and the longest side, in pixels: safely under
+ * what every desktop webview can hold. A bigger canvas would draw nothing. */
+export const MAX_CANVAS_PIXELS = 2 ** 25;
+export const MAX_CANVAS_SIDE = 16384;
+
+/** How many canvas pixels to use per CSS pixel for a page shown at `width` ×
+ * `height` CSS pixels on a screen of `density`: the screen's density, lowered
+ * just enough for a very large page (a poster, a drawing) to fit the limits.
+ * The page keeps its size on screen; it is only less sharp. */
+export function canvasRatio(width: number, height: number, density: number): number {
+  const area = Math.max(1, width * height);
+  return Math.min(
+    density,
+    Math.sqrt(MAX_CANVAS_PIXELS / area),
+    MAX_CANVAS_SIDE / Math.max(1, width),
+    MAX_CANVAS_SIDE / Math.max(1, height),
+  );
+}
+
 /** Opens the PDF in `bytes`. The array is handed to the worker and can't be
  * used again by the caller. Throws a `PdfError`. */
 export async function openPdf(bytes: Uint8Array): Promise<PdfDoc> {
@@ -118,7 +138,11 @@ export async function openPdf(bytes: Uint8Array): Promise<PdfDoc> {
     // Forms in XFA would be drawn as live HTML; the reader shows pictures only.
     enableXfa: false,
     // Fonts the PDF names but doesn't carry come from the shipped standard
-    // fonts, not from whatever the computer has installed.
+    // fonts (Foxit: serif, fixed, symbol, dingbats), never looked up by name
+    // among the computer's fonts. A sans-serif one (Helvetica, Arial) has no
+    // shipped file, since the Liberation fonts are left out (see
+    // scripts/pdf-assets.mjs), and is drawn with the window's generic
+    // sans-serif font: the same words, in a slightly different shape.
     useSystemFonts: false,
     // Drawing happens on the page's own canvas, in the window.
     disableWorkerRendering: true,
@@ -146,9 +170,9 @@ export async function openPdf(bytes: Uint8Array): Promise<PdfDoc> {
         userUnit: page.userUnit,
         draw(canvas, scale) {
           const viewport = page.getViewport({ scale });
-          const ratio = window.devicePixelRatio || 1;
-          canvas.width = Math.floor(viewport.width * ratio);
-          canvas.height = Math.floor(viewport.height * ratio);
+          const ratio = canvasRatio(viewport.width, viewport.height, window.devicePixelRatio || 1);
+          canvas.width = Math.max(1, Math.floor(viewport.width * ratio));
+          canvas.height = Math.max(1, Math.floor(viewport.height * ratio));
           canvas.style.width = `${Math.floor(viewport.width)}px`;
           canvas.style.height = `${Math.floor(viewport.height)}px`;
           const task = page.render({

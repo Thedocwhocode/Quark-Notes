@@ -87,7 +87,9 @@ export function toFractions(boxes: readonly Box[], page: Box): HighlightRect[] {
     }
     joined.push(cur);
   }
-  return joined.slice(0, MAX_HIGHLIGHT_RECTS).map((b) => ({
+  // Every box is given back, even past the vault's limit: the reader
+  // refuses such a passage whole rather than keep part of the mark.
+  return joined.map((b) => ({
     x: frac((b.left - page.left) / page.width),
     y: frac((b.top - page.top) / page.height),
     w: frac(b.width / page.width),
@@ -115,6 +117,27 @@ function union(a: Box, b: Box): Box {
 /** `n` kept within 0..1 and rounded to `PLACES`. */
 function frac(n: number): number {
   return Math.round(Math.min(1, Math.max(0, n)) * PLACES) / PLACES;
+}
+
+/** The text of `range` as the page shows it. The text layer ends each line
+ * with a `<br>`, which `Range.toString()` skips, so the last word of a line
+ * and the first of the next would run together ("glicemiaem"); here each
+ * `<br>` inside the range becomes a line break, for `passageOf` to turn into
+ * a space (or to join a word cut by a hyphen). */
+export function rangeText(range: Range): string {
+  const root = range.commonAncestorContainer;
+  if (root.nodeType === Node.TEXT_NODE) return range.toString();
+  const walker = (root.ownerDocument ?? document).createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  let out = "";
+  for (let n: Node | null = walker.currentNode; n; n = walker.nextNode()) {
+    if (!range.intersectsNode(n)) continue;
+    if (n instanceof Text) {
+      const from = n === range.startContainer ? range.startOffset : 0;
+      const to = n === range.endContainer ? range.endOffset : n.data.length;
+      out += n.data.slice(from, to);
+    } else if (n instanceof HTMLBRElement) out += "\n";
+  }
+  return out;
 }
 
 /** The selected text as one line: runs of spaces and line breaks become one

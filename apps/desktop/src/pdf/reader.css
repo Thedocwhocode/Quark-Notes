@@ -45,8 +45,16 @@
   padding: 16px;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  /* Not "center": a page wider than the view would spill past both edges
+   * and its left part could never be scrolled to. Auto margins centre a
+   * narrow page and fall to zero for a wide one, so it starts at the left
+   * edge and scrolls to the right. */
+  align-items: flex-start;
   gap: 16px;
+}
+
+.qn-pdf-scroll > * {
+  margin-inline: auto;
 }
 
 .qn-pdf-page {

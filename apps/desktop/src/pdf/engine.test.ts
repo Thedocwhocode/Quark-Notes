@@ -2,9 +2,10 @@
 // the safe options (no forms, no system fonts, helper files from the app's
 // own origin, the worker from the app's own files); a locked or broken
 // file gives the reason; a page is drawn sharp on a dense screen with
-// annotations left out, and a drawing stopped on purpose is no error.
+// annotations left out, a poster-sized page on a canvas the webview can
+// hold, and a drawing stopped on purpose is no error.
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { openPdf, PdfError } from "./engine";
+import { canvasRatio, MAX_CANVAS_PIXELS, MAX_CANVAS_SIDE, openPdf, PdfError } from "./engine";
 
 // pdf.js can't run in the test window: this stand-in records what it is asked.
 const pdfjs = vi.hoisted(() => {
@@ -116,6 +117,23 @@ describe("PDF engine", () => {
     } finally {
       Object.defineProperty(window, "devicePixelRatio", { value: ratio, configurable: true });
     }
+  });
+
+  it("draws a poster-sized page less sharp, on a canvas the webview can hold, at its full size on screen", async () => {
+    pdfjs.render.mockReturnValue({ promise: Promise.resolve(), cancel: vi.fn() });
+    const page = await (await openPdf(new Uint8Array([1]))).page(1);
+    const canvas = document.createElement("canvas");
+    // 600 × 800 at zoom 30 is 18000 × 24000 CSS pixels.
+    await page.draw(canvas, 30).done;
+    expect(canvas.width * canvas.height).toBeLessThanOrEqual(MAX_CANVAS_PIXELS);
+    expect(Math.max(canvas.width, canvas.height)).toBeLessThanOrEqual(MAX_CANVAS_SIDE);
+    expect([canvas.style.width, canvas.style.height]).toEqual(["18000px", "24000px"]);
+    const { transform } = pdfjs.render.mock.calls.at(-1)![0] as { transform: number[] };
+    expect(transform[0]).toBeCloseTo(canvas.width / 18000, 3);
+    // An ordinary page keeps the screen's full sharpness.
+    expect(canvasRatio(900, 1200, 2)).toBe(2);
+    // A very long, thin page is held by its longest side.
+    expect(canvasRatio(100, 40000, 1)).toBeCloseTo(MAX_CANVAS_SIDE / 40000, 6);
   });
 
   it("treats a drawing stopped on purpose as no error, and passes on real ones", async () => {

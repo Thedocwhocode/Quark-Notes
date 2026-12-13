@@ -22,6 +22,7 @@
   "select_first": "Selecione um trecho do texto de uma página antes de destacar.",
   "one_page": "O trecho passa de uma página para outra: destaque uma página por vez.",
   "too_long": "O trecho tem mais de {{max}} caracteres: destaque uma parte menor.",
+  "too_many_lines": "O trecho ocupa linhas demais para um destaque: selecione uma parte menor.",
   "loading": "Abrindo o PDF…",
   "problem_locked": "Este PDF tem senha e não pode ser aberto aqui.",
   "problem_damaged": "Este PDF está danificado e não pôde ser aberto.",
