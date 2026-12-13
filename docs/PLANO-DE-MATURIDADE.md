@@ -2063,10 +2063,11 @@ entregar em DOCX e em PDF.
    legíveis em ordem, descendo os títulos ao nível de cada seção, e diz quantas ficaram
    de fora. *Feito na v0.9.94 (1b, fotos de versão):* "Guardar versão" guarda no próprio
    manuscrito (chaves `v:<id>:*`, sem mudar o protocolo) uma cópia datada do texto
-   montado, com nome; até 50 versões, 4 MB cada e 32 MB no todo. "Comparar" casa os
+   montado, com nome; até 50 versões, 2 MB cada e 6 MB no todo, o manuscrito com histórico abaixo de 7 MB para sincronizar inteiro. "Comparar" casa os
    parágrafos pelo conteúdo e, dentro de um parágrafo reescrito, marca palavra por
    palavra (Myers com limite de trabalho); os trechos sem mudança ficam recolhidos.
-   Renomear, exportar como .md e apagar de vez (o histórico da nota é limpo).
+   Renomear, exportar como .md e apagar (o histórico da nota neste aparelho é limpo, e
+   o do servidor, num manuscrito nosso, na próxima sincronização).
 2. Modo tese ABNT com saída em PDF.
 3. Saída em DOCX.
 4. Comentários e controle de alterações.

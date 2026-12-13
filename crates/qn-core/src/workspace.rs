@@ -207,6 +207,10 @@ impl std::fmt::Debug for Workspace {
     }
 }
 
+/// Extra writes for a note change's transaction (see
+/// `Workspace::after_change_kept_with`).
+pub(crate) type StoreHook<'a> = dyn Fn(&qn_store::Store) -> qn_store::Result<()> + 'a;
+
 impl Workspace {
     /// The encrypted scratch disk of this session. Files written there are
     /// sealed under a key that lives only in memory and dies with the
@@ -1343,7 +1347,19 @@ impl Workspace {
         id: &str,
         update: Option<Vec<u8>>,
     ) -> Result<Option<NoteSummary>> {
-        let stored = self.store_change_kept(id, update)?.is_some();
+        self.after_change_kept_with(id, update, None)
+    }
+
+    /// Like `after_change_kept`, with `also` written in the same
+    /// transaction as the change (a debt the change creates, such as
+    /// forgetting a deleted version's text): both land or neither does.
+    pub(crate) fn after_change_kept_with(
+        &mut self,
+        id: &str,
+        update: Option<Vec<u8>>,
+        also: Option<&StoreHook<'_>>,
+    ) -> Result<Option<NoteSummary>> {
+        let stored = self.store_change_marked(id, update, true, also)?.is_some();
         let made = if stored || self.summaries_owed.contains(id) {
             self.owed_summary(id).ok()
         } else {
@@ -1445,7 +1461,7 @@ impl Workspace {
         id: &str,
         update: Option<Vec<u8>>,
     ) -> Result<Option<i64>> {
-        self.store_change_marked(id, update, false)
+        self.store_change_marked(id, update, false, None)
     }
 
     /// Stores a change to a note like `store_change`, and in the same
@@ -1460,30 +1476,37 @@ impl Workspace {
         id: &str,
         update: Option<Vec<u8>>,
     ) -> Result<Option<i64>> {
-        self.store_change_marked(id, update, true)
+        self.store_change_marked(id, update, true, None)
     }
 
-    /// The write behind `store_change` and `store_change_kept`.
+    /// The write behind `store_change` and `store_change_kept`, with
+    /// `also` (if any) written in the same transaction as the change.
     fn store_change_marked(
         &mut self,
         id: &str,
         update: Option<Vec<u8>>,
         mark_owed: bool,
+        also: Option<&StoreHook<'_>>,
     ) -> Result<Option<i64>> {
         let Some(update) = update else {
             return Ok(None);
         };
-        let written = if mark_owed {
-            let list = self.owed_list_with(id);
+        let written = if mark_owed || also.is_some() {
+            let list = mark_owed.then(|| self.owed_list_with(id));
             #[cfg(test)]
             let fail = self.fail_owed_writes;
             self.store.transaction(|s| {
                 let kept = s.append_update(id, &update, false, None)?;
-                #[cfg(test)]
-                if fail {
-                    return Err(qn_store::StoreError::Invalid("test: owed list".into()));
+                if let Some(list) = &list {
+                    #[cfg(test)]
+                    if fail {
+                        return Err(qn_store::StoreError::Invalid("test: owed list".into()));
+                    }
+                    s.set_meta(Self::OWED_KEY, list.as_bytes())?;
                 }
-                s.set_meta(Self::OWED_KEY, list.as_bytes())?;
+                if let Some(also) = also {
+                    also(s)?;
+                }
                 Ok(kept)
             })
         } else {

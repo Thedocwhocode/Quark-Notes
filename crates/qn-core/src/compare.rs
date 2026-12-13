@@ -14,12 +14,18 @@
 //! same is marked up word by word with a red pen, and a page with nothing
 //! in common is crossed out or stapled in whole.
 //!
-//! Everything is bounded: past [`MAX_EDITS`] changes a stretch is given as
-//! taken out whole and written anew, and only runs of at most
-//! [`MAX_PAIRED`] pairs are matched one with another, so a comparison of
-//! two long, very different texts still answers quickly.
+//! Everything is bounded, so a comparison of two long, very different
+//! texts still answers quickly and in little memory: the whole comparison
+//! may do at most [`WORK`] steps of its inner loops, and lining up one
+//! rewritten paragraph's words at most [`PAIR_WORK`] of them; past
+//! [`MAX_EDITS`] changes a stretch is given as taken out whole and written
+//! anew; only runs of at most [`MAX_PAIRED`] pairs are matched one with
+//! another; and a paragraph of more than [`MAX_TOKENS`] tokens is never
+//! weighed word by word. Whatever runs out, the answer stays right, only
+//! coarser: paragraphs shown removed and added whole instead of marked up.
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use serde::Serialize;
 
@@ -30,6 +36,21 @@ pub(crate) const MAX_EDITS: usize = 2_000;
 /// Largest run of removed paragraphs times added paragraphs whose best
 /// pairing is looked for; a larger run pairs them in order instead.
 const MAX_PAIRED: usize = 10_000;
+
+/// Most steps one whole comparison may take, all its parts together (the
+/// paragraphs lined up, the pairs weighed, the words of each pair lined
+/// up): about a fifth of a second of work. Once spent, what is left is
+/// shown coarse.
+const WORK: usize = 20_000_000;
+
+/// Most of [`WORK`] lining up the words of one rewritten paragraph may
+/// take, so one huge pair can't leave the others with nothing.
+const PAIR_WORK: usize = 2_000_000;
+
+/// Most tokens (words, blanks, marks) a paragraph may have to be weighed
+/// against another and lined up word by word; a longer one is shown
+/// removed or added whole. Keeps the memory of a pair small too.
+const MAX_TOKENS: usize = MAX_EDITS * 32;
 
 /// Share of words two paragraphs must have in common (counted from both
 /// sides) for one to be shown as the other rewritten.
@@ -46,15 +67,33 @@ pub(crate) enum Step {
     Add,
 }
 
+/// Takes one step of the work left in `work`; false once none is left.
+fn spend(work: &mut usize) -> bool {
+    match work.checked_sub(1) {
+        Some(left) => {
+            *work = left;
+            true
+        }
+        None => false,
+    }
+}
+
 /// The shortest list of steps that turns `a` into `b`: the common start
 /// and end are kept as they are, and the middle is lined up with Myers'
-/// diff when it takes at most `max_edits` removals and additions; past
-/// that, the middle is given as all of it removed, then all of it added.
+/// diff when it takes at most `max_edits` removals and additions and the
+/// steps left in `work` (each comparison of two items is one); past that,
+/// the middle is given as all of it removed, then all of it added. The
+/// steps taken come off `work`.
 ///
 /// Each round `d` holds, per diagonal `k` (`x - y`), how far into `a` a
 /// path of `d` changes reaches; the rounds are kept, `-d..=d` each (memory
 /// in `d²`, not in the lengths), to walk the path back once it arrives.
-pub(crate) fn steps<T: PartialEq>(a: &[T], b: &[T], max_edits: usize) -> Vec<Step> {
+pub(crate) fn steps<T: PartialEq>(
+    a: &[T],
+    b: &[T],
+    max_edits: usize,
+    work: &mut usize,
+) -> Vec<Step> {
     let head = a.iter().zip(b).take_while(|(x, y)| x == y).count();
     let (a_rest, b_rest) = (&a[head..], &b[head..]);
     let tail = a_rest
@@ -68,13 +107,13 @@ pub(crate) fn steps<T: PartialEq>(a: &[T], b: &[T], max_edits: usize) -> Vec<Ste
         &b_rest[..b_rest.len() - tail],
     );
     let mut out = vec![Step::Keep; head];
-    out.extend(middle(mid_a, mid_b, max_edits));
+    out.extend(middle(mid_a, mid_b, max_edits, work));
     out.extend(std::iter::repeat_n(Step::Keep, tail));
     out
 }
 
 /// [`steps`] for lists with no common start or end.
-fn middle<T: PartialEq>(a: &[T], b: &[T], max_edits: usize) -> Vec<Step> {
+fn middle<T: PartialEq>(a: &[T], b: &[T], max_edits: usize, work: &mut usize) -> Vec<Step> {
     let (n, m) = (a.len(), b.len());
     let whole = || {
         let mut out = vec![Step::Drop; n];
@@ -94,11 +133,17 @@ fn middle<T: PartialEq>(a: &[T], b: &[T], max_edits: usize) -> Vec<Step> {
     for d in 0..=limit {
         let di = d as isize;
         for k in (-di..=di).step_by(2) {
+            if !spend(work) {
+                return whole();
+            }
             let at = |k: isize| (k + off as isize) as usize;
             let down = k == -di || (k != di && v[at(k - 1)] < v[at(k + 1)]);
             let mut x = if down { v[at(k + 1)] } else { v[at(k - 1)] + 1 };
             let mut y = (x as isize - k) as usize;
             while x < n && y < m && a[x] == b[y] {
+                if !spend(work) {
+                    return whole();
+                }
                 x += 1;
                 y += 1;
             }
@@ -144,6 +189,20 @@ fn walk_back(rounds: &[Vec<usize>], n: usize, m: usize) -> Vec<Step> {
     debug_assert_eq!(x, y);
     out.reverse();
     out
+}
+
+/// `a` and `b` with each distinct text replaced by a number, the same
+/// number for the same text on both sides: lined up as numbers, two items
+/// compare in one step however long they are.
+fn numbered<'t>(a: &[&'t str], b: &[&'t str]) -> (Vec<u32>, Vec<u32>) {
+    let mut seen: HashMap<&'t str, u32> = HashMap::new();
+    let mut number = |t: &'t str| {
+        let next = u32::try_from(seen.len()).unwrap_or(u32::MAX);
+        *seen.entry(t).or_insert(next)
+    };
+    let a = a.iter().map(|t| number(t)).collect();
+    let b = b.iter().map(|t| number(t)).collect();
+    (a, b)
 }
 
 /// What became of a piece of text.
@@ -192,19 +251,29 @@ pub struct Comparison {
     pub removed_words: u64,
 }
 
-/// Paragraphs `before` and `after` compared, words counted with `words`.
-pub(crate) fn compare(before: &[&str], after: &[&str], words: impl Fn(&str) -> u64) -> Comparison {
+/// Paragraphs `before` and `after` compared. `words` gives a paragraph's
+/// words as the manuscript counts them, each as its byte range in the
+/// paragraph, in order: a word counts as changed when a change touches
+/// it, read in its own paragraph (a word inside a code block is no word,
+/// whichever piece of it changed).
+pub(crate) fn compare(
+    before: &[&str],
+    after: &[&str],
+    words: impl Fn(&str) -> Vec<Range<usize>>,
+) -> Comparison {
     let mut out = Comparison {
         paragraphs: Vec::new(),
         added_words: 0,
         removed_words: 0,
     };
+    let mut work = WORK;
+    let (a, b) = numbered(before, after);
     let (mut i, mut j) = (0, 0);
     let (mut gone, mut came): (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
-    for step in steps(before, after, MAX_EDITS) {
+    for step in steps(&a, &b, MAX_EDITS, &mut work) {
         match step {
             Step::Keep => {
-                pair_up(&gone, &came, &words, &mut out);
+                pair_up(&gone, &came, &words, &mut out, &mut work);
                 gone.clear();
                 came.clear();
                 out.paragraphs.push(Paragraph::Same {
@@ -223,58 +292,80 @@ pub(crate) fn compare(before: &[&str], after: &[&str], words: impl Fn(&str) -> u
             }
         }
     }
-    pair_up(&gone, &came, &words, &mut out);
+    pair_up(&gone, &came, &words, &mut out, &mut work);
     out
 }
 
 /// One run of paragraphs that went (`gone`) and came (`came`) between two
 /// kept ones, put in `out`: those matched as rewritten as one changed
 /// paragraph, each other one as removed or added, in the order they stood.
-fn pair_up(gone: &[&str], came: &[&str], words: &impl Fn(&str) -> u64, out: &mut Comparison) {
-    let pairs = matches(gone, came);
+fn pair_up(
+    gone: &[&str],
+    came: &[&str],
+    words: &impl Fn(&str) -> Vec<Range<usize>>,
+    out: &mut Comparison,
+    work: &mut usize,
+) {
+    let pairs = matches(gone, came, work);
     let (mut i, mut j) = (0, 0);
     for (pi, pj) in pairs
         .into_iter()
         .chain(std::iter::once((gone.len(), came.len())))
     {
         for text in &gone[i..pi] {
-            out.removed_words += words(text);
+            out.removed_words += words(text).len() as u64;
             out.paragraphs.push(Paragraph::Removed {
                 text: (*text).to_owned(),
             });
         }
         for text in &came[j..pj] {
-            out.added_words += words(text);
+            out.added_words += words(text).len() as u64;
             out.paragraphs.push(Paragraph::Added {
                 text: (*text).to_owned(),
             });
         }
         if pi < gone.len() && pj < came.len() {
-            let pieces = word_pieces(gone[pi], came[pj]);
-            for p in &pieces {
-                match p.change {
-                    Change::Added => out.added_words += words(&p.text),
-                    Change::Removed => out.removed_words += words(&p.text),
-                    Change::Same => {}
-                }
-            }
-            out.paragraphs.push(Paragraph::Changed { pieces });
+            let r = rewrite(gone[pi], came[pj], work);
+            out.removed_words += touched(&words(gone[pi]), &r.gone);
+            out.added_words += touched(&words(came[pj]), &r.came);
+            out.paragraphs.push(Paragraph::Changed { pieces: r.pieces });
         }
         (i, j) = (pi + 1, pj + 1);
     }
 }
 
+/// How many of `words` (byte ranges, in order) any of `changed` (byte
+/// ranges, in order, apart) touches.
+fn touched(words: &[Range<usize>], changed: &[Range<usize>]) -> u64 {
+    let mut at = 0;
+    let mut out = 0;
+    for w in words {
+        while at < changed.len() && changed[at].end <= w.start {
+            at += 1;
+        }
+        if at < changed.len() && changed[at].start < w.end {
+            out += 1;
+        }
+    }
+    out
+}
+
 /// The pairs `(gone, came)` of paragraphs that read alike, in order and
 /// as many as can be: the longest common run where "alike" stands for
 /// "equal". A run too large for that is paired in order instead, each
-/// paragraph with the one at its place when they read alike.
-fn matches(gone: &[&str], came: &[&str]) -> Vec<(usize, usize)> {
+/// paragraph with the one at its place when they read alike. Each pair
+/// weighed costs `work` the words of its smaller side; once `work` is
+/// spent, no other pair reads alike.
+fn matches(gone: &[&str], came: &[&str], work: &mut usize) -> Vec<(usize, usize)> {
     if gone.is_empty() || came.is_empty() {
         return Vec::new();
     }
-    let gone_bags: Vec<_> = gone.iter().map(|p| bag(p)).collect();
-    let came_bags: Vec<_> = came.iter().map(|p| bag(p)).collect();
-    let alike = |i: usize, j: usize| similar(&gone_bags[i], &came_bags[j]);
+    let gone_bags: Vec<_> = gone.iter().map(|p| Bag::of(p)).collect();
+    let came_bags: Vec<_> = came.iter().map(|p| Bag::of(p)).collect();
+    let mut alike = |i: usize, j: usize| match (&gone_bags[i], &came_bags[j]) {
+        (Some(a), Some(b)) => a.alike(b, work),
+        _ => false,
+    };
     let (n, m) = (gone.len(), came.len());
     if n.saturating_mul(m) > MAX_PAIRED {
         return (0..n.min(m))
@@ -282,6 +373,14 @@ fn matches(gone: &[&str], came: &[&str]) -> Vec<(usize, usize)> {
             .map(|i| (i, i))
             .collect();
     }
+    // Each pair weighed once: `is[i * m + j]`, gone[i] reads like came[j].
+    let mut is = vec![false; n * m];
+    for i in 0..n {
+        for j in 0..m {
+            is[i * m + j] = alike(i, j);
+        }
+    }
+    let alike = |i: usize, j: usize| is[i * m + j];
     // best[i][j]: most pairs among gone[i..] and came[j..].
     let mut best = vec![vec![0u32; m + 1]; n + 1];
     for i in (0..n).rev() {
@@ -309,29 +408,57 @@ fn matches(gone: &[&str], came: &[&str]) -> Vec<(usize, usize)> {
     pairs
 }
 
-/// The words of a paragraph with how often each comes, lowercased.
-fn bag(text: &str) -> HashMap<String, u32> {
-    let mut out = HashMap::new();
-    for t in tokens(text) {
-        if t.chars().any(char::is_alphanumeric) {
-            *out.entry(t.to_lowercase()).or_insert(0) += 1;
-        }
-    }
-    out
+/// The words of a paragraph with how often each comes, lowercased, and
+/// how many there are in all (counted once, not at every weighing).
+struct Bag {
+    words: HashMap<String, u32>,
+    total: u32,
 }
 
-/// Whether two paragraphs share at least [`SIMILAR`] of their words.
-fn similar(a: &HashMap<String, u32>, b: &HashMap<String, u32>) -> bool {
-    let total: u32 = a.values().sum::<u32>() + b.values().sum::<u32>();
-    if total == 0 {
-        return false;
+impl Bag {
+    /// The bag of paragraph `text`, or none when it has more than
+    /// [`MAX_TOKENS`] tokens: so long a paragraph is never weighed.
+    fn of(text: &str) -> Option<Self> {
+        let mut words = HashMap::new();
+        let mut total = 0u32;
+        for (seen, t) in token_iter(text).enumerate() {
+            if seen >= MAX_TOKENS {
+                return None;
+            }
+            if t.chars().any(char::is_alphanumeric) {
+                *words.entry(t.to_lowercase()).or_insert(0) += 1;
+                total += 1;
+            }
+        }
+        Some(Self { words, total })
     }
-    let (small, large) = if a.len() <= b.len() { (a, b) } else { (b, a) };
-    let common: u32 = small
-        .iter()
-        .map(|(w, c)| (*c).min(large.get(w).copied().unwrap_or(0)))
-        .sum();
-    f64::from(2 * common) >= SIMILAR * f64::from(total)
+
+    /// Whether the two paragraphs share at least [`SIMILAR`] of their
+    /// words. Two bags too far apart in size can't, and are told so at
+    /// once; otherwise the smaller is walked, at the cost of its words in
+    /// `work`, and with too little left they don't read alike.
+    fn alike(&self, other: &Self, work: &mut usize) -> bool {
+        let total = f64::from(self.total) + f64::from(other.total);
+        let most = f64::from(self.total.min(other.total));
+        if total == 0.0 || 2.0 * most < SIMILAR * total {
+            return false;
+        }
+        let (small, large) = if self.words.len() <= other.words.len() {
+            (self, other)
+        } else {
+            (other, self)
+        };
+        match work.checked_sub(small.words.len()) {
+            Some(left) => *work = left,
+            None => return false,
+        }
+        let common: u32 = small
+            .words
+            .iter()
+            .map(|(w, c)| (*c).min(large.words.get(w).copied().unwrap_or(0)))
+            .sum();
+        2.0 * f64::from(common) >= SIMILAR * total
+    }
 }
 
 /// Whether `c` goes with the letter before it: a combining accent, as in
@@ -361,8 +488,9 @@ enum Class {
 
 /// A text cut into tokens that put together give it back: words, runs of
 /// blank space, and every other character on its own (a Chinese or
-/// Japanese character counts as a word of its own).
-pub(crate) fn tokens(text: &str) -> Vec<&str> {
+/// Japanese character counts as a word of its own). One at a time, so a
+/// caller can stop counting them early.
+fn token_iter(text: &str) -> impl Iterator<Item = &str> {
     let class = |c: char| {
         if crate::manuscript::spaceless(c) {
             Class::Alone
@@ -374,56 +502,124 @@ pub(crate) fn tokens(text: &str) -> Vec<&str> {
             Class::Alone
         }
     };
-    let mut out = Vec::new();
-    let mut start = 0;
-    let mut last: Option<Class> = None;
-    for (at, c) in text.char_indices() {
-        let mut now = class(c);
-        if now == Class::Alone && combining(c) && last == Some(Class::Word) {
-            now = Class::Word;
+    let mut chars = text.char_indices().peekable();
+    std::iter::from_fn(move || {
+        let (start, first) = chars.next()?;
+        let mut last = class(first);
+        while let Some(&(at, c)) = chars.peek() {
+            let mut now = class(c);
+            if now == Class::Alone && combining(c) && last == Class::Word {
+                now = Class::Word;
+            }
+            let joins = matches!(
+                (last, now),
+                (Class::Word, Class::Word) | (Class::Space, Class::Space)
+            );
+            if !joins {
+                return Some(&text[start..at]);
+            }
+            last = now;
+            chars.next();
         }
-        let joins = matches!(
-            (last, now),
-            (Some(Class::Word), Class::Word) | (Some(Class::Space), Class::Space)
-        );
-        if !joins && at > start {
-            out.push(&text[start..at]);
-            start = at;
-        }
-        last = Some(now);
+        Some(&text[start..])
+    })
+}
+
+/// [`token_iter`] all at once.
+#[cfg(test)]
+pub(crate) fn tokens(text: &str) -> Vec<&str> {
+    token_iter(text).collect()
+}
+
+/// One paragraph rewritten, lined up: its pieces, and the byte ranges of
+/// the old text that went (`gone`) and of the new text that came
+/// (`came`), in order and apart, for counting the words they touch.
+struct Rewrite {
+    pieces: Vec<Piece>,
+    gone: Vec<Range<usize>>,
+    came: Vec<Range<usize>>,
+}
+
+/// Adds `at` to the ranges in `out`, joined to the last one when it
+/// follows it at once.
+fn note_range(out: &mut Vec<Range<usize>>, at: Range<usize>) {
+    match out.last_mut() {
+        Some(last) if last.end == at.start => last.end = at.end,
+        _ => out.push(at),
     }
-    if start < text.len() {
-        out.push(&text[start..]);
-    }
-    out
 }
 
 /// The words of `before` and `after`, one paragraph rewritten, lined up:
-/// stretches kept, removed and added, in order. A blank between two
-/// changes goes with them, so "a b" replaced by "c d" reads as one
-/// stretch out and one in, not four pieces.
-fn word_pieces(before: &str, after: &str) -> Vec<Piece> {
-    let (a, b) = (tokens(before), tokens(after));
-    let mut raw: Vec<(Change, &str)> = Vec::with_capacity(a.len() + b.len());
-    let (mut i, mut j) = (0, 0);
-    for step in steps(&a, &b, MAX_EDITS) {
+/// stretches kept, removed and added, in order, taking at most
+/// [`PAIR_WORK`] of the steps left in `work`. A blank between two changes
+/// goes with them, so "a b" replaced by "c d" reads as one stretch out and
+/// one in, not four pieces. A side with more than [`MAX_TOKENS`] tokens is
+/// not cut up at all: the whole text went and the whole text came.
+fn rewrite(before: &str, after: &str, work: &mut usize) -> Rewrite {
+    let cut = |text| {
+        let t: Vec<&str> = token_iter(text).take(MAX_TOKENS + 1).collect();
+        (t.len() <= MAX_TOKENS).then_some(t)
+    };
+    let (Some(a), Some(b)) = (cut(before), cut(after)) else {
+        return Rewrite {
+            pieces: vec![
+                Piece {
+                    change: Change::Removed,
+                    text: before.to_owned(),
+                },
+                Piece {
+                    change: Change::Added,
+                    text: after.to_owned(),
+                },
+            ],
+            // The whole of each side, as the one range changed.
+            gone: std::iter::once(0..before.len()).collect(),
+            came: std::iter::once(0..after.len()).collect(),
+        };
+    };
+    let (na, nb) = numbered(&a, &b);
+    let mut mine = (*work).min(PAIR_WORK);
+    let had = mine;
+    let lined = steps(&na, &nb, MAX_EDITS, &mut mine);
+    *work -= had - mine;
+    let mut raw: Vec<(Change, &str)> = Vec::with_capacity(lined.len());
+    let (mut gone, mut came) = (Vec::new(), Vec::new());
+    let (mut i, mut j, mut at_a, mut at_b) = (0, 0, 0, 0);
+    for step in lined {
         match step {
             Step::Keep => {
                 raw.push((Change::Same, a[i]));
+                at_a += a[i].len();
+                at_b += b[j].len();
                 i += 1;
                 j += 1;
             }
             Step::Drop => {
                 raw.push((Change::Removed, a[i]));
+                note_range(&mut gone, at_a..at_a + a[i].len());
+                at_a += a[i].len();
                 i += 1;
             }
             Step::Add => {
                 raw.push((Change::Added, b[j]));
+                note_range(&mut came, at_b..at_b + b[j].len());
+                at_b += b[j].len();
                 j += 1;
             }
         }
     }
-    // A kept blank between two changes joins both sides of the change.
+    Rewrite {
+        pieces: pieces(&raw),
+        gone,
+        came,
+    }
+}
+
+/// The tokens of a rewritten paragraph, each kept, removed or added, put
+/// together in pieces: a kept blank between two changes joins both sides
+/// of the change, and inside each run of changes what went comes first,
+/// then what came.
+fn pieces(raw: &[(Change, &str)]) -> Vec<Piece> {
     let mut joined: Vec<(Change, &str)> = Vec::with_capacity(raw.len());
     for (at, &(change, text)) in raw.iter().enumerate() {
         let between = change == Change::Same
@@ -438,7 +634,6 @@ fn word_pieces(before: &str, after: &str) -> Vec<Piece> {
             joined.push((change, text));
         }
     }
-    // Inside each run of changes, what went first, then what came.
     let mut out: Vec<Piece> = Vec::new();
     let mut run: (String, String) = (String::new(), String::new());
     let flush = |run: &mut (String, String), out: &mut Vec<Piece>| {
@@ -518,7 +713,7 @@ mod tests {
             ("a", "b", 2),
         ] {
             let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
-            let s = steps(&a, &b, MAX_EDITS);
+            let s = steps(&a, &b, MAX_EDITS, &mut { usize::MAX });
             assert_eq!(rebuilt(&a, &b, &s), (a.clone(), b.clone()));
             assert_eq!(edits(&s), fewest, "{a:?} → {b:?}");
         }
@@ -528,7 +723,7 @@ mod tests {
     fn past_the_limit_the_middle_is_taken_out_and_written_anew() {
         let a: Vec<char> = "xabcdefy".chars().collect();
         let b: Vec<char> = "xbadcfey".chars().collect();
-        let s = steps(&a, &b, 2);
+        let s = steps(&a, &b, 2, &mut { usize::MAX });
         assert_eq!(rebuilt(&a, &b, &s), (a.clone(), b.clone()));
         // The common start and end stay; the six in between go and come.
         assert_eq!(s.first(), Some(&Step::Keep));
@@ -561,6 +756,12 @@ mod tests {
     }
 
     /// The comparison's paragraphs as short labels, for tests.
+    /// The paragraphs of a side made in the test, borrowed as the
+    /// comparison takes them.
+    fn borrowed(side: &[String]) -> Vec<&str> {
+        side.iter().map(String::as_str).collect()
+    }
+
     fn labels(c: &Comparison) -> Vec<String> {
         c.paragraphs
             .iter()
@@ -583,9 +784,23 @@ mod tests {
             .collect()
     }
 
-    /// Words as spaces split them, for tests.
-    fn count(text: &str) -> u64 {
-        text.split_whitespace().count() as u64
+    /// Words as spaces split them, each as its byte range, for tests.
+    fn count(text: &str) -> Vec<Range<usize>> {
+        let mut out = Vec::new();
+        let mut start = None;
+        for (at, c) in text
+            .char_indices()
+            .chain(std::iter::once((text.len(), ' ')))
+        {
+            if c.is_whitespace() {
+                if let Some(from) = start.take() {
+                    out.push(from..at);
+                }
+            } else if start.is_none() {
+                start = Some(at);
+            }
+        }
+        out
     }
 
     #[test]
@@ -656,13 +871,116 @@ mod tests {
         // No word in common anywhere: every paragraph goes and comes.
         let before: Vec<String> = (0..3_000).map(|i| format!("antes a{i}")).collect();
         let after: Vec<String> = (0..3_000).map(|i| format!("depois b{i}")).collect();
-        let (b, a): (Vec<&str>, Vec<&str>) = (
-            before.iter().map(String::as_str).collect(),
-            after.iter().map(String::as_str).collect(),
-        );
+        let (b, a) = (borrowed(&before), borrowed(&after));
         let started = std::time::Instant::now();
         let c = compare(&b, &a, count);
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
         assert_eq!((c.removed_words, c.added_words), (6_000, 6_000));
+    }
+
+    #[test]
+    fn past_the_work_left_the_middle_is_taken_out_and_written_anew() {
+        let a: Vec<char> = "xabcdefy".chars().collect();
+        let b: Vec<char> = "xbadcfey".chars().collect();
+        let mut work = 3;
+        let s = steps(&a, &b, MAX_EDITS, &mut work);
+        assert_eq!(rebuilt(&a, &b, &s), (a.clone(), b.clone()));
+        assert_eq!(edits(&s), 12);
+        assert_eq!(work, 0);
+    }
+
+    #[test]
+    fn a_word_counts_as_changed_in_its_own_paragraph() {
+        // Inside a code block the manuscript counts no word, whichever
+        // piece of the block changed; in prose the same edit is one out
+        // and one in. The marks still show what changed.
+        let words = |t: &str| crate::manuscript::word_spans(t);
+        let code = compare(
+            &["```\nlet old = 1;\n```"],
+            &["```\nlet new = 1;\n```"],
+            words,
+        );
+        assert_eq!(labels(&code), ["~ ```\nlet [-old][+new] = 1;\n```"]);
+        assert_eq!((code.added_words, code.removed_words), (0, 0));
+        let prose = compare(&["let old = 1;"], &["let new = 1;"], words);
+        assert_eq!((prose.added_words, prose.removed_words), (1, 1));
+        // A word changed in part ("e-mail" to "e-mails") is one word.
+        let part = compare(&["mande o e-mail hoje"], &["mande os e-mails hoje"], words);
+        assert_eq!((part.added_words, part.removed_words), (2, 2));
+    }
+
+    #[test]
+    fn only_the_words_a_change_touches_are_counted() {
+        assert_eq!(
+            touched(&[0..3, 4..7, 8..11], std::slice::from_ref(&(5..6))),
+            1
+        );
+        assert_eq!(
+            touched(&[0..3, 4..7, 8..11], std::slice::from_ref(&(2..9))),
+            3
+        );
+        assert_eq!(touched(&[0..3, 4..7], std::slice::from_ref(&(3..4))), 0);
+        assert_eq!(touched(&[], std::slice::from_ref(&(0..9))), 0);
+    }
+
+    #[test]
+    fn a_huge_paragraph_beside_many_small_ones_answers_at_once() {
+        // One paragraph of many distinct words against ten thousand short
+        // ones: told apart by their sizes, not weighed one by one.
+        let big: String = (0..30_000).map(|i| format!("w{i} ")).collect();
+        let small = vec!["z"; 10_000];
+        let started = std::time::Instant::now();
+        let c = compare(&[big.as_str()], &small, count);
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        assert_eq!((c.removed_words, c.added_words), (30_000, 10_000));
+    }
+
+    #[test]
+    fn paragraphs_too_long_to_weigh_go_and_come_whole() {
+        // Two long paragraphs sharing one word: each has more tokens than
+        // are ever lined up, so each stays whole, cut into no tokens.
+        let mut before = String::from("a ");
+        before.push_str(&"!".repeat(MAX_TOKENS * 2));
+        before.push_str(" cat");
+        let mut after = String::from("a ");
+        after.push_str(&"?".repeat(MAX_TOKENS * 2));
+        after.push_str(" dog");
+        let c = compare(&[before.as_str()], &[after.as_str()], count);
+        assert_eq!(c.paragraphs.len(), 2);
+        assert!(matches!(&c.paragraphs[0], Paragraph::Removed { .. }));
+        assert!(matches!(&c.paragraphs[1], Paragraph::Added { .. }));
+        // Lined up directly, the pair is given whole as well.
+        let mut work = WORK;
+        let r = rewrite(&before, &after, &mut work);
+        assert_eq!(r.pieces.len(), 2);
+        assert_eq!(
+            (r.gone.as_slice(), r.came.as_slice()),
+            (
+                std::slice::from_ref(&(0..before.len())),
+                std::slice::from_ref(&(0..after.len()))
+            )
+        );
+        assert_eq!(work, WORK);
+    }
+
+    #[test]
+    fn weighing_many_alike_sized_paragraphs_stops_at_the_work_allowed() {
+        // A hundred paragraphs against a hundred, each of thousands of
+        // words, none in common: weighing every pair would take far more
+        // than the comparison may, so it stops and shows them whole.
+        let side = |p: char| -> Vec<String> {
+            (0..100)
+                .map(|i| (0..5_000).map(|k| format!("{p}{i}x{k} ")).collect())
+                .collect()
+        };
+        let (before, after) = (side('a'), side('b'));
+        let (b, a) = (borrowed(&before), borrowed(&after));
+        let mut work = WORK;
+        assert!(matches(&b, &a, &mut work).is_empty());
+        assert!(work < 5_000, "the work allowed was spent: {work} left");
+        let started = std::time::Instant::now();
+        let c = compare(&b, &a, count);
+        assert!(started.elapsed() < std::time::Duration::from_secs(20));
+        assert_eq!((c.removed_words, c.added_words), (500_000, 500_000));
     }
 }

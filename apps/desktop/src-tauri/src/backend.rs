@@ -144,6 +144,8 @@ fn version_refused(why: qn_core::VersionRefusal) -> Msg {
             .number("megabytes", (qn_core::MAX_VERSION_BYTES / MIB) as u64),
         R::NoRoom => Msg::new("version_no_room")
             .number("megabytes", (qn_core::MAX_VERSIONS_BYTES / MIB) as u64),
+        R::NoSyncRoom => Msg::new("version_no_sync_room")
+            .number("megabytes", (qn_core::MAX_MANUSCRIPT_HISTORY / MIB) as u64),
         R::Empty => Msg::new("version_empty"),
     }
 }
@@ -1792,10 +1794,13 @@ mod tests {
         assert_eq!(full.number_param("count"), Some(50));
         let large = user_error(CoreError::ManuscriptVersion(R::TooLarge));
         assert_eq!(large.code, "version_too_large");
-        assert_eq!(large.number_param("megabytes"), Some(4));
+        assert_eq!(large.number_param("megabytes"), Some(2));
         let room = user_error(CoreError::ManuscriptVersion(R::NoRoom));
         assert_eq!(room.code, "version_no_room");
-        assert_eq!(room.number_param("megabytes"), Some(32));
+        assert_eq!(room.number_param("megabytes"), Some(6));
+        let sync = user_error(CoreError::ManuscriptVersion(R::NoSyncRoom));
+        assert_eq!(sync.code, "version_no_sync_room");
+        assert_eq!(sync.number_param("megabytes"), Some(7));
         assert_eq!(
             user_error(CoreError::ManuscriptVersion(R::Empty)).code,
             "version_empty"

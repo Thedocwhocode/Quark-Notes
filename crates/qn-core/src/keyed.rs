@@ -426,8 +426,19 @@ impl Workspace {
         id: &str,
         ops: &[N::Op],
     ) -> Result<Option<NoteSummary>> {
+        self.apply_keyed_kept_with::<N>(id, ops, None)
+    }
+
+    /// Like `apply_keyed_kept`, with `also` written in the same
+    /// transaction as the change (see `after_change_kept_with`).
+    pub(crate) fn apply_keyed_kept_with<N: KeyedNote>(
+        &mut self,
+        id: &str,
+        ops: &[N::Op],
+        also: Option<&crate::workspace::StoreHook<'_>>,
+    ) -> Result<Option<NoteSummary>> {
         let update = self.keyed_update::<N>(id, ops)?;
-        self.after_change_kept(id, update)
+        self.after_change_kept_with(id, update, also)
     }
 
     /// The one change `ops` make to keyed note `id`, checked in order and

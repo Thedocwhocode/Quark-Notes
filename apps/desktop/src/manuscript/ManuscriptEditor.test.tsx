@@ -18,6 +18,7 @@ import { findDialog } from "../test/dialog";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
 import type { Comparison, ManuscriptOp, ManuscriptView, NoteSummary } from "../lib/types";
+import { noteSaves } from "../lib/noteSaves";
 
 /** A thesis of three sections: a chapter with a goal, a section under it,
  * and a chapter whose note is in the trash. */
@@ -309,12 +310,54 @@ describe("manuscript note editor", () => {
   });
 
   it("keeps the version dialog open with the reason when the vault refuses it", async () => {
-    const refused = { code: "version_no_room", params: { megabytes: 32 } };
+    const refused = { code: "version_no_room", params: { megabytes: 6 } };
     show({ manuscriptSaveVersion: vi.fn(() => Promise.reject(refused)) });
     await press("Guardar versão");
     const dialog = await findDialog("Guardar versão");
     fireEvent.click(within(dialog).getByShadowRole("button", { name: "Guardar" }));
-    expect(await within(dialog).findByShadowText(/já somam 32 MB/)).toBeTruthy();
+    expect(await within(dialog).findByShadowText(/passarem do limite de 6 MB/)).toBeTruthy();
+  });
+
+  it("waits for a chapter's typing still on its way before keeping a version", async () => {
+    const manuscriptSaveVersion = vi.fn(() => Promise.resolve({ summary, skipped: 0 }));
+    // An editor closed on chapter "n1" left its last typing saving.
+    let land: () => void = () => {};
+    const landed = new Promise<void>((resolve) => (land = resolve));
+    const saver = { pending: true, flush: () => landed };
+    noteSaves.join("n1", saver);
+    show({ manuscriptSaveVersion });
+    await press("Guardar versão");
+    const dialog = await findDialog("Guardar versão");
+    fireEvent.click(within(dialog).getByShadowRole("button", { name: "Guardar" }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(manuscriptSaveVersion).not.toHaveBeenCalled();
+    saver.pending = false;
+    land();
+    await waitFor(() => expect(manuscriptSaveVersion).toHaveBeenCalled());
+  });
+
+  it("keeps no version or export while a chapter's typing was refused, until its notice is closed", async () => {
+    const manuscriptSaveVersion = vi.fn(() => Promise.resolve({ summary, skipped: 0 }));
+    const manuscriptSave = vi.fn(() => Promise.resolve({ path: "/tmp/Tese.md", skipped: 0 }));
+    // The chapter's editor is long closed: only the logbook remembers.
+    noteSaves.refuse("n1");
+    show({ manuscriptSaveVersion, manuscriptSave });
+    const notice = await screen.findByShadowText(/digitada em Introdução não foi salva/);
+    await press("Exportar .md");
+    expect(await screen.findByShadowText(/Uma alteração num capítulo não foi salva/)).toBeTruthy();
+    expect(manuscriptSave).not.toHaveBeenCalled();
+    await press("Guardar versão");
+    const dialog = await findDialog("Guardar versão");
+    fireEvent.click(within(dialog).getByShadowRole("button", { name: "Guardar" }));
+    expect(await within(dialog).findByShadowText(/Uma alteração num capítulo não foi salva/)).toBeTruthy();
+    expect(manuscriptSaveVersion).not.toHaveBeenCalled();
+    // Closing the chapter's notice says it was seen: a version goes now.
+    const alert = notice.closest("[role=alert]") as HTMLElement;
+    fireEvent.click(within(alert).getByShadowRole("button", { name: "Fechar" }));
+    await waitFor(() => expect(screen.queryByShadowText(/digitada em Introdução/)).toBeNull());
+    expect(noteSaves.refused("n1")).toBe(false);
+    fireEvent.click(within(dialog).getByShadowRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(manuscriptSaveVersion).toHaveBeenCalled());
   });
 
   it("keeps no version while a change on screen is refused", async () => {

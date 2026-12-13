@@ -185,6 +185,7 @@
   "retraction_already_downloading": "The retraction database is already downloading.",
   "version_full": "The manuscript already has {{count}} versions, the limit. Delete one to keep another.",
   "version_too_large": "The text is over {{megabytes}} MB and does not fit in a version.",
-  "version_no_room": "This manuscript's versions already add up to {{megabytes}} MB. Delete one to keep another.",
+  "version_no_room": "Keeping this version would take this manuscript's versions past the {{megabytes}} MB limit. Delete one to keep another.",
+  "version_no_sync_room": "With this version the manuscript would pass {{megabytes}} MB, too large to sync. Delete a version to keep another.",
   "version_empty": "The manuscript has no text to keep in a version."
 }

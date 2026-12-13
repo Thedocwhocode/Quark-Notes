@@ -9,7 +9,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { MutableRefObject } from "react";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { NoteTextQueue, useRemoteText, type StoredText } from "./syncedText";
+import { NoteTextQueue, textQueue, useRemoteText, type StoredText } from "./syncedText";
 import type { EditQueue } from "./edits";
 import { noteSaves } from "../lib/noteSaves";
 
@@ -37,6 +37,19 @@ describe("text queue in the save logbook", () => {
     q.push([]);
     expect(noteSaves.version("n1")).toBe(1);
     q.release();
+  });
+
+  it("marks a refused save in the logbook, kept after the editor closes", async () => {
+    const onFail = vi.fn();
+    const q = textQueue("n1", () => Promise.reject(new Error("refused")), { current: "b" }, vi.fn(), onFail);
+    q.push([{ from: 0, to: 0, insert: "a" }]);
+    q.release();
+    await noteSaves.settle("n1");
+    await waitFor(() => expect(onFail).toHaveBeenCalled());
+    expect(noteSaves.refused("n1")).toBe(true);
+    // Only the person clears it.
+    noteSaves.discard("n1");
+    expect(noteSaves.refused("n1")).toBe(false);
   });
 });
 

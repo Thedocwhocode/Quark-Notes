@@ -18,11 +18,12 @@
 // pages; the binder holds the tabbed dividers in order, with the target
 // page count pencilled on each, and the photocopier copies the sheaves in
 // binder order into one bound volume.
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { Alert, Button, Icon, IconButton, Progress, Tooltip } from "../ui";
 import { isAppMessage, useT } from "../i18n";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
+import { noteSaves } from "../lib/noteSaves";
 import { newId } from "../lib/newId";
 import { useOrderedView, type KeyedEditorProps } from "../lib/useOrderedView";
 import type { ManuscriptOp, ManuscriptSection, ManuscriptView } from "../lib/types";
@@ -75,12 +76,21 @@ export function ManuscriptEditor({
   const [skipped, setSkipped] = useState(0);
 
   const have = useMemo(() => new Set(view?.sections.map((s) => s.note)), [view]);
+  // The chapters whose typing the vault refused, the editor since closed
+  // perhaps (see `textQueue`): their notes' ids, one a line, so the value
+  // stays the same while nothing changes. Until the person acknowledges
+  // them, no version is kept and no export goes out without the text they
+  // believe kept.
+  const refusedChapters = useSyncExternalStore(noteSaves.subscribe, () =>
+    [...have].filter((n) => noteSaves.refused(n)).join("\n"),
+  );
 
   if (!view) return <NoteLoading error={error} label={t("manuscript:loading")} />;
 
   const name = (s: ManuscriptSection) => s.title || t("manuscript:untitled");
   const full = view.sections.length >= MAX_SECTIONS;
   const run = (op: ManuscriptOp | null) => op && write([op]);
+  const refusedNotes = refusedChapters ? refusedChapters.split("\n") : [];
 
   /** Writes a chapter titled `title` as a new text note once every change
    * on screen is stored; the vault puts it after the last section it
@@ -103,13 +113,31 @@ export function ManuscriptEditor({
     return null;
   };
 
+  /** Resolves once every change on screen is stored and every chapter's
+   * typing has landed (an editor closed mid-save included): null, or why
+   * the text cannot be put together now (a change refused here, or in a
+   * chapter, not yet acknowledged). */
+  const stored = async (): Promise<string | null> => {
+    if (!(await flush())) return t("manuscript:export_refused");
+    const chapters = [...have];
+    await Promise.all(chapters.map((n) => noteSaves.settle(n)));
+    const left = chapters.filter((n) => noteSaves.refused(n)).length;
+    return left > 0 ? t("manuscript:chapter_refused_block", { count: left }) : null;
+  };
+
   /** Writes the manuscript, put together, to the Downloads folder once
-   * every change is stored; a refused change not yet discarded stops it. */
+   * every change is stored; a refused change not yet discarded, here or in
+   * a chapter, stops it. */
   const exportMd = async () => {
     setSaved(null);
     setSkipped(0);
+    const blocked = await stored();
+    if (blocked) {
+      setSaved({ kind: "error", text: blocked });
+      return;
+    }
     setSaved(
-      await exportStored(flush, t("manuscript:export_refused"), async () => {
+      await exportStored(async () => true, "", async () => {
         const r = await api.manuscriptSave(noteId);
         setSkipped(r.skipped);
         return r.path;
@@ -171,6 +199,16 @@ export function ManuscriptEditor({
         refusedText={t("manuscript:refused")}
         onDiscard={() => void discard()}
        stale={stale} onReload={() => void reload()} />
+      {refusedNotes.length > 0 && (
+        <Alert severity="warning" onClose={() => refusedNotes.forEach((n) => noteSaves.discard(n))}>
+          {t("manuscript:chapter_refused", {
+            names: view.sections
+              .filter((s) => refusedNotes.includes(s.note))
+              .map(name)
+              .join(", "),
+          })}
+        </Alert>
+      )}
       <ExportNotice result={saved} onClose={() => setSaved(null)} />
       {saved?.kind === "saved" && skipped > 0 && (
         <Alert severity="warning" onClose={() => setSkipped(0)}>
@@ -200,7 +238,7 @@ export function ManuscriptEditor({
             ))}
           </ol>
         )}
-        <Versions noteId={noteId} versions={view.versions} readOnly={readOnly} flush={flush} write={write} reload={reload} onSummary={onSummary} />
+        <Versions noteId={noteId} versions={view.versions} readOnly={readOnly} stored={stored} write={write} reload={reload} onSummary={onSummary} />
       </div>
       <p className="qn-mx-count">{t("manuscript:count_sections", { count: view.sections.length })}</p>
       <GoalDialog

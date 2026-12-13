@@ -76,10 +76,10 @@ pub use library::{
     STUDY_KEY, TITLE_FROM_FILE,
 };
 pub use manuscript::{
-    MAX_DEPTH, MAX_MANUSCRIPT_OPS, MAX_MANUSCRIPT_SECTIONS, MAX_MANUSCRIPT_TITLE,
-    MAX_MANUSCRIPT_VERSIONS, MAX_VERSION_BYTES, MAX_VERSION_NAME, MAX_VERSIONS_BYTES,
-    MAX_WORD_GOAL, ManuscriptExport, ManuscriptOp, ManuscriptSection, ManuscriptVersion,
-    ManuscriptView, SectionState, VersionRefusal, VersionSaved, word_count,
+    MAX_DEPTH, MAX_MANUSCRIPT_HISTORY, MAX_MANUSCRIPT_OPS, MAX_MANUSCRIPT_SECTIONS,
+    MAX_MANUSCRIPT_TITLE, MAX_MANUSCRIPT_VERSIONS, MAX_VERSION_BYTES, MAX_VERSION_NAME,
+    MAX_VERSIONS_BYTES, MAX_WORD_GOAL, ManuscriptExport, ManuscriptOp, ManuscriptSection,
+    ManuscriptVersion, ManuscriptView, SectionState, VersionRefusal, VersionSaved, word_count,
 };
 pub use matrix::{
     MAX_MATRIX_CELL, MAX_MATRIX_COLUMNS, MAX_MATRIX_OPS, MAX_MATRIX_ROWS, MAX_MATRIX_TITLE,

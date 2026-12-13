@@ -17,6 +17,8 @@
   "export_hint": "按顺序把各章合成一个 Markdown 文件，保存到“下载”文件夹",
   "export_refused": "有一项更改被拒绝。关闭提示以回到已保存的书稿，然后再试一次。",
   "refused": "有一项更改没有保存。关闭此提示以按已保存的样子重新读取书稿并继续。",
+  "chapter_refused": "在 {{names}} 中输入的修改未能保存。请打开该章节核对文本，然后关闭此提示。",
+  "chapter_refused_block_other": "{{count}} 个章节的修改未能保存。请先核对并关闭相关提示。",
   "skipped_other": "{{count}} 个部分没有进入文件：其笔记在回收站中、已不存在或不是文本笔记。",
   "words_other": "{{n}} 字",
   "goal_of": "目标 {{goal}}（{{pct}}%）",

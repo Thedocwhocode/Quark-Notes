@@ -182,6 +182,7 @@
   "retraction_already_downloading": "撤稿数据库已在下载中。",
   "version_full": "书稿已有 {{count}} 个版本，已达上限。请删除一个版本后再保存新的版本。",
   "version_too_large": "文本超过 {{megabytes}} MB，无法保存为版本。",
-  "version_no_room": "这部书稿的版本合计已达 {{megabytes}} MB。请删除某个版本后再保存新的版本。",
+  "version_no_room": "保存这个版本会让这部书稿的版本超过 {{megabytes}} MB 的上限。请删除某个版本后再保存新的版本。",
+  "version_no_sync_room": "加上这个版本，书稿将超过 {{megabytes}} MB，过大而无法同步。请删除某个版本后再保存新的版本。",
   "version_empty": "书稿没有可保存为版本的文本。"
 }

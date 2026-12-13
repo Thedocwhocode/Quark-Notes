@@ -82,7 +82,10 @@ export class NoteTextQueue extends EditQueue {
 /**
  * The queue that sends the editor's edits to note `noteId`, each batch on
  * the version in `base` (updated with the version each save returns). A
- * failed save calls `onFail`, which should read the note again.
+ * failed save is marked in the note's logbook (`noteSaves.refuse`), so a
+ * manuscript keeping a version of this chapter waits until the person
+ * acknowledges it, even once this editor is closed; then it calls
+ * `onFail`, which should read the note again.
  */
 export function textQueue(
   noteId: string,
@@ -98,7 +101,10 @@ export function textQueue(
       base.current = r.version;
       onSaved(r.note);
     },
-    onFail,
+    (e) => {
+      noteSaves.refuse(noteId);
+      onFail(e);
+    },
   );
 }
 

@@ -40,6 +40,7 @@
 //! from the note itself, so they are always current and never copied.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use crate::LeftNote;
 use crate::compare::Comparison;
@@ -62,11 +63,28 @@ const MAX_HEADING: usize = 6;
 pub const MAX_MANUSCRIPT_VERSIONS: usize = 50;
 /// Longest version name, in characters.
 pub const MAX_VERSION_NAME: usize = 120;
-/// Most text one version keeps, in bytes.
-pub const MAX_VERSION_BYTES: usize = 4 * 1024 * 1024;
+/// Most text one version keeps, in bytes: a long thesis is well under a
+/// mebibyte of Markdown.
+pub const MAX_VERSION_BYTES: usize = 2 * 1024 * 1024;
 /// Most text all the versions of a manuscript keep together, in bytes:
-/// every device that syncs the manuscript holds them all.
-pub const MAX_VERSIONS_BYTES: usize = 32 * 1024 * 1024;
+/// every device that syncs the manuscript holds them all, and the whole
+/// note must fit in one update to the server (see
+/// [`MAX_MANUSCRIPT_HISTORY`]).
+pub const MAX_VERSIONS_BYTES: usize = 6 * 1024 * 1024;
+/// Most bytes a manuscript note's whole history may take once a new
+/// version is in it. The sync server takes at most
+/// [`qn_sync_proto::MAX_UPDATE`] in one update, and a device that sets up
+/// sync sends each note's whole history as one (`Workspace::seed_sync`);
+/// a mebibyte stays free for the seal and for later changes. The history
+/// holds the versions kept and whatever older text was not forgotten yet,
+/// so it is measured, not worked out from [`MAX_VERSIONS_BYTES`].
+///
+/// These limits are checked on the device that keeps a version. Two
+/// devices that each keep one while apart can, once they sync, go past
+/// the count or the sizes: nothing already kept is dropped for it, every
+/// reader takes any number of versions, and no new version is kept until
+/// enough are deleted.
+pub const MAX_MANUSCRIPT_HISTORY: usize = qn_sync_proto::MAX_UPDATE - 1024 * 1024;
 
 /// Why a version was not kept, as the window explains it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,6 +95,9 @@ pub enum VersionRefusal {
     TooLarge,
     /// The versions kept and this one would pass [`MAX_VERSIONS_BYTES`].
     NoRoom,
+    /// The manuscript's history with this version would pass
+    /// [`MAX_MANUSCRIPT_HISTORY`]: too large to sync as one note.
+    NoSyncRoom,
     /// No section has text to keep.
     Empty,
 }
@@ -87,6 +108,7 @@ impl std::fmt::Display for VersionRefusal {
             Self::Full => "the manuscript keeps as many versions as it can",
             Self::TooLarge => "the text is too large for a version",
             Self::NoRoom => "the versions kept leave no room for this one",
+            Self::NoSyncRoom => "with this version the manuscript would be too large to sync",
             Self::Empty => "no section has text to keep",
         })
     }
@@ -321,6 +343,18 @@ struct Model {
     versions: HashMap<String, Version>,
     /// Ids of deleted versions, never reused.
     versions_gone: HashSet<String>,
+}
+
+/// Refuses a version of `body` when, with it, the manuscript's history
+/// (`history` bytes now, as one update) would pass
+/// [`MAX_MANUSCRIPT_HISTORY`]: the server could no longer take the note
+/// whole when a device sets up sync.
+fn check_sync_room(history: usize, body: &str) -> Result<()> {
+    // The body is kept as a JSON string, escapes included.
+    if history.saturating_add(json_str(body).len()) > MAX_MANUSCRIPT_HISTORY {
+        return Err(CoreError::ManuscriptVersion(VersionRefusal::NoSyncRoom));
+    }
+    Ok(())
 }
 
 impl Model {
@@ -684,38 +718,73 @@ fn counts_alone(c: char) -> bool {
     spaceless(c) && c.is_alphanumeric() && !matches!(c, '\u{FF9E}' | '\u{FF9F}')
 }
 
-/// The words of one run of non-blank characters: each CJK character on
-/// its own, plus each stretch between them that holds a letter or digit
-/// ("我爱Rust" is three words; "#" and "**" are none). A CJK mark is no
-/// word and starts no stretch.
-fn token_words(token: &str) -> u64 {
-    let mut words = 0u64;
-    let mut stretch = false;
-    for c in token.chars() {
+/// The words of one run of non-blank characters `run`, which starts at
+/// byte `from` of the text, each passed to `word` as its byte range: each
+/// CJK character on its own, plus each stretch between them that holds a
+/// letter or digit ("我爱Rust" is three words; "#" and "**" are none). A
+/// CJK mark is no word and starts no stretch.
+fn run_words(run: &str, from: usize, word: &mut impl FnMut(Range<usize>)) {
+    let mut stretch = 0;
+    let mut letters = false;
+    for (at, c) in run.char_indices() {
         if spaceless(c) {
             if counts_alone(c) {
-                words += 1 + u64::from(stretch);
-                stretch = false;
+                if letters {
+                    word(from + stretch..from + at);
+                }
+                let end = at + c.len_utf8();
+                word(from + at..from + end);
+                (stretch, letters) = (end, false);
             }
         } else if c.is_alphanumeric() {
-            stretch = true;
+            letters = true;
         }
     }
-    words + u64::from(stretch)
+    if letters {
+        word(from + stretch..from + run.len());
+    }
 }
 
-/// The words of a note's Quarkdown text, as a writer counts them for a
-/// goal: every run of non-blank characters holding a letter or digit,
-/// outside code, formula and math blocks, with each Chinese or Japanese
-/// character counted as one word (the unit the zh-CN screen calls 字).
-/// Marks alone ("#", "-", "**") are not words, and a heading's words
-/// count like any other.
+/// Every word of a note's Quarkdown text, as a writer counts them for a
+/// goal, passed in order to `word` as its byte range: every run of
+/// non-blank characters holding a letter or digit, outside code, formula
+/// and math blocks, with each Chinese or Japanese character counted as
+/// one word (the unit the zh-CN screen calls 字). Marks alone ("#", "-",
+/// "**") are not words, and a heading's words count like any other.
+fn each_word(text: &str, mut word: impl FnMut(Range<usize>)) {
+    let mut at = 0;
+    for (line, prose) in prose_lines(text) {
+        if prose {
+            let mut run: Option<usize> = None;
+            let ends = std::iter::once((line.len(), ' '));
+            for (i, c) in line.char_indices().chain(ends) {
+                if c.is_whitespace() {
+                    if let Some(start) = run.take() {
+                        run_words(&line[start..i], at + start, &mut word);
+                    }
+                } else if run.is_none() {
+                    run = Some(i);
+                }
+            }
+        }
+        at += line.len();
+    }
+}
+
+/// How many words a note's text holds (see [`each_word`]).
 pub fn word_count(text: &str) -> u64 {
-    prose_lines(text)
-        .filter(|(_, prose)| *prose)
-        .flat_map(|(line, _)| line.split_whitespace())
-        .map(token_words)
-        .sum()
+    let mut n = 0u64;
+    each_word(text, |_| n += 1);
+    n
+}
+
+/// The words of a text as [`word_count`] counts them, each as its byte
+/// range, in order: what a comparison needs to tell which words a change
+/// touched.
+pub(crate) fn word_spans(text: &str) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    each_word(text, |w| out.push(w));
+    out
 }
 
 /// `text` with every ATX heading outside code and math blocks moved
@@ -891,8 +960,10 @@ impl Workspace {
     /// one change, or none of them. A section may only be added for a
     /// text note not in the trash.
     /// A version is kept only through [`Self::manuscript_save_version`],
-    /// which puts the text together itself. A deleted version's text
-    /// leaves the manuscript's history right after (see
+    /// which puts the text together itself. A change to the versions
+    /// (renamed, deleted) counts as done once stored, like a version kept:
+    /// a title that could not be remade stays owed. A deleted version's
+    /// text then leaves the manuscript's history (see
     /// [`Self::forget_deleted_versions`]).
     pub fn manuscript_apply(&mut self, id: &str, ops: &[ManuscriptOp]) -> Result<NoteSummary> {
         if ops
@@ -902,37 +973,52 @@ impl Workspace {
             return Err(bad("a version is kept only from the manuscript itself"));
         }
         self.check_section_notes(ops)?;
-        let summary = self.apply_keyed::<Model>(id, ops)?;
-        if ops
+        let removes = ops
             .iter()
-            .any(|op| matches!(op, ManuscriptOp::RemoveVersion { .. }))
-        {
-            self.forget_deleted_versions(id);
+            .any(|op| matches!(op, ManuscriptOp::RemoveVersion { .. }));
+        let renames = ops
+            .iter()
+            .any(|op| matches!(op, ManuscriptOp::RenameVersion { .. }));
+        if !removes && !renames {
+            return self.apply_keyed::<Model>(id, ops);
         }
-        Ok(summary)
-    }
-
-    /// After a version is deleted: manuscript `id`'s history forgets its
-    /// text now, here and (for a manuscript of ours that syncs) on the
-    /// server at the next sync, as "Esquecer versões anteriores" does.
-    /// The deletion is stored already, so a failure here is not the
-    /// person's to see: the scrub stays owed and a later pass pays it.
-    fn forget_deleted_versions(&mut self, id: &str) {
-        let Err(e) = self.scrub_note_history(id, true) else {
-            return;
-        };
-        eprintln!("could not forget a deleted manuscript version yet: {e}");
-        let owed = self.server_history_ours(id).and_then(|fold| {
-            Ok(self.store.transaction(|st| {
+        let before = self.store.note(id)?.into();
+        // A deletion owes, in its own transaction, the scrub of this
+        // device's history and (for a manuscript of ours that syncs) the
+        // fold of the server's: a crash right after it never leaves the
+        // deleted text with nothing asking to forget it.
+        let fold = removes && self.server_history_ours(id)?;
+        let owe = |st: &qn_store::Store| -> qn_store::Result<()> {
+            if removes {
                 crate::history::owe_scrubs(st, [id])?;
                 if fold {
                     crate::history::owe_folds(st, [id])?;
                 }
-                Ok(())
-            })?)
+            }
+            Ok(())
+        };
+        let made = self.apply_keyed_kept_with::<Model>(id, ops, Some(&owe))?;
+        if removes {
+            self.forget_deleted_versions(id);
+        }
+        Ok(made.unwrap_or_else(|| self.summary_after_kept(id, before)))
+    }
+
+    /// After a version is deleted (its scrub already owed, see
+    /// [`Self::manuscript_apply`]): manuscript `id`'s history here
+    /// forgets its text now, and the debt is paid. The deletion is stored
+    /// already, so a failure here is not the person's to see: the debt
+    /// stays and a later pass pays it. The server's copy, for a manuscript
+    /// of ours that syncs, is folded at the next sync (the fold owed with
+    /// the deletion).
+    fn forget_deleted_versions(&mut self, id: &str) {
+        let paid = self.scrub_note_history(id, false).and_then(|()| {
+            Ok(self
+                .store
+                .transaction(|st| crate::history::scrubs_paid(st, [id]))?)
         });
-        if let Err(e) = owed {
-            eprintln!("could not note a manuscript's history as owed a scrub: {e}");
+        if let Err(e) = paid {
+            eprintln!("could not forget a deleted manuscript version yet, will try again: {e}");
         }
     }
 
@@ -946,13 +1032,23 @@ impl Workspace {
         name: &str,
     ) -> Result<VersionSaved> {
         let export = self.manuscript_export(id)?;
+        let name = name.trim();
+        // The limits a version is held to are checked first, so a refusal
+        // names the one passed; the check is made again with the change.
+        self.read_keyed::<Model>(id)?
+            .check_new_version(version, name, &export.text)?;
+        check_sync_room(self.doc(id)?.export_all()?.len(), &export.text)?;
+        let before = self.store.note(id)?.into();
         let op = ManuscriptOp::SaveVersion {
             id: version.to_owned(),
-            name: name.trim().to_owned(),
+            name: name.to_owned(),
             at: crate::now_ms(),
             body: export.text,
         };
-        let summary = self.apply_keyed::<Model>(id, std::slice::from_ref(&op))?;
+        // Kept once stored: a title that could not be remade stays owed,
+        // and the version is reported kept, since it is.
+        let made = self.apply_keyed_kept::<Model>(id, std::slice::from_ref(&op))?;
+        let summary = made.unwrap_or_else(|| self.summary_after_kept(id, before));
         Ok(VersionSaved {
             summary,
             skipped: export.skipped,
@@ -989,7 +1085,7 @@ impl Workspace {
         Ok(crate::compare::compare(
             &paragraphs(&a),
             &paragraphs(&b),
-            word_count,
+            word_spans,
         ))
     }
 
@@ -1436,6 +1532,16 @@ mod tests {
         (d, w, id)
     }
 
+    /// A manuscript whose one chapter holds a word that must not stay in
+    /// any history once the version keeping it is deleted.
+    fn manuscript_with_a_secret() -> (tempfile::TempDir, Workspace, String) {
+        let (d, mut w, id) = vault_with_a_manuscript();
+        let one = w.manuscript_add_chapter(&id, "a", "Um", 1).unwrap();
+        w.set_note_text(&one.id, "# Um\n\nRASCUNHOSECRETO\n")
+            .unwrap();
+        (d, w, id)
+    }
+
     #[test]
     fn a_chapter_stored_but_not_summarized_stays_linked() {
         let (_d, mut w, id) = vault_with_a_manuscript();
@@ -1772,10 +1878,7 @@ mod tests {
 
     #[test]
     fn a_deleted_version_leaves_the_manuscript_history() {
-        let (_d, mut w, id) = vault_with_a_manuscript();
-        let one = w.manuscript_add_chapter(&id, "a", "Um", 1).unwrap();
-        w.set_note_text(&one.id, "# Um\n\nRASCUNHOSECRETO\n")
-            .unwrap();
+        let (_d, mut w, id) = manuscript_with_a_secret();
         w.manuscript_save_version(&id, "v1", "Primeira").unwrap();
         let stored = crate::history::tests::stored_history;
         assert!(stored(&w, &id).contains("RASCUNHOSECRETO"));
@@ -1789,6 +1892,76 @@ mod tests {
                 .contains("RASCUNHOSECRETO")
         );
         assert!(w.manuscript_read(&id).unwrap().versions.is_empty());
+        // Forgotten, so the debt the deletion owed is paid.
+        assert!(w.store.meta(crate::history::NOTE_SCRUBS).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_version_change_stored_counts_as_done_when_the_title_fails() {
+        let (_d, mut w, id) = manuscript_with_a_secret();
+        // Kept: the title that could not be remade stays owed.
+        w.fail_summarize_of = Some(id.clone());
+        w.manuscript_save_version(&id, "v1", "Primeira").unwrap();
+        assert!(w.summaries_owed.contains(&id));
+        w.fail_summarize_of = Some(id.clone());
+        let rename = ManuscriptOp::RenameVersion {
+            id: "v1".into(),
+            name: "Qualificação".into(),
+        };
+        w.manuscript_apply(&id, &[rename]).unwrap();
+        assert_eq!(
+            w.manuscript_read(&id).unwrap().versions[0].name,
+            "Qualificação"
+        );
+        w.fail_summarize_of = Some(id.clone());
+        w.manuscript_apply(&id, &[ManuscriptOp::RemoveVersion { id: "v1".into() }])
+            .unwrap();
+        assert!(w.manuscript_read(&id).unwrap().versions.is_empty());
+        let stored = crate::history::tests::stored_history;
+        assert!(!stored(&w, &id).contains("RASCUNHOSECRETO"));
+        assert!(w.store.meta(crate::history::NOTE_SCRUBS).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_version_that_would_not_sync_whole_is_refused() {
+        let room = MAX_MANUSCRIPT_HISTORY;
+        // The body counts as kept: a JSON string, quotes and escapes in.
+        assert!(check_sync_room(room - 12, "abcdefghij").is_ok());
+        let err = check_sync_room(room - 11, "abcdefghij").unwrap_err();
+        assert!(
+            matches!(
+                err,
+                CoreError::ManuscriptVersion(VersionRefusal::NoSyncRoom)
+            ),
+            "{err}"
+        );
+        assert!(check_sync_room(room - 3, "\n").is_err());
+    }
+
+    #[test]
+    fn versions_at_the_limits_still_sync_as_one_update() {
+        let (_d, mut w, id) = vault_with_a_manuscript();
+        // Lines of prose filling a version, each line break kept as an
+        // escape: the room the versions take as the note keeps them.
+        let line = "Uma frase de tese com palavras comuns e acentuação.\n";
+        let body = line.repeat(MAX_VERSION_BYTES / line.len());
+        let kept = MAX_VERSIONS_BYTES / MAX_VERSION_BYTES;
+        for i in 0..kept {
+            let history = w.doc(&id).unwrap().export_all().unwrap().len();
+            check_sync_room(history, &body).unwrap();
+            let v = keep(&format!("v{i}"), "Cheia", 1, &body);
+            w.apply_keyed::<Model>(&id, &[v]).unwrap();
+        }
+        let history = w.doc(&id).unwrap().export_all().unwrap().len();
+        assert!(history <= MAX_MANUSCRIPT_HISTORY, "{history}");
+        const { assert!(MAX_MANUSCRIPT_HISTORY < qn_sync_proto::MAX_UPDATE) };
+        // One more is refused for the room among versions, before the sync.
+        let more = keep("mais", "Mais", 2, &body);
+        let err = w.apply_keyed::<Model>(&id, &[more]).unwrap_err();
+        assert!(
+            matches!(err, CoreError::ManuscriptVersion(VersionRefusal::NoRoom)),
+            "{err}"
+        );
     }
 
     #[test]

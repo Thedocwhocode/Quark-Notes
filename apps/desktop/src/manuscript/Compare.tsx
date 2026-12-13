@@ -28,21 +28,23 @@ export interface Sides {
 }
 
 /** The comparison of `sides` (closed while `null`), with a pick for each
- * side among `versions` and the text now. `flush` stores the changes on
- * screen before the text now is read; `when` writes a version's date. */
+ * side among `versions` and the text now. `stored` stores the changes on
+ * screen and waits for the chapters' typing before the text now is read,
+ * giving why it cannot when a change was refused; `when` writes a
+ * version's date. */
 export function CompareDialog({
   noteId,
   versions,
   sides,
   onSides,
-  flush,
+  stored,
   when,
 }: {
   noteId: string;
   versions: ManuscriptVersion[];
   sides: Sides | null;
   onSides: (s: Sides | null) => void;
-  flush: () => Promise<boolean>;
+  stored: () => Promise<string | null>;
   when: (at: number) => string;
 }) {
   const api = useApi();
@@ -61,8 +63,9 @@ export function CompareDialog({
     if (before === undefined || after === undefined) return;
     void (async () => {
       try {
-        if ((before === NOW || after === NOW) && !(await flush())) {
-          if (asked.current === mine) setFailed(t("manuscript:export_refused"));
+        const blocked = before === NOW || after === NOW ? await stored() : null;
+        if (blocked) {
+          if (asked.current === mine) setFailed(blocked);
           return;
         }
         const r = await api.manuscriptCompare(noteId, before === NOW ? null : before, after === NOW ? null : after);
@@ -71,7 +74,7 @@ export function CompareDialog({
         if (asked.current === mine) setFailed(errorText(e));
       }
     })();
-    // `flush` and `t` change identity between renders; the comparison
+    // `stored` changes identity between renders; the comparison
     // depends only on the note and the two sides.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, noteId, before, after]);

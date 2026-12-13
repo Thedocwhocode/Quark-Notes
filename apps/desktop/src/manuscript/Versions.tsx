@@ -21,8 +21,10 @@ import { NamingDialog } from "./Dialogs";
 import { CompareDialog, NOW, type Sides } from "./Compare";
 import { MAX_VERSIONS, MAX_VERSION_NAME } from "./model";
 
-/** The versions panel of manuscript `noteId`. `flush` stores every change
- * on screen first (a version copies the text as the vault keeps it),
+/** The versions panel of manuscript `noteId`. `stored` stores every change
+ * on screen and waits for the chapters' typing first (a version copies the
+ * text as the vault keeps it), giving why it cannot when a change was
+ * refused,
  * `write` sends a rename or a removal, `reload` reads the manuscript again
  * once a version is kept and `onSummary` passes on the note's new summary.
  * `readOnly` still compares and exports. */
@@ -30,7 +32,7 @@ export function Versions({
   noteId,
   versions,
   readOnly,
-  flush,
+  stored,
   write,
   reload,
   onSummary,
@@ -38,7 +40,7 @@ export function Versions({
   noteId: string;
   versions: ManuscriptVersion[];
   readOnly: boolean;
-  flush: () => Promise<boolean>;
+  stored: () => Promise<string | null>;
   write: (ops: ManuscriptOp[]) => void;
   reload: () => Promise<unknown>;
   onSummary: (n: NoteSummary) => void;
@@ -62,7 +64,8 @@ export function Versions({
    * screen is stored; resolves to the error text for the dialog, or null
    * once the version is kept. */
   const keep = async (name: string): Promise<string | null> => {
-    if (!(await flush())) return t("manuscript:export_refused");
+    const blocked = await stored();
+    if (blocked) return blocked;
     try {
       const r = await api.manuscriptSaveVersion(noteId, newId(), name);
       onSummary(r.summary);
@@ -170,7 +173,7 @@ export function Versions({
           setRemoving(null);
         }}
       />
-      <CompareDialog noteId={noteId} versions={versions} sides={sides} onSides={setSides} flush={flush} when={when} />
+      <CompareDialog noteId={noteId} versions={versions} sides={sides} onSides={setSides} stored={stored} when={when} />
     </section>
   );
 }
