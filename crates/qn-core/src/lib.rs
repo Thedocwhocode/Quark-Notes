@@ -117,9 +117,10 @@ pub use table::{
     MAX_TABLE_OPS, MAX_TABLE_ROWS, MAX_TABLE_TITLE, TableColumn, TableOp, TableRow, TableView,
 };
 pub use tasks::{
-    CATCH_UP_MS, DayHours, DueReminder, FocusDay, MAX_BOARD_COLUMNS, MAX_TASK_LABELS,
-    MAX_TASK_NAME, MAX_TASK_NOTE, MAX_TASK_TITLE, NewTaskPlace, NoteTasksAdded, PomodoroView,
-    ProjectView, ReminderPrefs, RemindersDue, TaskList, TaskMove, TimerView,
+    CATCH_UP_MS, DayHours, DueReminder, FocusDay, MAX_BOARD_COLUMNS, MAX_REVIEW_CARDS,
+    MAX_REVIEW_QUEUE, MAX_TASK_LABELS, MAX_TASK_NAME, MAX_TASK_NOTE, MAX_TASK_TITLE, NewTaskPlace,
+    NoteTasksAdded, PomodoroView, ProjectView, ReminderPrefs, RemindersDue, ReviewCard,
+    ReviewQueue, TaskList, TaskMove, TimerView,
 };
 pub use workspace::{NoteContent, NoteSummary, SearchHit, Workspace};
 pub use zotero::{ZOTERO_KEY, ZOTERO_SOURCE, ZoteroReport, zotero_key};

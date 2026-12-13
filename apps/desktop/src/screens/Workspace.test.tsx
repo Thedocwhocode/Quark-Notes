@@ -620,3 +620,42 @@ describe("a note made from a PDF mark", () => {
     scrolled.mockRestore();
   });
 });
+
+describe("the review tab and the PDF reader", () => {
+  it("reads the review queue again when the reader that a card opened is closed", async () => {
+    // A due card whose PDF is opened from the review tab: the reader can
+    // add or drop cards, so closing it must refresh the tab under it.
+    const card = {
+      id: "h1",
+      attachment: "f1",
+      owner: "n1",
+      file: "silva2021.pdf",
+      page: 2,
+      text: "Trecho marcado",
+      reviews: 0,
+      due: 1,
+      waits: [0.01, 1, 3, 9],
+    };
+    const reviewQueue = vi.fn(() => Promise.resolve({ due: [card], due_count: 1, cards: 1, next: null }));
+    const api = fakeApi({
+      ...unlocked,
+      notes: () => Promise.resolve([note]),
+      reviewQueue,
+      reviewMarks: () => Promise.resolve(["h1"]),
+      attachmentView: () => Promise.resolve(new ArrayBuffer(4)),
+      noteWritable: () => Promise.resolve(true),
+      pdfHighlights: () => Promise.resolve([]),
+    } as Partial<Api>);
+    const scrolled = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => undefined);
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("Revisão"));
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Abrir no PDF" }));
+    const dialog = { name: "Leitor de PDF: silva2021.pdf" };
+    expect(await screen.findByShadowRole("dialog", dialog, { timeout: 5000 })).toBeTruthy();
+    const before = reviewQueue.mock.calls.length;
+    fireEvent.click(screen.getByShadowRole("button", { name: "Fechar o leitor" }));
+    await waitFor(() => expect(screen.queryByShadowRole("dialog", dialog)).toBeNull());
+    await waitFor(() => expect(reviewQueue.mock.calls.length).toBeGreaterThan(before));
+    scrolled.mockRestore();
+  });
+});

@@ -1,0 +1,20 @@
+{
+  "title": "Spaced review",
+  "loading": "Reading the cards…",
+  "empty": "No cards yet. In the PDF reader, tap the cards icon beside a highlight to study it here.",
+  "done": "All reviewed for now.",
+  "done_next": "All reviewed for now. The next card comes back on {{when}}.",
+  "card_label": "Review card",
+  "left_one": "{{count}} card to review now",
+  "left_other": "{{count}} cards to review now",
+  "source": "{{file}}, p. {{page}}",
+  "open": "Open in the PDF",
+  "ask": "Reread the passage and say how well you still remembered it and its context.",
+  "answers": "Answers",
+  "answer_label": "{{answer}}: back {{wait}}",
+  "again": "Forgot",
+  "hard": "Hard",
+  "good": "Good",
+  "easy": "Easy",
+  "retry": "Try again"
+}

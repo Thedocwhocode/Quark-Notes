@@ -117,6 +117,7 @@ Para quem vive de artigos: a aba Científico transforma uma pasta numa bibliotec
 - **Pastas com ícone e cor**, para achar cada assunto de relance.
 - **Matriz de extração**: uma linha por artigo e uma coluna por variável, cada resposta pode levar a página e o trecho que a sustentam; exporta para CSV e planilha.
 - **Triagem de revisão sistemática**: importa as buscas das bases (RIS, BibTeX, CSL-JSON), tira os duplicados, decide por título e resumo e depois pelo texto completo, com motivo, e desenha o diagrama PRISMA 2020 com contas que fecham; dois revisores triam às cegas, com as divergências lado a lado, a resolução da equipe e o kappa de Cohen; exporta em SVG e CSV.
+- **Revisão espaçada dos destaques**: um destaque do PDF vira cartão num clique, e a aba Revisão o traz de volta na hora certa, com a agenda do algoritmo FSRS e a sua resposta (Esqueci, Difícil, Bom, Fácil) decidindo quando ele volta.
 
 ## Compartilhe sem entregar a chave do cofre
 
@@ -174,7 +175,7 @@ Como as chaves se encaixam, o que o servidor vê e como cada ataque é barrado:
 | **Escrita** | Quarkdown com prévia ao vivo, editor por botões, catálogo de 88 funções do motor, pastas com ícone e cor, notas fixadas, busca por palavra e por sentido, lixeira e capas em Quarkdown. |
 | **Quadro infinito** | Formas, setas e texto em Rust/WASM; desfazer que respeita outros aparelhos; diagramas a partir de uma nota ou de Mermaid; pedidos em palavras que o quadro confere antes de aplicar. |
 | **IA local** | Perguntas às notas com citações, tradução, Assistente do editor, ditado e transcrição com o Whisper, resumo estruturado de artigos. Nuvem opcional, com a sua chave. |
-| **Científico** | Biblioteca por pasta, PDF cifrado no cofre, busca dentro dos PDFs, ficha em CSL-JSON, DOI pelo Crossref ou OpenAlex com permissão, GROBID opcional, BibTeX e RIS. |
+| **Científico** | Biblioteca por pasta, PDF cifrado no cofre, busca dentro dos PDFs, ficha em CSL-JSON, DOI pelo Crossref ou OpenAlex com permissão, GROBID opcional, BibTeX e RIS, revisão espaçada dos destaques com FSRS. |
 | **Tarefas** | Entrada rápida de uma linha nos quatro idiomas, Entrada, Próximos, projetos em lista ou quadro Kanban, subtarefas, repetições e lixeira de 30 dias, tudo cifrado e sincronizado. |
 | **Hoje** | A agenda do dia: arraste uma tarefa para a grade de 15 minutos para reservar a hora, puxe a borda do bloco para mudar a duração e veja numa barra se o dia ainda cabe nas horas planejadas; também em semana. |
 | **Pomodoro** | Foco de 25 minutos e pausas de 5 e 15, com tempos ajustáveis; ligue um foco a uma tarefa e o tempo vai para ela, contra a estimativa. O relógio roda no cofre, então fechar a janela não perde a conta. |

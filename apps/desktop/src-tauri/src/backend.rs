@@ -542,6 +542,34 @@ impl Backend {
         self.change(|ws| ws.remove_pdf_highlight(attachment, id))
     }
 
+    /// The review queue now: the cards due and what comes next (phase 16,
+    /// deliverable 4a).
+    pub fn review_queue(&self) -> CmdResult<qn_core::ReviewQueue> {
+        self.with(|ws| ws.review_queue(qn_core::now_ms()))
+    }
+
+    /// Records an answer (1 again to 4 easy) to a review card, now, and
+    /// reads the queue that follows. `None` when the answer was kept but the
+    /// queue could not be read: the window reads it again instead of
+    /// offering the same card, which would invite a second answer.
+    pub fn review_answer(&self, card: &str, grade: u8) -> CmdResult<Option<qn_core::ReviewQueue>> {
+        self.change(|ws| {
+            let now = qn_core::now_ms();
+            ws.review_answer(card, grade, now)?;
+            Ok(ws.review_queue(now).ok())
+        })
+    }
+
+    /// The marks of a PDF that are review cards.
+    pub fn review_marks(&self, attachment: &str) -> CmdResult<Vec<String>> {
+        self.with(|ws| ws.review_marks(attachment))
+    }
+
+    /// Makes a mark a review card, or takes it out with its answers.
+    pub fn set_review(&self, attachment: &str, mark: &str, on: bool) -> CmdResult<()> {
+        self.change(|ws| ws.set_review(attachment, mark, on, qn_core::now_ms()))
+    }
+
     /// The file and page a note made from a mark came from.
     pub fn pdf_source(&self, note_id: &str) -> CmdResult<Option<qn_core::PdfSource>> {
         self.with(|ws| ws.pdf_source(note_id))

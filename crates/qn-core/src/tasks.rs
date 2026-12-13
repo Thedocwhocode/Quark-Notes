@@ -31,6 +31,10 @@
 //! A task's reminder is one more field (`t:<id>:remind`); what fires it,
 //! and the mark of what was already shown, stay on the device (see
 //! [`reminders`]).
+//!
+//! The spaced review of PDF marks keeps its cards (`r:card:<mark>`) and
+//! answers (`r:log:<id>`) here too, being personal like the tasks (see
+//! [`review`]); the task reader leaves those elements alone.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -44,8 +48,10 @@ use crate::{CoreError, Result, Workspace, new_id};
 
 mod pomodoro;
 mod reminders;
+mod review;
 pub use pomodoro::{FocusDay, PomodoroView, TimerView};
 pub use reminders::{CATCH_UP_MS, DueReminder, ReminderPrefs, RemindersDue};
+pub use review::{MAX_REVIEW_CARDS, MAX_REVIEW_QUEUE, ReviewCard, ReviewQueue};
 
 /// Prefix of a task's field keys: `t:<id>:<field>`.
 const TASK: &str = "t:";

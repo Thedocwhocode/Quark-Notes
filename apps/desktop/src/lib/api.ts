@@ -9,6 +9,8 @@ import type {
   Highlight,
   HighlightMade,
   HighlightRect,
+  ReviewGrade,
+  ReviewQueue,
   PdfSource,
   QrFormat,
   QrLevel,
@@ -250,6 +252,14 @@ export const api = {
   /** Takes a mark off; the note it made stays. */
   pdfHighlightRemove: (attachment: string, id: string) =>
     invoke<void>("pdf_highlight_remove", { attachment, id }),
+  /** The spaced review (phase 16, deliverable 4a): the queue now, an
+   *  answer to a card (which gives back the queue that follows, or null when
+   *  the answer was kept but the queue could not be read), which marks
+   *  of a PDF are cards, and turning a mark into a card or taking it out. */
+  reviewQueue: () => invoke<ReviewQueue>("review_queue"),
+  reviewAnswer: (card: string, grade: ReviewGrade) => invoke<ReviewQueue | null>("review_answer", { card, grade }),
+  reviewMarks: (attachment: string) => invoke<string[]>("review_marks", { attachment }),
+  reviewSet: (attachment: string, mark: string, on: boolean) => invoke<void>("review_set", { attachment, mark, on }),
   /** The file and page a note made from a mark came from, or null. */
   notePdfSource: (noteId: string) => invoke<PdfSource | null>("note_pdf_source", { noteId }),
   moveNote: (id: string, folderId: string | null) =>

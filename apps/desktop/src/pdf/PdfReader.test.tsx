@@ -66,7 +66,7 @@ const mark = (id: string, page: number, text: string, note: string | null = "n-"
 
 const madeNote = { id: "n-new", title: "A insulina reduziu a glicemia na página 1." } as NoteSummary;
 
-function setup(marks: Highlight[] = [], readOnly: boolean | "unknown" = false) {
+function setup(marks: Highlight[] = [], readOnly: boolean | "unknown" = false, cards: string[] = []) {
   const api = {
     attachmentView: vi.fn(async () => new ArrayBuffer(4)),
     pdfHighlights: vi.fn(async () => marks),
@@ -75,18 +75,22 @@ function setup(marks: Highlight[] = [], readOnly: boolean | "unknown" = false) {
       note: madeNote,
     })),
     pdfHighlightRemove: vi.fn(async () => undefined),
+    reviewMarks: vi.fn(async () => cards),
+    reviewSet: vi.fn(async () => undefined),
   };
   const props = { onClose: vi.fn(), onOpenNote: vi.fn(), onNoteMade: vi.fn() };
   const provided = fakeApi(api as Partial<Api>);
-  const reader = (revision: number) => (
+  const reader = (revision: number, cardsVersion = 0) => (
     <ApiContext.Provider value={provided}>
-      <PdfReader target={target} readOnly={readOnly} revision={revision} {...props} />
+      <PdfReader target={target} readOnly={readOnly} revision={revision} cardsVersion={cardsVersion} {...props} />
     </ApiContext.Provider>
   );
   const view = render(reader(0));
   // The note holding the marks changed (sync): the same reader, a new revision.
   const changed = (revision: number) => view.rerender(reader(revision));
-  return { api, ...props, view, changed };
+  // The account's task list, which keeps the review cards, changed (sync).
+  const cardsChanged = (version: number) => view.rerender(reader(0, version));
+  return { api, ...props, view, changed, cardsChanged };
 }
 
 /** Selects the text of page `from` through page `to` and tells the reader. */
@@ -197,6 +201,45 @@ describe("PDF reader", () => {
     expect(screen.getByText("Destaque removido. A nota que ele criou continua no cofre.")).toBeTruthy();
     fireEvent.click(screen.getByShadowRole("button", { name: "Abrir a nota do destaque" }));
     expect(onOpenNote).toHaveBeenCalledWith("n-m2");
+  });
+
+  it("makes a mark a review card and takes it out again, even on a note shared to read", async () => {
+    const { api } = setup([mark("m1", 1, "Primeiro trecho."), mark("m2", 2, "Segundo trecho.")], true, ["m2"]);
+    await screen.findByText("Primeiro trecho.");
+    // m2 is already a card; m1 is not.
+    await screen.findByShadowRole("button", { name: "Tirar este destaque da revisão espaçada" });
+    expect(screen.getAllByShadowRole("button", { name: "Tirar este destaque da revisão espaçada" })).toHaveLength(1);
+    fireEvent.click(screen.getByShadowRole("button", { name: "Estudar este destaque na revisão espaçada" }));
+    await screen.findByText("Destaque na revisão espaçada: ele aparece na aba Revisão.");
+    expect(api.reviewSet).toHaveBeenCalledWith("f1", "m1", true);
+    expect(screen.getAllByShadowRole("button", { name: "Tirar este destaque da revisão espaçada" })).toHaveLength(2);
+    fireEvent.click(screen.getAllByShadowRole("button", { name: "Tirar este destaque da revisão espaçada" })[1]);
+    await screen.findByText("Destaque fora da revisão espaçada, com as respostas que tinha.");
+    expect(api.reviewSet).toHaveBeenLastCalledWith("f1", "m2", false);
+  });
+
+  it("reads which marks are cards again when the task list changes on another device", async () => {
+    const { api, cardsChanged } = setup([mark("m1", 1, "Primeiro trecho.")]);
+    await screen.findByShadowRole("button", { name: "Estudar este destaque na revisão espaçada" });
+    api.reviewMarks.mockResolvedValueOnce(["m1"]);
+    cardsChanged(1);
+    expect(await screen.findByShadowRole("button", { name: "Tirar este destaque da revisão espaçada" })).toBeTruthy();
+    expect(api.reviewMarks).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a card just made when a read of the cards that started before it arrives late", async () => {
+    const { api, cardsChanged } = setup([mark("m1", 1, "Primeiro trecho.")]);
+    const add = await screen.findByShadowRole("button", { name: "Estudar este destaque na revisão espaçada" });
+    let late: (ids: string[]) => void = () => undefined;
+    api.reviewMarks.mockImplementationOnce(() => new Promise((ok) => (late = ok)));
+    cardsChanged(1);
+    await waitFor(() => expect(api.reviewMarks).toHaveBeenCalledTimes(2));
+    fireEvent.click(add);
+    await screen.findByText("Destaque na revisão espaçada: ele aparece na aba Revisão.");
+    // The older read, from before the card was made, arrives now.
+    late([]);
+    await new Promise((ok) => setTimeout(ok, 0));
+    expect(screen.getByShadowRole("button", { name: "Tirar este destaque da revisão espaçada" })).toBeTruthy();
   });
 
   it("shows a read-only note's marks but makes and removes none", async () => {

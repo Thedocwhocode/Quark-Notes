@@ -1,0 +1,20 @@
+{
+  "title": "Repaso espaciado",
+  "loading": "Leyendo las tarjetas…",
+  "empty": "Aún no hay tarjetas. En el lector de PDF, toca el icono de tarjetas junto a un resaltado para estudiarlo aquí.",
+  "done": "Todo repasado por ahora.",
+  "done_next": "Todo repasado por ahora. La próxima tarjeta vuelve el {{when}}.",
+  "card_label": "Tarjeta de repaso",
+  "left_one": "{{count}} tarjeta para repasar ahora",
+  "left_other": "{{count}} tarjetas para repasar ahora",
+  "source": "{{file}}, p. {{page}}",
+  "open": "Abrir en el PDF",
+  "ask": "Relee el fragmento y di cuánto lo recordabas a él y su contexto.",
+  "answers": "Respuestas",
+  "answer_label": "{{answer}}: vuelve {{wait}}",
+  "again": "Lo olvidé",
+  "hard": "Difícil",
+  "good": "Bien",
+  "easy": "Fácil",
+  "retry": "Reintentar"
+}

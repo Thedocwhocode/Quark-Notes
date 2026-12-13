@@ -1,0 +1,19 @@
+{
+  "title": "间隔复习",
+  "loading": "正在读取卡片…",
+  "empty": "还没有卡片。在 PDF 阅读器中，点按高亮旁的卡片图标，即可在这里复习它。",
+  "done": "目前都复习完了。",
+  "done_next": "目前都复习完了。下一张卡片将于 {{when}} 回来。",
+  "card_label": "复习卡片",
+  "left_other": "现在有 {{count}} 张卡片要复习",
+  "source": "{{file}}，第 {{page}} 页",
+  "open": "在 PDF 中打开",
+  "ask": "重读这段文字，并说明你还记得它及其上下文的程度。",
+  "answers": "回答",
+  "answer_label": "{{answer}}：{{wait}}再出现",
+  "again": "忘了",
+  "hard": "困难",
+  "good": "良好",
+  "easy": "容易",
+  "retry": "重试"
+}

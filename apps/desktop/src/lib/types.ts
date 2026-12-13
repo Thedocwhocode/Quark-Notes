@@ -489,6 +489,42 @@ export interface Highlight {
   created_at: number;
 }
 
+/** One spaced review card: a PDF mark, with when it is due and the wait
+ *  each answer would set now (phase 16, deliverable 4a). */
+export interface ReviewCard {
+  /** The mark's id, which is the card's id too. */
+  id: string;
+  attachment: string;
+  /** The note the file is attached to, which holds the mark. */
+  owner: string;
+  /** The file's name. */
+  file: string;
+  page: number;
+  text: string;
+  /** How many answers it has. */
+  reviews: number;
+  /** When it is due, in milliseconds since 1970. */
+  due: number;
+  /** The wait in days each answer would set now: again, hard, good, easy.
+   *  Empty when the schedule could not be worked out. */
+  waits: number[];
+}
+
+/** The review tab's queue: the cards due now and what comes next. */
+export interface ReviewQueue {
+  /** The cards due now, the longest due first (at most 500). */
+  due: ReviewCard[];
+  /** How many cards are due now. */
+  due_count: number;
+  /** How many cards there are, due or not. */
+  cards: number;
+  /** When the next card that is not due yet will be. */
+  next: number | null;
+}
+
+/** The answer to a review card: 1 again, 2 hard, 3 good, 4 easy. */
+export type ReviewGrade = 1 | 2 | 3 | 4;
+
 /** What marking a passage made: the mark and the note with the passage. */
 export interface HighlightMade {
   highlight: Highlight;

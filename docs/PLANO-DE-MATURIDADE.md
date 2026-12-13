@@ -1965,8 +1965,20 @@ sistemática até o diagrama PRISMA 2020, tudo no cofre cifrado.
    ao menos um registro antes de alguém terminar. Um aparelho na v0.9.89 ignora o modo
    cego e as resoluções, então a equipe atualiza todos antes de resolver divergências.
 4. **Revisão espaçada dos destaques.** Os destaques podem virar cartões de revisão, com
-   o agendamento do algoritmo FSRS (a biblioteca `fsrs`, em Rust, seria dependência
-   nova e só entra com aprovação).
+   o agendamento do algoritmo FSRS (a biblioteca `fsrs` 7.0.0, em Rust, BSD-3-Clause,
+   aprovada pelo dono do projeto em 13/12/2026).
+   *Feito na v0.9.91 (4a, cartões e agenda com os pesos padrão):* no leitor de PDF, o
+   botão de cartões ao lado de um destaque o põe na revisão (ou o tira, com as respostas).
+   A aba "Revisão" mostra um cartão por vez, com o trecho, o arquivo, a página, "Abrir no
+   PDF" e as quatro respostas (esqueci, difícil, bom, fácil), cada uma com a espera que
+   daria. Cartões (`r:card:<destaque>`) e respostas (`r:log:<id>`, uma por elemento, para
+   dois aparelhos não perderem respostas) ficam na lista de tarefas da conta, que é
+   pessoal e nunca compartilhada: estudar os destaques de uma nota compartilhada não
+   escreve na nota dos outros. A agenda refaz o histórico com os pesos padrão do FSRS-7 e
+   retenção de 90%, e o que a sincronização traz é lido como não confiável. Sem tipo novo
+   de nota e sem protocolo novo: versões antigas ignoram essas chaves.
+   *A fazer (4b):* ajustar os pesos ao histórico de respostas da própria pessoa
+   (`compute_parameters`), guardados na mesma lista.
 
 ### Entregas, em PRs separados
 
@@ -1975,7 +1987,8 @@ sistemática até o diagrama PRISMA 2020, tudo no cofre cifrado.
    preenchimento pelo modelo local, conferido na página (feito na v0.9.88).
 3. Triagem e diagrama PRISMA 2020: 3a, a triagem de um revisor, com o diagrama (feita na
    v0.9.89); 3b, dois revisores às cegas, concordância e resolução (feita na v0.9.90).
-4. Revisão espaçada.
+4. Revisão espaçada: 4a, cartões e agenda com os pesos padrão (feita na v0.9.91); 4b,
+   os pesos ajustados ao histórico da pessoa.
 
 **Pronto quando:** um destaque reabre o PDF na página certa em outro aparelho, depois
 de sincronizar; cada célula da matriz preenchida pelo modelo mostra um trecho que
@@ -2357,7 +2370,10 @@ máquina do usuário.
   componentes que usarmos (Apache-2.0).
 - **Dependências das fases acadêmicas:** a `hayagriva` (fase 15), o PDF.js e a `fsrs`
   (fase 16) e o que gerar o DOCX (fase 17) entram só com aprovação e licença conferida; até lá, a
-  fase anda pelo que não depende delas.
+  fase anda pelo que não depende delas. A `fsrs` 7.0.0 entrou na v0.9.91 (aprovada em
+  13/12/2026) com dez dependências novas, todas MIT, Apache-2.0, Zlib ou BSD-3 e com
+  mais de duas semanas de publicadas (a `wide` ficou na 1.7.1 porque a 1.8.0 saiu no
+  mesmo dia).
 - **Acesso de agentes de IA (fase 11):** um agente com token de escrita é uma porta a
   mais. Por isso as duas chaves vêm desligadas, cada token tem pastas e validade, e
   toda escrita pede confirmação no app.

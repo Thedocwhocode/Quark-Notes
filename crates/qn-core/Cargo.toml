@@ -27,6 +27,9 @@ uuid.workspace = true
 unicode-normalization.workspace = true
 zeroize.workspace = true
 zxcvbn = "=3.1.1"
+# Agendamento da revisão espaçada dos destaques (fase 16, entrega 4): o
+# algoritmo FSRS, BSD-3-Clause, aprovado pelo dono do projeto em 13/12.
+fsrs = "=7.0.0"
 
 [dev-dependencies]
 qn-store = { path = "../qn-store", features = ["test-faults", "medida"] }

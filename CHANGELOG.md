@@ -9,6 +9,27 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.91] - 2026-12-13
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Os destaques do PDF viram cartões de revisão.** Na lista de destaques do leitor de PDF, o botão de cartões ao lado de um destaque o põe na revisão espaçada; tocar de novo o tira, junto com as respostas que tinha. Funciona também com os destaques de uma nota compartilhada só para leitura: a revisão é sua e fica na sua lista, nunca na nota dos outros.
+- **A aba "Revisão" traz cada cartão na hora certa.** Na barra lateral, "Revisão" mostra um cartão por vez, com o trecho, o arquivo e a página, e o botão "Abrir no PDF" para reler o contexto. Você responde como foi: "Esqueci", "Difícil", "Bom" ou "Fácil", e cada botão já diz quando o cartão volta (por exemplo, "em 3 dias"). Quando acaba, a aba diz quando chega o próximo. É como um professor que devolve cada ficha um pouco antes de você esquecê-la e pergunta o quanto ainda se lembrava.
+- **A agenda é a do algoritmo FSRS.** O intervalo de cada cartão vem do FSRS (a biblioteca `fsrs`, de código aberto), o mesmo usado por apps de flashcards conhecidos, mirando que você ainda se lembre de 90% dos cartões quando eles voltam. As respostas são sincronizadas: o que você revisou no notebook já conta no outro computador.
+
+#### Limites conhecidos
+
+- Por enquanto a agenda usa os pesos padrão do FSRS. Ajustá-los ao seu próprio histórico de respostas é a próxima entrega.
+- Apagar um destaque apaga o cartão dele. Um destaque apagado por outra pessoa numa nota compartilhada some da revisão, mas as respostas dele ficam guardadas até você abrir aquele PDF e tirar o cartão (ou até a próxima entrega limpar essas sobras).
+
+### Adicionado
+
+- `crates/qn-core/src/tasks/review.rs`: a revisão espaçada, guardada na lista de tarefas da conta (nota `Tasks`, nunca compartilhada) com duas chaves novas no mapa de elementos, ignoradas pelo leitor de tarefas e por versões antigas: `r:card:<destaque>` (`{a, at}`: o arquivo e quando virou cartão) e `r:log:<id>` (`{c, at, g}`: o cartão, o momento e a nota de 1 a 4, uma resposta por elemento). `Workspace::review_queue` lê os cartões de todas as listas, busca o texto e a página no próprio destaque (uma leitura por arquivo; arquivo ausente ou nota ilegível deixa os cartões de fora), refaz o histórico com `fsrs::FSRS` (pesos padrão do FSRS-7, retenção 0,9, dias fracionários, espera entre um minuto e cem anos) e devolve os cartões vencidos, o total e o próximo vencimento (`ReviewQueue`, `ReviewCard` com `waits`, a espera de cada resposta agora). `review_answer` (que ignora a resposta a um cartão ainda não vencido, para que um segundo toque ou uma aba atrasada não conte duas vezes), `review_marks` e `set_review`; `forget_review` tira o cartão e as respostas de todas as listas, e `remove_pdf_highlight` passa a chamá-lo depois de tirar o destaque. Tudo o que vem da sincronização é lido como não confiável (`read_card`, `read_log`: ids, arquivo, momento e nota conferidos; até `MAX_REVIEW_CARDS` cartões e as 1000 respostas mais novas de cada um), e um histórico que o FSRS recusa recomeça o cartão como novo. 5 testes de unidade novos.
+- `crates/qn-core/Cargo.toml`: `fsrs = "=7.0.0"` (BSD-3-Clause), com dez dependências novas (MIT, Apache-2.0, Zlib ou BSD-3, todas com mais de duas semanas de publicadas; `wide` fixada na 1.7.1).
+- Janela: `components/ReviewView.tsx` (a aba, com `waitText` para dizer a espera no idioma do app via `Intl.RelativeTimeFormat`, e releitura quando o próximo cartão vence), lugar `review` na barra lateral e em `Workspace.tsx` (o cartão abre o leitor no destaque), botão de cartões na lista de destaques de `pdf/PdfReader.tsx`, comandos `review_queue`, `review_answer`, `review_marks` e `review_set`, ícone `cards_stack`. A aba descarta leituras atrasadas, mostra que está lendo e oferece “Tentar de novo” enquanto a última leitura tiver falhado; `review_answer` devolve a fila ou `null` quando a resposta foi gravada mas a fila não pôde ser lida, e a aba então a relê. O leitor relê seus cartões quando a lista de tarefas muda e não deixa uma leitura antiga desfazer um cartão recém-criado; fechar o leitor relê a aba Revisão. Frases em `review.json`, `sidebar.json` e `pdf.json` nos quatro idiomas. 14 testes novos da aba, 3 do leitor e 1 da janela.
+
 ## [v0.9.90] - 2026-12-13
 
 ### Em linguagem simples

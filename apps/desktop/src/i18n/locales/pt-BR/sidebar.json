@@ -29,5 +29,6 @@
   "pomodoro": "Pomodoro",
   "pomodoro_left": "Pomodoro: faltam {{left}}",
   "pomodoro_paused": "Pomodoro pausado: faltam {{left}}",
-  "qr": "QR code"
+  "qr": "QR code",
+  "review": "Revisão"
 }

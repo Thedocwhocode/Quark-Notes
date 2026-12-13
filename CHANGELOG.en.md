@@ -11,6 +11,13 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.91: spaced review of PDF highlights
+
+- **PDF highlights become review cards.** In the PDF reader's list of highlights, the cards button beside a highlight puts it in spaced review; tapping it again takes it out, along with the answers it had. It works with the highlights of a note shared with you to read, too: the review is yours and stays in your own list, never in the others' note.
+- **The "Review" tab brings each card back at the right time.** In the sidebar, "Review" shows one card at a time, with the passage, the file and the page, and an "Open in the PDF" button to reread the context. You answer how it went: "Forgot", "Hard", "Good" or "Easy", and each button already says when the card comes back (for example, "in 3 days"). When you are done, the tab says when the next one is due. Like a teacher who hands back each flash card just before you would forget it and asks how well you still knew it.
+- **The schedule is the FSRS algorithm's.** Each card's interval comes from FSRS (the open-source `fsrs` library), the one well-known flash card apps use, aiming for you to still remember 90% of the cards when they come back. Answers sync: what you reviewed on the laptop already counts on the other computer.
+- **Known limits.** For now the schedule uses FSRS's default weights; fitting them to your own answers is the next deliverable. Deleting a highlight deletes its card. A highlight someone else deletes in a shared note drops out of the review, but its answers stay stored until you open that PDF and take the card out (or until the next deliverable tidies those leftovers).
+
 ### v0.9.90: blind screening by two reviewers
 
 - **Two reviewers can screen blind.** In the new "Reviewers" tab, the "Blind screening" switch makes each reviewer see only their own decisions at a stage until everyone finished it. Like two examiners grading the same papers in separate rooms: each hands in their sheet, and only when both are in does the coordinator lay them side by side.

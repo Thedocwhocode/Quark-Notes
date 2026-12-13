@@ -31,5 +31,9 @@
   "read_only": "You can read this PDF and see its highlights, but not add or remove highlights: the note is read-only.",
   "source_open": "Open in the PDF · p. {{page}}",
   "source_open_label": "Open “{{name}}” at page {{page}}",
-  "source_missing": "The PDF this note came from is not on this device (p. {{page}})."
+  "source_missing": "The PDF this note came from is not on this device (p. {{page}}).",
+  "review_add": "Study this highlight in spaced review",
+  "review_remove": "Take this highlight out of spaced review",
+  "review_added": "Highlight in spaced review: it shows in the Review tab.",
+  "review_removed": "Highlight out of spaced review, with the answers it had."
 }

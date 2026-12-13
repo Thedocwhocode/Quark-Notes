@@ -135,7 +135,7 @@ pub struct HighlightMade {
 
 /// Whether an attachment id is one the vault could have made (a UUID): the
 /// mark's record names it, and sync may bring anything.
-fn valid_attachment(id: &str) -> bool {
+pub(crate) fn valid_attachment(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
 }
 
@@ -163,7 +163,7 @@ fn valid_place(page: u32, rects: &[HighlightRect]) -> bool {
 
 /// A stored mark read back, or `None` when its record does not hold
 /// together (see the module notes).
-fn read_mark(key: &str, json: &str) -> Option<Highlight> {
+pub(crate) fn read_mark(key: &str, json: &str) -> Option<Highlight> {
     let id = key.strip_prefix(HIGHLIGHT_PREFIX)?;
     let s: Stored = serde_json::from_str(json).ok()?;
     let ok = valid_id(id)
@@ -303,13 +303,17 @@ impl Workspace {
     }
 
     /// Takes mark `id` off attachment `attachment`. The note it made stays:
-    /// it is the person's note now.
+    /// it is the person's note now. Its review card goes too, with its
+    /// answers. That part is tidying: it runs once the mark is gone, and
+    /// its failure does not undo the removal or report it as failed (a
+    /// card whose mark is gone is left out of the review anyway).
     pub fn remove_pdf_highlight(&mut self, attachment: &str, id: &str) -> Result<()> {
         if !valid_id(id) {
             return Err(CoreError::NotFound(format!("highlight {id}")));
         }
         let row = self.store.attachment(attachment)?;
         self.canvas_remove(&row.note_id, &format!("{HIGHLIGHT_PREFIX}{id}"))?;
+        let _tidied = self.forget_review(id);
         Ok(())
     }
 
@@ -362,11 +366,11 @@ impl Workspace {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A box from its four numbers.
-    fn rect(x: f64, y: f64, w: f64, h: f64) -> HighlightRect {
+    pub(crate) fn rect(x: f64, y: f64, w: f64, h: f64) -> HighlightRect {
         HighlightRect { x, y, w, h }
     }
 
@@ -445,7 +449,7 @@ mod tests {
 
     /// A vault in `dir` with one PDF on a reference note made from it:
     /// the vault, the note and the file's id.
-    fn vault_with_pdf(dir: &std::path::Path) -> (Workspace, NoteSummary, String) {
+    pub(crate) fn vault_with_pdf(dir: &std::path::Path) -> (Workspace, NoteSummary, String) {
         let mut w = Workspace::create(
             dir,
             "senha-de-teste-longa",
