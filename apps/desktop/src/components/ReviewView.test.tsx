@@ -3,7 +3,7 @@
 // to the vault and the queue it gives back is shown, and a card opens its
 // PDF at the mark. A read that started before an answer never brings the
 // answered card back, an answer kept with a queue that could not be read
-// reads it again, and a failed read offers to try again.
+// reads it again, and a failed read offers to try again until a read works.
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
@@ -42,6 +42,17 @@ function show(api: Partial<Api>, onOpen = vi.fn()) {
   // A sync that changed the account's list: the tab reads its queue again.
   const synced = (version: number) => rerender(at(version));
   return { onOpen, synced };
+}
+
+/** Shows the tab with a first read of the queue that fails and a second
+ * that gives the due card, and waits for the warning. */
+async function firstReadFails() {
+  const reviewQueue = vi
+    .fn<() => Promise<ReviewQueue>>()
+    .mockRejectedValueOnce({ code: "io", params: {} })
+    .mockResolvedValueOnce(due);
+  show({ reviewQueue });
+  expect(await screen.findByShadowRole("alert")).toBeTruthy();
 }
 
 describe("waitText", () => {
@@ -123,17 +134,39 @@ describe("ReviewView", () => {
   });
 
   it("offers to try again when the queue could not be read", async () => {
-    const reviewQueue = vi
-      .fn<() => Promise<ReviewQueue>>()
-      .mockRejectedValueOnce({ code: "io", params: {} })
-      .mockResolvedValueOnce(due);
-    show({ reviewQueue });
-    expect(await screen.findByShadowRole("alert")).toBeTruthy();
+    await firstReadFails();
     // No loading sign while no read is on its way.
     expect(document.querySelector(`md-circular-progress[aria-label="Lendo os cartões…"]`)).toBeNull();
     fireEvent.click(screen.getByShadowRole("button", { name: "Tentar de novo" }));
     expect(await screen.findByShadowText("A insulina reduziu a glicemia.")).toBeTruthy();
     expect(screen.queryByShadowRole("alert")).toBeNull();
+  });
+
+  it("keeps offering to try again after the warning is closed", async () => {
+    await firstReadFails();
+    fireEvent.click(screen.getByShadowRole("button", { name: "Fechar" }));
+    await waitFor(() => expect(screen.queryByShadowRole("alert")).toBeNull());
+    // The screen is not left blank: the way to read again stays.
+    fireEvent.click(screen.getByShadowRole("button", { name: "Tentar de novo" }));
+    expect(await screen.findByShadowText("A insulina reduziu a glicemia.")).toBeTruthy();
+  });
+
+  it("offers to try again when a later read fails while an older queue is shown", async () => {
+    const reviewQueue = vi
+      .fn<() => Promise<ReviewQueue>>()
+      .mockResolvedValueOnce(due)
+      .mockRejectedValueOnce({ code: "io", params: {} })
+      .mockResolvedValueOnce(done);
+    const { synced } = show({ reviewQueue });
+    expect(await screen.findByShadowText("A insulina reduziu a glicemia.")).toBeTruthy();
+    expect(screen.queryByShadowRole("button", { name: "Tentar de novo" })).toBeNull();
+    // The second read fails: the card stays, and so does a way to read again.
+    synced(1);
+    expect(await screen.findByShadowRole("alert")).toBeTruthy();
+    expect(screen.getByShadowText("A insulina reduziu a glicemia.")).toBeTruthy();
+    fireEvent.click(screen.getByShadowRole("button", { name: "Tentar de novo" }));
+    expect(await screen.findByShadowText(/Tudo revisado por agora/)).toBeTruthy();
+    expect(screen.queryByShadowRole("button", { name: "Tentar de novo" })).toBeNull();
   });
 
   it("shows the answers without waits when the schedule could not be worked out", async () => {

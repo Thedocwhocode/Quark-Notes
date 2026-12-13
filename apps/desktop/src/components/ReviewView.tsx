@@ -50,6 +50,10 @@ export function ReviewView({ version, onOpen }: { version: number; onOpen: (card
   // Whether a read of the queue is on its way (the loading sign shows only
   // then; a failed first read offers to try again instead).
   const [pending, setPending] = useState(false);
+  // Whether the last read of the queue failed: "Try again" stays on screen
+  // until a read works, even when the warning is closed or an older queue
+  // is still shown (a timed read that failed).
+  const [failed, setFailed] = useState(false);
   // Numbers each read and each answer: only the newest one's queue is shown,
   // so a read that started before an answer cannot bring back the card just
   // answered when it arrives after it.
@@ -72,11 +76,13 @@ export function ReviewView({ version, onOpen }: { version: number; onOpen: (card
         if (!mounted.current || mine !== latest.current) return;
         setQueue(q);
         setError(null);
+        setFailed(false);
         setPending(false);
       },
       (e: unknown) => {
         if (!mounted.current || mine !== latest.current) return;
         setError(errorText(e));
+        setFailed(true);
         setPending(false);
       },
     );
@@ -127,16 +133,13 @@ export function ReviewView({ version, onOpen }: { version: number; onOpen: (card
           {error}
         </Alert>
       )}
+      {failed && !pending && (
+        <Button variant="tonal" onClick={load} style={{ alignSelf: "flex-start" }}>
+          {t("review:retry")}
+        </Button>
+      )}
       {!queue ? (
-        pending ? (
-          <Progress kind="circular" size={32} aria-label={t("review:loading")} />
-        ) : (
-          error && (
-            <Button variant="tonal" onClick={load} style={{ alignSelf: "flex-start" }}>
-              {t("review:retry")}
-            </Button>
-          )
-        )
+        pending && <Progress kind="circular" size={32} aria-label={t("review:loading")} />
       ) : queue.cards === 0 ? (
         <p className="qn-text qn-muted">{t("review:empty")}</p>
       ) : !card ? (
