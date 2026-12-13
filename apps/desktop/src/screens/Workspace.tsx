@@ -612,6 +612,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           // article's note: a change sync brings to any note (the matrix's
           // own included) reads the matrix again.
           remoteVersion={remoteTotal}
+          models={askClosed}
           onOpenNote={(id) => void openFromAll(id)}
         />,
       )

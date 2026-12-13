@@ -85,6 +85,7 @@
   "fill_done_one": "{{found}} de {{asked}} células preenchidas em {{count}} artigo.",
   "fill_done_other": "{{found}} de {{asked}} células preenchidas em {{count}} artigos.",
   "fill_dropped": "{{article}}: a página não confirmou {{variables}}; essas células ficaram vazias.",
+  "fill_absent": "{{article}}: as páginas lidas não falam de {{variables}}; essas células ficaram vazias.",
   "fill_failed": "{{article}}: o modelo não deu uma resposta legível para {{variables}}.",
   "fill_error": "{{article}}: {{error}}"
 }

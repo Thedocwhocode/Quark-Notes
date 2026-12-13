@@ -11,7 +11,8 @@ use std::sync::Arc;
 use common::{backend, held, never, pages_pdf, reference_note};
 use qn_ask::{ScriptedLlm, ScriptedReplies};
 use qn_core::MatrixOp;
-use quark_notes_desktop::backend::Backend;
+use quark_notes_desktop::ask::MatrixFilled;
+use quark_notes_desktop::backend::{Backend, Msg};
 
 const PAGE_1: &[&str] = &[
     "Statins after stroke: a randomised trial",
@@ -46,6 +47,28 @@ fn vault() -> (tempfile::TempDir, Arc<Backend>, String, String) {
     let note = article(&b);
     let id = matrix(&b, &note);
     (tmp, b, note, id)
+}
+
+/// Starts filling row "r1" of matrix `id` on another thread, with a model
+/// that holds the job once it is asked, until the test sends on the
+/// returned "go"; returns once the model has been asked.
+fn fill_held(
+    b: &Arc<Backend>,
+    id: &str,
+) -> (
+    std::thread::JoinHandle<Result<MatrixFilled, Msg>>,
+    std::sync::mpsc::Sender<()>,
+) {
+    let (go, wait) = std::sync::mpsc::channel();
+    let (started, asked) = std::sync::mpsc::channel();
+    b.use_llm(Arc::new(held(wait, started, ANSWER)));
+    let filling = {
+        let b = Arc::clone(b);
+        let id = id.to_owned();
+        std::thread::spawn(move || b.matrix_fill_as(&id, "r1", None))
+    };
+    asked.recv().unwrap();
+    (filling, go)
 }
 
 /// A matrix with three variables and one row, for `note`, whose outcome
@@ -164,15 +187,7 @@ fn a_reply_that_cannot_be_read_twice_writes_nothing() {
 #[test]
 fn a_fill_holds_the_model_and_a_row_removed_meanwhile_keeps_nothing() {
     let (_tmp, b, note, id) = vault();
-    let (go, wait) = std::sync::mpsc::channel();
-    let (started, asked) = std::sync::mpsc::channel();
-    b.use_llm(Arc::new(held(wait, started, ANSWER)));
-    let filling = {
-        let b = Arc::clone(&b);
-        let id = id.clone();
-        std::thread::spawn(move || b.matrix_fill_as(&id, "r1", None))
-    };
-    asked.recv().unwrap();
+    let (filling, go) = fill_held(&b, &id);
     assert_eq!(
         b.summary_make_as(&note, Some("picot"), None)
             .unwrap_err()
@@ -184,4 +199,22 @@ fn a_fill_holds_the_model_and_a_row_removed_meanwhile_keeps_nothing() {
     go.send(()).unwrap();
     assert_eq!(filling.join().unwrap().unwrap_err().code, "matrix_row_gone");
     assert!(b.matrix_read(&id).unwrap().rows.is_empty());
+}
+
+#[test]
+fn a_variable_asked_another_way_while_the_model_read_keeps_no_answer() {
+    let (_tmp, b, _, id) = vault();
+    // The sample's answer is backed up by page 1; the intervention's is not.
+    let (filling, go) = fill_held(&b, &id);
+    // The person now asks the sample's column something else: the model
+    // answered the old question, so its answer does not fit.
+    let reask =
+        serde_json::json!([{"op": "setColumn", "id": "pop", "ask": "how many were excluded"}]);
+    b.matrix_apply(&id, serde_json::from_value(reask).unwrap())
+        .unwrap();
+    go.send(()).unwrap();
+    let out = filling.join().unwrap().unwrap();
+    assert!(out.found.is_empty(), "{:?}", out.found);
+    let view = b.matrix_read(&id).unwrap();
+    assert!(!view.rows[0].cells.contains_key("pop"));
 }

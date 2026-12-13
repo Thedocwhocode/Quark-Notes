@@ -14,7 +14,7 @@
 // one by one, clipping the photocopied line to each answer; the
 // supervisor can stop them between two articles, and every slip already
 // filed stays filed.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import { canAsk } from "../lib/jobs";
@@ -29,8 +29,9 @@ export function fillable(r: MatrixRow, columns: MatrixColumn[]): boolean {
 }
 
 /** What a fill did, in lines for the notice: how many empty cells got an
- * answer, and per article what the page did not back up, what the model
- * could not answer in a form that can be checked, and what went wrong. */
+ * answer, and per article what the page did not back up, what the pages
+ * do not mention, what the model could not answer in a form that can be
+ * checked, and what went wrong. */
 interface FillReport {
   kind: "success" | "warning" | "error";
   lines: string[];
@@ -42,6 +43,9 @@ export interface MatrixFill {
   noModel: boolean;
   /** The cloud is on: the pages go to the cloud's model. */
   cloud: boolean;
+  /** A fill runs (from the first click, while the person's edits are
+   * stored too): no second one starts. */
+  running: boolean;
   /** The title of the article being read, or null when nothing runs. */
   reading: string | null;
   /** The model is being loaded into memory. */
@@ -56,10 +60,13 @@ export interface MatrixFill {
 
 /** The model's fill of matrix `noteId`: `flush` stores the person's edits
  * first (so Rust sees the cells they filled), `reload` reads the matrix
- * again after each article, `name` names a row's article. */
+ * again after each article, `name` names a row's article. `models` goes up
+ * when a model may have been chosen or removed, so whether one can answer
+ * is read again. */
 export function useMatrixFill({
   noteId,
   readOnly,
+  models = 0,
   flush,
   reload,
   onSummary,
@@ -67,6 +74,7 @@ export function useMatrixFill({
 }: {
   noteId: string;
   readOnly: boolean;
+  models?: number;
   flush: () => Promise<boolean>;
   reload: () => Promise<boolean>;
   onSummary: (n: NoteSummary) => void;
@@ -78,6 +86,10 @@ export function useMatrixFill({
   const [reading, setReading] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [report, setReport] = useState<FillReport | null>(null);
+  const [running, setRunning] = useState(false);
+  // Held at once on a click, before any await, so a second click (or the
+  // row's button) cannot start a fill beside the first.
+  const busy = useRef(false);
   const { mounted, stopped, stop, begin, end } = useModelJob(api);
 
   useEffect(() => {
@@ -90,13 +102,27 @@ export function useMatrixFill({
     return () => {
       alive = false;
     };
-  }, [api, readOnly]);
+  }, [api, readOnly, models]);
 
   useAskEvents(api, reading !== null, setLoading);
 
   const fill = async (rows: MatrixRow[], columns: MatrixColumn[]) => {
     const todo = rows.filter((r) => fillable(r, columns));
-    if (todo.length === 0) return;
+    if (todo.length === 0 || busy.current) return;
+    busy.current = true;
+    setRunning(true);
+    // A "Parar" of an earlier fill does not stop this one.
+    stopped.current = false;
+    try {
+      await run(todo, columns);
+    } finally {
+      busy.current = false;
+      if (mounted.current) setRunning(false);
+    }
+  };
+
+  /** The body of `fill`, for the rows `todo` that have something to fill. */
+  const run = async (todo: MatrixRow[], columns: MatrixColumn[]) => {
     setReport(null);
     // The person's last edits go first, so the cells they filled are not
     // asked; a refused edit stops the fill, as it stops an export.
@@ -123,6 +149,7 @@ export function useMatrixFill({
         asked += out.asked;
         found += out.found.length;
         if (out.dropped.length > 0) lines.push(t("matrix:fill_dropped", { article: title, variables: names(out.dropped) }));
+        if (out.absent.length > 0) lines.push(t("matrix:fill_absent", { article: title, variables: names(out.absent) }));
         if (out.failed.length > 0) lines.push(t("matrix:fill_failed", { article: title, variables: names(out.failed) }));
       } catch (e) {
         if (isCancelled(e) || stopped.current) break;
@@ -146,6 +173,7 @@ export function useMatrixFill({
   return {
     noModel: !status || !canAsk(status),
     cloud: !!status?.cloud,
+    running,
     reading,
     loading,
     report,

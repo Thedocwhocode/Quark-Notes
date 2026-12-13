@@ -17,7 +17,7 @@ import { findDialog } from "../test/dialog";
 import { ready } from "../test/askStatus";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
-import type { LibraryRow, MatrixFilled, MatrixOp, MatrixView, NoteSummary, ReferenceView } from "../lib/types";
+import type { AskStatus, LibraryRow, MatrixFilled, MatrixOp, MatrixView, NoteSummary, ReferenceView } from "../lib/types";
 
 const article = (title: string, key: string, year: number) => ({ title, key, year, doi: "", missing: false });
 
@@ -73,15 +73,25 @@ function show(extra: Partial<Api> = {}, readOnly = false, matrix: MatrixView = M
   });
   const onOpenNote = vi.fn();
   const onSummary = vi.fn();
-  const ui = (remoteVersion = 0) => (
+  let remoteVersion = 0;
+  let models = 0;
+  const ui = () => (
     <ApiContext.Provider value={api}>
-      <MatrixEditor noteId="m1" onSummary={onSummary} readOnly={readOnly} onOpenNote={onOpenNote} remoteVersion={remoteVersion} />
+      <MatrixEditor noteId="m1" onSummary={onSummary} readOnly={readOnly} onOpenNote={onOpenNote} remoteVersion={remoteVersion} models={models} />
     </ApiContext.Provider>
   );
   const { rerender } = render(ui());
   // Another device's change arrives: the matrix reads the vault again.
-  const synced = (version: number) => rerender(ui(version));
-  return { matrixApply, matrixRead, matrixSave, onOpenNote, synced };
+  const synced = (version: number) => {
+    remoteVersion = version;
+    rerender(ui());
+  };
+  // The assistant's settings closed: a model may have been chosen.
+  const modelsChanged = () => {
+    models += 1;
+    rerender(ui());
+  };
+  return { matrixApply, matrixRead, matrixSave, onOpenNote, synced, modelsChanged };
 }
 
 /** The calls a fill needs: a model ready to answer, its events, and Parar. */
@@ -91,6 +101,21 @@ const withModel = (extra: Partial<Api> = {}): Partial<Api> => ({
   askCancel: vi.fn(() => Promise.resolve()),
   ...extra,
 });
+
+/** The bar's "Preencher pelo modelo", once the model's state turned it on. */
+async function fillAll() {
+  const all = await screen.findByShadowRole("button", { name: "Preencher pelo modelo" });
+  await waitFor(() => expect(all.hasAttribute("disabled")).toBe(false));
+  return all;
+}
+
+/** A `matrixFill` that waits; `cancel` ends it as Rust ends a stopped job. */
+function stoppable() {
+  let fail: (e: unknown) => void = () => undefined;
+  const call = (_id: string, _row: string, _job?: number) => new Promise<MatrixFilled>((_, reject) => (fail = reject));
+  const cancel = () => act(async () => fail({ code: "question_cancelled", params: {} }));
+  return { call, cancel };
+}
 
 /** Every change sent to the vault so far, in order, whatever the batches. */
 const sent = (apply: ReturnType<typeof vi.fn>) => apply.mock.calls.flatMap((c) => c[1] as MatrixOp[]);
@@ -289,12 +314,11 @@ describe("matrix note editor", () => {
   });
 
   it("fills with the model only the article with empty cells, and says what the page did not back up", async () => {
-    const matrixFill = vi.fn((_id: string, _row: string, _job?: number): Promise<MatrixFilled> => Promise.resolve({ summary, asked: 1, found: [], dropped: ["d"], failed: [] }));
+    const matrixFill = vi.fn((_id: string, _row: string, _job?: number): Promise<MatrixFilled> => Promise.resolve({ summary, asked: 1, found: [], dropped: ["d"], absent: [], failed: [] }));
     const { matrixRead } = show(withModel({ matrixFill }));
-    const all = await screen.findByShadowRole("button", { name: "Preencher pelo modelo" });
+    const all = await fillAll();
     // The first article has every cell: its own button is off.
     expect(screen.getByShadowRole("button", { name: "Preencher Caminhada e glicemia pelo modelo" }).hasAttribute("disabled")).toBe(true);
-    await waitFor(() => expect(all.hasAttribute("disabled")).toBe(false));
     fireEvent.click(all);
     expect(await screen.findByShadowText("0 de 1 células preenchidas em 1 artigo.")).toBeTruthy();
     expect(screen.getByShadowText("Sono e pressão: a página não confirmou Desfecho; essas células ficaram vazias.")).toBeTruthy();
@@ -305,7 +329,7 @@ describe("matrix note editor", () => {
   });
 
   it("fills one article from its row", async () => {
-    const matrixFill = vi.fn((_id: string, _row: string, _job?: number): Promise<MatrixFilled> => Promise.resolve({ summary, asked: 1, found: ["d"], dropped: [], failed: [] }));
+    const matrixFill = vi.fn((_id: string, _row: string, _job?: number): Promise<MatrixFilled> => Promise.resolve({ summary, asked: 1, found: ["d"], dropped: [], absent: [], failed: [] }));
     show(withModel({ matrixFill }));
     const row = await screen.findByShadowRole("button", { name: "Preencher Sono e pressão pelo modelo" });
     await waitFor(() => expect(row.hasAttribute("disabled")).toBe(false));
@@ -315,28 +339,72 @@ describe("matrix note editor", () => {
   });
 
   it("stops on Parar, and the articles after it are not sent", async () => {
-    let fail: (e: unknown) => void = () => undefined;
-    const matrixFill = vi.fn((_id: string, _row: string, _job?: number): Promise<MatrixFilled> => new Promise((_, reject) => (fail = reject)));
+    const { call, cancel } = stoppable();
+    const matrixFill = vi.fn(call);
     const askCancel = vi.fn(() => Promise.resolve());
     const two: MatrixView = { ...MATRIX, rows: [MATRIX.rows[1], { ...MATRIX.rows[1], id: "r3", note: "n3", article: article("Café e atenção", "dias2024", 2024) }] };
     show(withModel({ matrixFill, askCancel }), false, two);
-    const all = await screen.findByShadowRole("button", { name: "Preencher pelo modelo" });
-    await waitFor(() => expect(all.hasAttribute("disabled")).toBe(false));
+    const all = await fillAll();
     fireEvent.click(all);
     expect(await screen.findByShadowText("Lendo Sono e pressão…")).toBeTruthy();
     fireEvent.click(screen.getByShadowRole("button", { name: "Parar" }));
     expect(askCancel).toHaveBeenCalledWith(matrixFill.mock.calls[0][2]);
-    await act(async () => fail({ code: "question_cancelled", params: {} }));
+    await cancel();
     await waitFor(() => expect(screen.queryByShadowText("Lendo Sono e pressão…")).toBeNull());
     expect(matrixFill).toHaveBeenCalledTimes(1);
     expect(screen.queryByShadowText(/células preenchidas/)).toBeNull();
   });
 
+  it("starts a new fill after a Parar, and says what the pages do not mention", async () => {
+    const { call, cancel } = stoppable();
+    const matrixFill = vi
+      .fn((_id: string, _row: string, _job?: number): Promise<MatrixFilled> => Promise.resolve({ summary, asked: 1, found: [], dropped: [], absent: ["d"], failed: [] }))
+      .mockImplementationOnce(call);
+    show(withModel({ matrixFill }));
+    const all = await fillAll();
+    fireEvent.click(all);
+    expect(await screen.findByShadowText("Lendo Sono e pressão…")).toBeTruthy();
+    fireEvent.click(screen.getByShadowRole("button", { name: "Parar" }));
+    await cancel();
+    await waitFor(() => expect(all.hasAttribute("disabled")).toBe(false));
+    // The earlier Parar does not stop this one.
+    fireEvent.click(all);
+    expect(await screen.findByShadowText("Sono e pressão: as páginas lidas não falam de Desfecho; essas células ficaram vazias.")).toBeTruthy();
+    expect(matrixFill).toHaveBeenCalledTimes(2);
+  });
+
+  it("starts no second fill while one runs", async () => {
+    let done: (v: MatrixFilled) => void = () => undefined;
+    const matrixFill = vi.fn((_id: string, _row: string, _job?: number): Promise<MatrixFilled> => new Promise((resolve) => (done = resolve)));
+    show(withModel({ matrixFill }));
+    const all = await fillAll();
+    const row = screen.getByShadowRole("button", { name: "Preencher Sono e pressão pelo modelo" });
+    fireEvent.click(all);
+    fireEvent.click(row);
+    expect(await screen.findByShadowText("Lendo Sono e pressão…")).toBeTruthy();
+    expect(all.hasAttribute("disabled")).toBe(true);
+    expect(row.hasAttribute("disabled")).toBe(true);
+    await act(async () => done({ summary, asked: 1, found: ["d"], dropped: [], absent: [], failed: [] }));
+    expect(await screen.findByShadowText("1 de 1 células preenchidas em 1 artigo.")).toBeTruthy();
+    expect(matrixFill).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers the fill once a model is chosen in the assistant's settings", async () => {
+    const askStatus = vi.fn((): Promise<AskStatus> => Promise.resolve({ ...ready, chosen: null }));
+    const { modelsChanged } = show(withModel({ askStatus }));
+    const all = await screen.findByShadowRole("button", { name: "Preencher pelo modelo" });
+    await waitFor(() => expect(askStatus).toHaveBeenCalledTimes(1));
+    expect(all.hasAttribute("disabled")).toBe(true);
+    askStatus.mockImplementation(() => Promise.resolve(ready));
+    modelsChanged();
+    await waitFor(() => expect(all.hasAttribute("disabled")).toBe(false));
+    expect(askStatus).toHaveBeenCalledTimes(2);
+  });
+
   it("names the article whose fill went wrong", async () => {
     const matrixFill = vi.fn((_id: string, _row: string, _job?: number): Promise<MatrixFilled> => Promise.reject({ code: "matrix_no_pdf", params: {} }));
     show(withModel({ matrixFill }));
-    const all = await screen.findByShadowRole("button", { name: "Preencher pelo modelo" });
-    await waitFor(() => expect(all.hasAttribute("disabled")).toBe(false));
+    const all = await fillAll();
     fireEvent.click(all);
     expect(await screen.findByShadowText(/^Sono e pressão: /)).toBeTruthy();
     expect(screen.queryByShadowText(/células preenchidas/)).toBeNull();

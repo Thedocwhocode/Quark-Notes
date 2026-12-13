@@ -625,6 +625,25 @@ impl Backend {
         Ok(())
     }
 
+    /// The point of no return for a model job that writes (a translated
+    /// note, readings in a matrix), taken while the caller holds the
+    /// vault's lock and under the lock [`Backend::ask_cancel_job`] takes. A
+    /// lock or a stop that came before it keeps the write back; a stop that
+    /// comes after finds a flag nobody reads, and the write the window is
+    /// about to hear of is made. Like posting a letter: until it is in the
+    /// box it can be kept back.
+    fn point_of_no_return(&self, cancelled: &AtomicBool, session: u64) -> CmdResult<()> {
+        let mut st = self.ask_state();
+        if st.session != session {
+            return Err(Msg::new("vault_was_locked"));
+        }
+        if cancelled.load(Ordering::Relaxed) {
+            return Err(ask_error(AskError::Cancelled));
+        }
+        st.asking = Some(Arc::new(AtomicBool::new(false)));
+        Ok(())
+    }
+
     /// Runs `read` on the vault for a job of `session`: turned down with
     /// `vault_was_locked` once the vault was locked after the job began.
     fn in_session<T>(
@@ -1626,21 +1645,8 @@ impl Backend {
         let made = {
             let mut guard = self.lock_ws();
             let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
-            {
-                let mut st = self.ask_state();
-                if st.session != session {
-                    return Err(ended());
-                }
-                // The point of no return, under the lock [`Backend::ask_cancel`]
-                // takes: a stop that came before it makes no note; one that
-                // comes after finds a flag nobody reads, and the note the
-                // window is about to hear of is made. Like posting a letter:
-                // until it is in the box it can be kept back.
-                if cancelled.load(Ordering::Relaxed) {
-                    return Err(ask_error(AskError::Cancelled));
-                }
-                st.asking = Some(Arc::new(AtomicBool::new(false)));
-            }
+            // A stop that came before this makes no note.
+            self.point_of_no_return(cancelled, session)?;
             let made = ws
                 .create_note(note.note.folder_id.as_deref(), NoteKind::Doc)
                 .map_err(user_error)?;
@@ -2592,14 +2598,16 @@ impl Backend {
 /// What filling one row of an extraction matrix with the model came to
 /// (phase 16, deliverable 2b): the matrix note as listed, how many empty
 /// cells were asked, and the variables (by id) whose answer was kept,
-/// whose answer the page did not back up, and whose group of questions the
-/// model twice answered with something that could not be read.
+/// whose answer the page did not back up, which the model said the pages
+/// do not mention, and whose group of questions the model twice answered
+/// with something that could not be read.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct MatrixFilled {
     pub summary: NoteSummary,
     pub asked: usize,
     pub found: Vec<String>,
     pub dropped: Vec<String>,
+    pub absent: Vec<String>,
     pub failed: Vec<String>,
 }
 
@@ -2705,12 +2713,18 @@ impl Backend {
             if !view.rows.iter().any(|r| r.id == row) {
                 return Err(Msg::new("matrix_row_gone"));
             }
-            let live: std::collections::HashSet<&str> =
-                view.columns.iter().map(|c| c.id.as_str()).collect();
+            // A variable removed, renamed or asked another way while the
+            // model read was not what the model answered: its answer is
+            // left out, as if the column had never been asked.
             let kept: Vec<&extract::Found> = got
                 .found
                 .iter()
-                .filter(|f| live.contains(f.id.as_str()))
+                .filter(|f| {
+                    let asked = variables.iter().find(|v| v.id == f.id);
+                    view.columns.iter().any(|c| {
+                        c.id == f.id && asked.is_some_and(|v| v.name == c.name && v.ask == c.ask)
+                    })
+                })
                 .collect();
             let ops: Vec<qn_core::MatrixOp> = kept
                 .iter()
@@ -2723,10 +2737,21 @@ impl Backend {
                 })
                 .collect();
             let found: Vec<String> = kept.iter().map(|f| f.id.clone()).collect();
+            // A stop pressed while the row was checked still keeps it back.
+            self.point_of_no_return(cancelled, session)?;
             let summary = if ops.is_empty() {
                 note
             } else {
-                ws.matrix_apply(id, &ops).map_err(user_error)?
+                match ws.matrix_apply(id, &ops) {
+                    Ok(summary) => summary,
+                    // Stored, but the title or search text could not be
+                    // remade (the next save remakes it): the readings are
+                    // there, so the fill counts as done.
+                    Err(_) if readings_landed(ws, id, row, &found) => {
+                        ws.read_note(id).map_err(user_error)?.note
+                    }
+                    Err(e) => return Err(user_error(e)),
+                }
             };
             (summary, found)
         };
@@ -2738,9 +2763,24 @@ impl Backend {
             asked: variables.len(),
             found,
             dropped: got.dropped,
+            absent: got.absent,
             failed: got.failed,
         })
     }
+}
+
+/// Whether every column in `cols` of row `row` of matrix `id` holds a
+/// reading now: after a save that reported an error, it tells a change
+/// that was stored (whose title alone could not be remade) from one that
+/// was not. The columns were empty when the model was asked, so a reading
+/// there is the one just saved.
+fn readings_landed(ws: &mut qn_core::Workspace, id: &str, row: &str, cols: &[String]) -> bool {
+    ws.matrix_read(id).is_ok_and(|view| {
+        view.rows.iter().find(|r| r.id == row).is_some_and(|r| {
+            cols.iter()
+                .all(|c| r.cells.get(c).is_some_and(|cell| cell.has_reading))
+        })
+    })
 }
 
 impl Llm for Engine {

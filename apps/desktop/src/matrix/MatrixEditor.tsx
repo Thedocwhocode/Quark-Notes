@@ -48,7 +48,12 @@ export function MatrixEditor({
   onShare,
   onPlayground,
   onOpenNote,
-}: KeyedEditorProps & { onOpenNote?: (id: string) => void }) {
+  models = 0,
+}: KeyedEditorProps & {
+  onOpenNote?: (id: string) => void;
+  /** Bumped when a model may have been chosen or removed, so whether one can answer is read again. */
+  models?: number;
+}) {
   const api = useApi();
   const { t } = useT();
   const read = useCallback((id: string) => api.matrixRead(id), [api]);
@@ -77,13 +82,13 @@ export function MatrixEditor({
 
   const have = useMemo(() => new Set(view?.rows.map((r) => r.note)), [view]);
   const articleName = (r: MatrixRow) => r.article.title || t("matrix:article_untitled");
-  const model = useMatrixFill({ noteId, readOnly, flush, reload, onSummary, name: articleName });
+  const model = useMatrixFill({ noteId, readOnly, models, flush, reload, onSummary, name: articleName });
 
   if (!view) return <NoteLoading error={error} label={t("matrix:loading")} />;
 
   // The model may fill when it can answer, nothing else is being filled,
   // and the row (or, for the bar's button, some row) has an empty cell.
-  const canFill = (rows: MatrixRow[]) => !model.noModel && model.reading === null && rows.some((r) => fillable(r, view.columns));
+  const canFill = (rows: MatrixRow[]) => !model.noModel && !model.running && rows.some((r) => fillable(r, view.columns));
   const fillHint = model.noModel ? t("tools:no_model") : model.cloud ? t("matrix:fill_hint_cloud") : t("matrix:fill_hint");
 
   // The dialogs read the matrix as it now stands, so a move or another

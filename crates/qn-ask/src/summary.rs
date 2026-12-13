@@ -339,6 +339,55 @@ const NEGATIONS: &[&str] = &[
     "sin", "ni", "ningun", "ninguna", "ninguno", "tampoco", "nada",
 ];
 
+/// Words that say which way a result went, folded, each with its way:
+/// up, down, better or worse. A word counts when it starts with one
+/// ("reduc" for "reduced" and "reduction"); one of a script written
+/// without spaces counts wherever it is. A text that says "increased"
+/// where its excerpt says "reduced" turns the page around as much as a
+/// "not" does (see [`directions`]).
+const DIRECTIONS: &[(&str, &str)] = &[
+    // English
+    ("increas", "up"),
+    ("higher", "up"),
+    ("greater", "up"),
+    ("rais", "up"),
+    ("rose", "up"),
+    ("rise", "up"),
+    ("rising", "up"),
+    ("decreas", "down"),
+    ("reduc", "down"),
+    ("lower", "down"),
+    ("smaller", "down"),
+    ("declin", "down"),
+    ("drop", "down"),
+    ("fell", "down"),
+    ("fall", "down"),
+    ("improv", "better"),
+    ("worse", "worse"),
+    // Portuguese and Spanish
+    ("aument", "up"),
+    ("elev", "up"),
+    ("maior", "up"),
+    ("mayor", "up"),
+    ("reduz", "down"),
+    ("diminu", "down"),
+    ("disminu", "down"),
+    ("menor", "down"),
+    ("melhor", "better"),
+    ("mejor", "better"),
+    ("pior", "worse"),
+    ("peor", "worse"),
+    // Chinese
+    ("增加", "up"),
+    ("升高", "up"),
+    ("上升", "up"),
+    ("减少", "down"),
+    ("降低", "down"),
+    ("下降", "down"),
+    ("改善", "better"),
+    ("恶化", "worse"),
+];
+
 /// Short words only Portuguese uses among the languages above: a page
 /// that prints two of them is Portuguese, where "no" means "in the" and
 /// does not turn a sentence around.
@@ -468,6 +517,27 @@ fn negated(text: &str, portuguese: bool) -> bool {
         .any(|w| NEGATIONS.contains(&w.as_str()) || (w == "no" && !portuguese))
 }
 
+/// The ways `text` says a result went (see [`DIRECTIONS`]).
+fn directions(text: &str) -> HashSet<&'static str> {
+    let folded = fold(text);
+    let words: Vec<String> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .map(fold)
+        .filter(|w| !w.is_empty())
+        .collect();
+    DIRECTIONS
+        .iter()
+        .filter(|(stem, _)| {
+            if stem.chars().any(no_spaces) {
+                folded.contains(stem)
+            } else {
+                words.iter().any(|w| w.starts_with(stem))
+            }
+        })
+        .map(|&(_, way)| way)
+        .collect()
+}
+
 /// The numbers in `text`: runs of digits, with a comma or a point between
 /// two digits kept ("12.5", "1,000").
 fn numbers_in(text: &str) -> Vec<String> {
@@ -565,8 +635,9 @@ pub fn check(
 /// printed (on the page the model named, or else the first that prints
 /// it), and what is printed around the excerpt ([`around`]) backs up its
 /// text: every number of the text is printed there with the same value,
-/// at least half its longer words are words printed there, and it says
-/// "not" exactly when the excerpt does.
+/// at least half its longer words are words printed there, it says "not"
+/// exactly when the excerpt does, and every way it says a result went
+/// (up, down, better, worse) the excerpt says too.
 pub(crate) fn ground(text: &str, page: Option<u32>, quote: &str, printed: &Printed) -> Option<u32> {
     let q = fold(quote);
     let enough = if !q.is_empty() && q.chars().all(no_spaces) {
@@ -596,6 +667,11 @@ pub(crate) fn ground(text: &str, page: Option<u32>, quote: &str, printed: &Print
         .iter()
         .all(|n| readings(n).iter().any(|r| values.contains(r)));
     if !numbers_ok || negated(text, printed.portuguese) != negated(quote, printed.portuguese) {
+        return None;
+    }
+    // Every way the text says a result went, the excerpt says too: an
+    // "increased" from a page that printed "reduced" is turned down.
+    if !directions(text).is_subset(&directions(quote)) {
         return None;
     }
     let words: HashSet<String> = units(near).into_iter().collect();
@@ -932,6 +1008,23 @@ mod tests {
             ["results"]
         );
         assert!(said("Vasopressin reduced mortality at 28 days", q).is_empty());
+        // The way the result went, turned around with no "not".
+        assert_eq!(
+            said("Vasopressin increased mortality at 28 days", q),
+            ["results"]
+        );
+        assert!(said("Lower mortality at 28 days with vasopressin", q).is_empty());
+        let ways = |t: &str| {
+            let mut w: Vec<&str> = directions(t).into_iter().collect();
+            w.sort_unstable();
+            w
+        };
+        assert_eq!(
+            ways("A mortalidade aumentou e a dor melhorou"),
+            ["better", "up"]
+        );
+        assert_eq!(ways("死亡率降低"), ["down"]);
+        assert!(ways("Mortality at 28 days was 31%").is_empty());
 
         let pt = vec![(
             2,

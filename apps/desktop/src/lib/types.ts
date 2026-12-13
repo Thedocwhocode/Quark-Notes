@@ -127,6 +127,7 @@ export interface MatrixFilled {
   asked: number;
   found: string[];
   dropped: string[];
+  absent: string[];
   failed: string[];
 }
 

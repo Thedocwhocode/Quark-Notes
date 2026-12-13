@@ -85,6 +85,7 @@
   "fill_done_one": "{{found}} of {{asked}} cells filled in {{count}} article.",
   "fill_done_other": "{{found}} of {{asked}} cells filled in {{count}} articles.",
   "fill_dropped": "{{article}}: the page didn't back up {{variables}}; those cells stay empty.",
+  "fill_absent": "{{article}}: the pages read don't mention {{variables}}; those cells stay empty.",
   "fill_failed": "{{article}}: the model didn't give a readable answer for {{variables}}.",
   "fill_error": "{{article}}: {{error}}"
 }

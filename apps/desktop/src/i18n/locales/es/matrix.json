@@ -85,6 +85,7 @@
   "fill_done_one": "{{found}} de {{asked}} celdas rellenadas en {{count}} artículo.",
   "fill_done_other": "{{found}} de {{asked}} celdas rellenadas en {{count}} artículos.",
   "fill_dropped": "{{article}}: la página no confirmó {{variables}}; esas celdas quedaron vacías.",
+  "fill_absent": "{{article}}: las páginas leídas no mencionan {{variables}}; esas celdas quedaron vacías.",
   "fill_failed": "{{article}}: el modelo no dio una respuesta legible para {{variables}}.",
   "fill_error": "{{article}}: {{error}}"
 }
