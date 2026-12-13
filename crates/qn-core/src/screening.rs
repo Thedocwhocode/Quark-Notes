@@ -3262,6 +3262,17 @@ mod tests {
         // "Missing" is a settlement the full text can take.
         let m = Model::read(&elements(&[("z:ft:a", r#"{"v":"missing","by":"ana"}"#)]));
         assert!(m.settled.contains_key(&("a".to_owned(), Stage::Ft)));
+        // An exclusion whose reason was later removed from the list still
+        // reads, so it counts under "no reason" rather than vanishing.
+        let m = Model::read(&elements(&[(
+            "z:ft:a",
+            r#"{"v":"exclude","why":"gone","by":"ana"}"#,
+        )]));
+        let s = &m.settled[&("a".to_owned(), Stage::Ft)];
+        assert_eq!(
+            (s.vote.verdict, s.vote.reason.as_str()),
+            (Verdict::Exclude, "gone")
+        );
     }
 
     #[test]
