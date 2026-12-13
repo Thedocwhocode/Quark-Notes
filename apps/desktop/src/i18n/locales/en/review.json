@@ -27,7 +27,7 @@
   "fit": "Fit to my memory",
   "fitting": "Fitting the schedule…",
   "fit_done": "Schedule fitted. The cards' due dates already follow the new weights.",
-  "fit_short": "Not enough to fit yet: it needs answers given a day or more after the one before.",
+  "fit_short": "No new fit was saved; the schedule keeps the weights it was using.",
   "reset": "Back to the default",
   "reset_done": "The schedule is back on FSRS's default weights."
 }

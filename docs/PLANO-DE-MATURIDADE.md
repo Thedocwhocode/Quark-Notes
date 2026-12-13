@@ -1983,7 +1983,9 @@ sistemática até o diagrama PRISMA 2020, tudo no cofre cifrado.
    memória" treina o FSRS-7 nas respostas (`compute_parameters_from_card_prefixes`,
    semente fixa) com o cofre livre e guarda os pesos em `r:params`, na mesma lista. Todos
    os aparelhos agendam com eles; de duas listas vale o ajuste mais novo; "Voltar ao
-   padrão" os tira. Os pesos que chegam pela sincronização são conferidos antes de valer.
+   padrão" os tira, e um ajuste que ainda rodava é descartado. O ajuste lê as respostas
+   mais recentes primeiro e deixa de fora os cartões cujo PDF foi removido. Os pesos que
+   chegam pela sincronização são conferidos antes de valer.
    Não fizemos a limpeza automática dos cartões de destaques apagados por outra pessoa: a
    sincronização pode trazer o cartão antes do destaque, e a limpeza apagaria um cartão
    válido.

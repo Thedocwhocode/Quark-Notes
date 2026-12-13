@@ -195,7 +195,7 @@ export function ReviewView({ version, onOpen }: { version: number; onOpen: (card
           </div>
         </section>
       )}
-      {queue && queue.cards > 0 && <ReviewWeightsPanel stamp={queue} onChanged={load} />}
+      {queue && <ReviewWeightsPanel stamp={queue} cards={queue.cards} onChanged={load} />}
     </div>
   );
 }

@@ -132,6 +132,10 @@ pub struct ReviewWeights {
 pub struct ReviewTraining {
     prefixes: CardPrefixes,
     answers: u32,
+    /// When the weights in use then were fitted (`None`: the defaults). A
+    /// fit is kept only while they still are: a reset, or another fit,
+    /// made while this one ran wins over it.
+    basis: Option<i64>,
 }
 
 /// One card as the review tab shows it.
@@ -334,60 +338,85 @@ fn scheduler(read: &Read) -> Result<FSRS> {
     FSRS::new(weights).map_err(|e| CoreError::Invalid(e.to_string()))
 }
 
-/// The answers of the cards in `read` as FSRS learns from them. Each card's
-/// answers are one history; each answer to a card seen before, some time
-/// after the last one, is one thing to predict (did the person still know
-/// it?), made of the history up to it. The cards answered most lately come
-/// first until [`MAX_FIT_ANSWERS`]; the things to predict go oldest first,
-/// as FSRS weighs the newer ones more.
-fn training_set(read: &mut Read) -> ReviewTraining {
-    let mut histories: Vec<(i64, &str, &[Answer])> = read
+/// The answers of the cards in `read` as FSRS learns from them, at most
+/// `limit` answers. Each card's answers are one history; each answer to a
+/// card seen before, some time after the last one, is one thing to predict
+/// (did the person still know it?), made of the card's history up to it.
+/// The newest things to predict are taken first, each with the history it
+/// needs, until `limit`: so the fit reads the person's latest pace, however
+/// the answers are spread over the cards. They are handed to FSRS oldest
+/// first, as it weighs the newer ones more.
+fn training_set(read: &mut Read, limit: usize) -> ReviewTraining {
+    // The histories of the cards that still are cards, by card id: the
+    // same order on every device.
+    let mut histories: Vec<(&str, &[Answer])> = read
         .logs
         .iter_mut()
         .filter(|(card, _)| read.cards.contains_key(card.as_str()))
-        .map(|(card, answers)| {
-            let kept = counted(answers);
-            (kept.last().map_or(0, |a| a.1), card.as_str(), kept)
-        })
-        .filter(|(_, _, kept)| !kept.is_empty())
+        .map(|(card, answers)| (card.as_str(), counted(answers)))
         .collect();
-    // The latest answered first, then by id: the same on every device.
-    histories.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
-    let mut answers = 0usize;
-    let mut cards = Vec::new();
-    let mut prefixes: Vec<(i64, CardPrefix)> = Vec::new();
-    for (_, _, kept) in histories {
-        if answers + kept.len() > MAX_FIT_ANSWERS {
-            break;
-        }
-        answers += kept.len();
-        let card_index = cards.len() as u32;
-        let mut reviews = Vec::with_capacity(kept.len());
-        for (i, (_, at, g)) in kept.iter().enumerate() {
-            let delta_t = if i == 0 {
-                0.0
-            } else {
-                days_between(kept[i - 1].1, *at)
-            };
-            reviews.push(FSRSReview {
-                rating: u32::from(*g),
-                delta_t,
-            });
-            if i > 0 && delta_t > 0.0 {
-                prefixes.push((
-                    *at,
-                    CardPrefix {
-                        card_index,
-                        len: i as u32 + 1,
-                    },
-                ));
+    histories.sort_by(|a, b| a.0.cmp(b.0));
+    // Every answer there is to predict: (when, which history, its length).
+    let mut targets: Vec<(i64, usize, usize)> = Vec::new();
+    for (h, (_, kept)) in histories.iter().enumerate() {
+        for i in 1..kept.len() {
+            if days_between(kept[i - 1].1, kept[i].1) > 0.0 {
+                targets.push((kept[i].1, h, i + 1));
             }
         }
+    }
+    // The newest first; ties by card, then the longer history.
+    targets.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)).then(b.2.cmp(&a.2)));
+    // How much of each history the fit reads: as far as its longest target.
+    let mut taken = vec![0usize; histories.len()];
+    let mut answers = 0usize;
+    let mut chosen: Vec<(i64, usize, usize)> = Vec::new();
+    for (at, h, len) in targets {
+        let more = len.saturating_sub(taken[h]);
+        if answers + more > limit {
+            continue;
+        }
+        answers += more;
+        taken[h] = taken[h].max(len);
+        chosen.push((at, h, len));
+    }
+    // The histories the fit reads, in card order, cut where it stops.
+    let mut index = vec![0u32; histories.len()];
+    let mut cards = Vec::new();
+    for (h, (_, kept)) in histories.iter().enumerate() {
+        if taken[h] == 0 {
+            continue;
+        }
+        index[h] = cards.len() as u32;
+        let reviews = kept[..taken[h]]
+            .iter()
+            .enumerate()
+            .map(|(i, (_, at, g))| FSRSReview {
+                rating: u32::from(*g),
+                delta_t: if i == 0 {
+                    0.0
+                } else {
+                    days_between(kept[i - 1].1, *at)
+                },
+            })
+            .collect();
         cards.push(CardReviews {
-            card_id: i64::from(card_index),
+            card_id: i64::from(index[h]),
             reviews,
         });
     }
+    let mut prefixes: Vec<(i64, CardPrefix)> = chosen
+        .into_iter()
+        .map(|(at, h, len)| {
+            (
+                at,
+                CardPrefix {
+                    card_index: index[h],
+                    len: len as u32,
+                },
+            )
+        })
+        .collect();
     prefixes.sort_by_key(|(at, p)| (*at, p.card_index, p.len));
     ReviewTraining {
         prefixes: CardPrefixes {
@@ -395,6 +424,7 @@ fn training_set(read: &mut Read) -> ReviewTraining {
             prefixes: prefixes.into_iter().map(|(_, p)| p).collect(),
         },
         answers: answers as u32,
+        basis: read.params.as_ref().map(|p| p.at),
     }
 }
 
@@ -648,8 +678,8 @@ impl Workspace {
     /// Where the schedule's weights stand: fitted or FSRS's defaults, and
     /// how many answers a fit could learn from now.
     pub fn review_weights(&mut self) -> Result<ReviewWeights> {
-        let mut read = self.read_review()?;
-        let usable = training_set(&mut read).usable();
+        let mut read = self.training_read()?;
+        let usable = training_set(&mut read, MAX_FIT_ANSWERS).usable();
         Ok(ReviewWeights {
             fitted_at: read.params.as_ref().map(|p| p.at),
             fitted_answers: read.params.as_ref().map_or(0, |p| p.answers),
@@ -658,16 +688,48 @@ impl Workspace {
         })
     }
 
+    /// The review elements, the cards whose file was removed left out: a
+    /// file's row is gone on every device once its removal syncs, whereas a
+    /// note that cannot be read here (not yet synced) must not change what
+    /// the fit learns from on this device alone. The elements stay stored.
+    fn training_read(&mut self) -> Result<Read> {
+        let mut read = self.read_review()?;
+        let mut files: HashMap<String, bool> = HashMap::new();
+        read.cards.retain(|_, (file, _)| {
+            *files
+                .entry(file.clone())
+                .or_insert_with(|| self.store.attachment(file).is_ok())
+        });
+        Ok(read)
+    }
+
     /// The answers a fit learns from, read now; fit them with
     /// [`ReviewTraining::fit`] and keep the weights with
-    /// [`Self::save_review_weights`].
+    /// [`Self::keep_review_fit`].
     pub fn review_training(&mut self) -> Result<ReviewTraining> {
-        Ok(training_set(&mut self.read_review()?))
+        Ok(training_set(&mut self.training_read()?, MAX_FIT_ANSWERS))
+    }
+
+    /// Keeps the weights fitted from `training` at moment `now`, unless the
+    /// weights in use changed since `training` was read (set back, or
+    /// fitted again): then nothing is written and `false` comes back. New
+    /// answers in the meantime do not count as a change.
+    pub fn keep_review_fit(
+        &mut self,
+        training: &ReviewTraining,
+        weights: &[f32],
+        now: i64,
+    ) -> Result<bool> {
+        if self.read_review()?.params.map(|p| p.at) != training.basis {
+            return Ok(false);
+        }
+        self.save_review_weights(weights, training.answers, now)?;
+        Ok(true)
     }
 
     /// Keeps weights fitted at moment `now` from `answers` answers: from
     /// then on every device schedules with them.
-    pub fn save_review_weights(&mut self, weights: &[f32], answers: u32, now: i64) -> Result<()> {
+    fn save_review_weights(&mut self, weights: &[f32], answers: u32, now: i64) -> Result<()> {
         if !valid_weights(weights) || answers == 0 || !(1..=MAX_AT).contains(&now) {
             return Err(CoreError::Invalid("these weights cannot schedule".into()));
         }
@@ -949,13 +1011,13 @@ mod tests {
                 ("ccc333", T0 + DAY, 3),
             ],
         );
-        let t = training_set(&mut read);
-        assert_eq!(t.answers(), 5);
+        let t = training_set(&mut read, MAX_FIT_ANSWERS);
+        // A card answered once has nothing to predict yet: it is not read.
+        assert_eq!(t.answers(), 4);
         // A card's second answer at the very same moment predicts nothing.
         assert_eq!(t.usable(), 2);
         let p = &t.prefixes;
-        assert_eq!(p.cards.len(), 2);
-        // The card answered most lately comes first.
+        assert_eq!(p.cards.len(), 1);
         let a = &p.cards[0].reviews;
         let ratings: Vec<u32> = a.iter().map(|r| r.rating).collect();
         assert_eq!(ratings, [3, 1, 2, 3]);
@@ -983,14 +1045,47 @@ mod tests {
         }
         let marks: Vec<&str> = names.iter().map(String::as_str).collect();
         let mut read = read_with(&marks, &logs);
-        let t = training_set(&mut read);
+        let t = training_set(&mut read, MAX_FIT_ANSWERS);
         assert_eq!((t.answers(), t.usable()), (360, 300));
         let w = t.fit().unwrap().expect("a fit");
         assert_eq!(w.len(), DEFAULT_PARAMETERS.len());
         assert_ne!(w.as_slice(), DEFAULT_PARAMETERS.as_slice());
         assert!(valid_weights(&w));
         // The same answers fit the same weights on every device.
-        assert_eq!(training_set(&mut read).fit().unwrap(), Some(w));
+        assert_eq!(
+            training_set(&mut read, MAX_FIT_ANSWERS).fit().unwrap(),
+            Some(w)
+        );
+    }
+
+    #[test]
+    fn at_the_limit_the_newest_answers_are_learned_from() {
+        // One card answered four times long ago; another twice lately.
+        let mut read = read_with(
+            &["old111", "new222"],
+            &[
+                ("old111", T0, 3),
+                ("old111", T0 + DAY, 3),
+                ("old111", T0 + 2 * DAY, 3),
+                ("old111", T0 + 3 * DAY, 3),
+                ("new222", T0 + 10 * DAY, 3),
+                ("new222", T0 + 11 * DAY, 2),
+            ],
+        );
+        // With room for four answers: the newest answer to predict (the
+        // recent card's, two answers), then the old card's that still fit
+        // (its second, two answers), not the old card's whole history.
+        let t = training_set(&mut read, 4);
+        assert_eq!((t.answers(), t.usable()), (4, 2));
+        let p = &t.prefixes;
+        let lens: Vec<usize> = p.cards.iter().map(|c| c.reviews.len()).collect();
+        assert_eq!(lens, [2, 2]);
+        let order: Vec<(u32, u32)> = p.prefixes.iter().map(|x| (x.card_index, x.len)).collect();
+        // Card 1 is "old111" (cards go by id), its answer the oldest.
+        assert_eq!(order, [(1, 2), (0, 2)]);
+        // With room for all, everything.
+        let all = training_set(&mut read, MAX_FIT_ANSWERS);
+        assert_eq!((all.answers(), all.usable()), (6, 4));
     }
 
     #[test]
@@ -1046,6 +1141,40 @@ mod tests {
         let (_, due) = standing(&mut read.logs, &fsrs, &a.id, T0);
         let default_due = T0 + (f64::from(before[2]) * DAY_MS) as i64;
         assert!((due - default_due).abs() <= 1, "{due} {default_due}");
+
+        // A fit read before a reset is not kept after it; new answers in
+        // the meantime do not stand in its way.
+        assert!(w.review_answer(&a.id, 1, T0 + 400 * DAY).unwrap());
+        let training = w.review_training().unwrap();
+        assert!(w.review_answer(&a.id, 3, T0 + 800 * DAY).unwrap());
+        assert!(
+            w.keep_review_fit(&training, &stronger_start(), T0 + 6)
+                .unwrap()
+        );
+        assert_eq!(w.review_weights().unwrap().fitted_at, Some(T0 + 6));
+        let training = w.review_training().unwrap();
+        w.reset_review_weights().unwrap();
+        assert!(
+            !w.keep_review_fit(&training, &stronger_start(), T0 + 7)
+                .unwrap()
+        );
+        assert_eq!(w.review_weights().unwrap().fitted_at, None);
+        // Nor one read before another fit was kept.
+        let training = w.review_training().unwrap();
+        w.save_review_weights(&stronger_start(), 80, T0 + 5)
+            .unwrap();
+        assert!(
+            !w.keep_review_fit(&training, &DEFAULT_PARAMETERS, T0 + 8)
+                .unwrap()
+        );
+        assert_eq!(w.review_weights().unwrap().fitted_at, Some(T0 + 5));
+
+        // Once its file is removed, a card's answers teach the fit nothing,
+        // though they stay stored.
+        assert_eq!(w.review_weights().unwrap().usable, 2);
+        w.remove_attachment(&file).unwrap();
+        assert_eq!(w.review_weights().unwrap().usable, 0);
+        assert_eq!(w.review_marks(&file).unwrap(), std::slice::from_ref(&a.id));
     }
 
     #[test]

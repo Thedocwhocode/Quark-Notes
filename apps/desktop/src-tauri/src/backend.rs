@@ -568,15 +568,16 @@ impl Backend {
     /// Fits the review schedule's weights to the answers so far and keeps
     /// them, when there is history enough. The answers are read while the
     /// vault is held and fitted after it is let go: a fit takes seconds
-    /// and the rest of the app goes on meanwhile. Gives back where the
-    /// weights stand after it (still the old ones when there was not
-    /// history enough).
+    /// and the rest of the app goes on meanwhile. A reset (or another fit)
+    /// made in those seconds wins: the fit is then dropped, so it never
+    /// brings back weights the person just set aside. Gives back where the
+    /// weights stand after it (still the old ones when nothing was kept).
     pub fn review_fit(&self) -> CmdResult<qn_core::ReviewWeights> {
         let training = self.with(qn_core::Workspace::review_training)?;
         let fitted = training.fit().map_err(user_error)?;
         self.change(|ws| {
             if let Some(weights) = &fitted {
-                ws.save_review_weights(weights, training.answers(), qn_core::now_ms())?;
+                ws.keep_review_fit(&training, weights, qn_core::now_ms())?;
             }
             ws.review_weights()
         })

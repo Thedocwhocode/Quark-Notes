@@ -27,7 +27,7 @@
   "fit": "Ajustar à minha memória",
   "fitting": "Ajustando a agenda…",
   "fit_done": "Agenda ajustada. Os prazos dos cartões já seguem os novos pesos.",
-  "fit_short": "Ainda não deu para ajustar: faltam respostas dadas um dia ou mais depois da anterior.",
+  "fit_short": "Nenhum ajuste novo foi gravado; a agenda segue com os pesos que já usava.",
   "reset": "Voltar ao padrão",
   "reset_done": "A agenda voltou aos pesos padrão do FSRS."
 }

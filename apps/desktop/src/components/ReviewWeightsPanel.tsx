@@ -18,10 +18,18 @@ import type { ReviewWeights } from "../lib/types";
 /** What the last fit or reset came to, said once under the buttons. */
 type Outcome = "fit_done" | "fit_short" | "reset_done";
 
+/** The panels on screen, each with what reads it and its tab again. A fit
+ * takes seconds and can outlast the panel that asked for it (the person
+ * left the tab and opened it again meanwhile): the panel on screen then
+ * learns of it here. */
+const watchers = new Set<() => void>();
+
 /** The panel. `stamp` changes when the queue changed (an answer kept, a
- * sync): how many answers can teach a fit is read again. `onChanged` is
- * called after the weights changed, so the queue is read with them. */
-export function ReviewWeightsPanel({ stamp, onChanged }: { stamp: unknown; onChanged: () => void }) {
+ * sync): how many answers can teach a fit is read again. `cards` is how
+ * many cards there are: with none and no fit, the panel stays out of the
+ * way, but fitted weights can always be set back. `onChanged` is called
+ * after the weights changed, so the queue is read with them. */
+export function ReviewWeightsPanel({ stamp, cards, onChanged }: { stamp: unknown; cards: number; onChanged: () => void }) {
   const { t, fmt } = useT();
   const api = useApi();
   const [weights, setWeights] = useState<ReviewWeights | null>(null);
@@ -51,28 +59,50 @@ export function ReviewWeightsPanel({ stamp, onChanged }: { stamp: unknown; onCha
 
   useEffect(() => load(), [load, stamp]);
 
+  /** Reads the weights and the queue again. */
+  const refresh = useCallback(() => {
+    load();
+    onChanged();
+  }, [load, onChanged]);
+  useEffect(() => {
+    watchers.add(refresh);
+    return () => {
+      watchers.delete(refresh);
+    };
+  }, [refresh]);
+
   /** Fits the weights, or sets them back; one change at a time. A fit that
-   * found too little history keeps the weights as they were and says so. */
+   * kept nothing (too little history, or the weights were set back while
+   * it ran) leaves the weights as they were and says so. */
   async function change(kind: "fit" | "reset") {
     const mine = ++latest.current;
     const before = weights?.fitted_at ?? null;
+    let done = false;
     setBusy(kind);
     setError(null);
     setOutcome(null);
     try {
       const after = kind === "fit" ? await api.reviewFit() : await api.reviewResetWeights();
-      if (!mounted.current) return;
-      if (mine === latest.current) setWeights(after);
-      setOutcome(kind === "reset" ? "reset_done" : after.fitted_at !== null && after.fitted_at !== before ? "fit_done" : "fit_short");
-      onChanged();
+      done = true;
+      if (mounted.current) {
+        if (mine === latest.current) setWeights(after);
+        setOutcome(kind === "reset" ? "reset_done" : after.fitted_at !== null && after.fitted_at !== before ? "fit_done" : "fit_short");
+        onChanged();
+      }
     } catch (e) {
       if (mounted.current) setError(errorText(e));
     } finally {
       if (mounted.current) setBusy(null);
+      // The other panels on screen read again (this one closed and opened
+      // again while the change ran). After a failure this one does too:
+      // the change may have been kept before reading where it stands failed.
+      // A watcher only schedules a read, so the set does not change while
+      // it is walked here.
+      for (const watcher of watchers) if (!done || watcher !== refresh) watcher();
     }
   }
 
-  if (!weights) return null;
+  if (!weights || (cards === 0 && weights.fitted_at === null)) return null;
   const enough = weights.usable >= weights.needed;
   return (
     <section aria-label={t("review:weights_title")} style={{ display: "flex", flexDirection: "column", gap: 8, paddingTop: 16, borderTop: "1px solid var(--md-sys-color-outline-variant)" }}>

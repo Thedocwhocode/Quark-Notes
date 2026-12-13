@@ -27,7 +27,7 @@
   "fit": "Ajustar a mi memoria",
   "fitting": "Ajustando la agenda…",
   "fit_done": "Agenda ajustada. Las fechas de las tarjetas ya siguen los nuevos pesos.",
-  "fit_short": "Todavía no se puede ajustar: faltan respuestas dadas un día o más después de la anterior.",
+  "fit_short": "No se guardó ningún ajuste nuevo; la agenda sigue con los pesos que ya usaba.",
   "reset": "Volver a lo predeterminado",
   "reset_done": "La agenda volvió a los pesos predeterminados de FSRS."
 }
