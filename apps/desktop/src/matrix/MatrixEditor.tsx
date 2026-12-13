@@ -62,7 +62,10 @@ export function MatrixEditor({
   // The variable whose dialog is open ("" for a new one), the cell open,
   // the picker, the export menu and the last export's outcome.
   const [column, setColumn] = useState<string | null>(null);
-  const [cell, setCell] = useState<{ row: string; col: string } | null>(null);
+  // A cell is held by its row and by the article it belongs to, so that it
+  // stays open when another device's twin row for the same article takes
+  // its row's place (the matrix shows one row per article).
+  const [cell, setCell] = useState<{ row: string; note: string; col: string } | null>(null);
   const [picking, setPicking] = useState(false);
   const [exporting, setExporting] = useState<HTMLElement | null>(null);
   const [saved, setSaved] = useState<Saved | null>(null);
@@ -81,10 +84,12 @@ export function MatrixEditor({
   const at = column ? view.columns.findIndex((c) => c.id === column) : -1;
   const columnTarget: ColumnTarget | null =
     column === "" ? { kind: "new" } : at >= 0 ? { kind: "edit", column: view.columns[at], first: at === 0, last: at === view.columns.length - 1 } : null;
-  const openRow = cell && view.rows.find((r) => r.id === cell.row);
+  const openRow = cell && (view.rows.find((r) => r.id === cell.row) ?? view.rows.find((r) => r.note === cell.note));
   const openCol = cell && view.columns.find((c) => c.id === cell.col);
   const openCell: OpenCell | null =
-    openRow && openCol ? { row: openRow.id, column: openCol, article: articleName(openRow), cell: openRow.cells[openCol.id] } : null;
+    openRow && openCol
+      ? { row: openRow.id, note: openRow.note, column: openCol, article: articleName(openRow), cell: openRow.cells[openCol.id] }
+      : null;
 
   const addVariable = () => {
     if (view.columns.length >= MAX_COLUMNS) return setError(t("matrix:columns_full", { max: MAX_COLUMNS }));
@@ -231,7 +236,7 @@ export function MatrixEditor({
                         col={c.id}
                         label={t("matrix:cell_label", { variable: c.name || t("matrix:variable_untitled"), article: articleName(r) })}
                         readOnly={readOnly}
-                        onOpen={() => setCell({ row: r.id, col: c.id })}
+                        onOpen={() => setCell({ row: r.id, note: r.note, col: c.id })}
                       />
                     </td>
                   ))}

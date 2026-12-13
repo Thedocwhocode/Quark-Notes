@@ -2,7 +2,8 @@
 // article with its answers and pages; a cell is filled with its page and
 // words, or marked "not in the article"; variables are added and moved;
 // articles come from the library once each, and leave asking first when
-// they have answers; a draft survives a move; the export goes with the
+// they have answers; a draft survives a move, and another device's twin
+// row for the same article; the export goes with the
 // headings in the window's language; a read-only matrix changes nothing.
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, waitFor } from "@testing-library/react";
@@ -67,12 +68,16 @@ function show(extra: Partial<Api> = {}, readOnly = false, matrix: MatrixView = M
     ...extra,
   });
   const onOpenNote = vi.fn();
-  render(
+  const onSummary = vi.fn();
+  const ui = (remoteVersion = 0) => (
     <ApiContext.Provider value={api}>
-      <MatrixEditor noteId="m1" onSummary={vi.fn()} readOnly={readOnly} onOpenNote={onOpenNote} />
-    </ApiContext.Provider>,
+      <MatrixEditor noteId="m1" onSummary={onSummary} readOnly={readOnly} onOpenNote={onOpenNote} remoteVersion={remoteVersion} />
+    </ApiContext.Provider>
   );
-  return { matrixApply, matrixRead, matrixSave, onOpenNote };
+  const { rerender } = render(ui());
+  // Another device's change arrives: the matrix reads the vault again.
+  const synced = (version: number) => rerender(ui(version));
+  return { matrixApply, matrixRead, matrixSave, onOpenNote, synced };
 }
 
 /** Every change sent to the vault so far, in order, whatever the batches. */
@@ -225,6 +230,24 @@ describe("matrix note editor", () => {
     await waitFor(() => expect(sent(matrixApply)).toEqual([{ op: "moveColumn", id: "a", after: "d" }]));
     // The matrix hands the dialog its column again, moved: the draft stays.
     expect((within(dialog).getByShadowLabelText("Nome") as HTMLInputElement).value).toBe("Tamanho da amostra");
+  });
+
+  it("keeps a cell's draft when another device's row for the article takes its place", async () => {
+    // The other device added "Sono e pressão" too, as row "r0", which now
+    // stands in for "r2" (the matrix shows one row per article).
+    const twin: MatrixView = { ...MATRIX, rows: [MATRIX.rows[0], { ...MATRIX.rows[1], id: "r0" }] };
+    const matrixRead = vi.fn().mockResolvedValueOnce(MATRIX).mockResolvedValue(twin);
+    const { matrixApply, synced } = show({ matrixRead });
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Desfecho em Sono e pressão: vazia" }));
+    const dialog = await findDialog("Desfecho");
+    type(dialog, "O que o artigo diz", "pressão menor");
+    synced(1);
+    await waitFor(() => expect(matrixRead).toHaveBeenCalledTimes(2));
+    await screen.findByShadowRole("button", { name: "Desfecho em Sono e pressão: vazia" });
+    expect((within(dialog).getByShadowLabelText("O que o artigo diz") as HTMLTextAreaElement).value).toBe("pressão menor");
+    fireEvent.click(within(dialog).getByShadowRole("button", { name: "Salvar" }));
+    // The save goes to the row now shown.
+    await waitFor(() => expect(sent(matrixApply)).toEqual([{ op: "setCell", row: "r0", col: "d", text: "pressão menor" }]));
   });
 
   it("exports with the headings in the window's language", async () => {

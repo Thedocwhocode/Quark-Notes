@@ -15,10 +15,11 @@ import { useT } from "../i18n";
 import type { MatrixCell, MatrixColumn, MatrixOp } from "../lib/types";
 import { MAX_CELL, MAX_PAGE, MAX_QUOTE, clip, readPage } from "./model";
 
-/** Which cell is open: its row and variable, the article's name and the
- * cell as shown (undefined when empty). */
+/** Which cell is open: its row, the article's note, the variable, the
+ * article's name and the cell as shown (undefined when empty). */
 export interface OpenCell {
   row: string;
+  note: string;
   column: MatrixColumn;
   article: string;
   cell?: MatrixCell;
@@ -41,10 +42,12 @@ export function CellDialog({
   const [quote, setQuote] = useState("");
   // Each opening starts from the cell as shown, and only the opening: the
   // matrix hands a new `open` at each change (a save elsewhere, another
-  // device's edit), which must not wipe what is being typed.
+  // device's edit), which must not wipe what is being typed. The opening
+  // is the article's, not the row's: when another device's twin row takes
+  // the row's place, the save goes to the new row and the draft stays.
   const latest = useRef(open);
   latest.current = open;
-  const session = open ? `${open.row}:${open.column.id}` : null;
+  const session = open ? `${open.note}:${open.column.id}` : null;
   useEffect(() => {
     const opened = latest.current;
     if (!opened) return;

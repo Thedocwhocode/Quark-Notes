@@ -593,7 +593,7 @@ impl Model {
                 page,
                 quote,
             } => {
-                let place = self.place(row, col)?;
+                self.place(row, col)?;
                 if too_long(text, MAX_MATRIX_CELL) {
                     return Err(bad(&format!(
                         "text longer than {MAX_MATRIX_CELL} characters"
@@ -616,11 +616,22 @@ impl Model {
                 if entry.page.is_none() && !entry.quote.is_empty() {
                     return Err(bad("an excerpt needs its page"));
                 }
+                // The answer goes on the article's shown row, its first
+                // twin, and leaves the others: an editor still naming a
+                // twin that another device's row now stands in front of
+                // saves where the answer will show.
+                let twins = self.twins(row);
+                let shown = twins.first().map_or(row.as_str(), String::as_str);
+                for twin in twins.iter().filter(|t| t.as_str() != shown) {
+                    if self.mine.remove(&(twin.clone(), col.clone())).is_some() {
+                        edits.insert(format!("m:{twin}:{col}"), None);
+                    }
+                }
                 edits.insert(
-                    format!("m:{row}:{col}"),
+                    format!("m:{shown}:{col}"),
                     Some(serde_json::to_string(&entry)?),
                 );
-                self.mine.insert(place, entry);
+                self.mine.insert((shown.to_owned(), col.clone()), entry);
             }
             MatrixOp::ResetCell { row, col } => {
                 self.place(row, col)?;
@@ -1004,8 +1015,16 @@ mod tests {
         // The first row's answer wins where both answered.
         assert_eq!(v.rows[0].cells["pop"].text, "40 adults");
         assert_eq!(v.rows[0].cells["out"].text, "lower HbA1c");
-        // Going back on a cell clears it on every twin.
+        // An answer saved on the hidden twin lands on the shown row and
+        // leaves the twin, so it is the one shown.
         let mut more = Edits::new();
+        m.apply(&set("b", "pop", "42 adults", None, ""), &mut more)
+            .unwrap();
+        assert!(more.get("m:a:pop").is_some_and(Option::is_some));
+        assert_eq!(more.get("m:b:pop"), Some(&None));
+        let v = m.view(|_| MatrixArticle::default());
+        assert_eq!(v.rows[0].cells["pop"].text, "42 adults");
+        // Going back on a cell clears it on every twin.
         let reset = MatrixOp::ResetCell {
             row: "a".into(),
             col: "out".into(),

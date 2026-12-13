@@ -65,20 +65,36 @@ pub(crate) fn csv(rows: &[Vec<Cell>]) -> String {
     out
 }
 
-/// `s` made safe inside XML text or an attribute: the five special
-/// characters escaped, and the control characters XML 1.0 does not allow
-/// left out (a tab and a line break stay).
-fn xml(s: &str) -> String {
-    let kept: String = s
-        .chars()
+/// `s` without the control characters XML 1.0 does not allow (a tab and a
+/// line break stay).
+fn xml_chars(s: &str) -> String {
+    s.chars()
         .filter(|&c| {
             matches!(c, '\t' | '\n' | '\r')
                 || !(c.is_control() || matches!(c, '\u{FFFE}' | '\u{FFFF}'))
         })
-        .collect();
-    let mut out = String::with_capacity(kept.len());
-    qn_cite::escape_markup(&mut out, &kept);
+        .collect()
+}
+
+/// `s` with the five characters special to XML escaped.
+fn markup(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    qn_cite::escape_markup(&mut out, s);
     out
+}
+
+/// `s` made safe inside XML text or an attribute (see [`xml_chars`] and
+/// [`markup`]).
+fn xml(s: &str) -> String {
+    markup(&xml_chars(s))
+}
+
+/// A cell's text as the worksheet holds it. The characters XML refuses go
+/// first, and only then is text that looks like an escape protected: done
+/// the other way round, `_x00` + U+0001 + `41_` would lose its U+0001 after
+/// the check and reach the spreadsheet as `_x0041_`, read back as "A".
+fn cell_text(s: &str) -> String {
+    markup(&literal_escapes(&xml_chars(s)))
 }
 
 /// `s` with every `_xHHHH_` it holds kept as written: a spreadsheet reads
@@ -160,7 +176,7 @@ fn worksheet(rows: &[Vec<Cell>]) -> String {
                 Cell::Text(s) => write!(
                     out,
                     r#"<c r="{at}"{style} t="inlineStr"><is><t xml:space="preserve">{}</t></is></c>"#,
-                    xml(&literal_escapes(s))
+                    cell_text(s)
                 ),
             };
         }
@@ -292,6 +308,9 @@ mod tests {
         assert_eq!(literal_escapes("já _x_ ok"), "já _x_ ok");
         let sheet = worksheet(&[vec![t("_x0041_")]]);
         assert!(sheet.contains(">_x005F_x0041_</t>"), "{sheet}");
+        // A refused character inside the pattern goes before the check,
+        // so what is left is still kept as typed.
+        assert_eq!(cell_text("_x00\u{1}41_ <b>"), "_x005F_x0041_ &lt;b&gt;");
     }
 
     /// Reads a stored zip back: each file's name and bytes, with the CRC,
