@@ -1950,8 +1950,14 @@ sistemática até o diagrama PRISMA 2020, tudo no cofre cifrado.
    Título e resumo, depois texto completo, onde toda exclusão pede motivo e existe "sem
    acesso". Cada decisão fica em nome do revisor (impressão digital do cofre), e só o
    app grava buscas e registros, então o diagrama PRISMA 2020, na tela, em SVG e no CSV,
-   sempre fecha. *Falta (3b):* a triagem às cegas de dois revisores, o kappa e a
-   resolução das divergências.
+   sempre fecha.
+   *Feito na v0.9.90 (3b, dois revisores às cegas):* o modo cego esconde as decisões
+   dos outros numa etapa até todos a terminarem ("Terminei", que só vale com todos os
+   registros decididos); o texto completo abre depois de título e resumo se revelar; a
+   divergência mostra a decisão de cada revisor lado a lado e recebe a resolução da
+   equipe, que conta no PRISMA; e cada par de revisores tem a concordância e o kappa de
+   Cohen, nas faixas de Landis e Koch. O modo cego é um acordo de equipe: as decisões
+   continuam sincronizadas, a tela só não as mostra antes da hora.
 4. **Revisão espaçada dos destaques.** Os destaques podem virar cartões de revisão, com
    o agendamento do algoritmo FSRS (a biblioteca `fsrs`, em Rust, seria dependência
    nova e só entra com aprovação).
@@ -1962,7 +1968,7 @@ sistemática até o diagrama PRISMA 2020, tudo no cofre cifrado.
 2. Matriz de extração, com exportação: 2a, a matriz à mão (feita na v0.9.86); 2b, o
    preenchimento pelo modelo local, conferido na página (feito na v0.9.88).
 3. Triagem e diagrama PRISMA 2020: 3a, a triagem de um revisor, com o diagrama (feita na
-   v0.9.89); 3b, dois revisores às cegas, concordância e resolução.
+   v0.9.89); 3b, dois revisores às cegas, concordância e resolução (feita na v0.9.90).
 4. Revisão espaçada.
 
 **Pronto quando:** um destaque reabre o PDF na página certa em outro aparelho, depois

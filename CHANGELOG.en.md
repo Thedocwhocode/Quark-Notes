@@ -11,6 +11,15 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.90: blind screening by two reviewers
+
+- **Two reviewers can screen blind.** In the new "Reviewers" tab, the "Blind screening" switch makes each reviewer see only their own decisions at a stage until everyone finished it. Like two examiners grading the same papers in separate rooms: each hands in their sheet, and only when both are in does the coordinator lay them side by side.
+- **"I finished" closes your part.** Above each stage's list, a bar says how many records you have decided and holds the "I finished title and abstract" (or "I finished the full text") button, which lights up only once you decided them all. When every reviewer finished, the outcomes and disagreements show; "Not finished yet" hides the stage again while you go over your decisions. The full text opens only once title and abstract has shown.
+- **A disagreement shows everyone's decision.** A record the reviewers disagree on shows who decided what, side by side, and the "Settle…" picker stores the team's decision (include, maybe, no access, or exclude with its reason). The settled record counts in the PRISMA diagram as the decision taken and stays in the "Disagreements" list, marked settled; "Take the settlement back" returns it to the disagreement.
+- **Agreement comes with Cohen's kappa.** For each pair of reviewers and each stage, the "Reviewers" tab shows how many records they agreed on and Cohen's kappa, which takes off the agreement chance alone would give, read in the Landis and Koch bands (from "poor" to "almost perfect").
+- **Each reviewer picks how they show.** "My name in this screening" gives the name the others see; with no name, each shows as "Reviewer 2", "Reviewer 3"… and you as "you".
+- **Known limits.** Blind screening is a team agreement, a sealed envelope rather than a safe: everyone's decisions still sync between devices, the screen just doesn't show them early. A device still on v0.9.89 shows everything, without blind mode. While a stage is hidden, the PRISMA diagram counts its records as to decide, and a note on the diagram tab says why.
+
 ### v0.9.89: systematic review screening and the PRISMA diagram
 
 - **Systematic review screening is here.** "New screening", in the note list, opens the screening table: the searches you ran in the databases, each record decided first on title and abstract and then on full text, and the PRISMA 2020 flow diagram built on its own from your decisions.

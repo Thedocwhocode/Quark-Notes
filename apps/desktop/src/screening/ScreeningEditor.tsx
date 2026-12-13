@@ -8,6 +8,10 @@
 // deciding different records keep both, and exported as the diagram (SVG)
 // and a CSV of every decision.
 //
+// Deliverable 3b adds the reviewers' tab: two reviewers can screen blind,
+// each seeing only their own decisions until both finished a stage, and
+// then the disagreements side by side for the team to settle.
+//
 // Analogy: the screening room of a review. The searches arrive as stacks
 // of printouts, the clerk pulls the copies, each reviewer stamps every
 // card, and the wall chart shows how many came in, how many left at each
@@ -26,13 +30,14 @@ import { MAX_SOURCES, MAX_TITLE, applyOp, needsReload } from "./model";
 import { csvLabels, prismaLabels } from "./labels";
 import { PrismaFlow } from "./PrismaFlow";
 import { RecordList } from "./RecordList";
+import { ReviewersPanel, StageBar } from "./Reviewers";
 import { ReasonsPanel, SourcesPanel } from "./Panels";
 import { SourceDialog, type SourceTarget } from "./SourceDialog";
 import type { LeftNote } from "../components/LeftNotes";
 
 
 /** The tabs, in order. */
-const TABS = ["ta", "ft", "sources", "reasons", "prisma"] as const;
+const TABS = ["ta", "ft", "reviewers", "sources", "reasons", "prisma"] as const;
 type Tab = (typeof TABS)[number];
 
 /** The screening of note `noteId`. Another device's change comes in when
@@ -80,9 +85,12 @@ export function ScreeningEditor({
   if (!view) return <NoteLoading error={error} label={t("screening:loading")} />;
 
   const ft = view.records.filter((r) => r.ft && !r.duplicate).length;
+  // A blind stage still hidden counts its records as still to decide.
+  const hiding = view.blind && (!view.ta.revealed || (view.ft.records > 0 && !view.ft.revealed));
   const tabText: Record<Tab, string> = {
     ta: t("screening:tab_ta", { count: view.prisma.screened }),
     ft: t("screening:tab_ft", { count: ft }),
+    reviewers: t("screening:tab_reviewers", { count: view.reviewers.length }),
     sources: t("screening:tab_sources", { count: view.sources.length }),
     reasons: t("screening:tab_reasons", { count: view.reasons.length }),
     prisma: t("screening:tab_prisma"),
@@ -165,6 +173,8 @@ export function ScreeningEditor({
           (view.sources.length === 0 ? (
             <p className="qn-mx-empty">{readOnly ? t("screening:sources_empty_read_only") : t("screening:sources_empty")}</p>
           ) : (
+            <>
+            <StageBar view={view} stage={tab} readOnly={readOnly} write={one} />
             <RecordList
               // A fresh list per stage, so its filter and page start over.
               key={tab}
@@ -172,6 +182,7 @@ export function ScreeningEditor({
               records={view.records}
               reasons={view.reasons}
               sources={view.sources}
+              reviewers={view}
               readOnly={readOnly}
               write={one}
               onOpenNote={onOpenNote}
@@ -180,7 +191,9 @@ export function ScreeningEditor({
                 setTab("reasons");
               }}
             />
+            </>
           ))}
+        {tab === "reviewers" && <ReviewersPanel view={view} readOnly={readOnly} write={one} />}
         {tab === "sources" && (
           <SourcesPanel
             sources={view.sources}
@@ -193,6 +206,7 @@ export function ScreeningEditor({
         {tab === "prisma" && (
           <>
             <p className="qn-mx-dialog-note">{t("screening:prisma_body")}</p>
+            {hiding && <Alert severity="info">{t("screening:prisma_blind")}</Alert>}
             <PrismaFlow p={view.prisma} l={labels} label={t("screening:tab_prisma")} />
           </>
         )}

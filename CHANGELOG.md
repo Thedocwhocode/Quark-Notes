@@ -9,6 +9,28 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.90] - 2026-12-13
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Dois revisores podem triar às cegas.** Na aba nova "Revisores", o interruptor "Triagem às cegas" faz cada revisor ver só as próprias decisões numa etapa até todos a terminarem. É como dois avaliadores corrigindo as mesmas provas em salas separadas: cada um entrega a sua folha, e só quando as duas chegam o coordenador as põe lado a lado.
+- **"Terminei" fecha a sua parte.** Acima da lista de cada etapa, uma barra diz quantos registros você já decidiu e tem o botão "Terminei título e resumo" (ou "Terminei o texto completo"), que só acende quando você decidiu todos. Quando todos os revisores terminaram, os resultados e as divergências aparecem; "Ainda não terminei" volta a esconder a etapa enquanto você revê as suas decisões. O texto completo só abre depois que título e resumo se revelaram.
+- **A divergência mostra a decisão de cada um.** Um registro em que os revisores discordam mostra, lado a lado, quem decidiu o quê, e o seletor "Resolver…" grava a decisão da equipe (incluir, talvez, sem acesso ou excluir com o motivo). O registro resolvido passa a contar no diagrama PRISMA como a decisão tomada e continua na lista "Divergências", marcado como resolvido; "Desfazer a resolução" o devolve à divergência.
+- **A concordância vem com o kappa de Cohen.** Para cada par de revisores e cada etapa, a aba "Revisores" mostra em quantos registros eles concordaram e o kappa de Cohen, que desconta a concordância que viria só do acaso, lido nas faixas de Landis e Koch (de "pobre" a "quase perfeita").
+- **Cada revisor escolhe como aparece.** "Meu nome nesta triagem" dá o nome que os outros verão; sem nome, cada um aparece como "Revisor 2", "Revisor 3"… e você, como "você".
+
+#### Limites conhecidos
+
+- A triagem às cegas é um acordo de equipe, como um envelope lacrado, não um cofre: as decisões de todos continuam sincronizadas entre os aparelhos, e a tela só não as mostra antes da hora. Um aparelho que ainda esteja na v0.9.89 mostra tudo, sem o modo cego.
+- Enquanto uma etapa está escondida, o diagrama PRISMA conta os registros dela como a decidir, e um aviso na aba do diagrama explica por quê.
+
+### Adicionado
+
+- `crates/qn-core/src/screening.rs`: chaves novas no mapa de elementos: `blind` (a triagem às cegas), `v:<revisor>:name` (o nome do revisor, até `MAX_REVIEWER_NAME` caracteres numa linha só), `f:<revisor>:<etapa>` (o revisor terminou a etapa) e `z:<etapa>:<registro>` (a resolução, `{v, why, by}`, com quem resolveu). Operações `SetBlind`, `SetName`, `Finish` e `Resolve`; o revisor das três últimas vem do cofre (`#[serde(skip_deserializing)]`), nunca da janela. `Model::revealed` decide quando uma etapa aparece: fora do modo cego sempre; no modo cego quando há ao menos dois revisores na lista (quem decidiu algum registro da etapa e quem a terminou), todos terminaram e todos decidiram todos os registros. O texto completo só abre com título e resumo revelado (`Model::ta_open`, guardado entre leituras e limpo pelas operações que mexem na primeira etapa, `moves_ta_round`), e uma busca nova esconde de novo a etapa até os registros novos serem decididos. Etapa escondida: `StageState::hidden`, a situação fica "a decidir" e só a decisão do próprio revisor aparece. Etapa revelada com divergência: `StageState::votes` lista a decisão de cada revisor; `Model::settle` aplica a resolução só sobre uma divergência de verdade, com `resolved` marcado. `Finish` recusa terminar com registros por decidir e o texto completo antes de título e resumo se revelar; `Resolve` recusa fora de uma divergência revelada e segue as regras de veredito da etapa (`check_verdict`, separado de `check_screened`). `kappa` calcula o kappa de Cohen sobre os pares de decisões (`(po-pe)/(1-pe)`, nenhum quando não há pares ou o acaso explica tudo), e `ScreeningView` ganha `blind`, `reviewers` (`ScreeningReviewer`, com o progresso de cada etapa), `ta`/`ft` (`StageRound`) e `agreement` (`Agreement`). Decisões apagadas levam junto as resoluções. 7 testes de unidade e 1 de integração novos.
+- Janela: `screening/Reviewers.tsx` (`StageBar`, a barra acima da lista da etapa, e `ReviewersPanel`, a aba com o interruptor, que pede confirmação para desligar com uma etapa escondida, o nome, o progresso de cada revisor e a concordância), aba "Revisores" em `ScreeningEditor.tsx` e aviso no diagrama, e em `RecordList.tsx` a etiqueta "Às cegas", as decisões lado a lado e o seletor da resolução (`Settle`). `model.ts`: as novas operações, `reviewerNames` e `kappaBand`; uma decisão numa etapa escondida não adianta a situação. `test/switch.ts` junta o `flip` do interruptor que o teste dos avisos tinha só para si. Frases em `screening.json` nos quatro idiomas. 4 testes do modelo e 3 do editor novos.
+
 ## [v0.9.89] - 2026-12-13
 
 ### Em linguagem simples

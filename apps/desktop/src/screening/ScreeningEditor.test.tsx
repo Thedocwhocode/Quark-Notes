@@ -5,13 +5,18 @@
 // after the changes on screen are stored; reasons are added; the PRISMA
 // tab shows the counts the vault worked out; the export saves the diagram
 // in the window's language; a read-only screening offers no decisions.
+// Deliverable 3b: a blind stage hides the outcomes and finishes when the
+// reviewer says so; a disagreement shows everyone's decision and is
+// settled; the reviewers' tab names everyone, reads kappa and asks twice
+// before opening a stage still hidden.
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen, within } from "shadow-dom-testing-library";
 import { ScreeningEditor } from "./ScreeningEditor";
 import { fakeApi } from "../test/app";
 import { findDialog } from "../test/dialog";
 import { pickSelect } from "../test/select";
+import { flip } from "../test/switch";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
 import type { NoteSummary, ScreeningOp, ScreeningRecord, ScreeningStageState, ScreeningView } from "../lib/types";
@@ -21,6 +26,9 @@ const stage = (over: Partial<ScreeningStageState> = {}): ScreeningStageState => 
   outcome: "pending",
   reason: "",
   voters: 0,
+  resolved: false,
+  hidden: false,
+  votes: [],
   ...over,
 });
 const record = (id: string, title: string, over: Partial<ScreeningRecord> = {}): ScreeningRecord => ({
@@ -65,6 +73,11 @@ const SCREENING: ScreeningView = {
     ft_pending: 1,
     included: 0,
   },
+  blind: false,
+  reviewers: [],
+  ta: { records: 2, revealed: true },
+  ft: { records: 1, revealed: true },
+  agreement: [],
 };
 
 const summary = { id: "t1", title: "Revisão do sono", kind: "screening" } as NoteSummary;
@@ -89,6 +102,55 @@ const sent = (apply: ReturnType<typeof vi.fn>) => apply.mock.calls.flatMap((c) =
 /** The decision buttons of the record titled `title`. */
 const decision = (title: string) => screen.getByShadowRole("group", { name: `Sua decisão sobre ${title}` });
 const openTab = async (name: RegExp) => fireEvent.click(await screen.findByShadowRole("tab", { name }));
+
+const ME = SCREENING.me;
+const OTHER = "b".repeat(24);
+const progress = (decided: number, finished = false) => ({
+  ta: { decided, finished },
+  ft: { decided: 0, finished: false },
+});
+/** Two reviewers screening blind: this one decided both records and the
+ * other one, so the first stage is still hidden. */
+const BLIND: ScreeningView = {
+  ...SCREENING,
+  blind: true,
+  records: [
+    record("r1", "Caminhada e glicemia", { ta: stage({ hidden: true, mine: { verdict: "include", reason: "" }, voters: 2 }) }),
+    record("r2", "Sono e pressão", { ta: stage({ hidden: true, mine: { verdict: "maybe", reason: "" }, voters: 1 }) }),
+    record("r3", "Sono e pressão (cópia)", { duplicate: true }),
+  ],
+  reviewers: [
+    { id: ME, name: "", ...progress(2) },
+    { id: OTHER, name: "", ...progress(1) },
+  ],
+  ta: { records: 2, revealed: false },
+  ft: { records: 0, revealed: false },
+};
+/** The same two once both finished: they disagree on one record. */
+const REVEALED: ScreeningView = {
+  ...BLIND,
+  records: [
+    record("r1", "Caminhada e glicemia", {
+      ta: stage({
+        mine: { verdict: "include", reason: "" },
+        outcome: "conflict",
+        voters: 2,
+        votes: [
+          { reviewer: ME, verdict: "include", reason: "" },
+          { reviewer: OTHER, verdict: "exclude", reason: "" },
+        ],
+      }),
+    }),
+    record("r2", "Sono e pressão", { ta: stage({ mine: { verdict: "include", reason: "" }, outcome: "include", voters: 2 }), ft: stage() }),
+  ],
+  reviewers: [
+    { id: ME, name: "Ana", ...progress(2, true) },
+    { id: OTHER, name: "Bia", ...progress(2, true) },
+  ],
+  ta: { records: 2, revealed: true },
+  ft: { records: 1, revealed: false },
+  agreement: [{ stage: "ta", a: ME, b: OTHER, records: 2, agreed: 1, kappa: 0 }],
+};
 
 describe("screening note editor", () => {
   it("lists what is left to decide and opens an article's note", async () => {
@@ -228,6 +290,45 @@ describe("screening note editor", () => {
     fireEvent.click(await screen.findByShadowText("Diagrama PRISMA (SVG)"));
     await waitFor(() => expect(screeningSavePrisma).toHaveBeenCalledTimes(1));
     expect(screeningSavePrisma.mock.calls[0]).toEqual(["t1", expect.objectContaining({ duplicates: "Duplicados" })]);
+  });
+
+  it("hides a blind stage's outcomes and finishes it on the reviewer's word", async () => {
+    const { screeningApply } = show({}, false, BLIND);
+    expect(await screen.findByShadowText("Às cegas: você decidiu 2 de 2. Os outros não aparecem até todos terminarem.")).toBeTruthy();
+    fireEvent.click(screen.getByShadowRole("button", { name: "Todos (3)" }));
+    expect(screen.getAllByShadowText("Às cegas")).toHaveLength(2);
+    fireEvent.click(screen.getByShadowRole("button", { name: "Terminei título e resumo" }));
+    await waitFor(() => expect(sent(screeningApply)).toEqual([{ op: "finish", stage: "ta", done: true }]));
+    // The full text waits for the first stage, and the diagram says why
+    // its counts are short.
+    await openTab(/^Texto completo/);
+    expect(screen.getByShadowText("O texto completo abre quando todos terminarem título e resumo.")).toBeTruthy();
+    expect(screen.queryByShadowRole("button", { name: "Terminei o texto completo" })).toBeNull();
+    await openTab(/^Diagrama PRISMA/);
+    expect(screen.getByShadowText(/^Triagem às cegas: as contagens/)).toBeTruthy();
+  });
+
+  it("shows a disagreement side by side and stores the team's settlement", async () => {
+    const { screeningApply } = show({}, false, REVEALED);
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Divergências (1)" }));
+    expect(await screen.findByShadowText("Ana (você): Incluir · Bia: Excluir")).toBeTruthy();
+    await pickSelect(document.body, "include", ".qn-sc-votes md-outlined-select");
+    await waitFor(() => expect(sent(screeningApply)).toEqual([{ op: "resolve", stage: "ta", record: "r1", verdict: "include", reason: "" }]));
+  });
+
+  it("names the reviewers, reads kappa and asks twice before opening a hidden stage", async () => {
+    show({}, false, REVEALED);
+    await openTab(/^Revisores/);
+    expect(screen.getByShadowText("Ana (você)")).toBeTruthy();
+    expect(screen.getByShadowText("concordaram em 1 de 2 · kappa de Cohen 0,00 (leve)")).toBeTruthy();
+    cleanup();
+    const { screeningApply } = show({}, false, BLIND);
+    await openTab(/^Revisores/);
+    flip(await screen.findByShadowRole("switch", { name: "Triagem às cegas" }), false);
+    expect(await screen.findByShadowText("Desligar agora mostra as decisões dos outros revisores antes de todos terminarem.")).toBeTruthy();
+    expect(screeningApply).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByShadowRole("button", { name: "Desligar mesmo assim" }));
+    await waitFor(() => expect(sent(screeningApply)).toEqual([{ op: "setBlind", blind: false }]));
   });
 
   it("offers no decisions or imports when read-only", async () => {

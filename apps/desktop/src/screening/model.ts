@@ -9,12 +9,17 @@
 // read again (`needsReload`); what is shown before that is only this
 // reviewer's own decision.
 //
+// In a blind screening (deliverable 3b) the vault also withholds every
+// outcome of a stage until each reviewer has finished it, so a decision
+// shown at once never takes an outcome the vault hid.
+//
 // Analogy: the screening log of a systematic review. These functions are
 // the reviewer's pencil marks on their own copy; the coordinator (the
 // vault) adds up everyone's sheets and draws the flow diagram.
 import type {
   ScreeningOp,
   ScreeningRecord,
+  ScreeningReviewer,
   ScreeningStage,
   ScreeningStageState,
   ScreeningVerdict,
@@ -29,18 +34,29 @@ export const MAX_REASON_LABEL = 120;
 export const MAX_SOURCES = 50;
 export const MAX_SOURCE_NAME = 120;
 
+/** Longest name a reviewer goes by (same value as in screening.rs). */
+export const MAX_REVIEWER_NAME = 80;
+
 /** Which records a stage's list shows: those this reviewer has yet to
- * decide, those the reviewers disagree on, or all. */
+ * decide, those the reviewers disagree on (settled or not), or all. */
 export type Show = "todo" | "conflict" | "all";
 
 /** Stage `s` after this reviewer decided `verdict` (none: took it back).
- * When nobody else decided, the outcome is this decision; otherwise it
- * waits for the vault, which alone sees the others' decisions. */
+ * When nobody else decided and the stage shows, the outcome is this
+ * decision; otherwise it waits for the vault, which alone sees the
+ * others' decisions and whether a blind stage may show. */
 function decided(s: ScreeningStageState, verdict: ScreeningVerdict | undefined, reason: string): ScreeningStageState {
   const mine = verdict ? { verdict, reason: verdict === "exclude" ? reason : "" } : null;
   const others = s.voters - (s.mine ? 1 : 0);
-  if (others > 0) return { ...s, mine };
-  return { mine, outcome: verdict ?? "pending", reason: mine?.reason ?? "", voters: mine ? 1 : 0 };
+  const voters = others + (mine ? 1 : 0);
+  if (others > 0 || s.hidden) return { ...s, mine, voters };
+  return { ...s, mine, outcome: verdict ?? "pending", reason: mine?.reason ?? "", voters, resolved: false, votes: [] };
+}
+
+/** The reviewers after this reviewer (`me`) changed their own entry with
+ * `change`. */
+function mineChanged(v: ScreeningView, change: (r: ScreeningReviewer) => ScreeningReviewer): ScreeningReviewer[] {
+  return v.reviewers.map((r) => (r.id === v.me ? change(r) : r));
 }
 
 /** The screening after one change, as the vault will keep it (counts and
@@ -88,14 +104,28 @@ export function applyOp(v: ScreeningView, op: ScreeningOp): ScreeningView {
           .map((r) => ({ ...r, sources: r.sources.filter((s) => s !== op.id) }))
           .filter((r) => r.sources.length > 0),
       };
+    case "setBlind":
+      return { ...v, blind: op.blind };
+    case "setName":
+      return { ...v, reviewers: mineChanged(v, (r) => ({ ...r, name: op.name.trim() })) };
+    case "finish":
+      return { ...v, reviewers: mineChanged(v, (r) => ({ ...r, [op.stage]: { ...r[op.stage], finished: op.done } })) };
+    case "resolve":
+      // Where a settled record stands, and what it opens, comes with the
+      // read that follows.
+      return v;
   }
 }
 
+/** The changes that move nothing the vault works out. */
+const LOCAL: ReadonlySet<ScreeningOp["op"]> = new Set(["setTitle", "addReason", "setName"]);
+
 /** Whether the vault must be read again after `ops`: every change but a
- * new title or a new reason moves a count of the diagram, a record's
- * outcome or the records listed. */
+ * new title, a new reason or a reviewer's name moves a count of the
+ * diagram, a record's outcome, the records listed or whether a blind
+ * stage shows. */
 export function needsReload(ops: ScreeningOp[]): boolean {
-  return ops.some((op) => op.op !== "setTitle" && op.op !== "addReason");
+  return ops.some((op) => !LOCAL.has(op.op));
 }
 
 /** The change that moves reason `id` one place up (`by` -1) or down (`by`
@@ -114,7 +144,7 @@ export function listed(records: ScreeningRecord[], stage: ScreeningStage, show: 
     const s = stage === "ta" ? r.ta : r.ft;
     if (!s || (stage === "ft" && r.duplicate)) return false;
     if (show === "todo") return !r.duplicate && !s.mine;
-    if (show === "conflict") return s.outcome === "conflict";
+    if (show === "conflict") return s.outcome === "conflict" || s.resolved;
     return true;
   });
 }
@@ -127,4 +157,27 @@ export function validDay(s: string): boolean {
   if (!m) return false;
   const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
   return d.getUTCFullYear() === Number(m[1]) && d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3]);
+}
+
+/** The name each reviewer shows under: the one they gave, "you" for this
+ * reviewer, else "Reviewer N" in the reviewers' order (`you` and
+ * `numbered` give the words). */
+export function reviewerNames(
+  v: Pick<ScreeningView, "me" | "reviewers">,
+  you: string,
+  numbered: (n: number) => string,
+): Map<string, string> {
+  return new Map(v.reviewers.map((r, i) => [r.id, r.id === v.me ? (r.name ? `${r.name} (${you})` : you) : r.name || numbered(i + 1)]));
+}
+
+/** What Cohen's kappa `k` says of an agreement, in the bands of Landis
+ * and Koch (1977): poor below 0, then slight, fair, moderate,
+ * substantial and almost perfect at each fifth. */
+export type KappaBand = "poor" | "slight" | "fair" | "moderate" | "substantial" | "perfect";
+
+/** The band of kappa `k` (see [`KappaBand`]). */
+export function kappaBand(k: number): KappaBand {
+  if (k < 0) return "poor";
+  const bands: KappaBand[] = ["slight", "fair", "moderate", "substantial", "perfect"];
+  return bands[Math.min(4, Math.max(0, Math.ceil(k * 5) - 1))];
 }

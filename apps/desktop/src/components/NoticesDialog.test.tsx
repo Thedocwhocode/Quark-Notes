@@ -5,6 +5,7 @@ import { NoticesDialog } from "./NoticesDialog";
 import { fakeApi } from "../test/app";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
+import { flip } from "../test/switch";
 
 /** Opens the dialog over the given calls. */
 function show(extra: Partial<Api>) {
@@ -15,15 +16,6 @@ function show(extra: Partial<Api>) {
     </ApiContext.Provider>,
   );
   return api;
-}
-
-/** Flips a Material switch as a click does (see ui.test.tsx). */
-function flip(sw: HTMLElement, to: boolean) {
-  const root = sw.getRootNode() as ShadowRoot;
-  const input = root.querySelector("input") as HTMLInputElement;
-  input.checked = to;
-  input.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
-  input.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
 /** The Material element behind a role found in its shadow root. */
