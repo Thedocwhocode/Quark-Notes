@@ -10,16 +10,10 @@ import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import { isAppMessage, useT } from "../i18n";
 import type { Folder, ImportReport, ReferenceFormat } from "../lib/types";
+import { REFERENCE_ACCEPT, readReferenceFile } from "../lib/referenceFile";
 import { ZoteroImport } from "./ZoteroImport";
+import { LeftNotes, type LeftNote } from "./LeftNotes";
 
-/** What the file picker offers; Rust tells the format from the text. */
-const REFERENCE_ACCEPT = ".bib,.bibtex,.ris,.json,.txt";
-
-/** The largest file the import takes, as Rust checks it again. */
-export const MAX_IMPORT_BYTES = 20 * 1024 * 1024;
-
-/** A note a failed import could not move to the trash. */
-export type LeftNote = { id: string; title: string };
 
 const EXTENSION: Record<ReferenceFormat, string> = { bibtex: "bib", ris: "ris", "csl-json": "json" };
 
@@ -103,21 +97,12 @@ export function ReferencesDialog({
     setError(null);
     setReport(null);
     try {
-      // Too big a file is refused before it is read into memory at all.
-      if (f.size > MAX_IMPORT_BYTES) {
-        setError(t("errors:import_too_large", { megabytes: MAX_IMPORT_BYTES / (1024 * 1024) }));
+      const read = await readReferenceFile(f, t);
+      if ("error" in read) {
+        if (mine === opening.current) setError(read.error);
         return;
       }
-      let text: string;
-      try {
-        // A file in another encoding (Latin-1, Windows-1252) would come in
-        // with its accents turned into replacement marks; it is refused.
-        text = new TextDecoder("utf-8", { fatal: true }).decode(await f.arrayBuffer());
-      } catch {
-        if (mine === opening.current) setError(t("references:not_utf8"));
-        return;
-      }
-      const r = await api.importReferences(folder.id, text);
+      const r = await api.importReferences(folder.id, read.text);
       if (mine !== opening.current) return;
       setReport(r);
       if (r.added.length > 0) onImported(r);
@@ -270,30 +255,7 @@ export function ReferencesDialog({
       {mode === "import" && left.length > 0 && !error && (
         <Alert severity="info">{t("references:left_hint", { count: left.length })}</Alert>
       )}
-      {mode === "import" && left.length > 0 && (
-        <details className="qn-left-notes">
-          <summary>{t("references:left_notes", { count: left.length })}</summary>
-          <ul>
-            {left.map((n) => {
-              const title = n.title.trim() || t("notes:untitled");
-              return (
-                <li key={n.id}>
-                  <span>{title}</span>
-                  {onOpenNote && (
-                    <Button
-                      variant="text"
-                      aria-label={t("references:open_note_label", { title })}
-                      onClick={() => onOpenNote(n.id)}
-                    >
-                      {t("references:open_note")}
-                    </Button>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </details>
-      )}
+      {mode === "import" && <LeftNotes notes={left} disabled={busy || zoteroBusy} onOpenNote={onOpenNote} />}
       <div role="status" aria-live="polite" className="qn-sr-only">
         {busy ? (mode === "import" ? t("references:importing") : t("references:exporting")) : ""}
       </div>

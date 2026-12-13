@@ -117,6 +117,7 @@ Para quien vive de artículos: la pestaña Científico convierte una carpeta en 
 - **Referencias** en BibTeX, RIS y CSL-JSON, de ida y vuelta con Zotero, Mendeley o EndNote.
 - **Carpetas con icono y color**, para encontrar cada tema de un vistazo.
 - **Matriz de extracción**: una fila por artículo y una columna por variable, cada respuesta puede llevar la página y el fragmento que la respaldan; exporta a CSV y hoja de cálculo.
+- **Cribado de revisión sistemática**: importa las búsquedas de las bases (RIS, BibTeX, CSL-JSON), quita los duplicados, decide por título y resumen y después por texto completo, con motivo, y dibuja el diagrama PRISMA 2020 con cuentas que cuadran; exporta a SVG y CSV.
 
 ## Comparte sin entregar la llave de la bóveda
 

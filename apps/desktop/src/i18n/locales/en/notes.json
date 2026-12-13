@@ -12,6 +12,8 @@
   "new_code_hint": "New code note (colors by language, never run; in Mermaid, the diagram drawn beside it)",
   "new_matrix": "New extraction matrix",
   "new_matrix_hint": "New extraction matrix (one article per row, one variable per column, each cell with its page and excerpt)",
+  "new_screening": "New screening",
+  "new_screening_hint": "New systematic review screening (imported searches, duplicates, two-stage decisions and PRISMA 2020 diagram)",
   "untitled": "Untitled",
   "by_meaning": "by meaning",
   "in_pdf_page": "in the PDF, p. {{page}}",

@@ -34,7 +34,8 @@ import { PomodoroView } from "../components/PomodoroView";
 import { QrView } from "../components/QrView";
 import { usePomodoro } from "../lib/pomodoro";
 import { NameDialog, ConfirmDialog } from "../components/NameDialog";
-import { ReferencesDialog, type LeftNote } from "../components/ReferencesDialog";
+import { ReferencesDialog } from "../components/ReferencesDialog";
+import type { LeftNote } from "../components/LeftNotes";
 import { PdfDialog } from "../components/PdfDialog";
 import { AttachPdfButton, AttachmentsBar } from "../components/Attachments";
 import { CoverButton } from "../components/CoverDialog";
@@ -66,6 +67,9 @@ const DashboardEditor = lazy(() =>
   import("../dashboard/DashboardEditor").then((m) => ({ default: m.DashboardEditor })),
 );
 const MatrixEditor = lazy(() => import("../matrix/MatrixEditor").then((m) => ({ default: m.MatrixEditor })));
+const ScreeningEditor = lazy(() =>
+  import("../screening/ScreeningEditor").then((m) => ({ default: m.ScreeningEditor })),
+);
 const CodeEditor = lazy(() => import("../code/CodeEditor").then((m) => ({ default: m.CodeEditor })));
 // The PDF reader carries pdf.js, so it loads the first time a PDF is read.
 const PdfReader = lazy(() => import("../pdf/PdfReader").then((m) => ({ default: m.PdfReader })));
@@ -131,6 +135,16 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   // dialog, so after opening one the person can come back for the others;
   // a note leaves the list once it is moved to the trash.
   const [leftBehind, setLeftBehind] = useState<Record<string, LeftNote[]>>({});
+  /** Adds `more` to the notes failed imports left in folder `folderId`. */
+  const addLeft = useCallback(
+    (folderId: string, more: LeftNote[]) =>
+      setLeftBehind((m) => {
+        const had = m[folderId] ?? [];
+        const known = new Set(had.map((n) => n.id));
+        return { ...m, [folderId]: [...had, ...more.filter((n) => !known.has(n.id))] };
+      }),
+    [],
+  );
   const [styling, setStyling] = useState<Folder | null>(null);
   // The folder "Adicionar PDF" was opened from.
   const [addingPdf, setAddingPdf] = useState<Folder | null>(null);
@@ -552,8 +566,8 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   // Sharing needs sync; a note you may only read is not yours to share.
   const canShare = (n: NoteSummary) => !!sync?.enabled && !readOnly[n.id];
 
-  // How many changes sync brought to any note: a dashboard and a matrix
-  // read their notes again when it goes up.
+  // How many changes sync brought to any note: a dashboard, a matrix and a
+  // screening read their notes again when it goes up.
   const remoteTotal = Object.values(remote).reduce((sum, v) => sum + v, 0);
 
   // An editor that loads its code on first use, with a spinner meanwhile.
@@ -563,7 +577,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
     </Suspense>
   );
 
-  // What the editors of keyed notes (table, mind map, dashboard, code, matrix) all take.
+  // What the editors of keyed notes (table, mind map, dashboard, code, matrix, screening) all take.
   const keyedProps = (n: NoteSummary) => ({
     noteId: n.id,
     onSummary,
@@ -614,6 +628,22 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           remoteVersion={remoteTotal}
           models={askClosed}
           onOpenNote={(id) => void openFromAll(id)}
+        />,
+      )
+    ) : n.kind === "screening" ? (
+      lazily(
+        <ScreeningEditor
+          key={n.id}
+          {...keyedProps(n)}
+          // Like the matrix, a record shows its article's title, key and
+          // year from that article's note: a change sync brings to any
+          // note reads the screening again.
+          remoteVersion={remoteTotal}
+          onOpenNote={(id) => void openFromAll(id)}
+          onImported={() => void loadNotesRef.current()}
+          // The new articles land in the screening's folder, whose import
+          // dialog then lists them too until they are trashed.
+          onLeft={(notes) => n.folder_id && addLeft(n.folder_id, notes)}
         />,
       )
     ) : n.kind === "canvas" ? (
@@ -918,13 +948,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           void loadNotes();
         }}
         left={references ? (leftBehind[references.folder.id] ?? []) : []}
-        onLeft={(folderId, more) =>
-          setLeftBehind((m) => {
-            const had = m[folderId] ?? [];
-            const known = new Set(had.map((n) => n.id));
-            return { ...m, [folderId]: [...had, ...more.filter((n) => !known.has(n.id))] };
-          })
-        }
+        onLeft={addLeft}
         onOpenNote={(id) => {
           // All notes list it wherever it was moved since; the notice
           // says where the rest of the list still is.

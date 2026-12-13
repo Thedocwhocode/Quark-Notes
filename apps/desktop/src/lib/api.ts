@@ -21,6 +21,11 @@ import type {
   MatrixFilled,
   MatrixOp,
   MatrixView,
+  PrismaLabels,
+  ScreeningImport,
+  ScreeningLabels,
+  ScreeningOp,
+  ScreeningView,
   CodeOp,
   CodeView,
   AskAnswer,
@@ -484,6 +489,19 @@ export const api = {
   /** Saves matrix `id` as CSV or spreadsheet in the Downloads folder; returns where. */
   matrixSave: (id: string, format: MatrixFormat, labels: MatrixLabels) =>
     invoke<string>("matrix_save", { id, format, labels }),
+  /** Screening `id` as the editor shows it (phase 16), the PRISMA counts included. */
+  screeningRead: (id: string) => invoke<ScreeningView>("screening_read", { id }),
+  /** Saves `ops` on screening note `id` in order, as one change; a refused op saves none. */
+  screeningApply: (id: string, ops: ScreeningOp[]) => invoke<NoteSummary>("screening_apply", { id, ops }),
+  /** Brings a search's file (RIS, BibTeX or CSL-JSON) into screening `id`
+   * as search `name` run on `date` (`YYYY-MM-DD` or empty); its articles
+   * join the library, repeats are counted and left out. */
+  screeningImport: (id: string, name: string, date: string, text: string) =>
+    invoke<ScreeningImport>("screening_import", { id, name, date, text }),
+  /** Saves screening `id`'s PRISMA 2020 diagram (SVG) in the Downloads folder; returns where. */
+  screeningSavePrisma: (id: string, labels: PrismaLabels) => invoke<string>("screening_save_prisma", { id, labels }),
+  /** Saves screening `id`'s decisions as CSV in the Downloads folder; returns where. */
+  screeningSaveCsv: (id: string, labels: ScreeningLabels) => invoke<string>("screening_save_csv", { id, labels }),
   /** Code note `id`: its name, language and code (phase 11). */
   codeRead: (id: string) => invoke<CodeView>("code_read", { id }),
   /** Saves `ops` on code note `id`'s name and language in order, as one

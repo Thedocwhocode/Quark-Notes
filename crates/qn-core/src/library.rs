@@ -77,18 +77,10 @@ impl Workspace {
         folder_id: Option<&str>,
         text: &str,
     ) -> Result<ImportReport> {
-        if text.len() > MAX_IMPORT_BYTES {
-            return Err(ImportError::TooLarge.into());
-        }
         if let Some(f) = folder_id {
             self.require_folder(f)?;
         }
-        let format = qn_cite::detect(text).ok_or(ImportError::UnknownFormat)?;
-        let parsed = qn_cite::read(text).map_err(|e| ImportError::Unreadable(e.to_string()))?;
-        if parsed.len() > MAX_IMPORT_REFS {
-            return Err(ImportError::TooMany(parsed.len()).into());
-        }
-
+        let (format, parsed) = read_reference_file(text)?;
         let existing: Vec<Reference> = self.references(None)?.into_iter().map(|(_, r)| r).collect();
         let (added, duplicates) = self.add_new_references(folder_id, &existing, parsed)?;
         Ok(ImportReport {
@@ -455,6 +447,21 @@ impl Workspace {
     }
 }
 
+/// The references in a BibTeX, RIS or CSL-JSON file (the format is told
+/// from the text), refused before anything is made when the file is too
+/// large, of no known format, broken, or holds more than one import takes.
+pub(crate) fn read_reference_file(text: &str) -> Result<(Format, Vec<Reference>)> {
+    if text.len() > MAX_IMPORT_BYTES {
+        return Err(ImportError::TooLarge.into());
+    }
+    let format = qn_cite::detect(text).ok_or(ImportError::UnknownFormat)?;
+    let parsed = qn_cite::read(text).map_err(|e| ImportError::Unreadable(e.to_string()))?;
+    if parsed.len() > MAX_IMPORT_REFS {
+        return Err(ImportError::TooMany(parsed.len()).into());
+    }
+    Ok((format, parsed))
+}
+
 /// Fills a note just made; when that fails, the note goes to the trash,
 /// since a half-made note (a reference without its record, an outline
 /// without its text) would look finished and export as nothing. When even that fails, the error names the note as it is in
@@ -514,7 +521,7 @@ fn all_or_none<T, N>(
 }
 
 /// `e`, with the notes in `left` named as still in the folder.
-fn left_notes(e: CoreError, mut left: Vec<LeftNote>) -> CoreError {
+pub(crate) fn left_notes(e: CoreError, mut left: Vec<LeftNote>) -> CoreError {
     if left.is_empty() {
         return e;
     }

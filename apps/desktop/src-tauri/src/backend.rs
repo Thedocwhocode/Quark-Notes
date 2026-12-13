@@ -402,7 +402,7 @@ impl Backend {
     }
 
     /// A new empty note of `kind`, "doc", "canvas", "table", "mindmap", "dashboard",
-    /// "code" or "matrix"; any other kind is refused.
+    /// "code", "matrix" or "screening"; any other kind is refused.
     pub fn create_note(&self, folder_id: Option<&str>, kind: &str) -> CmdResult<NoteSummary> {
         let kind = match kind {
             "doc" => NoteKind::Doc,
@@ -412,6 +412,7 @@ impl Backend {
             "dashboard" => NoteKind::Dashboard,
             "code" => NoteKind::Code,
             "matrix" => NoteKind::Matrix,
+            "screening" => NoteKind::Screening,
             other => return Err(Msg::new("unknown_note_kind").with("kind", other)),
         };
         self.change(|ws| ws.create_note(folder_id, kind))
@@ -589,11 +590,24 @@ impl Backend {
 
     /// Writes one canvas element. The app sends its changes in batches through
     /// [`Backend::canvas_apply`]; the tests use this to set up one element.
+    /// Like it, only on a drawing.
     pub fn canvas_put(&self, id: &str, element_id: &str, json: &str) -> CmdResult<NoteSummary> {
-        self.change(|ws| ws.canvas_put(id, element_id, json))
+        let puts = [(element_id.to_owned(), json.to_owned())];
+        self.change(|ws| ws.drawing_apply(id, &puts, &[]))
+    }
+
+    /// For tests: writes one element on note `id` of any kind, past the
+    /// note's own rules, as a sync from another device does, to try how
+    /// the app copes with a record changed under it. It is no window
+    /// command: the window writes only through [`Backend::canvas_apply`].
+    pub fn sync_put(&self, id: &str, element_id: &str, json: &str) -> CmdResult<NoteSummary> {
+        let puts = [(element_id.to_owned(), json.to_owned())];
+        self.change(|ws| ws.canvas_apply(id, &puts, &[]))
     }
 
     /// Writes `puts` and removes `removes` on canvas note `id` in one change.
+    /// Refused on any other kind of note: those change only through their
+    /// own typed operations (see `Workspace::drawing_apply`).
     pub fn canvas_apply(
         &self,
         id: &str,
@@ -601,7 +615,7 @@ impl Backend {
         removes: Vec<String>,
     ) -> CmdResult<NoteSummary> {
         let puts: Vec<(String, String)> = puts.into_iter().map(|e| (e.id, e.json)).collect();
-        self.change(|ws| ws.canvas_apply(id, &puts, &removes))
+        self.change(|ws| ws.drawing_apply(id, &puts, &removes))
     }
 
     /// Table note `id` as the editor shows it: columns and rows in order,
@@ -692,6 +706,59 @@ impl Backend {
     ) -> CmdResult<PathBuf> {
         let (title, bytes) = self.with(|ws| ws.matrix_export(id, format, labels))?;
         save_matrix(dir, &title, format, &bytes)
+    }
+
+    /// Screening `id` as the editor shows it (phase 16, deliverable 3):
+    /// the searches, the reasons, each record with where it stands at both
+    /// stages, and the PRISMA 2020 counts.
+    pub fn screening_read(&self, id: &str) -> CmdResult<qn_core::ScreeningView> {
+        self.with(|ws| ws.screening_read(id))
+    }
+
+    /// Checks `ops` in order and saves them on screening note `id` as one
+    /// change; a refused op saves none of them.
+    pub fn screening_apply(
+        &self,
+        id: &str,
+        ops: Vec<qn_core::ScreeningOp>,
+    ) -> CmdResult<NoteSummary> {
+        self.change(|ws| ws.screening_apply(id, &ops))
+    }
+
+    /// Brings a search's file into screening `id` as search `name` run on
+    /// `date`, with its duplicates left out.
+    pub fn screening_import(
+        &self,
+        id: &str,
+        name: &str,
+        date: &str,
+        text: &str,
+    ) -> CmdResult<qn_core::ScreeningImport> {
+        self.change(|ws| ws.screening_import(id, name, date, text))
+    }
+
+    /// Writes screening `id`'s PRISMA diagram (an SVG image) into `dir`,
+    /// named after its title, in the words of `labels`; says where it went.
+    pub fn screening_save_prisma(
+        &self,
+        dir: &Path,
+        id: &str,
+        labels: &qn_core::PrismaLabels,
+    ) -> CmdResult<PathBuf> {
+        let (title, svg) = self.with(|ws| ws.screening_prisma_svg(id, labels))?;
+        save_titled(dir, &title, "prisma", "svg", svg.as_bytes())
+    }
+
+    /// Writes screening `id` as a CSV file into `dir`, named after its
+    /// title, with the headings in `labels`; says where it went.
+    pub fn screening_save_csv(
+        &self,
+        dir: &Path,
+        id: &str,
+        labels: &qn_core::ScreeningLabels,
+    ) -> CmdResult<PathBuf> {
+        let (title, text) = self.with(|ws| ws.screening_csv(id, labels))?;
+        save_titled(dir, &title, "triagem", "csv", text.as_bytes())
     }
 
     /// One request to the engine, as it is.
@@ -804,9 +871,22 @@ pub fn save_matrix(
     format: qn_core::MatrixFormat,
     bytes: &[u8],
 ) -> CmdResult<PathBuf> {
+    save_titled(dir, title, "matriz", format.extension(), bytes)
+}
+
+/// Saves `bytes` in `dir` as "<title>.<ext>", under a name not taken
+/// there. The extension is always `ext`, so a title such as "a.exe" gives
+/// "a.exe.csv", never a program; a title with no letter or digit takes
+/// `fallback`, since cleaning "." would otherwise leave a bare "csv".
+pub fn save_titled(
+    dir: &Path,
+    title: &str,
+    fallback: &str,
+    ext: &str,
+    bytes: &[u8],
+) -> CmdResult<PathBuf> {
     use std::io::Write;
-    let ext = format.extension();
-    let fallback = format!("matriz.{ext}");
+    let fallback = format!("{fallback}.{ext}");
     let name = if title.chars().any(char::is_alphanumeric) {
         format!("{}.{ext}", title.trim())
     } else {

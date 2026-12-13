@@ -95,6 +95,20 @@ pub struct MatrixArticle {
     pub missing: bool,
 }
 
+impl MatrixArticle {
+    /// The article's first cells in an exported file (matrix or screening):
+    /// title, citation key, year (as a number) and DOI.
+    pub(crate) fn cells(&self) -> [Cell; 4] {
+        [
+            Cell::Text(self.title.clone()),
+            Cell::Text(self.key.clone()),
+            self.year
+                .map_or(Cell::Empty, |y| Cell::Number(i64::from(y))),
+            Cell::Text(self.doi.clone()),
+        ]
+    }
+}
+
 /// One row: the article note it is for and its cells that hold something,
 /// by variable id.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -246,9 +260,10 @@ fn bad(why: &str) -> CoreError {
     CoreError::Invalid(format!("{}: {why}", Model::NAME))
 }
 
-/// Whether `s` may name the article note of a row: short, and only
-/// letters, digits and `-`, as the vault's ids are.
-fn valid_note(s: &str) -> bool {
+/// Whether `s` may name the article note of a row (of a matrix, or a
+/// screening's record): short, and only letters, digits and `-`, as the
+/// vault's ids are.
+pub(crate) fn valid_note(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= MAX_NOTE_ID
         && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
@@ -777,13 +792,7 @@ fn grid(view: &MatrixView, labels: &MatrixLabels) -> Vec<Vec<Cell>> {
     }
     let mut out = vec![head];
     for row in &view.rows {
-        let a = &row.article;
-        let mut line = vec![
-            Cell::Text(a.title.clone()),
-            Cell::Text(a.key.clone()),
-            a.year.map_or(Cell::Empty, |y| Cell::Number(i64::from(y))),
-            Cell::Text(a.doi.clone()),
-        ];
+        let mut line = row.article.cells().to_vec();
         for c in &view.columns {
             let cell = row.cells.get(&c.id);
             let text = match cell {
@@ -809,7 +818,7 @@ impl Workspace {
     /// How a row names its article: the record's title, key, year and DOI,
     /// or the note's title when it has no record. A note in the trash or
     /// gone from this device is named "missing".
-    fn matrix_article(&mut self, note: &str) -> MatrixArticle {
+    pub(crate) fn matrix_article(&mut self, note: &str) -> MatrixArticle {
         let Ok(row) = self.store.note(note) else {
             return MatrixArticle {
                 missing: true,
@@ -860,7 +869,7 @@ impl Workspace {
     /// from another device in the meantime would look the same.
     pub fn matrix_apply_kept(&mut self, id: &str, ops: &[MatrixOp]) -> Result<()> {
         self.check_new_rows(ops)?;
-        self.apply_keyed_kept::<Model>(id, ops)
+        self.apply_keyed_kept::<Model>(id, ops).map(drop)
     }
 
     /// Refuses `ops` when one adds a row for a note that is not an article

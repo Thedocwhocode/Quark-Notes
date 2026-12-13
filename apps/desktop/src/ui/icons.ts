@@ -28,6 +28,7 @@ import cropSquare from "@material-symbols/svg-400/outlined/crop_square.svg?raw";
 import deleteIcon from "@material-symbols/svg-400/outlined/delete.svg?raw";
 import description from "@material-symbols/svg-400/outlined/description.svg?raw";
 import east from "@material-symbols/svg-400/outlined/east.svg?raw";
+import factCheck from "@material-symbols/svg-400/outlined/fact_check.svg?raw";
 import download from "@material-symbols/svg-400/outlined/download.svg?raw";
 import edit from "@material-symbols/svg-400/outlined/edit.svg?raw";
 import editNote from "@material-symbols/svg-400/outlined/edit_note.svg?raw";
@@ -97,6 +98,7 @@ import timer from "@material-symbols/svg-400/outlined/timer.svg?raw";
 import today from "@material-symbols/svg-400/outlined/today.svg?raw";
 import translate from "@material-symbols/svg-400/outlined/translate.svg?raw";
 import undo from "@material-symbols/svg-400/outlined/undo.svg?raw";
+import uploadFile from "@material-symbols/svg-400/outlined/upload_file.svg?raw";
 import verticalSplit from "@material-symbols/svg-400/outlined/vertical_split.svg?raw";
 import viewColumn from "@material-symbols/svg-400/outlined/view_column.svg?raw";
 import visibility from "@material-symbols/svg-400/outlined/visibility.svg?raw";
@@ -135,6 +137,7 @@ export const icons = {
   "edit": edit,
   "edit_note": editNote,
   "error": error,
+  "fact_check": factCheck,
   "fit_screen": fitScreen,
   "flip_to_back": flipToBack,
   "flip_to_front": flipToFront,
@@ -200,6 +203,7 @@ export const icons = {
   "today": today,
   "translate": translate,
   "undo": undo,
+  "upload_file": uploadFile,
   "vertical_split": verticalSplit,
   "view_column": viewColumn,
   "visibility": visibility,

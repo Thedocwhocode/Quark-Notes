@@ -157,7 +157,7 @@ fn a_kind_of_study_the_record_already_has_is_not_reported_as_new() {
         .unwrap();
     let mut csl: serde_json::Value = serde_json::from_str(&csl).unwrap();
     csl[qn_core::STUDY_KEY] = "RCT".into();
-    b.canvas_put(&id, qn_core::CSL_ELEMENT, &csl.to_string())
+    b.sync_put(&id, qn_core::CSL_ELEMENT, &csl.to_string())
         .unwrap();
     assert_eq!(b.reference_get(&id).unwrap().unwrap().study, None);
     b.use_llm(Arc::new(ScriptedReplies::new(&[

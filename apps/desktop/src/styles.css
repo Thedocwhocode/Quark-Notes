@@ -166,6 +166,26 @@ button.qn-mx-cell:hover { background: var(--md-sys-color-surface-container-high)
 .qn-mx-pick { list-style: none; margin: 8px 0 0; padding: 0; max-height: 50vh; overflow: auto; }
 .qn-mx-pick-text { display: flex; flex-direction: column; }
 .qn-mx-pick-meta { font-size: 12px; color: var(--md-sys-color-on-surface-variant); }
+/* Screening (phase 16, deliverable 3): record list, panels and the PRISMA flow diagram. */
+.qn-sc-show { margin: 4px 0 12px; }
+.qn-sc-records, .qn-sc-list { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.qn-sc-record { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--md-sys-color-outline-variant); border-radius: 12px; background: var(--md-sys-color-surface-container-low); }
+.qn-sc-dup { opacity: 0.7; }
+.qn-sc-record-head { display: flex; flex-direction: column; gap: 2px; }
+.qn-sc-record-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.qn-sc-panel { display: flex; flex-direction: column; gap: 8px; max-width: 760px; }
+.qn-sc-item { display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--md-sys-color-outline-variant); }
+.qn-sc-item-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.qn-sc-reason { flex: 1; min-width: 0; font: inherit; border: none; background: transparent; color: var(--md-sys-color-on-surface); padding: 6px 4px; }
+.qn-sc-reason:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 2px; border-radius: 6px; }
+.qn-sc-add { display: flex; align-items: center; gap: 8px; }
+.qn-sc-prisma { display: grid; grid-template-columns: max-content minmax(220px, 380px) 32px minmax(200px, 300px); gap: 12px 8px; align-items: center; color: var(--md-sys-color-on-surface); }
+.qn-sc-phase { font-weight: 700; font-size: 13px; color: var(--md-sys-color-primary); writing-mode: horizontal-tb; }
+.qn-sc-box { border: 1.5px solid var(--md-sys-color-outline); border-radius: 8px; padding: 8px 12px; background: var(--md-sys-color-surface); font-size: 14px; }
+.qn-sc-box p { margin: 0; line-height: 1.5; }
+.qn-sc-box .qn-sc-sub { padding-left: 14px; color: var(--md-sys-color-on-surface-variant); }
+.qn-sc-box-final { border-color: var(--md-sys-color-primary); font-weight: 600; }
+.qn-sc-arrow { text-align: center; font-size: 20px; color: var(--md-sys-color-on-surface-variant); }
 
 /* Code note (phase 11): name, language and copy on top, the code below
    filling the rest, a quiet line count and reminder at the foot. */

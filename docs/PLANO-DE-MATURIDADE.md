@@ -1943,6 +1943,15 @@ sistemática até o diagrama PRISMA 2020, tudo no cofre cifrado.
    diagrama de fluxo PRISMA 2020 com as contagens de cada etapa. Dois revisores, em
    aparelhos diferentes, triam às cegas, e o app mostra as divergências e o índice de
    concordância.
+   *Feito na v0.9.89 (3a, a triagem de um revisor):* nota nova `screening` (protocolo
+   21). Cada busca vem do arquivo da base (RIS, BibTeX ou CSL-JSON), com o nome da base
+   e o dia; os artigos novos entram na biblioteca e os repetidos (no arquivo ou entre
+   buscas) contam como duplicados, com marcação à mão do que a importação não pegou.
+   Título e resumo, depois texto completo, onde toda exclusão pede motivo e existe "sem
+   acesso". Cada decisão fica em nome do revisor (impressão digital do cofre), e só o
+   app grava buscas e registros, então o diagrama PRISMA 2020, na tela, em SVG e no CSV,
+   sempre fecha. *Falta (3b):* a triagem às cegas de dois revisores, o kappa e a
+   resolução das divergências.
 4. **Revisão espaçada dos destaques.** Os destaques podem virar cartões de revisão, com
    o agendamento do algoritmo FSRS (a biblioteca `fsrs`, em Rust, seria dependência
    nova e só entra com aprovação).
@@ -1952,7 +1961,8 @@ sistemática até o diagrama PRISMA 2020, tudo no cofre cifrado.
 1. Leitor de PDF e destaques que viram notas (feito na v0.9.87).
 2. Matriz de extração, com exportação: 2a, a matriz à mão (feita na v0.9.86); 2b, o
    preenchimento pelo modelo local, conferido na página (feito na v0.9.88).
-3. Triagem e diagrama PRISMA 2020.
+3. Triagem e diagrama PRISMA 2020: 3a, a triagem de um revisor, com o diagrama (feita na
+   v0.9.89); 3b, dois revisores às cegas, concordância e resolução.
 4. Revisão espaçada.
 
 **Pronto quando:** um destaque reabre o PDF na página certa em outro aparelho, depois

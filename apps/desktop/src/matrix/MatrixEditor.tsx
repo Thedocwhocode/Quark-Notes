@@ -19,11 +19,10 @@
 import { useCallback, useMemo, useState } from "react";
 import { Alert, Button, Dialog, Icon, IconButton, Menu, MenuItem, Progress, Tooltip } from "../ui";
 import { NoteLoading } from "../components/NoteLoading";
-import { NoteShareButtons } from "../components/ShareButton";
 import { KeyedNotices } from "../components/KeyedNotices";
-import { TitleField } from "../components/TitleField";
+import { KeyedBar } from "../components/KeyedBar";
+import { ExportNotice, exportStored, type ExportResult } from "../components/ExportNotice";
 import { useApi } from "../lib/context";
-import { errorText } from "../lib/api";
 import { newId } from "../lib/newId";
 import { useOrderedView, type KeyedEditorProps } from "../lib/useOrderedView";
 import { useT } from "../i18n";
@@ -34,8 +33,6 @@ import { ColumnDialog, type ColumnTarget } from "./ColumnDialog";
 import { MAX_COLUMNS, MAX_ROWS, MAX_TITLE, addRows, applyOp, needsReload, shiftColumn, shiftRow } from "./model";
 import { fillable, useMatrixFill } from "./useMatrixFill";
 
-/** What the export did: where the file went, or why it did not go. */
-type Saved = { kind: "saved"; path: string } | { kind: "error"; text: string };
 
 /** The matrix of note `noteId`. Another device's change comes in when
  * `remoteVersion` goes up; `readOnly` shows it without letting anything
@@ -76,7 +73,7 @@ export function MatrixEditor({
   const [cell, setCell] = useState<{ row: string; note: string; col: string } | null>(null);
   const [picking, setPicking] = useState(false);
   const [exporting, setExporting] = useState<HTMLElement | null>(null);
-  const [saved, setSaved] = useState<Saved | null>(null);
+  const [saved, setSaved] = useState<ExportResult | null>(null);
   // The row whose removal waits for a yes: it has answers, which go with it.
   const [removing, setRemoving] = useState<string | null>(null);
 
@@ -124,35 +121,30 @@ export function MatrixEditor({
   const exportAs = async (format: MatrixFormat) => {
     setExporting(null);
     setSaved(null);
-    if (!(await flush())) return setSaved({ kind: "error", text: t("matrix:export_refused") });
-    try {
-      const path = await api.matrixSave(noteId, format, {
-        article: t("matrix:col_article"),
-        key: t("matrix:col_key"),
-        year: t("matrix:col_year"),
-        doi: t("matrix:col_doi"),
-        page: t("matrix:col_page"),
-        quote: t("matrix:col_quote"),
-        none: t("matrix:not_found"),
-      });
-      setSaved({ kind: "saved", path });
-    } catch (e) {
-      setSaved({ kind: "error", text: errorText(e) });
-    }
+    const labels = {
+      article: t("matrix:col_article"),
+      key: t("matrix:col_key"),
+      year: t("matrix:col_year"),
+      doi: t("matrix:col_doi"),
+      page: t("matrix:col_page"),
+      quote: t("matrix:col_quote"),
+      none: t("matrix:not_found"),
+    };
+    setSaved(await exportStored(flush, t("matrix:export_refused"), () => api.matrixSave(noteId, format, labels)));
   };
 
   return (
     <div className="qn-mx-editor">
-      <div className="qn-mx-bar">
-        <TitleField
-          className="qn-mx-title"
-          value={view.title}
-          readOnly={readOnly}
-          maxLength={MAX_TITLE}
-          placeholder={t("matrix:title_placeholder")}
-          label={t("matrix:title_label")}
-          onCommit={(title) => write([{ op: "setTitle", title }])}
-        />
+      <KeyedBar
+        title={view.title}
+        readOnly={readOnly}
+        maxLength={MAX_TITLE}
+        placeholder={t("matrix:title_placeholder")}
+        label={t("matrix:title_label")}
+        onTitle={(title) => write([{ op: "setTitle", title }])}
+        onShare={onShare}
+        onPlayground={onPlayground}
+      >
         {!readOnly && (
           <>
             <Tooltip title={t("matrix:add_variable_hint")}>
@@ -175,8 +167,7 @@ export function MatrixEditor({
         <Button variant="text" icon="download" onClick={(e) => setExporting(e.currentTarget)}>
           {t("matrix:export")}
         </Button>
-        <NoteShareButtons onShare={onShare} onPlayground={onPlayground} />
-      </div>
+      </KeyedBar>
       <Menu anchor={exporting} open={!!exporting} onClose={() => setExporting(null)} aria-label={t("matrix:export")}>
         <MenuItem icon="description" supporting={t("matrix:export_csv_hint")} onClick={() => void exportAs("csv")}>
           {t("matrix:export_csv")}
@@ -210,16 +201,7 @@ export function MatrixEditor({
           ))}
         </Alert>
       )}
-      {saved?.kind === "saved" && (
-        <Alert severity="success" onClose={() => setSaved(null)}>
-          {t("matrix:saved", { path: saved.path })}
-        </Alert>
-      )}
-      {saved?.kind === "error" && (
-        <Alert severity="error" onClose={() => setSaved(null)}>
-          {saved.text}
-        </Alert>
-      )}
+      <ExportNotice result={saved} onClose={() => setSaved(null)} />
       <div className="qn-mx-scroll">
         {view.columns.length === 0 && view.rows.length === 0 ? (
           <p className="qn-mx-empty">{readOnly ? t("matrix:empty_read_only") : t("matrix:empty")}</p>

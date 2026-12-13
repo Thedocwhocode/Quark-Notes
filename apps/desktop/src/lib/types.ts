@@ -13,7 +13,7 @@ export interface Folder {
   color: string | null;
 }
 
-export type NoteKind = "doc" | "canvas" | "table" | "mindmap" | "dashboard" | "code" | "matrix";
+export type NoteKind = "doc" | "canvas" | "table" | "mindmap" | "dashboard" | "code" | "matrix" | "screening";
 
 /** What a column of a table note holds (phase 11). */
 export type ColumnType = "text" | "number" | "date" | "select" | "check";
@@ -144,6 +144,166 @@ export interface MatrixLabels {
   quote: string;
   /** What a cell found not to be in the article says. */
   none: string;
+}
+
+/** The two stages of a screening (phase 16, deliverable 3): title and
+ * abstract, then full text. */
+export type ScreeningStage = "ta" | "ft";
+
+/** What a reviewer decides on a record at one stage. "missing" is for a
+ * full text that could not be had (full-text stage only). */
+export type ScreeningVerdict = "include" | "exclude" | "maybe" | "missing";
+
+/** One reviewer's decision; `reason` is the id of the reason for an
+ * exclusion, empty otherwise. */
+interface ScreeningVote {
+  verdict: ScreeningVerdict;
+  reason: string;
+}
+
+/** Where a record stands at one stage, all reviewers taken together. */
+export type ScreeningOutcome = "pending" | "include" | "exclude" | "maybe" | "missing" | "conflict";
+
+/** One stage of one record: this reviewer's decision, what all the
+ * decisions come to, the agreed reason of an exclusion and how many decided. */
+export interface ScreeningStageState {
+  mine: ScreeningVote | null;
+  outcome: ScreeningOutcome;
+  reason: string;
+  voters: number;
+}
+
+/** One record to screen: the library article it is for, the searches that
+ * found it (by id), whether the person marked it a duplicate, and its two
+ * stages (the full text only once the title and abstract let it through). */
+export interface ScreeningRecord {
+  id: string;
+  note: string;
+  article: MatrixArticle;
+  sources: string[];
+  /** Out of the screening: marked by the person, or a second record of a
+   * work (`same_as`). */
+  duplicate: boolean;
+  /** The record this one repeats, when two devices brought the same work
+   * in at once: it counts as a duplicate and is not screened. */
+  same_as: string | null;
+  ta: ScreeningStageState;
+  ft: ScreeningStageState | null;
+}
+
+/** One search brought in from a file: its name, the day it was run
+ * (`YYYY-MM-DD`, or empty), the file's format and how many records it held. */
+export interface ScreeningSource {
+  id: string;
+  name: string;
+  date: string;
+  format: string;
+  found: number;
+}
+
+/** One reason for excluding. */
+export interface ScreeningReason {
+  id: string;
+  label: string;
+}
+
+/** One full-text exclusion reason and how many it excluded; an empty id
+ * holds the exclusions whose reason was removed or not given. */
+interface PrismaReason {
+  id: string;
+  label: string;
+  count: number;
+}
+
+/** The counts of the PRISMA 2020 flow diagram, worked out by the vault so
+ * that they always close. */
+export interface Prisma {
+  sources: { name: string; found: number }[];
+  identified: number;
+  duplicates: number;
+  screened: number;
+  ta_excluded: number;
+  ta_pending: number;
+  sought: number;
+  not_retrieved: number;
+  assessed: number;
+  ft_excluded: PrismaReason[];
+  ft_excluded_total: number;
+  ft_pending: number;
+  included: number;
+}
+
+/** A whole screening; `me` is this vault's reviewer id. */
+export interface ScreeningView {
+  title: string;
+  me: string;
+  sources: ScreeningSource[];
+  reasons: ScreeningReason[];
+  records: ScreeningRecord[];
+  prisma: Prisma;
+}
+
+/** One change to a screening a window may make. Searches and records come
+ * only from an import, so no window can change what the diagram counts. A
+ * `decide` without `verdict` takes the decision back. */
+export type ScreeningOp =
+  | { op: "setTitle"; title: string }
+  | { op: "addReason"; id: string; label: string; after?: string }
+  | { op: "setReason"; id: string; label: string }
+  | { op: "moveReason"; id: string; after?: string }
+  | { op: "removeReason"; id: string }
+  | { op: "decide"; stage: ScreeningStage; record: string; verdict?: ScreeningVerdict; reason?: string }
+  | { op: "markDuplicate"; record: string; duplicate: boolean }
+  | { op: "setSource"; id: string; name: string; date?: string }
+  | { op: "removeSource"; id: string };
+
+/** What importing a search's file did. */
+export interface ScreeningImport {
+  format: string;
+  found: number;
+  added: number;
+  duplicates: number;
+  new_articles: number;
+}
+
+/** The words of the PRISMA diagram, in the window's language. */
+export interface PrismaLabels {
+  identification: string;
+  screening: string;
+  includedPhase: string;
+  identified: string;
+  databases: string;
+  removed: string;
+  duplicates: string;
+  screened: string;
+  excluded: string;
+  sought: string;
+  notRetrieved: string;
+  assessed: string;
+  reportsExcluded: string;
+  noReason: string;
+  included: string;
+  pending: string;
+}
+
+/** The headings and words of the screening's CSV, in the window's language. */
+export interface ScreeningLabels {
+  article: string;
+  key: string;
+  year: string;
+  doi: string;
+  sources: string;
+  duplicate: string;
+  titleAbstract: string;
+  fullText: string;
+  reason: string;
+  include: string;
+  exclude: string;
+  maybe: string;
+  missing: string;
+  conflict: string;
+  pending: string;
+  yes: string;
 }
 
 /** One node of a mind map; `parent` is null only for the central idea. */

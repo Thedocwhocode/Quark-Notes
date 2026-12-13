@@ -5,6 +5,7 @@ mod common;
 
 use common::new_backend as backend;
 use qn_core::TextEdit;
+use quark_notes_desktop::backend::CanvasElement;
 
 /// A fresh vault, unlocked, with one empty note of `kind` ("doc" or
 /// "canvas"); the folder lives as long as the first value.
@@ -116,6 +117,26 @@ fn canvas_elements_round_trip() {
     assert_eq!(els[0].id, "e1");
     b.canvas_apply(&n.id, vec![], vec!["e1".into()]).unwrap();
     assert!(b.canvas_elements(&n.id).unwrap().is_empty());
+}
+
+#[test]
+fn the_window_writes_raw_elements_only_on_a_drawing() {
+    // A screening or a matrix changes only through its typed operations:
+    // a raw element from the window is refused and nothing is written.
+    for kind in ["screening", "matrix", "table"] {
+        let (_tmp, b, n) = vault_with_note(kind);
+        let before = b.canvas_elements(&n.id).unwrap();
+        let put = CanvasElement {
+            id: "s:x:found".into(),
+            json: "900".into(),
+        };
+        assert!(b.canvas_apply(&n.id, vec![put], vec![]).is_err(), "{kind}");
+        assert!(
+            b.canvas_put(&n.id, "title", r#""outro""#).is_err(),
+            "{kind}"
+        );
+        assert_eq!(b.canvas_elements(&n.id).unwrap(), before, "{kind}");
+    }
 }
 
 #[test]

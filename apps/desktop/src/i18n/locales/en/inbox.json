@@ -9,6 +9,7 @@
   "dashboard_title": "{{title}} (dashboard)",
   "code_title": "{{title}} (code)",
   "matrix_title": "{{title}} (matrix)",
+  "screening_title": "{{title}} (screening)",
   "from": "From: {{name}} · fingerprint {{fingerprint}}",
   "unnamed": "unnamed person",
   "reader": "Viewer",

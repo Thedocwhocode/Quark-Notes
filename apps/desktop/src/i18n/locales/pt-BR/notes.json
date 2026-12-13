@@ -12,6 +12,8 @@
   "new_code_hint": "Nova nota de código (cores por linguagem, sem executar; em Mermaid, o diagrama desenhado ao lado)",
   "new_matrix": "Nova matriz de extração",
   "new_matrix_hint": "Nova matriz de extração (um artigo por linha, uma variável por coluna, cada célula com página e trecho)",
+  "new_screening": "Nova triagem",
+  "new_screening_hint": "Nova triagem de revisão sistemática (buscas importadas, duplicados, decisões em duas etapas e diagrama PRISMA 2020)",
   "untitled": "Sem título",
   "by_meaning": "por sentido",
   "in_pdf_page": "no PDF, p. {{page}}",
