@@ -74,5 +74,18 @@
   "count_articles_one": "{{count}} artigo",
   "count_articles_other": "{{count}} artigos",
   "count_variables_one": "{{count}} variável",
-  "count_variables_other": "{{count}} variáveis"
+  "count_variables_other": "{{count}} variáveis",
+  "fill_all": "Preencher pelo modelo",
+  "fill_hint": "O modelo do assistente lê as primeiras páginas do PDF de cada artigo e responde só as células vazias. Cada resposta precisa de um trecho que a página traga impresso; o que a página não confirma fica vazio para você.",
+  "fill_hint_cloud": "A nuvem está ligada: as primeiras páginas do PDF de cada artigo vão para o modelo da nuvem, com a sua chave. Só as células vazias são respondidas, e só com o que a página traz impresso.",
+  "fill_row": "Preencher {{title}} pelo modelo",
+  "fill_running": "Preenchendo pelo modelo",
+  "fill_reading": "Lendo {{article}}…",
+  "fill_refused": "Uma mudança sua na matriz foi recusada, então o modelo não começou. Confira a matriz e tente de novo.",
+  "fill_done_one": "{{found}} de {{asked}} células preenchidas em {{count}} artigo.",
+  "fill_done_other": "{{found}} de {{asked}} células preenchidas em {{count}} artigos.",
+  "fill_dropped": "{{article}}: a página não confirmou {{variables}}; essas células ficaram vazias.",
+  "fill_absent": "{{article}}: as páginas lidas não falam de {{variables}}; essas células ficaram vazias.",
+  "fill_failed": "{{article}}: o modelo não deu uma resposta legível para {{variables}}.",
+  "fill_error": "{{article}}: {{error}}"
 }

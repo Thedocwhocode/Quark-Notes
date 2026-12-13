@@ -181,6 +181,20 @@ pub enum MatrixOp {
         row: String,
         col: String,
     },
+    /// What a reading of the article found for a cell (deliverable 2b):
+    /// the answer, the page that prints it and the words of that page.
+    /// Only the app writes it, once the model's answer was checked against
+    /// the page (`extract` in the `qn-ask` crate); it is never read from a
+    /// window's JSON, so a window cannot pass its own text off as a
+    /// checked reading. It goes under the person's entry, never over it.
+    #[serde(skip_deserializing)]
+    Reading {
+        row: String,
+        col: String,
+        text: String,
+        page: u32,
+        quote: String,
+    },
 }
 
 /// A cell's entry as stored, the reading's or the person's.
@@ -455,6 +469,27 @@ impl Model {
         Ok(ranks)
     }
 
+    /// The row a cell of `row`'s article is written on: the article's
+    /// shown row, its first twin (see [`Model::twins`]). The same cell's
+    /// reading (`prefix` "v") or entry ("m") leaves the other twins, so an
+    /// editor still naming a twin that another device's row now stands in
+    /// front of saves where the answer will show.
+    fn shown_twin(&mut self, row: &str, col: &str, prefix: &str, edits: &mut Edits) -> String {
+        let twins = self.twins(row);
+        let shown = twins.first().map_or_else(|| row.to_owned(), Clone::clone);
+        let cells = if prefix == "v" {
+            &mut self.read
+        } else {
+            &mut self.mine
+        };
+        for twin in twins.iter().filter(|t| **t != shown) {
+            if cells.remove(&(twin.clone(), col.to_owned())).is_some() {
+                edits.insert(format!("{prefix}:{twin}:{col}"), None);
+            }
+        }
+        shown
+    }
+
     /// Removes every stored reading and entry that `pick` selects, from the
     /// model and on disk.
     fn drop_cells(&mut self, pick: impl Fn(&Place) -> bool, edits: &mut Edits) {
@@ -616,22 +651,38 @@ impl Model {
                 if entry.page.is_none() && !entry.quote.is_empty() {
                     return Err(bad("an excerpt needs its page"));
                 }
-                // The answer goes on the article's shown row, its first
-                // twin, and leaves the others: an editor still naming a
-                // twin that another device's row now stands in front of
-                // saves where the answer will show.
-                let twins = self.twins(row);
-                let shown = twins.first().map_or(row.as_str(), String::as_str);
-                for twin in twins.iter().filter(|t| t.as_str() != shown) {
-                    if self.mine.remove(&(twin.clone(), col.clone())).is_some() {
-                        edits.insert(format!("m:{twin}:{col}"), None);
-                    }
-                }
+                let shown = self.shown_twin(row, col, "m", edits);
                 edits.insert(
                     format!("m:{shown}:{col}"),
                     Some(serde_json::to_string(&entry)?),
                 );
-                self.mine.insert((shown.to_owned(), col.clone()), entry);
+                self.mine.insert((shown, col.clone()), entry);
+            }
+            MatrixOp::Reading {
+                row,
+                col,
+                text,
+                page,
+                quote,
+            } => {
+                self.place(row, col)?;
+                if text.trim().is_empty() || quote.trim().is_empty() {
+                    return Err(bad("a reading needs its text and excerpt"));
+                }
+                if !(1..=MAX_PAGE).contains(page) {
+                    return Err(bad("page out of range"));
+                }
+                let entry = Entry {
+                    text: clip(text, MAX_MATRIX_CELL),
+                    page: Some(*page),
+                    quote: clip(quote, MAX_QUOTE),
+                };
+                let shown = self.shown_twin(row, col, "v", edits);
+                edits.insert(
+                    format!("v:{shown}:{col}"),
+                    Some(serde_json::to_string(&entry)?),
+                );
+                self.read.insert((shown, col.clone()), entry);
             }
             MatrixOp::ResetCell { row, col } => {
                 self.place(row, col)?;
@@ -795,6 +846,26 @@ impl Workspace {
     /// change, or none of them. A row may only be added for a note of the
     /// library: a text note, not in the trash, with a reference record.
     pub fn matrix_apply(&mut self, id: &str, ops: &[MatrixOp]) -> Result<NoteSummary> {
+        self.check_new_rows(ops)?;
+        self.apply_keyed::<Model>(id, ops)
+    }
+
+    /// Saves `ops` like [`Workspace::matrix_apply`], but counts them done
+    /// once stored: a title or search text that could not be remade stays
+    /// owed (the next save of the matrix, or the vault's next open,
+    /// remakes it).
+    /// An error always means nothing was stored. For the model's readings,
+    /// whose job ends with the write: telling a stored fill from a refused
+    /// one must not hang on reading the matrix back, where a reading synced
+    /// from another device in the meantime would look the same.
+    pub fn matrix_apply_kept(&mut self, id: &str, ops: &[MatrixOp]) -> Result<()> {
+        self.check_new_rows(ops)?;
+        self.apply_keyed_kept::<Model>(id, ops)
+    }
+
+    /// Refuses `ops` when one adds a row for a note that is not an article
+    /// of the library: a text note, not in the trash, with a reference.
+    fn check_new_rows(&mut self, ops: &[MatrixOp]) -> Result<()> {
         for op in ops {
             if let MatrixOp::AddRow { note, .. } = op {
                 let article = self
@@ -807,7 +878,7 @@ impl Workspace {
                 }
             }
         }
-        self.apply_keyed::<Model>(id, ops)
+        Ok(())
     }
 
     /// The matrix as a file in `format`, with the headings in `labels`,
@@ -865,6 +936,123 @@ mod tests {
             title: format!("article {n}"),
             ..MatrixArticle::default()
         })
+    }
+
+    /// A vault holding one article and a matrix titled "Revisão" with one
+    /// variable ("pop") and a row ("a") for that article.
+    fn vault_with_a_matrix() -> (tempfile::TempDir, Workspace, String) {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = Workspace::create(
+            d.path(),
+            "senha-de-teste-longa",
+            crate::KdfParams::insecure_fast(),
+        )
+        .unwrap()
+        .0;
+        let bib = "@article{lima2023,\n  title = {Caminhada e glicemia},\n  \
+                   author = {Lima, Clara},\n  year = {2023}\n}";
+        let article = w.import_references(None, bib).unwrap().added[0].id.clone();
+        let id = w.create_note(None, NoteKind::Matrix).unwrap().id;
+        w.matrix_apply(
+            &id,
+            &[
+                MatrixOp::SetTitle {
+                    title: "Revisão".into(),
+                },
+                col("pop", "Sample", None),
+                row("a", &article, None),
+            ],
+        )
+        .unwrap();
+        (d, w, id)
+    }
+
+    /// The model's reading of the sample size in row "a".
+    fn sample_reading() -> MatrixOp {
+        reading("a", "pop", "84 adultos", 2, "foram incluídos 84 adultos")
+    }
+
+    /// The model's readings are stored, but the matrix can't remake its
+    /// title just then: the fill counts as written, the title stays owed,
+    /// and the vault's next open remakes it, with no save of the matrix
+    /// in between (a full row is never filled again).
+    #[test]
+    fn kept_readings_count_as_written_when_the_title_is_late() {
+        let (d, mut w, id) = vault_with_a_matrix();
+        w.fail_summarize_of = Some(id.clone());
+        w.matrix_apply_kept(&id, &[sample_reading()]).unwrap();
+        assert_eq!(w.fail_summarize_of, None, "the matrix was saved");
+        assert!(w.summaries_owed.contains(&id));
+        let cell = &w.matrix_read(&id).unwrap().rows[0].cells["pop"];
+        assert!(cell.has_reading && !cell.by_person);
+        // A refused fill is an error and stores nothing.
+        let gone = MatrixOp::Reading {
+            row: "nao-existe".into(),
+            col: "pop".into(),
+            text: "x".into(),
+            page: 1,
+            quote: "x".into(),
+        };
+        assert!(w.matrix_apply_kept(&id, &[gone]).is_err());
+        assert!(w.summaries_owed.contains(&id));
+        // The owed mark outlives the vault being closed; the next open
+        // remakes the title and settles it.
+        let found = |w: &Workspace| w.search("adultos").unwrap().iter().any(|h| h.note.id == id);
+        assert!(!found(&w), "the answer is not searchable yet");
+        drop(w);
+        let w = Workspace::unlock(d.path(), "senha-de-teste-longa").unwrap();
+        assert!(w.summaries_owed.is_empty());
+        assert!(found(&w), "the reopened vault remade the search text");
+    }
+
+    /// The owed mark is written with the readings, in one transaction:
+    /// when the mark can't be written, the readings aren't either (an
+    /// error, nothing kept), and a later failure to clear the mark only
+    /// makes the next open remake a title once more. So a kept fill never
+    /// leaves a stale title known only to memory.
+    #[test]
+    fn kept_readings_and_their_owed_mark_land_together() {
+        let (d, mut w, id) = vault_with_a_matrix();
+        // An empty cell has no entry at all.
+        let has_reading = |w: &mut Workspace| {
+            w.matrix_read(&id).unwrap().rows[0]
+                .cells
+                .get("pop")
+                .is_some_and(|c| c.has_reading)
+        };
+        // The mark can't be written: the readings aren't kept either.
+        w.fail_owed_writes = true;
+        assert!(w.matrix_apply_kept(&id, &[sample_reading()]).is_err());
+        assert!(!has_reading(&mut w), "nothing was kept");
+        assert!(!w.summaries_owed.contains(&id));
+        // Kept with its mark; the title is late.
+        w.fail_owed_writes = false;
+        w.fail_summarize_of = Some(id.clone());
+        w.matrix_apply_kept(&id, &[sample_reading()]).unwrap();
+        assert!(has_reading(&mut w));
+        assert!(w.summaries_owed.contains(&id));
+        // The title is made by a later save, but clearing the mark in the
+        // store fails: memory says settled, the store still lists it.
+        w.fail_owed_writes = true;
+        w.matrix_apply(
+            &id,
+            &[MatrixOp::SetTitle {
+                title: "Revisão final".into(),
+            }],
+        )
+        .unwrap();
+        assert!(w.summaries_owed.is_empty());
+        drop(w);
+        // The next open remakes it once more and clears the list.
+        let w = Workspace::unlock(d.path(), "senha-de-teste-longa").unwrap();
+        assert!(w.summaries_owed.is_empty());
+        assert!(w.search("adultos").unwrap().iter().any(|h| h.note.id == id));
+        let stored = w
+            .store
+            .meta(Workspace::OWED_KEY)
+            .unwrap()
+            .unwrap_or_default();
+        assert!(stored.is_empty(), "the stored list was cleared");
     }
 
     #[test]
@@ -1132,5 +1320,65 @@ mod tests {
         // Found not to be in the article: said so, with no page.
         assert_eq!(g[2][4], Cell::Text("Not stated".into()));
         assert_eq!(g[2][5], Cell::Empty);
+    }
+
+    /// A checked reading for `row`'s cell in `col`, as the app writes it.
+    fn reading(row: &str, col: &str, text: &str, page: u32, quote: &str) -> MatrixOp {
+        MatrixOp::Reading {
+            row: row.into(),
+            col: col.into(),
+            text: text.into(),
+            page,
+            quote: quote.into(),
+        }
+    }
+
+    #[test]
+    fn a_reading_fills_the_cell_under_the_persons_entry() {
+        let start = [
+            col("pop", "Sample", None),
+            col("out", "Outcome", Some("pop")),
+            row("a", "note-a", None),
+        ];
+        let mut ops = start.to_vec();
+        ops.push(set("a", "out", "", None, ""));
+        ops.push(reading(
+            "a",
+            "pop",
+            "240 adults",
+            1,
+            "We enrolled 240 adults",
+        ));
+        ops.push(reading("a", "out", "31.5% died", 2, "Mortality was 31.5%"));
+        let (_, edits) = built::<Model>(&ops).unwrap();
+        let cells = &view_of(&edits).rows[0].cells;
+        let pop = &cells["pop"];
+        assert_eq!((pop.text.as_str(), pop.page), ("240 adults", Some(1)));
+        assert!(!pop.by_person && pop.has_reading);
+        // The person's "not found" stays over the reading, which waits under it.
+        assert!(cells["out"].by_person && cells["out"].text.is_empty());
+        assert!(cells["out"].has_reading);
+        assert!(edits.contains_key("v:a:out") && edits.contains_key("m:a:out"));
+
+        let refused = |op: MatrixOp| {
+            let mut ops = start.to_vec();
+            ops.push(op);
+            built::<Model>(&ops).is_err()
+        };
+        assert!(refused(reading("a", "pop", "", 1, "words")));
+        assert!(refused(reading("a", "pop", "x", 1, " ")));
+        assert!(refused(reading("a", "pop", "x", 0, "words")));
+        assert!(refused(reading("a", "pop", "x", MAX_PAGE + 1, "words")));
+        assert!(refused(reading("a", "nope", "x", 1, "words")));
+        assert!(refused(reading("zz", "pop", "x", 1, "words")));
+    }
+
+    #[test]
+    fn a_window_cannot_send_a_reading() {
+        let sent =
+            r#"{"op":"reading","row":"a","col":"pop","text":"made up","page":1,"quote":"made up"}"#;
+        assert!(serde_json::from_str::<MatrixOp>(sent).is_err());
+        let cell = r#"{"op":"setCell","row":"a","col":"pop","text":"mine"}"#;
+        assert!(serde_json::from_str::<MatrixOp>(cell).is_ok());
     }
 }

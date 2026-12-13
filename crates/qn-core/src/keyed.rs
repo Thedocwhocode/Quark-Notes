@@ -367,8 +367,9 @@ impl SearchText {
 }
 
 impl Workspace {
-    /// Saves `edits` to the element map of note `id` as one change.
-    pub(crate) fn save_edits(&mut self, id: &str, edits: Edits) -> Result<NoteSummary> {
+    /// The change that saves `edits` to the element map of note `id`,
+    /// made in memory only; the caller stores it.
+    fn edits_update(&mut self, id: &str, edits: Edits) -> Result<Option<Vec<u8>>> {
         let mut puts = Vec::new();
         let mut removes = Vec::new();
         for (key, value) in edits {
@@ -377,7 +378,7 @@ impl Workspace {
                 None => removes.push(key),
             }
         }
-        self.canvas_apply(id, &puts, &removes)
+        self.canvas_update(id, &puts, &removes)
     }
 
     /// Keyed note `id` read under rules `N`; refused unless it is of their kind.
@@ -393,6 +394,21 @@ impl Workspace {
         id: &str,
         ops: &[N::Op],
     ) -> Result<NoteSummary> {
+        let update = self.keyed_update::<N>(id, ops)?;
+        self.after_change(id, update)
+    }
+
+    /// Like `apply_keyed`, but done once the change is stored: a title or
+    /// search text that could not be remade stays owed instead of failing
+    /// a write that landed. An error here always means nothing was stored.
+    pub(crate) fn apply_keyed_kept<N: KeyedNote>(&mut self, id: &str, ops: &[N::Op]) -> Result<()> {
+        let update = self.keyed_update::<N>(id, ops)?;
+        self.after_change_kept(id, update)
+    }
+
+    /// The one change `ops` make to keyed note `id`, checked in order and
+    /// made in memory only (a refused op makes none); the caller stores it.
+    fn keyed_update<N: KeyedNote>(&mut self, id: &str, ops: &[N::Op]) -> Result<Option<Vec<u8>>> {
         self.ensure_kind(id, N::KIND)?;
         if ops.len() > N::MAX_OPS {
             return Err(CoreError::Invalid(format!(
@@ -405,7 +421,7 @@ impl Workspace {
         for op in ops {
             note.check(op, &mut edits)?;
         }
-        self.save_edits(id, edits)
+        self.edits_update(id, edits)
     }
 
     /// Refuses note `id` unless it is of `kind`.

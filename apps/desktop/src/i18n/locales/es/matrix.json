@@ -74,5 +74,18 @@
   "count_articles_one": "{{count}} artículo",
   "count_articles_other": "{{count}} artículos",
   "count_variables_one": "{{count}} variable",
-  "count_variables_other": "{{count}} variables"
+  "count_variables_other": "{{count}} variables",
+  "fill_all": "Rellenar con el modelo",
+  "fill_hint": "El modelo del asistente lee las primeras páginas del PDF de cada artículo y responde solo las celdas vacías. Cada respuesta necesita un fragmento que la página traiga impreso; lo que la página no confirma queda vacío para ti.",
+  "fill_hint_cloud": "La nube está activada: las primeras páginas del PDF de cada artículo van al modelo de la nube, con tu clave. Solo se responden las celdas vacías, y solo con lo que la página trae impreso.",
+  "fill_row": "Rellenar {{title}} con el modelo",
+  "fill_running": "Rellenando con el modelo",
+  "fill_reading": "Leyendo {{article}}…",
+  "fill_refused": "Un cambio tuyo en la matriz fue rechazado, así que el modelo no empezó. Revisa la matriz e inténtalo de nuevo.",
+  "fill_done_one": "{{found}} de {{asked}} celdas rellenadas en {{count}} artículo.",
+  "fill_done_other": "{{found}} de {{asked}} celdas rellenadas en {{count}} artículos.",
+  "fill_dropped": "{{article}}: la página no confirmó {{variables}}; esas celdas quedaron vacías.",
+  "fill_absent": "{{article}}: las páginas leídas no mencionan {{variables}}; esas celdas quedaron vacías.",
+  "fill_failed": "{{article}}: el modelo no dio una respuesta legible para {{variables}}.",
+  "fill_error": "{{article}}: {{error}}"
 }

@@ -82,6 +82,7 @@ enum Job {
     Arranging,
     Reading,
     Summarizing,
+    Filling,
 }
 
 impl Job {
@@ -94,6 +95,7 @@ impl Job {
             Job::Arranging => Msg::new("model_busy_arranging"),
             Job::Reading => Msg::new("model_busy_reading"),
             Job::Summarizing => Msg::new("model_busy_summarizing"),
+            Job::Filling => Msg::new("model_busy_filling"),
             Job::Answering if other == Job::Answering => Msg::new("question_busy"),
             Job::Answering => Msg::new("model_busy_answering"),
         }
@@ -533,14 +535,21 @@ fn record_and_pdf(
     ws: &mut qn_core::Workspace,
     id: &str,
 ) -> CmdResult<(qn_cite::Reference, qn_core::AttachmentInfo)> {
-    let note = ws.read_note(id).map_err(user_error)?;
-    if note.note.trashed {
+    writable_tool_target(ws, id)?;
+    Ok((reference_of(ws, id)?, first_pdf(ws, id)?))
+}
+
+/// Whether note `id` can take what a tool brings back: not in the trash
+/// (`tools_in_trash`) and not shared to read only (`read_only`). Checked
+/// before anything is sent, so nothing is sent for nothing.
+fn writable_tool_target(ws: &mut qn_core::Workspace, id: &str) -> CmdResult<()> {
+    if ws.read_note(id).map_err(user_error)?.note.trashed {
         return Err(Msg::new("tools_in_trash"));
     }
     if !ws.is_writable(id).map_err(user_error)? {
         return Err(Msg::new("read_only"));
     }
-    Ok((reference_of(ws, id)?, first_pdf(ws, id)?))
+    Ok(())
 }
 
 /// The reference record of note `id`, or `reference_none`.
@@ -613,6 +622,25 @@ impl Backend {
         if cancelled.load(Ordering::Relaxed) {
             return Err(ask_error(AskError::Cancelled));
         }
+        Ok(())
+    }
+
+    /// The point of no return for a model job that writes (a translated
+    /// note, readings in a matrix), taken while the caller holds the
+    /// vault's lock and under the lock [`Backend::ask_cancel_job`] takes. A
+    /// lock or a stop that came before it keeps the write back; a stop that
+    /// comes after finds a flag nobody reads, and the write the window is
+    /// about to hear of is made. Like posting a letter: until it is in the
+    /// box it can be kept back.
+    fn point_of_no_return(&self, cancelled: &AtomicBool, session: u64) -> CmdResult<()> {
+        let mut st = self.ask_state();
+        if st.session != session {
+            return Err(Msg::new("vault_was_locked"));
+        }
+        if cancelled.load(Ordering::Relaxed) {
+            return Err(ask_error(AskError::Cancelled));
+        }
+        st.asking = Some(Arc::new(AtomicBool::new(false)));
         Ok(())
     }
 
@@ -1617,21 +1645,8 @@ impl Backend {
         let made = {
             let mut guard = self.lock_ws();
             let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
-            {
-                let mut st = self.ask_state();
-                if st.session != session {
-                    return Err(ended());
-                }
-                // The point of no return, under the lock [`Backend::ask_cancel`]
-                // takes: a stop that came before it makes no note; one that
-                // comes after finds a flag nobody reads, and the note the
-                // window is about to hear of is made. Like posting a letter:
-                // until it is in the box it can be kept back.
-                if cancelled.load(Ordering::Relaxed) {
-                    return Err(ask_error(AskError::Cancelled));
-                }
-                st.asking = Some(Arc::new(AtomicBool::new(false)));
-            }
+            // A stop that came before this makes no note.
+            self.point_of_no_return(cancelled, session)?;
             let made = ws
                 .create_note(note.note.folder_id.as_deref(), NoteKind::Doc)
                 .map_err(user_error)?;
@@ -2139,14 +2154,7 @@ impl Backend {
         {
             let mut guard = self.lock_ws();
             let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
-            if ws.read_note(id).map_err(user_error)?.note.trashed {
-                return Err(Msg::new("tools_in_trash"));
-            }
-            // A note shared to read only could not take the answer: the
-            // DOI is not sent for nothing.
-            if !ws.is_writable(id).map_err(user_error)? {
-                return Err(Msg::new("read_only"));
-            }
+            writable_tool_target(ws, id)?;
             let record = reference_of(ws, id)?;
             if qn_cite::normalize_doi(&record.doi).as_deref() != Some(shown.as_str()) {
                 return Err(Msg::new("reference_doi_changed"));
@@ -2273,14 +2281,7 @@ impl Backend {
         let (server, bytes) = {
             let mut guard = self.lock_ws();
             let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
-            if ws.read_note(id).map_err(user_error)?.note.trashed {
-                return Err(Msg::new("tools_in_trash"));
-            }
-            // A note shared to read only could not take the answer: the
-            // pages are not sent for nothing.
-            if !ws.is_writable(id).map_err(user_error)? {
-                return Err(Msg::new("read_only"));
-            }
+            writable_tool_target(ws, id)?;
             let server = ws
                 .grobid_server()
                 .map_err(user_error)?
@@ -2590,6 +2591,179 @@ impl Backend {
             dropped,
             kept_yours,
             study: classified.map(|s| s.code().to_owned()),
+        })
+    }
+}
+
+/// What filling one row of an extraction matrix with the model came to
+/// (phase 16, deliverable 2b): the matrix note as listed, how many empty
+/// cells were asked, and the variables (by id) whose answer was kept,
+/// whose answer the page did not back up, which the model said the pages
+/// do not mention, and whose group of questions the model twice answered
+/// with something that could not be read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct MatrixFilled {
+    pub summary: NoteSummary,
+    pub asked: usize,
+    pub found: Vec<String>,
+    pub dropped: Vec<String>,
+    pub absent: Vec<String>,
+    pub failed: Vec<String>,
+}
+
+impl Backend {
+    /// "Preencher pelo modelo": the local model reads the first pages of
+    /// the PDF of the article in row `row` of matrix `id` and answers each
+    /// variable whose cell is still empty. Each answer is kept only when
+    /// its excerpt is printed on the page it cites and backs it up
+    /// ([`qn_ask::extract`]); the rest stays empty. A reading goes under
+    /// the person's entry, never over it. Shares the model with the other
+    /// tools, one at a time; `tag` is the window's, which
+    /// [`Backend::ask_cancel_job`] then stops.
+    pub fn matrix_fill_as(
+        self: &Arc<Self>,
+        id: &str,
+        row: &str,
+        tag: Option<u64>,
+    ) -> CmdResult<MatrixFilled> {
+        let (variables, pdf) = {
+            let mut guard = self.lock_ws();
+            let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
+            writable_tool_target(ws, id)?;
+            let view = ws.matrix_read(id).map_err(user_error)?;
+            let r = view
+                .rows
+                .iter()
+                .find(|r| r.id == row)
+                .ok_or_else(|| Msg::new("matrix_row_gone"))?;
+            let variables: Vec<qn_ask::extract::Variable> = view
+                .columns
+                .iter()
+                .filter(|c| !r.cells.contains_key(&c.id))
+                .map(|c| qn_ask::extract::Variable {
+                    id: c.id.clone(),
+                    name: c.name.clone(),
+                    ask: c.ask.clone(),
+                })
+                .collect();
+            if variables.is_empty() {
+                return Err(Msg::new("matrix_fill_full"));
+            }
+            if r.article.missing {
+                return Err(Msg::new("matrix_article_missing"));
+            }
+            let pdf = ws
+                .attachments(&r.note)
+                .map_err(user_error)?
+                .into_iter()
+                .next()
+                .ok_or_else(|| Msg::new("matrix_no_pdf"))?;
+            (variables, pdf)
+        };
+        let (cancelled, session) = self.admit_job(Job::Filling, tag)?;
+        let result = self.fill_in(id, row, &pdf.id, &variables, &cancelled, session);
+        drop(self.release_job());
+        result
+    }
+
+    /// The body of [`Backend::matrix_fill_as`]: the model reads the first
+    /// pages of PDF `pdf` for `variables`, and the answers the pages back
+    /// up go on the row, under whatever the person wrote meanwhile. A
+    /// variable removed while the model read is left out; a row removed
+    /// meanwhile keeps nothing.
+    fn fill_in(
+        self: &Arc<Self>,
+        id: &str,
+        row: &str,
+        pdf: &str,
+        variables: &[qn_ask::extract::Variable],
+        cancelled: &AtomicBool,
+        session: u64,
+    ) -> CmdResult<MatrixFilled> {
+        use qn_ask::extract::{self, Extracting};
+        use qn_ask::summary::{PAGES, TEXT_CHARS};
+        let keep_going = || !cancelled.load(Ordering::Relaxed);
+        let bytes = self.in_session(session, |ws| ws.attachment_file(pdf))?.1;
+        let pages = qn_leitor::first_pages_texts(&bytes, PAGES, TEXT_CHARS);
+        drop(bytes);
+        // A scan with no text layer: the model is not started for it.
+        if pages.iter().all(|(_, t)| qn_cite::fold(t).is_empty()) {
+            return Err(Msg::new("matrix_no_text"));
+        }
+        let llm = self.engine(&keep_going, session, false)?;
+        let reading = extract::read(llm.as_ref(), &pages, variables, &keep_going);
+        // A stop pressed as the reply came in still counts: nothing is
+        // written.
+        self.still_wanted(cancelled, session)?;
+        let got = match reading.map_err(ask_error)? {
+            Extracting::Done(got) => got,
+            Extracting::NoText => return Err(Msg::new("matrix_no_text")),
+            Extracting::Failed { .. } => return Err(Msg::new("matrix_fill_failed")),
+        };
+        let (summary, found) = {
+            let mut guard = self.lock_ws();
+            let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
+            let note = ws.read_note(id).map_err(user_error)?.note;
+            // Sent to the trash while the model read its PDF: a note there
+            // is not written.
+            if note.trashed {
+                return Err(Msg::new("tools_in_trash"));
+            }
+            let view = ws.matrix_read(id).map_err(user_error)?;
+            if !view.rows.iter().any(|r| r.id == row) {
+                return Err(Msg::new("matrix_row_gone"));
+            }
+            // A variable removed, renamed or asked another way while the
+            // model read was not what the model answered: its answer is
+            // left out, as if the column had never been asked.
+            let kept: Vec<&extract::Found> = got
+                .found
+                .iter()
+                .filter(|f| {
+                    let asked = variables.iter().find(|v| v.id == f.id);
+                    view.columns.iter().any(|c| {
+                        c.id == f.id && asked.is_some_and(|v| v.name == c.name && v.ask == c.ask)
+                    })
+                })
+                .collect();
+            let ops: Vec<qn_core::MatrixOp> = kept
+                .iter()
+                .map(|f| qn_core::MatrixOp::Reading {
+                    row: row.to_owned(),
+                    col: f.id.clone(),
+                    text: f.text.clone(),
+                    page: f.page,
+                    quote: f.quote.clone(),
+                })
+                .collect();
+            let found: Vec<String> = kept.iter().map(|f| f.id.clone()).collect();
+            // A stop pressed while the row was checked still keeps it back.
+            self.point_of_no_return(cancelled, session)?;
+            let summary = if ops.is_empty() {
+                note
+            } else {
+                // Done once stored: a title or search text that could not
+                // be remade stays owed and is remade later, so an error
+                // here means the readings were not written.
+                ws.matrix_apply_kept(id, &ops).map_err(user_error)?;
+                // Written from here on: a note that can't be read back
+                // just now keeps the summary from before, and the fill
+                // still counts (and still goes to sync below).
+                ws.read_note(id).map_or(note, |n| n.note)
+            };
+            (summary, found)
+        };
+        // Readings were written exactly when some were found.
+        if !found.is_empty() {
+            self.poke();
+        }
+        Ok(MatrixFilled {
+            summary,
+            asked: variables.len(),
+            found,
+            dropped: got.dropped,
+            absent: got.absent,
+            failed: got.failed,
         })
     }
 }

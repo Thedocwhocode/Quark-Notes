@@ -11,6 +11,18 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.88: the model fills the extraction matrix
+
+- **The model fills the extraction matrix.** "Fill with the model", at the top of the matrix, hands the articles to the assistant's model one at a time; each row also has its own button (the wand), for one article. The model reads the first four pages of the attached PDF and answers only the empty cells. While it reads, the matrix says which article it's on and offers "Stop".
+- **Every answer carries its excerpt and page.** An answer goes in only when the excerpt the model quotes is printed on the page it names, with the numbers and words around it backing up what was written, as in the structured summary from phase 9. What the page doesn't back up stays empty, and the notice at the end says which variables are left for you, article by article.
+- **What you wrote is never touched.** Cells you filled, "not in the article" included, aren't asked. The model's answer is marked as a "reading", underneath; what you write over it wins, and you can go back to the reading later.
+- **A window can't fake a reading.** Only the app writes the model's reading, after the page check; a change from the window carrying a "reading" is refused.
+- **Every empty cell says why.** The notice at the end tells apart what the page didn't back up from what the pages read don't even mention, article by article.
+- **An answer that turns the sentence around is refused.** If the excerpt says "reduced" and the answer says "increased" (or "improved" against "worsened"), the answer stays out, even with the same words around it. The same rule now applies to the structured summary.
+- **Change the question midway, and the answer stays out.** If you rename a variable or change what it asks while the model reads, the answer it gave to the old question is set aside.
+- **The reason comes before the model.** With no PDF attached, an image-only (scanned) PDF, an article deleted from the library, a removed row or everything already answered, the app says so at once, without using the model.
+- **Known limits.** The model reads only the first four pages of each PDF (the same as the structured summary), so a result that appears only later in the article stays empty for you. Variables go six to a question, to fit the model's memory; a group whose reply can't be read twice in a row is left out and named in the notice. With the cloud on, the pages go to the cloud model, with your key.
+
 ### v0.9.87: a PDF reader whose highlights become notes
 
 - **A PDF reader inside the app.** An attached PDF gains "Read in the app" (the eye, next to save). The reader opens over the note, with the pages in a row, zoom, previous and next page, and "p. 3 of 12" at the top. Before, you had to save a copy and open it in another program.

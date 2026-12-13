@@ -789,6 +789,18 @@ async fn summary_make(
 ) -> CmdResult<ask::SummaryMade> {
     blocking(&b, move |b| b.summary_make_as(&id, outline.as_deref(), job)).await
 }
+/// The model fills the empty cells of row `row` of matrix `id` from the
+/// PDF of the row's article, each answer checked on its page (phase 16,
+/// deliverable 2b).
+#[tauri::command]
+async fn matrix_fill(
+    b: B<'_>,
+    id: String,
+    row: String,
+    job: Option<u64>,
+) -> CmdResult<ask::MatrixFilled> {
+    blocking(&b, move |b| b.matrix_fill_as(&id, &row, job)).await
+}
 /// The person's correction of one field of the note's summary.
 #[tauri::command]
 async fn summary_correct(
@@ -1588,6 +1600,7 @@ pub fn run() {
             reference_grobid,
             summary_get,
             summary_make,
+            matrix_fill,
             summary_correct,
             grobid_get,
             grobid_set,

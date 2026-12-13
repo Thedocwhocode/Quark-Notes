@@ -139,31 +139,13 @@ pub fn classify(
     if pages.iter().all(|(_, t)| fold(t).is_empty()) {
         return Ok(None);
     }
-    let first = wrap(&pages);
-    let reply = ask(
-        llm,
-        CLASSIFY,
-        &first,
-        CLASSIFY_TOKENS,
-        CLASSIFY_BYTES,
-        keep_going,
-    )?;
-    let problem = match study_of(&reply) {
-        Ok(study) => return Ok(study),
-        Err(p) => p,
+    let asked = Asked {
+        system: CLASSIFY,
+        tokens: CLASSIFY_TOKENS,
+        bytes: CLASSIFY_BYTES,
     };
-    let again = format!(
-        "{first}\n\nYour previous answer was turned down: {problem}.\nAnswer again with the JSON object only."
-    );
-    let reply = ask(
-        llm,
-        CLASSIFY,
-        &again,
-        CLASSIFY_TOKENS,
-        CLASSIFY_BYTES,
-        keep_going,
-    )?;
-    Ok(study_of(&reply).ok().flatten())
+    let study = asked.twice(llm, &wrap(&pages), keep_going, study_of)?;
+    Ok(study.ok().flatten())
 }
 
 /// The study kind the reply names under `study_type`; `None` when it names none,
@@ -200,38 +182,60 @@ pub fn read(
         .map(|k| format!("- \"{k}\": {}\n", ask_for(k)))
         .collect();
     let first = format!("The keys:\n{keys}\n{}", wrap(&pages));
-    let reply = ask(
-        llm,
-        SUMMARIZE,
-        &first,
-        REPLY_TOKENS,
-        REPLY_BYTES,
-        keep_going,
-    )?;
-    let problem = match check(&reply, &pages, outline) {
-        Ok(read) => return Ok(Summarizing::Done(Box::new(read))),
-        Err(p) => p,
+    let asked = Asked {
+        system: SUMMARIZE,
+        tokens: REPLY_TOKENS,
+        bytes: REPLY_BYTES,
     };
-    let again = format!(
-        "{first}\n\nYour previous answer was turned down: {problem}.\nAnswer again with the JSON object only, following every rule."
-    );
-    let reply = ask(
-        llm,
-        SUMMARIZE,
-        &again,
-        REPLY_TOKENS,
-        REPLY_BYTES,
-        keep_going,
-    )?;
-    Ok(match check(&reply, &pages, outline) {
+    let checked = asked.twice(llm, &first, keep_going, |r| check(r, &pages, outline))?;
+    Ok(match checked {
         Ok(read) => Summarizing::Done(Box::new(read)),
         Err(problem) => Summarizing::Failed { problem },
     })
 }
 
+/// One kind of question put to the model: its instructions and the room
+/// its reply gets, in tokens and in bytes.
+pub(crate) struct Asked {
+    pub(crate) system: &'static str,
+    pub(crate) tokens: u64,
+    pub(crate) bytes: usize,
+}
+
+impl Asked {
+    /// Asks `first` and holds the reply to `check`; a reply turned down is
+    /// asked for once more, with the reason. The inner error is why the
+    /// second reply was turned down too.
+    pub(crate) fn twice<T>(
+        &self,
+        llm: &dyn Llm,
+        first: &str,
+        keep_going: &dyn Fn() -> bool,
+        check: impl Fn(&str) -> std::result::Result<T, String>,
+    ) -> Result<std::result::Result<T, String>> {
+        let reply = ask(llm, self.system, first, self.tokens, self.bytes, keep_going)?;
+        let problem = match check(&reply) {
+            Ok(v) => return Ok(Ok(v)),
+            Err(p) => p,
+        };
+        let again = format!(
+            "{first}\n\nYour previous answer was turned down: {problem}.\nAnswer again with the JSON object only, following every rule."
+        );
+        let reply = ask(
+            llm,
+            self.system,
+            &again,
+            self.tokens,
+            self.bytes,
+            keep_going,
+        )?;
+        Ok(check(&reply))
+    }
+}
+
 /// The pages that fit in [`TEXT_WEIGHT`], the last one cut where it runs
 /// out; a page that keeps no text is left out.
-fn weigh(pages: &[(u32, String)]) -> Vec<(u32, String)> {
+pub(crate) fn weigh(pages: &[(u32, String)]) -> Vec<(u32, String)> {
     let mut left = TEXT_WEIGHT;
     let mut out = Vec::new();
     for (n, text) in pages {
@@ -256,7 +260,7 @@ fn weigh(pages: &[(u32, String)]) -> Vec<(u32, String)> {
 }
 
 /// The pages between their tags, each one fenced.
-fn wrap(pages: &[(u32, String)]) -> String {
+pub(crate) fn wrap(pages: &[(u32, String)]) -> String {
     let mut out = String::from("<pages>\n");
     for (n, text) in pages {
         let _ = writeln!(out, "<page n=\"{n}\">\n{}\n</page>", fence(text));
@@ -305,7 +309,7 @@ fn ask(
 }
 
 /// The one JSON object in a reply, or why there is none.
-fn object(reply: &str) -> std::result::Result<Map<String, Value>, String> {
+pub(crate) fn object(reply: &str) -> std::result::Result<Map<String, Value>, String> {
     let text = clean(reply);
     let (Some(start), Some(end)) = (text.find('{'), text.rfind('}')) else {
         return Err("it has no JSON object".into());
@@ -335,6 +339,55 @@ const NEGATIONS: &[&str] = &[
     "sin", "ni", "ningun", "ninguna", "ninguno", "tampoco", "nada",
 ];
 
+/// Words that say which way a result went, folded, each with its way:
+/// up, down, better or worse. A word counts when it starts with one
+/// ("reduc" for "reduced" and "reduction"); one of a script written
+/// without spaces counts wherever it is. A text that says "increased"
+/// where its excerpt says "reduced" turns the page around as much as a
+/// "not" does (see [`directions`]).
+const DIRECTIONS: &[(&str, &str)] = &[
+    // English
+    ("increas", "up"),
+    ("higher", "up"),
+    ("greater", "up"),
+    ("rais", "up"),
+    ("rose", "up"),
+    ("rise", "up"),
+    ("rising", "up"),
+    ("decreas", "down"),
+    ("reduc", "down"),
+    ("lower", "down"),
+    ("smaller", "down"),
+    ("declin", "down"),
+    ("drop", "down"),
+    ("fell", "down"),
+    ("fall", "down"),
+    ("improv", "better"),
+    ("worse", "worse"),
+    // Portuguese and Spanish
+    ("aument", "up"),
+    ("elev", "up"),
+    ("maior", "up"),
+    ("mayor", "up"),
+    ("reduz", "down"),
+    ("diminu", "down"),
+    ("disminu", "down"),
+    ("menor", "down"),
+    ("melhor", "better"),
+    ("mejor", "better"),
+    ("pior", "worse"),
+    ("peor", "worse"),
+    // Chinese
+    ("增加", "up"),
+    ("升高", "up"),
+    ("上升", "up"),
+    ("减少", "down"),
+    ("降低", "down"),
+    ("下降", "down"),
+    ("改善", "better"),
+    ("恶化", "worse"),
+];
+
 /// Short words only Portuguese uses among the languages above: a page
 /// that prints two of them is Portuguese, where "no" means "in the" and
 /// does not turn a sentence around.
@@ -352,7 +405,7 @@ struct Page {
 }
 
 /// The pages as they are compared with what the model wrote.
-struct Printed {
+pub(crate) struct Printed {
     pages: Vec<Page>,
     /// Whether the pages are in Portuguese (see [`PORTUGUESE`]).
     portuguese: bool,
@@ -361,7 +414,7 @@ struct Printed {
 impl Printed {
     /// The pages ready to compare, each also folded; they count as Portuguese when at
     /// least two common Portuguese words show up in them.
-    fn of(pages: &[(u32, String)]) -> Self {
+    pub(crate) fn of(pages: &[(u32, String)]) -> Self {
         let mut marks = HashSet::new();
         let pages = pages
             .iter()
@@ -464,6 +517,27 @@ fn negated(text: &str, portuguese: bool) -> bool {
         .any(|w| NEGATIONS.contains(&w.as_str()) || (w == "no" && !portuguese))
 }
 
+/// The ways `text` says a result went (see [`DIRECTIONS`]).
+fn directions(text: &str) -> HashSet<&'static str> {
+    let folded = fold(text);
+    let words: Vec<String> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .map(fold)
+        .filter(|w| !w.is_empty())
+        .collect();
+    DIRECTIONS
+        .iter()
+        .filter(|(stem, _)| {
+            if stem.chars().any(no_spaces) {
+                folded.contains(stem)
+            } else {
+                words.iter().any(|w| w.starts_with(stem))
+            }
+        })
+        .map(|&(_, way)| way)
+        .collect()
+}
+
 /// The numbers in `text`: runs of digits, with a comma or a point between
 /// two digits kept ("12.5", "1,000").
 fn numbers_in(text: &str) -> Vec<String> {
@@ -561,9 +635,10 @@ pub fn check(
 /// printed (on the page the model named, or else the first that prints
 /// it), and what is printed around the excerpt ([`around`]) backs up its
 /// text: every number of the text is printed there with the same value,
-/// at least half its longer words are words printed there, and it says
-/// "not" exactly when the excerpt does.
-fn ground(text: &str, page: Option<u32>, quote: &str, printed: &Printed) -> Option<u32> {
+/// at least half its longer words are words printed there, it says "not"
+/// exactly when the excerpt does, and every way it says a result went
+/// (up, down, better, worse) the excerpt says too.
+pub(crate) fn ground(text: &str, page: Option<u32>, quote: &str, printed: &Printed) -> Option<u32> {
     let q = fold(quote);
     let enough = if !q.is_empty() && q.chars().all(no_spaces) {
         q.chars().count() >= MIN_QUOTE_NO_SPACES
@@ -594,6 +669,11 @@ fn ground(text: &str, page: Option<u32>, quote: &str, printed: &Printed) -> Opti
     if !numbers_ok || negated(text, printed.portuguese) != negated(quote, printed.portuguese) {
         return None;
     }
+    // Every way the text says a result went, the excerpt says too: an
+    // "increased" from a page that printed "reduced" is turned down.
+    if !directions(text).is_subset(&directions(quote)) {
+        return None;
+    }
     let words: HashSet<String> = units(near).into_iter().collect();
     let mine = units(text);
     let known = mine.iter().filter(|w| words.contains(*w)).count();
@@ -602,7 +682,7 @@ fn ground(text: &str, page: Option<u32>, quote: &str, printed: &Printed) -> Opti
 
 /// The string under `name` in a field, made one line and clipped; empty
 /// for a missing or null one.
-fn string(
+pub(crate) fn string(
     field: &Map<String, Value>,
     key: &str,
     name: &str,
@@ -621,7 +701,10 @@ fn string(
 
 /// The page a field's `page` names, as a number or a string of digits; `None` when
 /// it names none or can't be read, and the reason when it has another type.
-fn page_of(field: &Map<String, Value>, key: &str) -> std::result::Result<Option<u32>, String> {
+pub(crate) fn page_of(
+    field: &Map<String, Value>,
+    key: &str,
+) -> std::result::Result<Option<u32>, String> {
     match field.get("page") {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Number(n)) => Ok(n.as_u64().and_then(|p| u32::try_from(p).ok())),
@@ -631,7 +714,7 @@ fn page_of(field: &Map<String, Value>, key: &str) -> std::result::Result<Option<
 }
 
 /// The text on one line, cut to `max` characters, for an error message.
-fn clip(s: &str, max: usize) -> String {
+pub(crate) fn clip(s: &str, max: usize) -> String {
     let one = s.split_whitespace().collect::<Vec<_>>().join(" ");
     one.chars().take(max).collect()
 }
@@ -925,6 +1008,23 @@ mod tests {
             ["results"]
         );
         assert!(said("Vasopressin reduced mortality at 28 days", q).is_empty());
+        // The way the result went, turned around with no "not".
+        assert_eq!(
+            said("Vasopressin increased mortality at 28 days", q),
+            ["results"]
+        );
+        assert!(said("Lower mortality at 28 days with vasopressin", q).is_empty());
+        let ways = |t: &str| {
+            let mut w: Vec<&str> = directions(t).into_iter().collect();
+            w.sort_unstable();
+            w
+        };
+        assert_eq!(
+            ways("A mortalidade aumentou e a dor melhorou"),
+            ["better", "up"]
+        );
+        assert_eq!(ways("死亡率降低"), ["down"]);
+        assert!(ways("Mortality at 28 days was 31%").is_empty());
 
         let pt = vec![(
             2,

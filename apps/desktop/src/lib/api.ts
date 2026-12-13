@@ -18,6 +18,7 @@ import type {
   DashboardView,
   MatrixFormat,
   MatrixLabels,
+  MatrixFilled,
   MatrixOp,
   MatrixView,
   CodeOp,
@@ -472,6 +473,14 @@ export const api = {
   matrixRead: (id: string) => invoke<MatrixView>("matrix_read", { id }),
   /** Saves `ops` on matrix note `id` in order, as one change; a refused op saves none. */
   matrixApply: (id: string, ops: MatrixOp[]) => invoke<NoteSummary>("matrix_apply", { id, ops }),
+  /**
+   * The model fills the empty cells of row `row` of matrix `id` from the
+   * first pages of the row's article's PDF; only answers whose excerpt is
+   * printed on the page they cite are kept, under what the person wrote.
+   * askCancel(job) stops it, with nothing written.
+   */
+  matrixFill: (id: string, row: string, job?: number) =>
+    invoke<MatrixFilled>("matrix_fill", { id, row, job: job ?? null }),
   /** Saves matrix `id` as CSV or spreadsheet in the Downloads folder; returns where. */
   matrixSave: (id: string, format: MatrixFormat, labels: MatrixLabels) =>
     invoke<string>("matrix_save", { id, format, labels }),

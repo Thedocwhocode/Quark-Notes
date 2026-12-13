@@ -1928,8 +1928,15 @@ sistemática até o diagrama PRISMA 2020, tudo no cofre cifrado.
    ou "não consta no artigo", que se distingue de célula vazia. Duas pessoas em
    células diferentes não perdem nada. Exporta para CSV (com proteção contra fórmula)
    e `.xlsx` escrito sem biblioteca, com os títulos no idioma da janela. A chave da
-   leitura do modelo já está reservada no cofre. *Falta (2b):* o modelo local sugere
-   cada célula, com o trecho conferido na página, como no resumo estruturado.
+   leitura do modelo já está reservada no cofre.
+   *Feito na v0.9.88 (2b, o modelo preenche):* "Preencher pelo modelo", para todos os
+   artigos ou um só, pergunta ao modelo local só as células vazias, em grupos de seis
+   variáveis, lendo as quatro primeiras páginas do PDF. Cada resposta só entra com o
+   trecho impresso na página citada (a conferência do resumo estruturado) e fica como
+   leitura, por baixo do que a pessoa escreve; só o app grava leituras. O que a página
+   não confirma fica vazio e é nomeado no aviso. *Falta:* ler o artigo inteiro, além
+   das primeiras páginas (um resultado que só aparece adiante hoje fica para a
+   pessoa).
 3. **Triagem de revisão sistemática.** Importar os resultados de uma busca (RIS ou
    BibTeX), tirar duplicados, marcar cada artigo como incluído ou excluído com o
    motivo, primeiro por título e resumo e depois pelo texto completo, e gerar o
@@ -1944,7 +1951,7 @@ sistemática até o diagrama PRISMA 2020, tudo no cofre cifrado.
 
 1. Leitor de PDF e destaques que viram notas (feito na v0.9.87).
 2. Matriz de extração, com exportação: 2a, a matriz à mão (feita na v0.9.86); 2b, o
-   preenchimento pelo modelo local, conferido na página.
+   preenchimento pelo modelo local, conferido na página (feito na v0.9.88).
 3. Triagem e diagrama PRISMA 2020.
 4. Revisão espaçada.
 

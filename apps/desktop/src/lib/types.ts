@@ -117,6 +117,20 @@ export type MatrixOp =
   | { op: "setCell"; row: string; col: string; text: string; page?: number; quote?: string }
   | { op: "resetCell"; row: string; col: string };
 
+/** What filling one article's row with the model came to (phase 16,
+ * deliverable 2b): the matrix note as listed, how many empty cells were
+ * asked, and the variables (by id) whose answer was kept, whose answer
+ * the page did not back up, and that the model could not answer in a
+ * form that can be checked. */
+export interface MatrixFilled {
+  summary: NoteSummary;
+  asked: number;
+  found: string[];
+  dropped: string[];
+  absent: string[];
+  failed: string[];
+}
+
 /** The files a matrix exports to. */
 export type MatrixFormat = "csv" | "xlsx";
 
