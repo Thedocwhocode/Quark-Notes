@@ -115,7 +115,7 @@ const BLIND: ScreeningView = {
   ...SCREENING,
   blind: true,
   records: [
-    record("r1", "Caminhada e glicemia", { ta: stage({ hidden: true, mine: { verdict: "include", reason: "" }, voters: 2 }) }),
+    record("r1", "Caminhada e glicemia", { ta: stage({ hidden: true, mine: { verdict: "include", reason: "" }, voters: 1 }) }),
     record("r2", "Sono e pressão", { ta: stage({ hidden: true, mine: { verdict: "maybe", reason: "" }, voters: 1 }) }),
     record("r3", "Sono e pressão (cópia)", { duplicate: true }),
   ],
@@ -306,6 +306,27 @@ describe("screening note editor", () => {
     expect(screen.queryByShadowRole("button", { name: "Terminei o texto completo" })).toBeNull();
     await openTab(/^Diagrama PRISMA/);
     expect(screen.getByShadowText(/^Triagem às cegas: as contagens/)).toBeTruthy();
+  });
+
+  it("shows the work left when a decision was taken back after finishing", async () => {
+    // Finished, then one decision taken back: the stored "finished" no
+    // longer holds, so the bar and the reviewers' tab show the work left,
+    // and the button still takes the stored "finished" back.
+    const stale: ScreeningView = {
+      ...BLIND,
+      reviewers: [
+        { id: ME, name: "", ...progress(1, true) },
+        { id: OTHER, name: "", ...progress(1) },
+      ],
+    };
+    const { screeningApply } = show({}, false, stale);
+    expect(await screen.findByShadowText("Às cegas: você decidiu 1 de 2. Os outros não aparecem até todos terminarem.")).toBeTruthy();
+    expect(screen.queryByShadowText(/^Você terminou/)).toBeNull();
+    fireEvent.click(screen.getByShadowRole("button", { name: "Ainda não terminei" }));
+    await waitFor(() => expect(sent(screeningApply)).toEqual([{ op: "finish", stage: "ta", done: false }]));
+    await openTab(/^Revisores/);
+    expect(screen.getAllByShadowText(/Título e resumo: 1 de 2 decididos/)).toHaveLength(2);
+    expect(screen.queryByShadowText(/terminou/)).toBeNull();
   });
 
   it("shows a disagreement side by side and stores the team's settlement", async () => {

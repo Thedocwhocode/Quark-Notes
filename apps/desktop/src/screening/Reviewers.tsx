@@ -46,14 +46,17 @@ export function StageBar({
   const round = view[stage];
   const mine = view.reviewers.find((r) => r.id === view.me)?.[stage];
   const decided = mine?.decided ?? 0;
+  // "Finished" as stored, which the button takes back, and whether it
+  // still holds: a decision taken back since leaves work to do.
   const finished = mine?.finished ?? false;
+  const done = finished && decided >= round.records;
   // The full text opens only once the first stage shows.
   const closed = stage === "ft" && !view.ta.revealed;
   const text = round.revealed
     ? t("screening:blind_revealed")
     : closed
       ? t("screening:blind_ft_waits")
-      : finished
+      : done
         ? t("screening:blind_waiting")
         : t("screening:blind_progress", { count: decided, total: round.records });
   return (
@@ -136,7 +139,11 @@ export function ReviewersPanel({
               <span className="qn-mx-article-meta">
                 {STAGES.map((s) => {
                   const of = { stage: t(`screening:stage_${s}`), count: r[s].decided, total: view[s].records };
-                  return r[s].finished ? t("screening:reviewer_finished", of) : t("screening:reviewer_progress", of);
+                  // A "finished" left over from before a decision was taken
+                  // back no longer counts: the work left shows instead.
+                  return r[s].finished && r[s].decided >= view[s].records
+                    ? t("screening:reviewer_finished", of)
+                    : t("screening:reviewer_progress", of);
                 }).join(" · ")}
               </span>
             </span>

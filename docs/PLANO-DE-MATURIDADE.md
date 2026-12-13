@@ -1957,7 +1957,13 @@ sistemática até o diagrama PRISMA 2020, tudo no cofre cifrado.
    divergência mostra a decisão de cada revisor lado a lado e recebe a resolução da
    equipe, que conta no PRISMA; e cada par de revisores tem a concordância e o kappa de
    Cohen, nas faixas de Landis e Koch. O modo cego é um acordo de equipe: as decisões
-   continuam sincronizadas, a tela só não as mostra antes da hora.
+   continuam sincronizadas, a tela só não as mostra antes da hora. A resolução vale só
+   para as decisões que resolveu: se um revisor muda a sua, a divergência volta. Conta
+   como revisor da etapa quem já decidiu algum registro dela ou disse que a terminou
+   (dar o nome não basta): se A e B terminarem antes de C começar, a etapa se revela e C
+   vê as decisões dos dois antes de decidir; com mais de dois revisores, cada um decide
+   ao menos um registro antes de alguém terminar. Um aparelho na v0.9.89 ignora o modo
+   cego e as resoluções, então a equipe atualiza todos antes de resolver divergências.
 4. **Revisão espaçada dos destaques.** Os destaques podem virar cartões de revisão, com
    o agendamento do algoritmo FSRS (a biblioteca `fsrs`, em Rust, seria dependência
    nova e só entra com aprovação).

@@ -53,6 +53,39 @@ function decided(s: ScreeningStageState, verdict: ScreeningVerdict | undefined, 
   return { ...s, mine, outcome: verdict ?? "pending", reason: mine?.reason ?? "", voters, resolved: false, votes: [] };
 }
 
+/** The screening with stage `stage` hidden, as the vault hides it after a
+ * change that may close a blind stage (blindness turned on, "finished"
+ * or a decision taken back): each record keeps only this reviewer's own
+ * decision, and the first stage hidden takes the full text with it. Only
+ * the read that follows shows a stage again, so a read that fails never
+ * leaves the others' decisions on screen. */
+function concealed(v: ScreeningView, stage: ScreeningStage): ScreeningView {
+  const hide = (s: ScreeningStageState): ScreeningStageState => ({
+    ...s,
+    outcome: "pending",
+    reason: "",
+    voters: s.mine ? 1 : 0,
+    resolved: false,
+    hidden: true,
+    votes: [],
+  });
+  if (stage === "ta") {
+    return {
+      ...v,
+      ta: { ...v.ta, revealed: false },
+      ft: { records: 0, revealed: false },
+      agreement: [],
+      records: v.records.map((r) => ({ ...r, ta: hide(r.ta), ft: null })),
+    };
+  }
+  return {
+    ...v,
+    ft: { ...v.ft, revealed: false },
+    agreement: v.agreement.filter((a) => a.stage !== "ft"),
+    records: v.records.map((r) => (r.ft ? { ...r, ft: hide(r.ft) } : r)),
+  };
+}
+
 /** The reviewers after this reviewer (`me`) changed their own entry with
  * `change`. */
 function mineChanged(v: ScreeningView, change: (r: ScreeningReviewer) => ScreeningReviewer): ScreeningReviewer[] {
@@ -62,9 +95,9 @@ function mineChanged(v: ScreeningView, change: (r: ScreeningReviewer) => Screeni
 /** The screening after one change, as the vault will keep it (counts and
  * the others' decisions come with the read that follows). */
 export function applyOp(v: ScreeningView, op: ScreeningOp): ScreeningView {
-  const edit = (id: string, change: (r: ScreeningRecord) => ScreeningRecord) => ({
-    ...v,
-    records: v.records.map((r) => (r.id === id ? change(r) : r)),
+  const edit = (id: string, change: (r: ScreeningRecord) => ScreeningRecord, on = v) => ({
+    ...on,
+    records: on.records.map((r) => (r.id === id ? change(r) : r)),
   });
   switch (op.op) {
     case "setTitle":
@@ -78,6 +111,8 @@ export function applyOp(v: ScreeningView, op: ScreeningOp): ScreeningView {
     case "removeReason":
       return { ...v, reasons: dropped(v.reasons, op.id) };
     case "decide":
+      // A decision taken back in a blind screening leaves the stage
+      // undecided by this reviewer, which hides it again.
       return edit(op.record, (r) => {
         if (op.stage === "ft") return r.ft ? { ...r, ft: decided(r.ft, op.verdict, op.reason ?? "") } : r;
         const ta = decided(r.ta, op.verdict, op.reason ?? "");
@@ -87,7 +122,7 @@ export function applyOp(v: ScreeningView, op: ScreeningOp): ScreeningView {
         // the read that follows, never as undecided.
         const ft = ta.outcome === "include" ? r.ft : null;
         return { ...r, ta, ft };
-      });
+      }, v.blind && !op.verdict ? concealed(v, op.stage) : v);
     case "markDuplicate":
       return edit(op.record, (r) => ({ ...r, duplicate: op.duplicate }));
     case "setSource":
@@ -105,11 +140,17 @@ export function applyOp(v: ScreeningView, op: ScreeningOp): ScreeningView {
           .filter((r) => r.sources.length > 0),
       };
     case "setBlind":
-      return { ...v, blind: op.blind };
+      // Turned on, everything hides until the vault says what still shows;
+      // turned off, what shows again comes with the read that follows.
+      return op.blind ? concealed({ ...v, blind: true }, "ta") : { ...v, blind: false };
     case "setName":
       return { ...v, reviewers: mineChanged(v, (r) => ({ ...r, name: op.name.trim() })) };
-    case "finish":
-      return { ...v, reviewers: mineChanged(v, (r) => ({ ...r, [op.stage]: { ...r[op.stage], finished: op.done } })) };
+    case "finish": {
+      const mine = { ...v, reviewers: mineChanged(v, (r) => ({ ...r, [op.stage]: { ...r[op.stage], finished: op.done } })) };
+      // "Not finished yet" hides a blind stage again; "finished" shows it
+      // only with the read that follows.
+      return v.blind && !op.done ? concealed(mine, op.stage) : mine;
+    }
     case "resolve":
       // Where a settled record stands, and what it opens, comes with the
       // read that follows.
