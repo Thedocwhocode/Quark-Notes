@@ -64,7 +64,7 @@ export function ScreeningEditor({
   const { t } = useT();
   const read = useCallback((id: string) => api.screeningRead(id), [api]);
   const apply = useCallback((id: string, ops: ScreeningOp[]) => api.screeningApply(id, ops), [api]);
-  const { view, error, setError, write, flush, refused, discard, reload } = useOrderedView<ScreeningView, ScreeningOp>({
+  const { view, error, setError, write, flush, refused, discard, reload, stale } = useOrderedView<ScreeningView, ScreeningOp>({
     noteId,
     read,
     apply,
@@ -153,7 +153,7 @@ export function ScreeningEditor({
         refused={refused}
         refusedText={t("screening:refused")}
         onDiscard={() => void discard()}
-      />
+       stale={stale} onReload={() => void reload()} />
       <ExportNotice result={exported} onClose={() => setExported(null)} />
       {imported && (
         <Alert severity={imported.added > 0 ? "success" : "info"} onClose={() => setImported(null)}>

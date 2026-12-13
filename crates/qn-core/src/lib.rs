@@ -15,6 +15,7 @@ mod dashboard;
 mod doc;
 mod edits;
 mod error;
+mod fences;
 pub mod folder_style;
 mod grobid;
 mod guard;

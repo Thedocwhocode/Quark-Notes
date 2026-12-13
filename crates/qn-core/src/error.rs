@@ -33,6 +33,13 @@ pub enum CoreError {
         cause: Box<CoreError>,
         left: Vec<LeftNote>,
     },
+    /// A new chapter could not be linked to its manuscript, and its note
+    /// could not be moved to the trash either: it is still in the folder.
+    #[error("{cause} (the new chapter note could not be moved to the trash)")]
+    ChapterLeft {
+        cause: Box<CoreError>,
+        left: LeftNote,
+    },
     #[error(transparent)]
     Crypto(#[from] qn_crypto::CryptoError),
     #[error(transparent)]

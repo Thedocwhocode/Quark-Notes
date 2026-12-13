@@ -527,9 +527,10 @@ export const api = {
   /** Saves `ops` on manuscript `id` in order, as one change; a refused op saves none. */
   manuscriptApply: (id: string, ops: ManuscriptOp[]) => invoke<NoteSummary>("manuscript_apply", { id, ops }),
   /** Writes a new chapter titled `title` (a text note in the manuscript's
-   * folder) and links it as section `section` at level `depth` after `after`. */
-  manuscriptAddChapter: (id: string, section: string, title: string, after: string | null, depth: number) =>
-    invoke<NoteSummary>("manuscript_add_chapter", { id, section, title, after, depth }),
+   * folder) and links it as section `section` at level `depth` after the
+   * last section the vault holds when it is written. */
+  manuscriptAddChapter: (id: string, section: string, title: string, depth: number) =>
+    invoke<NoteSummary>("manuscript_add_chapter", { id, section, title, depth }),
   /** Saves manuscript `id`, put together, as Markdown in the Downloads folder. */
   manuscriptSave: (id: string) => invoke<ManuscriptSaved>("manuscript_save", { id }),
   /** Code note `id`: its name, language and code (phase 11). */

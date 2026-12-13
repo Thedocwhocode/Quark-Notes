@@ -55,7 +55,7 @@ export function MatrixEditor({
   const { t } = useT();
   const read = useCallback((id: string) => api.matrixRead(id), [api]);
   const apply = useCallback((id: string, ops: MatrixOp[]) => api.matrixApply(id, ops), [api]);
-  const { view, error, setError, write, flush, refused, discard, reload } = useOrderedView<MatrixView, MatrixOp>({
+  const { view, error, setError, write, flush, refused, discard, reload, stale } = useOrderedView<MatrixView, MatrixOp>({
     noteId,
     read,
     apply,
@@ -182,7 +182,7 @@ export function MatrixEditor({
         refused={refused}
         refusedText={t("matrix:refused")}
         onDiscard={() => void discard()}
-      />
+       stale={stale} onReload={() => void reload()} />
       {model.reading !== null && (
         <div className="qn-mx-filling" role="status">
           <Progress kind="circular" size={18} aria-label={t("matrix:fill_running")} />

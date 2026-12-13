@@ -109,6 +109,15 @@ pub fn user_error(e: CoreError) -> Msg {
                 title: n.title,
             }))
             .because(user_error(*cause)),
+        // The chapter's note is still in the folder: the window names it,
+        // to open or delete by hand.
+        CoreError::ChapterLeft { cause, left } => Msg::new("chapter_left")
+            .with("title", &left.title)
+            .about_notes(std::iter::once(NoteRef {
+                id: left.id,
+                title: left.title,
+            }))
+            .because(user_error(*cause)),
         other => Msg::internal(other),
     }
 }
@@ -839,16 +848,16 @@ impl Backend {
     }
 
     /// Writes a new chapter titled `title` for manuscript `id`, as section
-    /// `section` at level `depth` after `after`; gives the new text note.
+    /// `section` at level `depth` after the last section the vault holds;
+    /// gives the new text note.
     pub fn manuscript_add_chapter(
         &self,
         id: &str,
         section: &str,
         title: &str,
-        after: Option<&str>,
         depth: u8,
     ) -> CmdResult<NoteSummary> {
-        self.change(|ws| ws.manuscript_add_chapter(id, section, title, after, depth))
+        self.change(|ws| ws.manuscript_add_chapter(id, section, title, depth))
     }
 
     /// Writes manuscript `id`, put together, as a Markdown file into `dir`,
@@ -1360,6 +1369,23 @@ mod tests {
     };
     use qn_core::{AttachmentError, CoreError, LeftNote};
     use std::path::Path;
+
+    #[test]
+    fn a_chapter_left_in_the_folder_is_named_with_its_cause() {
+        let m = user_error(CoreError::ChapterLeft {
+            cause: Box::new(CoreError::NotFound("manuscrito".into())),
+            left: LeftNote {
+                id: "c".into(),
+                title: "Métodos".into(),
+            },
+        });
+        assert_eq!(m.code, "chapter_left");
+        assert_eq!(m.param("title"), Some("Métodos"));
+        assert_eq!(m.cause.as_deref().map(|c| c.code), Some("not_found"));
+        let ids: Vec<&str> = m.notes.iter().map(|n| n.id.as_str()).collect();
+        assert_eq!(ids, ["c"]);
+        assert_eq!(m.notes[0].title, "Métodos");
+    }
 
     #[test]
     fn an_import_that_left_notes_says_how_many_and_why() {

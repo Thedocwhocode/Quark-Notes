@@ -60,7 +60,7 @@ export function CodeEditor({
   const { t } = useT();
   const read = useCallback((id: string) => api.codeRead(id), [api]);
   const apply = useCallback((id: string, ops: CodeOp[]) => api.codeApply(id, ops), [api]);
-  const { view, error, setError, write, refused, discard } = useOrderedView<CodeView, CodeOp>({
+  const { view, error, setError, write, refused, discard, reload, stale } = useOrderedView<CodeView, CodeOp>({
     noteId,
     read,
     apply,
@@ -264,7 +264,7 @@ export function CodeEditor({
         refused={refused}
         refusedText={t("code:refused")}
         onDiscard={() => void discard()}
-      />
+       stale={stale} onReload={() => void reload()} />
       {recovery.stuck && <ReloadNotice onRetry={recovery.recover} />}
       {/* The editor's box stays the first child either way, so switching the
           language never rebuilds the editor. */}

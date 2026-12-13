@@ -276,6 +276,45 @@ describe("notes an import could not trash", () => {
   });
 });
 
+// A manuscript shows its chapters' titles and words from their own notes:
+// trashing a chapter from the list reads the open manuscript again, as a
+// change sync brings does, so its row says the note is in the trash.
+describe("a manuscript open while one of its chapters is trashed", () => {
+  it("is read again", async () => {
+    const thesis: NoteSummary = { ...note, id: "m1", title: "Tese", kind: "manuscript" };
+    const chapter: NoteSummary = { ...note, id: "c1", title: "Introdução" };
+    let listed = [thesis, chapter];
+    const section = { id: "s1", note: "c1", depth: 1, goal: 0, title: "Introdução", words: 3 };
+    const manuscriptRead = vi.fn(() =>
+      Promise.resolve({
+        title: "Tese",
+        goal: 0,
+        words: 3,
+        sections: [{ ...section, state: listed.includes(chapter) ? "ready" : "trashed" }],
+      }),
+    );
+    const trashNote = vi.fn((id: string) => {
+      listed = listed.filter((n) => n.id !== id);
+      return Promise.resolve({ ...chapter, trashed: true });
+    });
+    const api = fakeApi({
+      ...unlocked,
+      notes: () => Promise.resolve(listed),
+      readNote: (id: string) => Promise.resolve({ note: id === "m1" ? thesis : chapter, body: "", version: "v0" }),
+      manuscriptRead,
+      trashNote,
+    } as Partial<Api>);
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("Tese"));
+    await waitFor(() => expect(manuscriptRead).toHaveBeenCalledTimes(1));
+    fireEvent.contextMenu((await screen.findAllByShadowText("Introdução"))[0]);
+    fireEvent.click(await screen.findByShadowText("Mover para a lixeira"));
+    await waitFor(() => expect(trashNote).toHaveBeenCalledWith("c1"));
+    await waitFor(() => expect(manuscriptRead).toHaveBeenCalledTimes(2));
+    expect(await screen.findByShadowText(/^Na lixeira/)).toBeTruthy();
+  });
+});
+
 describe("the library view in the workspace", () => {
   const inside: NoteSummary = { ...note, id: "nc", title: "Artigo da subpasta", folder_id: "fc" };
   const folderC: Folder = { ...folderB, id: "fc", parent_id: "fb", name: "Pasta C" };

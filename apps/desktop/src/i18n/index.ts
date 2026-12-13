@@ -168,13 +168,15 @@ function split(full: string): [string, string] {
 }
 
 /** The phrase for `full` in `locale`, with the plural form `vars.count` calls for
- * (a `_zero` form first when the count is 0), falling back to the plain key. */
+ * (a `_zero` form first when the count is 0, but only `locale`'s own: another
+ * language's "0 palavras" must not stand in for this one's "0 words"), falling
+ * back to the plain key. */
 function pick(locale: Locale, full: string, vars?: Vars): string | undefined {
   const [ns, key] = split(full);
   const count = vars?.count;
   if (typeof count === "number") {
     if (count === 0) {
-      const zero = find(locale, ns, `${key}_zero`);
+      const zero = lookup(locale, ns, `${key}_zero`);
       if (zero !== undefined) return zero;
     }
     const form = new Intl.PluralRules(locale).select(count);

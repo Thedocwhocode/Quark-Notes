@@ -1342,18 +1342,18 @@ async fn manuscript_apply(
     blocking(&b, move |b| b.manuscript_apply(&id, ops)).await
 }
 /// Writes a new chapter for manuscript `id`: a text note titled `title` in the
-/// manuscript's folder, linked as section `section` at level `depth` after `after`.
+/// manuscript's folder, linked as section `section` at level `depth` after the
+/// last section the vault holds.
 #[tauri::command]
 async fn manuscript_add_chapter(
     b: B<'_>,
     id: String,
     section: String,
     title: String,
-    after: Option<String>,
     depth: u8,
 ) -> CmdResult<NoteSummary> {
     blocking(&b, move |b| {
-        b.manuscript_add_chapter(&id, &section, &title, after.as_deref(), depth)
+        b.manuscript_add_chapter(&id, &section, &title, depth)
     })
     .await
 }

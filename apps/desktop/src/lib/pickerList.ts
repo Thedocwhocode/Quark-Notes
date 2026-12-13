@@ -53,3 +53,13 @@ export function usePickerList<T>(open: boolean, load: () => Promise<T[]>, reset:
 
   return { items, error, filter, setFilter };
 }
+
+/** The ticked notes still to add, in `ticked`'s order: those the keyed
+ * note has come to hold meanwhile (another device added them) are left
+ * out. `over` is how many must be unticked to fit `room`, which may have
+ * shrunk too; the picker adds nothing while it is above 0, rather than
+ * let the vault drop the last ones without a word. */
+export function stillToAdd(ticked: Iterable<string>, have: Set<string>, room: number): { add: string[]; over: number } {
+  const add = [...ticked].filter((id) => !have.has(id));
+  return { add, over: Math.max(0, add.length - Math.max(0, room)) };
+}

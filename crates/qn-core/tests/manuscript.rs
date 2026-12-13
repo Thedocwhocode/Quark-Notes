@@ -142,7 +142,7 @@ fn a_new_chapter_is_a_text_note_in_the_manuscripts_folder() {
         .unwrap()
         .id;
     let made = ws
-        .manuscript_add_chapter(&id, "c1", "  Revisão  ", None, 1)
+        .manuscript_add_chapter(&id, "c1", "  Revisão  ", 1)
         .unwrap();
     assert_eq!((made.kind, made.title.as_str()), ("doc", "Revisão"));
     assert_eq!(ws.read_note(&made.id).unwrap().body, "# Revisão\n\n");
@@ -161,7 +161,7 @@ fn a_new_chapter_is_a_text_note_in_the_manuscripts_folder() {
     let before = ws.notes(None).unwrap().len();
     for (section, title, depth) in [("c1", "Outra", 1), ("c2", "Outra", 4), ("c2", "a\nb", 1)] {
         assert!(
-            ws.manuscript_add_chapter(&id, section, title, None, depth)
+            ws.manuscript_add_chapter(&id, section, title, depth)
                 .is_err()
         );
     }

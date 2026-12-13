@@ -60,6 +60,10 @@ export function useOrderedView<V, Op>({
 }: OrderedViewOptions<V, Op>) {
   const [view, setView] = useState<V | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Whether the newest read failed: the note on screen may then be behind
+  // the vault (a chapter made, another device's change), so the editor
+  // offers to read it again. A read that shows what it read clears it.
+  const [stale, setStale] = useState(false);
   const writer = useRef<OrderedWriter<Op> | null>(null);
   const alive = useRef(true);
   // Counts loads started, so only the newest may show what it read: reads
@@ -94,11 +98,15 @@ export function useOrderedView<V, Op>({
         if (!alive.current || mine !== loads.current) return false;
         if (!noteSaves.busy(noteId) && noteSaves.version(noteId) === before) {
           setView(fresh);
+          setStale(false);
           return true;
         }
       }
     } catch (e) {
-      if (alive.current && mine === loads.current) setError(errorText(e));
+      if (alive.current && mine === loads.current) {
+        setError(errorText(e));
+        setStale(true);
+      }
       return false;
     }
   }, [read, noteId]);
@@ -167,6 +175,6 @@ export function useOrderedView<V, Op>({
 
   // `reload` reads the note from the vault again, as when the vault
   // changed it outside this editor (a reading the model wrote); `true`
-  // once shown.
-  return { view, error, setError, write, flush, refused, discard, reload: load };
+  // once shown. `stale` is true while the newest read failed.
+  return { view, error, setError, write, flush, refused, discard, reload: load, stale };
 }

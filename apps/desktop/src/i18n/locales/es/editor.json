@@ -5,6 +5,7 @@
   "loading": "Cargando la nota",
   "preview_down": "Vista previa no disponible: {{error}}",
   "reload_stuck": "No pude releer la nota tras un cambio rechazado, así que el editor está bloqueado para que nada se pierda.",
+  "reload_stale": "No pude releer la nota, así que la pantalla puede no mostrar la última versión guardada.",
   "reload_retry": "Releer la nota",
   "cite_with": "Citar {{key}}",
   "cite_lookup_in": "Buscar en {{service}} y citar",

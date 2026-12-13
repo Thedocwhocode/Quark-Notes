@@ -15,7 +15,7 @@
 // pages; the binder holds the tabbed dividers in order, with the target
 // page count pencilled on each, and the photocopier copies the sheaves in
 // binder order into one bound volume.
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Alert, Button, Icon, IconButton, Progress, Tooltip } from "../ui";
 import { useT } from "../i18n";
 import { useApi } from "../lib/context";
@@ -50,7 +50,7 @@ export function ManuscriptEditor({
   const { t } = useT();
   const read = useCallback((id: string) => api.manuscriptRead(id), [api]);
   const apply = useCallback((id: string, ops: ManuscriptOp[]) => api.manuscriptApply(id, ops), [api]);
-  const { view, error, setError, write, flush, refused, discard, reload } = useOrderedView<ManuscriptView, ManuscriptOp>({
+  const { view, error, setError, write, flush, refused, discard, reload, stale } = useOrderedView<ManuscriptView, ManuscriptOp>({
     noteId,
     read,
     apply,
@@ -66,11 +66,6 @@ export function ManuscriptEditor({
   const [picking, setPicking] = useState(false);
   const [saved, setSaved] = useState<ExportResult | null>(null);
   const [skipped, setSkipped] = useState(0);
-  // The manuscript as it now stands, for work that waits on the vault
-  // first (a new chapter goes after the last section once every change is
-  // stored, not after the last section when the button was pressed).
-  const latest = useRef(view);
-  latest.current = view;
 
   const have = useMemo(() => new Set(view?.sections.map((s) => s.note)), [view]);
 
@@ -80,19 +75,21 @@ export function ManuscriptEditor({
   const full = view.sections.length >= MAX_SECTIONS;
   const run = (op: ManuscriptOp | null) => op && write([op]);
 
-  /** Writes a chapter titled `title` as a new text note, after the last
-   * section, once every change on screen is stored; the manuscript is
-   * then read again, since the vault named and linked the note. */
-  const makeChapter = async (title: string) => {
-    if (!(await flush())) return setError(t("manuscript:export_refused"));
+  /** Writes a chapter titled `title` as a new text note once every change
+   * on screen is stored; the vault puts it after the last section it
+   * keeps, names the note and links it, so the manuscript is then read
+   * again (a failed read leaves the notice to read it once more). Resolves
+   * to the error text for the dialog, or null once the chapter exists. */
+  const makeChapter = async (title: string): Promise<string | null> => {
+    if (!(await flush())) return t("manuscript:export_refused");
     try {
-      const last = latest.current?.sections.at(-1)?.id ?? null;
-      await api.manuscriptAddChapter(noteId, newId(), title, last, 1);
-      await reload();
-      onChapterMade?.();
+      await api.manuscriptAddChapter(noteId, newId(), title, 1);
     } catch (e) {
-      setError(errorText(e));
+      return errorText(e);
     }
+    onChapterMade?.();
+    await reload();
+    return null;
   };
 
   /** Writes the manuscript, put together, to the Downloads folder once
@@ -162,7 +159,7 @@ export function ManuscriptEditor({
         refused={refused}
         refusedText={t("manuscript:refused")}
         onDiscard={() => void discard()}
-      />
+       stale={stale} onReload={() => void reload()} />
       <ExportNotice result={saved} onClose={() => setSaved(null)} />
       {saved?.kind === "saved" && skipped > 0 && (
         <Alert severity="warning" onClose={() => setSkipped(0)}>
@@ -202,7 +199,7 @@ export function ManuscriptEditor({
           else write([{ op: "setGoal", words }]);
         }}
       />
-      <ChapterDialog open={naming && !readOnly} onClose={() => setNaming(false)} onMake={(title) => void makeChapter(title)} />
+      <ChapterDialog open={naming && !readOnly} onClose={() => setNaming(false)} onMake={makeChapter} />
       <NotePicker
         open={picking && !readOnly}
         have={have}

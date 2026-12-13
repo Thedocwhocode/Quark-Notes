@@ -52,6 +52,8 @@
   "pick_add_other": "Incluir {{count}} notas",
   "pick_filter": "Filtrar por palavras",
   "pick_full": "O manuscrito chegou ao limite de seções.",
+  "pick_over_one": "Desmarque {{count}} nota: o manuscrito ficou sem espaço para todas as marcadas.",
+  "pick_over_other": "Desmarque {{count}} notas: o manuscrito ficou sem espaço para todas as marcadas.",
   "pick_loading": "Lendo as notas…",
   "pick_none_match": "Nenhuma nota com essas palavras.",
   "pick_empty": "Não há notas de texto fora do manuscrito.",

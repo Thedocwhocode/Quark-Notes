@@ -158,21 +158,40 @@ describe("manuscript note editor", () => {
     await waitFor(() => expect(manuscriptRead).toHaveBeenCalledTimes(2));
   });
 
-  it("writes a new chapter after the last section and reads the manuscript again", async () => {
+  it("writes a new chapter, closes the dialog and reads the manuscript again", async () => {
     const manuscriptAddChapter = vi.fn(() => Promise.resolve(note("n9", "Resultados")));
     const { manuscriptRead, onChapterMade } = show({ manuscriptAddChapter });
     await newChapter("  Resultados\n");
     await waitFor(() => expect(onChapterMade).toHaveBeenCalled());
-    expect(manuscriptAddChapter).toHaveBeenCalledWith("m1", expect.any(String), "Resultados", "s3", 1);
-    expect(manuscriptRead).toHaveBeenCalledTimes(2);
+    // The vault puts it after the last section it keeps: no place is sent.
+    expect(manuscriptAddChapter).toHaveBeenCalledWith("m1", expect.any(String), "Resultados", 1);
+    await waitFor(() => expect(manuscriptRead).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByShadowRole("dialog", { name: "Novo capítulo" })).toBeNull());
   });
 
-  it("says why a new chapter was not written", async () => {
+  it("keeps the dialog open with the reason when a new chapter was not written", async () => {
     const manuscriptAddChapter = vi.fn(() => Promise.reject(new Error("the manuscript is read-only")));
     const { onChapterMade } = show({ manuscriptAddChapter });
     await newChapter("Resultados");
-    expect(await screen.findByShadowText(/read-only/)).toBeTruthy();
+    const dialog = await findDialog("Novo capítulo");
+    expect(await within(dialog).findByShadowText(/read-only/)).toBeTruthy();
+    // The title is still there to try again.
+    expect((within(dialog).getByShadowLabelText("Título do capítulo") as HTMLInputElement).value).toBe("Resultados");
     expect(onChapterMade).not.toHaveBeenCalled();
+  });
+
+  it("offers to read the manuscript again when the read after a new chapter failed", async () => {
+    const manuscriptAddChapter = vi.fn(() => Promise.resolve(note("n9", "Resultados")));
+    let reads = 0;
+    const manuscriptRead = vi.fn(() => (++reads === 2 ? Promise.reject(new Error("disk busy")) : Promise.resolve(THESIS)));
+    show({ manuscriptAddChapter, manuscriptRead });
+    await newChapter("Resultados");
+    // The chapter exists: the dialog closes, and the screen says it may be behind.
+    await waitFor(() => expect(screen.queryByShadowRole("dialog", { name: "Novo capítulo" })).toBeNull());
+    expect(await screen.findByShadowText(/a tela pode não mostrar a última versão guardada/)).toBeTruthy();
+    await press("Reler a nota");
+    await waitFor(() => expect(manuscriptRead).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(screen.queryByShadowText(/a tela pode não mostrar/)).toBeNull());
   });
 
   it("writes no chapter while a change on screen is refused", async () => {
@@ -180,7 +199,9 @@ describe("manuscript note editor", () => {
     show({ manuscriptAddChapter, manuscriptApply: vi.fn(() => Promise.reject(new Error("refused"))) });
     await press("Tirar Métodos do manuscrito (a nota continua)");
     await newChapter("Resultados");
-    expect(await screen.findByShadowText(/Feche o aviso para voltar ao manuscrito salvo/)).toBeTruthy();
+    // The dialog stays open and says why.
+    const dialog = await findDialog("Novo capítulo");
+    expect(await within(dialog).findByShadowText(/Feche o aviso para voltar ao manuscrito salvo/)).toBeTruthy();
     expect(manuscriptAddChapter).not.toHaveBeenCalled();
   });
 

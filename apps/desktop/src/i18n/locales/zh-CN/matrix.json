@@ -69,6 +69,7 @@
   "pick_none_match": "没有文章包含这些词。",
   "pick_already": "已在矩阵中",
   "pick_full": "矩阵最多容纳 {{max}} 篇文章。",
+  "pick_over_other": "请取消勾选 {{count}} 篇文章：矩阵已放不下所有勾选的文章。",
   "pick_add_other": "添加 {{count}} 篇文章",
   "count_articles_other": "{{count}} 篇文章",
   "count_variables_other": "{{count}} 个变量",

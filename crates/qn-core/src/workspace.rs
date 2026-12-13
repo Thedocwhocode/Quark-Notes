@@ -165,6 +165,9 @@ pub struct Workspace {
     /// fail, as a store hiccup between the write and the read would.
     #[cfg(test)]
     pub(crate) fail_kept_reread: bool,
+    /// Makes the next move of a note to the trash fail.
+    #[cfg(test)]
+    pub(crate) fail_trash: bool,
     /// Passage vectors kept in memory after the first semantic search.
     pub(crate) vectors: Option<crate::semantic::VectorCache>,
     /// A key arrived outside the sync session (an accepted invite): the
@@ -381,6 +384,8 @@ impl Workspace {
             fail_pdf_reader: false,
             #[cfg(test)]
             fail_kept_reread: false,
+            #[cfg(test)]
+            fail_trash: false,
             vectors: None,
             unpark_wanted: false,
             reread_wanted: Default::default(),
@@ -1041,6 +1046,10 @@ impl Workspace {
 
     /// Moves a note to the trash.
     pub fn trash_note(&mut self, id: &str) -> Result<NoteSummary> {
+        #[cfg(test)]
+        if std::mem::take(&mut self.fail_trash) {
+            return Err(CoreError::Invalid("test: trash".into()));
+        }
         let mut row = self.store.note(id)?;
         row.trashed_at = Some(now_ms());
         self.store.put_note(&row)?;
@@ -2315,20 +2324,17 @@ pub(crate) fn full_title(body: &str) -> String {
 }
 
 /// A note's title (its first line, up to 120 characters) and an excerpt
-/// of the plain text after it, skipping code blocks, block calls and
-/// table rules.
+/// of the plain text after it, skipping code, formula and math blocks
+/// (each closed only by its own kind of fence), block calls and table
+/// rules.
 fn title_and_excerpt(body: &str) -> (String, String) {
     let mut lines = body.lines().map(str::trim).filter(|l| !l.is_empty());
     lines.next();
     let title: String = full_title(body).chars().take(120).collect();
     let mut words = Vec::new();
-    let mut in_fence = false;
+    let mut fences = crate::fences::Fences::default();
     for line in lines {
-        if line.starts_with("```") || line.starts_with("~~~") || line == "$$" {
-            in_fence = !in_fence;
-            continue;
-        }
-        if in_fence || is_block_call(line) || is_table_rule(line) {
+        if !fences.prose(line) || is_block_call(line) || is_table_rule(line) {
             continue;
         }
         let text = plain_line(line);

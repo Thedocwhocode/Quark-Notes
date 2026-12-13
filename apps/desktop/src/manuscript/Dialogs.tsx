@@ -6,7 +6,7 @@
 // Analogy: the pencilled target on a binder's divider, and the blank
 // divider slipped in at the back with the new chapter's name on its tab.
 import { useEffect, useRef, useState } from "react";
-import { Button, Dialog, TextField } from "../ui";
+import { Alert, Button, Dialog, TextField } from "../ui";
 import { useT } from "../i18n";
 import { MAX_TITLE, MAX_WORD_GOAL, readGoal } from "./model";
 
@@ -74,36 +74,57 @@ export function GoalDialog({
 }
 
 /** The dialog that names a new chapter, open while `open`. `onMake` gets
- * the title on one line, trimmed. */
-export function ChapterDialog({ open, onClose, onMake }: { open: boolean; onClose: () => void; onMake: (title: string) => void }) {
+ * the title on one line, trimmed, writes the chapter and resolves to an
+ * error text, or null once the chapter exists: the dialog closes only
+ * then, so a failed chapter keeps its title on screen with the reason. */
+export function ChapterDialog({
+  open,
+  onClose,
+  onMake,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onMake: (title: string) => Promise<string | null>;
+}) {
   const { t } = useT();
   const [title, setTitle] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
   useEffect(() => {
-    if (open) setTitle("");
+    if (open) {
+      setTitle("");
+      setFailed(null);
+    }
   }, [open]);
   // A pasted line break or tab becomes a space: the vault refuses them in
   // a title and would make no chapter.
   const clean = title.replace(/\p{Cc}/gu, " ").trim();
+  const make = async () => {
+    if (!clean || busy) return;
+    setBusy(true);
+    setFailed(null);
+    const err = await onMake(clean);
+    setBusy(false);
+    if (err === null) onClose();
+    else setFailed(err);
+  };
   return (
     <Dialog
       open={open}
       onClose={onClose}
       size="sm"
       title={t("manuscript:chapter_new")}
-      onSubmit={() => {
-        if (!clean) return;
-        onMake(clean);
-        onClose();
-      }}
+      onSubmit={() => void make()}
       actions={
         <>
           <Button onClick={onClose}>{t("ui:cancel")}</Button>
-          <Button type="submit" variant="filled" disabled={!clean}>
+          <Button type="submit" variant="filled" disabled={!clean || busy}>
             {t("manuscript:chapter_make")}
           </Button>
         </>
       }
     >
+      {failed && <Alert severity="error">{failed}</Alert>}
       <TextField
         autoFocus
         label={t("manuscript:chapter_title")}

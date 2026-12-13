@@ -8,7 +8,7 @@
 import { useMemo, useState } from "react";
 import { Alert, Button, Checkbox, Dialog, Progress, TextField } from "../ui";
 import { useApi } from "../lib/context";
-import { usePickerList, type PickerProps } from "../lib/pickerList";
+import { stillToAdd, usePickerList, type PickerProps } from "../lib/pickerList";
 import { useT } from "../i18n";
 import { fold } from "../components/LibraryView";
 import { MAX_ROWS } from "./model";
@@ -45,7 +45,15 @@ export function ArticlePicker({ open, have, room, onClose, onAdd }: PickerProps)
     return articles.filter((r) => !words || fold(`${r.title} ${r.meta}`).includes(words));
   }, [articles, filter]);
 
-  const full = picked.size >= room;
+  // What is ticked and still to add, sorted by title: an article another
+  // device added meanwhile drops out, and a selection the shrunken room
+  // can't take waits until enough is unticked.
+  const { add, over } = stillToAdd(
+    articles.filter((r) => picked.has(r.id)).map((r) => r.id),
+    have,
+    room,
+  );
+  const full = add.length >= room;
   const toggle = (id: string, on: boolean) =>
     setPicked((p) => {
       const next = new Set(p);
@@ -65,20 +73,24 @@ export function ArticlePicker({ open, have, room, onClose, onAdd }: PickerProps)
           <Button onClick={onClose}>{t("ui:cancel")}</Button>
           <Button
             variant="filled"
-            disabled={picked.size === 0}
+            disabled={add.length === 0 || over > 0}
             onClick={() => {
-              onAdd(articles.filter((r) => picked.has(r.id)).map((r) => r.id));
+              onAdd(add);
               onClose();
             }}
           >
-            {t("matrix:pick_add", { count: picked.size })}
+            {t("matrix:pick_add", { count: add.length })}
           </Button>
         </>
       }
     >
       <TextField autoFocus type="search" label={t("matrix:pick_filter")} value={filter} onValue={setFilter} />
       {error && <Alert severity="error">{error}</Alert>}
-      {full && <p className="qn-mx-dialog-note">{t("matrix:pick_full", { max: MAX_ROWS })}</p>}
+      {over > 0 ? (
+        <Alert severity="warning">{t("matrix:pick_over", { count: over })}</Alert>
+      ) : (
+        full && <p className="qn-mx-dialog-note">{t("matrix:pick_full", { max: MAX_ROWS })}</p>
+      )}
       {rows === null && !error ? (
         <Progress kind="circular" size={24} aria-label={t("matrix:pick_loading")} style={{ margin: "16px auto" }} />
       ) : listed.length === 0 && !error ? (

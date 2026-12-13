@@ -665,13 +665,11 @@ fn a_manuscript_reads_writes_chapters_and_saves_in_the_shape_the_window_reads() 
     .unwrap();
     b.manuscript_apply(&n.id, ops).unwrap();
     let first = b
-        .manuscript_add_chapter(&n.id, "a", "Introdução", None, 1)
+        .manuscript_add_chapter(&n.id, "a", "Introdução", 1)
         .unwrap();
     b.set_note_text(&first.id, "# Introdução\n\nO sono importa.\n")
         .unwrap();
-    let second = b
-        .manuscript_add_chapter(&n.id, "b", "Métodos", Some("a"), 2)
-        .unwrap();
+    let second = b.manuscript_add_chapter(&n.id, "b", "Métodos", 2).unwrap();
     let view = serde_json::to_value(b.manuscript_read(&n.id).unwrap()).unwrap();
     assert_eq!(view["title"], "Tese");
     assert_eq!(

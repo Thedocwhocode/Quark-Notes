@@ -32,6 +32,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::LeftNote;
+use crate::fences::Fences;
 use crate::keyed::prelude::*;
 
 /// Most sections a manuscript holds.
@@ -201,6 +203,11 @@ struct Model {
     sections: HashMap<String, Section>,
     /// Ids taken out for good (tombstones), never reused.
     gone: HashSet<String>,
+    /// Live sections hidden because an earlier one in reading order holds
+    /// the same note (two devices added it at once under different ids),
+    /// by id, with their note: they neither show nor count, their ids are
+    /// never reused, and taking the note out takes them out too.
+    shadowed: HashMap<String, String>,
 }
 
 impl Model {
@@ -242,7 +249,24 @@ impl Model {
             );
         }
         m.gone = items.gone;
+        m.shadow_repeats();
         m
+    }
+
+    /// Keeps one section per note: when two devices added the same note
+    /// at once, each under its own id, both arrive. The first in reading
+    /// order stays, as if the second add had been refused the way one
+    /// device refuses it; the others are set aside in `shadowed`, so the
+    /// note is counted and exported once and every device keeps the same.
+    fn shadow_repeats(&mut self) {
+        let mut seen = HashSet::new();
+        for (id, _) in self.order() {
+            let note = &self.sections[&id].note;
+            if !seen.insert(note.clone()) {
+                let s = self.sections.remove(&id).expect("listed by order");
+                self.shadowed.insert(id, s.note);
+            }
+        }
     }
 
     /// Live sections' ids and ranks, in reading order.
@@ -308,7 +332,10 @@ impl Model {
                 check_new_item(
                     Model::NAME,
                     id,
-                    (self.sections.contains_key(id), self.gone.contains(id)),
+                    (
+                        self.sections.contains_key(id) || self.shadowed.contains_key(id),
+                        self.gone.contains(id),
+                    ),
                     (self.sections.len(), MAX_MANUSCRIPT_SECTIONS),
                     "sections",
                 )?;
@@ -348,13 +375,24 @@ impl Model {
                 edits.insert(format!("s:{id}:goal"), goal_value(*words));
             }
             ManuscriptOp::RemoveSection { id } => {
-                self.section(id)?;
+                let note = self.section(id)?.note.clone();
                 self.sections.remove(id);
-                self.gone.insert(id.clone());
-                // Only the tombstone is written: the other fields stay, so a
-                // change another device made at the same time lands on a
-                // section taken out and shows nowhere.
-                edits.insert(format!("s:{id}:gone"), Some("true".into()));
+                // A hidden repeat of the same note goes too: otherwise it
+                // would show again, as if the removal had not taken.
+                let repeats: Vec<String> = self
+                    .shadowed
+                    .iter()
+                    .filter(|(_, n)| **n == note)
+                    .map(|(other, _)| other.clone())
+                    .collect();
+                for gone in std::iter::once(id.clone()).chain(repeats) {
+                    self.shadowed.remove(&gone);
+                    // Only the tombstone is written: the other fields stay,
+                    // so a change another device made at the same time lands
+                    // on a section taken out and shows nowhere.
+                    edits.insert(format!("s:{gone}:gone"), Some("true".into()));
+                    self.gone.insert(gone);
+                }
             }
         }
         Ok(())
@@ -376,43 +414,59 @@ impl KeyedNote for Model {
     }
 }
 
-/// Whether `line` opens or closes a block whose lines are not prose: code
-/// (```` ``` ```` or `~~~`) or display math (`$$`), as the note list's
-/// excerpt reads them.
-fn is_fence(line: &str) -> bool {
-    let t = line.trim();
-    t.starts_with("```") || t.starts_with("~~~") || t == "$$"
+/// The lines of `text`, each with whether it is prose: outside a code,
+/// formula or math block and not one of the block's own fences (see
+/// `crate::fences`).
+fn prose_lines(text: &str) -> impl Iterator<Item = (&str, bool)> {
+    let mut fences = Fences::default();
+    text.split_inclusive('\n')
+        .map(move |line| (line, fences.prose(line)))
 }
 
-/// The lines of `text`, each with whether it is prose: outside a code or
-/// math block and not one of the block's own fences.
-fn prose_lines(text: &str) -> impl Iterator<Item = (&str, bool)> {
-    let mut in_block = false;
-    text.split_inclusive('\n').map(move |line| {
-        if is_fence(line) {
-            in_block = !in_block;
-            (line, false)
-        } else {
-            (line, !in_block)
+/// Whether `c` is written without spaces between words, so each one
+/// counts as a word, as word processors count Chinese and Japanese: the
+/// CJK ideographs (with their extensions and compatibility forms) and the
+/// kana. Hangul is left out: Korean puts spaces between words.
+fn counts_alone(c: char) -> bool {
+    matches!(
+        c,
+        '\u{3040}'..='\u{30FF}'
+            | '\u{3400}'..='\u{4DBF}'
+            | '\u{4E00}'..='\u{9FFF}'
+            | '\u{F900}'..='\u{FAFF}'
+            | '\u{20000}'..='\u{3134F}'
+    )
+}
+
+/// The words of one run of non-blank characters: each CJK character on
+/// its own, plus each stretch between them that holds a letter or digit
+/// ("我爱Rust" is three words; "#" and "**" are none).
+fn token_words(token: &str) -> u64 {
+    let mut words = 0u64;
+    let mut stretch = false;
+    for c in token.chars() {
+        if counts_alone(c) {
+            words += 1 + u64::from(stretch);
+            stretch = false;
+        } else if c.is_alphanumeric() {
+            stretch = true;
         }
-    })
+    }
+    words + u64::from(stretch)
 }
 
 /// The words of a note's Quarkdown text, as a writer counts them for a
 /// goal: every run of non-blank characters holding a letter or digit,
-/// outside code and math blocks. Marks alone ("#", "-", "**") are not
-/// words, and a heading's words count like any other.
+/// outside code, formula and math blocks, with each Chinese or Japanese
+/// character counted as one word (the unit the zh-CN screen calls 字).
+/// Marks alone ("#", "-", "**") are not words, and a heading's words
+/// count like any other.
 pub fn word_count(text: &str) -> u64 {
-    let mut words = 0u64;
-    for (line, prose) in prose_lines(text) {
-        if prose {
-            words += line
-                .split_whitespace()
-                .filter(|w| w.chars().any(char::is_alphanumeric))
-                .count() as u64;
-        }
-    }
-    words
+    prose_lines(text)
+        .filter(|(_, prose)| *prose)
+        .flat_map(|(line, _)| line.split_whitespace())
+        .map(token_words)
+        .sum()
 }
 
 /// `text` with every ATX heading outside code and math blocks moved
@@ -457,6 +511,28 @@ pub(crate) fn manuscript_summary(elements: &[(String, String)]) -> (String, Stri
     let title = Model::read(elements).title.trim().to_owned();
     let shown: String = title.chars().take(80).collect();
     (shown, String::new(), SearchText::new(title).finish())
+}
+
+/// What a manuscript note itself holds, as "O que o servidor vê" shows it:
+/// its name, its word goal, then one line per section in reading order,
+/// indented two spaces per level below a chapter, with the id of the note
+/// it is and its goal. Ids and numbers only: the chapters' titles and
+/// text live in their own notes, which travel apart.
+pub(crate) fn manuscript_outline(elements: &[(String, String)]) -> String {
+    let m = Model::read(elements);
+    let mut out = m.title.trim().to_owned();
+    if m.goal > 0 {
+        out.push_str(&format!("\n{}", m.goal));
+    }
+    for (_, s) in m.in_order() {
+        out.push('\n');
+        out.push_str(&"  ".repeat(usize::from(s.depth - 1)));
+        out.push_str(&s.note);
+        if s.goal > 0 {
+            out.push_str(&format!(" · {}", s.goal));
+        }
+    }
+    out
 }
 
 impl Workspace {
@@ -506,10 +582,9 @@ impl Workspace {
         })
     }
 
-    /// Checks `ops` in order against the manuscript and saves them all as
-    /// one change, or none of them. A section may only be added for a
-    /// text note not in the trash (so never for the manuscript itself).
-    pub fn manuscript_apply(&mut self, id: &str, ops: &[ManuscriptOp]) -> Result<NoteSummary> {
+    /// Refuses `ops` when one adds a section for a note that is not a text
+    /// note outside the trash (so never for the manuscript itself).
+    fn check_section_notes(&mut self, ops: &[ManuscriptOp]) -> Result<()> {
         for op in ops {
             if let ManuscriptOp::AddSection { note, .. } = op {
                 let text = self
@@ -522,51 +597,69 @@ impl Workspace {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Checks `ops` in order against the manuscript and saves them all as
+    /// one change, or none of them. A section may only be added for a
+    /// text note not in the trash.
+    pub fn manuscript_apply(&mut self, id: &str, ops: &[ManuscriptOp]) -> Result<NoteSummary> {
+        self.check_section_notes(ops)?;
         self.apply_keyed::<Model>(id, ops)
     }
 
     /// Writes a new chapter for manuscript `id`: a text note in the
     /// manuscript's folder that starts with "# `title`", linked as section
-    /// `section` at level `depth` after `after`. Everything that could
-    /// refuse the section is checked before the note is made; should the
-    /// link still fail, the new note goes to the trash, never left loose.
-    /// Gives the new note, for the editor to open.
+    /// `section` at level `depth` after the last section the vault holds
+    /// at that moment (not the last one a screen saw: a move stored in
+    /// between could put it elsewhere). Everything that could refuse the
+    /// section is checked before the note is made. The link counts once it
+    /// is stored, even if the manuscript's summary could not be remade
+    /// then (it stays owed); should it not be stored, the new note goes to
+    /// the trash, or, when even that fails, the error names it so it is
+    /// never left loose unseen. Gives the new note, for the editor to open.
     pub fn manuscript_add_chapter(
         &mut self,
         id: &str,
         section: &str,
         title: &str,
-        after: Option<&str>,
         depth: u8,
     ) -> Result<NoteSummary> {
         check_label(Model::NAME, title, MAX_MANUSCRIPT_TITLE, "chapter title")?;
         self.ensure_writable(id)?;
+        let mut model = self.read_keyed::<Model>(id)?;
+        let after = model.order().last().map(|(last, _)| last.clone());
         // A trial run on the manuscript as it is: a placeholder stands for
         // the note's id, which only exists once the note is made.
         let trial = |note: &str| ManuscriptOp::AddSection {
             id: section.to_owned(),
             note: note.to_owned(),
-            after: after.map(str::to_owned),
+            after: after.clone(),
             depth,
         };
-        let mut model = self.read_keyed::<Model>(id)?;
         model.apply(&trial("pending"), &mut Edits::new())?;
         let folder = self.store.note(id)?.folder_id;
         let chapter = self.create_note(folder.as_deref(), NoteKind::Doc)?;
         let heading = format!("# {}\n\n", title.trim());
-        let linked = self.set_note_text(&chapter.id, &heading).and_then(|made| {
-            self.manuscript_apply(id, &[trial(&chapter.id)])
-                .map(|_| made)
-        });
-        match linked {
-            Ok(made) => Ok(made),
-            Err(e) => {
-                // The error that matters is the link's; a trash that also
-                // fails leaves the note in the list, where it can be seen.
-                let _ = self.trash_note(&chapter.id);
-                Err(e)
+        // On failure, the error with the note as last known (titled once
+        // its heading is written), to name it should it stay in the folder.
+        let linked = match self.set_note_text(&chapter.id, &heading) {
+            Ok(made) => {
+                let ops = [trial(&chapter.id)];
+                self.check_section_notes(&ops)
+                    .and_then(|()| self.apply_keyed_kept::<Model>(id, &ops))
+                    .map_err(|e| (e, made.clone()))
+                    .map(|_| made)
             }
-        }
+            Err(e) => Err((e, chapter)),
+        };
+        linked.or_else(|(e, note)| match self.trash_note(&note.id) {
+            Ok(_) => Err(e),
+            Err(_) => Err(CoreError::ChapterLeft {
+                cause: Box::new(e),
+                left: LeftNote::from(&note),
+            }),
+        })
     }
 
     /// Manuscript `id` put together as one Quarkdown text for export: each
@@ -782,6 +875,28 @@ mod tests {
     }
 
     #[test]
+    fn a_block_ends_only_at_its_own_fence() {
+        // `$$` inside a tilde block is code: the heading under it stays a
+        // code line, out of the count and of the deepening.
+        let text = "~~~\n$$\n# sample\n~~~\nfim\n";
+        assert_eq!(word_count(text), 1);
+        assert_eq!(deepen_headings(text, 1), text);
+        // A formula block, closed with or without an equation id.
+        assert_eq!(word_count("$$$\nx^2\n$$$"), 0);
+        assert_eq!(word_count("$$$\nx + y\n$$$ {#eq-soma}\ndepois\n"), 1);
+    }
+
+    #[test]
+    fn chinese_and_japanese_count_one_word_per_character() {
+        assert_eq!(word_count("我爱写作"), 4);
+        assert_eq!(word_count("我爱Rust语言。"), 5);
+        assert_eq!(word_count("ひらがな カタカナ"), 8);
+        // Korean writes spaces between words: each run is one word.
+        assert_eq!(word_count("한국어 문장"), 2);
+        assert_eq!(word_count("# 第一章\n\n**重要**"), 5);
+    }
+
+    #[test]
     fn headings_move_deeper_outside_code_only() {
         let text = "# Métodos\n\nTexto #1\n## Coleta\n```\n# não é título\n```\n   ### Três espaços\n    # código\n#sem espaço\n###### Fundo\n#\n";
         let out = deepen_headings(text, 1);
@@ -791,6 +906,123 @@ mod tests {
         );
         assert_eq!(deepen_headings(text, 0), text);
         assert_eq!(deepen_headings("# A", 2), "### A");
+    }
+
+    #[test]
+    fn the_outline_shows_what_the_note_itself_holds() {
+        let (_, edits) = built::<Model>(&[
+            ManuscriptOp::SetTitle {
+                title: " Tese ".into(),
+            },
+            ManuscriptOp::SetGoal { words: 80_000 },
+            add("a", "n1", None),
+            ManuscriptOp::AddSection {
+                id: "b".into(),
+                note: "n2".into(),
+                after: Some("a".into()),
+                depth: 2,
+            },
+            ManuscriptOp::SetSectionGoal {
+                id: "b".into(),
+                words: 500,
+            },
+        ])
+        .unwrap();
+        assert_eq!(
+            manuscript_outline(&stored(&edits)),
+            "Tese\n80000\nn1\n  n2 · 500"
+        );
+        assert_eq!(manuscript_outline(&[]), "");
+    }
+
+    #[test]
+    fn a_note_two_devices_added_at_once_shows_once() {
+        // Both devices added note n1, each under its own section id.
+        let (_, mut edits) =
+            built::<Model>(&[add("a", "n0", None), add("x", "n1", Some("a"))]).unwrap();
+        let (_, theirs) =
+            built::<Model>(&[add("a", "n0", None), add("y", "n1", Some("a"))]).unwrap();
+        edits.extend(theirs);
+        let mut m = Model::read(&stored(&edits));
+        // The first in reading order stays (same rank: the lower id).
+        let order: Vec<String> = m.order().into_iter().map(|(id, _)| id).collect();
+        assert_eq!(order, ["a", "x"]);
+        assert_eq!(m.shadowed.get("y").map(String::as_str), Some("n1"));
+        // The hidden id is never reused, and the note can't come in again.
+        let mut e = Edits::new();
+        assert!(m.apply(&add("y", "n9", None), &mut e).is_err());
+        assert!(m.apply(&add("z", "n1", None), &mut e).is_err());
+        // Taking the note out takes its hidden repeat out too.
+        let mut e = Edits::new();
+        m.apply(&ManuscriptOp::RemoveSection { id: "x".into() }, &mut e)
+            .unwrap();
+        assert_eq!(e.get("s:y:gone"), Some(&Some("true".to_owned())));
+        edits.extend(e);
+        let after = Model::read(&stored(&edits));
+        let left: Vec<String> = after.order().into_iter().map(|(id, _)| id).collect();
+        assert_eq!(left, ["a"]);
+        assert!(after.shadowed.is_empty());
+    }
+
+    /// A vault with an empty manuscript; gives its id.
+    fn vault_with_a_manuscript() -> (tempfile::TempDir, Workspace, String) {
+        let (d, mut w) = crate::library::tests::ws();
+        let id = w.create_note(None, NoteKind::Manuscript).unwrap().id;
+        (d, w, id)
+    }
+
+    #[test]
+    fn a_chapter_stored_but_not_summarized_stays_linked() {
+        let (_d, mut w, id) = vault_with_a_manuscript();
+        // The manuscript's summary can't be remade right after the link.
+        w.fail_summarize_of = Some(id.clone());
+        let made = w.manuscript_add_chapter(&id, "c1", "Revisão", 1).unwrap();
+        let v = w.manuscript_read(&id).unwrap();
+        assert_eq!(v.sections[0].note, made.id);
+        assert_eq!(v.sections[0].state, SectionState::Ready);
+        assert!(w.trashed().unwrap().is_empty());
+        assert!(w.summaries_owed.contains(&id));
+    }
+
+    #[test]
+    fn a_chapter_not_linked_goes_to_the_trash_or_is_named() {
+        let (_d, mut w, id) = vault_with_a_manuscript();
+        // The link can't be stored: the new note goes to the trash.
+        w.fail_owed_writes = true;
+        assert!(w.manuscript_add_chapter(&id, "c1", "Revisão", 1).is_err());
+        assert_eq!(w.trashed().unwrap().len(), 1);
+        // And when the trash fails too, the error names the note left.
+        w.fail_trash = true;
+        let err = w
+            .manuscript_add_chapter(&id, "c2", "Métodos", 1)
+            .unwrap_err();
+        w.fail_owed_writes = false;
+        let CoreError::ChapterLeft { left, .. } = err else {
+            panic!("{err:?}");
+        };
+        assert_eq!(left.title, "Métodos");
+        assert!(w.store.note(&left.id).unwrap().trashed_at.is_none());
+        assert!(w.manuscript_read(&id).unwrap().sections.is_empty());
+    }
+
+    #[test]
+    fn a_new_chapter_goes_after_the_last_section_stored() {
+        let (_d, mut w, id) = vault_with_a_manuscript();
+        w.manuscript_add_chapter(&id, "a", "Um", 1).unwrap();
+        w.manuscript_add_chapter(&id, "b", "Dois", 1).unwrap();
+        // A move stored after a screen saw [a, b]: b goes first.
+        w.manuscript_apply(
+            &id,
+            &[ManuscriptOp::MoveSection {
+                id: "b".into(),
+                after: None,
+            }],
+        )
+        .unwrap();
+        w.manuscript_add_chapter(&id, "c", "Três", 1).unwrap();
+        let v = w.manuscript_read(&id).unwrap();
+        let order: Vec<&str> = v.sections.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(order, ["b", "a", "c"]);
     }
 
     #[test]

@@ -192,6 +192,11 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   // The task lists on screen read again after sync and after a focus was
   // written to a task here (the time spent on its row changes).
   const listVersion = tasksVersion + pomodoro.recorded;
+  // Goes up when a note is trashed, restored or purged here: a matrix, a
+  // screening and a manuscript show other notes (articles, chapters), so
+  // they read themselves again, as when sync changes a note.
+  const [sourcesVersion, setSourcesVersion] = useState(0);
+  const sourcesMoved = () => setSourcesVersion((v) => v + 1);
   const [devices, setDevices] = useState<DeviceView[] | null>(null);
   // The account's room on the sync server, as the server last said.
   const [usage, setUsage] = useState<SyncUsage | null>(null);
@@ -583,6 +588,9 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   // How many changes sync brought to any note: a dashboard, a matrix, a
   // screening and a manuscript read their notes again when it goes up.
   const remoteTotal = Object.values(remote).reduce((sum, v) => sum + v, 0);
+  // What those three watch: a change sync brought, or a note trashed,
+  // restored or purged on this device.
+  const sourcesTotal = remoteTotal + sourcesVersion;
 
   // An editor that loads its code on first use, with a spinner meanwhile.
   const lazily = (editor: ReactNode) => (
@@ -639,7 +647,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           // A row shows its article's title, key and year, read from that
           // article's note: a change sync brings to any note (the matrix's
           // own included) reads the matrix again.
-          remoteVersion={remoteTotal}
+          remoteVersion={sourcesTotal}
           models={askClosed}
           onOpenNote={(id) => void openFromAll(id)}
         />,
@@ -652,7 +660,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           // Like the matrix, a record shows its article's title, key and
           // year from that article's note: a change sync brings to any
           // note reads the screening again.
-          remoteVersion={remoteTotal}
+          remoteVersion={sourcesTotal}
           onOpenNote={(id) => void openFromAll(id)}
           onImported={() => void loadNotesRef.current()}
           // The new articles land in the screening's folder, whose import
@@ -667,7 +675,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           {...keyedProps(n)}
           // A section shows its note's title and words: a change sync
           // brings to any note reads the manuscript again.
-          remoteVersion={remoteTotal}
+          remoteVersion={sourcesTotal}
           onOpenNote={(id) => void openFromAll(id)}
           // A new chapter is a new text note in the manuscript's folder.
           onChapterMade={() => void loadNotesRef.current()}
@@ -842,6 +850,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         }
         onTrash={(n) =>
           api.trashNote(n.id).then(() => {
+            sourcesMoved();
             setLeftBehind((m) => withoutNote(m, n.id));
             if (selected === n.id) {
               setSelected(null);
@@ -850,7 +859,12 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
             return loadNotes();
           }, fail)
         }
-        onRestore={(n) => api.restoreNote(n.id).then(() => loadNotes(), fail)}
+        onRestore={(n) =>
+          api.restoreNote(n.id).then(() => {
+            sourcesMoved();
+            return loadNotes();
+          }, fail)
+        }
         onPurge={(note) => setDialog({ kind: "purge", note })}
       />
       <div style={{ minWidth: 0, height: "100%", display: "flex", flexDirection: "column", background: "var(--md-sys-color-surface-container-low)" }}>
@@ -952,6 +966,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           if (dialog?.kind !== "purge") return;
           try {
             await api.purgeNote(dialog.note.id);
+            sourcesMoved();
             await loadNotes();
           } catch (e) {
             fail(e);

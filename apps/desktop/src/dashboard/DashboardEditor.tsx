@@ -111,7 +111,7 @@ export function DashboardEditor({
   const { t } = useT();
   const read = useCallback((id: string) => api.dashboardRead(id), [api]);
   const apply = useCallback((id: string, ops: DashboardOp[]) => api.dashboardApply(id, ops), [api]);
-  const { view, error, setError, write, refused, discard } = useOrderedView<DashboardView, DashboardOp>({
+  const { view, error, setError, write, refused, discard, reload, stale } = useOrderedView<DashboardView, DashboardOp>({
     noteId,
     read,
     apply,
@@ -224,7 +224,7 @@ export function DashboardEditor({
         refused={refused}
         refusedText={t("dashboard:refused")}
         onDiscard={() => void discard()}
-      />
+       stale={stale} onReload={() => void reload()} />
       <div className="qn-dash-scroll">
         {view.blocks.length === 0 ? (
           <p className="qn-dash-empty">{t("dashboard:empty")}</p>

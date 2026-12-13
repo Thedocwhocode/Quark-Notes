@@ -10,7 +10,7 @@ import { useT } from "../i18n";
 import { Alert, Button, Checkbox, Dialog, Progress, TextField } from "../ui";
 import { fold } from "../components/LibraryView";
 import { useApi } from "../lib/context";
-import { usePickerList, type PickerProps } from "../lib/pickerList";
+import { stillToAdd, usePickerList, type PickerProps } from "../lib/pickerList";
 
 /** The picker of text notes for a manuscript: `have` are the notes it
  * holds (not listed), and `onAdd` gets the ticked notes in the order they
@@ -32,7 +32,11 @@ export function NotePicker({ open, have, room, onClose, onAdd }: PickerProps) {
       .filter((n) => !words || fold(`${n.title} ${n.excerpt}`).includes(words));
   }, [notes, have, filter]);
 
-  const full = picked.length >= room;
+  // What is ticked and still to add: a note another device added
+  // meanwhile drops out, and a selection the shrunken room can't take
+  // waits until enough is unticked.
+  const { add, over } = stillToAdd(picked, have, room);
+  const full = add.length >= room;
   const toggle = (id: string, on: boolean) => setPicked((p) => (on ? [...p, id] : p.filter((x) => x !== id)));
 
   return (
@@ -46,20 +50,24 @@ export function NotePicker({ open, have, room, onClose, onAdd }: PickerProps) {
           <Button onClick={onClose}>{t("ui:cancel")}</Button>
           <Button
             variant="filled"
-            disabled={picked.length === 0}
+            disabled={add.length === 0 || over > 0}
             onClick={() => {
-              onAdd(picked);
+              onAdd(add);
               onClose();
             }}
           >
-            {t("manuscript:pick_add", { count: picked.length })}
+            {t("manuscript:pick_add", { count: add.length })}
           </Button>
         </>
       }
     >
       <TextField autoFocus type="search" label={t("manuscript:pick_filter")} value={filter} onValue={setFilter} />
       {error && <Alert severity="error">{error}</Alert>}
-      {full && <p className="qn-mx-dialog-note">{t("manuscript:pick_full")}</p>}
+      {over > 0 ? (
+        <Alert severity="warning">{t("manuscript:pick_over", { count: over })}</Alert>
+      ) : (
+        full && <p className="qn-mx-dialog-note">{t("manuscript:pick_full")}</p>
+      )}
       {notes === null && !error ? (
         <Progress kind="circular" size={24} aria-label={t("manuscript:pick_loading")} style={{ margin: "16px auto" }} />
       ) : listed.length === 0 && !error ? (
@@ -68,7 +76,7 @@ export function NotePicker({ open, have, room, onClose, onAdd }: PickerProps) {
         <ul className="qn-mx-pick" aria-label={t("manuscript:pick_title")}>
           {listed.map((n) => {
             const title = n.title || t("manuscript:untitled");
-            const at = picked.indexOf(n.id);
+            const at = add.indexOf(n.id);
             return (
               <li key={n.id}>
                 <Checkbox
