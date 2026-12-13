@@ -238,6 +238,45 @@ export interface AttachmentInfo {
   created_at: number;
 }
 
+/** One box of a mark in a PDF, as fractions of the page's width and height
+ *  from its top left corner (phase 16, deliverable 1). */
+export interface HighlightRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** A passage marked in a PDF; the mark is kept in the vault, not in the file. */
+export interface Highlight {
+  id: string;
+  attachment: string;
+  /** The page, counted from 1. */
+  page: number;
+  rects: HighlightRect[];
+  text: string;
+  /** The note the mark made. */
+  note: string | null;
+  created_at: number;
+}
+
+/** What marking a passage made: the mark and the note with the passage. */
+export interface HighlightMade {
+  highlight: Highlight;
+  note: NoteSummary;
+}
+
+/** The file and page a note made from a mark came from. */
+export interface PdfSource {
+  attachment: string;
+  page: number;
+  highlight: string | null;
+  /** The file's name, or null while it is not on this device. */
+  name: string | null;
+  /** The note the file is attached to, where its marks live (null with `name`). */
+  owner: string | null;
+}
+
 /** The antivirus found on this computer (phase 14 deliverable 6). */
 export interface AntivirusInfo {
   /** "ClamAV" or "Microsoft Defender". */

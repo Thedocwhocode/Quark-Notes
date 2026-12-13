@@ -1908,6 +1908,15 @@ sistemática até o diagrama PRISMA 2020, tudo no cofre cifrado.
    lê num processo isolado um PDF que veio de outra pessoa. Marcar um trecho cria uma
    nota com o texto, a citação no estilo escolhido (fase 15) e um link que reabre o
    PDF naquela página. O destaque fica guardado no cofre, não dentro do PDF.
+   *Feito na v0.9.87:* o PDF.js entrou (6.5.438, aprovado em 12/12), em pedaço próprio,
+   carregado só no primeiro PDF, lendo a cópia limpa que o processo isolado já faz
+   (fase 14) direto na memória, sem formulários, scripts, links nem anotações. O
+   destaque fica na nota do PDF (`highlight/{id}`) e a nota criada guarda de onde veio
+   (`quark-source`), os dois no mapa de elementos, então chegam aos outros aparelhos
+   sem protocolo novo, e o botão "Abrir no PDF" reabre a página certa lá. A citação sai
+   em ABNT, o único estilo embutido; quando houver escolha de estilo, a nota usa o
+   escolhido. *Falta:* clicar na marca desenhada para abrir a nota (hoje só pelo
+   painel) e destacar um trecho que passa de uma página para a outra.
 2. **Matriz de extração.** Uma tabela com uma linha por artigo e uma coluna por
    variável (amostra, intervenção, desfecho, resultado). Cada célula guarda o trecho e
    a página que a sustentam, como o resumo estruturado da fase 9. O modelo local pode
@@ -1933,7 +1942,7 @@ sistemática até o diagrama PRISMA 2020, tudo no cofre cifrado.
 
 ### Entregas, em PRs separados
 
-1. Leitor de PDF e destaques que viram notas.
+1. Leitor de PDF e destaques que viram notas (feito na v0.9.87).
 2. Matriz de extração, com exportação: 2a, a matriz à mão (feita na v0.9.86); 2b, o
    preenchimento pelo modelo local, conferido na página.
 3. Triagem e diagrama PRISMA 2020.

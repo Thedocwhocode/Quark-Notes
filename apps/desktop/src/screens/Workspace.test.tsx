@@ -9,6 +9,23 @@ import { findDialog } from "../test/dialog";
 import { fakeApi, off } from "../test/app";
 import { ready } from "../test/askStatus";
 
+// pdf.js can't draw in the test window: the reader gets a three-page file.
+vi.mock("../pdf/engine", () => ({
+  PdfError: class extends Error {},
+  openPdf: async () => ({
+    pages: 3,
+    page: async (number: number) => ({
+      number,
+      width: 100,
+      height: 200,
+      userUnit: 1,
+      draw: () => ({ done: Promise.resolve(), cancel: () => undefined }),
+      drawText: () => ({ done: Promise.resolve(), cancel: () => undefined }),
+    }),
+    destroy: async () => undefined,
+  }),
+}));
+
 const note: NoteSummary = {
   id: "n1",
   title: "Pauta",
@@ -558,5 +575,48 @@ describe("a code note", () => {
     expect(await screen.findByShadowRole("button", { name: "Copiar código" }, { timeout: 5000 })).toBeTruthy();
     fireEvent.click(screen.getByShadowRole("button", { name: "Nova nota de código" }));
     await waitFor(() => expect(createNote).toHaveBeenCalledWith(null, "code"));
+  });
+});
+
+describe("a note made from a PDF mark", () => {
+  it("opens its PDF at the page it came from, lets marks be made once the note is known writable, and leads to a mark's note", async () => {
+    const quote: NoteSummary = { ...note, id: "q1", title: "A insulina reduziu a glicemia." };
+    const readNote = vi.fn((id: string) => Promise.resolve({ note: id === "q1" ? quote : note, body: "", version: "v0" }));
+    const attachmentView = vi.fn(() => Promise.resolve(new ArrayBuffer(4)));
+    const api = fakeApi({
+      ...unlocked,
+      notes: () => Promise.resolve([quote, note]),
+      readNote,
+      attachments: () => Promise.resolve([]),
+      incomingAttachments: () => Promise.resolve([]),
+      notePdfSource: (id: string) =>
+        Promise.resolve(id === "q1" ? { attachment: "f1", page: 3, highlight: "h1", name: "silva2021.pdf", owner: "n1" } : null),
+      attachmentView,
+      noteWritable: vi.fn(() => Promise.resolve(true)),
+      pdfHighlights: () =>
+        Promise.resolve([{ id: "h1", attachment: "f1", page: 1, rects: [{ x: 0.1, y: 0.1, w: 0.5, h: 0.05 }], text: "Trecho", note: "n1", created_at: 1 }]),
+    } as Partial<Api>);
+    // Which pages were scrolled to.
+    const landed: Element[] = [];
+    const scrolled = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+      landed.push(this);
+    });
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("A insulina reduziu a glicemia."));
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Abrir “silva2021.pdf” na página 3" }));
+    expect(await screen.findByShadowRole("dialog", { name: "Leitor de PDF: silva2021.pdf" }, { timeout: 5000 })).toBeTruthy();
+    // The reader asks for the file once it is on screen, not before.
+    await waitFor(() => expect(attachmentView).toHaveBeenCalledWith("f1"));
+    // It lands on page 3, the page the passage was marked on.
+    await waitFor(() => expect(landed.some((el) => el instanceof HTMLElement && el.dataset.page === "3")).toBe(true));
+    // The note holding the PDF's marks is asked whether it can be written,
+    // and only then is "Destacar" offered.
+    expect(await screen.findByShadowRole("button", { name: "Destacar" })).toBeTruthy();
+    expect(api.noteWritable).toHaveBeenCalledWith("n1");
+    // The mark's note opens in place of the reader.
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Abrir a nota do destaque" }));
+    await waitFor(() => expect(screen.queryByShadowRole("dialog", { name: "Leitor de PDF: silva2021.pdf" })).toBeNull());
+    await waitFor(() => expect(readNote).toHaveBeenLastCalledWith("n1"));
+    scrolled.mockRestore();
   });
 });

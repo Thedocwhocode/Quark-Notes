@@ -11,6 +11,16 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.87: un lector de PDF cuyos resaltados se vuelven notas
+
+- **Un lector de PDF dentro de la app.** Un PDF adjunto gana "Leer en la app" (el ojo, junto a guardar). El lector se abre sobre la nota, con las páginas seguidas, zoom, página anterior y siguiente, y "p. 3 de 12" arriba. Antes había que guardar una copia y abrirla en otro programa.
+- **El archivo nunca sale descifrado de la bóveda.** El lector recibe la copia limpia del PDF (la misma de "Guardar copia", hecha en el proceso aislado de la fase 14) directo en la memoria; nada se escribe en el disco. Los formularios, scripts, enlaces y anotaciones del PDF no se dibujan ni se ejecutan: solo la imagen de la página y su texto. Un PDF con contraseña se rechaza con un aviso, sin pedir la contraseña.
+- **Resaltar un fragmento crea una nota.** Selecciona el texto en la página y toca "Resaltar". La app crea una nota con el fragmento entre comillas, la cita en ABNT con la página (cuando el PDF está adjunto a una referencia de la biblioteca; si no, el nombre del archivo y la página) y un botón "Abrir en el PDF · p. 7", que vuelve a abrir el lector en esa página. Es como una pestaña adhesiva que queda en tu cuaderno, no en el libro de la biblioteca, y dice adónde volver.
+- **El resaltado queda en la bóveda, no en el PDF.** El archivo sigue igual; la marca amarilla se guarda en la nota del PDF y llega a tus otros dispositivos por la sincronización, como cualquier cambio de nota. En la otra máquina, el botón de la nota abre el PDF en la página correcta, con la marca dibujada.
+- **Panel de resaltados.** El botón de notas, arriba en el lector, lista las marcas de la primera página a la última, con el fragmento, el número de página, "Abrir la nota del resaltado" y "Quitar resaltado". Quitar saca la marca del PDF; la nota que creó se queda.
+- **Nota compartida solo para leer.** El lector se abre como siempre, pero sin "Resaltar" ni "Quitar".
+- **Límites conocidos.** Un resaltado queda en una sola página: un fragmento que pasa de una página a otra se rechaza con un aviso. Las marcas se ven en la página, pero hacer clic en ellas todavía no abre la nota: usa el panel. La cita sale en ABNT, el único estilo incorporado por ahora. Si el PDF de donde vino la nota no está en este dispositivo, el botón lo dice, con la página, en vez de abrir. Un fragmento que ocupa más de 256 líneas se rechaza entero, con un aviso. Un PDF que pide Helvetica o Arial sin traer la fuente se ve con la fuente sin serifa de la ventana: el texto puede salir un poco más ancho o más estrecho, pero la selección y el resaltado siguen la página. Una página enorme (un póster con el zoom máximo) se dibuja con menos nitidez, para caber en la memoria de la ventana. Hasta 4.000 caracteres por resaltado. La sincronización no cambia de protocolo: los dispositivos con la versión anterior reciben las notas, sin el botón para volver al PDF.
+
 ### v0.9.86: la matriz de extracción
 
 - **Llegó la matriz de extracción.** "Nueva matriz", en la lista de notas, abre una cuadrícula con una fila por artículo y una columna por variable (muestra, intervención, desenlace, lo que pida tu revisión). Es el cuadro de lectura de una revisión sistemática: cada artículo desarmado en los mismos cajones, lado a lado, listo para comparar.

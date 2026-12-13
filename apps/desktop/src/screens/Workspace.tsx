@@ -40,6 +40,8 @@ import { AttachPdfButton, AttachmentsBar } from "../components/Attachments";
 import { CoverButton } from "../components/CoverDialog";
 import { COVERS_PER_CALL, coverContext } from "../lib/cover";
 import { ReferencePanel } from "../components/ReferencePanel";
+import { PdfSourceChip } from "../pdf/PdfSourceChip";
+import type { ReadingTarget } from "../pdf/PdfReader";
 import { FolderStyleDialog } from "../components/FolderStyleDialog";
 import { DocEditor } from "../editor/DocEditor";
 import { SyncDialog } from "../components/SyncDialog";
@@ -65,6 +67,8 @@ const DashboardEditor = lazy(() =>
 );
 const MatrixEditor = lazy(() => import("../matrix/MatrixEditor").then((m) => ({ default: m.MatrixEditor })));
 const CodeEditor = lazy(() => import("../code/CodeEditor").then((m) => ({ default: m.CodeEditor })));
+// The PDF reader carries pdf.js, so it loads the first time a PDF is read.
+const PdfReader = lazy(() => import("../pdf/PdfReader").then((m) => ({ default: m.PdfReader })));
 
 type Dialog =
   | { kind: "new-folder"; parentId: string | null }
@@ -134,6 +138,15 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   const [attached, setAttached] = useState<Record<string, number>>({});
   // Per note, bumped when a PDF on its way to it moved on.
   const [arriving, setArriving] = useState<Record<string, number>>({});
+  // Goes up whenever a file arrives, leaves or moves on, on any note (here
+  // or by sync): a note made from a PDF mark checks again whether its PDF,
+  // kept on another note, is here to open.
+  const filesMoved = useMemo(() => {
+    let total = 0;
+    for (const v of Object.values(attached)) total += v;
+    for (const v of Object.values(arriving)) total += v;
+    return total;
+  }, [attached, arriving]);
   const [error, setError] = useState<string | null>(null);
   const [sync, setSync] = useState<SyncInfo | null>(null);
   const [syncOpen, setSyncOpen] = useState(false);
@@ -430,17 +443,25 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   const [translating, setTranslating] = useState<NoteSummary | null>(null);
   // The note shown beside what the sync server would receive for it.
   const [peeking, setPeeking] = useState<NoteSummary | null>(null);
+  // The PDF open in the reader, with the note it is attached to (whose
+  // being read-only decides whether marks can be made).
+  const [reading, setReading] = useState<(ReadingTarget & { owner: string | null }) | null>(null);
   useEffect(() => {
     if (selectedNote) setOpenNote(selectedNote);
   }, [selectedNote]);
   const openId = openNote?.id;
+  // Whether the open note, and the note holding the PDF being read, can be
+  // written: asked once each, and asked again after the tree changes.
+  const ownerId = reading?.owner ?? undefined;
   useEffect(() => {
-    if (!openId || openId in readOnly) return;
-    api.noteWritable(openId).then(
-      (w) => setReadOnly((r) => ({ ...r, [openId]: !w })),
-      () => undefined,
-    );
-  }, [api, openId, readOnly]);
+    for (const id of [openId, ownerId]) {
+      if (!id || id in readOnly) continue;
+      api.noteWritable(id).then(
+        (w) => setReadOnly((r) => ({ ...r, [id]: !w })),
+        () => undefined,
+      );
+    }
+  }, [api, openId, ownerId, readOnly]);
 
   // Keep the list in step with edits (title, excerpt, order) without reloading it.
   const onSummary = useCallback((n: NoteSummary) => {
@@ -499,6 +520,17 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           readOnly={!!readOnly[n.id]}
           onNotice={setNotice}
           onError={setError}
+          onRead={(a) => setReading({ attachment: a.id, name: a.name, page: 1, owner: a.note_id })}
+        />
+      )}
+      {n.kind === "doc" && (
+        <PdfSourceChip
+          key={`source:${n.id}`}
+          noteId={n.id}
+          // The PDF it came from lives on another note, so any file that
+          // arrives anywhere is worth a fresh look, as is a change to this note.
+          version={filesMoved + (remote[n.id] ?? 0)}
+          onOpen={(s) => setReading({ attachment: s.attachment, name: s.name, page: s.page, highlight: s.highlight, owner: s.owner })}
         />
       )}
       {n.kind === "doc" && (
@@ -1029,6 +1061,26 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           void loadNotes();
         }}
       />
+      {reading && (
+        <Suspense fallback={null}>
+          <PdfReader
+            key={`${reading.attachment}:${reading.page}:${reading.highlight ?? ""}`}
+            target={reading}
+            // Until the answer comes, marks can't be made or removed.
+            readOnly={reading.owner ? (readOnly[reading.owner] ?? "unknown") : false}
+            // A mark made or removed on another device changes the note
+            // holding the marks: the reader reads them again.
+            revision={reading.owner ? (remote[reading.owner] ?? 0) : 0}
+            onClose={() => setReading(null)}
+            onOpenNote={(id) => {
+              setReading(null);
+              void openFromAll(id);
+            }}
+            // A mark made a note: show it in the list if the list is where it went.
+            onNoteMade={() => void loadNotes()}
+          />
+        </Suspense>
+      )}
       <Snackbar
         open={!!notice}
         autoHideDuration={5000}

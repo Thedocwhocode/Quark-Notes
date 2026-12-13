@@ -94,6 +94,7 @@ export function AttachmentsBar({
   readOnly,
   onNotice,
   onError,
+  onRead,
 }: {
   noteId: string;
   /** Bumped when a PDF was attached, so the list is read again. */
@@ -101,6 +102,8 @@ export function AttachmentsBar({
   readOnly?: boolean;
   onNotice: (text: string) => void;
   onError: (text: string) => void;
+  /** Opens a PDF in the app's reader (phase 16); without it, no "read" button. */
+  onRead?: (a: AttachmentInfo) => void;
 }) {
   const api = useApi();
   const { t, locale } = useT();
@@ -252,6 +255,11 @@ export function AttachmentsBar({
             <span className="qn-text" style={{ fontSize: 12, color: "var(--md-sys-color-on-surface-variant)", whiteSpace: "nowrap" }}>
               {sizeText(a.size, locale)}
             </span>
+            {onRead && (
+              <Tooltip title={t("attachments:read")}>
+                <IconButton size="small" icon="visibility" label={t("attachments:read_label", { name: a.name })} onClick={() => onRead(a)} />
+              </Tooltip>
+            )}
             <Tooltip title={t("attachments:save_copy")}>
               <IconButton
                 size="small"

@@ -18,6 +18,8 @@
   "list_label": "PDF adjuntos",
   "save_copy": "Guardar copia en Descargas",
   "save_copy_label": "Guardar copia de “{{name}}” en Descargas",
+  "read": "Leer en la app",
+  "read_label": "Leer «{{name}}» en la app",
   "saved": "Copia guardada en {{path}}.",
   "save_title": "¿Guardar una copia sin cifrar?",
   "save_body": "La copia de “{{name}}” va a Descargas fuera del cofre y sin cifrar: quien tenga acceso a esa carpeta, a una copia de seguridad o a una sincronización de ella podrá leerla. Bórrala cuando ya no la necesites.",

@@ -11,6 +11,16 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.87: a PDF reader whose highlights become notes
+
+- **A PDF reader inside the app.** An attached PDF gains "Read in the app" (the eye, next to save). The reader opens over the note, with the pages in a row, zoom, previous and next page, and "p. 3 of 12" at the top. Before, you had to save a copy and open it in another program.
+- **The file never leaves the vault decrypted.** The reader gets the PDF's clean copy (the same one "Save copy" makes, in the isolated process from phase 14) straight into memory; nothing is written to disk. The PDF's forms, scripts, links and annotations are neither drawn nor run: only the page picture and its text. A password-protected PDF is refused with a notice, without asking for the password.
+- **Highlighting a passage makes a note.** Select text on the page and tap "Highlight". The app makes a note with the passage quoted, the ABNT citation with the page (when the PDF is attached to a library reference; otherwise, the file name and page) and an "Open in the PDF · p. 7" button that reopens the reader at that page. It's a sticky tab that stays in your notebook, not on the library's book, and says where to go back.
+- **The highlight lives in the vault, not in the PDF.** The file stays as it was; the yellow mark is kept in the PDF's note and reaches your other devices through sync, like any change to a note. On the other machine, the note's button reopens the PDF at the right page, with the mark drawn.
+- **A panel of highlights.** The notes button at the top of the reader lists the marks from the first page to the last, with the passage, the page number, "Open the highlight's note" and "Remove highlight". Removing takes the mark off the PDF; the note it made stays.
+- **A note shared with you to read only.** The reader opens as usual, but without "Highlight" or "Remove".
+- **Known limits.** A highlight stays on one page: a passage running across two pages is refused with a notice. Marks show on the page but clicking them doesn't open the note yet: use the panel. The citation is in ABNT, the only built-in style for now. If the PDF a note came from isn't on this device, the button says so, with the page, instead of opening. A passage covering more than 256 lines is refused whole, with a notice. A PDF that asks for Helvetica or Arial without carrying it shows in the window's sans-serif font: the text may come out a little wider or narrower, but selection and highlights follow the page. A huge page (a poster at full zoom) is drawn less sharp, to fit in the window's memory. Up to 4,000 characters per highlight. Sync keeps its protocol: devices on the previous version get the notes, without the button back to the PDF.
+
 ### v0.9.86: the extraction matrix
 
 - **The extraction matrix is here.** "New matrix", in the note list, opens a grid with one row per article and one column per variable (sample, intervention, outcome, whatever your review asks). It's the reading table of a systematic review: every article taken apart into the same drawers, side by side, ready to compare.

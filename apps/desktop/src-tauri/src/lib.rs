@@ -390,6 +390,43 @@ async fn attachment_save(
     })
     .await
 }
+/// The clean copy of a PDF for the reader, as the raw answer: the bytes
+/// stay in memory, never written to disk decrypted (phase 16, deliverable 1).
+#[tauri::command]
+async fn attachment_view(b: B<'_>, id: String) -> CmdResult<tauri::ipc::Response> {
+    let bytes = blocking(&b, move |b| b.attachment_view(&id)).await?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+/// The marks on a PDF, by page and from the top of each page down.
+#[tauri::command]
+async fn pdf_highlights(b: B<'_>, attachment: String) -> CmdResult<Vec<qn_core::Highlight>> {
+    blocking(&b, move |b| b.pdf_highlights(&attachment)).await
+}
+/// Marks a passage of a PDF and makes a text note from it, with its
+/// citation and page.
+#[tauri::command]
+async fn pdf_highlight_add(
+    b: B<'_>,
+    attachment: String,
+    page: u32,
+    rects: Vec<qn_core::HighlightRect>,
+    text: String,
+) -> CmdResult<qn_core::HighlightMade> {
+    blocking(&b, move |b| {
+        b.add_pdf_highlight(&attachment, page, &rects, &text)
+    })
+    .await
+}
+/// Takes a mark off a PDF; the note it made stays.
+#[tauri::command]
+async fn pdf_highlight_remove(b: B<'_>, attachment: String, id: String) -> CmdResult<()> {
+    blocking(&b, move |b| b.remove_pdf_highlight(&attachment, &id)).await
+}
+/// The file and page a note made from a mark came from, if it was.
+#[tauri::command]
+async fn note_pdf_source(b: B<'_>, note_id: String) -> CmdResult<Option<qn_core::PdfSource>> {
+    blocking(&b, move |b| b.pdf_source(&note_id)).await
+}
 /// Erases an attachment for good, here and on the account's other devices.
 #[tauri::command]
 async fn attachment_remove(b: B<'_>, id: String) -> CmdResult<()> {
@@ -1599,6 +1636,11 @@ pub fn run() {
             attachments_incoming,
             antivirus_info,
             attachment_save,
+            attachment_view,
+            pdf_highlights,
+            pdf_highlight_add,
+            pdf_highlight_remove,
+            note_pdf_source,
             attachment_remove,
             dictation_start,
             dictation_stop,

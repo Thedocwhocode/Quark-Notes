@@ -143,6 +143,10 @@ pub struct Workspace {
     /// Makes the next remaking of a note's title and excerpt fail.
     #[cfg(test)]
     pub(crate) fail_summarize: bool,
+    /// Makes the next remaking of this one note's title and excerpt fail,
+    /// leaving every other note's alone.
+    #[cfg(test)]
+    pub(crate) fail_summarize_of: Option<String>,
     /// Makes the next read of a memory forgotten on another device fail.
     #[cfg(test)]
     pub(crate) fail_fact_read: bool,
@@ -357,6 +361,8 @@ impl Workspace {
             fail_chat_forget: false,
             #[cfg(test)]
             fail_summarize: false,
+            #[cfg(test)]
+            fail_summarize_of: None,
             #[cfg(test)]
             fail_fact_read: false,
             #[cfg(test)]
@@ -1242,6 +1248,24 @@ impl Workspace {
         Ok(summary)
     }
 
+    /// Stores a change to a note like `after_change`, but counts it done
+    /// once it is stored: a title, excerpt or search text that could not be
+    /// remade stays owed (the next save remakes it) instead of failing a
+    /// write that already landed. For a write other work hangs on, such as
+    /// a PDF mark whose note is already made: reporting it as failed would
+    /// undo that work while the mark stays.
+    pub(crate) fn after_change_kept(&mut self, id: &str, update: Option<Vec<u8>>) -> Result<()> {
+        let stored = self.store_change(id, update)?.is_some();
+        if stored || self.summaries_owed.contains(id) {
+            let _ = self.owed_summary(id);
+        }
+        // Folding old updates is only tidying, done again next time.
+        if stored {
+            let _ = self.maybe_compact(id);
+        }
+        Ok(())
+    }
+
     /// Remakes a note's title, excerpt and search text after a stored
     /// change, keeping it owed when that fails so the next save tries again.
     fn owed_summary(&mut self, id: &str) -> Result<NoteSummary> {
@@ -1342,6 +1366,11 @@ impl Workspace {
     pub(crate) fn summarize(&mut self, id: &str, touch: bool) -> Result<NoteSummary> {
         #[cfg(test)]
         if std::mem::take(&mut self.fail_summarize) {
+            return Err(CoreError::Invalid("test: summarize".into()));
+        }
+        #[cfg(test)]
+        if self.fail_summarize_of.as_deref() == Some(id) {
+            self.fail_summarize_of = None;
             return Err(CoreError::Invalid("test: summarize".into()));
         }
         let mut row = self.store.note(id)?;
