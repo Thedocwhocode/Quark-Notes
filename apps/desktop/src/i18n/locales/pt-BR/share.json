@@ -3,7 +3,7 @@
   "role_reader": "Só leitura",
   "versions_forgotten": "Versões anteriores esquecidas neste aparelho. Nas suas notas, o servidor esquece também na próxima sincronização.",
   "title": "Compartilhar “{{title}}”",
-  "forget_versions_hint": "Apaga do histórico cifrado da nota o texto que você já tirou dela. Nas suas notas, neste aparelho e no servidor; nas notas compartilhadas com você, só neste aparelho (a cópia do servidor é limpa por quem é dono). O que a nota mostra continua igual. Um comentário ou uma sugestão guarda uma cópia das palavras para as quais aponta (a sugestão, também das palavras propostas): enquanto existir, essa cópia fica; remova o comentário ou tire a sugestão da lista para que ela também seja esquecida.",
+  "forget_versions_hint": "Apaga do histórico cifrado da nota o texto que você já tirou dela. Nas suas notas, neste aparelho e no servidor; nas notas compartilhadas com você, só neste aparelho (a cópia do servidor é limpa por quem é dono). O que a nota mostra continua igual. Um comentário ou uma sugestão guarda uma cópia das palavras para as quais aponta (a sugestão, também das palavras propostas): enquanto existir, essa cópia fica. Remova o comentário ou tire a sugestão da lista antes de esquecer as versões anteriores (ou esqueça de novo depois), para que a cópia também seja esquecida.",
   "forget_versions": "Esquecer versões anteriores",
   "close": "Fechar",
   "intro": "Cole o código de compartilhamento da pessoa (começa com qn1:). A chave da nota segue cifrada para ela; o servidor não consegue abri-la.",

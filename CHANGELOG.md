@@ -15,8 +15,8 @@ com os nomes dos arquivos e das funções. Cada correção tem um teste que falh
 
 #### Adicionado
 
-- **Sugestões de alteração, com aceitar e recusar.** No painel de comentários, ligue "Sugerir outras palavras para o trecho", selecione um trecho e escreva como ele deveria ficar (ou deixe vazio para sugerir apagar). No texto, as palavras de agora aparecem riscadas, com a proposta logo ao lado; no painel, o cartão mostra quem sugeriu e quando. Quem pode editar a nota aceita, e o texto muda na hora, ou recusa; quem sugeriu pode retirar a sugestão enquanto ninguém decidiu, e uma sugestão já decidida pode sair da lista. É a caneta vermelha da orientadora no manuscrito, só que a troca acontece com um toque.
-- **Dois aceites ao mesmo tempo não duplicam o texto.** Se dois aparelhos aceitam a mesma sugestão sem rede, quando se encontram o texto fica com a troca uma vez só, igual nos dois. Se um aceitou e o outro recusou ao mesmo tempo, vale o aceite, e o cartão mostra quem aceitou.
+- **Sugestões de alteração, com aceitar e recusar.** Selecione um trecho, toque em "Comentários" para começar um comentário sobre ele, ligue "Sugerir outras palavras para o trecho" e escreva como ele deveria ficar (ou deixe vazio para sugerir apagar). No texto, as palavras de agora aparecem riscadas, com a proposta logo ao lado; no painel, o cartão mostra quem sugeriu e quando. Quem pode editar a nota aceita, e o texto muda na hora, ou recusa; quem sugeriu pode retirar a sugestão enquanto ninguém decidiu, e uma sugestão já decidida pode sair da lista. É a caneta vermelha da orientadora no manuscrito, só que a troca acontece com um toque.
+- **Dois aceites ao mesmo tempo não duplicam o texto.** Se dois aparelhos aceitam a mesma sugestão sem rede, o texto fica com a troca uma vez só, igual nos dois, assim que um deles abre a nota depois de se encontrarem. Se um aceitou e o outro recusou ao mesmo tempo, vale o aceite, e o cartão mostra quem aceitou.
 - **Sugestões viajam cifradas, como os comentários.** O servidor só repassa o pacote lacrado: não vê nem o trecho, nem a proposta, nem o nome de quem sugeriu.
 
 #### Limites conhecidos
@@ -24,6 +24,7 @@ com os nomes dos arquivos e das funções. Cada correção tem um teste que falh
 - Aceitar é recusado quando as palavras do trecho mudaram depois da sugestão (o aviso pede para reler a nota); a sugestão continua aberta para ser recusada ou refeita.
 - Um aceite por gravação: para aceitar várias sugestões, aceite uma de cada vez.
 - Um aparelho com a v0.9.97 não mostra as sugestões, mas o texto já aceito chega a ele como qualquer edição.
+- A troca repetida por dois aceites ao mesmo tempo é desfeita quando um aparelho que pode editar a nota a abre (ou lê), não só pela sincronização: até isso acontecer e a correção ser sincronizada, quem tem a nota só para leitura pode ver as duas cópias.
 
 ### Adicionado
 
@@ -31,7 +32,7 @@ com os nomes dos arquivos e das funções. Cada correção tem um teste que falh
 - `crates/qn-core/src/doc.rs`: `NoteDoc::replace_stretch` confere que o trecho ainda diz o que a sugestão citou, apaga, escreve a proposta e grava o registro assinado num único commit; `NoteDoc::drop_runs` apaga sequências de letras pelo id; `put_elements` passa a ser comum a `canvas_apply` e `replace_stretch`.
 - `crates/qn-core/src/comments.rs`: `CommentOp::{Suggest, Accept, Reject, Dismiss}`; `CommentsView::suggestions` e `text_changed`; conversas e sugestões são localizadas numa só chamada a `anchored_at` e listadas na ordem do texto (`reading_order`). `crates/qn-core/src/keyed.rs`: `split_edits` e `check_json` comuns a `edits_update`, `canvas_update` e `accept_update`.
 - Desktop: `apps/desktop/src/comments/SuggestionCard.tsx` (novo) e `people.tsx` (novo, autor, data e lugar, antes dentro do painel); `CommentsPanel` com o modo de sugestão, a lista única de conversas e sugestões (`listed`) e o aviso `onTextChanged`, com o qual o `DocEditor` relê a nota depois de um aceite; `marks.ts` risca o trecho de uma sugestão aberta e mostra a proposta como widget. Frases nos quatro idiomas (`comments.json`); a dica de "Esquecer versões antigas" fala também das sugestões.
-- Testes: 4 em `tests/comments.rs` (trocar com emoji, sugestão de apagar e um aceite por gravação, recusa quando as palavras mudaram e só o autor retira, dois aparelhos aceitando ao mesmo tempo); ponta a ponta `a_suggestion_accepted_on_two_devices_at_once_reads_once_everywhere` (duas contas, uma fora da rede); o teste de nada em claro confere que a proposta não chega legível ao servidor nem ao disco; 3 da janela, 1 das marcas e 1 do editor.
+- Testes: 4 em `tests/comments.rs` (trocar com emoji, sugestão de apagar e um aceite por gravação, recusa quando as palavras mudaram e só o autor retira, dois aparelhos aceitando ao mesmo tempo); ponta a ponta `a_suggestion_accepted_on_two_devices_at_once_reads_once_everywhere` (duas contas, uma fora da rede); o teste de nada em claro confere que a proposta não chega legível ao servidor nem ao disco; 7 da janela (entre eles: a proposta comparada com as palavras de agora, ao montar e ao enviar; quem decidiu com o mesmo nome de quem sugeriu; o nome do botão diz a proposta), 1 das marcas e 2 do editor (o resumo da nota acompanha um aceite no título; uma releitura que falha depois de um aceite oferece "Reler a nota").
 
 ## [v0.9.97] - 2026-12-14
 

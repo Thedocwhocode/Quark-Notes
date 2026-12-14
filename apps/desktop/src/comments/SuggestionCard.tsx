@@ -59,7 +59,7 @@ export function SuggestionCard({
         type="button"
         onClick={onPick}
         aria-pressed={active}
-        aria-label={t("comments:show_words", { quote: s.quote })}
+        aria-label={t("comments:show_suggestion", { quote: s.quote, text: s.text || t("comments:delete_words") })}
         style={{
           all: "unset",
           cursor: "pointer",

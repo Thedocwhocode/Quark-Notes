@@ -347,13 +347,20 @@ function suggestion(id: string, from: number, to: number, text: string, extra: P
   };
 }
 
+/** The panel over "um dois três", a comment started on "dois" and turned
+ * into a suggestion. */
+async function suggesting() {
+  const shown = show("um dois três", []);
+  await screen.findByShadowText(/Ainda não há comentários/);
+  act(() => shown.view.dispatch({ selection: { anchor: 3, head: 7 } }));
+  shown.ask(2);
+  fireEvent.click(await screen.findByShadowRole("switch", { name: "Sugerir outras palavras para o trecho" }));
+  return shown;
+}
+
 describe("suggested changes", () => {
   it("turns the draft into a suggestion that starts from the selected words", async () => {
-    const { api, view, ask } = show("um dois três", []);
-    await screen.findByShadowText(/Ainda não há comentários/);
-    act(() => view.dispatch({ selection: { anchor: 3, head: 7 } }));
-    ask(2);
-    fireEvent.click(await screen.findByShadowRole("switch", { name: "Sugerir outras palavras para o trecho" }));
+    const { api } = await suggesting();
     const field = await screen.findByShadowLabelText("Texto sugerido no lugar do trecho");
     expect((field as HTMLTextAreaElement).value).toBe("dois");
     // The same words would change nothing: not sent.
@@ -394,5 +401,47 @@ describe("suggested changes", () => {
     expect(screen.getByShadowText("Recusada · Você")).toBeTruthy();
     fireEvent.click(screen.getByShadowRole("button", { name: "Tirar da lista" }));
     await waitFor(() => expect(api.commentsApply).toHaveBeenCalledWith("n1", [{ op: "dismiss", id: "r" }], "v7"));
+  });
+
+  it("weighs the suggested words against the words as they read now", async () => {
+    const { api, view, onError } = await suggesting();
+    const field = await screen.findByShadowLabelText("Texto sugerido no lugar do trecho");
+    // Typed into meanwhile: the words now read "drois".
+    act(() => view.dispatch({ changes: { from: 4, insert: "r" } }));
+    fireEvent.input(field, { target: { value: "doi" } });
+    fireEvent.input(field, { target: { value: "dois" } });
+    // The old words are a change again: may be sent, and are.
+    fireEvent.click(screen.getByShadowRole("button", { name: "Sugerir" }));
+    await waitFor(() => expect(api.commentsApply).toHaveBeenCalledTimes(1));
+    const [, ops] = (api.commentsApply as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(ops).toEqual([expect.objectContaining({ op: "suggest", from: 3, to: 8, text: "dois", seen: "drois" })]);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("refuses at sending a suggestion the words came to read as", async () => {
+    const { api, view, onError } = await suggesting();
+    fireEvent.input(await screen.findByShadowLabelText("Texto sugerido no lugar do trecho"), { target: { value: "2" } });
+    // The words were changed to the same ones after the field last moved.
+    act(() => view.dispatch({ changes: { from: 3, to: 7, insert: "2" } }));
+    fireEvent.click(screen.getByShadowRole("button", { name: "Sugerir" }));
+    await waitFor(() => expect(onError).toHaveBeenCalledWith("As palavras sugeridas dizem o mesmo que o trecho agora."));
+    expect(api.commentsApply).not.toHaveBeenCalled();
+    // The draft stays for another try.
+    expect((screen.getByShadowLabelText("Texto sugerido no lugar do trecho") as HTMLTextAreaElement).value).toBe("2");
+  });
+
+  it("tells apart an author and a decider who go by the same name", async () => {
+    show("um dois três", [], {}, false, [
+      suggestion("s", 3, 3, "2", { name: "Ana", place: "gone", state: "accepted", decided_by: "cid", decided_name: "Ana" }),
+    ]);
+    fireEvent.click(await screen.findByShadowRole("switch", { name: "Mostrar 1 resolvido" }));
+    expect(await screen.findByShadowText("Ana · bia")).toBeTruthy();
+    expect(screen.getByShadowText("Aceita · Ana · cid")).toBeTruthy();
+  });
+
+  it("names the proposed words on the button that shows them", async () => {
+    show("um dois três", [], {}, false, [suggestion("s", 3, 7, "2"), suggestion("d", 8, 12, "", { quote: "três" })]);
+    expect(await screen.findByShadowRole("button", { name: "Mostrar no texto: dois, sugerido: 2" })).toBeTruthy();
+    expect(screen.getByShadowRole("button", { name: "Mostrar no texto: três, sugerido: Apagar o trecho" })).toBeTruthy();
   });
 });

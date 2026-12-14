@@ -28,6 +28,8 @@
   "resolve": "Resolve",
   "reopen": "Reopen",
   "show_words": "Show in the text: {{quote}}",
+  "show_suggestion": "Show in the text: {{quote}}, suggested: {{text}}",
+  "suggest_same": "The suggested words read as the passage does now.",
   "words_gone": "The selected passage was deleted; select another.",
   "suggest_switch": "Suggest other words for the passage",
   "suggest_label": "Suggested text in place of the passage",

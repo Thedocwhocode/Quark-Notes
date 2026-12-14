@@ -99,7 +99,7 @@ export function CommentsPanel({
   const [draft, setDraft] = useState("");
   // The draft suggests other words (with the words it would replace, to
   // tell when nothing would change) instead of commenting.
-  const [suggesting, setSuggesting] = useState<string | null>(null);
+  const [suggesting, setSuggesting] = useState(false);
   const [noSelection, setNoSelection] = useState(false);
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState<string | null>(null);
@@ -230,18 +230,15 @@ export function CommentsPanel({
   const cancelDraft = () => {
     setDrafting(false);
     setDraft("");
-    setSuggesting(null);
+    setSuggesting(false);
     getView()?.dispatch({ effects: setDraftMark.of(null) });
   };
 
   /** Turns the draft into a suggestion, its field starting from the
    * words it is about, or back into a comment. */
   const toggleSuggesting = (on: boolean) => {
-    const view = getView();
-    const range = view ? draftRange(view.state) : null;
-    const words = view && range ? view.state.sliceDoc(range.from, range.to) : "";
-    setSuggesting(on ? words : null);
-    setDraft(on ? words : "");
+    setSuggesting(on);
+    setDraft(on ? (draftWords(getView()) ?? "") : "");
   };
 
   /** Saves `ops` and shows the comments as they then stand. */
@@ -264,13 +261,16 @@ export function CommentsPanel({
    * now (they may have moved, or gone, while it was written). */
   const sendDraft = async () => {
     // Suggested words are sent as typed (spaces count); a comment trimmed.
-    const text = suggesting === null ? draft.trim() : draft;
+    const text = suggesting ? draft : draft.trim();
     if (!canSend) return;
     const ok = await change((_, view) => {
       const range = view ? draftRange(view.state) : null;
       if (!view || !range) throw new Error(t("comments:words_gone"));
       const seen = view.state.sliceDoc(range.from, range.to);
-      const op = suggesting === null ? "comment" : "suggest";
+      // The words may have changed while the suggestion was written: one
+      // that now reads as they do would change nothing.
+      if (suggesting && text === seen) throw new Error(t("comments:suggest_same"));
+      const op = suggesting ? "suggest" : "comment";
       return [{ op, id: newId(), from: range.from, to: range.to, text, seen }];
     });
     if (ok) cancelDraft();
@@ -288,7 +288,9 @@ export function CommentsPanel({
     if (at) view.dispatch({ selection: { anchor: at.from }, scrollIntoView: true });
   };
 
-  const canSend = suggesting === null ? draft.trim() !== "" : draft !== suggesting;
+  // A suggestion's field is compared with the words as the editor shows
+  // them now (they may have been typed into since it was started).
+  const canSend = suggesting ? draft !== draftWords(getView()) : draft.trim() !== "";
   const threads = data?.threads ?? [];
   const suggestions = data?.suggestions ?? [];
   const items = listed(threads, suggestions);
@@ -328,19 +330,19 @@ export function CommentsPanel({
             style={{ display: "flex", flexDirection: "column", gap: 8 }}
           >
             <Switch
-              checked={suggesting !== null}
+              checked={suggesting}
               onChange={toggleSuggesting}
               label={t("comments:suggest_switch")}
               disabled={busy}
             />
             <TextField
-              label={suggesting === null ? t("comments:draft_label") : t("comments:suggest_label")}
+              label={suggesting ? t("comments:suggest_label") : t("comments:draft_label")}
               value={draft}
               onValue={setDraft}
               multiline
               rows={3}
-              maxLength={suggesting === null ? MAX_COMMENT : MAX_SUGGESTED}
-              helperText={suggesting === null ? undefined : t("comments:suggest_hint")}
+              maxLength={suggesting ? MAX_SUGGESTED : MAX_COMMENT}
+              helperText={suggesting ? t("comments:suggest_hint") : undefined}
               autoFocus
               disabled={busy}
               data-testid="comment-draft"
@@ -350,7 +352,7 @@ export function CommentsPanel({
                 {t("comments:cancel")}
               </Button>
               <Button variant="filled" type="submit" disabled={!canSend || busy}>
-                {suggesting === null ? t("comments:send") : t("comments:suggest")}
+                {suggesting ? t("comments:suggest") : t("comments:send")}
               </Button>
             </div>
           </form>
@@ -398,6 +400,13 @@ export function CommentsPanel({
       </div>
     </aside>
   );
+}
+
+/** The words the comment being written is about, as `view` shows them
+ * now; null when there are none. */
+function draftWords(view: EditorView | null): string | null {
+  const range = view ? draftRange(view.state) : null;
+  return view && range ? view.state.sliceDoc(range.from, range.to) : null;
 }
 
 /** Threads and suggestions in one list, in reading order (those whose

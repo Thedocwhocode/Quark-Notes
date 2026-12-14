@@ -2164,7 +2164,9 @@ entregar em DOCX e em PDF.
    jeito. Aceitar troca o trecho e grava o registro do aceite num só commit
    (`NoteDoc::replace_stretch`), e só se o trecho ainda diz o que foi sugerido; quando dois
    aparelhos aceitam ao mesmo tempo, a leitura fica com a cópia do aparelho de menor número
-   e apaga as outras (`drop_double_accepts`), então o texto converge igual em todos. Um
+   e apaga as outras (`drop_double_accepts`, chamado por `read_note` num aparelho que pode
+   editar a nota), então o texto converge igual em todos depois que um desses aparelhos lê
+   a nota e sincroniza; antes disso, quem só lê pode ver as duas cópias. Um
    aceite vence uma recusa simultânea. Com isso, as quatro entregas da fase 17 estão
    feitas; falta só conferir o campo de sumário do DOCX num Word de verdade.
 

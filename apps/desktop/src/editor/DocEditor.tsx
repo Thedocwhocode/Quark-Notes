@@ -358,9 +358,15 @@ export function DocEditor({
   // failed read's error goes once a later read works, unless another
   // message took its place meanwhile.
   const syncFailure = useRef<string | null>(null);
-  useRemoteText(
+  const remote = useRemoteText(
     remoteVersion + accepted,
-    () => api.readNote(noteId),
+    // The note's summary may have changed with the text (an accepted
+    // suggestion in its title): the list takes it from the read.
+    () =>
+      api.readNote(noteId).then((content) => {
+        summaryRef.current(content.note);
+        return content;
+      }),
     viewRef,
     queueRef,
     baseRef,
@@ -497,6 +503,9 @@ export function DocEditor({
         readOnly={readOnly}
       />
       {recovery.stuck && <ReloadNotice onRetry={recovery.recover} />}
+      {/* The newest read failed (another device's change, or a suggestion
+          accepted here): the text shown may be older than the vault's. */}
+      {remote.behind && !recovery.stuck && <ReloadNotice stale onRetry={remote.retry} />}
       {/* Only once the text is in: before that the boxes would read as none. */}
       {tasksVersion !== undefined && loaded && (
         <NoteTasks noteId={noteId} version={tasksVersion + tasksMade} readText={readText} flush={afterFlush} />

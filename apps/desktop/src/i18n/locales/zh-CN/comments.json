@@ -27,6 +27,8 @@
   "resolve": "解决",
   "reopen": "重新打开",
   "show_words": "在正文中显示：{{quote}}",
+  "show_suggestion": "在正文中显示：{{quote}}，建议改为：{{text}}",
+  "suggest_same": "建议的文字与这段文字现在的内容相同。",
   "words_gone": "选中的文字已被删除，请重新选择。",
   "suggest_switch": "为这段文字建议其他措辞",
   "suggest_label": "建议替换这段文字的内容",

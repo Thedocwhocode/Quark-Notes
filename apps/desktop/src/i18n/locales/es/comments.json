@@ -28,6 +28,8 @@
   "resolve": "Resolver",
   "reopen": "Reabrir",
   "show_words": "Mostrar en el texto: {{quote}}",
+  "show_suggestion": "Mostrar en el texto: {{quote}}, sugerido: {{text}}",
+  "suggest_same": "Las palabras sugeridas dicen lo mismo que el fragmento ahora.",
   "words_gone": "El fragmento seleccionado se borró; selecciona otro.",
   "suggest_switch": "Sugerir otras palabras para el fragmento",
   "suggest_label": "Texto sugerido en lugar del fragmento",

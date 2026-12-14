@@ -47,7 +47,11 @@ export function namesTaken(view: Pick<CommentsView, "threads" | "suggestions">, 
     const key = name.toLowerCase();
     taken.set(key, (taken.get(key) ?? new Set()).add(by));
   };
-  const authors: Author[] = [...view.threads.flatMap((th) => th.comments), ...view.suggestions];
+  // Who decided on a suggestion is named on its card too.
+  const deciders: Author[] = view.suggestions
+    .filter((s) => s.decided_by)
+    .map((s) => ({ by: s.decided_by, name: s.decided_name, mine: s.decided_mine }));
+  const authors: Author[] = [...view.threads.flatMap((th) => th.comments), ...view.suggestions, ...deciders];
   for (const c of authors) if (!c.mine && c.name) add(c.name, c.by);
   if (myName) add(myName, "");
   return taken;
