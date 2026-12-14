@@ -18,7 +18,7 @@
 
 use std::collections::HashSet;
 
-use qn_store::NoteKind;
+use qn_store::{NoteKind, NoteRow};
 
 use crate::error::{CoreError, Result};
 use crate::workspace::{NoteSummary, Workspace};
@@ -71,10 +71,65 @@ pub fn is_note_id(s: &str) -> bool {
         })
 }
 
-/// `text` with every link replaced by `title(id)`, or by `missing` when
-/// the vault has no such note: what an export shows in place of the ids.
+/// `text` with every link outside code replaced by `title(id)`, or by
+/// `missing` when the vault has no such note: what an export and the
+/// notes list show in place of the ids. A link written inside code (a
+/// fenced block, or an inline span between backticks on one line) is an
+/// example of the syntax and stays as written, as the preview shows it.
 pub fn with_titles(text: &str, title: impl Fn(&str) -> Option<String>, missing: &str) -> String {
     let mut out = String::with_capacity(text.len());
+    let mut fences = crate::fences::Fences::default();
+    for line in text.split_inclusive('\n') {
+        if fences.prose(line) {
+            titles_outside_spans(line, &title, missing, &mut out);
+        } else {
+            out.push_str(line);
+        }
+    }
+    out
+}
+
+/// Writes `line` to `out` with its links titled, leaving each inline code
+/// span (a run of backticks up to the next run of the same length) as it
+/// is. A run with no closer on the line is plain text.
+fn titles_outside_spans(
+    line: &str,
+    title: &dyn Fn(&str) -> Option<String>,
+    missing: &str,
+    out: &mut String,
+) {
+    let mut rest = line;
+    while let Some(at) = rest.find('`') {
+        titles_in(&rest[..at], title, missing, out);
+        let run = rest[at..].bytes().take_while(|b| *b == b'`').count();
+        let after = &rest[at + run..];
+        let end = closing_run(after, run).map_or(run, |close| run + close);
+        out.push_str(&rest[at..at + end]);
+        rest = &rest[at + end..];
+    }
+    titles_in(rest, title, missing, out);
+}
+
+/// Where the first run of exactly `n` backticks in `s` ends, if any.
+fn closing_run(s: &str, n: usize) -> Option<usize> {
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] != b'`' {
+            i += 1;
+            continue;
+        }
+        let run = b[i..].iter().take_while(|c| **c == b'`').count();
+        if run == n {
+            return Some(i + run);
+        }
+        i += run;
+    }
+    None
+}
+
+/// Writes `text` (no code in it) to `out` with each link titled.
+fn titles_in(text: &str, title: &dyn Fn(&str) -> Option<String>, missing: &str, out: &mut String) {
     let mut rest = text;
     while let Some(at) = rest.find(LINK_OPEN) {
         out.push_str(&rest[..at]);
@@ -91,6 +146,22 @@ pub fn with_titles(text: &str, title: impl Fn(&str) -> Option<String>, missing: 
         }
     }
     out.push_str(rest);
+}
+
+/// `title` with a backslash before each mark Quarkdown reads as markup
+/// (emphasis, links, code, calls, headings, lists, math...), so a title
+/// such as "*importante*" reads in an export as the words the note list
+/// shows, not as emphasis. The engine reads a backslash before any ASCII
+/// punctuation as that character (engine/qd-engine/src/inline.rs).
+fn escape_markup(title: &str) -> String {
+    let mut out = String::with_capacity(title.len() + 8);
+    for c in title.chars() {
+        if c.is_ascii_punctuation() && !matches!(c, ',' | ';' | ':' | '?' | '\'' | '"' | '%' | '/')
+        {
+            out.push('\\');
+        }
+        out.push(c);
+    }
     out
 }
 
@@ -105,6 +176,15 @@ const MISSING: &str = "nota indisponível";
 const BACKFILLED: &str = "links_backfilled";
 /// How many notes' texts are read from the index at a time by the backfill.
 const BACKFILL_BATCH: usize = 500;
+
+/// A title as the `[[` menu compares it: lowercase, spaces collapsed.
+fn title_key(title: &str) -> String {
+    title
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
 
 impl Workspace {
     /// Indexes the links of note `id`, found in `text` (what its search
@@ -135,6 +215,24 @@ impl Workspace {
             }
         }
         Ok(out)
+    }
+
+    /// The note outside the trash titled `title` (case and runs of spaces
+    /// aside), other than the note `except`, when there is one. The `[[`
+    /// menu offers it in place of "create a note", however far down the
+    /// ranked search puts it, so a second note with the same title is never
+    /// made by mistake.
+    pub fn note_titled(&self, title: &str, except: &str) -> Result<Option<NoteSummary>> {
+        let wanted = title_key(title);
+        if wanted.is_empty() {
+            return Ok(None);
+        }
+        Ok(self
+            .store
+            .notes(None)?
+            .into_iter()
+            .find(|row| row.id != except && title_key(&row.title) == wanted)
+            .map(Into::into))
     }
 
     /// The notes outside the trash that link to note `id`, most recently
@@ -180,9 +278,21 @@ impl Workspace {
     }
 
     /// `text` with each link written as the title of the note it points to
-    /// (in or out of the trash), or as "nota indisponível": what a
-    /// manuscript's exports and word counts read.
+    /// (in or out of the trash), or as "nota indisponível": what the notes
+    /// list reads. Plain text: the title's characters as they are.
     pub(crate) fn titled_links(&self, text: String) -> String {
+        self.titles_for(text, false)
+    }
+
+    /// [`Self::titled_links`] for text that is read again as Quarkdown (a
+    /// manuscript's exports, PDF and word counts): each title is escaped,
+    /// so its characters stay characters and never become markup.
+    pub(crate) fn titled_links_markup(&self, text: String) -> String {
+        self.titles_for(text, true)
+    }
+
+    /// The links of `text` written as titles, escaped as markup or not.
+    fn titles_for(&self, text: String, markup: bool) -> String {
         if !text.contains(LINK_OPEN) {
             return text;
         }
@@ -191,9 +301,35 @@ impl Workspace {
                 .note(id)
                 .ok()
                 .filter(|row| row.kind.is_note())
-                .map(|row| row.title)
+                .map(|row| {
+                    if markup {
+                        escape_markup(&row.title)
+                    } else {
+                        row.title
+                    }
+                })
         };
         with_titles(&text, title, MISSING)
+    }
+
+    /// The title note `row` goes by in an invite: worked out from its own
+    /// text with every link read as "nota indisponível", never as the title
+    /// of the note it points to, which the person invited may not be given
+    /// (the list here shows the linked titles; see `Workspace::summarize`).
+    /// The person's device writes the titles of the notes it has once the
+    /// text arrives.
+    pub(crate) fn share_title(&self, row: &NoteRow) -> Result<String> {
+        if row.kind != NoteKind::Doc {
+            return Ok(row.title.clone());
+        }
+        // The search text of a text note is its text as written.
+        let texts = self.store.indexed_texts(std::slice::from_ref(&row.id))?;
+        match texts.into_iter().next() {
+            Some((_, _, body)) if body.contains(LINK_OPEN) => {
+                Ok(crate::workspace::title_and_excerpt(&with_titles(&body, |_| None, MISSING)).0)
+            }
+            _ => Ok(row.title.clone()),
+        }
     }
 
     /// Indexes the links of every note stored before links existed, once,
@@ -277,7 +413,6 @@ mod tests {
     }
 
     use crate::library::tests::ws;
-    use qn_store::NoteRow;
     use std::time::Instant;
 
     /// A text note holding `text`; gives its id.
@@ -323,9 +458,55 @@ mod tests {
             .find(|n| n.id == src)
             .unwrap();
         assert_eq!(row.title, "Sobre Método");
-        assert!(!row.excerpt.contains(LINK_OPEN), "{}", row.excerpt);
+        assert_eq!(row.excerpt, "Ver Método.");
         // The search text keeps the id: the link is still indexed.
-        assert_eq!(ids(w.backlinks(&target).unwrap()), vec![src]);
+        assert_eq!(ids(w.backlinks(&target).unwrap()), vec![src.clone()]);
+
+        // Renaming the target writes its new title in the note linking to
+        // it, which keeps its place in the list (it was not edited).
+        let before = w.store.note(&src).unwrap();
+        w.set_note_text(&target, "# Métodos mistos\n").unwrap();
+        let after = w.store.note(&src).unwrap();
+        assert_eq!(after.title, "Sobre Métodos mistos");
+        assert_eq!(after.excerpt, "Ver Métodos mistos.");
+        assert_eq!(after.updated_at, before.updated_at);
+        assert_eq!(
+            w.backlinks(&target).unwrap()[0].title,
+            "Sobre Métodos mistos"
+        );
+        // Only one step: the target's own list title is its own.
+        assert_eq!(w.store.note(&target).unwrap().title, "Métodos mistos");
+    }
+
+    #[test]
+    fn a_title_is_found_however_it_is_spaced_or_cased() {
+        let (_d, mut w) = ws();
+        let a = note(&mut w, "# Revisão  Sistemática\n");
+        let found =
+            |w: &Workspace, t: &str, except: &str| w.note_titled(t, except).unwrap().map(|n| n.id);
+        assert_eq!(found(&w, " revisão sistemática ", ""), Some(a.clone()));
+        // The open note is never its own match, nor is a note in the trash.
+        assert_eq!(found(&w, "Revisão Sistemática", &a), None);
+        w.trash_note(&a).unwrap();
+        assert_eq!(found(&w, "Revisão Sistemática", ""), None);
+        assert_eq!(found(&w, "   ", ""), None);
+    }
+
+    #[test]
+    fn an_invite_never_carries_a_linked_title() {
+        let (_d, mut w) = ws();
+        let private = note(&mut w, "# Diagnóstico reservado\n");
+        let src = note(
+            &mut w,
+            &format!("# Sobre {LINK_OPEN}{private}{LINK_CLOSE}\ntexto"),
+        );
+        let row = w.store.note(&src).unwrap();
+        // The list here reads the title; the invite reads none.
+        assert_eq!(row.title, "Sobre Diagnóstico reservado");
+        assert_eq!(w.share_title(&row).unwrap(), format!("Sobre {MISSING}"));
+        // A note without links goes by its title as it is.
+        let plain = w.store.note(&private).unwrap();
+        assert_eq!(w.share_title(&plain).unwrap(), "Diagnóstico reservado");
     }
 
     #[test]
@@ -440,6 +621,49 @@ mod tests {
         let section = note(&mut w, &format!("# Introdução\nComo em [[qn:{target}]]."));
         let (_, _, text) = w.section_note(&section);
         assert_eq!(text.unwrap(), "# Introdução\nComo em Método.");
+    }
+
+    #[test]
+    fn an_exported_title_stays_words_and_code_keeps_its_link() {
+        let (_d, mut w) = ws();
+        // A title with marks Quarkdown reads as markup: the export escapes
+        // them, so it reads as the words the notes list shows.
+        let target = note(&mut w, "# *importante* [ver]\n");
+        let link = format!("{LINK_OPEN}{target}{LINK_CLOSE}");
+        let section = note(
+            &mut w,
+            &format!("# Seção\nComo em {link}, escrito `{link}`.\n```\n{link}\n```\n"),
+        );
+        let (_, _, text) = w.section_note(&section);
+        assert_eq!(
+            text.unwrap(),
+            format!(
+                "# Seção\nComo em \\*importante\\* \\[ver\\], escrito `{link}`.\n```\n{link}\n```\n"
+            )
+        );
+        // The notes list keeps the title's own characters.
+        assert_eq!(
+            w.titled_links(format!("{link} e `{link}`")),
+            format!("*importante* [ver] e `{link}`")
+        );
+    }
+
+    #[test]
+    fn code_keeps_links_as_written() {
+        let title = |_: &str| Some("T".to_owned());
+        let l = format!("{LINK_OPEN}{A}{LINK_CLOSE}");
+        // Inline spans close only at a run of their own length; a run with
+        // no closer is plain text, and so is what follows it.
+        assert_eq!(
+            with_titles(&format!("``a ` {l}`` {l}"), title, "?"),
+            format!("``a ` {l}`` T")
+        );
+        assert_eq!(with_titles(&format!("` {l}"), title, "?"), "` T");
+        // A fenced block (here a tilde one) is code to its own closer.
+        assert_eq!(
+            with_titles(&format!("{l}\n~~~\n{l}\n```\n{l}\n~~~\n{l}"), title, "?"),
+            format!("T\n~~~\n{l}\n```\n{l}\n~~~\nT")
+        );
     }
 
     #[test]

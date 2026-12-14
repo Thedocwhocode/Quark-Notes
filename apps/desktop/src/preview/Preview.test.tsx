@@ -72,6 +72,19 @@ describe("note links", () => {
     expect(links[1].classList.contains("qn-note-link-missing")).toBe(true);
     expect(root.querySelector("p")!.textContent).toBe("Veja Método e nota que você não tem.");
     expect(root.querySelector("code")!.textContent).toBe(`[[qn:${A}]]`);
+    // Without a way to open notes, no link is focusable.
+    expect(links.every((a) => !a.hasAttribute("href"))).toBe(true);
+  });
+
+  it("leaves text already inside a link alone, and makes only notes the vault has focusable", async () => {
+    const root = document.createElement("div");
+    root.innerHTML = `<p><a href="https://exemplo.org">[[qn:${A}]]</a> [[qn:${A}]] [[qn:${B}]]</p>`;
+    const titles = linkTitleCache(async (ids) => ids.filter((id) => id === A).map((id) => note(id, "Método")));
+    showNoteLinks(root, { titles, missing: "?", untitled: "Sem título", open: vi.fn() }, () => true);
+    await vi.waitFor(() => expect(root.querySelector("a.qn-note-link")?.textContent).toBe("Método"));
+    expect(root.querySelector("a:not(.qn-note-link)")!.textContent).toBe(`[[qn:${A}]]`);
+    const links = [...root.querySelectorAll<HTMLAnchorElement>("a.qn-note-link")];
+    expect(links.map((a) => a.getAttribute("href"))).toEqual(["#", null]);
   });
 
   it("opens a linked note on click instead of jumping", async () => {
@@ -93,5 +106,24 @@ describe("note links", () => {
     root.querySelector("a.qn-note-link")!.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true }));
     expect(open).toHaveBeenCalledWith(A);
     expect(onJump).not.toHaveBeenCalled();
+  });
+
+  it("shows the words for a missing note again when the language changes", async () => {
+    const rendered: Rendered = {
+      html: `<article class="qd-doc"><p data-src="0-48">Veja [[qn:${B}]]</p></article>`,
+      css: "",
+      meta: {},
+      outline: [],
+      diagnostics: [],
+    };
+    const titles = linkTitleCache(async () => []);
+    const shown = (missing: string) => (
+      <Preview rendered={rendered} source={`Veja [[qn:${B}]]`} links={{ titles, missing, untitled: "-" }} />
+    );
+    const { getByTestId, rerender } = render(shown("nota que você não tem"));
+    const root = getByTestId("preview").shadowRoot!;
+    await vi.waitFor(() => expect(root.querySelector("a.qn-note-link")?.textContent).toBe("nota que você não tem"));
+    rerender(shown("a note you don't have"));
+    await vi.waitFor(() => expect(root.querySelector("a.qn-note-link")?.textContent).toBe("a note you don't have"));
   });
 });

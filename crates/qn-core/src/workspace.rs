@@ -1604,7 +1604,9 @@ impl Workspace {
     }
 
     /// Recomputes a note's title, excerpt and search text. `touch` marks it
-    /// as changed now; without it, it keeps its place in the list.
+    /// as changed now; without it, it keeps its place in the list. When a
+    /// text note's title changes, the notes that link to it write its new
+    /// title in their own title and excerpt too (see `retitle_linkers`).
     pub(crate) fn summarize(&mut self, id: &str, touch: bool) -> Result<NoteSummary> {
         #[cfg(test)]
         if std::mem::take(&mut self.fail_summarize) {
@@ -1619,14 +1621,7 @@ impl Workspace {
         let (title, excerpt, index_body) = match row.kind {
             NoteKind::Doc => {
                 let body = self.doc(id)?.text();
-                // In the list, a link reads as the title of the note it
-                // points to (as it is now), not as an id; the search text
-                // keeps the id, which the link index reads.
-                let (t, e) = if body.contains(crate::links::LINK_OPEN) {
-                    title_and_excerpt(&self.titled_links(body.clone()))
-                } else {
-                    title_and_excerpt(&body)
-                };
+                let (t, e) = self.doc_summary(&body);
                 (t, e, body)
             }
             NoteKind::Canvas => {
@@ -1672,22 +1667,85 @@ impl Workspace {
             // its tasks, never the document.
             NoteKind::Tasks => (String::new(), String::new(), String::new()),
         };
+        let retitled = row.title != title;
         row.title = title;
         row.excerpt = excerpt;
         if touch {
             row.updated_at = now_ms();
         }
-        self.store.put_note(&row)?;
         if row.kind.is_note() {
-            self.store.index_text(id, &row.title, &index_body)?;
-            self.index_links(id, &index_body)?;
-            self.store
-                .set_text_hash(id, &qn_semantic::chunk::text_hash(&row.title, &index_body))?;
+            self.store_note_text(&row, &index_body)?;
+            if retitled {
+                self.retitle_linkers(id);
+            }
         } else {
+            self.store.put_note(&row)?;
             // Conversations, memories and the task list are never searched.
             self.store.unindex(id)?;
         }
         Ok(row.into())
+    }
+
+    /// A text note's title and excerpt from its text. In the list, a link
+    /// reads as the title of the note it points to (as it is now), not as
+    /// an id; the search text keeps the id, which the link index reads.
+    fn doc_summary(&self, body: &str) -> (String, String) {
+        if body.contains(crate::links::LINK_OPEN) {
+            title_and_excerpt(&self.titled_links(body.to_owned()))
+        } else {
+            title_and_excerpt(body)
+        }
+    }
+
+    /// Stores note `row` (a note, not a conversation or a memory) with its
+    /// search text `index_body`: the word index, its links and the
+    /// fingerprint its passages are checked against.
+    fn store_note_text(&self, row: &NoteRow, index_body: &str) -> Result<()> {
+        self.store.put_note(row)?;
+        self.store.index_text(&row.id, &row.title, index_body)?;
+        self.index_links(&row.id, index_body)?;
+        self.store.set_text_hash(
+            &row.id,
+            &qn_semantic::chunk::text_hash(&row.title, index_body),
+        )?;
+        Ok(())
+    }
+
+    /// Writes again the title and excerpt of each text note that links to
+    /// note `id`, after its title changed, from the text already kept (no
+    /// note is opened), keeping their place in the list: nothing in them
+    /// was edited. One step only, so two notes naming each other in their
+    /// titles never chase each other. Best effort: the change to `id` is
+    /// kept either way, and a note not redone now shows the new title
+    /// after its next change.
+    fn retitle_linkers(&self, id: &str) {
+        let redo = || -> Result<()> {
+            let linkers: Vec<String> = self
+                .store
+                .links_to(id)?
+                .into_iter()
+                .filter(|src| src != id)
+                .collect();
+            // In batches, as the backfill reads them (`crate::links`).
+            for batch in linkers.chunks(500) {
+                for (src, _, body) in self.store.indexed_texts(batch)? {
+                    let mut row = self.store.note(&src)?;
+                    if row.kind != NoteKind::Doc {
+                        continue;
+                    }
+                    let (title, excerpt) = self.doc_summary(&body);
+                    if title != row.title || excerpt != row.excerpt {
+                        row.title = title;
+                        row.excerpt = excerpt;
+                        self.store_note_text(&row, &body)?;
+                    }
+                }
+            }
+            Ok(())
+        };
+        if let Err(e) = redo() {
+            eprintln!("could not write a renamed note's title where it is linked: {e}");
+        }
     }
 
     /// Whether this vault ever synced to a server. Paused sync counts: its
@@ -2411,7 +2469,7 @@ pub(crate) fn full_title(body: &str) -> String {
 /// of the plain text after it, skipping code, formula and math blocks
 /// (each closed only by its own kind of fence), block calls and table
 /// rules.
-fn title_and_excerpt(body: &str) -> (String, String) {
+pub(crate) fn title_and_excerpt(body: &str) -> (String, String) {
     let mut lines = body.lines().map(str::trim).filter(|l| !l.is_empty());
     lines.next();
     let title: String = full_title(body).chars().take(120).collect();

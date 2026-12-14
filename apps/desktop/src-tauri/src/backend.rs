@@ -468,6 +468,12 @@ impl Backend {
         self.with(|ws| ws.link_titles(ids))
     }
 
+    /// The note titled `title` (case and spaces aside) other than `except`,
+    /// if any: the `[[` menu offers it in place of making a new one.
+    pub fn note_titled(&self, title: &str, except: &str) -> CmdResult<Option<NoteSummary>> {
+        self.with(|ws| ws.note_titled(title, except))
+    }
+
     /// A note's summary, text and the version the editor sends back with its edits.
     pub fn read_note(&self, id: &str) -> CmdResult<NoteContent> {
         self.with(|ws| ws.read_note(id))

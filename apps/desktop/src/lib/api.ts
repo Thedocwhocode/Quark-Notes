@@ -185,6 +185,8 @@ export const api = {
     invoke<NoteSummary>("note_create_linked", { from, title }),
   /** The linked notes this vault has, by id (500 at most); an id it lacks is left out. */
   noteLinkTitles: (ids: string[]) => invoke<NoteSummary[]>("note_link_titles", { ids }),
+  /** The note titled `title` (case and spaces aside) other than `except`, or null. */
+  noteTitled: (title: string, except: string) => invoke<NoteSummary | null>("note_titled", { title, except }),
   readNote: (id: string) => invoke<NoteContent>("note_read", { id }),
   /** The note beside what the sync server would receive for it, sealed and checked by the real path; nothing is sent. */
   notePlayground: (id: string) => invoke<Playground>("note_playground", { id }),

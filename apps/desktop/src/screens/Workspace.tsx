@@ -722,7 +722,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         }
         onReferenceMade={() => void loadNotesRef.current()}
         tasksVersion={listVersion}
-        onOpenNote={(id) => void openFromAll(id)}
+        onOpenNote={(id, trashed) => void openFromAll(id, trashed)}
         attach={
           <>
             <CoverButton noteId={n.id} readOnly={!!readOnly[n.id]} onChanged={coversChanged} />
@@ -768,10 +768,12 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
     }
   }
 
-  // Opens note `id` from all notes; true when it opened. Picking another
-  // note or place meanwhile wins (the answer is then false).
-  function openFromAll(id: string): Promise<boolean> {
-    const all: Place = { kind: "all" };
+  // Opens note `id` from all notes (or from the trash, for a `trashed`
+  // one: a link can point to a note that was trashed since); true when it
+  // opened. Picking another note or place meanwhile wins (the answer is
+  // then false).
+  function openFromAll(id: string, trashed = false): Promise<boolean> {
+    const all: Place = trashed ? { kind: "trash" } : { kind: "all" };
     const was = selectedRef.current;
     go(all);
     return loadNotes(all).then((listed) => {

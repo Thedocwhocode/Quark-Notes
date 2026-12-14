@@ -8,7 +8,7 @@ import katexCss from "katex/dist/katex.min.css?inline";
 import { DOC_CSS } from "./docStyles";
 import type { Rendered } from "../lib/types";
 import { byteToUtf16 } from "../lib/offsets";
-import { findLinks, linkLabel, type LinkTitleCache } from "../editor/noteLinks";
+import { findLinks, linkLabel, type LinkTitle, type LinkTitleCache } from "../editor/noteLinks";
 
 /** The engine's HTML with scripts, styles, frames, forms and `srcset` taken out; keeps
  * the `data-*` attributes the preview reads. */
@@ -64,11 +64,21 @@ export interface PreviewLinks {
  * titles arrive.
  */
 export function showNoteLinks(root: HTMLElement, links: PreviewLinks, current: () => boolean): void {
+  // A note the vault has gets an href, which puts the link in the Tab order
+  // and lets Enter open it (the click handler reads `data-note` first); a
+  // note it lacks, or one not read yet, is muted text with no href.
+  const mark = (a: HTMLAnchorElement, title: LinkTitle | undefined) => {
+    a.classList.toggle("qn-note-link-missing", title === null);
+    if (title != null && links.open) a.setAttribute("href", "#");
+    else a.removeAttribute("href");
+  };
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const found: { node: Text; at: ReturnType<typeof findLinks> }[] = [];
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
     const node = n as Text;
-    if (!node.data.includes("[[qn:") || node.parentElement?.closest("code, pre")) continue;
+    // Code shows the link as written, and text already inside a link
+    // (a link's own label) is never made a second, nested link.
+    if (!node.data.includes("[[qn:") || node.parentElement?.closest("code, pre, a")) continue;
     const at = findLinks(node.data);
     if (at.length) found.push({ node, at });
   }
@@ -83,7 +93,7 @@ export function showNoteLinks(root: HTMLElement, links: PreviewLinks, current: (
       a.dataset.note = link.id;
       const title = links.titles.get(link.id);
       a.textContent = title === undefined ? node.data.slice(link.from, link.to) : linkLabel(title, links.untitled, links.missing);
-      a.classList.toggle("qn-note-link-missing", title === null);
+      mark(a, title);
       anchors.push(a);
       parts.append(a);
       last = link.to;
@@ -96,7 +106,7 @@ export function showNoteLinks(root: HTMLElement, links: PreviewLinks, current: (
     for (const a of anchors) {
       const title = titles.get(a.dataset.note ?? "") ?? null;
       a.textContent = linkLabel(title, links.untitled, links.missing);
-      a.classList.toggle("qn-note-link-missing", title === null);
+      mark(a, title);
     }
   };
   links.titles.titles(anchors.map((a) => a.dataset.note ?? "")).then(
@@ -172,7 +182,7 @@ export function Preview({ rendered, source, onJump, cursor, links }: PreviewProp
     typesetMath(body.current);
     const round = ++shown.current;
     if (linksRef.current) showNoteLinks(body.current, linksRef.current, () => round === shown.current);
-  }, [rendered, links?.round]);
+  }, [rendered, links?.round, links?.missing, links?.untitled]);
 
   // Follow the editor: bring the block under the cursor into view.
   useEffect(() => {

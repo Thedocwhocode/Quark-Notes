@@ -64,24 +64,51 @@ export function linkLabel(title: LinkTitle, untitled: string, missing: string): 
  */
 export function linkTitleCache(lookup: (ids: string[]) => Promise<NoteSummary[]>) {
   const known = new Map<string, LinkTitle>();
+  // The linked notes read as being in the trash (they open from there).
+  const trashed = new Set<string>();
+  // Goes up at each `forget`: a lookup asked before it answers for an older
+  // state of the vault, so its titles are returned but never kept.
+  let generation = 0;
+  const keep = (note: NoteSummary) => {
+    known.set(note.id, note.title);
+    if (note.trashed) trashed.add(note.id);
+    else trashed.delete(note.id);
+  };
   return {
     /** The title already read for `id`, or undefined when it was not asked yet. */
     get: (id: string): LinkTitle | undefined => known.get(id),
+    /** Whether the linked note `id` was read as being in the trash. */
+    isTrashed: (id: string): boolean => trashed.has(id),
     /** Reads the titles of `ids` not read yet (in batches the vault accepts) and returns all of them. */
     async titles(ids: string[]): Promise<Map<string, LinkTitle>> {
-      const missing = [...new Set(ids)].filter((id) => !known.has(id));
+      const asked = generation;
+      const read = new Map<string, LinkTitle>();
+      for (const id of ids) {
+        const title = known.get(id);
+        if (title !== undefined) read.set(id, title);
+      }
+      const missing = [...new Set(ids)].filter((id) => !read.has(id));
       for (let i = 0; i < missing.length; i += MAX_LOOKUP) {
         const batch = missing.slice(i, i + MAX_LOOKUP);
-        const rows = await lookup(batch);
-        const byId = new Map(rows.map((r) => [r.id, r.title]));
-        for (const id of batch) known.set(id, byId.get(id) ?? null);
+        const rows = new Map((await lookup(batch)).map((r) => [r.id, r]));
+        for (const id of batch) {
+          const row = rows.get(id);
+          read.set(id, row ? row.title : null);
+          if (asked !== generation) continue;
+          if (row) keep(row);
+          else known.set(id, null);
+        }
       }
-      return new Map(ids.map((id) => [id, known.get(id) ?? null]));
+      return new Map(ids.map((id) => [id, read.get(id) ?? null]));
     },
-    /** Keeps a title learned another way (a note just made from a link). */
-    remember: (id: string, title: string) => known.set(id, title),
+    /** Keeps a note learned another way (picked in the `[[` menu, or just made from a link). */
+    remember: keep,
     /** Forgets every title, so the next read asks the vault again. */
-    forget: () => known.clear(),
+    forget: () => {
+      known.clear();
+      trashed.clear();
+      generation += 1;
+    },
   };
 }
 
@@ -91,6 +118,8 @@ export type LinkTitleCache = ReturnType<typeof linkTitleCache>;
 export interface NoteLinkDeps {
   /** The vault's search (local), best first. */
   search: (query: string) => Promise<NoteSummary[]>;
+  /** The note titled exactly `title` (case and spaces aside) other than the open one, or null. */
+  titled: (title: string) => Promise<NoteSummary | null>;
   /** Makes a new note titled `title` (in the open note's folder) and returns it. */
   create: (title: string) => Promise<NoteSummary>;
   /** The titles of linked notes. */
@@ -116,11 +145,12 @@ function putLink(view: EditorView, from: number, to: number, id: string) {
 }
 
 /**
- * The completion source for `[[`: the notes whose titles or text match
- * what was typed after it (asked of the local vault after a short pause),
- * then "Criar nota" when none is titled exactly that. Nothing is offered
- * for a locked note, before anything is typed, or for a link already
- * written out as `[[qn:`.
+ * The completion source for `[[`: the note titled exactly what was typed
+ * after it (whatever its rank in the search), then the notes whose titles
+ * or text match it (asked of the local vault after a short pause), then
+ * "Criar nota" when no note has that title. Nothing is offered for a
+ * locked note, before anything is typed, or for a link already written
+ * out as `[[qn:`.
  */
 export function noteLinkSource(deps: NoteLinkDeps) {
   return async (ctx: CompletionContext): Promise<CompletionResult | null> => {
@@ -134,8 +164,11 @@ export function noteLinkSource(deps: NoteLinkDeps) {
     await new Promise((done) => setTimeout(done, deps.pause ?? PAUSE_MS));
     if (ctx.aborted) return null;
     let notes: NoteSummary[];
+    let same: NoteSummary | null;
     try {
-      notes = await deps.search(title);
+      // The ranked search shows a few notes; the exact title is asked on
+      // its own, so a note further down is never made a second time.
+      [notes, same] = await Promise.all([deps.search(title), deps.titled(title)]);
     } catch {
       // The vault could not be searched (locked, say): no menu at all, so
       // nothing claims the note does not exist.
@@ -144,21 +177,19 @@ export function noteLinkSource(deps: NoteLinkDeps) {
     if (ctx.aborted) return null;
     const seen = new Set([deps.self]);
     const offers: Completion[] = [];
-    for (const note of notes) {
+    for (const note of same ? [same, ...notes] : notes) {
       if (seen.has(note.id) || offers.length >= MAX_OFFERS) continue;
       seen.add(note.id);
       offers.push({
         label: note.title || deps.t("editor:link_untitled"),
         detail: deps.t("editor:link_detail"),
         apply: (view, _c, from, to) => {
-          deps.titles.remember(note.id, note.title);
+          deps.titles.remember(note);
           putLink(view, from, to, note.id);
         },
       });
     }
-    // The open note's own title does not count: it is never offered.
-    const exact = notes.some((n) => n.id !== deps.self && n.title.trim().toLowerCase() === title.toLowerCase());
-    if (!exact) {
+    if (!same) {
       offers.push({
         label: title,
         displayLabel: deps.t("editor:link_create", { title }),
@@ -169,14 +200,22 @@ export function noteLinkSource(deps: NoteLinkDeps) {
   };
 }
 
+/** The `[[title` written at `from`, to the end of its run on the line (more typing lengthens it). */
+function typedAt(state: EditorState, from: number): string {
+  const rest = state.sliceDoc(from, state.doc.lineAt(from).to);
+  return /^\[\[[^[\]\n]*/.exec(rest)?.[0] ?? "";
+}
+
 /**
  * Makes a note titled `title` and links it in place of the `[[title` typed
- * at `from..to`, when that text is still there and the note can be edited.
- * Otherwise the new note is kept (the list shows it) and the text is left
- * as it is, so nothing is written over what the person typed meanwhile.
+ * at `from..to`, when that text is still there, nothing was typed onto its
+ * end, and the note can be edited. Otherwise the new note is kept (the list
+ * shows it) and the text is left as it is, so nothing is written over what
+ * the person typed meanwhile.
  */
 async function createAndLink(view: EditorView, from: number, to: number, title: string, deps: NoteLinkDeps) {
   const typed = view.state.sliceDoc(from, to);
+  const run = typedAt(view.state, from);
   let note: NoteSummary;
   try {
     note = await deps.create(title);
@@ -184,19 +223,20 @@ async function createAndLink(view: EditorView, from: number, to: number, title: 
     deps.failed?.(e);
     return;
   }
-  deps.titles.remember(note.id, note.title);
+  deps.titles.remember(note);
   deps.made?.(note);
-  if (!view.state.readOnly && view.state.sliceDoc(from, to) === typed) putLink(view, from, to, note.id);
+  const same = view.state.sliceDoc(from, to) === typed && typedAt(view.state, from) === run;
+  if (!view.state.readOnly && same) putLink(view, from, to, note.id);
 }
 
-/** The titles the editor has, sent in when a lookup comes back. */
-const titlesRead = StateEffect.define<null>();
+/** Draws the links again: titles came back, or the words for a missing or untitled note changed (the language). */
+export const redrawLinks = StateEffect.define<null>();
 
 /** Asks the editor to read every link's title again (another device may have renamed one). */
 export const forgetLinkTitles = StateEffect.define<null>();
 
 /** Whether `u` brought in titles or asked for them to be forgotten: the links are drawn again. */
-function titlesChanged(u: ViewUpdate, effect: typeof titlesRead | typeof forgetLinkTitles): boolean {
+function titlesChanged(u: ViewUpdate, effect: typeof redrawLinks | typeof forgetLinkTitles): boolean {
   return u.transactions.some((t) => t.effects.some((e) => e.is(effect)));
 }
 
@@ -244,6 +284,9 @@ function linkDecorations(deps: Pick<NoteLinkDeps, "titles" | "open" | "t">) {
       decorations: DecorationSet;
       // Ids asked for and not answered yet; never asked twice meanwhile.
       asking = new Set<string>();
+      // Goes up when the titles are forgotten: a lookup asked before then
+      // must not clear what a newer one is still asking for.
+      round = 0;
       constructor(readonly view: EditorView) {
         this.decorations = this.build();
       }
@@ -254,8 +297,9 @@ function linkDecorations(deps: Pick<NoteLinkDeps, "titles" | "open" | "t">) {
         if (forgot) {
           deps.titles.forget();
           this.asking.clear();
+          this.round += 1;
         }
-        if (u.docChanged || u.viewportChanged || u.selectionSet || forgot || titlesChanged(u, titlesRead))
+        if (u.docChanged || u.viewportChanged || u.selectionSet || forgot || titlesChanged(u, redrawLinks))
           this.decorations = this.build();
       }
       destroy() {
@@ -286,10 +330,11 @@ function linkDecorations(deps: Pick<NoteLinkDeps, "titles" | "open" | "t">) {
       }
       read(ids: string[]) {
         for (const id of ids) this.asking.add(id);
+        const round = this.round;
         deps.titles.titles(ids).then(
           () => {
-            for (const id of ids) this.asking.delete(id);
-            if (!this.gone) this.view.dispatch({ effects: titlesRead.of(null) });
+            if (round === this.round) for (const id of ids) this.asking.delete(id);
+            if (!this.gone) this.view.dispatch({ effects: redrawLinks.of(null) });
           },
           // The vault could not be read (locked, say): the links keep their
           // own text, and are not asked for again until the titles are forgotten.

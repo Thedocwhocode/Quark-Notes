@@ -58,7 +58,7 @@ import { ReloadNotice } from "../components/ReloadNotice";
 import { errorText } from "../lib/api";
 import { citeIdSource, citeRange, type CiteAsk } from "./citeById";
 import { CiteIdDialog } from "./CiteIdDialog";
-import { forgetLinkTitles, linkTitleCache, noteLinkSource, noteLinks } from "./noteLinks";
+import { forgetLinkTitles, linkTitleCache, noteLinkSource, noteLinks, redrawLinks } from "./noteLinks";
 import { CommentsPanel } from "../comments/CommentsPanel";
 import { commentMarks } from "../comments/marks";
 import { getLocale, useT, type I18n } from "../i18n";
@@ -104,9 +104,10 @@ export interface DocEditorProps {
   /**
    * Opens another note by its id. With it, the toolbar has "Conferir
    * referências", whose results open the cited references' notes, and a
-   * `[[` link's title opens the note it points to.
+   * `[[` link's title opens the note it points to (`trashed` when that
+   * note was read as being in the trash, so it opens from there).
    */
-  onOpenNote?: (id: string) => void;
+  onOpenNote?: (id: string, trashed?: boolean) => void;
 }
 
 /** The editor's own phrases, swapped in place when the language changes. */
@@ -279,7 +280,7 @@ export function DocEditor({
             commentMarks,
             noteLinks({
               titles: linkTitles,
-              open: (id) => openRef.current?.(id),
+              open: (id) => openRef.current?.(id, linkTitles.isTrashed(id)),
               t: (key, vars) => i18nRef.current.t(key, vars),
             }),
             autocompletion({
@@ -293,6 +294,7 @@ export function DocEditor({
                 }),
                 noteLinkSource({
                   search: (query) => api.search(query).then((hits) => hits.map((h) => h.note)),
+                  titled: (title) => api.noteTitled(title, noteId),
                   create: (title) => api.createLinkedNote(noteId, title),
                   titles: linkTitles,
                   self: noteId,
@@ -438,7 +440,8 @@ export function DocEditor({
 
   useEffect(() => {
     viewRef.current?.dispatch({
-      effects: phrases.current.reconfigure(editorPhrases(t)),
+      // The links' words for a missing or untitled note change with the language too.
+      effects: [phrases.current.reconfigure(editorPhrases(t)), redrawLinks.of(null)],
     });
   }, [t, loaded]);
 
@@ -579,7 +582,7 @@ export function DocEditor({
                 titles: linkTitles,
                 missing: t("editor:link_missing"),
                 untitled: t("editor:link_untitled"),
-                open: onOpenNote,
+                open: onOpenNote && ((id) => onOpenNote(id, linkTitles.isTrashed(id))),
                 round: linkRound,
               }}
             />
