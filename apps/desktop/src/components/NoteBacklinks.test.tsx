@@ -31,18 +31,26 @@ const referrer = (id: string, title: string, before: string, mark: string, after
 const found = (notes: Referrer[], total = notes.length): Referrers => ({ notes, total });
 
 /** The panel of note "alvo" at the given vault version and title; with
- * `onLink`, as in a note that can be edited. */
-const panel = (api: Api, onOpenNote: (id: string) => void, version = 0, title = "Alvo", onLink?: (id: string) => boolean) => (
+ * `onLink`, as in a note that can be edited, and `readText`, the text on
+ * its screen. */
+const panel = (
+  api: Api,
+  onOpenNote: (id: string) => void,
+  version = 0,
+  title = "Alvo",
+  onLink?: (id: string) => boolean,
+  readText?: () => string,
+) => (
   <ApiContext.Provider value={api}>
-    <NoteBacklinks noteId="alvo" version={version} title={title} onOpenNote={onOpenNote} onLink={onLink} />
+    <NoteBacklinks noteId="alvo" version={version} title={title} onOpenNote={onOpenNote} onLink={onLink} readText={readText} />
   </ApiContext.Provider>
 );
 
 /** Shows the panel of note "alvo", answering with the given calls; semantic
  * search is off unless `noteRelated` is given. */
-function show(extra: Partial<Api>, onOpenNote = vi.fn(), onLink?: (id: string) => boolean) {
+function show(extra: Partial<Api>, onOpenNote = vi.fn(), onLink?: (id: string) => boolean, readText?: () => string) {
   const api = fakeApi({ noteRelated: vi.fn(() => Promise.resolve(null)), ...extra });
-  const { rerender } = render(panel(api, onOpenNote, 0, "Alvo", onLink));
+  const { rerender } = render(panel(api, onOpenNote, 0, "Alvo", onLink, readText));
   return { onOpenNote, api, rerender };
 }
 
@@ -180,7 +188,7 @@ describe("note references panel", () => {
   it("says semantic search is off when it is", async () => {
     show(nothing);
     fireEvent.click(await screen.findByShadowRole("button", { name: "Mostrar as referências" }));
-    expect(await screen.findByShadowText("Ligue a busca por sentido para ver as notas parecidas com esta.")).toBeTruthy();
+    expect(await screen.findByShadowText("A busca por sentido está desligada, ou o modelo ainda não está pronto (carregando, ou com falha). Quando funcionar, as notas parecidas com esta aparecem aqui.")).toBeTruthy();
   });
 
   it("links a suggested note at the cursor, sets another aside and opens a third", async () => {
@@ -197,12 +205,12 @@ describe("note references panel", () => {
     );
     fireEvent.click(await screen.findByShadowRole("button", { name: "Mostrar as referências" }));
     expect(await screen.findByShadowText("Trecho de Diuréticos")).toBeTruthy();
-    fireEvent.click(screen.getByShadowRole("button", { name: 'Pôr um link para "Diuréticos" no cursor' }));
+    fireEvent.click(screen.getByShadowRole("button", { name: 'Ligar: pôr um link para "Diuréticos" no cursor' }));
     expect(onLink).toHaveBeenCalledWith("a");
     expect(screen.getByShadowText('O link para "Diuréticos" entrou no cursor.')).toBeTruthy();
     expect(screen.queryByShadowText("Trecho de Diuréticos")).toBeNull();
     // A note with no title is named as one.
-    fireEvent.click(screen.getByShadowRole("button", { name: 'Não sugerir mais "Nota sem título" para esta nota' }));
+    fireEvent.click(screen.getByShadowRole("button", { name: 'Dispensar: não sugerir mais "Nota sem título" para esta nota' }));
     await waitFor(() => expect(noteRelatedDismiss).toHaveBeenCalledWith("alvo", "b"));
     await waitFor(() => expect(screen.queryByShadowRole("button", { name: 'Abrir a nota "Nota sem título"' })).toBeNull());
     fireEvent.click(screen.getByShadowRole("button", { name: 'Abrir a nota "Rins"' }));
@@ -212,8 +220,8 @@ describe("note references panel", () => {
   it("only offers to set a suggestion aside in a note that cannot be edited", async () => {
     show({ ...nothing, noteRelated: vi.fn(() => Promise.resolve(alike(["a", "Diuréticos"]))) });
     fireEvent.click(await screen.findByShadowRole("button", { name: "Mostrar as referências" }));
-    expect(await screen.findByShadowRole("button", { name: 'Não sugerir mais "Diuréticos" para esta nota' })).toBeTruthy();
-    expect(screen.queryByShadowRole("button", { name: /Pôr um link/ })).toBeNull();
+    expect(await screen.findByShadowRole("button", { name: 'Dispensar: não sugerir mais "Diuréticos" para esta nota' })).toBeTruthy();
+    expect(screen.queryByShadowRole("button", { name: /Ligar: pôr um link/ })).toBeNull();
   });
 
   it("keeps a suggestion that could not be set aside, and says why", async () => {
@@ -223,7 +231,7 @@ describe("note references panel", () => {
       noteRelatedDismiss: vi.fn(() => Promise.reject({ code: "io", vars: {} })),
     });
     fireEvent.click(await screen.findByShadowRole("button", { name: "Mostrar as referências" }));
-    fireEvent.click(await screen.findByShadowRole("button", { name: 'Não sugerir mais "Diuréticos" para esta nota' }));
+    fireEvent.click(await screen.findByShadowRole("button", { name: 'Dispensar: não sugerir mais "Diuréticos" para esta nota' }));
     expect(await screen.findByShadowRole("alert")).toBeTruthy();
     expect(screen.getByShadowText("Trecho de Diuréticos")).toBeTruthy();
   });
@@ -244,7 +252,7 @@ describe("note references panel", () => {
     const onLink = vi.fn(() => false);
     show({ ...nothing, noteRelated: vi.fn(() => Promise.resolve(alike(["a", "Diuréticos"]))) }, vi.fn(), onLink);
     fireEvent.click(await screen.findByShadowRole("button", { name: "Mostrar as referências" }));
-    fireEvent.click(await screen.findByShadowRole("button", { name: 'Pôr um link para "Diuréticos" no cursor' }));
+    fireEvent.click(await screen.findByShadowRole("button", { name: 'Ligar: pôr um link para "Diuréticos" no cursor' }));
     expect(onLink).toHaveBeenCalledWith("a");
     expect(screen.getByShadowText("Trecho de Diuréticos")).toBeTruthy();
     expect(screen.queryByShadowText('O link para "Diuréticos" entrou no cursor.')).toBeNull();
@@ -262,12 +270,60 @@ describe("note references panel", () => {
     // Another device changes the vault: a new reading leaves, then the press.
     rerender(panel(api, onOpenNote, 1));
     await waitFor(() => expect(noteRelated).toHaveBeenCalledTimes(2));
-    fireEvent.click(screen.getByShadowRole("button", { name: 'Não sugerir mais "Diuréticos" para esta nota' }));
+    fireEvent.click(screen.getByShadowRole("button", { name: 'Dispensar: não sugerir mais "Diuréticos" para esta nota' }));
     await waitFor(() => expect(screen.queryByShadowText("Trecho de Diuréticos")).toBeNull());
     // The late reading still names the note: it stays off the list.
     await act(async () => answer(alike(["a", "Diuréticos"])));
     expect(screen.queryByShadowText("Trecho de Diuréticos")).toBeNull();
     expect(await screen.findByShadowText("Nenhuma nota parecida sem link.")).toBeTruthy();
+  });
+
+  it("brings an accepted suggestion back once its link is taken out of the text", async () => {
+    // The text on the note's screen: the link goes in on "Ligar", and an
+    // undo takes it out again.
+    let text = "Insuficiência cardíaca";
+    const onLink = vi.fn((id: string) => {
+      text += ` [[qn:${id}]]`;
+      return true;
+    });
+    const noteRelated = vi.fn(() => Promise.resolve(alike(["a", "Diuréticos"])));
+    const readText = () => text;
+    const { api, onOpenNote, rerender } = show({ ...nothing, noteRelated }, vi.fn(), onLink, readText);
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Mostrar as referências" }));
+    fireEvent.click(await screen.findByShadowRole("button", { name: 'Ligar: pôr um link para "Diuréticos" no cursor' }));
+    expect(screen.queryByShadowText("Trecho de Diuréticos")).toBeNull();
+    // Saved before the vault has the link: a reading that still names
+    // the note leaves it out while the link is on the screen.
+    rerender(panel(api, onOpenNote, 1, "Alvo", onLink, readText));
+    await waitFor(() => expect(noteRelated).toHaveBeenCalledTimes(2));
+    expect(await screen.findByShadowText("Nenhuma nota parecida sem link.")).toBeTruthy();
+    // Undone and saved again: the suggestion comes back.
+    text = "Insuficiência cardíaca";
+    rerender(panel(api, onOpenNote, 2, "Alvo", onLink, readText));
+    expect(await screen.findByShadowText("Trecho de Diuréticos")).toBeTruthy();
+  });
+
+  it("reads no suggestions after a mention becomes a link once the panel was closed", async () => {
+    let done: (n: NoteSummary) => void = () => undefined;
+    const noteLinkMention = vi.fn(() => new Promise<NoteSummary>((r) => (done = r)));
+    const noteRelated = vi.fn(() => Promise.resolve(null));
+    show({
+      noteReferences: vi.fn(() => Promise.resolve(found([]))),
+      noteMentions: vi.fn(() => Promise.resolve(found([referrer("b", "Aula", "O ", "ciclo de Krebs", "")]))),
+      noteLinkMention,
+      noteRelated,
+    });
+    const toggle = await screen.findByShadowRole("button", { name: "Mostrar as referências" });
+    fireEvent.click(toggle);
+    fireEvent.click(await screen.findByShadowRole("button", { name: 'Virar link esta menção em "Aula"' }));
+    await waitFor(() => expect(noteLinkMention).toHaveBeenCalled());
+    expect(noteRelated).toHaveBeenCalledTimes(1);
+    // Closed while the mention was becoming a link: the reading after it
+    // leaves the vault uncompared.
+    fireEvent.click(toggle);
+    await act(async () => done(note("b", "Aula")));
+    expect(await screen.findByShadowText('A menção em "Aula" virou link.')).toBeTruthy();
+    expect(noteRelated).toHaveBeenCalledTimes(1);
   });
 
   it("reads nothing again when the panel is closed", async () => {
@@ -277,9 +333,9 @@ describe("note references panel", () => {
     // The same button opens and closes the panel.
     const toggle = await screen.findByShadowRole("button", { name: "Mostrar as referências" });
     fireEvent.click(toggle);
-    expect(await screen.findByShadowText("Ligue a busca por sentido para ver as notas parecidas com esta.")).toBeTruthy();
+    expect(await screen.findByShadowText("A busca por sentido está desligada, ou o modelo ainda não está pronto (carregando, ou com falha). Quando funcionar, as notas parecidas com esta aparecem aqui.")).toBeTruthy();
     fireEvent.click(toggle);
-    await waitFor(() => expect(screen.queryByShadowText("Ligue a busca por sentido para ver as notas parecidas com esta.")).toBeNull());
+    await waitFor(() => expect(screen.queryByShadowText("A busca por sentido está desligada, ou o modelo ainda não está pronto (carregando, ou com falha). Quando funcionar, as notas parecidas com esta aparecem aqui.")).toBeNull());
     expect(noteReferences).toHaveBeenCalledTimes(2);
     expect(noteRelated).toHaveBeenCalledTimes(1);
   });

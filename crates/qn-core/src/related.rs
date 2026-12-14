@@ -42,8 +42,8 @@ pub struct RelatedNote {
 }
 
 /// The link suggestions for a note, best first. `indexed` is false while
-/// the note has no passage vectors yet (semantic search has not reached
-/// it), so the list cannot be worked out yet rather than being empty.
+/// semantic search has not read the note's current text yet, so the list
+/// cannot be worked out yet rather than being empty.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Related {
     pub notes: Vec<RelatedNote>,
@@ -68,12 +68,23 @@ impl Workspace {
         if row.kind != NoteKind::Doc || row.trashed_at.is_some() {
             return Err(CoreError::Invalid("only a text note takes a link".into()));
         }
+        // Until the note's current text has been read by this model, its
+        // passages (if any) describe an older text: the list cannot be
+        // worked out yet. Once read, a note with no passage (an empty
+        // note, or one never written) has nothing to compare, and its
+        // list is simply empty.
+        if !self.store.semantic_current(id, model)? {
+            return Ok(Related {
+                notes: Vec::new(),
+                indexed: false,
+            });
+        }
         self.load_vectors(model)?;
         let cache = self.vectors.as_ref().expect("loaded above");
         let Some(source) = cache.by_note.get(id).filter(|p| !p.is_empty()) else {
             return Ok(Related {
                 notes: Vec::new(),
-                indexed: false,
+                indexed: true,
             });
         };
         let source = spread_evenly(source, MAX_SOURCE_PASSAGES);
@@ -84,8 +95,14 @@ impl Workspace {
             });
         };
         // A note in the trash keeps its passages (it may come back): only
-        // notes outside it are compared, so the spread is theirs.
-        let live = self.store.live_note_ids()?;
+        // notes outside it are compared, so the spread is theirs. A note
+        // edited since it was read is left out too, until it is read
+        // again: its passages describe a text it no longer has, and must
+        // neither be suggested nor shift the spread.
+        let mut live = self.store.live_note_ids()?;
+        for stale in self.store.semantic_stale(model)? {
+            live.remove(&stale);
+        }
         let topics: Vec<(&str, f32)> = cache
             .by_note
             .iter()

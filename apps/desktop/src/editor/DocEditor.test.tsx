@@ -83,6 +83,17 @@ function offerSuggestion(api: ReturnType<typeof setup>["api"], store: ReturnType
   });
 }
 
+/** Note `text`, with a way to open notes, whose panel suggests the note
+ * "Diuréticos" (n9) as a link. */
+function withSuggestion(text: string) {
+  const r = setup(text, undefined, undefined, undefined, () => undefined);
+  r.api.noteRelated.mockResolvedValue({
+    notes: [{ note: { id: "n9", title: "Diuréticos" }, excerpt: "Tiazídicos e alça." }],
+    indexed: true,
+  } as never);
+  return r;
+}
+
 describe("DocEditor", () => {
   it("applies another device's change without sending it back", async () => {
     const { api, store, bump } = setup("# Pauta\nitem 1");
@@ -236,20 +247,40 @@ describe("DocEditor", () => {
   });
 
   it("puts a suggested note's link at the cursor as its own paragraph, saved like any edit", async () => {
-    const { api } = setup("# Pauta\nitem 1\nitem 2", undefined, undefined, undefined, () => undefined);
-    api.noteRelated.mockResolvedValue({
-      notes: [{ note: { id: "n9", title: "Diuréticos" }, excerpt: "Tiazídicos e alça." }],
-      indexed: true,
-    } as never);
+    const { api } = withSuggestion("# Pauta\nitem 1\nitem 2");
+    // The title stays as it was: only the save can make the panel read again.
+    api.editNote.mockImplementation(async () => ({ note: { id: "n1", title: "# Pauta" }, version: "local1" }));
     await waitFor(() => expect(cm().state.doc.toString()).toContain("item 2"));
     act(() => cm().dispatch({ selection: { anchor: 14 } }));
     fireEvent.click(await shadow.findByShadowRole("button", { name: "Mostrar as referências" }));
-    fireEvent.click(await shadow.findByShadowRole("button", { name: 'Pôr um link para "Diuréticos" no cursor' }));
+    fireEvent.click(await shadow.findByShadowRole("button", { name: 'Ligar: pôr um link para "Diuréticos" no cursor' }));
     await waitFor(() => expect(cm().state.doc.toString()).toBe("# Pauta\nitem 1\n\n[[qn:n9]]\n\nitem 2"));
     await waitFor(() => expect(api.editNote).toHaveBeenCalledTimes(1));
     expect(api.editNote.mock.calls[0][2]).toEqual([{ from: 14, to: 14, insert: "\n\n[[qn:n9]]\n" }]);
     // The edit re-renders the note: its references panel stays one panel.
     expect(document.querySelectorAll('section[aria-label="Referências a esta nota"]')).toHaveLength(1);
+    // Saved, the suggestions are read again; the note linked on the
+    // screen stays off the list even if the reading still names it.
+    await waitFor(() => expect(api.noteRelated).toHaveBeenCalledTimes(2));
+    expect(await shadow.findByShadowText("Nenhuma nota parecida sem link.")).toBeTruthy();
+  });
+
+  it("puts no suggested link in while the editor is locked after a refused save", async () => {
+    const { api } = withSuggestion("# Pauta\nitem 1");
+    await waitFor(() => expect(cm().state.doc.toString()).toContain("item 1"));
+    fireEvent.click(await shadow.findByShadowRole("button", { name: "Mostrar as referências" }));
+    const ligar = await shadow.findByShadowRole("button", { name: 'Ligar: pôr um link para "Diuréticos" no cursor' });
+    // The vault refuses what was typed, and reading the note again fails:
+    // the editor stays locked, though the note itself can be edited.
+    api.editNote.mockRejectedValueOnce({ code: "conflict", vars: {} });
+    api.readNote.mockRejectedValueOnce(new Error("disco ocupado"));
+    act(() => cm().dispatch({ changes: { from: 14, insert: "!" } }));
+    await waitFor(() => expect(cm().state.readOnly).toBe(true));
+    fireEvent.click(ligar);
+    expect(cm().state.doc.toString()).toBe("# Pauta\nitem 1!");
+    // Nothing went in: the suggestion stays, and nothing says it did.
+    expect(shadow.getByShadowText("Tiazídicos e alça.")).toBeTruthy();
+    expect(shadow.queryByShadowText('O link para "Diuréticos" entrou no cursor.')).toBeNull();
   });
 
   it("has no reference check without a way to open notes", async () => {

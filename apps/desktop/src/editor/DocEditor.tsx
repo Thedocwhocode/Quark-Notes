@@ -483,10 +483,13 @@ export function DocEditor({
   // typing does, and one Ctrl+Z takes it out again.
   /** Puts `text` in a paragraph of its own at the cursor; `userEvent`
    * says where it came from (the assistant's draft, or an accepted link
-   * suggestion). False when no editor is open to take it. */
+   * suggestion). False when no editor is open to take it, or the editor
+   * is locked right now (read only, or being read again after the store
+   * refused an edit): its own read-only state is asked at the moment of
+   * the press, not a value a caller saw earlier. */
   const insertDraft = useCallback((text: string, userEvent = "input.assistant"): boolean => {
     const view = viewRef.current;
-    if (!view) return false;
+    if (!view || view.state.readOnly) return false;
     const { from, insert } = placeBlock(view.state.doc.toString(), view.state.selection.main.head, text);
     view.dispatch({
       changes: { from, insert },
@@ -670,10 +673,11 @@ export function DocEditor({
         <NoteBacklinks
           key={`backlinks-${noteId}`}
           noteId={noteId}
-          version={remoteVersion + vaultVersion}
+          version={remoteVersion + vaultVersion + saves}
           title={title ?? ""}
           onOpenNote={onOpenNote}
           onLink={readOnly ? undefined : insertLink}
+          readText={readText}
         />
       )}
       {onOpenNote && loaded && (
@@ -685,8 +689,10 @@ export function DocEditor({
           canInsert={!readOnly}
           onClose={() => setAssisting(false)}
           onInsert={(text) => {
+            // Locked meanwhile: the dialog stays, with its draft, so it
+            // can still become a new note.
+            if (!insertDraft(text)) return;
             setAssisting(false);
-            insertDraft(text);
             setNotice(t("tools:inserted"));
           }}
           onNoteMade={(made) => {

@@ -22,11 +22,11 @@
   "board_untitled": "Quadro sem título",
   "related": "Notas parecidas, ainda sem link",
   "related_none": "Nenhuma nota parecida sem link.",
-  "related_off": "Ligue a busca por sentido para ver as notas parecidas com esta.",
+  "related_off": "A busca por sentido está desligada, ou o modelo ainda não está pronto (carregando, ou com falha). Quando funcionar, as notas parecidas com esta aparecem aqui.",
   "related_pending": "A busca por sentido ainda não leu esta nota.",
   "related_link": "Ligar",
-  "related_link_label": "Pôr um link para \"{{title}}\" no cursor",
+  "related_link_label": "Ligar: pôr um link para \"{{title}}\" no cursor",
   "related_linked": "O link para \"{{title}}\" entrou no cursor.",
   "related_dismiss": "Dispensar",
-  "related_dismiss_label": "Não sugerir mais \"{{title}}\" para esta nota"
+  "related_dismiss_label": "Dispensar: não sugerir mais \"{{title}}\" para esta nota"
 }

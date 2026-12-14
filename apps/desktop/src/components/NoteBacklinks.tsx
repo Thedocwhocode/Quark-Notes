@@ -18,17 +18,20 @@ import { PanelMessages } from "./PanelMessages";
 import { errorText } from "../lib/api";
 import { useLatestRead } from "../lib/useLatestRead";
 import { useT } from "../i18n";
+import { linkText } from "../editor/noteLinks";
 import type { NoteSummary, Referrer, Referrers, Related } from "../lib/types";
 
 /** The links and mentions of note `noteId`, read again when `version`
- * goes up (another device changed the vault, or a note was trashed or
- * restored) or the note's `title` changes (its mentions are of the title). */
+ * goes up (another device changed the vault, a note was trashed or
+ * restored, or this note was saved) or the note's `title` changes (its
+ * mentions are of the title). */
 export function NoteBacklinks({
   noteId,
   version,
   title: noteTitle,
   onOpenNote,
   onLink,
+  readText,
 }: {
   noteId: string;
   version: number;
@@ -39,6 +42,9 @@ export function NoteBacklinks({
    * none when the note is read only, and then suggestions can only be set
    * aside. */
   onLink?: (id: string) => boolean;
+  /** The note's text as it is on the screen now, saved or not: a note it
+   * links to is not suggested, even before the link reaches the store. */
+  readText?: () => string;
 }) {
   const api = useApi();
   const { t } = useT();
@@ -58,12 +64,25 @@ export function NoteBacklinks({
   const [linking, setLinking] = useState(false);
   // Only the newest reading is shown: an older answer arriving late is dropped.
   const track = useLatestRead();
-  // Suggestions linked or set aside here: a reading that left before the
-  // press never brings them back.
-  const dropped = useRef(new Set<string>());
-  // Whether the panel was open at the last reading, so closing it reads
-  // nothing again.
-  const wasOpen = useRef(open);
+  // Suggestions set aside here: a reading that left before the press
+  // never brings them back. One accepted is not kept here: it is left out
+  // while its link is in the text on the screen, so undoing the link
+  // brings it back.
+  const dismissed = useRef(new Set<string>());
+  const readTextRef = useRef(readText);
+  useEffect(() => {
+    readTextRef.current = readText;
+  }, [readText]);
+  // Whether the panel is open, as of the last render: closing it reads
+  // nothing again, and a reading started after a press reads suggestions
+  // only if the panel is still open when it starts.
+  const openNow = useRef(open);
+  /** Whether suggestion `id` stays off the list: set aside here, or
+   * linked in the text on the screen. */
+  const leftOut = useCallback(
+    (id: string) => dismissed.current.has(id) || (readTextRef.current?.().includes(linkText(id)) ?? false),
+    [],
+  );
 
   // `suggest`: the panel is open. Suggestions compare the note with the
   // whole vault, so they are worked out only when they will be seen.
@@ -83,7 +102,7 @@ export function NoteBacklinks({
       ([l, m, r]) => {
         setLinked(l);
         setMentions(m);
-        setRelated(r && { ...r, notes: r.notes.filter((n) => !dropped.current.has(n.note.id)) });
+        setRelated(r && { ...r, notes: r.notes.filter((n) => !leftOut(n.note.id)) });
         setError(relatedError);
         setPending(false);
       },
@@ -92,13 +111,13 @@ export function NoteBacklinks({
         setPending(false);
       },
     );
-  }, [api, noteId, track]);
+  }, [api, leftOut, noteId, track]);
 
   // Opened again, the lists are read anew too: this note's title, or the
   // notes naming it, may have changed since.
   useEffect(() => {
-    const closing = wasOpen.current && !open;
-    wasOpen.current = open;
+    const closing = openNow.current && !open;
+    openNow.current = open;
     if (!closing) void load(open);
   }, [load, version, noteTitle, open]);
 
@@ -114,13 +133,13 @@ export function NoteBacklinks({
     api.noteLinkMention(from.note.id, noteId, at).then(
       () => {
         setNotice(t("backlinks:linked_done", { title: title(from) }));
-        void load(open).finally(() => setLinking(false));
+        void load(openNow.current).finally(() => setLinking(false));
       },
       (e: unknown) => {
         // The note may have changed since the list was read: the lists are
         // read again, and the reason is shown after, so the fresh reading
         // (which clears old errors) does not hide it.
-        void load(open).finally(() => {
+        void load(openNow.current).finally(() => {
           setError(errorText(e));
           setLinking(false);
         });
@@ -189,10 +208,9 @@ export function NoteBacklinks({
   );
 
   /** Takes a suggestion accepted (its link went in at the cursor) or set
-   * aside off the list at once; the next reading agrees, since the note is
-   * then linked or set aside. */
+   * aside off the list at once; the next reading agrees while the note is
+   * linked or set aside. */
   const drop = (id: string) => {
-    dropped.current.add(id);
     setRelated((r) => r && { ...r, notes: r.notes.filter((n) => n.note.id !== id) });
   };
 
@@ -209,7 +227,10 @@ export function NoteBacklinks({
   const dismiss = (r: NoteSummary) => {
     setNotice(null);
     api.noteRelatedDismiss(noteId, r.id).then(
-      () => drop(r.id),
+      () => {
+        dismissed.current.add(r.id);
+        drop(r.id);
+      },
       (e: unknown) => setError(errorText(e)),
     );
   };

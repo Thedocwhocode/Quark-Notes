@@ -1611,6 +1611,20 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Whether note `id` has nothing left for `model` to read: its current
+    /// text was indexed by that model (its passages, none for an empty
+    /// note, are up to date), or it never had a text to fingerprint (a
+    /// note created and never written). False while it waits to be read,
+    /// was edited since, or was read by another model.
+    pub fn semantic_current(&self, id: &str, model: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT NOT EXISTS (SELECT 1 FROM note_semantic WHERE note_id = ?1
+               AND (indexed_hash IS NULL OR model IS NOT ?2 OR indexed_hash <> text_hash))",
+            params![id, model],
+            |r| r.get(0),
+        )?)
+    }
+
     /// The indexed (title, body) of each note, in one pass over the index.
     pub fn indexed_texts(&self, ids: &[String]) -> Result<Vec<(String, String, String)>> {
         if ids.is_empty() {

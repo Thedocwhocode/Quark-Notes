@@ -267,6 +267,61 @@ fn notes_that_read_alike_are_suggested_until_linked_or_set_aside() {
     assert!(ws.dismiss_related(&source, &source).is_err());
 }
 
+/// Writes `text` at the start of note `id`.
+fn prepend(ws: &mut Workspace, id: &str, text: &str) {
+    ws.edit_note(
+        id,
+        &[TextEdit {
+            from: 0,
+            to: 0,
+            insert: text.into(),
+        }],
+    )
+    .unwrap();
+}
+
+#[test]
+fn passages_of_an_older_text_are_never_read_as_current() {
+    let (_d, mut ws) = fresh();
+    let e = HashEmbedder::default();
+    let text = "Insuficiência cardíaca\nTratamento da insuficiência cardíaca com diuréticos e betabloqueadores";
+    let source = note(&mut ws, text);
+    let alike = note(&mut ws, text);
+    // A note never written, and one written blank: no passage to read.
+    let unwritten = ws.create_note(None, NoteKind::Doc).unwrap().id;
+    let blank = note(&mut ws, " \n ");
+    index_all(&mut ws, &e);
+    assert_eq!(related(&mut ws, &e, &source), vec![alike.clone()]);
+
+    // Once read, they have nothing to compare: their list is empty, not
+    // waiting.
+    for id in [&unwritten, &blank] {
+        let found = ws
+            .related_notes(id, e.model_id(), e.related_floor())
+            .unwrap();
+        assert!(found.indexed && found.notes.is_empty(), "{id}");
+    }
+
+    // A note edited since it was read is not suggested from its old
+    // passages, until it is read again.
+    prepend(&mut ws, &alike, "Revisado. ");
+    assert!(related(&mut ws, &e, &source).is_empty());
+    index_all(&mut ws, &e);
+    assert_eq!(related(&mut ws, &e, &source), vec![alike.clone()]);
+
+    // The note itself edited since it was read: its list waits.
+    prepend(&mut ws, &source, "Revisado. ");
+    let found = ws
+        .related_notes(&source, e.model_id(), e.related_floor())
+        .unwrap();
+    assert!(!found.indexed && found.notes.is_empty());
+    // Read by another model: waits too.
+    let found = ws
+        .related_notes(&alike, "outro-modelo", e.related_floor())
+        .unwrap();
+    assert!(!found.indexed);
+}
+
 #[test]
 fn only_a_text_note_gets_suggestions() {
     let (_d, mut ws) = fresh();

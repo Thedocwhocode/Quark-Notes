@@ -22,11 +22,11 @@
   "board_untitled": "Untitled board",
   "related": "Similar notes, not linked yet",
   "related_none": "No similar note without a link.",
-  "related_off": "Turn on search by meaning to see the notes similar to this one.",
+  "related_off": "Search by meaning is off, or its model is not ready yet (still loading, or it failed). Once it runs, the notes similar to this one show here.",
   "related_pending": "Search by meaning has not read this note yet.",
   "related_link": "Link",
-  "related_link_label": "Put a link to \"{{title}}\" at the cursor",
+  "related_link_label": "Link: put a link to \"{{title}}\" at the cursor",
   "related_linked": "The link to \"{{title}}\" went in at the cursor.",
   "related_dismiss": "Dismiss",
-  "related_dismiss_label": "Stop suggesting \"{{title}}\" for this note"
+  "related_dismiss_label": "Dismiss: stop suggesting \"{{title}}\" for this note"
 }
