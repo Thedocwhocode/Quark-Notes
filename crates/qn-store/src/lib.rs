@@ -2202,16 +2202,72 @@ impl Store {
         })
     }
 
+    /// Replaces the links board `board` draws (its arrows between note
+    /// cards, phase 18 deliverable 4b) with `pairs`, each `(src, dst)`
+    /// read as "note src links to note dst", as one step.
+    pub fn set_board_links(&self, board: &str, pairs: &[(String, String)]) -> Result<()> {
+        self.savepoint(|st| {
+            st.conn
+                .execute("DELETE FROM board_links WHERE board = ?1", [board])?;
+            let mut insert = st.conn.prepare_cached(
+                "INSERT OR IGNORE INTO board_links (board, src, dst) VALUES (?1, ?2, ?3)",
+            )?;
+            for (src, dst) in pairs {
+                insert.execute(params![board, src, dst])?;
+            }
+            Ok(())
+        })
+    }
+
     /// The notes outside the trash that link to `dst`, each once, most
-    /// recently edited first: its backlinks.
+    /// recently edited first: its backlinks. A link drawn on a board (an
+    /// arrow between two cards) counts while the board is outside the
+    /// trash too.
     pub fn links_to(&self, dst: &str) -> Result<Vec<String>> {
-        let mut st = self.conn.prepare(concat!(
-            "SELECT DISTINCT l.src FROM note_links l JOIN notes n ON n.id = l.src
-             WHERE l.dst = ?1 AND n.trashed_at IS NULL AND n.kind IN ",
-            note_kinds!(),
-            " ORDER BY n.updated_at DESC, l.src"
-        ))?;
+        self.linkers(dst, true)
+    }
+
+    /// The same as [`Self::links_to`], with only the links written in the
+    /// notes' text: the notes whose text shows `dst`'s title, which a
+    /// rename has to rewrite.
+    pub fn text_links_to(&self, dst: &str) -> Result<Vec<String>> {
+        self.linkers(dst, false)
+    }
+
+    /// The notes linking to `dst` for [`Self::links_to`] and
+    /// [`Self::text_links_to`]; `drawn` adds the links drawn on boards.
+    /// The query starts from the links to `dst` (by their indexes), so it
+    /// reads only those notes however big the vault is.
+    fn linkers(&self, dst: &str, drawn: bool) -> Result<Vec<String>> {
+        let boards = if drawn {
+            " UNION SELECT l.src FROM board_links l JOIN notes b ON b.id = l.board
+               WHERE l.dst = ?1 AND b.trashed_at IS NULL"
+        } else {
+            ""
+        };
+        let sql = format!(
+            "SELECT n.id FROM (SELECT src FROM note_links WHERE dst = ?1{boards}) s
+             JOIN notes n ON n.id = s.src
+             WHERE n.trashed_at IS NULL AND n.kind IN {}
+             ORDER BY n.updated_at DESC, n.id",
+            note_kinds!()
+        );
+        let mut st = self.conn.prepare_cached(&sql)?;
         let rows = st.query_map([dst], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Every board outside the trash on which an arrow links some note to
+    /// note `dst`, as `(src, board id, board title)`, by board title:
+    /// where the links drawn to `dst` come from, for the references
+    /// panel, read in one query for all of `dst`'s referrers.
+    pub fn boards_linking_to(&self, dst: &str) -> Result<Vec<(String, String, String)>> {
+        let mut st = self.conn.prepare_cached(
+            "SELECT l.src, b.id, b.title FROM board_links l JOIN notes b ON b.id = l.board
+             WHERE l.dst = ?1 AND b.trashed_at IS NULL
+             ORDER BY b.title, b.id",
+        )?;
+        let rows = st.query_map([dst], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -2221,8 +2277,15 @@ impl Store {
     /// vault does not hold (one shared by someone else) is left out too,
     /// as are links between kinds that are not notes.
     pub fn note_link_pairs(&self) -> Result<Vec<(String, String)>> {
+        // Links written in notes, and links drawn on boards outside the
+        // trash (arrows between cards, phase 18 deliverable 4b).
         let mut st = self.conn.prepare(concat!(
-            "SELECT DISTINCT l.src, l.dst FROM note_links l
+            "SELECT DISTINCT l.src, l.dst FROM (
+                 SELECT src, dst FROM note_links
+                 UNION ALL
+                 SELECT a.src, a.dst FROM board_links a JOIN notes b ON b.id = a.board
+                 WHERE b.trashed_at IS NULL
+             ) l
              JOIN notes s ON s.id = l.src JOIN notes d ON d.id = l.dst
              WHERE l.src <> l.dst AND s.trashed_at IS NULL AND d.trashed_at IS NULL
                AND s.kind IN ",

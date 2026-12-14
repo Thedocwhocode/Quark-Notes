@@ -230,7 +230,7 @@ fn boards_saved_under_the_old_title_rule_are_renamed_once_on_open() {
     st.put_note(&row).unwrap();
     st.index_text(&id, "Apagado", "Apagado\nComo os dados andam")
         .unwrap();
-    st.delete_meta("board_index_v3").unwrap();
+    st.delete_meta("board_index_v4").unwrap();
     drop(ws);
 
     let ws = Workspace::unlock(dir.path(), PW).unwrap();
@@ -277,16 +277,53 @@ fn a_board_an_older_device_indexed_gets_its_card_links_on_open() {
     let mut row = st.note(&board).unwrap();
     row.updated_at = 1_000;
     st.put_note(&row).unwrap();
-    st.delete_meta("board_index_v3").unwrap();
+    st.delete_meta("board_index_v4").unwrap();
     drop(ws);
 
     let ws = Workspace::unlock(dir.path(), PW).unwrap();
     assert_eq!(ws.store().links_to(&target).unwrap(), vec![board.clone()]);
     assert_eq!(ws.store().note(&board).unwrap().updated_at, 1_000);
     assert_eq!(
-        ws.store().meta("board_index_v3").unwrap().as_deref(),
+        ws.store().meta("board_index_v4").unwrap().as_deref(),
         Some(&b"1"[..])
     );
+}
+
+#[test]
+fn a_board_indexed_before_arrows_linked_gets_its_arrow_links_on_open() {
+    // A device before v0.10.3 kept a board's arrows between cards but no
+    // link between their notes: once it updates, the arrow links the two
+    // notes in the references and the graph, without the board being edited.
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, _) = Workspace::create(dir.path(), PW, FAST).unwrap();
+    let a = ws.create_note(None, NoteKind::Doc).unwrap().id;
+    let b = ws.create_note(None, NoteKind::Doc).unwrap().id;
+    let board = ws.create_note(None, NoteKind::Canvas).unwrap().id;
+    let card = |note: &str, x: f64| {
+        format!(
+            r#"{{"type":"rectangle","x":{x},"y":0,"width":240,"height":160,"customData":{{"qnNote":"{note}"}}}}"#
+        )
+    };
+    let arrow = r#"{"type":"arrow","x":246,"y":80,"points":[[0,0],[100,0]],
+        "startBinding":{"elementId":"ca","focus":0,"gap":6},
+        "endBinding":{"elementId":"cb","focus":0,"gap":6},
+        "startArrowhead":null,"endArrowhead":"arrow"}"#;
+    let puts = vec![
+        ("ca".to_owned(), card(&a, 0.0)),
+        ("cb".to_owned(), card(&b, 352.0)),
+        ("ar".to_owned(), arrow.to_owned()),
+    ];
+    ws.canvas_apply(&board, &puts, &[]).unwrap();
+    let st = ws.store();
+    assert!(st.links_to(&b).unwrap().contains(&a));
+    // What the older device left: the cards' links, and none for the arrow.
+    st.set_board_links(&board, &[]).unwrap();
+    st.delete_meta("board_index_v4").unwrap();
+    drop(ws);
+
+    let ws = Workspace::unlock(dir.path(), PW).unwrap();
+    assert!(ws.store().links_to(&b).unwrap().contains(&a));
+    assert!(!ws.store().links_to(&a).unwrap().contains(&b));
 }
 
 #[test]
@@ -320,7 +357,7 @@ fn a_board_that_cannot_be_read_on_open_is_renamed_on_a_later_open() {
     }
     // Damage the stored board: loading it fails until it is repaired.
     st.compact(&broken, b"not a snapshot", -1).unwrap();
-    st.delete_meta("board_index_v3").unwrap();
+    st.delete_meta("board_index_v4").unwrap();
     drop(ws);
 
     let title = |ws: &Workspace, id: &str| {
@@ -335,7 +372,7 @@ fn a_board_that_cannot_be_read_on_open_is_renamed_on_a_later_open() {
     assert_eq!(title(&ws, &fine), "Quadro bom");
     assert_eq!(title(&ws, &broken), "Velho");
     assert_eq!(
-        ws.store().meta("board_index_v3").unwrap().as_deref(),
+        ws.store().meta("board_index_v4").unwrap().as_deref(),
         Some(broken.as_bytes()),
         "only the board that failed is left to do"
     );
@@ -345,7 +382,7 @@ fn a_board_that_cannot_be_read_on_open_is_renamed_on_a_later_open() {
     let ws = Workspace::unlock(dir.path(), PW).unwrap();
     assert_eq!(title(&ws, &broken), "Quadro estragado");
     assert_eq!(
-        ws.store().meta("board_index_v3").unwrap().as_deref(),
+        ws.store().meta("board_index_v4").unwrap().as_deref(),
         Some(&b"1"[..])
     );
 }

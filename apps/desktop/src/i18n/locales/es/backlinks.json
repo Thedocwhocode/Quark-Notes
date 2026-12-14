@@ -16,5 +16,8 @@
   "untitled": "Nota sin título",
   "link": "Convertir en enlace",
   "link_label": "Convertir en enlace esta mención en \"{{title}}\"",
-  "linked_done": "La mención en \"{{title}}\" ya es un enlace."
+  "linked_done": "La mención en \"{{title}}\" ya es un enlace.",
+  "arrow": "Flecha en el tablero \"{{title}}\"",
+  "arrow_open": "Abrir el tablero \"{{title}}\", donde la flecha une las dos notas",
+  "board_untitled": "Tablero sin título"
 }

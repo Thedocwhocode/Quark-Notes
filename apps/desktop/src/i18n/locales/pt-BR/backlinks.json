@@ -16,5 +16,8 @@
   "untitled": "Nota sem título",
   "link": "Virar link",
   "link_label": "Virar link esta menção em \"{{title}}\"",
-  "linked_done": "A menção em \"{{title}}\" virou link."
+  "linked_done": "A menção em \"{{title}}\" virou link.",
+  "arrow": "Seta no quadro \"{{title}}\"",
+  "arrow_open": "Abrir o quadro \"{{title}}\", onde a seta liga as duas notas",
+  "board_untitled": "Quadro sem título"
 }

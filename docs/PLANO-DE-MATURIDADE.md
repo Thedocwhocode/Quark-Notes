@@ -2290,8 +2290,16 @@ sirva também para organizar conhecimento, como o Logseq e o Heptabase, sem que 
    (`apps/desktop/src/canvas/NoteCards.tsx`), que também lista os cartões para o leitor de
    tela. Duplo clique ou Enter abre uma nota de texto ao lado do quadro, no editor de
    sempre (`CardPanel.tsx`), e cada gravação atualiza o cartão na hora. O índice do quadro (`BoardIndex` em `workspace.rs`) liga o quadro a
-   cada nota presa, então ele aparece nas referências e no grafo dela. *Falta a 4b:* as
-   setas presas a dois cartões contam como ligação entre as duas notas.
+   cada nota presa, então ele aparece nas referências e no grafo dela.
+   *Feito na v0.10.3 (4b, as setas):* a ponta de uma seta solta sobre um cartão fica presa
+   a ele (`startBinding` e `endBinding`, as chaves do Excalidraw, em
+   `crates/qn-canvas/src/bind.rs`) e acompanha o cartão quando ele se move, gira ou muda de
+   tamanho, sempre na borda virada para o outro lado. Uma seta presa a cartões de duas
+   notas diferentes liga as notas no sentido das cabeças: o índice do quadro guarda essas
+   ligações na tabela `board_links` (migração 16), que as referências (a linha "Seta no
+   quadro", que abre o quadro) e o grafo leem junto com os links do texto; a lixeira e o
+   apagar do quadro valem para elas. *Fica para depois (4c):* um rótulo na seta que diga o
+   tipo da ligação ("apoia", "contradiz"), como no Heptabase.
 5. Sugestões de ligação pela busca semântica.
 
 **Pronto quando:** renomear uma nota mantém todos os links que apontam para ela; o

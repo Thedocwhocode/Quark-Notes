@@ -1569,7 +1569,8 @@ impl Workspace {
     /// title from the first element in id order (could be an arrow's label
     /// or a deleted text); boards an older device indexed before v0.10.2
     /// kept no links for their note cards, so those cards were missing from
-    /// the references and the graph until the board changed again.
+    /// the references and the graph until the board changed again; and
+    /// before v0.10.3 no board's arrows between cards linked their notes.
     fn backfill_board_index(&mut self) -> Result<()> {
         // The meta value is "1" once every board is done; until then it is
         // the ids still to do, one per line. A board that cannot be read
@@ -1577,7 +1578,7 @@ impl Workspace {
         // is tried again on the next open, so no board keeps the old index
         // just because the first try failed. The key's version goes up each
         // time the rule changes ("board_titles_v2" was the one before cards).
-        const KEY: &str = "board_index_v3";
+        const KEY: &str = "board_index_v4";
         const DONE: &[u8] = b"1";
         let todo: Vec<String> = match self.store.meta(KEY)? {
             Some(v) if v == DONE => return Ok(()),
@@ -1624,7 +1625,12 @@ impl Workspace {
         let mut row = self.store.note(id)?;
         self.doc(id)?;
         let doc = self.docs.get(id).expect("loaded above");
-        let (title, excerpt, index_body) = self.index_parts(row.kind, doc);
+        let IndexParts {
+            title,
+            excerpt,
+            body: index_body,
+            drawn,
+        } = self.index_parts(row.kind, doc);
         let retitled = row.title != title;
         row.title = title;
         row.excerpt = excerpt;
@@ -1632,7 +1638,9 @@ impl Workspace {
             row.updated_at = now_ms();
         }
         if row.kind.is_note() {
-            self.store_note_text(&row, &index_body)?;
+            // Only a board draws links; it keeps them up to date here.
+            let drawn = (row.kind == NoteKind::Canvas).then_some(drawn.as_slice());
+            self.store_note_text(&row, &index_body, drawn)?;
             if retitled {
                 self.retitle_linkers(id);
             }
@@ -1644,12 +1652,13 @@ impl Workspace {
         Ok(row.into())
     }
 
-    /// A note's title, excerpt and search text, read from its document
-    /// `doc` the way a note of kind `kind` keeps them. `summarize` stores
-    /// them; the references panel builds the search text here when the
-    /// stored one is owed, so a board's passages still hold its cards.
-    pub(crate) fn index_parts(&self, kind: NoteKind, doc: &NoteDoc) -> (String, String, String) {
-        match kind {
+    /// A note's title, excerpt, search text and the links it draws (a
+    /// board's arrows between cards), read from its document `doc` the way
+    /// a note of kind `kind` keeps them. `summarize` stores them; the
+    /// references panel builds the search text here when the stored one is
+    /// owed, so a board's passages still hold its cards.
+    pub(crate) fn index_parts(&self, kind: NoteKind, doc: &NoteDoc) -> IndexParts {
+        let (title, excerpt, body) = match kind {
             NoteKind::Doc => {
                 let body = doc.text();
                 let (t, e) = self.doc_summary(&body);
@@ -1662,11 +1671,12 @@ impl Workspace {
                     .first()
                     .and_then(|t| t.lines().map(str::trim).find(|l| !l.is_empty()))
                     .unwrap_or_default();
-                (
-                    title.chars().take(80).collect(),
-                    String::new(),
-                    board.body(),
-                )
+                return IndexParts {
+                    title: title.chars().take(80).collect(),
+                    excerpt: String::new(),
+                    body: board.body(),
+                    drawn: board.arrows,
+                };
             }
             NoteKind::Table => crate::table::table_summary(&doc.canvas_elements()),
             NoteKind::Mindmap => crate::mindmap::mindmap_summary(&doc.canvas_elements()),
@@ -1689,6 +1699,12 @@ impl Workspace {
             // The task list has no title of its own: the Tasks tab shows
             // its tasks, never the document.
             NoteKind::Tasks => (String::new(), String::new(), String::new()),
+        };
+        IndexParts {
+            title,
+            excerpt,
+            body,
+            drawn: Vec::new(),
         }
     }
 
@@ -1707,14 +1723,24 @@ impl Workspace {
     /// search text `index_body`: the word index, its links and the
     /// fingerprint its passages are checked against. As one step: a write
     /// that fails half way leaves the note as it was, row and search entry
-    /// alike, never a new row the search cannot find.
-    fn store_note_text(&self, row: &NoteRow, index_body: &str) -> Result<()> {
+    /// alike, never a new row the search cannot find. `drawn`, for a
+    /// board, replaces the links its arrows draw between notes; `None`
+    /// leaves them as they are (a note whose text alone is redone).
+    fn store_note_text(
+        &self,
+        row: &NoteRow,
+        index_body: &str,
+        drawn: Option<&[(String, String)]>,
+    ) -> Result<()> {
         let links = crate::links::link_targets(index_body);
         let hash = qn_semantic::chunk::text_hash(&row.title, index_body);
         Ok(self.store.savepoint(|st| {
             st.put_note(row)?;
             st.index_text(&row.id, &row.title, index_body)?;
             st.set_links(&row.id, crate::links::FROM_TEXT, &links)?;
+            if let Some(pairs) = drawn {
+                st.set_board_links(&row.id, pairs)?;
+            }
             st.set_text_hash(&row.id, &hash)
         })?)
     }
@@ -1730,7 +1756,7 @@ impl Workspace {
         let redo = || -> Result<()> {
             let linkers: Vec<String> = self
                 .store
-                .links_to(id)?
+                .text_links_to(id)?
                 .into_iter()
                 .filter(|src| src != id)
                 .collect();
@@ -1745,7 +1771,7 @@ impl Workspace {
                     if title != row.title || excerpt != row.excerpt {
                         row.title = title;
                         row.excerpt = excerpt;
-                        self.store_note_text(&row, &body)?;
+                        self.store_note_text(&row, &body, None)?;
                     }
                 }
             }
@@ -2419,14 +2445,29 @@ pub(crate) fn chat_title_and_excerpt(messages: &[crate::memory::ChatMessage]) ->
     (first, last)
 }
 
+/// What a note gives the index (see `Workspace::index_parts`).
+pub(crate) struct IndexParts {
+    /// The title the note is listed under.
+    pub title: String,
+    /// The short text shown under the title in lists.
+    pub excerpt: String,
+    /// The search text, which the link index also reads.
+    pub body: String,
+    /// The links a board draws (arrows between cards), each `(src, dst)`
+    /// once; none for every other kind.
+    pub drawn: Vec<(String, String)>,
+}
+
 /// What a board gives the index: its live texts in reading order (top to
-/// bottom, then left to right), and the notes its cards stand for (phase
-/// 18, deliverable 4a), each once, in the same order. The first text names
-/// the board, so the name follows what the user sees at the top and never
-/// the random ids the elements carry; the cards never name it.
+/// bottom, then left to right), the notes its cards stand for (phase 18,
+/// deliverable 4a), each once, in the same order, and the links its arrows
+/// draw between cards (deliverable 4b). The first text names the board, so
+/// the name follows what the user sees at the top and never the random ids
+/// the elements carry; the cards never name it.
 struct BoardIndex {
     texts: Vec<String>,
     cards: Vec<String>,
+    arrows: Vec<(String, String)>,
 }
 
 impl BoardIndex {
@@ -2473,6 +2514,7 @@ impl BoardIndex {
         let mut index = BoardIndex {
             texts: Vec::new(),
             cards: Vec::new(),
+            arrows: board_arrows(&parsed),
         };
         // The same note pinned twice links once.
         let mut pinned = std::collections::HashSet::new();
@@ -2498,6 +2540,39 @@ impl BoardIndex {
         }
         body
     }
+}
+
+/// The links a board's live arrows draw: an arrow whose two ends hold to
+/// live cards of two different notes links them, the way its heads point
+/// (an end head, or no head: start to end; a start head alone: end to
+/// start; both: each way). Each link once, in a stable order. Which end
+/// holds to which card is read by the board's own rule
+/// (`qn_canvas::bind::bound_in_json`), so the two always agree.
+fn board_arrows(parsed: &[(&str, serde_json::Value)]) -> Vec<(String, String)> {
+    use qn_canvas::bind::{End, bound_in_json};
+    let cards: HashMap<&str, &str> = parsed
+        .iter()
+        .filter_map(|(id, v)| Some((*id, qn_canvas::card::card_note_in_json(v)?)))
+        .collect();
+    let head = |v: &serde_json::Value, k: &str| v.get(k).is_some_and(|h| !h.is_null());
+    let mut out = std::collections::BTreeSet::new();
+    for (_, v) in parsed {
+        let note = |end| bound_in_json(v, end).and_then(|c| cards.get(c).copied());
+        let (Some(a), Some(b)) = (note(End::Start), note(End::End)) else {
+            continue;
+        };
+        if a == b {
+            continue;
+        }
+        let (start_head, end_head) = (head(v, "startArrowhead"), head(v, "endArrowhead"));
+        if end_head || !start_head {
+            out.insert((a.to_owned(), b.to_owned()));
+        }
+        if start_head {
+            out.insert((b.to_owned(), a.to_owned()));
+        }
+    }
+    out.into_iter().collect()
 }
 
 /// The text on one line with single spaces, cut to `max` characters with

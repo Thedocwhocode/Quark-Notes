@@ -11,6 +11,11 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.10.3: arrows that link notes
+
+- **Arrows that link notes.** On the board, an arrow drawn from one note card to another stays attached to both: move or rotate a card and the arrow's end goes along, always on the edge facing the other card. While you draw the arrow, or drag one of its ends, the card it will attach to gets a dashed outline. Dragging the end off the card (or moving the arrow alone far away) lets it go. And the arrow now counts as a link between the two notes: the note the arrow leaves from shows in the references of the note it points to, with the line "Arrow on the board" and the board's name (a click opens the board), and the graph draws the line between them. A two-headed arrow links both ways. It is the string between two pins on the corkboard: move a pin and the string follows, and the string says the two cards belong together.
+- Known limits: only note cards hold arrows; a device older than v0.10.3 shows the arrow as drawn but doesn't take it along when a card moves (the link still counts); boards already saved get their arrow links the first time the vault opens after the update; a copy of an arrow attaches to nothing; a label on the arrow saying what kind of link it is comes later.
+
 ### v0.10.2: notes as cards on the board
 
 - **Notes as cards on the board.** Drag a note from the list onto the board, or use "Add notes" on the board's toolbar (up to 50 at once), and each note becomes a card, one per note, with its title and first lines. The card shows the note as it is now: change the text and the card follows. The board itself writes the text inside the card, so a shape placed over it covers it, as on paper, and a screen reader reads each card's title. From the keyboard, Tab reaches the list of cards and Enter opens the one chosen. Copying, pasting or duplicating never makes a second card for the same note on the same board. It is a researcher's corkboard with index cards pinned up, except each card is the note itself, not a copy going stale on the wall.

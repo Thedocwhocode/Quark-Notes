@@ -135,6 +135,24 @@ export function NoteBacklinks({
                 )}
               </li>
             ))}
+            {/* An arrow drawn between the two notes' cards on a board
+                links them too (phase 18, deliverable 4b): where it is
+                drawn, and a press opens that board. */}
+            {r.boards.map((b) => {
+              const board = b.title.trim() || t("backlinks:board_untitled");
+              return (
+                <li key={b.id} style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <Icon name="east" size={16} />
+                  <Button
+                    variant="text"
+                    onClick={() => onOpenNote(b.id)}
+                    aria-label={t("backlinks:arrow_open", { title: board })}
+                  >
+                    {t("backlinks:arrow", { title: board })}
+                  </Button>
+                </li>
+              );
+            })}
           </ul>
         </li>
       ))}

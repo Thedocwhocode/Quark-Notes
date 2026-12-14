@@ -4,6 +4,7 @@
 //! a thin WebAssembly layer that replays the display list on a `<canvas>`.
 
 pub mod actions;
+pub mod bind;
 pub mod card;
 pub mod editor;
 pub mod geom;

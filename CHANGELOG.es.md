@@ -11,6 +11,11 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.10.3: flechas que enlazan notas
+
+- **Flechas que enlazan notas.** En el tablero, una flecha dibujada de una tarjeta de nota a otra queda sujeta a las dos: mueve o gira una tarjeta y la punta de la flecha la acompaña, siempre en el borde que mira a la otra tarjeta. Mientras dibujas la flecha, o arrastras una de sus puntas, la tarjeta donde se sujetará gana un contorno discontinuo. Arrastrar la punta fuera de la tarjeta (o mover la flecha sola lejos) la suelta. Y la flecha pasa a contar como enlace entre las dos notas: la nota de donde sale la flecha aparece en las referencias de la nota a la que apunta, con la línea "Flecha en el tablero" y el nombre del tablero (un clic abre el tablero), y el grafo dibuja la línea entre las dos. Una flecha de dos puntas enlaza en los dos sentidos. Es el hilo entre dos alfileres del tablero de corcho: mueve un alfiler y el hilo lo sigue, y el hilo dice que las dos fichas tienen que ver.
+- Límites conocidos: solo las tarjetas de nota sujetan flechas; un dispositivo anterior a la v0.10.3 muestra la flecha como se dibujó, pero no la mueve con la tarjeta (el enlace sigue valiendo); los tableros ya guardados ganan los enlaces de las flechas la primera vez que el cofre se abre después de actualizar; una copia de una flecha no queda sujeta a nada; la etiqueta en la flecha, para decir qué tipo de enlace es, viene después.
+
 ### v0.10.2: notas como tarjetas en la pizarra
 
 - **Notas como tarjetas en la pizarra.** Arrastra una nota de la lista a la pizarra, o usa "Añadir notas" en la barra de la pizarra (hasta 50 a la vez), y cada nota se convierte en una tarjeta, una sola por nota, con su título y sus primeras líneas. La tarjeta muestra la nota tal como está ahora: cambia el texto y la tarjeta lo sigue. La propia pizarra escribe el texto dentro de la tarjeta, así que una forma puesta encima lo tapa, como en el papel, y un lector de pantalla lee el título de cada tarjeta. Con el teclado, Tab llega a la lista de tarjetas y Enter abre la elegida. Copiar, pegar o duplicar nunca crea una segunda tarjeta de la misma nota en la misma pizarra. Es el corcho del investigador con las fichas clavadas, solo que cada ficha es la propia nota y no una copia que envejece en la pared.

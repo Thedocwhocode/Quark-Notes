@@ -7,6 +7,7 @@ use std::hash::{Hash, Hasher};
 
 use serde::Serialize;
 
+use crate::bind::{self, End};
 use crate::card::{
     CARD_GAP, CARD_HEIGHT, CARD_WIDTH, CardText, CardView, MAX_CARDS_AT_ONCE, card_note,
     card_text_cmds, mark_card,
@@ -189,6 +190,9 @@ enum Gesture {
         id: String,
         index: usize,
         original: Box<Element>,
+        /// How far the pointer was from the point when grabbed, so a click
+        /// a little off the handle's centre does not make the point jump.
+        offset: Pt,
     },
     Marquee {
         start: Pt,
@@ -524,6 +528,7 @@ impl Editor {
 
     /// Closes the current operation into one undo step and queues changes.
     fn commit(&mut self) {
+        self.settle_arrows();
         let order = std::mem::take(&mut self.pending_order);
         let mut pending = std::mem::take(&mut self.pending);
         let mut entry = HistoryEntry {
@@ -551,6 +556,179 @@ impl Editor {
                 self.undo.remove(0);
             }
         }
+    }
+
+    // ---- arrows held to note cards (phase 18, deliverable 4b) ----
+
+    /// The topmost note card under world point `p` (within the gap a held
+    /// end keeps from the edge, plus the pointer's reach), other than the
+    /// one with id `skip`. The same reach as [`Self::settle_arrows`] lets
+    /// go with, so a held end clicked or nudged at any zoom stays held.
+    fn card_under(&self, p: Pt, skip: Option<&str>) -> Option<&Element> {
+        let reach = bind::GAP + self.tolerance();
+        self.els
+            .iter()
+            .rev()
+            .filter(|c| Some(c.id.as_str()) != skip)
+            .find(|c| bind::on_card(c, p, reach))
+    }
+
+    /// Holds end `end` of arrow `id` to the card under it, or lets it go
+    /// when it is over none. The other end's card is skipped, so an arrow
+    /// never holds to the same card at both ends.
+    fn hold_end(&mut self, id: &str, end: End) {
+        let Some(a) = self.get(id).filter(|e| e.kind == Kind::Arrow) else {
+            return;
+        };
+        let Some(p) = bind::end_point(a, end) else {
+            return;
+        };
+        let card = self
+            .card_under(p, bind::bound(a, end.other()))
+            .map(|c| c.id.clone());
+        // An end held to a plain shape (from an Excalidraw drawing) keeps
+        // it unless it is dragged onto a card, as `settle_arrows` keeps it.
+        let plain = bind::bound(a, end)
+            .and_then(|c| self.get(c))
+            .is_some_and(|c| card_note(c).is_none());
+        if card.is_none() && plain {
+            return;
+        }
+        if bind::bound(a, end) != card.as_deref() {
+            let mut a = a.clone();
+            bind::set_bound(&mut a, end, card.as_deref());
+            self.put_versioned(a);
+        }
+    }
+
+    /// The cards to outline while an arrow is drawn (where it starts and
+    /// where it would end) or while one of its ends is dragged.
+    fn arrow_targets(&self) -> Vec<&Element> {
+        match &self.gesture {
+            Gesture::Create { id, start } => {
+                let Some(a) = self.get(id).filter(|e| e.kind == Kind::Arrow) else {
+                    return vec![];
+                };
+                let from = self.card_under(*start, None);
+                let to = bind::end_point(a, End::End)
+                    .and_then(|p| self.card_under(p, from.map(|c| c.id.as_str())));
+                from.into_iter().chain(to).collect()
+            }
+            Gesture::MovePoint { id, index, .. } => {
+                let Some(a) = self.get(id).filter(|e| e.kind == Kind::Arrow) else {
+                    return vec![];
+                };
+                let Some(end) = End::at(*index, a.points.len()) else {
+                    return vec![];
+                };
+                bind::end_point(a, end)
+                    .and_then(|p| self.card_under(p, bind::bound(a, end.other())))
+                    .into_iter()
+                    .collect()
+            }
+            _ => vec![],
+        }
+    }
+
+    /// While cards move, resize or turn (`moving`), the arrows held to
+    /// them follow. An arrow moving with them is left alone: it moves as
+    /// the user drags it, and lets go at the end if it left its card.
+    fn follow_cards(&mut self, moving: &[Element]) {
+        let ids: HashSet<&str> = moving.iter().map(|e| e.id.as_str()).collect();
+        let cards: HashSet<&str> = moving
+            .iter()
+            .filter(|e| card_note(e).is_some())
+            .map(|e| e.id.as_str())
+            .collect();
+        if cards.is_empty() {
+            return;
+        }
+        let held: Vec<String> = self
+            .els
+            .iter()
+            .filter(|a| !ids.contains(a.id.as_str()))
+            .filter(|a| bind::holds_any(a, |c| cards.contains(c)))
+            .map(|a| a.id.clone())
+            .collect();
+        self.reroute(&held);
+    }
+
+    /// Places the held ends of arrows `ids` on the edges of their cards.
+    fn reroute(&mut self, ids: &[String]) {
+        if ids.is_empty() {
+            return;
+        }
+        // `bind::rerouted` holds an end only to a note card, so the map
+        // need not be sorted here.
+        let cards: HashMap<&str, &Element> = self.els.iter().map(|e| (e.id.as_str(), e)).collect();
+        let moved: Vec<Element> = ids
+            .iter()
+            .filter_map(|id| self.get(id))
+            .filter_map(|a| bind::rerouted(a, &cards))
+            .collect();
+        for a in moved {
+            self.put_versioned(a);
+        }
+    }
+
+    /// Before a step closes: an end this step moved off its card (the
+    /// card itself left as it was) lets go of it, and every arrow held to a card changed in it (or changed
+    /// itself) is placed on its cards' edges again. Only an end the step
+    /// moved can let go, so an arrow left out of place by another device
+    /// (one that moved the card but not the arrow) snaps back instead of
+    /// letting go when it is only restyled here. An end held to something
+    /// that is not a note card (an arrow from an Excalidraw drawing, held
+    /// to a plain shape) keeps its binding as it came. A held end whose
+    /// card is gone (deleted) stays held, so undoing the delete brings the
+    /// link back with the card.
+    fn settle_arrows(&mut self) {
+        if self.pending_order.is_empty() {
+            return;
+        }
+        let slack = bind::GAP + self.tolerance();
+        let touched: HashSet<String> = self.pending_order.iter().cloned().collect();
+        let mut released = Vec::new();
+        for a in self.els.iter().filter(|e| touched.contains(&e.id)) {
+            for end in [End::Start, End::End] {
+                let Some(cid) = bind::bound(a, end) else {
+                    continue;
+                };
+                let now = bind::end_point(a, end);
+                // Where the end was when the step began (none: drawn now).
+                let moved = match self.pending.get(&a.id) {
+                    Some(Some(before)) => bind::end_point(before, end) != now,
+                    _ => true,
+                };
+                // A card changed in the same step (moved, resized or turned
+                // with the arrow) keeps the end: it is placed on the card's
+                // edge again below, however far the shared change took it.
+                let left = match (self.get(cid), now) {
+                    (Some(c), Some(p))
+                        if moved && !touched.contains(cid) && card_note(c).is_some() =>
+                    {
+                        !bind::on_card(c, p, slack)
+                    }
+                    _ => false,
+                };
+                if left {
+                    released.push((a.id.clone(), end));
+                }
+            }
+        }
+        for (id, end) in released {
+            if let Some(mut a) = self.get(&id).cloned() {
+                bind::set_bound(&mut a, end, None);
+                self.put_versioned(a);
+            }
+        }
+        let ids: Vec<String> = self
+            .els
+            .iter()
+            .filter(|a| bind::is_bound(a))
+            .filter(|a| touched.contains(&a.id) || bind::holds_any(a, |c| touched.contains(c)))
+            .map(|a| a.id.clone())
+            .collect();
+        self.reroute(&ids);
     }
 
     /// The elements changed since the last call, for saving and syncing,
@@ -876,10 +1054,12 @@ impl Editor {
                 }
                 Handle::Point(index) => {
                     let original = Box::new(originals[0].clone());
+                    let grabbed = original.world_points().get(index).copied().unwrap_or(p);
                     self.gesture = Gesture::MovePoint {
                         id: original.id.clone(),
                         index,
                         original,
+                        offset: p - grabbed,
                     };
                 }
                 handle => {
@@ -1027,6 +1207,7 @@ impl Editor {
                     e.y += d.y;
                     self.put(e);
                 }
+                self.follow_cards(&originals);
                 Gesture::Move { start, originals }
             }
             Gesture::Resize {
@@ -1044,6 +1225,7 @@ impl Editor {
                         self.put_versioned(e);
                     }
                 }
+                self.follow_cards(&originals);
                 Gesture::Resize {
                     handle,
                     originals,
@@ -1067,6 +1249,7 @@ impl Editor {
                 for o in &originals {
                     self.put_versioned(rotate_about(o, center, delta));
                 }
+                self.follow_cards(&originals);
                 Gesture::Rotate {
                     start,
                     center,
@@ -1077,7 +1260,9 @@ impl Editor {
                 id,
                 index,
                 original,
+                offset,
             } => {
+                let p = p - offset;
                 let mut world = original.world_points();
                 if index < world.len() {
                     // Shift snaps the point to an angle from its neighbour.
@@ -1100,6 +1285,7 @@ impl Editor {
                     id,
                     index,
                     original,
+                    offset,
                 }
             }
             Gesture::Marquee { start, base, .. } => {
@@ -1191,6 +1377,9 @@ impl Editor {
                 if tiny {
                     self.remove(&id);
                 } else {
+                    // An arrow drawn from or onto a note card holds to it.
+                    self.hold_end(&id, End::Start);
+                    self.hold_end(&id, End::End);
                     self.selection = vec![id];
                 }
                 if !self.tool_locked {
@@ -1206,6 +1395,24 @@ impl Editor {
             }
             Gesture::Marquee { .. } => {
                 self.pending_selection = None;
+            }
+            Gesture::MovePoint {
+                id,
+                index,
+                original,
+                ..
+            } => {
+                // An end dragged onto a card holds to it, and one dragged
+                // off its card lets go. An end only clicked (not moved)
+                // keeps its binding as it was.
+                let len = self.get(&id).map_or(0, |e| e.points.len());
+                if let Some(end) = End::at(index, len) {
+                    let now = self.get(&id).and_then(|a| bind::end_point(a, end));
+                    if now != bind::end_point(&original, end) {
+                        self.hold_end(&id, end);
+                    }
+                }
+                self.commit();
             }
             Gesture::Pan { .. } | Gesture::None => {}
             _ => self.commit(),
@@ -1540,6 +1747,8 @@ impl Editor {
             e.y += offset;
             e.z = None;
             e.version = 0;
+            // The cards stay (one per note), so the copy holds to none.
+            bind::unbind(&mut e);
             e.group_ids = e
                 .group_ids
                 .iter()
@@ -1619,8 +1828,18 @@ impl Editor {
                 let d = at - b.center();
                 let mut ids = Vec::new();
                 let mut group_map: HashMap<String, String> = HashMap::new();
+                // Every pasted element gets a new id; an arrow held to a
+                // card pasted with it holds to the new card, and lets go
+                // of any card left behind.
+                let new_ids: HashMap<String, String> =
+                    els.iter().map(|e| (e.id.clone(), self.new_id())).collect();
                 for mut e in els {
-                    e.id = self.new_id();
+                    for end in [End::Start, End::End] {
+                        let to = bind::bound(&e, end).and_then(|c| new_ids.get(c)).cloned();
+                        bind::remap(&mut e, end, to.as_deref());
+                    }
+                    let id = new_ids[&e.id].clone();
+                    e.id = id;
                     e.x += d.x;
                     e.y += d.y;
                     e.z = None;
@@ -2320,6 +2539,16 @@ impl Editor {
         let mut o = Overlay::default();
         if let Gesture::Marquee { start, current, .. } = &self.gesture {
             o.marquee = Some([self.view.to_screen(*start), self.view.to_screen(*current)]);
+        }
+        // The cards an arrow being drawn, or an end being dragged, would
+        // hold to, outlined so the user sees where it will hold.
+        for c in self.arrow_targets() {
+            let b = c.local_bounds().inflate(SEL_PAD / self.view.zoom);
+            o.boxes.push(SelectionBox {
+                corners: b.corners().map(|p| self.view.to_screen(c.to_world(p))),
+                handles: vec![],
+                dashed: true,
+            });
         }
         let creating = matches!(
             self.gesture,
@@ -3612,5 +3841,330 @@ mod tests {
         let none = ed.take_text_request().unwrap().id;
         ed.commit_text(&none, "  ");
         assert!(ed.get(&b).unwrap().group_ids.is_empty());
+    }
+
+    // Arrows held to note cards (phase 18, deliverable 4b).
+
+    /// Two cards side by side, NOTE_A's at x 260..500 and NOTE_B's at
+    /// 520..760 (y 320..480), with nothing selected; returns their ids.
+    fn two_cards(ed: &mut Editor) -> (String, String) {
+        ed.resize_view(1000.0, 800.0);
+        ed.insert_cards(&notes(&[NOTE_A, NOTE_B]), Some(pt(510.0, 400.0)));
+        ed.selection.clear();
+        ed.take_changes();
+        let id = |n| {
+            ed.elements()
+                .iter()
+                .find(|e| card_note(e) == Some(n))
+                .unwrap()
+                .id
+                .clone()
+        };
+        (id(NOTE_A), id(NOTE_B))
+    }
+
+    /// Draws an arrow from screen point `a` to `b` and returns it as
+    /// the board holds it once the step closes.
+    fn arrow_from(ed: &mut Editor, a: (f64, f64), b: (f64, f64)) -> Element {
+        ed.set_tool(Tool::Arrow);
+        drag(ed, a, b, NO);
+        ed.get(&ed.selection[0]).unwrap().clone()
+    }
+
+    /// A new board with what is selected on `ed` copied and pasted on it.
+    fn pasted_on_another_board(ed: &Editor) -> Editor {
+        let data = ed.copy().unwrap();
+        let mut other = Editor::new(46);
+        other.resize_view(1000.0, 800.0);
+        assert!(other.paste(&data));
+        other
+    }
+
+    /// The first arrow on board `ed`.
+    fn first_arrow(ed: &Editor) -> &Element {
+        ed.elements()
+            .iter()
+            .find(|e| e.kind == Kind::Arrow)
+            .unwrap()
+    }
+
+    #[test]
+    fn an_arrow_drawn_between_two_cards_holds_to_both_and_meets_their_edges() {
+        let mut ed = Editor::new(41);
+        let (a, b) = two_cards(&mut ed);
+        let ar = arrow_from(&mut ed, (300.0, 400.0), (700.0, 400.0));
+        assert_eq!(bind::bound(&ar, End::Start), Some(a.as_str()));
+        assert_eq!(bind::bound(&ar, End::End), Some(b.as_str()));
+        let w = ar.world_points();
+        let (ca, cb) = (ed.get(&a).unwrap(), ed.get(&b).unwrap());
+        assert!(
+            (w[0].x - (ca.x + ca.width + bind::GAP)).abs() < 1e-6,
+            "{w:?}"
+        );
+        assert!((w[1].x - (cb.x - bind::GAP)).abs() < 1e-6, "{w:?}");
+        // One step: a single undo takes the arrow away.
+        ed.undo();
+        assert!(ed.get(&ar.id).is_none());
+    }
+
+    #[test]
+    fn moving_a_card_takes_the_held_end_along_in_the_same_step() {
+        let mut ed = Editor::new(42);
+        let (_, b) = two_cards(&mut ed);
+        let ar = arrow_from(&mut ed, (300.0, 400.0), (700.0, 400.0));
+        ed.take_changes();
+        // Drag card B down 300: the end follows, aimed at it.
+        drag(&mut ed, (700.0, 400.0), (700.0, 700.0), NO);
+        let moved = ed.get(&ar.id).unwrap();
+        let cb = ed.get(&b).unwrap();
+        let end = *moved.world_points().last().unwrap();
+        assert!(bind::on_card(cb, end, bind::GAP + 1e-6), "{end:?}");
+        assert!(end.y > 600.0, "{end:?}");
+        let changes = ed.take_changes();
+        assert!(changes.contains(&Change::Put(ar.id.clone())));
+        // Undo puts card and arrow back together.
+        ed.undo();
+        assert_eq!(ed.get(&ar.id).unwrap().world_points(), ar.world_points());
+    }
+
+    #[test]
+    fn an_arrow_dragged_off_its_cards_lets_go_and_one_on_empty_space_holds_nothing() {
+        let mut ed = Editor::new(43);
+        two_cards(&mut ed);
+        let ar = arrow_from(&mut ed, (300.0, 400.0), (700.0, 400.0));
+        // Select the arrow alone and move it far away: both ends let go.
+        ed.selection = vec![ar.id.clone()];
+        let mid = ar.world_points()[0] + (ar.world_points()[1] - ar.world_points()[0]) * 0.5;
+        drag(&mut ed, (mid.x, mid.y), (mid.x, mid.y + 300.0), NO);
+        assert!(!bind::is_bound(ed.get(&ar.id).unwrap()));
+        let free = arrow_from(&mut ed, (100.0, 100.0), (200.0, 150.0));
+        assert!(!bind::is_bound(&free));
+    }
+
+    #[test]
+    fn zoomed_in_a_held_end_nudged_on_its_handle_stays_held() {
+        let mut ed = Editor::new(47);
+        let (a, _) = two_cards(&mut ed);
+        let ar = arrow_from(&mut ed, (300.0, 400.0), (700.0, 400.0));
+        // At zoom 2 the pointer reaches 4 units, less than the gap a held
+        // end keeps from its card: the end still counts as on it.
+        ed.zoom_at(pt(500.0, 400.0), 2.0);
+        ed.selection = vec![ar.id.clone()];
+        let s = ed.view.to_screen(ar.world_points()[0]);
+        drag(&mut ed, (s.x, s.y), (s.x + 2.0, s.y), NO);
+        let held = ed.get(&ar.id).unwrap();
+        assert_eq!(bind::bound(held, End::Start), Some(a.as_str()));
+        let ca = ed.get(&a).unwrap();
+        assert!(bind::on_card(ca, held.world_points()[0], bind::GAP + 1e-6));
+    }
+
+    #[test]
+    fn an_arrow_held_to_a_plain_shape_keeps_its_binding_when_moved_a_little() {
+        let mut ed = Editor::new(48);
+        ed.resize_view(1000.0, 800.0);
+        let shape = rect(&mut ed, (100.0, 100.0), (300.0, 200.0));
+        let ar = arrow_from(&mut ed, (500.0, 150.0), (306.0, 150.0));
+        // As an Excalidraw drawing brings it: held to the plain rectangle.
+        let mut held = ar.clone();
+        bind::set_bound(&mut held, End::End, Some(&shape));
+        held.version += 1;
+        ed.apply_remote_put(held);
+        ed.selection = vec![ar.id.clone()];
+        ed.nudge(0.0, 3.0);
+        assert_eq!(
+            bind::bound(ed.get(&ar.id).unwrap(), End::End),
+            Some(shape.as_str())
+        );
+    }
+
+    #[test]
+    fn an_arrow_left_behind_by_another_device_snaps_back_when_restyled() {
+        let mut ed = Editor::new(49);
+        let (_, b) = two_cards(&mut ed);
+        let ar = arrow_from(&mut ed, (300.0, 400.0), (700.0, 400.0));
+        // Another device moved card B down without moving the arrow.
+        let mut moved = ed.get(&b).unwrap().clone();
+        moved.y += 300.0;
+        moved.version += 1;
+        ed.apply_remote_put(moved);
+        // Here only the arrow's colour changes: it stays held, and its
+        // end goes back to card B's edge.
+        ed.selection = vec![ar.id.clone()];
+        let mut style = ed.current_style();
+        style.stroke_color = "#e03131".into();
+        ed.set_style(style);
+        let now = ed.get(&ar.id).unwrap();
+        assert_eq!(bind::bound(now, End::End), Some(b.as_str()));
+        let end = *now.world_points().last().unwrap();
+        assert!(
+            bind::on_card(ed.get(&b).unwrap(), end, bind::GAP + 1e-6),
+            "{end:?}"
+        );
+    }
+
+    #[test]
+    fn dragging_an_end_onto_a_card_holds_it_and_off_lets_go() {
+        let mut ed = Editor::new(44);
+        let (_, b) = two_cards(&mut ed);
+        let ar = arrow_from(&mut ed, (300.0, 400.0), (510.0, 700.0));
+        assert_eq!(bind::bound(&ar, End::End), None);
+        // Drag the end point onto card B.
+        let end = *ar.world_points().last().unwrap();
+        drag(&mut ed, (end.x, end.y), (650.0, 420.0), NO);
+        let held = ed.get(&ar.id).unwrap().clone();
+        assert_eq!(bind::bound(&held, End::End), Some(b.as_str()));
+        // And off again, into empty space.
+        let end = *held.world_points().last().unwrap();
+        ed.selection = vec![ar.id.clone()];
+        drag(&mut ed, (end.x, end.y), (650.0, 700.0), NO);
+        assert_eq!(bind::bound(ed.get(&ar.id).unwrap(), End::End), None);
+    }
+
+    #[test]
+    fn copies_of_a_held_arrow_hold_to_nothing_left_behind() {
+        let mut ed = Editor::new(45);
+        let (a, _) = two_cards(&mut ed);
+        let ar = arrow_from(&mut ed, (300.0, 400.0), (700.0, 400.0));
+        ed.selection = vec![ar.id.clone()];
+        ed.duplicate();
+        let copy = ed.get(&ed.selection[0]).unwrap().clone();
+        assert_ne!(copy.id, ar.id);
+        assert!(!bind::is_bound(&copy));
+        // Pasted with card A on another board: the copy holds to the new
+        // card A, and lets go of card B, which stayed behind.
+        ed.selection = vec![ar.id, a];
+        let other = pasted_on_another_board(&ed);
+        let pasted = first_arrow(&other);
+        let new_card = other.cards()[0].id.clone();
+        assert_eq!(bind::bound(pasted, End::Start), Some(new_card.as_str()));
+        assert_eq!(bind::bound(pasted, End::End), None);
+    }
+
+    #[test]
+    fn cards_resized_together_with_their_arrow_keep_it_held() {
+        let mut ed = Editor::new(50);
+        let (a, b) = two_cards(&mut ed);
+        let ar = arrow_from(&mut ed, (300.0, 400.0), (700.0, 400.0));
+        // Both cards and the arrow, made three times bigger from a corner:
+        // the gap to each edge grows with them, and the arrow stays held.
+        ed.set_tool(Tool::Select);
+        ed.selection = vec![a.clone(), b.clone(), ar.id.clone()];
+        let (_, se) = ed
+            .handles()
+            .into_iter()
+            .find(|(h, _)| *h == Handle::SE)
+            .unwrap();
+        let g = ed.selection_bounds().unwrap();
+        let (w, h) = (g.max.x - g.min.x, g.max.y - g.min.y);
+        drag(&mut ed, (se.x, se.y), (se.x + 2.0 * w, se.y + 2.0 * h), NO);
+        let now = ed.get(&ar.id).unwrap();
+        assert_eq!(bind::bound(now, End::Start), Some(a.as_str()));
+        assert_eq!(bind::bound(now, End::End), Some(b.as_str()));
+        let w = now.world_points();
+        assert!(
+            bind::on_card(ed.get(&a).unwrap(), w[0], bind::GAP + 1e-6),
+            "{w:?}"
+        );
+        assert!(
+            bind::on_card(ed.get(&b).unwrap(), w[1], bind::GAP + 1e-6),
+            "{w:?}"
+        );
+    }
+
+    #[test]
+    fn an_end_only_clicked_keeps_its_binding_even_to_a_card_that_is_gone() {
+        let mut ed = Editor::new(51);
+        let (_, b) = two_cards(&mut ed);
+        let ar = arrow_from(&mut ed, (300.0, 400.0), (700.0, 400.0));
+        // Another device deleted card B; here the end handle is clicked.
+        ed.apply_remote_remove(&b);
+        ed.set_tool(Tool::Select);
+        ed.selection = vec![ar.id.clone()];
+        let end = *ar.world_points().last().unwrap();
+        drag(&mut ed, (end.x, end.y), (end.x, end.y), NO);
+        // A click a little off the handle's centre neither moves the end
+        // nor lets go of the card.
+        drag(
+            &mut ed,
+            (end.x + 2.0, end.y - 2.0),
+            (end.x + 2.0, end.y - 2.0),
+            NO,
+        );
+        let now = ed.get(&ar.id).unwrap();
+        assert_eq!(bind::bound(now, End::End), Some(b.as_str()));
+        assert_eq!(*now.world_points().last().unwrap(), end);
+    }
+
+    #[test]
+    fn an_end_held_to_a_plain_shape_keeps_it_when_clicked_or_dragged_off_a_card() {
+        let mut ed = Editor::new(52);
+        ed.resize_view(1000.0, 800.0);
+        let shape = rect(&mut ed, (100.0, 100.0), (300.0, 200.0));
+        let ar = arrow_from(&mut ed, (500.0, 150.0), (306.0, 150.0));
+        let mut held = ar.clone();
+        bind::set_bound(&mut held, End::End, Some(&shape));
+        held.version += 1;
+        ed.apply_remote_put(held);
+        ed.set_tool(Tool::Select);
+        ed.selection = vec![ar.id.clone()];
+        let end = *ar.world_points().last().unwrap();
+        // Clicked, then dragged a little: no card there, so it keeps the shape.
+        drag(&mut ed, (end.x, end.y), (end.x, end.y), NO);
+        drag(&mut ed, (end.x, end.y), (end.x - 4.0, end.y + 3.0), NO);
+        assert_eq!(
+            bind::bound(ed.get(&ar.id).unwrap(), End::End),
+            Some(shape.as_str())
+        );
+    }
+
+    #[test]
+    fn a_pasted_arrow_keeps_the_rest_of_an_excalidraw_binding() {
+        let mut ed = Editor::new(53);
+        ed.resize_view(1000.0, 800.0);
+        let shape = rect(&mut ed, (100.0, 100.0), (300.0, 200.0));
+        let ar = arrow_from(&mut ed, (500.0, 150.0), (312.0, 150.0));
+        // As Excalidraw writes it: its own focus and gap, and a field of its own.
+        let mut held = ar.clone();
+        held.extra.insert(
+            "endBinding".into(),
+            serde_json::json!({ "elementId": shape, "focus": 0.5, "gap": 12, "mode": "orbit" }),
+        );
+        held.version += 1;
+        ed.apply_remote_put(held);
+        ed.selection = vec![ar.id, shape];
+        let other = pasted_on_another_board(&ed);
+        let pasted = first_arrow(&other);
+        let new_shape = &other
+            .elements()
+            .iter()
+            .find(|e| e.kind == Kind::Rectangle)
+            .unwrap()
+            .id;
+        let b = &pasted.extra["endBinding"];
+        assert_eq!(b["elementId"], serde_json::json!(new_shape));
+        assert_eq!(
+            (b["focus"].clone(), b["gap"].clone(), b["mode"].clone()),
+            (
+                serde_json::json!(0.5),
+                serde_json::json!(12),
+                serde_json::json!("orbit")
+            )
+        );
+    }
+
+    #[test]
+    fn the_overlay_outlines_the_cards_a_new_arrow_would_hold_to() {
+        let mut ed = Editor::new(47);
+        two_cards(&mut ed);
+        ed.set_tool(Tool::Arrow);
+        ed.pointer_down(pt(300.0, 400.0), 0, NO);
+        ed.pointer_move(pt(500.0, 300.0), NO);
+        // Only the card it starts on, so far.
+        assert_eq!(ed.overlay().boxes.len(), 1);
+        ed.pointer_move(pt(700.0, 400.0), NO);
+        let o = ed.overlay();
+        assert_eq!(o.boxes.len(), 2);
+        assert!(o.boxes.iter().all(|b| b.dashed && b.handles.is_empty()));
+        ed.pointer_up(pt(700.0, 400.0), NO);
     }
 }
