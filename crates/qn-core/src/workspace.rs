@@ -432,6 +432,7 @@ impl Workspace {
         }
         ws.backfill_text_hashes()?;
         ws.backfill_board_titles()?;
+        ws.backfill_links()?;
         ws.settle_owed_summaries();
         // A row an older version kept as a text note is set right here,
         // not only when the manifest next changes.
@@ -1618,7 +1619,14 @@ impl Workspace {
         let (title, excerpt, index_body) = match row.kind {
             NoteKind::Doc => {
                 let body = self.doc(id)?.text();
-                let (t, e) = title_and_excerpt(&body);
+                // In the list, a link reads as the title of the note it
+                // points to (as it is now), not as an id; the search text
+                // keeps the id, which the link index reads.
+                let (t, e) = if body.contains(crate::links::LINK_OPEN) {
+                    title_and_excerpt(&self.titled_links(body.clone()))
+                } else {
+                    title_and_excerpt(&body)
+                };
                 (t, e, body)
             }
             NoteKind::Canvas => {
@@ -1672,6 +1680,7 @@ impl Workspace {
         self.store.put_note(&row)?;
         if row.kind.is_note() {
             self.store.index_text(id, &row.title, &index_body)?;
+            self.index_links(id, &index_body)?;
             self.store
                 .set_text_hash(id, &qn_semantic::chunk::text_hash(&row.title, &index_body))?;
         } else {

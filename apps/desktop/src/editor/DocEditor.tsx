@@ -1,7 +1,7 @@
 // A note's editor: CodeMirror on the left, the engine's rendering on the
 // right. Every keystroke becomes a CRDT edit in Rust (through EditQueue);
 // the preview re-renders shortly after typing pauses.
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Alert, Chip, Progress, Snackbar } from "../ui";
 import { EditorState, Compartment } from "@codemirror/state";
 import {
@@ -58,6 +58,7 @@ import { ReloadNotice } from "../components/ReloadNotice";
 import { errorText } from "../lib/api";
 import { citeIdSource, citeRange, type CiteAsk } from "./citeById";
 import { CiteIdDialog } from "./CiteIdDialog";
+import { forgetLinkTitles, linkTitleCache, noteLinkSource, noteLinks } from "./noteLinks";
 import { CommentsPanel } from "../comments/CommentsPanel";
 import { commentMarks } from "../comments/marks";
 import { getLocale, useT, type I18n } from "../i18n";
@@ -87,8 +88,9 @@ export interface DocEditorProps {
    */
   onNoteMade?: (made: NoteSummary) => void;
   /**
-   * Citing by `@doi:`/`@pmid:` made a new reference note: the notes list
-   * should show it, while this note stays open.
+   * Citing by `@doi:`/`@pmid:` made a new reference note, or a `[[` link
+   * made a new note for its title: the notes list should show it, while
+   * this note stays open.
    */
   onReferenceMade?: () => void;
   /** A button for the note's attachments, shown beside the share button. */
@@ -101,7 +103,8 @@ export interface DocEditorProps {
   tasksVersion?: number;
   /**
    * Opens another note by its id. With it, the toolbar has "Conferir
-   * referências", whose results open the cited references' notes.
+   * referências", whose results open the cited references' notes, and a
+   * `[[` link's title opens the note it points to.
    */
   onOpenNote?: (id: string) => void;
 }
@@ -144,6 +147,16 @@ export function DocEditor({
   const baseRef = useRef("");
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
+  // The editor is built once per note; these read the current callbacks.
+  const openRef = useRef(onOpenNote);
+  openRef.current = onOpenNote;
+  const madeRef = useRef(onReferenceMade);
+  madeRef.current = onReferenceMade;
+  // The titles of the notes this one links to, read once for the editor
+  // and the preview both, and forgotten when the note is read again. The
+  // editor is mounted once per note (keyed by its id), so each note starts
+  // with an empty cache.
+  const linkTitles = useMemo(() => linkTitleCache((ids) => api.noteLinkTitles(ids)), [api]);
   const summaryRef = useRef(onSummary);
   summaryRef.current = onSummary;
   const lock = useRef(new Compartment());
@@ -264,6 +277,11 @@ export function DocEditor({
             indentUnit.of("    "),
             citeRange,
             commentMarks,
+            noteLinks({
+              titles: linkTitles,
+              open: (id) => openRef.current?.(id),
+              t: (key, vars) => i18nRef.current.t(key, vars),
+            }),
             autocompletion({
               override: [
                 slashSource(() => catalogRef.current),
@@ -271,6 +289,16 @@ export function DocEditor({
                 citeIdSource({
                   find: (kind, id) => api.referenceFindId(kind, id),
                   ask: setCiteAsk,
+                  t: (key, vars) => i18nRef.current.t(key, vars),
+                }),
+                noteLinkSource({
+                  search: (query) => api.search(query).then((hits) => hits.map((h) => h.note)),
+                  create: (title) => api.createLinkedNote(noteId, title),
+                  titles: linkTitles,
+                  self: noteId,
+                  made: () => madeRef.current?.(),
+                  failed: (e) =>
+                    setError(i18nRef.current.t("editor:link_failed", { error: errorText(e) })),
                   t: (key, vars) => i18nRef.current.t(key, vars),
                 }),
               ],
@@ -352,7 +380,7 @@ export function DocEditor({
       // A lookup asked about this note's text is not asked about the next one.
       setCiteAsk(null);
     };
-  }, [api, noteId, scheduleRender]);
+  }, [api, noteId, scheduleRender, linkTitles]);
 
   // Another device changed this note: bring in only the difference. A
   // failed read's error goes once a later read works, unless another
@@ -383,6 +411,23 @@ export function DocEditor({
       textWasRead();
     },
   );
+
+  // Linked notes can be renamed elsewhere (synced from another device, or
+  // in another window): their titles are read again each time this note's
+  // text is, and when the window comes back to the front. `linkRound`
+  // tells the preview to show them again too.
+  const [linkRound, setLinkRound] = useState(0);
+  const forgetTitles = useCallback(() => {
+    viewRef.current?.dispatch({ effects: forgetLinkTitles.of(null) });
+    setLinkRound((n) => n + 1);
+  }, []);
+  useEffect(() => {
+    if (textRead) forgetTitles();
+  }, [textRead, forgetTitles]);
+  useEffect(() => {
+    window.addEventListener("focus", forgetTitles);
+    return () => window.removeEventListener("focus", forgetTitles);
+  }, [forgetTitles]);
 
   const locked = readOnly || recovery.locked;
   useEffect(() => {
@@ -530,6 +575,13 @@ export function DocEditor({
               source={source}
               onJump={jump}
               cursor={showEditor ? cursor : undefined}
+              links={{
+                titles: linkTitles,
+                missing: t("editor:link_missing"),
+                untitled: t("editor:link_untitled"),
+                open: onOpenNote,
+                round: linkRound,
+              }}
             />
           </div>
         )}

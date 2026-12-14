@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { render } from "@testing-library/react";
-import { Preview, safeEngineCss, sanitize, typesetMath } from "./Preview";
+import { Preview, safeEngineCss, sanitize, showNoteLinks, typesetMath } from "./Preview";
+import { linkTitleCache } from "../editor/noteLinks";
 import type { Rendered } from "../lib/types";
 
 describe("sanitize", () => {
@@ -48,5 +49,49 @@ describe("Preview", () => {
     p.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true }));
     // byte 7 = after "olá " (5 bytes) + part of the emoji → rounds to its start (UTF-16 index 4)
     expect(onJump).toHaveBeenCalledWith(4);
+  });
+});
+
+describe("note links", () => {
+  const A = "0b8f2c1e-5d4a-4f3b-9c2d-7e6a5b4c3d2e";
+  const B = "1c9e3d2f-6e5b-4a4c-8d3e-8f7b6c5d4e3f";
+  const note = (id: string, title: string) => ({
+    id, folder_id: null, kind: "doc" as const, title, excerpt: "", pinned: false, created_at: 0, updated_at: 0, trashed: false,
+  });
+
+  it("shows each link as its note's title, leaves code alone and marks a note you don't have", async () => {
+    const root = document.createElement("div");
+    root.innerHTML = `<p>Veja [[qn:${A}]] e [[qn:${B}]].</p><pre><code>[[qn:${A}]]</code></pre>`;
+    const titles = linkTitleCache(async (ids) => ids.filter((id) => id === A).map((id) => note(id, "Método")));
+    showNoteLinks(root, { titles, missing: "nota que você não tem", untitled: "Sem título" }, () => true);
+    // Until the titles come, each link keeps its own text.
+    expect(root.querySelector("a.qn-note-link")?.textContent).toBe(`[[qn:${A}]]`);
+    await vi.waitFor(() => expect(root.querySelector("a.qn-note-link")?.textContent).toBe("Método"));
+    const links = [...root.querySelectorAll("a.qn-note-link")];
+    expect(links.map((a) => a.textContent)).toEqual(["Método", "nota que você não tem"]);
+    expect(links[1].classList.contains("qn-note-link-missing")).toBe(true);
+    expect(root.querySelector("p")!.textContent).toBe("Veja Método e nota que você não tem.");
+    expect(root.querySelector("code")!.textContent).toBe(`[[qn:${A}]]`);
+  });
+
+  it("opens a linked note on click instead of jumping", async () => {
+    const rendered: Rendered = {
+      html: `<article class="qd-doc"><p data-src="0-48">Veja [[qn:${A}]]</p></article>`,
+      css: "",
+      meta: {},
+      outline: [],
+      diagnostics: [],
+    };
+    const open = vi.fn();
+    const onJump = vi.fn();
+    const titles = linkTitleCache(async (ids) => ids.map((id) => note(id, "Método")));
+    const { getByTestId } = render(
+      <Preview rendered={rendered} source={`Veja [[qn:${A}]]`} onJump={onJump} links={{ titles, missing: "?", untitled: "Sem título", open }} />,
+    );
+    const root = getByTestId("preview").shadowRoot!;
+    await vi.waitFor(() => expect(root.querySelector("a.qn-note-link")?.textContent).toBe("Método"));
+    root.querySelector("a.qn-note-link")!.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true }));
+    expect(open).toHaveBeenCalledWith(A);
+    expect(onJump).not.toHaveBeenCalled();
   });
 });

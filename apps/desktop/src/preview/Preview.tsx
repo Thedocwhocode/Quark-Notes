@@ -8,6 +8,7 @@ import katexCss from "katex/dist/katex.min.css?inline";
 import { DOC_CSS } from "./docStyles";
 import type { Rendered } from "../lib/types";
 import { byteToUtf16 } from "../lib/offsets";
+import { findLinks, linkLabel, type LinkTitleCache } from "../editor/noteLinks";
 
 /** The engine's HTML with scripts, styles, frames, forms and `srcset` taken out; keeps
  * the `data-*` attributes the preview reads. */
@@ -40,17 +41,84 @@ export function safeEngineCss(css: string): string {
     .join("\n");
 }
 
+/** What the preview needs to show `[[qn:id]]` links as their notes' titles. */
+export interface PreviewLinks {
+  titles: LinkTitleCache;
+  /** Shown for a note this vault does not have. */
+  missing: string;
+  /** Shown for a linked note with no title. */
+  untitled: string;
+  /** Opens a linked note; without it the titles show but open nothing. */
+  open?: (id: string) => void;
+  /** Goes up when the titles were forgotten, so they are shown again. */
+  round?: number;
+}
+
+/**
+ * Turns each `[[qn:id]]` written in `root`'s text (outside code) into a
+ * link element showing the note's title, read from `links.titles`; a note
+ * the vault does not have shows `links.missing`, and a link whose title
+ * was not read yet keeps its own text until it is. The engine leaves the
+ * link as text, so the source offsets the preview jumps to stay right.
+ * `current` says whether this rendering is still the one shown when the
+ * titles arrive.
+ */
+export function showNoteLinks(root: HTMLElement, links: PreviewLinks, current: () => boolean): void {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const found: { node: Text; at: ReturnType<typeof findLinks> }[] = [];
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const node = n as Text;
+    if (!node.data.includes("[[qn:") || node.parentElement?.closest("code, pre")) continue;
+    const at = findLinks(node.data);
+    if (at.length) found.push({ node, at });
+  }
+  const anchors: HTMLAnchorElement[] = [];
+  for (const { node, at } of found) {
+    const parts = document.createDocumentFragment();
+    let last = 0;
+    for (const link of at) {
+      parts.append(node.data.slice(last, link.from));
+      const a = document.createElement("a");
+      a.className = "qn-note-link";
+      a.dataset.note = link.id;
+      const title = links.titles.get(link.id);
+      a.textContent = title === undefined ? node.data.slice(link.from, link.to) : linkLabel(title, links.untitled, links.missing);
+      a.classList.toggle("qn-note-link-missing", title === null);
+      anchors.push(a);
+      parts.append(a);
+      last = link.to;
+    }
+    parts.append(node.data.slice(last));
+    node.replaceWith(parts);
+  }
+  if (!anchors.length) return;
+  const label = (titles: Map<string, string | null>) => {
+    for (const a of anchors) {
+      const title = titles.get(a.dataset.note ?? "") ?? null;
+      a.textContent = linkLabel(title, links.untitled, links.missing);
+      a.classList.toggle("qn-note-link-missing", title === null);
+    }
+  };
+  links.titles.titles(anchors.map((a) => a.dataset.note ?? "")).then(
+    (titles) => current() && label(titles),
+    // The vault could not be read: the links keep the text they show.
+    () => undefined,
+  );
+}
+
 export interface PreviewProps {
   rendered: Rendered | null;
   source: string;
   onJump?: (utf16: number) => void;
   /** UTF-16 cursor position in the editor, to keep the preview in view. */
   cursor?: number;
+  /** Shows note links as their titles; without it they stay as written. */
+  links?: PreviewLinks;
 }
 
 /** The engine's rendering of the note, in a shadow root: math typeset, a click on a block
  * jumps to its place in the text, and the block under the editor's cursor kept in view. */
-export function Preview({ rendered, source, onJump, cursor }: PreviewProps) {
+export function Preview({ rendered, source, onJump, cursor, links }: PreviewProps) {
   const host = useRef<HTMLDivElement>(null);
   const shadow = useRef<ShadowRoot | null>(null);
   const body = useRef<HTMLDivElement | null>(null);
@@ -59,6 +127,10 @@ export function Preview({ rendered, source, onJump, cursor }: PreviewProps) {
   sourceRef.current = source;
   const jumpRef = useRef(onJump);
   jumpRef.current = onJump;
+  const linksRef = useRef(links);
+  linksRef.current = links;
+  // Counts the renderings shown, so titles arriving for an older one are dropped.
+  const shown = useRef(0);
 
   useEffect(() => {
     if (!host.current || shadow.current) return;
@@ -71,6 +143,13 @@ export function Preview({ rendered, source, onJump, cursor }: PreviewProps) {
     root.addEventListener("click", (ev) => {
       const target = ev.target as HTMLElement;
       const link = target.closest("a");
+      const note = link?.dataset.note;
+      if (note) {
+        // A note link: opens the note it points to, when the vault has it.
+        ev.preventDefault();
+        if (linksRef.current?.titles.get(note) != null) linksRef.current.open?.(note);
+        return;
+      }
       if (link) {
         const href = link.getAttribute("href") ?? "";
         ev.preventDefault();
@@ -91,7 +170,9 @@ export function Preview({ rendered, source, onJump, cursor }: PreviewProps) {
     engineStyle.current.textContent = rendered ? safeEngineCss(rendered.css) : "";
     body.current.innerHTML = rendered ? sanitize(rendered.html) : "";
     typesetMath(body.current);
-  }, [rendered]);
+    const round = ++shown.current;
+    if (linksRef.current) showNoteLinks(body.current, linksRef.current, () => round === shown.current);
+  }, [rendered, links?.round]);
 
   // Follow the editor: bring the block under the cursor into view.
   useEffect(() => {

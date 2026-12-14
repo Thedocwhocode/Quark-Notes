@@ -456,6 +456,18 @@ impl Backend {
         self.change(|ws| ws.create_note(folder_id, kind))
     }
 
+    /// A new text note titled `title`, in the folder of the note `from` where
+    /// a `[[` link to it was typed (see `qn_core`'s links).
+    pub fn create_linked_note(&self, from: &str, title: &str) -> CmdResult<NoteSummary> {
+        self.change(|ws| ws.create_linked_note(from, title))
+    }
+
+    /// The notes among `ids` this vault holds, with their current titles,
+    /// for the links the editor shows; an id left out is a note you don't have.
+    pub fn link_titles(&self, ids: &[String]) -> CmdResult<Vec<NoteSummary>> {
+        self.with(|ws| ws.link_titles(ids))
+    }
+
     /// A note's summary, text and the version the editor sends back with its edits.
     pub fn read_note(&self, id: &str) -> CmdResult<NoteContent> {
         self.with(|ws| ws.read_note(id))

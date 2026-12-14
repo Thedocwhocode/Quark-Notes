@@ -11,6 +11,15 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.99: enlaces entre notas con `[[`
+
+- **Enlaces entre notas con `[[`.** En una nota de texto, escribe `[[` y el comienzo del título de otra nota: el menú muestra las notas que encuentra la búsqueda de la bóveda, y elegir una pone el enlace en el texto. Si ninguna nota tiene ese título, el menú ofrece "Crear nota", que la crea en la misma carpeta y la enlaza. En el editor y en la vista previa, el enlace muestra el título actual de la nota; un clic (o Alt+Enter con el cursor encima) abre la nota. Con el cursor sobre el enlace aparece el texto guardado, para que puedas editarlo. Es la ficha de biblioteca que nombra un libro por su signatura: una portada nueva nunca estropea la ficha.
+- **Renombrar no rompe ningún enlace.** El enlace guarda solo el identificador de la nota, nunca su título. Cambia el título de una nota y todo enlace a ella muestra el nombre nuevo.
+- **Compartir no revela títulos.** En una nota compartida, el enlace a una nota que la otra persona no tiene aparece como "una nota que no tienes", sin título.
+- **Índice de enlaces cifrado, solo en el dispositivo.** La app guarda quién enlaza a quién en una tabla dentro de la base cifrada, rehecha en el dispositivo cuando una nota cambia (aquí o por la sincronización). El servidor sigue viendo solo bloques sellados: ni los títulos ni que una nota apunta a otra. Las notas que ya existían entran en el índice una vez, al abrir la bóveda.
+- **Las exportaciones muestran el título en lugar del enlace.** En un manuscrito, la exportación en Markdown, el PDF y el DOCX de la tesis y el conteo de palabras leen el título de la nota enlazada, o "nota indisponível".
+- **Límites conocidos.** El panel de referencias de vuelta (quién enlaza a esta nota) llega en la entrega 2 de la fase 18; su índice ya está listo y responde en menos de 100 ms para una nota con 50 referencias en una bóveda de 10.000 notas. Una nota renombrada en otro dispositivo muestra su título nuevo cuando la nota abierta se vuelve a leer o la ventana vuelve al frente. El menú de `[[` busca desde la primera letra escrita. Un dispositivo con la v0.9.98 muestra el enlace como texto. Los enlaces en las tarjetas del tablero ya entran en el índice, pero la tarjeta los muestra como texto hasta el tablero de tarjetas (entrega 4).
+
 ### v0.9.98: sugerencias de cambio, con aceptar y rechazar
 
 - **Sugerencias de cambio, con aceptar y rechazar.** Selecciona un fragmento, toca "Comentarios" para empezar un comentario sobre él, activa "Sugerir otras palabras para el fragmento" y escribe cómo debería quedar (o déjalo vacío para sugerir borrarlo). En el texto, las palabras actuales aparecen tachadas, con la propuesta justo al lado; en el panel, la tarjeta muestra quién lo sugirió y cuándo. Quien puede editar la nota acepta, y el texto cambia al instante, o rechaza; quien sugirió puede retirar la sugerencia mientras nadie haya decidido, y una ya decidida puede salir de la lista. Es el bolígrafo rojo de la directora sobre el manuscrito, solo que el cambio se hace con un toque.

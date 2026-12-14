@@ -11,6 +11,15 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.99: links between notes with `[[`
+
+- **Links between notes with `[[`.** In a text note, type `[[` and the start of another note's title: the menu shows the notes the vault's search finds, and picking one puts the link in the text. When no note has that title, the menu offers "Create note", which makes it in the same folder and links it. In the editor and the preview, the link shows the note's current title; a click (or Alt+Enter with the cursor on it) opens the note. With the cursor on the link, its stored text shows, so you can edit it. It is the library card that names a book by its call number: a new cover never breaks the card.
+- **Renaming breaks no link.** A link keeps only the note's id, never its title. Rename a note and every link to it shows the new name.
+- **Sharing reveals no titles.** In a shared note, a link to a note the other person does not have shows as "a note you don't have", with no title.
+- **An encrypted link index, on the device only.** The app keeps who links to whom in a table inside the encrypted database, rebuilt on the device when a note changes (here or through sync). The server still sees only sealed blocks: neither the titles nor that one note points to another. Existing notes enter the index once, when the vault opens.
+- **Exports show the title in place of the link.** In a manuscript, the Markdown export, the thesis PDF and DOCX and the word counts read the linked note's title, or "nota indisponível".
+- **Known limits.** The backlinks panel (who links to this note) comes in phase 18, deliverable 2; its index is ready and answers in under 100 ms for a note with 50 references in a 10,000-note vault. A note renamed on another device shows its new title when the open note is read again or the window comes back to the front. The `[[` menu searches from the first letter typed. A device on v0.9.98 shows the link as text. Links on board cards are indexed already, but the card shows them as text until the card board (deliverable 4).
+
 ### v0.9.98: suggested changes, with accept and reject
 
 - **Suggested changes, with accept and reject.** Select a passage, tap "Comments" to start a comment on it, turn on "Suggest other words for the passage" and write how it should read (or leave it empty to suggest deleting it). In the text, the current words show struck through, with the proposal right beside them; in the panel, the card shows who suggested it and when. Whoever can edit the note accepts, and the text changes at once, or rejects; the author can take a suggestion back while nobody has decided, and a decided one can leave the list. It is the advisor's red pen on the manuscript, only the swap happens with a tap.

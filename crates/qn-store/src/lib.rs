@@ -2165,6 +2165,50 @@ impl Store {
         Ok(())
     }
 
+    /// Replaces the links note `src` makes from `origin` ('text' for its
+    /// text) with `dsts`, in order, as one step: what the note links to now.
+    pub fn set_links(&self, src: &str, origin: &str, dsts: &[String]) -> Result<()> {
+        self.conn.execute_batch("SAVEPOINT set_links")?;
+        let done = (|| -> Result<()> {
+            self.conn.execute(
+                "DELETE FROM note_links WHERE src = ?1 AND origin = ?2",
+                params![src, origin],
+            )?;
+            let mut st = self.conn.prepare_cached(
+                "INSERT OR IGNORE INTO note_links (src, dst, origin, pos) VALUES (?1, ?2, ?3, ?4)",
+            )?;
+            for (pos, dst) in dsts.iter().enumerate() {
+                st.execute(params![src, dst, origin, pos as i64])?;
+            }
+            Ok(())
+        })();
+        match done {
+            Ok(()) => {
+                self.conn.execute_batch("RELEASE set_links")?;
+                Ok(())
+            }
+            Err(e) => {
+                let _ = self
+                    .conn
+                    .execute_batch("ROLLBACK TO set_links; RELEASE set_links");
+                Err(e)
+            }
+        }
+    }
+
+    /// The notes outside the trash that link to `dst`, each once, most
+    /// recently edited first: its backlinks.
+    pub fn links_to(&self, dst: &str) -> Result<Vec<String>> {
+        let mut st = self.conn.prepare(concat!(
+            "SELECT DISTINCT l.src FROM note_links l JOIN notes n ON n.id = l.src
+             WHERE l.dst = ?1 AND n.trashed_at IS NULL AND n.kind IN ",
+            note_kinds!(),
+            " ORDER BY n.updated_at DESC, l.src"
+        ))?;
+        let rows = st.query_map([dst], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Takes a note out of the word index and the passage vectors: the
     /// assistant's conversations and memories are never searched.
     pub fn unindex(&self, note_id: &str) -> Result<()> {
@@ -2174,6 +2218,9 @@ impl Store {
             .execute("DELETE FROM note_chunks WHERE note_id = ?1", [note_id])?;
         self.conn
             .execute("DELETE FROM note_semantic WHERE note_id = ?1", [note_id])?;
+        // Nor do they link anywhere.
+        self.conn
+            .execute("DELETE FROM note_links WHERE src = ?1", [note_id])?;
         Ok(())
     }
 
