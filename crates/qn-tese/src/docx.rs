@@ -188,6 +188,10 @@ struct Para {
     runs: String,
     /// The section's properties, in its last paragraph.
     sect: Option<String>,
+    /// Starts on a new page (a page break met just before it). With no
+    /// runs, the paragraph is the break itself: one that found no
+    /// paragraph after it to start (see [`move_page_breaks`]).
+    page_before: bool,
 }
 
 impl Para {
@@ -208,6 +212,9 @@ impl Para {
         }
         if self.keep_next {
             ppr.push_str("<w:keepNext/>");
+        }
+        if self.page_before && !self.runs.is_empty() {
+            ppr.push_str("<w:pageBreakBefore/>");
         }
         if let Some((level, list)) = self.num {
             let _ = write!(
@@ -230,7 +237,9 @@ impl Para {
         if let Some(sect) = &self.sect {
             ppr.push_str(sect);
         }
-        if ppr.is_empty() {
+        if self.page_before && self.runs.is_empty() {
+            format!(r#"<w:p><w:pPr>{ppr}</w:pPr><w:r><w:br w:type="page"/></w:r></w:p>"#)
+        } else if ppr.is_empty() {
             format!("<w:p>{}</w:p>", self.runs)
         } else {
             format!("<w:p><w:pPr>{ppr}</w:pPr>{}</w:p>", self.runs)
@@ -414,8 +423,12 @@ impl<'a> Writer<'a> {
             }
             self.paragraph(&mut out, &mut runs);
             out.extend(self.block(node, depth + 1));
+            // A heading, caption or cell leaves its own text marked as
+            // ink; the runs gathered after the block start empty.
+            self.ink = false;
         }
         self.paragraph(&mut out, &mut runs);
+        move_page_breaks(&mut out);
         out
     }
 
@@ -505,10 +518,10 @@ impl<'a> Writer<'a> {
                 rule: true,
                 ..Para::new(self.style, String::new())
             })],
-            "PageBreak" if self.contained == 0 => vec![Block::P(Para::new(
-                "",
-                r#"<w:r><w:br w:type="page"/></w:r>"#.into(),
-            ))],
+            "PageBreak" if self.contained == 0 => vec![Block::P(Para {
+                page_before: true,
+                ..Para::default()
+            })],
             "Element" => self.element(c, depth),
             "Fragment" => self.blocks(c, depth),
             _ => Vec::new(),
@@ -701,7 +714,7 @@ impl<'a> Writer<'a> {
             self.list_level -= 1;
             let mark = run(check_mark(item), Look::default());
             match body.first_mut() {
-                Some(Block::P(first)) if first.num.is_none() => {
+                Some(Block::P(first)) if first.num.is_none() && first.style == self.style => {
                     first.num = Some((level, list));
                     first.runs.insert_str(0, &mark);
                 }
@@ -985,6 +998,29 @@ fn summary_title(writer: &mut Writer<'_>, title: &str, entries: &mut Vec<Entry>)
     part_title(title, Some((writer, &name)))
 }
 
+/// Moves each page break onto the paragraph after it, which then starts
+/// the new page itself (as the PDF's weak break does), so no empty
+/// paragraph is left at the top of the page. A break followed by a table
+/// or by nothing stays a paragraph of its own.
+fn move_page_breaks(blocks: &mut Vec<Block>) {
+    let is_break = |b: &Block| matches!(b, Block::P(p) if p.page_before && p.runs.is_empty());
+    if !blocks.iter().any(is_break) {
+        return;
+    }
+    let mut out: Vec<Block> = Vec::with_capacity(blocks.len());
+    for mut block in blocks.drain(..) {
+        if let Block::P(next) = &mut block
+            && !next.runs.is_empty()
+            && out.last().is_some_and(is_break)
+        {
+            next.page_before = true;
+            out.pop();
+        }
+        out.push(block);
+    }
+    *blocks = out;
+}
+
 /// Upper case, as the rules write the cover's lines.
 fn upper(s: &str) -> String {
     s.trim().to_uppercase()
@@ -1175,10 +1211,13 @@ pub fn build(
         match piece {
             Piece::Cover => {
                 book.open(Pages::Spread, false);
-                let mut top = run(&upper(&details.institution), bold);
+                // Institution and unit, one line each, only those given.
+                let institution = details.institution.trim();
+                let mut top = run(&upper(institution), bold);
                 if !details.unit.trim().is_empty() {
+                    let lead = if institution.is_empty() { "" } else { "\n" };
                     top.push_str(&run(
-                        &format!("\n{}", upper(&details.unit)),
+                        &format!("{lead}{}", upper(&details.unit)),
                         Look::default(),
                     ));
                 }
@@ -1573,6 +1612,18 @@ mod tests {
             .collect()
     }
 
+    /// The `document.xml` of a thesis whose one chapter is `body`,
+    /// checked to be well formed.
+    fn chapter_doc(details: &Details, body: &Value) -> String {
+        let sections = [chapter_section(body)];
+        let built = build(details, &sections, &HashMap::new(), &[]);
+        let doc = parts(&built)
+            .remove("word/document.xml")
+            .expect("a document");
+        well_formed(&doc);
+        doc
+    }
+
     /// Panics unless `xml` is well formed enough for Word: every tag
     /// closed in order, every `&` an entity, nothing forbidden in text.
     fn well_formed(xml: &str) {
@@ -1732,14 +1783,61 @@ mod tests {
     #[test]
     fn text_cannot_fake_a_reference_or_break_the_xml() {
         let body = para("a\u{E000}0\u{E001}b\u{1}c\u{FFFF}d <w:p> & \"e\"\tf\r\ng");
-        let sections = [chapter_section(&body)];
-        let built = build(&details(), &sections, &HashMap::new(), &[]);
-        let doc = &parts(&built)["word/document.xml"];
-        well_formed(doc);
+        let doc = chapter_doc(&details(), &body);
         assert!(!doc.contains('\r'));
         assert!(doc.contains("a0bcd &lt;w:p&gt; &amp; &quot;e&quot;"));
         assert!(doc.contains("<w:tab/>"));
         assert!(doc.contains("<w:br/>"));
+    }
+
+    /// The paragraph of `doc` that holds the last `text` (after the
+    /// summary and lists, which repeat titles and captions).
+    fn paragraph_with<'d>(doc: &'d str, text: &str) -> &'d str {
+        let end = doc.rfind(text).unwrap_or_else(|| panic!("{text} missing"));
+        let start = doc[..end].rfind("<w:p>").expect("a paragraph");
+        let close = doc[end..].find("</w:p>").expect("a closed paragraph") + end;
+        &doc[start..close]
+    }
+
+    #[test]
+    fn blocks_leave_no_empty_paragraph_and_breaks_start_the_next_one() {
+        let mut body = vec![
+            json!({"t": "Heading", "c": {"level": 1, "content": [{"t": "Text", "c": "Título"}]}}),
+            json!({"t": "Para", "c": {"content": [{"t": "Text", "c": "Texto um."}]}}),
+        ];
+        body.extend(table_quote_list(1, "um"));
+        body.push(json!({"t": "PageBreak"}));
+        body.push(
+            json!({"t": "Para", "c": {"content": [{"t": "Text", "c": "Depois da quebra."}]}}),
+        );
+        body.push(
+            json!({"t": "List", "c": {"ordered": true, "items": [{"children": [
+                {"t": "Table", "c": {"aligns": ["Left"],
+                  "head": [[{"t": "Text", "c": "Cabeça"}]],
+                  "rows": [[[{"t": "Text", "c": "x"}]]],
+                  "caption": [{"t": "Text", "c": "Na lista"}]}}
+            ]}]}}),
+        );
+        let doc = &chapter_doc(&details(), &Value::Array(body));
+        // No blank paragraph after the heading, the table or anywhere else.
+        assert!(!doc.contains("<w:p></w:p>"), "empty paragraph in {doc}");
+        // The break is the next paragraph's, not a paragraph of its own.
+        assert!(!doc.contains(r#"<w:br w:type="page"/>"#));
+        assert!(paragraph_with(doc, "Depois da quebra.").contains("<w:pageBreakBefore/>"));
+        // A caption opening a list item is not numbered; a marker is.
+        assert!(!paragraph_with(doc, "Na lista").contains("<w:numPr>"));
+    }
+
+    #[test]
+    fn a_cover_with_no_institution_starts_on_the_unit() {
+        let mut no_institution = details();
+        no_institution.institution = " ".into();
+        let doc = chapter_doc(&no_institution, &para("Texto."));
+        let cover = paragraph_with(&doc, "PROGRAMA DE PÓS-GRADUAÇÃO EM EXEMPLOS");
+        assert!(
+            !cover.contains("<w:br/>"),
+            "blank line above the unit: {cover}"
+        );
     }
 
     #[test]
@@ -1749,8 +1847,6 @@ mod tests {
             node = json!({"t": "Emph", "c": [node]});
         }
         let body = json!([{"t": "Para", "c": {"content": [node]}}]);
-        let sections = [chapter_section(&body)];
-        let built = build(&details(), &sections, &HashMap::new(), &[]);
-        well_formed(&parts(&built)["word/document.xml"]);
+        chapter_doc(&details(), &body);
     }
 }
