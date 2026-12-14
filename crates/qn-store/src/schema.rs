@@ -276,6 +276,16 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (board, src, dst)
     );
     CREATE INDEX board_links_by_dst ON board_links(dst, src)",
+    // 17: link suggestions set aside (phase 18, deliverable 5): a row says
+    // that, on this device, note `other` is no longer suggested as a link
+    // for note `note`. Kept on this device only, like the link index, and
+    // gone with the note. `other` has no foreign key: the note set aside
+    // may be erased later, and the row then simply matches nothing.
+    "CREATE TABLE link_dismissals (
+        note TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+        other TEXT NOT NULL,
+        PRIMARY KEY (note, other)
+    )",
 ];
 
 /// Runs the migrations this database has not had yet, each with its version bump in one

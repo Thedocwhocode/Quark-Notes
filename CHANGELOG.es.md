@@ -11,6 +11,12 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.10.4: notas parecidas aún sin enlace
+
+- **Notas parecidas aún sin enlace.** Al pie de cada nota de texto, debajo de las referencias, la nueva parte "Notas parecidas, aún sin enlace" muestra hasta cinco notas sobre el mismo tema que esta y que todavía no tienen enlace con ella, en ningún sentido (ni flecha en un tablero), cada una con el pasaje más parecido. "Enlazar" pone un enlace a ella en el cursor, en un párrafo propio, como si lo hubieras escrito (Ctrl+Z lo deshace); "Descartar" hace que el app deje de sugerir esa nota para esta. Las encuentra la búsqueda por sentido, que ya corre en tu computadora: nada sale del cofre. En un cofre grande, solo aparecen las notas que de verdad se destacan de las demás. Es el bibliotecario que, al ver el libro que lees, señala en el estante dos o tres más sobre el mismo tema que aún no citaste; tú decides si los citas o dices "ese no".
+- **Corregido:** desde la v0.10.1, después de editar una nota, "Referencias a esta nota" podía aparecer dos o tres veces al pie. Ahora aparece una sola.
+- Límites conocidos: hay que activar la búsqueda por sentido (Configuración), y la parte lo dice cuando está apagada; "Descartar" vale solo en este dispositivo y no se sincroniza; el corte de "parecida" para el modelo multilingüe (0,8) es una estimación que falta comprobar con cofres reales.
+
 ### v0.10.3: flechas que enlazan notas
 
 - **Flechas que enlazan notas.** En el tablero, una flecha dibujada de una tarjeta de nota a otra queda sujeta a las dos: mueve o gira una tarjeta y la punta de la flecha la acompaña, siempre en el borde que mira a la otra tarjeta. Mientras dibujas la flecha, o arrastras una de sus puntas, la tarjeta donde se sujetará gana un contorno discontinuo. Arrastrar la punta fuera de la tarjeta (o mover la flecha sola lejos) la suelta. Y la flecha pasa a contar como enlace entre las dos notas: la nota de donde sale la flecha aparece en las referencias de la nota a la que apunta, con la línea "Flecha en el tablero" y el nombre del tablero (un clic abre el tablero), y el grafo dibuja la línea entre las dos. Una flecha de dos puntas enlaza en los dos sentidos. Es el hilo entre dos alfileres del tablero de corcho: mueve un alfiler y el hilo lo sigue, y el hilo dice que las dos fichas tienen que ver.

@@ -11,6 +11,12 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.10.4: similar notes not linked yet
+
+- **Similar notes not linked yet.** At the foot of each text note, below the references, the new part "Similar notes, not linked yet" shows up to five notes about the same subject as this one that have no link with it yet, either way (not even an arrow on a board), each with its most similar passage. "Link" puts a link to it at the cursor, as its own paragraph, as if you had typed it (Ctrl+Z undoes it); "Dismiss" stops the app suggesting that note for this one. Search by meaning, which already runs on your computer, finds them: nothing leaves the vault. In a large vault, only notes that truly stand out from the rest show up. It is the librarian who, seeing the book you are reading, points at two or three others on the same shelf that you have not cited yet; you decide whether to cite them or say "not that one".
+- **Fixed:** since v0.10.1, after editing a note, "References to this note" could show two or three times at its foot. Now it shows once.
+- Known limits: search by meaning has to be on (Settings), and the part says so when it is off; "Dismiss" applies only on this device and is not synced; the cut-off for "similar" with the multilingual model (0.8) is an estimate to be checked on real vaults.
+
 ### v0.10.3: arrows that link notes
 
 - **Arrows that link notes.** On the board, an arrow drawn from one note card to another stays attached to both: move or rotate a card and the arrow's end goes along, always on the edge facing the other card. While you draw the arrow, or drag one of its ends, the card it will attach to gets a dashed outline. Dragging the end off the card (or moving the arrow alone far away) lets it go. And the arrow now counts as a link between the two notes: the note the arrow leaves from shows in the references of the note it points to, with the line "Arrow on the board" and the board's name (a click opens the board), and the graph draws the line between them. A two-headed arrow links both ways. It is the string between two pins on the corkboard: move a pin and the string follows, and the string says the two cards belong together.

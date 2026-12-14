@@ -39,6 +39,7 @@ mod password;
 mod pdf_search;
 mod playground;
 mod refcheck;
+mod related;
 mod rotation;
 mod screening;
 mod scrub_merge;
@@ -120,6 +121,7 @@ pub use refcheck::{
     CitationCheck, FormattedRef, FormattedRun, IncompleteRef, MAX_LINES_PER_KEY, RefNote,
     SharedKey, UnknownKey,
 };
+pub use related::{MAX_RELATED, Related, RelatedNote};
 pub use screening::{
     MAX_REASON_LABEL, MAX_SCREENING_OPS, MAX_SCREENING_REASONS, MAX_SCREENING_RECORDS,
     MAX_SCREENING_SOURCES, MAX_SCREENING_TITLE, MAX_SOURCE_NAME, Outcome, Prisma, PrismaLabels,

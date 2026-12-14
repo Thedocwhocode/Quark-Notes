@@ -13,7 +13,7 @@ function cm(): EditorView {
   return EditorView.findFromDOM(dom)!;
 }
 
-function setup(initial: string, onTranslate?: () => void, onNoteMade?: () => void, tasksVersion?: number) {
+function setup(initial: string, onTranslate?: () => void, onNoteMade?: () => void, tasksVersion?: number, onOpenNote?: (id: string) => void) {
   const store = { body: initial, version: "v0", n: 0 };
   const api = {
     readNote: vi.fn(async () => ({ note: { id: "n1", title: store.body.split("\n")[0] }, body: store.body, version: store.version })),
@@ -32,11 +32,15 @@ function setup(initial: string, onTranslate?: () => void, onNoteMade?: () => voi
     commentsApply: vi.fn(async (_id: string, _ops: unknown[], at: string) => ({ my_name: "", threads: [], suggestions: [], version: at, unread: false, text_changed: false })),
     noteReferences: vi.fn(async () => ({ notes: [], total: 0 })),
     noteMentions: vi.fn(async () => ({ notes: [], total: 0 })),
+    noteRelated: vi.fn(async () => null),
+    noteRelatedDismiss: vi.fn(async () => undefined),
+    folders: vi.fn(async () => []),
+    graphNote: vi.fn(async () => ({ nodes: [], edges: [], total: 0, center: null })),
   };
   const onSummary = vi.fn();
   const view = (remoteVersion: number, noteId = "n1") => (
     <ApiContext.Provider value={api as unknown as Api}>
-      <DocEditor noteId={noteId} catalog={[]} onSummary={onSummary} initialMode="edit" remoteVersion={remoteVersion} onTranslate={onTranslate} onNoteMade={onNoteMade} tasksVersion={tasksVersion} />
+      <DocEditor noteId={noteId} catalog={[]} onSummary={onSummary} initialMode="edit" remoteVersion={remoteVersion} onTranslate={onTranslate} onNoteMade={onNoteMade} tasksVersion={tasksVersion} onOpenNote={onOpenNote} />
     </ApiContext.Provider>
   );
   const r = render(view(0));
@@ -229,6 +233,23 @@ describe("DocEditor", () => {
     });
     fireEvent.click(await shadow.findByShadowRole("button", { name: "Abrir Sono" }));
     expect(opened).toEqual(["ref1"]);
+  });
+
+  it("puts a suggested note's link at the cursor as its own paragraph, saved like any edit", async () => {
+    const { api } = setup("# Pauta\nitem 1\nitem 2", undefined, undefined, undefined, () => undefined);
+    api.noteRelated.mockResolvedValue({
+      notes: [{ note: { id: "n9", title: "Diuréticos" }, excerpt: "Tiazídicos e alça." }],
+      indexed: true,
+    } as never);
+    await waitFor(() => expect(cm().state.doc.toString()).toContain("item 2"));
+    act(() => cm().dispatch({ selection: { anchor: 14 } }));
+    fireEvent.click(await shadow.findByShadowRole("button", { name: "Mostrar as referências" }));
+    fireEvent.click(await shadow.findByShadowRole("button", { name: 'Pôr um link para "Diuréticos" no cursor' }));
+    await waitFor(() => expect(cm().state.doc.toString()).toBe("# Pauta\nitem 1\n\n[[qn:n9]]\n\nitem 2"));
+    await waitFor(() => expect(api.editNote).toHaveBeenCalledTimes(1));
+    expect(api.editNote.mock.calls[0][2]).toEqual([{ from: 14, to: 14, insert: "\n\n[[qn:n9]]\n" }]);
+    // The edit re-renders the note: its references panel stays one panel.
+    expect(document.querySelectorAll('section[aria-label="Referências a esta nota"]')).toHaveLength(1);
   });
 
   it("has no reference check without a way to open notes", async () => {

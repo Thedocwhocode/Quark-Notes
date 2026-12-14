@@ -25,6 +25,15 @@ pub trait Embedder: Send + Sync {
     fn score_window(&self) -> f32 {
         0.06
     }
+
+    /// The least two passages must score to count as about the same
+    /// thing, for the link suggestions (phase 18): below it, two notes
+    /// are never suggested, however they rank. Passages compared with
+    /// passages score higher than a query with a passage, so this sits
+    /// near the top of the model's spread.
+    fn related_floor(&self) -> f32 {
+        0.8
+    }
 }
 
 /// A deterministic stand-in for tests: it hashes words and their
@@ -107,6 +116,11 @@ impl Embedder for HashEmbedder {
     /// Hashed pieces spread scores widely; keep every positive match.
     fn score_window(&self) -> f32 {
         1.0
+    }
+
+    /// Unrelated texts share few hashed pieces and score near zero.
+    fn related_floor(&self) -> f32 {
+        0.25
     }
 }
 

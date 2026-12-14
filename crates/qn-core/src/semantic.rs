@@ -253,7 +253,7 @@ impl Workspace {
 
 /// The start of a passage without its title line, with no brackets (the
 /// list draws [ and ] as highlight marks).
-fn excerpt(passage: &str) -> String {
+pub(crate) fn excerpt(passage: &str) -> String {
     excerpt_of(passage.split_once('\n').map_or(passage, |(_, b)| b))
 }
 

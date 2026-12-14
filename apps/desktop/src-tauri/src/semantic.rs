@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use qn_core::{PdfHit, QueryVector, SearchHit};
+use qn_core::{PdfHit, QueryVector, Related, SearchHit};
 use qn_semantic::model::{E5_SMALL, ModelSpec};
 use qn_semantic::{E5Embedder, Embedder};
 use serde::{Deserialize, Serialize};
@@ -321,6 +321,22 @@ impl Backend {
             };
             ws.search_pdfs(query, meaning, PDF_HITS)
         })
+    }
+
+    /// The notes that read like text note `id` and are not linked with it
+    /// yet (phase 18, deliverable 5); none while semantic search is off or
+    /// its model is not loaded, since only it can tell what reads alike.
+    pub fn related_notes(&self, id: &str) -> CmdResult<Option<Related>> {
+        let Some(e) = self.embedder() else {
+            return Ok(None);
+        };
+        self.with(|ws| ws.related_notes(id, e.model_id(), e.related_floor()))
+            .map(Some)
+    }
+
+    /// Stops suggesting note `other` as a link for note `id` on this device.
+    pub fn dismiss_related(&self, id: &str, other: &str) -> CmdResult<()> {
+        self.with(|ws| ws.dismiss_related(id, other))
     }
 
     /// The search bar: words, and meaning too when the model is ready.

@@ -19,5 +19,14 @@
   "linked_done": "The mention in \"{{title}}\" is now a link.",
   "arrow": "Arrow on the board \"{{title}}\"",
   "arrow_open": "Open the board \"{{title}}\", where the arrow links the two notes",
-  "board_untitled": "Untitled board"
+  "board_untitled": "Untitled board",
+  "related": "Similar notes, not linked yet",
+  "related_none": "No similar note without a link.",
+  "related_off": "Turn on search by meaning to see the notes similar to this one.",
+  "related_pending": "Search by meaning has not read this note yet.",
+  "related_link": "Link",
+  "related_link_label": "Put a link to \"{{title}}\" at the cursor",
+  "related_linked": "The link to \"{{title}}\" went in at the cursor.",
+  "related_dismiss": "Dismiss",
+  "related_dismiss_label": "Stop suggesting \"{{title}}\" for this note"
 }
