@@ -44,6 +44,7 @@ import {
 import { CiteCheckDialog } from "../components/CiteCheckDialog";
 import { ToolsDialog } from "../components/ToolsDialog";
 import { madeText, NoteTasks } from "../components/NoteTasks";
+import { NoteBacklinks } from "../components/NoteBacklinks";
 import { todayIso } from "../lib/tasks";
 import { placeBlock } from "./insert";
 import { VoiceButtons } from "../components/VoiceButtons";
@@ -72,6 +73,10 @@ export interface DocEditorProps {
   initialMode?: ViewMode;
   /** Goes up when another device changed this note. */
   remoteVersion?: number;
+  /** Goes up when another device changed any note, or a note was
+   * trashed, restored or purged here: the references at the foot of the
+   * note are read again then, as other notes may now link to it or name it. */
+  vaultVersion?: number;
   /** A shared note you may only read (reader role, or access removed). */
   readOnly?: boolean;
   /** Opens the share dialog; no button without it. */
@@ -103,9 +108,10 @@ export interface DocEditorProps {
   tasksVersion?: number;
   /**
    * Opens another note by its id. With it, the toolbar has "Conferir
-   * referências", whose results open the cited references' notes, and a
+   * referências", whose results open the cited references' notes, a
    * `[[` link's title opens the note it points to (the workspace asks
-   * where that note is when the link is opened, in the trash or not).
+   * where that note is when the link is opened, in the trash or not), and
+   * the foot of the note lists the notes that link to it or name it.
    */
   onOpenNote?: (id: string) => void;
 }
@@ -122,6 +128,7 @@ export function DocEditor({
   onSummary,
   initialMode = "split",
   remoteVersion = 0,
+  vaultVersion = 0,
   readOnly = false,
   onShare,
   onVoiceSetup,
@@ -158,8 +165,14 @@ export function DocEditor({
   // editor is mounted once per note (keyed by its id), so each note starts
   // with an empty cache.
   const linkTitles = useMemo(() => linkTitleCache((ids) => api.noteLinkTitles(ids)), [api]);
+  // This note's title as last saved: the references panel looks for
+  // mentions of it, so it reads them again when the title changes.
+  const [title, setTitle] = useState<string | null>(null);
   const summaryRef = useRef(onSummary);
-  summaryRef.current = onSummary;
+  summaryRef.current = (note: NoteSummary) => {
+    setTitle(note.title);
+    onSummary(note);
+  };
   const lock = useRef(new Compartment());
   const phrases = useRef(new Compartment());
   const readOnlyRef = useRef(readOnly);
@@ -365,6 +378,7 @@ export function DocEditor({
         viewRef.current = view;
         setSource(content.body);
         scheduleRender(content.body);
+        setTitle(content.note.title);
         setLoaded(true);
         view.focus();
       },
@@ -628,6 +642,17 @@ export function DocEditor({
             />
           ))}
         </div>
+      )}
+      {/* The notes that link here or name this note, at its foot; only once
+          the text is in, so a note still opening asks nothing yet. */}
+      {onOpenNote && loaded && (
+        <NoteBacklinks
+          key={noteId}
+          noteId={noteId}
+          version={remoteVersion + vaultVersion}
+          title={title ?? ""}
+          onOpenNote={onOpenNote}
+        />
       )}
       {onNoteMade && (
         <ToolsDialog

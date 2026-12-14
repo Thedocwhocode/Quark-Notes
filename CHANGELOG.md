@@ -9,6 +9,38 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.10.0] - 2026-12-14
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Referências a esta nota, no pé do texto.** Toda nota de texto ganha, embaixo do editor, a seção "Referências a esta nota", com a contagem ("3 com link · 2 sem link"). Aberta, ela lista as notas que apontam para esta com `[[ ]]`, cada uma com o trecho em volta do link (até três trechos por nota, cortados em palavras inteiras), e um clique no título abre a nota. É o índice remissivo no fim de um livro: para cada verbete, as páginas que o citam.
+- **Menções sem link, com o botão "Virar link".** Logo abaixo vêm as notas de texto que escrevem o título desta nota sem link: palavras inteiras, sem diferença entre maiúsculas e minúsculas, mas com acentos ("Glicolise" não conta como "Glicólise"). Exemplos de código, fórmulas, links que já existem e endereços da web ficam de fora, e títulos com menos de três letras não são procurados. "Virar link" troca aquelas palavras, naquela nota, por um link para esta, e a lista se atualiza na hora.
+- **A busca de palavras ficou muito mais rápida para gravar.** Ao preparar o teste do painel, achamos que gravar uma nota relia o índice de palavras inteiro: num cofre de 10.000 notas, montar o índice levava 27 segundos. Agora cada nota sabe a sua linha no índice e gravar não depende do tamanho do cofre (o mesmo teste leva cerca de 2 segundos).
+- **Mais seguro quando o texto muda.** "Virar link" troca exatamente a menção que a lista mostrou: se aquela nota mudou desde então, o botão recusa e a lista se atualiza, em vez de pôr o link em outras palavras. A contagem "sem link" conta todas as notas que escrevem o título, não só as primeiras que a busca acha. Um título sem acento não casa mais com a mesma palavra escrita com o acento separado (comum em texto colado de PDF), e o texto de um link com código no meio também não conta como menção. O painel lê as listas de novo quando outro aparelho muda o cofre, quando uma nota vai para a lixeira ou volta dela e quando o título desta nota muda. Se o link é gravado mas o resumo da nota falha, o link conta como feito e o resumo é refeito depois.
+
+#### Limites conhecidos
+
+- O painel lista até 200 notas em cada grupo; passando disso, diz quantas ficaram de fora.
+- As menções são procuradas só nas notas de texto; cartões do quadro, tabelas e outros tipos ficam para as próximas entregas.
+- Uma menção que atravessa um link, uma marca de formatação ou um pedaço de código no meio das palavras não é achada.
+
+### Adicionado
+
+- `crates/qn-core/src/backlinks.rs` (novo): `Workspace::linked_references` (as notas que apontam para uma nota, pela tabela `note_links`, cada uma com até `MAX_SNIPPETS` trechos de até 120 caracteres de cada lado, cortados em espaço, com o título ligado no lugar de cada `[[qn:]]` e as marcas de formatação tiradas por `plain_line`), `Workspace::unlinked_mentions` (candidatas pela busca de frase do FTS5, conferidas palavra por palavra só em prosa, fora de código, fórmulas, links e endereços) e `Workspace::link_mention` (troca por `[[qn:<id>]]` a menção que começa no byte `at` que a lista mostrou, em unidades UTF-16; recusa nota de origem só de leitura, na lixeira, que não seja de texto ou que seja a própria nota, e diz "the mention is no longer there" se o texto mudou; um link gravado com o resumo falho conta como feito, por `after_change_kept`). As candidatas são todas as notas que a busca de frase acha, conferidas em lotes; o total conta todas e a lista mostra até `MAX_REFERRERS`. Notas com o resumo pendente são lidas do documento, não do índice. Um bloco com código, fórmula ou link conta inteiro como fora da prosa, e um acento combinante faz parte da palavra. Tipos `Snippet` (com `at`, o byte onde o trecho começa), `Referrer`, `Referrers`. 12 testes, entre eles o cofre de 10.000 notas: 50 links e 50 menções, cada lista abaixo de 100 ms (medido: 17 ms e 26 ms).
+- `crates/qn-core/src/links.rs`: `blocks` e `spans` percorrem o texto como o motor (cercas de código, crases, fórmulas) e servem tanto a `with_titles` quanto às menções; `Workspace::backlinks` deu lugar a `linked_references`.
+- `crates/qn-store`: `Store::text_notes_with_phrase` (todas as notas de texto fora da lixeira com a frase no corpo, sem limite; a frase vai entre aspas, para o tokenizador separar as palavras como no índice); migração 15, tabela `notes_fts_rows (note_id, fts_row)` que liga cada nota à sua linha do índice de palavras (a migração apaga linhas repetidas que versões antigas possam ter deixado).
+- Desktop: comandos `note_references`, `note_mentions` e `note_link_mention`; `apps/desktop/src/components/NoteBacklinks.tsx` (novo) no pé do `DocEditor`; frases nos quatro idiomas (`backlinks.json`); ícone `add_link`.
+
+### Mudado
+
+- `Store::index_text`, `unindex` e `indexed_texts` acham a linha de uma nota pelo mapa `notes_fts_rows`, e não mais varrendo o índice pela coluna `note_id` (que o FTS5 não indexa). Gravar uma nota deixou de custar O(n) no tamanho do cofre.
+
+### Testes
+
+- 4 do painel (contagem, trechos, abrir, "Virar link" e reler, erro ao virar link sem a lista apagar o aviso, erro ao ler), 1 do comando no app (a menção que vira link passa a aparecer nas referências), 2 do armazenamento (frase pelo texto; a nota acha a sua linha depois da migração, mesmo com linhas repetidas antigas). O teste de migração da v1 passou a montar a tabela `notes_fts` do esquema 1.
+
 ## [v0.9.99] - 2026-12-14
 
 ### Em linguagem simples

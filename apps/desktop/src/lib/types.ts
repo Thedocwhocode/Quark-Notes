@@ -705,6 +705,31 @@ export interface NoteSummary {
   trashed: boolean;
 }
 
+/** A passage of a note around one link or mention: `mark` is the link's
+ * title (or the words as written), with the plain text on each side. */
+interface Snippet {
+  before: string;
+  mark: string;
+  after: string;
+  /** Where it starts in the note's text (bytes): sent back to turn a
+   * mention into a link, so a note changed since is refused. */
+  at: number;
+}
+
+/** A note that links to (or names) another, with up to three passages. */
+export interface Referrer {
+  note: NoteSummary;
+  snippets: Snippet[];
+  /** Its links or mentions in all. */
+  count: number;
+}
+
+/** The notes that refer to a note (200 at most listed) and how many in all. */
+export interface Referrers {
+  notes: Referrer[];
+  total: number;
+}
+
 export type ReferenceFormat = "bibtex" | "ris" | "csl-json";
 
 /** A PDF kept in the vault, attached to a note. */

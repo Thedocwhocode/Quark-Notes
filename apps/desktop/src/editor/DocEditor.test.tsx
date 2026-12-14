@@ -30,6 +30,8 @@ function setup(initial: string, onTranslate?: () => void, onNoteMade?: () => voi
     tasksFromNote: vi.fn(async () => ({ added: [], skipped: 1, over: 0 })),
     commentsRead: vi.fn(async (_id: string, at: string) => ({ my_name: "", threads: [], suggestions: [] as unknown[], version: at, unread: false, text_changed: false })),
     commentsApply: vi.fn(async (_id: string, _ops: unknown[], at: string) => ({ my_name: "", threads: [], suggestions: [], version: at, unread: false, text_changed: false })),
+    noteReferences: vi.fn(async () => ({ notes: [], total: 0 })),
+    noteMentions: vi.fn(async () => ({ notes: [], total: 0 })),
   };
   const onSummary = vi.fn();
   const view = (remoteVersion: number, noteId = "n1") => (

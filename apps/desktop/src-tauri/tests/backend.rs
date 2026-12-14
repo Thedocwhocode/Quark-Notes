@@ -133,6 +133,43 @@ fn a_link_made_for_a_new_title_resolves_to_that_note() {
     assert!(b.create_linked_note(&n.id, "   ").is_err());
 }
 
+/// The references panel through the app's own calls: a mention turned into
+/// a link moves from "mentions" to "linked", and a mention no longer there
+/// is refused with a message the window can show.
+#[test]
+fn a_mention_turned_into_a_link_is_listed_as_a_backlink() {
+    let (_tmp, b, target) = vault_with_note("doc");
+    b.edit_note(
+        &target.id,
+        &[TextEdit {
+            from: 0,
+            to: 0,
+            insert: "# Ciclo de Krebs\n".into(),
+        }],
+    )
+    .unwrap();
+    let from = b.create_note(None, "doc").unwrap();
+    b.edit_note(
+        &from.id,
+        &[TextEdit {
+            from: 0,
+            to: 0,
+            insert: "# Aula\nO ciclo de Krebs produz ATP.".into(),
+        }],
+    )
+    .unwrap();
+    let mentions = b.unlinked_mentions(&target.id).unwrap();
+    assert_eq!(mentions.total, 1);
+    assert_eq!(mentions.notes[0].snippets[0].mark, "ciclo de Krebs");
+    let at = mentions.notes[0].snippets[0].at;
+    b.link_mention(&from.id, &target.id, at).unwrap();
+    assert_eq!(b.unlinked_mentions(&target.id).unwrap().total, 0);
+    let linked = b.linked_references(&target.id).unwrap();
+    assert_eq!(linked.notes[0].note.id, from.id);
+    assert_eq!(linked.notes[0].snippets[0].before, "O ");
+    assert!(b.link_mention(&from.id, &target.id, at).is_err());
+}
+
 #[test]
 fn canvas_elements_round_trip() {
     let (_tmp, b, n) = vault_with_note("canvas");

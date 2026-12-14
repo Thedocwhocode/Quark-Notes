@@ -2260,6 +2260,14 @@ sirva também para organizar conhecimento, como o Logseq e o Heptabase, sem que 
    cartões do quadro já entram no índice (pelo texto do quadro); mostrar o título no
    cartão fica para a entrega 4. Link para uma seção (`[[nota#seção]]`) fica para depois.
 2. Painel de referências de volta e de menções sem link.
+   *Feito na v0.10.0:* no pé de cada nota de texto, "Referências a esta nota" lista as
+   notas com link (com até três trechos em volta de cada link) e as menções sem link,
+   com o botão "Virar link" (`crates/qn-core/src/backlinks.rs`,
+   `apps/desktop/src/components/NoteBacklinks.tsx`). As menções vêm da busca de frase do
+   FTS5 e são conferidas palavra por palavra, só em prosa. Medido no cofre de 10.000
+   notas: 50 links em 17 ms e 50 menções em 26 ms. O teste revelou que gravar uma nota
+   varria o índice de palavras inteiro; a migração 15 liga cada nota à sua linha
+   (`notes_fts_rows`) e o custo deixou de crescer com o cofre.
 3. Grafo da nota e grafo geral, com filtros.
 4. Quadro de cartões com notas vivas e setas que contam como ligação.
 5. Sugestões de ligação pela busca semântica.
