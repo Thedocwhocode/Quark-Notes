@@ -10,8 +10,9 @@
 // show in the Tasks and Today tabs; `version` changes when sync or another
 // part of the window changed that list.
 import { useRef, useState, type FormEvent } from "react";
-import { Alert, Button, Checkbox, Chip, Icon, IconButton, TextField } from "../ui";
+import { Button, Checkbox, Chip, Icon, IconButton, TextField } from "../ui";
 import { useApi } from "../lib/context";
+import { PanelMessages } from "./PanelMessages";
 import { useDayLabel, useTaskList } from "../lib/taskList";
 import { todayIso } from "../lib/tasks";
 import { getLocale, useT, type I18n } from "../i18n";
@@ -117,14 +118,7 @@ export function NoteTasks({
           onClick={() => setOpen((o) => !o)}
         />
       </div>
-      <p aria-live="polite" className="qn-caption qn-muted" style={{ margin: result ? "2px 0 0" : 0 }}>
-        {result}
-      </p>
-      {error && (
-        <Alert severity="error" onClose={() => setError(null)} style={{ marginTop: 6 }}>
-          {error}
-        </Alert>
-      )}
+      <PanelMessages notice={result} error={error} onCloseError={() => setError(null)} />
       {open && (
         <div style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 6 }}>
           {linked.length > 0 && (

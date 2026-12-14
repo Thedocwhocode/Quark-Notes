@@ -1,0 +1,18 @@
+{
+  "title": "引用本笔记的内容",
+  "loading": "正在查找引用…",
+  "summary": "{{linked}} 个链接 · {{mentions}} 个未链接",
+  "show": "显示引用",
+  "hide": "隐藏引用",
+  "linked": "链接到这里的笔记",
+  "linked_none": "还没有笔记链接到这里。",
+  "mentions": "未链接的提及",
+  "mentions_none": "没有其他文本笔记写到这个标题。",
+  "more_other": "还有 {{count}} 篇笔记。",
+  "count_other": "在这篇笔记中出现 {{count}} 次",
+  "open": "打开笔记“{{title}}”",
+  "untitled": "无标题笔记",
+  "link": "转为链接",
+  "link_label": "把“{{title}}”中的这处提及转为链接",
+  "linked_done": "“{{title}}”中的提及已转为链接。"
+}

@@ -1,0 +1,20 @@
+{
+  "title": "References to this note",
+  "loading": "Looking for references…",
+  "summary": "{{linked}} linked · {{mentions}} unlinked",
+  "show": "Show the references",
+  "hide": "Hide the references",
+  "linked": "Notes that link here",
+  "linked_none": "No note links here yet.",
+  "mentions": "Unlinked mentions",
+  "mentions_none": "No other text note writes this title.",
+  "more_one": "And {{count}} more note.",
+  "more_other": "And {{count}} more notes.",
+  "count_one": "{{count}} time in this note",
+  "count_other": "{{count}} times in this note",
+  "open": "Open the note \"{{title}}\"",
+  "untitled": "Untitled note",
+  "link": "Make a link",
+  "link_label": "Make this mention in \"{{title}}\" a link",
+  "linked_done": "The mention in \"{{title}}\" is now a link."
+}

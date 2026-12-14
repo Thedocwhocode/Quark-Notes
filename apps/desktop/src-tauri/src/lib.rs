@@ -24,7 +24,8 @@ use ask::AskStatus;
 use backend::{Backend, CanvasElement, CmdResult, FolderDto, Secret};
 use msg::Msg;
 use qn_core::{
-    Contact, KdfParams, NoteContent, NoteSummary, PdfHit, Playground, SearchHit, TextEdit,
+    Contact, KdfParams, NoteContent, NoteSummary, PdfHit, Playground, Referrers, SearchHit,
+    TextEdit,
 };
 use qn_engine_client::{EngineClient, FunctionInfo, Rendered};
 use semantic::SemanticStatus;
@@ -190,6 +191,29 @@ async fn note_link_titles(b: B<'_>, ids: Vec<String>) -> CmdResult<Vec<NoteSumma
 #[tauri::command]
 async fn note_titled(b: B<'_>, title: String, except: String) -> CmdResult<Option<NoteSummary>> {
     blocking(&b, move |b| b.note_titled(&title, &except)).await
+}
+/// The notes that link to note `id` (at most 200 listed, with the total), each
+/// with up to three passages around its links.
+#[tauri::command]
+async fn note_references(b: B<'_>, id: String) -> CmdResult<Referrers> {
+    blocking(&b, move |b| b.linked_references(&id)).await
+}
+/// The text notes that name note `id` by its title without linking to it,
+/// each with up to three passages, for the "turn into a link" buttons.
+#[tauri::command]
+async fn note_mentions(b: B<'_>, id: String) -> CmdResult<Referrers> {
+    blocking(&b, move |b| b.unlinked_mentions(&id)).await
+}
+/// Turns the `nth` unlinked mention of note `target` in text note `src` into a
+/// link; refused when the mention is no longer there.
+#[tauri::command]
+async fn note_link_mention(
+    b: B<'_>,
+    src: String,
+    target: String,
+    nth: usize,
+) -> CmdResult<NoteSummary> {
+    blocking(&b, move |b| b.link_mention(&src, &target, nth)).await
 }
 /// A note's summary, its text and the version the editor sends back with its edits.
 #[tauri::command]
@@ -1772,6 +1796,9 @@ pub fn run() {
             note_create_linked,
             note_link_titles,
             note_titled,
+            note_references,
+            note_mentions,
+            note_link_mention,
             note_read,
             note_playground,
             note_edit,

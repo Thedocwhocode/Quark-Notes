@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use qn_core::{
     AttachmentError, AttachmentInfo, CoreError, ImportError, ImportReport, IncomingAttachment,
     KdfParams, MAX_ATTACHMENT_BYTES, MAX_IMPORT_BYTES, MAX_IMPORT_REFS, NoteContent, NoteKind,
-    NoteSummary, PdfAdded, Playground, TextEdit, WeakPassword, Workspace,
+    NoteSummary, PdfAdded, Playground, Referrers, TextEdit, WeakPassword, Workspace,
 };
 use qn_engine_client::{
     EngineClient, EngineError, FunctionInfo, RenderRequest, Rendered, byte_to_utf16,
@@ -472,6 +472,22 @@ impl Backend {
     /// if any: the `[[` menu offers it in place of making a new one.
     pub fn note_titled(&self, title: &str, except: &str) -> CmdResult<Option<NoteSummary>> {
         self.with(|ws| ws.note_titled(title, except))
+    }
+
+    /// The notes that link to note `id`, each with the passage around its
+    /// links (see `qn_core`'s backlinks).
+    pub fn linked_references(&self, id: &str) -> CmdResult<Referrers> {
+        self.with(|ws| ws.linked_references(id))
+    }
+
+    /// The text notes that name note `id` by its title without a link.
+    pub fn unlinked_mentions(&self, id: &str) -> CmdResult<Referrers> {
+        self.with(|ws| ws.unlinked_mentions(id))
+    }
+
+    /// Turns the `nth` unlinked mention of `target` in note `src` into a link.
+    pub fn link_mention(&self, src: &str, target: &str, nth: usize) -> CmdResult<NoteSummary> {
+        self.change(|ws| ws.link_mention(src, target, nth))
     }
 
     /// A note's summary, text and the version the editor sends back with its edits.

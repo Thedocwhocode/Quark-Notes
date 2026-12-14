@@ -2520,7 +2520,7 @@ fn is_table_rule(line: &str) -> bool {
 }
 
 /// One line without its block marks and inline emphasis.
-fn plain_line(line: &str) -> String {
+pub(crate) fn plain_line(line: &str) -> String {
     let mut l = line
         .trim_start_matches('#')
         .trim_start_matches('>')

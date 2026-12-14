@@ -11,6 +11,13 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.10.0: references to a note, and mentions that become links
+
+- **References to this note, at the foot of the text.** Every text note now has, under the editor, a "References to this note" section with the counts ("3 linked · 2 unlinked"). Opened, it lists the notes that point here with `[[ ]]`, each with the passage around the link (up to three per note, cut at whole words), and a click on a title opens that note. It is the index at the back of a book: for each entry, the pages that cite it.
+- **Unlinked mentions, with a "Make a link" button.** Below come the text notes that write this note's title without a link: whole words, case-insensitive, but accent-sensitive. Code, formulas, existing links and web addresses are left out, and titles shorter than three letters are not searched. "Make a link" turns those words, in that note, into a link to this one, and the list refreshes at once.
+- **Saving a note no longer rereads the word index.** While building the panel's test we found that saving one note scanned the whole word index: indexing a 10,000-note vault took 27 seconds. Each note now knows its own row, and saving no longer depends on the vault's size (about 2 seconds for the same test).
+- Known limits: up to 200 notes per group (the rest are counted); mentions are searched only in text notes; a mention broken by a link, formatting or code in the middle is not found.
+
 ### v0.9.99: links between notes with `[[`
 
 - **Links between notes with `[[`.** In a text note, type `[[` and the start of another note's title: the menu shows the notes the vault's search finds, and picking one puts the link in the text. When no note has that title, the menu offers "Create note", which makes it in the same folder and links it. In the editor and the preview, the link shows the note's current title; a click (or Alt+Enter with the cursor on it) opens the note. With the cursor on the link, its stored text shows, so you can edit it. It is the library card that names a book by its call number: a new cover never breaks the card.

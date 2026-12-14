@@ -44,6 +44,7 @@ import {
 import { CiteCheckDialog } from "../components/CiteCheckDialog";
 import { ToolsDialog } from "../components/ToolsDialog";
 import { madeText, NoteTasks } from "../components/NoteTasks";
+import { NoteBacklinks } from "../components/NoteBacklinks";
 import { todayIso } from "../lib/tasks";
 import { placeBlock } from "./insert";
 import { VoiceButtons } from "../components/VoiceButtons";
@@ -103,9 +104,10 @@ export interface DocEditorProps {
   tasksVersion?: number;
   /**
    * Opens another note by its id. With it, the toolbar has "Conferir
-   * referências", whose results open the cited references' notes, and a
+   * referências", whose results open the cited references' notes, a
    * `[[` link's title opens the note it points to (the workspace asks
-   * where that note is when the link is opened, in the trash or not).
+   * where that note is when the link is opened, in the trash or not), and
+   * the foot of the note lists the notes that link to it or name it.
    */
   onOpenNote?: (id: string) => void;
 }
@@ -628,6 +630,11 @@ export function DocEditor({
             />
           ))}
         </div>
+      )}
+      {/* The notes that link here or name this note, at its foot; only once
+          the text is in, so a note still opening asks nothing yet. */}
+      {onOpenNote && loaded && (
+        <NoteBacklinks key={noteId} noteId={noteId} version={remoteVersion} onOpenNote={onOpenNote} />
       )}
       {onNoteMade && (
         <ToolsDialog

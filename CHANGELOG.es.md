@@ -11,6 +11,13 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.10.0: referencias a una nota, y menciones que se vuelven enlaces
+
+- **Referencias a esta nota, al pie del texto.** Cada nota de texto tiene ahora, debajo del editor, la sección "Referencias a esta nota" con los recuentos ("3 con enlace · 2 sin enlace"). Abierta, lista las notas que apuntan aquí con `[[ ]]`, cada una con el pasaje alrededor del enlace (hasta tres por nota, cortados en palabras enteras), y un clic en el título abre esa nota. Es el índice al final de un libro: para cada entrada, las páginas que la citan.
+- **Menciones sin enlace, con el botón "Convertir en enlace".** Debajo vienen las notas de texto que escriben el título de esta nota sin enlace: palabras enteras, sin distinguir mayúsculas, pero con tildes. Quedan fuera el código, las fórmulas, los enlaces existentes y las direcciones web, y no se buscan títulos de menos de tres letras. El botón cambia esas palabras, en esa nota, por un enlace a esta, y la lista se actualiza enseguida.
+- **Guardar una nota ya no relee el índice de palabras.** Al preparar la prueba del panel vimos que guardar una nota recorría todo el índice de palabras: indexar una bóveda de 10.000 notas tardaba 27 segundos. Ahora cada nota conoce su fila, y guardar ya no depende del tamaño de la bóveda (unos 2 segundos en la misma prueba).
+- Límites conocidos: hasta 200 notas por grupo (el resto se cuenta); las menciones se buscan solo en notas de texto; una mención cortada por un enlace, un formato o código en medio no se encuentra.
+
 ### v0.9.99: enlaces entre notas con `[[`
 
 - **Enlaces entre notas con `[[`.** En una nota de texto, escribe `[[` y el comienzo del título de otra nota: el menú muestra las notas que encuentra la búsqueda de la bóveda, y elegir una pone el enlace en el texto. Si ninguna nota tiene ese título, el menú ofrece "Crear nota", que la crea en la misma carpeta y la enlaza. En el editor y en la vista previa, el enlace muestra el título actual de la nota; un clic (o Alt+Enter con el cursor encima) abre la nota. Con el cursor sobre el enlace aparece el texto guardado, para que puedas editarlo. Es la ficha de biblioteca que nombra un libro por su signatura: una portada nueva nunca estropea la ficha.

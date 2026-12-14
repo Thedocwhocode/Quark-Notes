@@ -744,8 +744,7 @@ impl Store {
     /// The deletes of [`Store::purge_note`], inside its savepoint.
     fn purge_note_rows(&self, id: &str) -> Result<()> {
         self.conn.execute("DELETE FROM notes WHERE id = ?1", [id])?;
-        self.conn
-            .execute("DELETE FROM notes_fts WHERE note_id = ?1", [id])?;
+        self.drop_indexed_text(id)?;
         // What waits to go to the server for it has no foreign key to the
         // note (finding 5): its queued key changes, and the notes kept about
         // it in `meta`: under `<what>:<note id>` (epochs seen and made), and
@@ -1618,7 +1617,8 @@ impl Store {
         }
         let marks = vec!["?"; ids.len()].join(",");
         let mut st = self.conn.prepare(&format!(
-            "SELECT note_id, title, body FROM notes_fts WHERE note_id IN ({marks})"
+            "SELECT r.note_id, f.title, f.body FROM notes_fts_rows r
+             JOIN notes_fts f ON f.rowid = r.fts_row WHERE r.note_id IN ({marks})"
         ))?;
         let rows = st.query_map(rusqlite::params_from_iter(ids), |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?))
@@ -2142,12 +2142,37 @@ impl Store {
 
     /// Puts a note's title and text in the full-text index, in place of what was there.
     pub fn index_text(&self, note_id: &str, title: &str, body: &str) -> Result<()> {
-        self.conn
-            .execute("DELETE FROM notes_fts WHERE note_id = ?1", [note_id])?;
-        self.conn.execute(
-            "INSERT INTO notes_fts (note_id, title, body) VALUES (?1, ?2, ?3)",
-            params![note_id, title, body],
-        )?;
+        self.savepoint(|st| {
+            st.drop_indexed_text(note_id)?;
+            st.conn.execute(
+                "INSERT INTO notes_fts (note_id, title, body) VALUES (?1, ?2, ?3)",
+                params![note_id, title, body],
+            )?;
+            st.conn.execute(
+                "INSERT INTO notes_fts_rows (note_id, fts_row) VALUES (?1, ?2)",
+                params![note_id, st.conn.last_insert_rowid()],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Takes a note's text out of the word index, by the row that holds it
+    /// (found at once, unlike a lookup by note id; see migration 15).
+    fn drop_indexed_text(&self, note_id: &str) -> Result<()> {
+        let row: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT fts_row FROM notes_fts_rows WHERE note_id = ?1",
+                [note_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(row) = row {
+            self.conn
+                .execute("DELETE FROM notes_fts WHERE rowid = ?1", [row])?;
+            self.conn
+                .execute("DELETE FROM notes_fts_rows WHERE note_id = ?1", [note_id])?;
+        }
         Ok(())
     }
 
@@ -2193,8 +2218,7 @@ impl Store {
     /// Takes a note out of the word index and the passage vectors: the
     /// assistant's conversations and memories are never searched.
     pub fn unindex(&self, note_id: &str) -> Result<()> {
-        self.conn
-            .execute("DELETE FROM notes_fts WHERE note_id = ?1", [note_id])?;
+        self.drop_indexed_text(note_id)?;
         self.conn
             .execute("DELETE FROM note_chunks WHERE note_id = ?1", [note_id])?;
         self.conn
@@ -2222,6 +2246,32 @@ impl Store {
         ))?;
         let rows = st.query_map(params![fts, limit], |r| Ok((r.get(0)?, marked(r.get(1)?))))?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Up to `limit` text notes outside the trash whose body holds the
+    /// words of `phrase` one after another (case and accents aside, as the
+    /// index reads them), best matches first: the candidates for a note's
+    /// unlinked mentions, which the caller then reads word for word. Only
+    /// the text is searched (a note's heading is part of it), not the title
+    /// column the list shows.
+    pub fn text_notes_with_phrase(&self, phrase: &str, limit: u32) -> Result<Vec<String>> {
+        let words: Vec<&str> = phrase
+            .split(|c: char| !is_token_char(c))
+            .filter(|w| !w.is_empty())
+            .collect();
+        if words.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Only letters, digits and accents are left, so no quote can close
+        // the phrase early.
+        let fts = format!("body : \"{}\"", words.join(" "));
+        let mut st = self.conn.prepare(
+            "SELECT f.note_id FROM notes_fts f JOIN notes n ON n.id = f.note_id
+             WHERE notes_fts MATCH ?1 AND n.trashed_at IS NULL AND n.kind = 'doc'
+             ORDER BY bm25(notes_fts, 0.0, 1.0) LIMIT ?2",
+        )?;
+        let rows = st.query_map(params![fts, limit], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     // ------------------------------------------------------- inside the PDFs

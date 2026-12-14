@@ -246,6 +246,20 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (src, origin, dst)
     );
     CREATE INDEX links_by_dst ON note_links(dst, src)",
+    // 15: which row of the word index holds each note's text. The index
+    // cannot look a note up by `note_id` (an unindexed column: every
+    // lookup read the whole index, so each save and each list of
+    // passages grew with the vault); its row number it finds at once.
+    // FTS5 keeps row numbers in an INTEGER PRIMARY KEY, so a VACUUM never
+    // renumbers them. A note indexed twice (never written so, but cheap
+    // to make sure of) keeps its newest row.
+    "DELETE FROM notes_fts
+        WHERE rowid NOT IN (SELECT MAX(rowid) FROM notes_fts GROUP BY note_id);
+    CREATE TABLE notes_fts_rows (
+        note_id TEXT PRIMARY KEY,
+        fts_row INTEGER NOT NULL UNIQUE
+    );
+    INSERT INTO notes_fts_rows (note_id, fts_row) SELECT note_id, rowid FROM notes_fts",
 ];
 
 /// Runs the migrations this database has not had yet, each with its version bump in one

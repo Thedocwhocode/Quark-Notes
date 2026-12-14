@@ -1,0 +1,20 @@
+{
+  "title": "Referencias a esta nota",
+  "loading": "Buscando referencias…",
+  "summary": "{{linked}} con enlace · {{mentions}} sin enlace",
+  "show": "Mostrar las referencias",
+  "hide": "Ocultar las referencias",
+  "linked": "Notas que enlazan aquí",
+  "linked_none": "Ninguna nota enlaza aquí todavía.",
+  "mentions": "Menciones sin enlace",
+  "mentions_none": "Ninguna otra nota de texto escribe este título.",
+  "more_one": "Y {{count}} nota más.",
+  "more_other": "Y {{count}} notas más.",
+  "count_one": "{{count}} vez en esta nota",
+  "count_other": "{{count}} veces en esta nota",
+  "open": "Abrir la nota \"{{title}}\"",
+  "untitled": "Nota sin título",
+  "link": "Convertir en enlace",
+  "link_label": "Convertir en enlace esta mención en \"{{title}}\"",
+  "linked_done": "La mención en \"{{title}}\" ya es un enlace."
+}

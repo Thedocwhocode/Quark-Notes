@@ -7,6 +7,7 @@
 
 mod ask;
 mod attachment;
+mod backlinks;
 mod citeid;
 mod cloud;
 mod code;
@@ -55,6 +56,7 @@ pub use ask::{MAX_PASSAGES, Passage};
 pub use attachment::{
     AttachmentError, AttachmentInfo, IncomingAttachment, MAX_ATTACHMENT_BYTES, PdfAdded,
 };
+pub use backlinks::{MAX_REFERRERS, MAX_SNIPPETS, Referrer, Referrers, Snippet};
 pub use citeid::{CiteId, CitedReference};
 pub use cloud::{CloudChoice, MAX_CLOUD_KEY_BYTES, check_cloud_key};
 pub use code::{CodeOp, CodeView, MAX_CODE_LANG, MAX_CODE_OPS, MAX_CODE_TITLE};

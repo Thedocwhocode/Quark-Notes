@@ -289,7 +289,8 @@ fn version_one_databases_migrate() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("v1.db");
     let key = Key32::random().unwrap();
-    // Build a v1 database by hand: schema 1 only, one old update.
+    // Build a v1 database by hand: schema 1 only (its word index too, which
+    // migration 15 maps), one old update.
     run_raw(
         &path,
         &key,
@@ -300,6 +301,7 @@ fn version_one_databases_migrate() {
              INSERT INTO notes (id, created_at, updated_at) VALUES ('n', 1, 1);
              INSERT INTO note_updates (note_id, data) VALUES ('n', x'01');
              CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB NOT NULL);
+             CREATE VIRTUAL TABLE notes_fts USING fts5(note_id UNINDEXED, title, body, tokenize = 'unicode61 remove_diacritics 2');
              PRAGMA user_version = 1;",
     );
     let s = Store::open(&path, &key).unwrap();
@@ -1250,4 +1252,79 @@ fn our_notes_with_member_lists_only_our_notes_they_are_on() {
         vec![("a".to_owned(), "editor".to_owned())]
     );
     assert!(s.our_notes_with_member(&[8; 16]).unwrap().is_empty());
+}
+
+/// Migration 15: a vault whose word index was looked up by note id gets
+/// the map from note to index row, keeping one row per note (its newest),
+/// and from then on a note's text is replaced, read and dropped by that row.
+#[test]
+fn the_word_index_finds_a_note_by_its_row_after_the_upgrade() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v12.db");
+    let key = Key32::random().unwrap();
+    run_raw(
+        &path,
+        &key,
+        &(include_str!("fixtures/cofre-v12.sql").to_owned()
+            + "PRAGMA user_version = 12;
+         INSERT INTO notes (id, created_at, updated_at) VALUES ('n1', 1, 1), ('n2', 2, 2);
+         INSERT INTO notes_fts (note_id, title, body) VALUES
+             ('n1', 'velho', 'texto antigo'),
+             ('n1', 'novo', 'texto atual'),
+             ('n2', 'outra', 'segunda nota');"),
+    );
+    let s = Store::open(&path, &key).unwrap();
+    let mut texts = s.indexed_texts(&["n1".into(), "n2".into()]).unwrap();
+    texts.sort();
+    assert_eq!(
+        texts,
+        vec![
+            ("n1".into(), "novo".into(), "texto atual".into()),
+            ("n2".into(), "outra".into(), "segunda nota".into()),
+        ]
+    );
+    assert!(s.search("antigo", 5).unwrap().is_empty());
+    // Written again, a note keeps one row; erased, it leaves none.
+    s.index_text("n1", "novo", "texto refeito").unwrap();
+    assert!(s.search("atual", 5).unwrap().is_empty());
+    assert_eq!(s.search("refeito", 5).unwrap().len(), 1);
+    s.purge_note("n2").unwrap();
+    assert!(s.search("segunda", 5).unwrap().is_empty());
+    assert!(s.indexed_texts(&["n2".into()]).unwrap().is_empty());
+    s.unindex("n1").unwrap();
+    assert!(s.search("refeito", 5).unwrap().is_empty());
+}
+
+/// The candidates for a note's unlinked mentions: text notes outside the
+/// trash whose text holds the title's words in a row, case and accents
+/// aside, never one that only shares the title.
+#[test]
+fn notes_naming_a_phrase_are_found_by_their_text() {
+    let s = mem();
+    let put = |id: &str, kind: NoteKind, title: &str, body: &str, trashed: Option<i64>| {
+        s.put_note(&NoteRow {
+            id: id.into(),
+            folder_id: None,
+            kind,
+            title: title.into(),
+            excerpt: String::new(),
+            pinned: false,
+            created_at: 1,
+            updated_at: 1,
+            trashed_at: trashed,
+            key_version: 1,
+        })
+        .unwrap();
+        s.index_text(id, title, body).unwrap();
+    };
+    put("a", NoteKind::Doc, "A", "o Ciclo de KREBS produz", None);
+    put("b", NoteKind::Doc, "B", "ciclo e krebs separados", None);
+    put("c", NoteKind::Doc, "Ciclo de Krebs", "nada aqui", None);
+    put("d", NoteKind::Canvas, "D", "ciclo de krebs", None);
+    put("e", NoteKind::Doc, "E", "ciclo de krebs", Some(5));
+    put("f", NoteKind::Doc, "F", "o ciclo dé krebs", None);
+    let mut found = s.text_notes_with_phrase("Ciclo de Krebs", 10).unwrap();
+    found.sort();
+    assert_eq!(found, vec!["a".to_owned(), "f".to_owned()]);
+    assert!(s.text_notes_with_phrase("\"--\"", 10).unwrap().is_empty());
 }

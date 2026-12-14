@@ -103,6 +103,7 @@ import type {
   NoteKind,
   ReferenceFormat,
   NoteSummary,
+  Referrers,
   Rendered,
   CommentOp,
   CommentsView,
@@ -187,6 +188,13 @@ export const api = {
   noteLinkTitles: (ids: string[]) => invoke<NoteSummary[]>("note_link_titles", { ids }),
   /** The note titled `title` (case and spaces aside) other than `except`, or null. */
   noteTitled: (title: string, except: string) => invoke<NoteSummary | null>("note_titled", { title, except }),
+  /** The notes that link to note `id`, each with the passages around its links. */
+  noteReferences: (id: string) => invoke<Referrers>("note_references", { id }),
+  /** The text notes that name note `id` by its title without a link. */
+  noteMentions: (id: string) => invoke<Referrers>("note_mentions", { id }),
+  /** Turns the `nth` unlinked mention of `target` in note `src` into a link. */
+  noteLinkMention: (src: string, target: string, nth: number) =>
+    invoke<NoteSummary>("note_link_mention", { src, target, nth }),
   readNote: (id: string) => invoke<NoteContent>("note_read", { id }),
   /** The note beside what the sync server would receive for it, sealed and checked by the real path; nothing is sent. */
   notePlayground: (id: string) => invoke<Playground>("note_playground", { id }),

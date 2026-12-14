@@ -7,6 +7,7 @@
 import accountTree from "@material-symbols/svg-400/outlined/account_tree.svg?raw";
 import add from "@material-symbols/svg-400/outlined/add.svg?raw";
 import addComment from "@material-symbols/svg-400/outlined/add_comment.svg?raw";
+import addLink from "@material-symbols/svg-400/outlined/add_link.svg?raw";
 import article from "@material-symbols/svg-400/outlined/article.svg?raw";
 import arrowDownward from "@material-symbols/svg-400/outlined/arrow_downward.svg?raw";
 import arrowUpward from "@material-symbols/svg-400/outlined/arrow_upward.svg?raw";
@@ -122,6 +123,7 @@ export const icons = {
   "auto_awesome_mosaic": autoAwesomeMosaic,
   "add": add,
   "add_comment": addComment,
+  "add_link": addLink,
   "article": article,
   "arrow_downward": arrowDownward,
   "arrow_upward": arrowUpward,
