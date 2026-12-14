@@ -737,6 +737,8 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
               folders={folders}
               readOnly={ro}
               onOpenNote={(other) => void openLinked(other)}
+              // A note made from [[ or a citation in the panel joins the list.
+              onReferenceMade={() => void loadNotesRef.current()}
             />
           )}
         />,

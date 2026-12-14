@@ -30,19 +30,22 @@ describe("NoteCards", () => {
     expect(cardTexts(new Map(), words)).toEqual({});
   });
 
-  it("names the cards on screen for a screen reader only, in the board's order", () => {
+  it("lists the cards on screen as buttons that open them, in the board's order", () => {
     const cards = [
       { id: "3", note: "c" },
       { id: "1", note: "a" },
       { id: "9", note: "unread" },
       { id: "2", note: "b" },
     ];
-    render(<NoteCards cards={cards} texts={cardTexts(notes, words)} label="Cartões" />);
+    const onOpen = vi.fn();
+    render(<NoteCards cards={cards} texts={cardTexts(notes, words)} label="Cartões" openLabel={(n) => `Abrir: ${n}`} onOpen={onOpen} />);
     const list = screen.getByShadowRole("list", { name: "Cartões" });
-    const items = within(list).getAllByShadowRole("listitem").map((i) => i.textContent);
-    expect(items).toEqual(["Sem título, Na lixeira", "Métodos", "Nota que você não tem"]);
-    // Out of sight: the board paints the text itself.
-    expect(list.className).toBe("qn-sr-only");
+    const items = within(list).getAllByShadowRole("button").map((i) => i.textContent);
+    expect(items).toEqual(["Abrir: Sem título, Na lixeira", "Abrir: Métodos", "Abrir: Nota que você não tem"]);
+    // Out of sight until one has focus: the board paints the text itself.
+    expect(list.className).toBe("qn-card-keys");
+    fireEvent.click(within(list).getByShadowRole("button", { name: "Abrir: Métodos" }));
+    expect(onOpen).toHaveBeenCalledWith("a");
   });
 });
 

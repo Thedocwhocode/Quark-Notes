@@ -29,15 +29,37 @@ export function cardTexts(notes: ReadonlyMap<string, NoteSummary | null>, words:
   return texts;
 }
 
-/** The cards on screen, named for a screen reader only: their title (and
- * "Na lixeira" when it applies), in the board's drawing order. */
-export function NoteCards({ cards, texts, label }: { cards: CardView[]; texts: Record<string, CardText>; label: string }) {
+/** The cards on screen as buttons, in the board's drawing order: a screen
+ * reader hears each one's title (and "Na lixeira" when it applies), and
+ * the keyboard reaches them with Tab, since nothing painted on a canvas
+ * takes focus. They stay out of sight until one has focus; pressing one
+ * opens its note, as a double click on the card does. */
+export function NoteCards({
+  cards,
+  texts,
+  label,
+  openLabel,
+  onOpen,
+}: {
+  cards: CardView[];
+  texts: Record<string, CardText>;
+  label: string;
+  openLabel: (name: string) => string;
+  onOpen: (note: string) => void;
+}) {
   return (
-    <ul aria-label={label} className="qn-sr-only">
+    <ul aria-label={label} className="qn-card-keys">
       {cards.map((c) => {
         const text = texts[c.note];
         if (!text) return null;
-        return <li key={c.id}>{text.tag ? `${text.title}, ${text.tag}` : text.title}</li>;
+        const name = text.tag ? `${text.title}, ${text.tag}` : text.title;
+        return (
+          <li key={c.id}>
+            <button type="button" onClick={() => onOpen(c.note)}>
+              {openLabel(name)}
+            </button>
+          </li>
+        );
       })}
     </ul>
   );

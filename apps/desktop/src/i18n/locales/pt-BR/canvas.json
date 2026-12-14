@@ -100,6 +100,7 @@
   "cards_added_other": "{{count}} cartões no quadro. Ctrl+Z desfaz tudo de uma vez.",
   "cards_busy": "Termine o que está fazendo no quadro e tente de novo.",
   "cards_list": "Cartões de notas",
+  "card_open": "Abrir: {{name}}",
   "card_untitled": "Nota sem título",
   "card_missing": "Nota que você não tem",
   "card_trashed": "Na lixeira",

@@ -431,7 +431,7 @@ impl Workspace {
             ws.store.set_meta("attachments_backfilled", b"1")?;
         }
         ws.backfill_text_hashes()?;
-        ws.backfill_board_titles()?;
+        ws.backfill_board_index()?;
         ws.backfill_links()?;
         ws.settle_owed_summaries();
         // A row an older version kept as a text note is set right here,
@@ -1563,17 +1563,21 @@ impl Workspace {
         self.summarize(id, true)
     }
 
-    /// Boards saved before v0.7.5 took their title from the first element
-    /// in id order, which could be an arrow's label or a deleted text. Their
-    /// titles and search text are made again once, with the current rule,
-    /// without moving them in the list: nothing in them changed.
-    fn backfill_board_titles(&mut self) -> Result<()> {
+    /// Every board's title, search text and links are made again once,
+    /// from its elements, with the current rule, without moving it in the
+    /// list: nothing in it changed. Boards saved before v0.7.5 took their
+    /// title from the first element in id order (could be an arrow's label
+    /// or a deleted text); boards an older device indexed before v0.10.2
+    /// kept no links for their note cards, so those cards were missing from
+    /// the references and the graph until the board changed again.
+    fn backfill_board_index(&mut self) -> Result<()> {
         // The meta value is "1" once every board is done; until then it is
         // the ids still to do, one per line. A board that cannot be read
         // now (its data damaged or not all here yet) stays on the list and
-        // is tried again on the next open, so no board keeps the old title
-        // just because the first try failed.
-        const KEY: &str = "board_titles_v2";
+        // is tried again on the next open, so no board keeps the old index
+        // just because the first try failed. The key's version goes up each
+        // time the rule changes ("board_titles_v2" was the one before cards).
+        const KEY: &str = "board_index_v3";
         const DONE: &[u8] = b"1";
         let todo: Vec<String> = match self.store.meta(KEY)? {
             Some(v) if v == DONE => return Ok(()),

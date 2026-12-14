@@ -98,6 +98,7 @@
   "cards_added_other": "白板上新增 {{count}} 张卡片。Ctrl+Z 可一次撤销。",
   "cards_busy": "请先完成白板上的操作，再试一次。",
   "cards_list": "笔记卡片",
+  "card_open": "打开：{{name}}",
   "card_untitled": "无标题笔记",
   "card_missing": "你没有的笔记",
   "card_trashed": "在回收站中",

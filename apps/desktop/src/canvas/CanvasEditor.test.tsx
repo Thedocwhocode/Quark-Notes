@@ -399,7 +399,7 @@ describe("CanvasEditor", () => {
     // a screen reader hears the title from the list.
     await waitFor(() => expect(texts[DOC]).toEqual({ title: "Introdução", tag: "", body: "Começo de Introdução", missing: false }));
     const cards = await screen.findByShadowRole("list", { name: "Cartões de notas" });
-    expect(await within(cards).findByShadowText("Introdução")).toBeTruthy();
+    expect(await within(cards).findByShadowRole("button", { name: "Abrir: Introdução" })).toBeTruthy();
     // The board itself never becomes a card of itself; a drag of anything
     // else is left alone.
     calls.length = 0;
@@ -413,7 +413,7 @@ describe("CanvasEditor", () => {
     const { api, board, synced } = await setup();
     dropNote(board, GONE);
     const cards = await screen.findByShadowRole("list", { name: "Cartões de notas" });
-    expect(await within(cards).findByShadowText("Nota que você não tem")).toBeTruthy();
+    expect(await within(cards).findByShadowRole("button", { name: "Abrir: Nota que você não tem" })).toBeTruthy();
     expect(texts[GONE]).toEqual({ title: "Nota que você não tem", tag: "", body: "", missing: true });
     const reads = api.noteLinkTitles.mock.calls.length;
     synced(1);
@@ -495,7 +495,54 @@ describe("CanvasEditor", () => {
     dropNote(board, TRASHED);
     await waitFor(() => expect(texts[TRASHED]?.tag).toBe("Na lixeira"));
     const cards = await screen.findByShadowRole("list", { name: "Cartões de notas" });
-    expect(within(cards).getByShadowText("Rascunho velho, Na lixeira")).toBeTruthy();
+    expect(within(cards).getByShadowRole("button", { name: "Abrir: Rascunho velho, Na lixeira" })).toBeTruthy();
+  });
+
+  it("opens a card from the keyboard, through its button in the list", async () => {
+    const { board } = await setup();
+    dropNote(board, DOC);
+    const cards = await screen.findByShadowRole("list", { name: "Cartões de notas" });
+    const button = await within(cards).findByShadowRole("button", { name: "Abrir: Introdução" });
+    button.focus();
+    fireEvent.click(button);
+    expect(await screen.findByShadowRole("dialog", { name: "Nota Introdução ao lado do quadro" })).toBeTruthy();
+  });
+
+  it("drops a card opening that the vault changed under, so a trashed note never opens beside the board", async () => {
+    const { api, board, synced } = await setup();
+    dropNote(board, DOC);
+    await waitFor(() => expect(texts[DOC]?.title).toBe("Introdução"));
+    let answer: (writable: boolean) => void = () => {};
+    api.noteWritable.mockImplementationOnce(() => new Promise<boolean>((done) => (answer = done)));
+    openCardOf(board, DOC);
+    await waitFor(() => expect(api.noteWritable).toHaveBeenCalled());
+    // The note goes to the trash while the opening waits.
+    synced(1);
+    await act(async () => answer(true));
+    await act(async () => {});
+    expect(screen.queryByShadowRole("dialog")).toBeNull();
+  });
+
+  it("keeps a save from the panel on its card when an older read of the vault comes back later", async () => {
+    const { api, board } = await setup();
+    dropNote(board, DOC);
+    await waitFor(() => expect(texts[DOC]?.title).toBe("Introdução"));
+    openCardOf(board, DOC);
+    const panel = await screen.findByShadowRole("dialog", { name: "Nota Introdução ao lado do quadro" });
+    // A second card's read waits on the vault, holding DOC as it was.
+    let release: () => void = () => {};
+    const gate = new Promise<void>((done) => (release = done));
+    api.noteLinkTitles.mockImplementationOnce(async (ids: string[]) => {
+      await gate;
+      return vault.filter((n) => ids.includes(n.id));
+    });
+    dropNote(board, OTHER);
+    await waitFor(() => expect(api.noteLinkTitles).toHaveBeenLastCalledWith([OTHER]));
+    fireEvent.click(within(panel).getByShadowRole("button", { name: "salvar" }));
+    await waitFor(() => expect(texts[DOC]?.title).toBe("Introdução revista"));
+    await act(async () => release());
+    await waitFor(() => expect(texts[OTHER]?.title).toBe("Outro quadro"));
+    expect(texts[DOC]).toMatchObject({ title: "Introdução revista", body: "Texto novo" });
   });
 
   it("opens a card's text note beside the board and another kind in its own place", async () => {

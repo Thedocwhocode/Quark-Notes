@@ -1523,10 +1523,17 @@ impl Editor {
 
     /// Copies the selection `offset` away with new ids and new groups (copies
     /// stay grouped like the originals) and selects the copies.
+    ///
+    /// A note card is never copied, since a note has one card per board:
+    /// it stays itself and selected, so an Alt-drag moves it instead.
     fn duplicate_selection(&mut self, offset: f64) {
         let mut new_sel = Vec::new();
         let mut group_map: HashMap<String, String> = HashMap::new();
         for mut e in self.selected() {
+            if card_note(&e).is_some() {
+                new_sel.push(e.id);
+                continue;
+            }
             e.id = self.new_id();
             e.seed = self.next() >> 33;
             e.x += offset;
@@ -1577,7 +1584,10 @@ impl Editor {
     }
 
     /// Pastes clipboard JSON (ours or Excalidraw's) centred on the pointer.
-    /// Plain text becomes a text element. Returns whether anything was added.
+    /// Plain text becomes a text element. A pasted note card whose note
+    /// the board already shows (or that the clipboard holds twice) stays
+    /// out, so a note keeps one card per board; on another board it comes
+    /// in. Returns whether anything was added.
     pub fn paste(&mut self, data: &str) -> bool {
         let parsed: Option<Vec<Element>> = serde_json::from_str::<serde_json::Value>(data)
             .ok()
@@ -1590,8 +1600,17 @@ impl Editor {
                 serde_json::from_value(arr).ok()
             });
         let at = self.view.to_world(self.last_pointer);
+        // Deleted elements and cards for notes already here stay out.
+        let mut pinned = self.pinned_notes();
+        let parsed = parsed.map(|els| {
+            els.into_iter()
+                .filter(|e| !e.is_deleted)
+                .filter(|e| card_note(e).is_none_or(|n| pinned.insert(n.to_owned())))
+                .collect::<Vec<_>>()
+        });
         match parsed {
-            Some(els) if !els.is_empty() => {
+            Some(els) if els.is_empty() => false,
+            Some(els) => {
                 let b = els
                     .iter()
                     .map(Element::world_bounds)
@@ -1600,7 +1619,7 @@ impl Editor {
                 let d = at - b.center();
                 let mut ids = Vec::new();
                 let mut group_map: HashMap<String, String> = HashMap::new();
-                for mut e in els.into_iter().filter(|e| !e.is_deleted) {
+                for mut e in els {
                     e.id = self.new_id();
                     e.x += d.x;
                     e.y += d.y;
@@ -1737,6 +1756,16 @@ impl Editor {
         }
     }
 
+    /// The notes the board already shows as cards: a note has one card per
+    /// board, so adding, pasting and duplicating all check this first.
+    fn pinned_notes(&self) -> HashSet<String> {
+        self.els
+            .iter()
+            .filter_map(card_note)
+            .map(str::to_owned)
+            .collect()
+    }
+
     /// Pins cards for the notes `notes` (phase 18, deliverable 4a), as one
     /// undo step: a grid of cards, in the order given, centred on the
     /// screen point `at` (where a note was dropped), or else in the middle
@@ -1752,12 +1781,10 @@ impl Editor {
         }
         // One card per note: a note the board already shows, or one named
         // twice, comes in once at most.
-        let pinned: HashSet<&str> = self.els.iter().filter_map(card_note).collect();
-        let mut seen = HashSet::new();
+        let mut pinned = self.pinned_notes();
         let notes: Vec<&String> = notes
             .iter()
-            .filter(|n| crate::card::is_note_id(n) && !pinned.contains(n.as_str()))
-            .filter(|n| seen.insert(n.as_str()))
+            .filter(|n| crate::card::is_note_id(n) && pinned.insert((*n).clone()))
             .take(MAX_CARDS_AT_ONCE)
             .collect();
         if notes.is_empty() {
@@ -3164,6 +3191,36 @@ mod tests {
         ed.delete_selection();
         assert!(ed.cards().is_empty());
         assert_eq!(ed.insert_cards(&notes(&[NOTE_A]), None), 1);
+    }
+
+    #[test]
+    fn duplicating_or_pasting_never_makes_a_second_card_for_a_note() {
+        let mut ed = Editor::new(28);
+        ed.resize_view(1000.0, 800.0);
+        ed.insert_cards(&notes(&[NOTE_A]), None);
+        let card = ed.cards()[0].id.clone();
+        rect(&mut ed, (600.0, 600.0), (700.0, 700.0));
+        let count = |ed: &Editor| ed.elements().iter().filter(|e| !e.is_deleted).count();
+        // Ctrl+D copies the shape but not the card, which stays selected.
+        ed.select_all();
+        let data = ed.copy().unwrap();
+        ed.duplicate();
+        assert_eq!(ed.cards().len(), 1);
+        assert_eq!(count(&ed), 3);
+        assert!(ed.selection.contains(&card));
+        // Pasting on the same board brings the shape, not the card again.
+        assert!(ed.paste(&data));
+        assert_eq!(ed.cards().len(), 1);
+        assert_eq!(count(&ed), 4);
+        // A clipboard of cards only for notes already here adds nothing.
+        ed.selection = vec![card];
+        let only_card = ed.copy().unwrap();
+        assert!(!ed.paste(&only_card));
+        // On another board the card comes in, once.
+        let mut other = Editor::new(29);
+        other.resize_view(1000.0, 800.0);
+        assert!(other.paste(&data));
+        assert_eq!(other.cards().len(), 1);
     }
 
     #[test]

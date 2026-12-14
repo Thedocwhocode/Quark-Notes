@@ -117,6 +117,10 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, vaultVersio
   const cache = useMemo(() => noteCache((ids) => api.noteLinkTitles(ids)), [api]);
   const [cardNotes, setCardNotes] = useState<ReadonlyMap<string, NoteSummary | null>>(new Map());
   const [readVersion, setReadVersion] = useState(0);
+  // Saves from the panel, counted, and the count at each note's last save:
+  // a read of the vault started before a save never undoes it on its card.
+  const saveSeq = useRef(0);
+  const savedAt = useRef(new Map<string, number>());
   const [pickerOpen, setPickerOpen] = useState(false);
   const [panel, setPanel] = useState<{ note: NoteSummary; readOnly: boolean } | null>(null);
   // The cards' text as last handed to the board (JSON), for a board loaded later.
@@ -126,19 +130,28 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, vaultVersio
 
   const fail = useCallback((e: unknown) => setError(errorText(e)), []);
 
+  // Each opening of a card counts. One that a newer opening, the panel
+  // closing, a change in the vault or leaving the board overtook while it
+  // waited on the vault drops what it read, so it never brings back a note
+  // as it was before (say, before it went to the trash) or a closed panel.
+  const openSeq = useRef(0);
+
   // Opens a card's note: a text note beside the board, any other kind in
   // its own place, and a note this vault lacks only says so.
   const openCard = useCallback(
     async (id: string) => {
+      const seq = ++openSeq.current;
+      const current = () => seq === openSeq.current;
       try {
         const note = (await cache.read([id])).get(id) ?? null;
+        if (!current()) return;
         if (!note) return setNotice(t("canvas:card_missing_open"));
         if (note.kind === "doc" && !note.trashed && noteEditor) {
           const writable = await api.noteWritable(id);
-          setPanel({ note, readOnly: !writable });
+          if (current()) setPanel({ note, readOnly: !writable });
         } else onOpenNote?.(id);
       } catch (e) {
-        fail(e);
+        if (current()) fail(e);
       }
     },
     [api, cache, noteEditor, onOpenNote, fail, t],
@@ -281,6 +294,8 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, vaultVersio
     })();
     return () => {
       alive = false;
+      // Leaving the board: a card still opening opens nothing.
+      openSeq.current += 1;
       cancelAnimationFrame(frame);
       observer?.disconnect();
       const app = appRef.current;
@@ -300,6 +315,8 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, vaultVersio
   const pinned = useMemo(() => new Set(cards.map((c) => c.note)), [cards]);
   useEffect(() => {
     if (vaultVersion === 0) return;
+    // A card opening that read the vault before this change is out of date.
+    openSeq.current += 1;
     cache.forget();
     setReadVersion((v) => v + 1);
     // The note open beside the board may be the one that went to the trash
@@ -324,8 +341,17 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, vaultVersio
   useEffect(() => {
     if (!wanted) return;
     let live = true;
+    // A note saved in the panel while this read waited keeps what was
+    // saved: the read may hold the note as it was before the save.
+    const from = saveSeq.current;
     cache.read(wanted.split(",")).then(
-      (read) => live && setCardNotes((had) => new Map([...had, ...read])),
+      (read) =>
+        live &&
+        setCardNotes((had) => {
+          const next = new Map(had);
+          for (const [id, note] of read) if ((savedAt.current.get(id) ?? 0) <= from) next.set(id, note);
+          return next;
+        }),
       (e: unknown) => live && fail(e),
     );
     return () => {
@@ -388,6 +414,8 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, vaultVersio
   // title follow it at once, without asking the vault again.
   const panelSaved = useCallback(
     (note: NoteSummary) => {
+      saveSeq.current += 1;
+      savedAt.current.set(note.id, saveSeq.current);
       cache.remember(note);
       setCardNotes((had) => (had.has(note.id) ? new Map(had).set(note.id, note) : had));
       setPanel((open) => (open && open.note.id === note.id ? { ...open, note } : open));
@@ -395,6 +423,7 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, vaultVersio
     [cache],
   );
   const closePanel = () => {
+    openSeq.current += 1;
     setPanel(null);
     wrapRef.current?.focus();
   };
@@ -656,7 +685,13 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, vaultVersio
         )}
       </div>
 
-      <NoteCards cards={cards} texts={texts} label={cardWords.list} />
+      <NoteCards
+        cards={cards}
+        texts={texts}
+        label={cardWords.list}
+        openLabel={(name) => t("canvas:card_open", { name })}
+        onOpen={(note) => void openCard(note)}
+      />
 
       {!ui && (
         <div style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center" }}>

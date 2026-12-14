@@ -100,6 +100,7 @@
   "cards_added_other": "{{count}} tarjetas en la pizarra. Ctrl+Z las deshace todas a la vez.",
   "cards_busy": "Termine lo que está haciendo en la pizarra e inténtelo de nuevo.",
   "cards_list": "Tarjetas de notas",
+  "card_open": "Abrir: {{name}}",
   "card_untitled": "Nota sin título",
   "card_missing": "Una nota que no tiene",
   "card_trashed": "En la papelera",

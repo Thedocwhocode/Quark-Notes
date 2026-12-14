@@ -100,6 +100,7 @@
   "cards_added_other": "{{count}} cards on the board. Ctrl+Z undoes them all at once.",
   "cards_busy": "Finish what you are doing on the board and try again.",
   "cards_list": "Note cards",
+  "card_open": "Open: {{name}}",
   "card_untitled": "Untitled note",
   "card_missing": "A note you don't have",
   "card_trashed": "In the trash",
