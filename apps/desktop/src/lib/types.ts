@@ -631,16 +631,48 @@ export interface CommentThread {
   comments: NoteComment[];
 }
 
-/** A text note's comments, threads in reading order. */
+/** Where a suggested change stands. */
+type SuggestionState = "open" | "accepted" | "rejected";
+
+/** A suggested change (phase 17): `text` proposed in place of the words at
+ * `from..to` (UTF-16 offsets into the text at the view's `version`); ""
+ * proposes deleting them. */
+export interface NoteSuggestion {
+  id: string;
+  from: number;
+  to: number;
+  place: CommentPlace;
+  /** The words as they read when it was suggested. */
+  quote: string;
+  text: string;
+  by: string;
+  name: string;
+  at: number;
+  /** Suggested by this vault: it may take it back while it is open. */
+  mine: boolean;
+  state: SuggestionState;
+  /** Who decided on it ("" while open) and the name they go by. */
+  decided_by: string;
+  decided_name: string;
+  /** This vault decided on it. */
+  decided_mine: boolean;
+}
+
+/** A text note's comments, threads in reading order, and its suggested
+ * changes in the same order. */
 export interface CommentsView {
   my_name: string;
   threads: CommentThread[];
+  suggestions: NoteSuggestion[];
   /** The text version the places are for; after a change made on the
    * newest text, the version that change made (the same text). */
   version: string;
   /** A change was stored but the comments were not read back after it:
    * the lists are empty and are to be read again, not shown. */
   unread: boolean;
+  /** The change accepted a suggestion, so the text changed: the editor
+   * reads the note again (the places are still in the text it shows). */
+  text_changed: boolean;
 }
 
 /** One change to a note's comments; who writes is always this vault. */
@@ -652,7 +684,14 @@ export type CommentOp =
   | { op: "edit"; id: string; text: string }
   | { op: "resolve"; id: string; done: boolean }
   | { op: "remove"; id: string }
-  | { op: "setName"; name: string };
+  | { op: "setName"; name: string }
+  /** Proposes `text` in place of the words at `from..to` (as `comment`). */
+  | { op: "suggest"; id: string; from: number; to: number; text: string; seen?: string }
+  /** Accepts a suggestion: the text takes its words. One per change. */
+  | { op: "accept"; id: string }
+  | { op: "reject"; id: string }
+  /** Takes a suggestion out of the list (its author while it is open). */
+  | { op: "dismiss"; id: string };
 
 export interface NoteSummary {
   id: string;

@@ -28,5 +28,19 @@
   "resolve": "Resolver",
   "reopen": "Reabrir",
   "show_words": "Mostrar no texto: {{quote}}",
-  "words_gone": "O trecho selecionado foi apagado; selecione outro."
+  "show_suggestion": "Mostrar no texto: {{quote}}, sugerido: {{text}}",
+  "suggest_same": "As palavras sugeridas dizem o mesmo que o trecho agora.",
+  "words_gone": "O trecho selecionado foi apagado; selecione outro.",
+  "suggest_switch": "Sugerir outras palavras para o trecho",
+  "suggest_label": "Texto sugerido no lugar do trecho",
+  "suggest_hint": "Deixe vazio para sugerir apagar o trecho.",
+  "suggest": "Sugerir",
+  "suggests": "sugere",
+  "delete_words": "Apagar o trecho",
+  "accepted": "Aceita",
+  "rejected": "Recusada",
+  "accept": "Aceitar",
+  "reject": "Recusar",
+  "take_back": "Retirar",
+  "clear": "Tirar da lista"
 }

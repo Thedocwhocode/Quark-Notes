@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { EditorState, type TransactionSpec } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
 import {
   commentMarks,
   decorations,
@@ -11,8 +12,9 @@ import {
   setCommentMarks,
   setDraftMark,
   trackChanges,
+  watchDraft,
 } from "./marks";
-import type { CommentThread } from "../lib/types";
+import type { CommentThread, NoteSuggestion } from "../lib/types";
 import { remoteChanges } from "../editor/edits";
 
 /** An editor state holding `text`, with the comment highlights. */
@@ -162,5 +164,74 @@ describe("comment highlights", () => {
       [0, 1],
       [2, 6],
     ]);
+  });
+
+  it("strike an open suggestion's words, keep its proposed words out of the marks, and draw a decided one only while picked", () => {
+    const e = start("abc def ghi");
+    const suggestion = (id: string, from: number, to: number, state: NoteSuggestion["state"]): NoteSuggestion => ({
+      id,
+      from,
+      to,
+      place: "here",
+      quote: "",
+      text: "X",
+      by: "b",
+      name: "",
+      at: 0,
+      mine: false,
+      state,
+      decided_by: "",
+      decided_name: "",
+      decided_mine: false,
+    });
+    const marks = marksFor([thread("t", 0, 3)], [suggestion("s", 4, 7, "open"), suggestion("r", 8, 11, "rejected")]);
+    expect(marks.map((m) => [m.id, m.done, m.text])).toEqual([
+      ["t", false, undefined],
+      ["s", false, "X"],
+      ["r", true, "X"],
+    ]);
+    e.run({ effects: setCommentMarks.of({ marks, tracked: false }) });
+    expect(drawnMarks(e.get())).toEqual([
+      [0, 3],
+      [4, 7],
+    ]);
+    // Restyled through its own spec: the proposed words go along, and the
+    // drawing after the words is never taken for a mark.
+    e.run({ effects: setActiveMark.of("r") });
+    expect(drawnMarks(e.get())).toEqual([
+      [0, 3],
+      [4, 7],
+      [8, 11],
+    ]);
+    expect(markRange(e.get(), "s")).toEqual({ from: 4, to: 7 });
+    const classes: string[] = [];
+    decorations(marks, "r", 11).between(0, 11, (_f, _t, d) => {
+      classes.push(d.spec.widget ? "widget" : (d.spec.class as string));
+    });
+    expect(classes).toEqual([
+      "qn-comment-mark",
+      "qn-comment-mark qn-suggest-del",
+      "widget",
+      "qn-comment-mark qn-comment-mark-active qn-suggest-del",
+    ]);
+  });
+});
+
+describe("draft watch", () => {
+  it("tells when the draft's words read differently, until stopped", () => {
+    const view = new EditorView({ state: EditorState.create({ doc: "um dois três", extensions: [commentMarks] }) });
+    const watch = vi.fn();
+    const stop = watchDraft(view, watch);
+    view.dispatch({ effects: setDraftMark.of({ from: 3, to: 7 }) });
+    expect(watch).toHaveBeenCalledTimes(1);
+    // Typed elsewhere: the words read the same, nothing said.
+    view.dispatch({ changes: { from: 12, insert: "!" } });
+    expect(watch).toHaveBeenCalledTimes(1);
+    view.dispatch({ changes: { from: 4, insert: "r" } });
+    expect(watch).toHaveBeenCalledTimes(2);
+    stop();
+    view.dispatch({ changes: { from: 4, to: 5 } });
+    expect(watch).toHaveBeenCalledTimes(2);
+    view.destroy();
   });
 });

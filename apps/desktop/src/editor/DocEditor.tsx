@@ -185,6 +185,10 @@ export function DocEditor({
   // the text now shown.
   const [textRead, setTextRead] = useState(0);
   const textWasRead = useCallback(() => setTextRead((n) => n + 1), []);
+  // How many suggestions accepted here changed the text: the editor reads
+  // the note again on each, as it does for another device's change.
+  const [accepted, setAccepted] = useState(0);
+  const textChanged = useCallback(() => setAccepted((n) => n + 1), []);
   // A refused edit locks the editor until the note is read again.
   const recovery = useTextRecovery(
     () => api.readNote(noteId),
@@ -354,9 +358,15 @@ export function DocEditor({
   // failed read's error goes once a later read works, unless another
   // message took its place meanwhile.
   const syncFailure = useRef<string | null>(null);
-  useRemoteText(
-    remoteVersion,
-    () => api.readNote(noteId),
+  const remote = useRemoteText(
+    remoteVersion + accepted,
+    // The note's summary may have changed with the text (an accepted
+    // suggestion in its title): the list takes it from the read.
+    () =>
+      api.readNote(noteId).then((content) => {
+        summaryRef.current(content.note);
+        return content;
+      }),
     viewRef,
     queueRef,
     baseRef,
@@ -493,6 +503,9 @@ export function DocEditor({
         readOnly={readOnly}
       />
       {recovery.stuck && <ReloadNotice onRetry={recovery.recover} />}
+      {/* The newest read failed (another device's change, or a suggestion
+          accepted here): the text shown may be older than the vault's. */}
+      {remote.behind && !recovery.stuck && <ReloadNotice stale onRetry={remote.retry} />}
       {/* Only once the text is in: before that the boxes would read as none. */}
       {tasksVersion !== undefined && loaded && (
         <NoteTasks noteId={noteId} version={tasksVersion + tasksMade} readText={readText} flush={afterFlush} />
@@ -531,6 +544,7 @@ export function DocEditor({
             flush={afterFlush}
             ask={commentAsk}
             onWritten={textWasRead}
+            onTextChanged={textChanged}
             onClose={() => setCommenting(false)}
             onError={setError}
           />

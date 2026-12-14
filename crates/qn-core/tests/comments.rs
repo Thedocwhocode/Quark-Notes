@@ -1,6 +1,8 @@
 //! Comments on a text note (phase 17, deliverable 4a): pinned to
 //! words that keep their place while the text changes, on this device or
-//! another; kept per author; merged when two people comment at once.
+//! another; kept per author; merged when two people comment at once. And
+//! suggested changes (deliverable 4b): accepted, the text takes their
+//! words in the same change; accepted twice at once, the words read once.
 
 mod common;
 
@@ -31,12 +33,17 @@ fn words(ws: &mut Workspace, id: &str, t: &CommentThread) -> String {
     String::from_utf16(&utf16[t.from..t.to]).unwrap()
 }
 
-/// Opens thread `cid` on the first `what` of note `id`'s text.
-fn comment(ws: &mut Workspace, id: &str, cid: &str, what: &str, text: &str) -> CommentsView {
+/// Where the first `what` of note `id`'s text stands, in UTF-16 offsets.
+fn stretch(ws: &mut Workspace, id: &str, what: &str) -> (usize, usize) {
     let body = ws.read_note(id).unwrap().body;
     let start = body.find(what).unwrap();
     let from = body[..start].encode_utf16().count();
-    let to = from + what.encode_utf16().count();
+    (from, from + what.encode_utf16().count())
+}
+
+/// Opens thread `cid` on the first `what` of note `id`'s text.
+fn comment(ws: &mut Workspace, id: &str, cid: &str, what: &str, text: &str) -> CommentsView {
+    let (from, to) = stretch(ws, id, what);
     apply(
         ws,
         id,
@@ -313,4 +320,208 @@ fn a_change_on_the_newest_text_hands_the_editor_the_version_it_made() {
     let back = ws.comments_apply(&id, reply, &at).unwrap();
     assert_eq!(back.version, at);
     assert_eq!(back.threads[0].comments.len(), 2);
+}
+
+/// Suggests `text` in place of the first `what` of note `id`'s text.
+fn suggest(
+    ws: &mut Workspace,
+    id: &str,
+    sid: &str,
+    what: &str,
+    text: &str,
+) -> Result<CommentsView> {
+    let (from, to) = stretch(ws, id, what);
+    apply(
+        ws,
+        id,
+        vec![CommentOp::Suggest {
+            seen: None,
+            id: sid.into(),
+            from,
+            to,
+            text: text.into(),
+        }],
+    )
+}
+
+/// The decision `op` on suggestion `sid` (accept, reject, dismiss).
+fn decide(
+    ws: &mut Workspace,
+    id: &str,
+    op: fn(String) -> CommentOp,
+    sid: &str,
+) -> Result<CommentsView> {
+    apply(ws, id, vec![op(sid.into())])
+}
+
+/// Accept, reject and dismiss as functions of the suggestion's id.
+fn accept(id: String) -> CommentOp {
+    CommentOp::Accept { id }
+}
+fn reject(id: String) -> CommentOp {
+    CommentOp::Reject { id }
+}
+fn dismiss(id: String) -> CommentOp {
+    CommentOp::Dismiss { id }
+}
+
+#[test]
+fn an_accepted_suggestion_swaps_its_words_and_hands_back_the_shown_version() {
+    let (_d, mut ws) = fresh();
+    let id = note(&mut ws, "Resumo 😀 e a amostra foi de 40 idosos.");
+    let v = suggest(&mut ws, &id, "s1", "40 idosos", "42 idosos com 😀").unwrap();
+    let s = &v.suggestions[0];
+    assert_eq!(
+        (s.quote.as_str(), s.text.as_str(), s.state, s.mine, s.place),
+        (
+            "40 idosos",
+            "42 idosos com 😀",
+            SuggestionState::Open,
+            true,
+            CommentPlace::Here
+        )
+    );
+    assert!(!v.text_changed);
+    // Proposing the same words, or none on no words, changes nothing.
+    assert!(suggest(&mut ws, &id, "s2", "Resumo", "Resumo").is_err());
+    let at = shown(&mut ws, &id);
+    let v = ws
+        .comments_apply(&id, vec![accept("s1".into())], &at)
+        .unwrap();
+    // The text changed: the view is placed in the text the editor still
+    // shows, and the editor reads the note again.
+    assert!(v.text_changed);
+    assert_eq!(v.version, at);
+    assert_eq!(
+        ws.read_note(&id).unwrap().body,
+        "Resumo 😀 e a amostra foi de 42 idosos com 😀."
+    );
+    let s = &read(&mut ws, &id).suggestions[0];
+    assert_eq!(s.state, SuggestionState::Accepted);
+    assert_eq!(s.decided_by, s.by);
+    assert!(s.decided_mine);
+    // A decided suggestion is not decided again, but may be cleared.
+    for op in [accept, reject] {
+        assert!(decide(&mut ws, &id, op, "s1").is_err());
+    }
+    decide(&mut ws, &id, dismiss, "s1").unwrap();
+    assert!(read(&mut ws, &id).suggestions.is_empty());
+    assert!(
+        suggest(&mut ws, &id, "s1", "Resumo", "Síntese").is_err(),
+        "id taken"
+    );
+}
+
+#[test]
+fn a_suggestion_to_delete_words_takes_them_out_and_one_accept_per_change() {
+    let (_d, mut ws) = fresh();
+    let id = note(&mut ws, "Objetivo muito geral.");
+    suggest(&mut ws, &id, "s1", "muito ", "").unwrap();
+    suggest(&mut ws, &id, "s2", "geral", "amplo").unwrap();
+    let both = vec![accept("s1".into()), accept("s2".into())];
+    assert!(apply(&mut ws, &id, both).is_err());
+    decide(&mut ws, &id, accept, "s1").unwrap();
+    assert_eq!(ws.read_note(&id).unwrap().body, "Objetivo geral.");
+    // The other suggestion followed its words.
+    let v = read(&mut ws, &id);
+    let s2 = v.suggestions.iter().find(|s| s.id == "s2").unwrap();
+    assert_eq!((s2.from, s2.to), (9, 14));
+    decide(&mut ws, &id, reject, "s2").unwrap();
+    assert_eq!(ws.read_note(&id).unwrap().body, "Objetivo geral.");
+}
+
+#[test]
+fn accepting_is_refused_once_the_words_changed_and_only_the_author_takes_one_back() {
+    let (_d, mut ws) = fresh();
+    let id = note(&mut ws, "Os dados foram coletados em 2024.");
+    suggest(&mut ws, &id, "s1", "2024", "2025").unwrap();
+    // Someone else's open suggestion, written on another device.
+    let other = NoteDoc::load(78, Some(&ws.note_snapshot(&id).unwrap()), &[]).unwrap();
+    let (a, _) = other.anchor(&other.version_token(), 0, 8).unwrap();
+    let theirs = |k: &str, v: String| (k.to_owned(), v);
+    let up = other
+        .canvas_apply(
+            &[
+                theirs("rs:o1:a", format!("\"{}\"", a.encode())),
+                theirs("rs:o1:q", r#""Os dados""#.into()),
+                theirs("rs:o1:i", r#""As amostras""#.into()),
+                theirs("rs:o1:w", r#""orientadora""#.into()),
+            ],
+            &[],
+        )
+        .unwrap()
+        .unwrap();
+    ws.import_update(&id, &up).unwrap();
+    assert!(decide(&mut ws, &id, dismiss, "o1").is_err());
+    // The student rewrites the year before deciding.
+    let (from, to) = stretch(&mut ws, &id, "2024");
+    let at = shown(&mut ws, &id);
+    ws.edit_note_at(
+        &id,
+        &at,
+        &[TextEdit {
+            from: from + 3,
+            to,
+            insert: "3".into(),
+        }],
+    )
+    .unwrap();
+    assert!(decide(&mut ws, &id, accept, "s1").is_err());
+    assert_eq!(
+        ws.read_note(&id).unwrap().body,
+        "Os dados foram coletados em 2023."
+    );
+    // Turned down instead; ours, still open, could have been taken back.
+    decide(&mut ws, &id, reject, "s1").unwrap();
+    decide(&mut ws, &id, accept, "o1").unwrap();
+    assert_eq!(
+        ws.read_note(&id).unwrap().body,
+        "As amostras foram coletados em 2023."
+    );
+    let v = read(&mut ws, &id);
+    let states: Vec<_> = v
+        .suggestions
+        .iter()
+        .map(|s| (s.id.as_str(), s.state))
+        .collect();
+    assert_eq!(
+        states,
+        [
+            ("o1", SuggestionState::Accepted),
+            ("s1", SuggestionState::Rejected)
+        ]
+    );
+    assert!(v.suggestions.iter().all(|s| s.decided_mine));
+    assert!(!v.suggestions[0].mine && v.suggestions[1].mine);
+}
+
+#[test]
+fn two_devices_accepting_at_once_leave_the_words_written_once() {
+    let (_d, mut ws) = fresh();
+    let id = note(&mut ws, "A média foi alta.");
+    suggest(&mut ws, &id, "s1", "alta", "de 7,2 ± 1,1 😀").unwrap();
+    // The same note on another device, which accepts it at the same time.
+    let other = NoteDoc::load(78, Some(&ws.note_snapshot(&id).unwrap()), &[]).unwrap();
+    let anchor = other.anchor(&other.version_token(), 12, 16).unwrap().0;
+    let up = other
+        .replace_stretch(
+            &anchor,
+            "alta",
+            "de 7,2 ± 1,1 😀",
+            "rs:s1:in:",
+            (&[("rs:s1:d".into(), r#""outra""#.into())], &[]),
+        )
+        .unwrap()
+        .unwrap();
+    decide(&mut ws, &id, accept, "s1").unwrap();
+    ws.import_update(&id, &up).unwrap();
+    // Opening the note takes the second copy back, once.
+    let once = "A média foi de 7,2 ± 1,1 😀.";
+    assert_eq!(ws.read_note(&id).unwrap().body, once);
+    assert_eq!(ws.read_note(&id).unwrap().body, once);
+    let s = &read(&mut ws, &id).suggestions[0];
+    assert_eq!(s.state, SuggestionState::Accepted);
+    // The other device, given everything, reads the same text.
+    other.import(&ws.note_snapshot(&id).unwrap()).unwrap();
+    assert_eq!(other.text(), once);
 }

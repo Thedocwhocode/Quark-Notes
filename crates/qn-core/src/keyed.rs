@@ -29,6 +29,28 @@ pub(crate) const MAX_INDEX: usize = 512 * 1024;
 /// last change to a key wins.
 pub(crate) type Edits = BTreeMap<String, Option<String>>;
 
+/// Edits split into the elements to write and the keys to take out, as
+/// the note's element map takes them.
+pub(crate) fn split_edits(edits: Edits) -> (Vec<(String, String)>, Vec<String>) {
+    let mut puts = Vec::new();
+    let mut removes = Vec::new();
+    for (key, value) in edits {
+        match value {
+            Some(json) => puts.push((key, json)),
+            None => removes.push(key),
+        }
+    }
+    (puts, removes)
+}
+
+/// Refuses elements whose value is not JSON: every reader parses them.
+pub(crate) fn check_json(puts: &[(String, String)]) -> Result<()> {
+    for (_, json) in puts {
+        serde_json::from_str::<Value>(json)?;
+    }
+    Ok(())
+}
+
 /// Whether `id` may name an item.
 pub(crate) fn valid_id(id: &str) -> bool {
     !id.is_empty()
@@ -399,14 +421,7 @@ impl Workspace {
     /// The change that saves `edits` to the element map of note `id`,
     /// made in memory only; the caller stores it.
     pub(crate) fn edits_update(&mut self, id: &str, edits: Edits) -> Result<Option<Vec<u8>>> {
-        let mut puts = Vec::new();
-        let mut removes = Vec::new();
-        for (key, value) in edits {
-            match value {
-                Some(json) => puts.push((key, json)),
-                None => removes.push(key),
-            }
-        }
+        let (puts, removes) = split_edits(edits);
         self.canvas_update(id, &puts, &removes)
     }
 

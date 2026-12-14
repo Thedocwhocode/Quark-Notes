@@ -16,7 +16,7 @@ function cm(): EditorView {
 function setup(initial: string, onTranslate?: () => void, onNoteMade?: () => void, tasksVersion?: number) {
   const store = { body: initial, version: "v0", n: 0 };
   const api = {
-    readNote: vi.fn(async () => ({ note: { id: "n1" }, body: store.body, version: store.version })),
+    readNote: vi.fn(async () => ({ note: { id: "n1", title: store.body.split("\n")[0] }, body: store.body, version: store.version })),
     editNote: vi.fn(async (_id: string, _base: string, _edits: TextEdit[]) => ({
       note: { id: "n1", title: "Pauta" },
       version: `local${++store.n}`,
@@ -28,15 +28,53 @@ function setup(initial: string, onTranslate?: () => void, onNoteMade?: () => voi
     onAsk: vi.fn(async () => () => undefined),
     tasksList: vi.fn(async () => ({ tasks: [], projects: [], focus_min: {}, day: { start: "09:00", end: "17:00" } })),
     tasksFromNote: vi.fn(async () => ({ added: [], skipped: 1, over: 0 })),
-    commentsRead: vi.fn(async (_id: string, at: string) => ({ my_name: "", threads: [], version: at, unread: false })),
+    commentsRead: vi.fn(async (_id: string, at: string) => ({ my_name: "", threads: [], suggestions: [] as unknown[], version: at, unread: false, text_changed: false })),
+    commentsApply: vi.fn(async (_id: string, _ops: unknown[], at: string) => ({ my_name: "", threads: [], suggestions: [], version: at, unread: false, text_changed: false })),
   };
+  const onSummary = vi.fn();
   const view = (remoteVersion: number, noteId = "n1") => (
     <ApiContext.Provider value={api as unknown as Api}>
-      <DocEditor noteId={noteId} catalog={[]} onSummary={() => undefined} initialMode="edit" remoteVersion={remoteVersion} onTranslate={onTranslate} onNoteMade={onNoteMade} tasksVersion={tasksVersion} />
+      <DocEditor noteId={noteId} catalog={[]} onSummary={onSummary} initialMode="edit" remoteVersion={remoteVersion} onTranslate={onTranslate} onNoteMade={onNoteMade} tasksVersion={tasksVersion} />
     </ApiContext.Provider>
   );
   const r = render(view(0));
-  return { api, store, bump: (v: number) => r.rerender(view(v)), open: (id: string) => r.rerender(view(0, id)) };
+  return { api, store, onSummary, bump: (v: number) => r.rerender(view(v)), open: (id: string) => r.rerender(view(0, id)) };
+}
+
+/** Bia's suggestion of "2" for "dois" in "um dois". */
+const offeredSuggestion = {
+  id: "s",
+  from: 3,
+  to: 7,
+  place: "here",
+  quote: "dois",
+  text: "2",
+  by: "bia",
+  name: "",
+  at: 0,
+  mine: false,
+  state: "open",
+  decided_by: "",
+  decided_name: "",
+  decided_mine: false,
+};
+
+/** Offers `offeredSuggestion` while the note reads "um dois"; accepting
+ * it swaps the words in the vault and answers that the text changed. */
+function offerSuggestion(api: ReturnType<typeof setup>["api"], store: ReturnType<typeof setup>["store"]) {
+  api.commentsRead.mockImplementation(async (_id: string, at: string) => ({
+    my_name: "",
+    threads: [],
+    suggestions: store.body === "um dois" ? [offeredSuggestion] : [],
+    version: at,
+    unread: false,
+    text_changed: false,
+  }));
+  api.commentsApply.mockImplementation(async (_id: string, _ops: unknown[], at: string) => {
+    store.body = "um 2";
+    store.version = "v1";
+    return { my_name: "", threads: [], suggestions: [], version: at, unread: false, text_changed: true };
+  });
 }
 
 describe("DocEditor", () => {
@@ -211,5 +249,32 @@ describe("DocEditor", () => {
     act(() => cm().dispatch({ selection: { anchor: 0, head: 2 } }));
     fireEvent.keyDown(cm().contentDOM, { key: "m", code: "KeyM", ctrlKey: true, altKey: true });
     expect(await shadow.findByShadowLabelText("Seu comentário sobre o trecho")).toBeTruthy();
+  });
+
+  it("shows the text an accepted suggestion changed", async () => {
+    const { api, store, onSummary } = setup("um dois");
+    await waitFor(() => expect(cm().state.doc.toString()).toBe("um dois"));
+    offerSuggestion(api, store);
+    fireEvent.click(await shadow.findByShadowRole("button", { name: "Comentários" }));
+    fireEvent.click(await shadow.findByShadowRole("button", { name: "Aceitar" }));
+    await waitFor(() => expect(cm().state.doc.toString()).toBe("um 2"));
+    expect(api.commentsApply).toHaveBeenCalledWith("n1", [{ op: "accept", id: "s" }], "v0");
+    // Read as the vault's text, not typed: nothing sent back.
+    expect(api.editNote).not.toHaveBeenCalled();
+    // The words were the note's title: the list gets the new one.
+    expect(onSummary).toHaveBeenLastCalledWith(expect.objectContaining({ title: "um 2" }));
+  });
+
+  it("offers to read again when the read after an accepted suggestion fails", async () => {
+    const { api, store } = setup("um dois");
+    await waitFor(() => expect(cm().state.doc.toString()).toBe("um dois"));
+    offerSuggestion(api, store);
+    api.readNote.mockRejectedValueOnce(new Error("disco ocupado"));
+    fireEvent.click(await shadow.findByShadowRole("button", { name: "Comentários" }));
+    fireEvent.click(await shadow.findByShadowRole("button", { name: "Aceitar" }));
+    // Accepted, but the text on screen is still the old one: said so, with a way to read again.
+    fireEvent.click(await shadow.findByShadowRole("button", { name: "Reler a nota" }));
+    await waitFor(() => expect(cm().state.doc.toString()).toBe("um 2"));
+    await waitFor(() => expect(shadow.queryByShadowRole("button", { name: "Reler a nota" })).toBeNull());
   });
 });

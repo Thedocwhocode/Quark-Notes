@@ -569,6 +569,97 @@ async fn comments_reach_everyone_who_shares_the_note() {
     bia.stop().await;
 }
 
+/// Suggested changes travel like comments, and accepting one changes the
+/// text on every device; accepted on two devices at once (one of them
+/// offline), the proposed words still read once everywhere (phase 17,
+/// deliverable 4b).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_suggestion_accepted_on_two_devices_at_once_reads_once_everywhere() {
+    let addr = serve().await;
+    let [mut ana, mut bia] = online(addr).await;
+    let note = ana
+        .posted_note("the note on the server", "Introdução\nresultado bom")
+        .await;
+    ana.client().share(&note, &bia.code()).await.unwrap();
+    bia.accepts(&note, "Introdução\nresultado bom").await;
+    let suggest = |d: &Dev, id: &str, from, to, text: &str| {
+        d.with(|w| {
+            let at = w.read_note(&note).unwrap().version;
+            let op = qn_core::CommentOp::Suggest {
+                seen: None,
+                id: id.into(),
+                from,
+                to,
+                text: text.into(),
+            };
+            w.comments_apply(&note, vec![op], &at).unwrap()
+        });
+        d.poke();
+    };
+    let accept = |d: &Dev, id: &str| {
+        d.with(|w| {
+            let at = w.read_note(&note).unwrap().version;
+            let op = qn_core::CommentOp::Accept { id: id.into() };
+            w.comments_apply(&note, vec![op], &at).unwrap()
+        })
+    };
+    let state = |d: &Dev, id: &str| {
+        d.with(|w| {
+            let at = w.read_note(&note).unwrap().version;
+            w.comments_read(&note, &at).ok().and_then(|v| {
+                v.suggestions
+                    .into_iter()
+                    .find(|s| s.id == id)
+                    .map(|s| s.state)
+            })
+        })
+    };
+    use qn_core::SuggestionState::{Accepted, Open};
+
+    // Bia proposes other words; Ana sees them and accepts.
+    suggest(&bia, "s1", 21, 24, "excelente");
+    ana.until("bia's suggestion", |d| state(d, "s1") == Some(Open))
+        .await;
+    assert!(accept(&ana, "s1").text_changed);
+    ana.poke();
+    bia.reads(
+        "the accepted words",
+        &note,
+        "Introdução\nresultado excelente",
+    )
+    .await;
+    assert_eq!(state(&bia, "s1"), Some(Accepted));
+
+    // Both accept the next one while Bia is offline.
+    suggest(&bia, "s2", 0, 10, "Introdução geral");
+    ana.until("the second suggestion", |d| state(d, "s2") == Some(Open))
+        .await;
+    bia.sent("everything sent").await;
+    bia.stop().await;
+    accept(&ana, "s2");
+    ana.poke();
+    ana.sent("ana's acceptance sent").await;
+    accept(&bia, "s2");
+    bia.start(addr).await;
+    let once = "Introdução geral\nresultado excelente";
+    for d in [&bia, &ana] {
+        d.until("the words written once", |d| {
+            d.poke();
+            d.body(&note).as_deref() == Some(once)
+        })
+        .await;
+    }
+    for d in [&ana, &bia] {
+        d.sent("everything sent").await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(ana.body(&note).as_deref(), Some(once));
+    assert_eq!(bia.body(&note).as_deref(), Some(once));
+
+    ana.stop().await;
+    bia.stop().await;
+}
+
 /// An invite to someone who has not opened the updated app waits on the
 /// owner's device, sends the server nothing but a request for their key
 /// card, and goes out once the card is there, sealed with the hybrid
