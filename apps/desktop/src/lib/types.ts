@@ -638,6 +638,9 @@ export interface CommentsView {
   /** The text version the places are for; after a change made on the
    * newest text, the version that change made (the same text). */
   version: string;
+  /** A change was stored but the comments were not read back after it:
+   * the lists are empty and are to be read again, not shown. */
+  unread: boolean;
 }
 
 /** One change to a note's comments; who writes is always this vault. */

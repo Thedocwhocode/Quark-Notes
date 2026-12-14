@@ -1,6 +1,7 @@
 // The comments beside a text note (phase 17, deliverable 4a): threads
 // pinned to words of the text, so an advisor and a student talk about the
-// words themselves. Select words, press "Comentar" (or Ctrl+Alt+M), write;
+// words themselves. Select words, press "Comentar" (or Ctrl+Alt+M, Cmd+Option+M
+// on a Mac), write;
 // the thread shows here and its words are highlighted in the editor.
 // Anyone the note is shared with as editor can answer and settle a thread;
 // only its author rewrites or removes a comment.
@@ -42,13 +43,26 @@ export interface CommentsPanelProps {
   getView: () => EditorView | null;
   /** The version of the text the editor shows. */
   base: MutableRefObject<string>;
-  /** Runs a step once what was typed reached the vault. */
-  flush: (then: () => void) => void;
+  /** Runs a step once what was typed reached the vault, telling it
+   * whether the editor's text is the stored one (not after a refused save,
+   * until the note was read again): offsets are read in it only then. */
+  flush: (then: (ok: boolean) => void) => void;
   /** Goes up each time "Comentários" is pressed: the words selected then
    * get a new comment. */
   ask: number;
+  /** A comment written while the panel was open was stored after it
+   * closed: a panel opened again meanwhile may have read the comments
+   * before it, so the editor has it read them again. */
+  onWritten: () => void;
   onClose: () => void;
   onError: (message: string) => void;
+}
+
+/** The keys that comment on the selected words, as this computer names
+ * them: the editor binds "Mod-Alt-m", and CodeMirror's "Mod" is Cmd on an
+ * Apple computer (the same test it makes), Ctrl elsewhere. */
+export function commentKeys(platform: string = navigator.platform): string {
+  return /Mac|iPhone|iPad|iPod/.test(platform) ? "Cmd+Option+M" : "Ctrl+Alt+M";
 }
 
 /** Who wrote `c`, as the panel names them. Names are free text, so when
@@ -85,6 +99,7 @@ export function CommentsPanel({
   base,
   flush,
   ask,
+  onWritten,
   onClose,
   onError,
 }: CommentsPanelProps) {
@@ -104,6 +119,11 @@ export function CommentsPanel({
   const alive = useRef(true);
   const errorRef = useRef(onError);
   errorRef.current = onError;
+  const writtenRef = useRef(onWritten);
+  writtenRef.current = onWritten;
+  // A change is on its way: a press of "Comentários" meanwhile does not
+  // move the draft its text is being sent for.
+  const busyRef = useRef(false);
   const readRef = useRef<() => Promise<boolean>>(() => Promise.resolve(false));
 
   // The highlights go with the panel, and no answer lands after it.
@@ -124,14 +144,18 @@ export function CommentsPanel({
    * editor shows and shows what it gives back, the highlights moved
    * through what was typed while it ran. Resolves to whether it worked.
    * A change (`write`) whose answer a newer read overtook reads once more,
-   * since that read may have been made before the change was saved.
+   * since that read may have been made before the change was saved; one
+   * stored after the panel closed tells the editor (see `onWritten`).
+   * Nothing is sent when the editor's text is not the stored one (a
+   * refused save being undone): its offsets would name other words.
    */
   const run = useCallback(
     (call: (at: string, view: EditorView | null) => Promise<CommentsView>, write = false) =>
       new Promise<boolean>((done) =>
-        flush(() => {
-          // The panel closed while the typing was on its way.
-          if (!alive.current) return done(false);
+        flush((ok) => {
+          // The panel closed while the typing was on its way, or the
+          // typing was refused (the editor says so, and reads it again).
+          if (!ok || !alive.current) return done(false);
           const view = getView();
           const at = base.current;
           const mine = ++seq.current;
@@ -144,8 +168,15 @@ export function CommentsPanel({
               // unless a save moved it on meanwhile, so its next save
               // needs no copy of the note at an older version.
               if (base.current === at) base.current = next.version;
-              if (!alive.current) return done(true);
-              if (mine === seq.current) {
+              if (!alive.current) {
+                if (write) writtenRef.current();
+                return done(true);
+              }
+              // Stored, but not read back: read again rather than show
+              // the empty lists that came with it.
+              if (next.unread) {
+                void readRef.current();
+              } else if (mine === seq.current) {
                 setData(next);
                 if (view && shown()) {
                   view.dispatch({ effects: setCommentMarks.of({ marks: marksFor(next.threads), tracked: true }) });
@@ -186,7 +217,7 @@ export function CommentsPanel({
   useEffect(() => {
     const first = opening.current;
     opening.current = false;
-    if (readOnly) return;
+    if (readOnly || busyRef.current) return;
     const view = getView();
     const sel = view?.state.selection.main;
     if (!view || !sel || sel.empty) {
@@ -208,6 +239,7 @@ export function CommentsPanel({
   /** Saves `ops` and shows the comments as they then stand. */
   const change = async (ops: (at: string, view: EditorView | null) => CommentOp[]) => {
     setBusy(true);
+    busyRef.current = true;
     const ok = await run((at, view) => {
       try {
         return api.commentsApply(noteId, ops(at, view), at);
@@ -215,6 +247,7 @@ export function CommentsPanel({
         return Promise.reject(e);
       }
     }, true);
+    busyRef.current = false;
     setBusy(false);
     return ok;
   };
@@ -271,7 +304,7 @@ export function CommentsPanel({
       </header>
       <div style={{ flex: 1, overflowY: "auto", padding: "0 12px 12px", display: "flex", flexDirection: "column", gap: 12 }}>
         {readOnly && <Alert severity="info">{t("comments:read_only")}</Alert>}
-        {noSelection && !drafting && <Alert severity="info" onClose={() => setNoSelection(false)}>{t("comments:select_first")}</Alert>}
+        {noSelection && !drafting && <Alert severity="info" onClose={() => setNoSelection(false)}>{t("comments:select_first", { keys: commentKeys() })}</Alert>}
         {drafting && (
           <form
             onSubmit={(e) => {
@@ -288,10 +321,13 @@ export function CommentsPanel({
               rows={3}
               maxLength={MAX_COMMENT}
               autoFocus
+              disabled={busy}
               data-testid="comment-draft"
             />
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-              <Button onClick={cancelDraft}>{t("comments:cancel")}</Button>
+              <Button onClick={cancelDraft} disabled={busy}>
+                {t("comments:cancel")}
+              </Button>
               <Button variant="filled" type="submit" disabled={!draft.trim() || busy}>
                 {t("comments:send")}
               </Button>
@@ -331,6 +367,14 @@ export function CommentsPanel({
   );
 }
 
+/** When a comment was written, as the note list shows times; nothing for
+ * a time not known (0) or one no date can hold. */
+function When({ at }: { at: number }) {
+  const when = at > 0 ? formatWhen(at) : "";
+  if (!when) return null;
+  return <span style={{ font: "var(--md-sys-typescale-label-small)", color: "var(--md-sys-color-on-surface-variant)" }}>{when}</span>;
+}
+
 /** The name this vault goes by in the note's comments, with its Save. */
 function NameField({
   name,
@@ -361,6 +405,7 @@ function NameField({
         onValue={onName}
         maxLength={MAX_NAME}
         helperText={t("comments:name_hint")}
+        disabled={disabled}
         style={{ flex: 1 }}
       />
       {changed && (
@@ -464,11 +509,7 @@ function ThreadCard({
         <div key={c.id} data-testid="comment" style={{ display: "flex", flexDirection: "column", gap: 2 }}>
           <div style={{ display: "flex", alignItems: "baseline", gap: 6 }}>
             <strong style={{ font: "var(--md-sys-typescale-label-large)" }}>{authorName(t, c, taken)}</strong>
-            {c.at > 0 && (
-              <span style={{ font: "var(--md-sys-typescale-label-small)", color: "var(--md-sys-color-on-surface-variant)" }}>
-                {formatWhen(c.at)}
-              </span>
-            )}
+            <When at={c.at} />
             <span style={{ flex: 1 }} />
             {c.mine && writable && editing?.id !== c.id && (
               <>
@@ -498,9 +539,12 @@ function ThreadCard({
                 rows={2}
                 maxLength={MAX_COMMENT}
                 autoFocus
+                disabled={!writable}
               />
               <div style={{ display: "flex", justifyContent: "flex-end", gap: 4 }}>
-                <Button onClick={() => setEditing(null)}>{t("comments:cancel")}</Button>
+                <Button onClick={() => setEditing(null)} disabled={!writable}>
+                  {t("comments:cancel")}
+                </Button>
                 <Button type="submit" variant="tonal" disabled={!editing.text.trim() || !writable}>
                   {t("comments:save")}
                 </Button>
@@ -526,7 +570,9 @@ function ThreadCard({
           </Button>
         </div>
       )}
-      {replying && writable && (
+      {/* Kept while a reply is being sent, its field locked, so nothing
+          typed meanwhile is cleared with it. */}
+      {replying && (
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -542,10 +588,13 @@ function ThreadCard({
             rows={2}
             maxLength={MAX_COMMENT}
             autoFocus
+            disabled={!writable}
           />
           <div style={{ display: "flex", justifyContent: "flex-end", gap: 4 }}>
-            <Button onClick={() => setReplying(false)}>{t("comments:cancel")}</Button>
-            <Button type="submit" variant="tonal" disabled={!reply.trim()}>
+            <Button onClick={() => setReplying(false)} disabled={!writable}>
+              {t("comments:cancel")}
+            </Button>
+            <Button type="submit" variant="tonal" disabled={!reply.trim() || !writable}>
               {t("comments:reply")}
             </Button>
           </div>

@@ -161,8 +161,9 @@ pub struct Workspace {
     /// reader had failed.
     #[cfg(test)]
     pub(crate) fail_pdf_reader: bool,
-    /// Makes the next reading of a note's summary after a kept write
-    /// fail, as a store hiccup between the write and the read would.
+    /// Makes the next reading of a note (its summary, its comments) after
+    /// a kept write fail, as a store hiccup between the write and the read
+    /// would.
     #[cfg(test)]
     pub(crate) fail_kept_reread: bool,
     /// Makes the next move of a note to the trash fail.

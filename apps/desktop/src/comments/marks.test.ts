@@ -13,6 +13,7 @@ import {
   trackChanges,
 } from "./marks";
 import type { CommentThread } from "../lib/types";
+import { remoteChanges } from "../editor/edits";
 
 /** An editor state holding `text`, with the comment highlights. */
 function start(text: string) {
@@ -35,6 +36,14 @@ const thread = (id: string, from: number, to: number, extra: Partial<CommentThre
 });
 
 describe("comment highlights", () => {
+  it("keep the draft on its words when another device changes both sides of them", () => {
+    const e = start("aa target zz");
+    e.run({ effects: setDraftMark.of({ from: 3, to: 9 }) });
+    e.run({ changes: remoteChanges("aa target zz", "bb target yy") });
+    expect(e.get().doc.toString()).toBe("bb target yy");
+    expect(draftRange(e.get())).toEqual({ from: 3, to: 9 });
+  });
+
   it("follow their words while text is typed before and inside them", () => {
     const e = start("O gato dorme.");
     e.run({ effects: setCommentMarks.of({ marks: marksFor([thread("a", 2, 6)]), tracked: false }) });

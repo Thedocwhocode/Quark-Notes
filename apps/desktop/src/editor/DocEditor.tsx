@@ -178,6 +178,13 @@ export function DocEditor({
   }, []);
   const commentRef = useRef(comment);
   commentRef.current = comment;
+  // How many times the editor's text was replaced by the vault's: by
+  // another device's change, by the stored text shown again after a
+  // refused save, or by a comment written after its panel closed. The
+  // comments panel reads again on each, so its highlights are placed in
+  // the text now shown.
+  const [textRead, setTextRead] = useState(0);
+  const textWasRead = useCallback(() => setTextRead((n) => n + 1), []);
   // A refused edit locks the editor until the note is read again.
   const recovery = useTextRecovery(
     () => api.readNote(noteId),
@@ -185,6 +192,7 @@ export function DocEditor({
     baseRef,
     lock,
     (e) => setError(errorText(e)),
+    textWasRead,
   );
   const recoverRef = useRef(recovery.recover);
   recoverRef.current = recovery.recover;
@@ -346,9 +354,6 @@ export function DocEditor({
   // failed read's error goes once a later read works, unless another
   // message took its place meanwhile.
   const syncFailure = useRef<string | null>(null);
-  // How many times another device's change reached the editor: the
-  // comments panel reads again on each.
-  const [textRead, setTextRead] = useState(0);
   useRemoteText(
     remoteVersion,
     () => api.readNote(noteId),
@@ -365,7 +370,7 @@ export function DocEditor({
       const text = syncFailure.current;
       syncFailure.current = null;
       if (text !== null) setError((shown) => (shown === text ? null : shown));
-      setTextRead((n) => n + 1);
+      textWasRead();
     },
   );
 
@@ -410,15 +415,21 @@ export function DocEditor({
    * Runs `then` once what was just typed has reached the store, so a tool
    * reads the note as it is on the screen. If another note was opened, or
    * the editor closed, meanwhile, the click is dropped: it was for the note
-   * that went.
+   * that went. `then` is told whether the screen's text is the stored one:
+   * not when the store refused what was typed and the note is still being
+   * read again, so a step that reads offsets on the screen stops there.
    */
-  const afterFlush = useCallback((then: () => void) => {
-    const queue = queueRef.current;
-    if (!queue) return then();
-    void queue.flush().then(() => {
-      if (queueRef.current === queue) then();
-    });
-  }, []);
+  const recovering = recovery.recovering;
+  const afterFlush = useCallback(
+    (then: (ok: boolean) => void) => {
+      const queue = queueRef.current;
+      if (!queue) return then(!recovering());
+      void queue.flush().then((ok) => {
+        if (queueRef.current === queue) then(ok && !recovering());
+      });
+    },
+    [recovering],
+  );
 
   // "Comentários" on the toolbar: comments on the selected words, or, with
   // the panel open and nothing selected, closes it.
@@ -467,14 +478,14 @@ export function DocEditor({
               />
             )}
             {onTranslate && (
-              <TranslateButton onClick={() => afterFlush(onTranslate)} />
+              <TranslateButton onClick={() => afterFlush(() => onTranslate())} />
             )}
             {onNoteMade && (
               <AssistantButton onClick={() => afterFlush(() => setAssisting(true))} />
             )}
             {onOpenNote && <CiteCheckButton disabled={!loaded} onClick={() => setChecking(true)} />}
             <CommentsButton selected={commenting} onClick={toggleComments} />
-            {onPlayground && <PlaygroundButton onClick={() => afterFlush(onPlayground)} />}
+            {onPlayground && <PlaygroundButton onClick={() => afterFlush(() => onPlayground())} />}
             {attach}
             {onShare && <ShareButton onClick={onShare} />}
           </>
@@ -519,6 +530,7 @@ export function DocEditor({
             base={baseRef}
             flush={afterFlush}
             ask={commentAsk}
+            onWritten={textWasRead}
             onClose={() => setCommenting(false)}
             onError={setError}
           />

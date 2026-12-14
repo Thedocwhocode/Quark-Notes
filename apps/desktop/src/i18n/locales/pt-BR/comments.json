@@ -3,7 +3,7 @@
   "title": "Comentários",
   "close": "Fechar comentários",
   "read_only": "Esta nota é só para leitura aqui: dá para ler os comentários, não escrever.",
-  "select_first": "Selecione um trecho do texto e toque em Comentários de novo (ou Ctrl+Alt+M).",
+  "select_first": "Selecione um trecho do texto e toque em Comentários de novo (ou {{keys}}).",
   "draft_label": "Seu comentário sobre o trecho",
   "send": "Comentar",
   "cancel": "Cancelar",

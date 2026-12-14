@@ -28,7 +28,7 @@ function setup(initial: string, onTranslate?: () => void, onNoteMade?: () => voi
     onAsk: vi.fn(async () => () => undefined),
     tasksList: vi.fn(async () => ({ tasks: [], projects: [], focus_min: {}, day: { start: "09:00", end: "17:00" } })),
     tasksFromNote: vi.fn(async () => ({ added: [], skipped: 1, over: 0 })),
-    commentsRead: vi.fn(async (_id: string, at: string) => ({ my_name: "", threads: [], version: at })),
+    commentsRead: vi.fn(async (_id: string, at: string) => ({ my_name: "", threads: [], version: at, unread: false })),
   };
   const view = (remoteVersion: number, noteId = "n1") => (
     <ApiContext.Provider value={api as unknown as Api}>

@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 import { Annotation, Compartment, EditorState, Transaction } from "@codemirror/state";
 import { EditorView, placeholder } from "@codemirror/view";
-import { EditQueue, minimalChange } from "./edits";
+import { EditQueue, remoteChanges } from "./edits";
 import { noteSaves } from "../lib/noteSaves";
 import type { NoteSummary, TextEdit } from "../lib/types";
 
@@ -118,6 +118,12 @@ export function textQueue(
  * Analogy: a cashier whose till came up short closes the lane, recounts,
  * and reopens only once the count matches; if the recount fails, the lane
  * stays closed with a sign saying "count again".
+ *
+ * `onShown` runs once the stored text is on screen (what was drawn on the
+ * old one, such as the comments' highlights, is to be placed again).
+ * `recovering()` says, at once and without waiting for a render, whether
+ * the screen's text is still waiting to be replaced: offsets read in it
+ * then name words the vault never saw.
  */
 export function useTextRecovery(
   read: () => Promise<StoredText>,
@@ -125,8 +131,10 @@ export function useTextRecovery(
   base: MutableRefObject<string>,
   lock: MutableRefObject<Compartment>,
   onError: (e: unknown) => void,
+  onShown?: () => void,
 ) {
   const [state, setState] = useState<"reading" | "stuck" | null>(null);
+  const pending = useRef(false);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -134,11 +142,13 @@ export function useTextRecovery(
       alive.current = false;
     };
   }, []);
-  // The newest `read` and `onError`, so the queue built once per note uses them.
-  const latest = useRef({ read, onError });
-  latest.current = { read, onError };
+  // The newest `read`, `onError` and `onShown`, so the queue built once
+  // per note uses them.
+  const latest = useRef({ read, onError, onShown });
+  latest.current = { read, onError, onShown };
   const recover = useCallback(() => {
     view.current?.dispatch({ effects: lock.current.reconfigure(lockable(true)) });
+    pending.current = true;
     setState("reading");
     latest.current.read().then(
       (content) => {
@@ -146,7 +156,9 @@ export function useTextRecovery(
         if (!alive.current || !v) return;
         base.current = content.version;
         showStored(v, content.body);
+        pending.current = false;
         setState(null);
+        latest.current.onShown?.();
       },
       (e) => {
         if (!alive.current) return;
@@ -155,7 +167,8 @@ export function useTextRecovery(
       },
     );
   }, [view, base, lock]);
-  return { locked: state !== null, stuck: state === "stuck", recover };
+  const recovering = useCallback(() => pending.current, []);
+  return { locked: state !== null, stuck: state === "stuck", recover, recovering };
 }
 
 /**
@@ -222,10 +235,12 @@ export function useRemoteText(
           return;
         }
         base.current = content.version;
-        const change = minimalChange(before, content.body);
-        if (change) {
+        // Each change where it is, the words in between kept, so what is
+        // pinned to them (a comment being written) stays on them.
+        const changes = remoteChanges(before, content.body);
+        if (changes.length > 0) {
           now.dispatch({
-            changes: change,
+            changes,
             annotations: [fromStore.of(true), Transaction.addToHistory.of(false)],
           });
         }

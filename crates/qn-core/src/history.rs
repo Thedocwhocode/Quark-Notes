@@ -221,6 +221,10 @@ impl Workspace {
     /// owner's to fold.
     pub fn forget_note_versions(&mut self, id: &str) -> Result<()> {
         self.store.note(id)?;
+        // Replies left behind by a thread removed elsewhere are still in
+        // the note, out of sight: removed for good first, their words go
+        // with the rest of what the note no longer shows.
+        self.bury_comment_orphans(id)?;
         self.scrub_note_history(id, true)
     }
 

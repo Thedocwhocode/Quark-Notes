@@ -3,7 +3,7 @@
   "title": "批注",
   "close": "关闭批注",
   "read_only": "这条笔记在这里只能阅读：可以看批注，不能写。",
-  "select_first": "先在正文中选中一段文字，再点一次“批注”（或按 Ctrl+Alt+M）。",
+  "select_first": "先在正文中选中一段文字，再点一次“批注”（或按 {{keys}}）。",
   "draft_label": "你对这段文字的批注",
   "send": "批注",
   "cancel": "取消",

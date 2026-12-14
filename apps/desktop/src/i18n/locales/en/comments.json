@@ -3,7 +3,7 @@
   "title": "Comments",
   "close": "Close comments",
   "read_only": "This note is read-only here: you can read the comments, not write.",
-  "select_first": "Select a passage of the text and press Comments again (or Ctrl+Alt+M).",
+  "select_first": "Select a passage of the text and press Comments again (or {{keys}}).",
   "draft_label": "Your comment on the passage",
   "send": "Comment",
   "cancel": "Cancel",

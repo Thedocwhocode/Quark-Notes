@@ -5,6 +5,7 @@
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
 
 use loro::cursor::Side;
 use loro::{
@@ -26,6 +27,36 @@ pub struct TextEdit {
 
 pub struct NoteDoc {
     doc: LoroDoc,
+    /// Deleted characters that anchors point to, each with a live
+    /// character standing in for it (see [`StandIn`]), so they are looked
+    /// up in the note's past once, not on every reading.
+    stand_ins: Mutex<HashMap<ID, StandIn>>,
+}
+
+/// Most stand-ins one note keeps; past this the cache starts again empty
+/// (each comment pins two characters, see `comments::MAX_COMMENTS`).
+const MAX_STAND_INS: usize = 8192;
+
+/// Where a deleted character stood, held by a character still there: a
+/// deleted character is found only by going back through the note's past
+/// to where it was deleted and forward again, which costs the whole
+/// history since then (Loro's cursor fallback). Once found, the live
+/// character at that spot (or the one just before it, at the end of the
+/// text) takes its place, as Loro's own "updated cursor" does.
+///
+/// Analogy: a house that was torn down is found once in the old city
+/// plans; from then on its place is given as "right before the bakery",
+/// and only if the bakery closes too are the old plans opened again.
+#[derive(Clone, Debug)]
+struct StandIn {
+    /// The live character.
+    id: ID,
+    /// The deleted one stood just after it (at the end of the text),
+    /// not just before it.
+    after: bool,
+    /// The version it was found at: it holds for versions that include
+    /// it, where the character is deleted too (a deletion is for good).
+    since: VersionVector,
 }
 
 /// The most a note's update may hold here to go to the sync server as
@@ -73,6 +104,28 @@ pub(crate) fn shown_chars(doc: &LoroDoc, id: &ContainerID) -> HashSet<ID> {
     (0..text.len_unicode())
         .filter_map(|i| text.get_cursor(i, Side::Middle).and_then(|c| c.id))
         .collect()
+}
+
+/// What a note shows, root by root, leaving out the roots that show
+/// nothing: reading a root container (the element map of a note that
+/// never had elements, when its comments are read) makes it show, empty,
+/// though no change holds it, so a copy rebuilt from the changes lacks it.
+fn shown_content(doc: &LoroDoc) -> Vec<(String, LoroValue)> {
+    let LoroValue::Map(roots) = doc.get_deep_value() else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, LoroValue)> = roots
+        .iter()
+        .filter(|(_, v)| match v {
+            LoroValue::Map(m) => !m.is_empty(),
+            LoroValue::List(l) => !l.is_empty(),
+            LoroValue::String(t) => !t.is_empty(),
+            _ => true,
+        })
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
 }
 
 /// What stands in the history for a character the note no longer shows:
@@ -201,7 +254,10 @@ impl NoteDoc {
     pub fn new(peer: u64) -> Result<Self> {
         let doc = LoroDoc::new();
         doc.set_peer_id(peer).map_err(crdt)?;
-        Ok(Self { doc })
+        Ok(Self {
+            doc,
+            stand_ins: Mutex::default(),
+        })
     }
 
     /// Rebuilds a note from its snapshot (if any) and the updates after it.
@@ -387,7 +443,7 @@ impl NoteDoc {
     /// [`version_token`](Self::version_token)) as stable anchors, with the
     /// stretch's text. An anchor names a character, not an offset, so it
     /// stays on the same words while text is written before them, on this
-    /// device or another (see [`NoteDoc::anchored`]). Refuses an empty or
+    /// device or another (see [`NoteDoc::anchored_at`]). Refuses an empty or
     /// out-of-bounds stretch, or a version this note does not know.
     ///
     /// Analogy: a sticky flag pressed onto two letters of the page, not a
@@ -400,6 +456,10 @@ impl NoteDoc {
 
     /// [`anchor`](Self::anchor) for several stretches at once, read in the
     /// same text: the note is forked at `base` once for all of them.
+    ///
+    /// Refuses a stretch of an older version holding words the note has
+    /// forgotten since ("Forget earlier versions" leaves a blank in their
+    /// place, see [`blank`]): the blank would be kept as the words.
     pub fn anchors(
         &self,
         base: &str,
@@ -413,6 +473,9 @@ impl NoteDoc {
                 .and_then(|c| c.id)
                 .ok_or_else(|| CoreError::Invalid("no character to anchor to".into()))
         };
+        // The characters the note shows now, read only when a stretch of an
+        // older version holds what may be a blank.
+        let mut shown: Option<HashSet<ID>> = None;
         stretches
             .iter()
             .map(|&(from, to)| {
@@ -431,7 +494,25 @@ impl NoteDoc {
                     first: id_at(start)?,
                     last: id_at(end - 1)?,
                 };
-                Ok((anchor, text.slice(start, end).map_err(crdt)?))
+                let quote = text.slice(start, end).map_err(crdt)?;
+                // A deleted character of an older version that still reads
+                // as itself was not forgotten; a blank there may stand for
+                // one that was (the note's own text never holds a blank of
+                // a scrub: only deleted characters are blanked).
+                if fork.is_some() {
+                    for (i, c) in quote.chars().enumerate() {
+                        if c != blank(c) {
+                            continue;
+                        }
+                        let now = shown.get_or_insert_with(|| shown_chars(&self.doc, &text.id()));
+                        if !now.contains(&id_at(start + i)?) {
+                            return Err(CoreError::Invalid(
+                                "those words were forgotten since; read the note again".into(),
+                            ));
+                        }
+                    }
+                }
+                Ok((anchor, quote))
             })
             .collect()
     }
@@ -464,6 +545,11 @@ impl NoteDoc {
     /// written after `base` is [`Placing::Later`]; one the note cannot
     /// place (its history forgotten, or a forged anchor) is
     /// [`Placing::Unknown`]. The text is forked at `base` once for all.
+    ///
+    /// A deleted character is looked up in the note's past the first
+    /// time only: a live character is then kept standing in for it
+    /// ([`StandIn`]), so reading a note with many deleted stretches again,
+    /// after each keystroke, costs no more than reading its live ones.
     pub fn anchored_at(&self, base: &str, anchors: &[Anchor]) -> Result<Vec<Placing>> {
         let fork = self.fork_unless_current(base)?;
         let doc = fork.as_ref().unwrap_or(&self.doc);
@@ -471,15 +557,64 @@ impl NoteDoc {
         let everything = self.doc.oplog_vv();
         let text = doc.get_text("body");
         let body = text.id();
-        // Where a character stands at `base`, and whether it is still there.
-        let place = |id: ID| -> Option<(usize, bool)> {
+        let mut stand_ins = self
+            .stand_ins
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Where a character stands at `base` (or where it stood, when it
+        // was deleted: Loro looks that up in the note's past, slowly).
+        let pos_of = |id: ID| {
             let cursor = loro::cursor::Cursor::new(Some(id), body.clone(), Side::Middle, 0);
-            let pos = doc.get_cursor_pos(&cursor).ok()?.current.pos;
-            let here = text.get_cursor(pos, Side::Middle).and_then(|c| c.id) == Some(id);
+            Some(doc.get_cursor_pos(&cursor).ok()?.current.pos)
+        };
+        let id_at = |pos: usize| text.get_cursor(pos, Side::Middle).and_then(|c| c.id);
+        // The stand-in for a character deleted at `base` that stood at `pos`.
+        let stand_in = |pos: usize| {
+            let (id, after) = match id_at(pos) {
+                Some(id) => (id, false),
+                None => (id_at(pos.checked_sub(1)?)?, true),
+            };
+            Some(StandIn {
+                id,
+                after,
+                since: known.clone(),
+            })
+        };
+        // Where a character stands at `base`, and whether it is still there.
+        let mut place = |id: ID| -> Option<(usize, bool)> {
+            let known_gone = stand_ins
+                .get(&id)
+                .filter(|s| known.includes_vv(&s.since))
+                .cloned();
+            let (pos, here) = match known_gone {
+                Some(s) => {
+                    let at = pos_of(s.id)?;
+                    // A stand-in deleted since was looked up in the past
+                    // itself: the deleted character stood at the same spot.
+                    let live = id_at(at) == Some(s.id);
+                    if live {
+                        return Some((at + usize::from(s.after), false));
+                    }
+                    (at, false)
+                }
+                None => {
+                    let pos = pos_of(id)?;
+                    (pos, id_at(pos) == Some(id))
+                }
+            };
+            if !here {
+                if stand_ins.len() >= MAX_STAND_INS {
+                    stand_ins.clear();
+                }
+                match stand_in(pos) {
+                    Some(s) => stand_ins.insert(id, s),
+                    None => stand_ins.remove(&id),
+                };
+            }
             Some((pos, here))
         };
         let utf16 = |at: usize| unicode_to_utf16(&text, at);
-        let one = |anchor: &Anchor| -> Option<Anchored> {
+        let mut one = |anchor: &Anchor| -> Option<Anchored> {
             let (start, _) = place(anchor.first)?;
             let (last, here) = place(anchor.last)?;
             // A deleted last character resolves to the one after it: the
@@ -672,8 +807,7 @@ impl NoteDoc {
         let clean = LoroDoc::new();
         clean.import_json_updates(json).map_err(crdt)?;
         // Never hand on a note that shows anything else, or lacks a change.
-        if clean.oplog_vv() != self.version() || clean.get_deep_value() != self.doc.get_deep_value()
-        {
+        if clean.oplog_vv() != self.version() || shown_content(&clean) != shown_content(&self.doc) {
             return Err(CoreError::Crdt(
                 "the scrubbed note does not match the note".into(),
             ));
@@ -771,6 +905,24 @@ mod tests {
 
     /// Text typed and deleted leaves the history; what the note shows, the
     /// ids and the old versions' offsets stay.
+    #[test]
+    fn a_root_only_read_never_stops_the_scrub() {
+        // The comments of a note that never had any are read: its element
+        // map shows, empty, with no change holding it.
+        let d = note("abc DEF");
+        d.apply_edits(&[TextEdit {
+            from: 3,
+            to: 7,
+            insert: String::new(),
+        }])
+        .unwrap();
+        assert!(d.canvas_elements_where(|_| true).is_empty());
+        let (snapshot, _) = d.scrubbed(&[]).unwrap();
+        let clean = NoteDoc::load(2, Some(&snapshot), &[]).unwrap();
+        assert_eq!(clean.text(), "abc");
+        assert!(!clean.history_json().contains("DEF"));
+    }
+
     #[test]
     fn scrub_forgets_deleted_text_and_keeps_the_rest() {
         let a = NoteDoc::new(1).unwrap();
@@ -1044,6 +1196,76 @@ mod tests {
         assert!(at.gone);
         assert_eq!((at.from, at.to), (4, 4));
         assert_eq!(d.text(), "abc  ghi");
+    }
+
+    #[test]
+    fn a_deleted_word_is_looked_up_in_the_past_once_and_stays_right() {
+        let d = note("um dois três quatro cinco");
+        let v0 = d.version_token();
+        let (dois, _) = d.anchor(&v0, 3, 7).unwrap();
+        let (cinco, _) = d.anchor(&v0, 20, 25).unwrap();
+        let both = [dois, cinco];
+        let cut = |from, to| TextEdit {
+            from,
+            to,
+            insert: String::new(),
+        };
+        // "cinco" goes from the end of the text, then "dois".
+        d.apply_edits(&[cut(19, 25), cut(2, 7)]).unwrap();
+        assert_eq!(d.text(), "um três quatro");
+        // The same history read fresh, with nothing kept from before:
+        // what Loro alone says, for each version.
+        let fresh = |at: &str| {
+            let f = NoteDoc::load(3, None, &[d.export_all().unwrap()]).unwrap();
+            f.anchored_at(at, &both).unwrap()
+        };
+        let agrees = |at: &str| assert_eq!(d.anchored_at(at, &both).unwrap(), fresh(at));
+        let gone_at = |from| {
+            Placing::At(Anchored {
+                from,
+                to: from,
+                gone: true,
+            })
+        };
+        let now = d.version_token();
+        assert_eq!(
+            d.anchored_at(&now, &both).unwrap(),
+            vec![gone_at(2), gone_at(14)]
+        );
+        // Each deleted end now has a live character standing in for it.
+        assert_eq!(d.stand_ins.lock().unwrap().len(), 4);
+        // Text written around them, away from where they stood.
+        d.apply_edits(&[
+            TextEdit {
+                from: 0,
+                to: 0,
+                insert: "zero ".into(),
+            },
+            TextEdit {
+                from: 12,
+                to: 12,
+                insert: "+".into(),
+            },
+        ])
+        .unwrap();
+        assert_eq!(d.text(), "zero um três+ quatro");
+        agrees(&d.version_token());
+        assert_eq!(
+            d.anchored_at(&d.version_token(), &both).unwrap(),
+            vec![gone_at(7), gone_at(20)]
+        );
+        // The version the words were still there at: no stand-in holds.
+        agrees(&v0);
+        agrees(&now);
+        // The characters standing in are deleted too: the past is read
+        // again, once, and new ones stand in.
+        d.apply_edits(&[cut(7, 13), cut(13, 14)]).unwrap();
+        assert_eq!(d.text(), "zero um quatr");
+        agrees(&d.version_token());
+        assert_eq!(
+            d.anchored_at(&d.version_token(), &both).unwrap(),
+            vec![gone_at(7), gone_at(13)]
+        );
     }
 
     #[test]

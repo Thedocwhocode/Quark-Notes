@@ -3,7 +3,7 @@
   "title": "Comentarios",
   "close": "Cerrar comentarios",
   "read_only": "Aquí esta nota es solo de lectura: puedes leer los comentarios, no escribir.",
-  "select_first": "Selecciona un fragmento del texto y vuelve a pulsar Comentarios (o Ctrl+Alt+M).",
+  "select_first": "Selecciona un fragmento del texto y vuelve a pulsar Comentarios (o {{keys}}).",
   "draft_label": "Tu comentario sobre el fragmento",
   "send": "Comentar",
   "cancel": "Cancelar",

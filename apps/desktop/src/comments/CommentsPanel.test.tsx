@@ -3,7 +3,7 @@ import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { CommentsPanel } from "./CommentsPanel";
+import { CommentsPanel, commentKeys } from "./CommentsPanel";
 import { commentMarks, drawnMarks } from "./marks";
 import { fakeApi } from "../test/app";
 import { ApiContext } from "../lib/context";
@@ -25,7 +25,7 @@ function show(text: string, start: CommentThread[], extra: Partial<Api> = {}, re
   let threads = start;
   const view = new EditorView({ state: EditorState.create({ doc: text, extensions: [commentMarks] }), parent: document.body });
   views.push(view);
-  const shown = (): CommentsView => ({ my_name: "", threads, version: "v7" });
+  const shown = (): CommentsView => ({ my_name: "", threads, version: "v7", unread: false });
   const api = fakeApi({
     commentsRead: vi.fn(() => Promise.resolve(shown())),
     commentsApply: vi.fn((_id: string, _ops: CommentOp[]) => Promise.resolve(shown())),
@@ -34,6 +34,12 @@ function show(text: string, start: CommentThread[], extra: Partial<Api> = {}, re
   const base = { current: "v7" };
   const onClose = vi.fn();
   const onError = vi.fn();
+  const onWritten = vi.fn();
+  // The typing's way to the vault: answered at once, or held until
+  // `release` (whether the store took it).
+  let holding = false;
+  const held: ((ok: boolean) => void)[] = [];
+  const flush = (then: (ok: boolean) => void) => (holding ? held.push(then) : then(true));
   let asked = 1;
   let read = 0;
   const panel = (ask: number, textRead = read) => (
@@ -44,8 +50,9 @@ function show(text: string, start: CommentThread[], extra: Partial<Api> = {}, re
         readOnly={readOnly}
         getView={() => view}
         base={base}
-        flush={(then) => then()}
+        flush={flush}
         ask={ask}
+        onWritten={onWritten}
         onClose={onClose}
         onError={onError}
       />
@@ -58,6 +65,14 @@ function show(text: string, start: CommentThread[], extra: Partial<Api> = {}, re
     base,
     onError,
     onClose,
+    onWritten,
+    /** Holds what waits for the typing to reach the vault. */
+    hold: () => (holding = true),
+    /** Lets it go on, the typing taken by the store or refused. */
+    release: (ok: boolean) => {
+      holding = false;
+      act(() => held.splice(0).forEach((then) => then(ok)));
+    },
     unmount: r.unmount,
     ask: (n: number) => r.rerender(panel((asked = n))),
     /** The editor took in another device's change. */
@@ -157,10 +172,10 @@ describe("comments panel", () => {
 
   it("leaves no highlight once closed, even from a read still on its way", async () => {
     let land: (v: CommentsView) => void = () => {};
-    const late = { my_name: "", threads: [thread("a", 3, 7, [theirs("a", "Tarde")])], version: "v7" };
+    const late = { my_name: "", threads: [thread("a", 3, 7, [theirs("a", "Tarde")])], version: "v7", unread: false };
     const commentsRead = vi
       .fn()
-      .mockResolvedValueOnce({ my_name: "", threads: [], version: "v7" })
+      .mockResolvedValueOnce({ my_name: "", threads: [], version: "v7", unread: false })
       .mockImplementationOnce(() => new Promise<CommentsView>((ok) => (land = ok)));
     const { view, remote, unmount } = show("um dois três", [], { commentsRead });
     await screen.findByShadowText(/Ainda não há comentários/);
@@ -173,7 +188,7 @@ describe("comments panel", () => {
 
   it("hands the editor the version a change made, unless a save moved it on", async () => {
     const threads = [thread("a", 3, 7, [theirs("a", "Por que?")])];
-    const commentsApply = vi.fn(() => Promise.resolve({ my_name: "", threads, version: "v8" }));
+    const commentsApply = vi.fn(() => Promise.resolve({ my_name: "", threads, version: "v8", unread: false }));
     const { base } = show("um dois", threads, { commentsApply });
     await screen.findByShadowText("Por que?");
     fireEvent.click(screen.getByShadowRole("button", { name: "Resolver" }));
@@ -182,7 +197,7 @@ describe("comments panel", () => {
     // keeps the version that save gave it.
     commentsApply.mockImplementationOnce(() => {
       base.current = "v9";
-      return Promise.resolve({ my_name: "", threads, version: "v10" });
+      return Promise.resolve({ my_name: "", threads, version: "v10", unread: false });
     });
     fireEvent.click(await screen.findByShadowRole("button", { name: "Resolver" }));
     await waitFor(() => expect(commentsApply).toHaveBeenCalledTimes(2));
@@ -199,7 +214,7 @@ describe("comments panel", () => {
     await waitFor(() => expect(commentsApply).toHaveBeenCalledTimes(1));
     remote();
     await waitFor(() => expect(api.commentsRead).toHaveBeenCalledTimes(2));
-    await act(async () => land({ my_name: "", threads: [], version: "v7" }));
+    await act(async () => land({ my_name: "", threads: [], version: "v7", unread: false }));
     await waitFor(() => expect(api.commentsRead).toHaveBeenCalledTimes(3));
   });
 
@@ -221,5 +236,82 @@ describe("comments panel", () => {
     expect(screen.queryByShadowRole("button", { name: "Responder" })).toBeNull();
     expect(screen.queryByShadowRole("button", { name: "Editar comentário" })).toBeNull();
     expect(screen.queryByShadowLabelText("Seu nome nos comentários")).toBeNull();
+  });
+
+  /** Selects `from..to` and presses "Comentários", then writes `text`. */
+  async function draftOn(view: EditorView, ask: (n: number) => void, n: number, from: number, to: number, text: string) {
+    act(() => view.dispatch({ selection: { anchor: from, head: to } }));
+    ask(n);
+    fireEvent.input(await screen.findByShadowLabelText("Seu comentário sobre o trecho"), { target: { value: text } });
+  }
+
+  /** A panel on "um dois três" with a comment drafted on "dois", sent while
+   * the typing before it is still being saved (`release` settles that). */
+  async function sendWhileSaving() {
+    const shown = show("um dois três", []);
+    await screen.findByShadowText(/Ainda não há comentários/);
+    await draftOn(shown.view, shown.ask, 2, 3, 7, "Veja.");
+    shown.hold();
+    fireEvent.click(screen.getByShadowRole("button", { name: "Comentar" }));
+    return shown;
+  }
+
+  it("sends nothing while the typing before it was refused, and keeps the draft", async () => {
+    const { api, release } = await sendWhileSaving();
+    release(false);
+    await act(async () => {});
+    expect(api.commentsApply).not.toHaveBeenCalled();
+    expect((screen.getByShadowLabelText("Seu comentário sobre o trecho") as HTMLTextAreaElement).value).toBe("Veja.");
+  });
+
+  it("keeps a comment on its words while it is being sent", async () => {
+    const { api, view, ask, release } = await sendWhileSaving();
+    // Locked while it goes: nothing typed now could be lost with it.
+    const field = screen.getByShadowTestId("comment-draft") as HTMLElement & { disabled: boolean };
+    expect(field.disabled).toBe(true);
+    await waitFor(() => expect(screen.getByShadowRole("button", { name: "Cancelar" }).hasAttribute("disabled")).toBe(true));
+    // Other words picked and "Comentários" pressed meanwhile.
+    act(() => view.dispatch({ selection: { anchor: 0, head: 2 } }));
+    ask(3);
+    release(true);
+    await waitFor(() => expect(api.commentsApply).toHaveBeenCalledTimes(1));
+    const [, ops] = (api.commentsApply as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(ops).toEqual([expect.objectContaining({ from: 3, to: 7, text: "Veja." })]);
+  });
+
+  it("tells the editor when a change lands after the panel closed", async () => {
+    let land: (v: CommentsView) => void = () => {};
+    const commentsApply = vi.fn(() => new Promise<CommentsView>((ok) => (land = ok)));
+    const { onWritten, unmount } = show("um dois", [thread("a", 3, 7, [theirs("a", "Por que?")])], { commentsApply });
+    await screen.findByShadowText("Por que?");
+    fireEvent.click(screen.getByShadowRole("button", { name: "Resolver" }));
+    await waitFor(() => expect(commentsApply).toHaveBeenCalledTimes(1));
+    unmount();
+    await act(async () => land({ my_name: "", threads: [], version: "v8", unread: false }));
+    expect(onWritten).toHaveBeenCalledOnce();
+  });
+
+  it("reads again after a change stored but not read back", async () => {
+    const threads = [thread("a", 3, 7, [theirs("a", "Por que?")])];
+    const commentsApply = vi.fn(() => Promise.resolve({ my_name: "", threads: [], version: "v8", unread: true }));
+    const { api } = show("um dois", threads, { commentsApply });
+    await screen.findByShadowText("Por que?");
+    fireEvent.click(screen.getByShadowRole("button", { name: "Resolver" }));
+    await waitFor(() => expect(api.commentsRead).toHaveBeenCalledTimes(2));
+    expect(screen.getByShadowText("Por que?")).toBeTruthy();
+  });
+
+  it("shows a comment whose time no date can hold, without its time", async () => {
+    show("um dois", [thread("a", 3, 7, [{ ...theirs("a", "Data estranha"), at: 9e18 }])]);
+    expect(await screen.findByShadowText("Data estranha")).toBeTruthy();
+  });
+
+  it("names the keys as the computer does", async () => {
+    expect(commentKeys("MacIntel")).toBe("Cmd+Option+M");
+    expect(commentKeys("Win32")).toBe("Ctrl+Alt+M");
+    const { ask } = show("texto", []);
+    await screen.findByShadowText(/Ainda não há comentários/);
+    ask(2);
+    expect(await screen.findByShadowText(/\(ou (Ctrl\+Alt|Cmd\+Option)\+M\)/)).toBeTruthy();
   });
 });
