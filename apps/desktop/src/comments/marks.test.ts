@@ -74,7 +74,7 @@ describe("comment highlights", () => {
       const now = after.indexOf("target") + which * 7;
       expect(draftRange(e.get())).toEqual({ from: now, to: now + 6 });
     }
-    // One of the two taken away: the draft on it goes too.
+    // Both taken away (the words the draft was on with them): it goes too.
     const e = start(before);
     const at = before.indexOf("target");
     e.run({ effects: setDraftMark.of({ from: at, to: at + 6 }) });
