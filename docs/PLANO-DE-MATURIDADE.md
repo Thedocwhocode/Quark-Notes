@@ -2087,6 +2087,14 @@ entregar em DOCX e em PDF.
    para depois: as imagens (o PDF diz onde estavam e o aviso conta quantas), as
    referências cruzadas a figuras, tabelas e equações, e os modelos de instituição.
 3. Saída em DOCX.
+   *Feito na v0.9.96:* escrita pelo próprio app, sem dependência nova (`crates/qn-ooxml`
+   junta o zip e o escape de XML que a planilha já usava; `crates/qn-tese/src/docx.rs`
+   escreve o documento). As mesmas partes e a mesma ordem do PDF, tiradas do mesmo passo
+   (`abnt::prepare` e `abnt::pieces`); as regras viram estilos e seções de página, e quem
+   abre o arquivo pagina. Números de títulos, legendas (campo `SEQ`) e referências
+   cruzadas são escritos pelo app; sumário e listas são campos `TOC` atualizados ao abrir.
+   Ficam para depois: as imagens (como no PDF) e as fórmulas em OMML (hoje vão como texto
+   LaTeX, contadas no aviso).
 4. Comentários e controle de alterações.
 
 **Pronto quando:** uma tese de exemplo sai em PDF com todos os elementos pré-textuais na

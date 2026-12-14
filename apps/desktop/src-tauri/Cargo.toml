@@ -52,6 +52,8 @@ zeroize.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+# Reads the .docx the thesis export writes, to look inside it.
+qn-ooxml = { path = "../../../crates/qn-ooxml" }
 qn-semantic = { path = "../../../crates/qn-semantic" }
 qn-sync-server = { path = "../../../crates/qn-sync-server" }
 axum = "0.8.9"

@@ -17,8 +17,8 @@ qn-sync-proto = { path = "../qn-sync-proto" }
 qn-planner = { path = "../qn-planner" }
 # O modo tese (fase 17, entrega 2): as partes e os tipos de trabalho do PDF ABNT.
 qn-tese = { path = "../qn-tese" }
-# Só o CRC-32, para o zip da planilha exportada pela matriz de extração.
-qn-qr = { path = "../qn-qr" }
+# O zip e o texto XML da planilha exportada pela matriz de extração.
+qn-ooxml = { path = "../qn-ooxml" }
 serde_bytes = "0.11.19"
 base64.workspace = true
 loro.workspace = true

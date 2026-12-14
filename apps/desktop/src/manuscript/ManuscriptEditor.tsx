@@ -80,11 +80,12 @@ export function ManuscriptEditor({
   const [picking, setPicking] = useState(false);
   const [saved, setSaved] = useState<ExportResult | null>(null);
   const [skipped, setSkipped] = useState(0);
-  // The thesis details dialog, the last PDF's report and whether a PDF is
-  // being made (it takes a few seconds; the button waits).
+  // The thesis details dialog, the last thesis file's report (PDF or Word)
+  // and which file is being made (a PDF takes a few seconds; the button
+  // waits).
   const [thesisOpen, setThesisOpen] = useState(false);
-  const [pdf, setPdf] = useState<ThesisSaved | null>(null);
-  const [making, setMaking] = useState(false);
+  const [pdf, setPdf] = useState<{ format: ThesisFormat; saved: ThesisSaved } | null>(null);
+  const [making, setMaking] = useState<ThesisFormat | null>(null);
   // One export at a time: a second one started while the first is still
   // writing would show its notices beside the other file's path.
   const [exportingNow, setExportingNow] = useState(false);
@@ -144,7 +145,9 @@ export function ManuscriptEditor({
    * every change is stored, by `save` (the Markdown file or the ABNT PDF),
    * which gives back the file's path and how many sections it left out; a
    * refused change not yet discarded, here or in a chapter, stops it. */
-  const exportWith = async (save: () => Promise<{ path: string; skipped: number; pdf?: ThesisSaved }>) => {
+  const exportWith = async (
+    save: () => Promise<{ path: string; skipped: number; pdf?: { format: ThesisFormat; saved: ThesisSaved } }>,
+  ) => {
     if (exportBusy.current) return;
     exportBusy.current = true;
     setExportingNow(true);
@@ -159,7 +162,7 @@ export function ManuscriptEditor({
       }
       // The PDF's report is kept with the path it belongs to, and shown
       // only once that path is.
-      const report: { pdf: ThesisSaved | null } = { pdf: null };
+      const report: { pdf: { format: ThesisFormat; saved: ThesisSaved } | null } = { pdf: null };
       const result = await exportStored(async () => true, "", async () => {
         const r = await save();
         setSkipped(r.skipped);
@@ -174,16 +177,17 @@ export function ManuscriptEditor({
     }
   };
   const exportMd = () => exportWith(() => api.manuscriptSave(noteId));
-  const exportPdf = async () => {
+  /** The thesis laid out by the ABNT rules, as a PDF or a Word document. */
+  const exportThesis = async (format: ThesisFormat) => {
     if (exportBusy.current) return;
-    setMaking(true);
+    setMaking(format);
     try {
       await exportWith(async () => {
-        const r = await api.manuscriptPdf(noteId);
-        return { ...r, pdf: r };
+        const r = await (format === "pdf" ? api.manuscriptPdf(noteId) : api.manuscriptDocx(noteId));
+        return { ...r, pdf: { format, saved: r } };
       });
     } finally {
-      setMaking(false);
+      setMaking(null);
     }
   };
 
@@ -239,8 +243,13 @@ export function ManuscriptEditor({
           </Button>
         </Tooltip>
         <Tooltip title={t("manuscript:pdf_button_hint")}>
-          <Button variant="text" icon="picture_as_pdf" disabled={exportingNow} onClick={() => void exportPdf()}>
-            {making ? t("manuscript:pdf_making") : t("manuscript:pdf_button")}
+          <Button variant="text" icon="picture_as_pdf" disabled={exportingNow} onClick={() => void exportThesis("pdf")}>
+            {making === "pdf" ? t("manuscript:pdf_making") : t("manuscript:pdf_button")}
+          </Button>
+        </Tooltip>
+        <Tooltip title={t("manuscript:docx_button_hint")}>
+          <Button variant="text" icon="article" disabled={exportingNow} onClick={() => void exportThesis("docx")}>
+            {making === "docx" ? t("manuscript:docx_making") : t("manuscript:docx_button")}
           </Button>
         </Tooltip>
       </KeyedBar>
@@ -267,7 +276,7 @@ export function ManuscriptEditor({
           {t("manuscript:skipped", { count: skipped })}
         </Alert>
       )}
-      {saved?.kind === "saved" && pdf && <PdfNotices pdf={pdf} />}
+      {saved?.kind === "saved" && pdf && <ThesisNotices format={pdf.format} saved={pdf.saved} />}
       <Total view={view} />
       <div className="qn-mx-scroll">
         {view.sections.length === 0 ? (
@@ -332,23 +341,34 @@ function useWordsText(words: number, goal: number): { words: string; of: string 
   };
 }
 
-/** What the last PDF could not take in as written, each a notice of its
- * own: the PDF exists, but the person should know before handing it in. */
-function PdfNotices({ pdf }: { pdf: ThesisSaved }) {
+/** The thesis files the manuscript exports: a PDF the app lays out, or a
+ * Word document the program that opens it lays out. */
+type ThesisFormat = "pdf" | "docx";
+
+/** What the last thesis file could not take in as written, each a notice
+ * of its own: the file exists, but the person should know before handing
+ * it in. A Word document also says how to fill in its page numbers. */
+function ThesisNotices({ format, saved }: { format: ThesisFormat; saved: ThesisSaved }) {
   const { t } = useT();
   const notes = [
-    pdf.imagesLeftOut > 0 && t("manuscript:pdf_images", { count: pdf.imagesLeftOut }),
-    pdf.unknownKeys.length > 0 && t("manuscript:pdf_unknown", { keys: pdf.unknownKeys.join(", ") }),
-    pdf.sharedKeys.length > 0 && t("manuscript:pdf_shared", { keys: pdf.sharedKeys.join(", ") }),
-    pdf.formatError !== null && t("manuscript:pdf_format", { detail: pdf.formatError }),
-    pdf.sectionErrors.length > 0 && t("manuscript:pdf_sections", { names: pdf.sectionErrors.join(", ") }),
-    !pdf.fontFound && t("manuscript:pdf_font"),
+    saved.imagesLeftOut > 0 && t(`manuscript:${format}_images`, { count: saved.imagesLeftOut }),
+    saved.equationsAsText > 0 && t("manuscript:docx_equations", { count: saved.equationsAsText }),
+    saved.unknownKeys.length > 0 && t("manuscript:pdf_unknown", { keys: saved.unknownKeys.join(", ") }),
+    saved.sharedKeys.length > 0 && t("manuscript:pdf_shared", { keys: saved.sharedKeys.join(", ") }),
+    saved.formatError !== null && t(`manuscript:${format}_format`, { detail: saved.formatError }),
+    saved.sectionErrors.length > 0 && t(`manuscript:${format}_sections`, { names: saved.sectionErrors.join(", ") }),
+    !saved.fontFound && t("manuscript:pdf_font"),
   ].filter((n): n is string => typeof n === "string");
-  return notes.map((n) => (
-    <Alert key={n} severity="warning">
-      {n}
-    </Alert>
-  ));
+  return (
+    <>
+      {format === "docx" && <Alert severity="info">{t("manuscript:docx_fields")}</Alert>}
+      {notes.map((n) => (
+        <Alert key={n} severity="warning">
+          {n}
+        </Alert>
+      ))}
+    </>
+  );
 }
 
 /** The words of the whole and, with a goal, a bar of how far they go. */

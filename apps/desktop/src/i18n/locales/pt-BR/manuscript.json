@@ -125,6 +125,9 @@
   "pdf_button": "Exportar PDF",
   "pdf_button_hint": "Monta a tese no padrão ABNT (capa, folha de rosto, sumário, texto, referências) e salva o PDF na pasta Downloads",
   "pdf_making": "Montando o PDF…",
+  "docx_button": "Exportar DOCX",
+  "docx_button_hint": "Monta a tese no padrão ABNT como documento do Word, para a sua orientadora ou o seu orientador revisar e comentar; salva na pasta Downloads",
+  "docx_making": "Montando o DOCX…",
   "part_label": "Parte de “{{title}}” no PDF",
   "part_errata": "Errata",
   "part_dedicatoria": "Dedicatória",
@@ -144,5 +147,12 @@
   "pdf_shared": "Estas chaves servem a mais de uma referência na biblioteca, então as citações com elas saíram como estão escritas: {{keys}}.",
   "pdf_format": "O estilo de citação falhou: as citações saíram como estão escritas e a lista de referências ficou de fora do PDF. Detalhe: {{detail}}",
   "pdf_sections": "Estas seções tiveram um erro e saíram no PDF sem a parte que falhou (ou vazias): {{names}}. Abra cada uma para ver o erro.",
-  "pdf_font": "Não consegui usar a fonte regular de Times New Roman nem de Liberation Serif neste computador (ou de Arial e Liberation Sans, com a opção Arial): ela não foi encontrada, só havia negrito ou itálico, ou o arquivo não pôde ser lido. O PDF saiu na fonte que vem com o app, Libertinus Serif. Instale uma delas se a sua instituição exigir."
+  "pdf_font": "Não consegui usar a fonte regular de Times New Roman nem de Liberation Serif neste computador (ou de Arial e Liberation Sans, com a opção Arial): ela não foi encontrada, só havia negrito ou itálico, ou o arquivo não pôde ser lido. O PDF saiu na fonte que vem com o app, Libertinus Serif. Instale uma delas se a sua instituição exigir.",
+  "docx_fields": "Ao abrir o arquivo, o Word pergunta se deve atualizar os campos: responda Sim, e o sumário e as listas ganham os números de página. No LibreOffice, use Ferramentas › Atualizar › Atualizar tudo.",
+  "docx_images_one": "{{count}} imagem ficou de fora do DOCX: no lugar dela há um aviso com a descrição. Insira a imagem no Word.",
+  "docx_images_other": "{{count}} imagens ficaram de fora do DOCX: no lugar de cada uma há um aviso com a descrição. Insira as imagens no Word.",
+  "docx_equations_one": "{{count}} fórmula foi escrita como texto LaTeX no DOCX. Refaça-a no editor de equações do Word, se quiser a fórmula desenhada.",
+  "docx_equations_other": "{{count}} fórmulas foram escritas como texto LaTeX no DOCX. Refaça-as no editor de equações do Word, se quiser as fórmulas desenhadas.",
+  "docx_format": "O estilo de citação falhou: as citações saíram como estão escritas e a lista de referências ficou de fora do DOCX. Detalhe: {{detail}}",
+  "docx_sections": "Estas seções tiveram um erro e saíram no DOCX sem a parte que falhou (ou vazias): {{names}}. Abra cada uma para ver o erro."
 }

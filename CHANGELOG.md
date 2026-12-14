@@ -9,6 +9,32 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.96] - 2026-12-14
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **A tese também sai em Word.** "Exportar DOCX", ao lado de "Exportar PDF", monta a mesma tese, com as mesmas partes na mesma ordem da ABNT, num arquivo .docx na pasta Downloads, para quem pede Word: a orientadora que comenta na margem, a secretaria do programa, a revista. O arquivo leva as regras como estilos (A4, margens de 3 e 2 cm, letra 12, entrelinha 1,5, recuo de parágrafo, títulos numerados, legendas acima de tabelas e figuras, citação longa recuada, referências alinhadas à esquerda) e divide as páginas como a norma pede: capa e folha de rosto distribuídas na página, ficha e dedicatória ao pé, número da página no alto à direita a partir do texto. Se o PDF é a tese já impressa, o DOCX é o original que a gráfica recebe junto com a folha de estilo: quem abre ajusta o que quiser, sem perder o formato.
+- **Referências a seções, tabelas e fórmulas com o número certo.** No DOCX, "ver Tabela 1", "Seção 1.2" e "Equação (3)" saem com o número e viram um link para o lugar. Uma referência a algo que não existe sai como "??", para você achar.
+- **Sumário e listas que o Word completa.** O sumário e as listas de ilustrações e de tabelas já vêm com as linhas; as páginas entram quando o Word pergunta se deve atualizar os campos e você responde Sim (no LibreOffice, Ferramentas › Atualizar › Atualizar tudo). Um aviso lembra disso depois de exportar.
+
+#### Limites conhecidos
+
+- As fórmulas entram como o texto LaTeX que você escreveu, centralizadas e numeradas; o aviso diz quantas, para refazer no editor de equações do Word se quiser vê-las desenhadas.
+- As imagens ainda ficam de fora, como no PDF: no lugar de cada uma há um aviso com a descrição, e o aviso depois de exportar conta quantas.
+- O arquivo diz qual letra usar (Times New Roman ou Arial) e quem abre o arquivo a procura no próprio computador; nada é composto no app.
+- Nenhuma dependência nova: o .docx é escrito pelo próprio app, como XML num zip sem compressão.
+
+### Adicionado
+
+- `crates/qn-ooxml` (novo, sem dependências): o que os arquivos do Office têm em comum, escrito à mão. `crc32` (vindo do `qn-qr`), `zip_stored` (vindo de `qn-core/src/sheet.rs`: arquivos sem compressão, data fixa, sempre os mesmos bytes), `escape` (tira os caracteres que o XML proíbe e escapa `& < > " '`) e `read_stored`, que lê de volta um zip assim conferindo limites, CRC e os dois cabeçalhos de cada arquivo, para os testes. `qn-qr` e `qn-core` (`sheet.rs`) passam a usá-lo.
+- `crates/qn-tese/src/docx.rs` (novo): `build` escreve a tese como `.docx` (`BuiltDocx` com os bytes e as `Notes`): `document.xml` com uma seção de página por parte (`Book`, `sect_pr`, `Pages`), `styles.xml` com os estilos da norma (`styles`), `numbering.xml` com as listas (`numbering`), cabeçalho com o campo de página, `settings.xml` que pede a atualização dos campos ao abrir. `Writer` percorre a árvore do Quarkdown como o escritor do Typst: títulos com o mesmo nível e número, legendas com campo `SEQ`, tabelas só com as linhas da ABNT, listas numeradas a partir do começo de cada uma, links externos só `http`, `https` e `mailto`, marcadores para as referências cruzadas, resolvidas no fim (`resolve`) com marcas na área de uso privado que nenhum texto consegue imitar; sumário e listas como campos `TOC` com as linhas já escritas. 4 testes, entre eles uma tese inteira com cada parte no lugar e todos os arquivos bem formados, os mesmos bytes duas vezes e uma árvore funda demais.
+- `crates/qn-tese/src/abnt.rs`: a ordem da norma separada do formato, para os dois escritores: `prepare` (ordem das partes, rótulos, letras de apêndices e anexos), `Shape`, `Prepared`, `Piece` e `pieces`, e `Details::shown_title`, `shown_nature`, `examiners`. A fonte Typst gerada continua idêntica byte a byte. `tree.rs`: `code_lang`, `caption`, `check_mark`, `Align`, `TableShape` e `Tag`, partilhados pelos dois; `Notes::equations_as_text`.
+- Desktop: comando `manuscript_docx`; `Backend::thesis_read` lê as seções e as citações uma vez para os dois formatos (`ThesisRead`); `ThesisSaved` ganha `equations_as_text`. 1 teste em `src-tauri/tests/backend.rs` (o mesmo manuscrito em PDF e em DOCX, com os mesmos avisos).
+- Janela: botão "Exportar DOCX" em `ManuscriptEditor.tsx`, `ThesisNotices` (antes `PdfNotices`) com as frases de cada formato e o aviso dos campos; ícone `article`. Frases nos quatro idiomas. 1 teste do editor.
+- Código repetido juntado (o portão de duplicação volta à linha de base): `escape_markup` passa do `qn-cite` para o `qn-ooxml` (o `qn-cite` reexporta); `downloads()` no `lib.rs` do desktop serve aos nove comandos que gravam em Downloads; `tree.rs` ganha `kind_and_content`, `inline_items`, `link_href` e `image_alt`, usados pelos dois escritores; `crates/qn-tese/src/fixture.rs` (só nos testes) monta os dados de exemplo dos testes do PDF e do DOCX.
+
 ## [v0.9.95] - 2026-12-13
 
 ### Em linguagem simples

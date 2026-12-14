@@ -10,6 +10,8 @@ publish.workspace = true
 # Gerador de QR code de Project Nayuki (MIT, sem dependências), aprovado em
 # 11/12/2026. Só monta a matriz de módulos; o SVG e o PNG são feitos aqui.
 qrcodegen = "1.8.0"
+# O CRC-32 dos blocos do PNG, o mesmo do zip dos arquivos de escritório.
+qn-ooxml = { path = "../qn-ooxml" }
 thiserror.workspace = true
 
 [lints]

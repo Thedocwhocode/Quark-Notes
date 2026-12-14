@@ -13,6 +13,8 @@ thiserror.workspace = true
 unicode-normalization.workspace = true
 lopdf.workspace = true
 hayagriva.workspace = true
+# The one HTML/XML escaping of the app, shared with the office writers.
+qn-ooxml = { path = "../qn-ooxml" }
 
 [lints]
 workspace = true

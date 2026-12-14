@@ -541,6 +541,10 @@ export const api = {
   /** Saves manuscript `id` as a thesis PDF laid out by the ABNT rules in the
    * Downloads folder (phase 17, deliverable 2); says where and what it left out. */
   manuscriptPdf: (id: string) => invoke<ThesisSaved>("manuscript_pdf", { id }),
+  /** Saves manuscript `id` as a Word document laid out by the ABNT rules in
+   * the Downloads folder (phase 17, deliverable 3); says where and what it
+   * left out. */
+  manuscriptDocx: (id: string) => invoke<ThesisSaved>("manuscript_docx", { id }),
   /** Keeps the text manuscript `id` puts together now as version `version`
    * named `name` (phase 17, deliverable 1b). */
   manuscriptSaveVersion: (id: string, version: string, name: string) =>
