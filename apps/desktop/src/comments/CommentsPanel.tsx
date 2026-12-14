@@ -27,7 +27,7 @@ import { errorText } from "../lib/api";
 import { newId } from "../lib/newId";
 import { useT } from "../i18n";
 import type { CommentOp, CommentThread, CommentsView, NoteSuggestion } from "../lib/types";
-import { draftRange, marksFor, markRange, setActiveMark, setCommentMarks, setDraftMark, trackChanges } from "./marks";
+import { draftRange, draftText, marksFor, markRange, setActiveMark, setCommentMarks, setDraftMark, trackChanges, watchDraft } from "./marks";
 import { authorName, namesTaken, placeLabel, When, type CardProps } from "./people";
 import { SuggestionCard } from "./SuggestionCard";
 
@@ -101,6 +101,9 @@ export function CommentsPanel({
   // tell when nothing would change) instead of commenting.
   const [suggesting, setSuggesting] = useState(false);
   const [noSelection, setNoSelection] = useState(false);
+  // The draft's words as the editor shows them now, kept in step by the
+  // editor's notice, so the panel draws again when they change.
+  const [target, setTarget] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState<string | null>(null);
   // The newest call wins: an older answer that lands later is dropped;
@@ -226,6 +229,15 @@ export function CommentsPanel({
     view.dispatch({ effects: setDraftMark.of({ from: sel.from, to: sel.to }) });
   }, [ask, getView, readOnly]);
 
+  // Follows the draft's words while one is being written.
+  useEffect(() => {
+    const view = getView();
+    if (!view || !drafting) return;
+    const follow = () => setTarget(draftText(view.state));
+    follow();
+    return watchDraft(view, follow);
+  }, [getView, drafting]);
+
   /** Drops the comment being written and its dashed highlight. */
   const cancelDraft = () => {
     setDrafting(false);
@@ -238,7 +250,7 @@ export function CommentsPanel({
    * words it is about, or back into a comment. */
   const toggleSuggesting = (on: boolean) => {
     setSuggesting(on);
-    setDraft(on ? (draftWords(getView()) ?? "") : "");
+    setDraft(on ? (target ?? "") : "");
   };
 
   /** Saves `ops` and shows the comments as they then stand. */
@@ -289,8 +301,9 @@ export function CommentsPanel({
   };
 
   // A suggestion's field is compared with the words as the editor shows
-  // them now (they may have been typed into since it was started).
-  const canSend = suggesting ? draft !== draftWords(getView()) : draft.trim() !== "";
+  // them now (they may have been typed into, or the draft moved, since it
+  // was started).
+  const canSend = suggesting ? draft !== target : draft.trim() !== "";
   const threads = data?.threads ?? [];
   const suggestions = data?.suggestions ?? [];
   const items = listed(threads, suggestions);
@@ -400,13 +413,6 @@ export function CommentsPanel({
       </div>
     </aside>
   );
-}
-
-/** The words the comment being written is about, as `view` shows them
- * now; null when there are none. */
-function draftWords(view: EditorView | null): string | null {
-  const range = view ? draftRange(view.state) : null;
-  return view && range ? view.state.sliceDoc(range.from, range.to) : null;
 }
 
 /** Threads and suggestions in one list, in reading order (those whose

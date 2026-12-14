@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { EditorState, type TransactionSpec } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
 import {
   commentMarks,
   decorations,
@@ -11,6 +12,7 @@ import {
   setCommentMarks,
   setDraftMark,
   trackChanges,
+  watchDraft,
 } from "./marks";
 import type { CommentThread, NoteSuggestion } from "../lib/types";
 import { remoteChanges } from "../editor/edits";
@@ -212,5 +214,24 @@ describe("comment highlights", () => {
       "widget",
       "qn-comment-mark qn-comment-mark-active qn-suggest-del",
     ]);
+  });
+});
+
+describe("draft watch", () => {
+  it("tells when the draft's words read differently, until stopped", () => {
+    const view = new EditorView({ state: EditorState.create({ doc: "um dois três", extensions: [commentMarks] }) });
+    const watch = vi.fn();
+    const stop = watchDraft(view, watch);
+    view.dispatch({ effects: setDraftMark.of({ from: 3, to: 7 }) });
+    expect(watch).toHaveBeenCalledTimes(1);
+    // Typed elsewhere: the words read the same, nothing said.
+    view.dispatch({ changes: { from: 12, insert: "!" } });
+    expect(watch).toHaveBeenCalledTimes(1);
+    view.dispatch({ changes: { from: 4, insert: "r" } });
+    expect(watch).toHaveBeenCalledTimes(2);
+    stop();
+    view.dispatch({ changes: { from: 4, to: 5 } });
+    expect(watch).toHaveBeenCalledTimes(2);
+    view.destroy();
   });
 });

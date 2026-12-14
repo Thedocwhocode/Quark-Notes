@@ -181,8 +181,34 @@ const theme = EditorView.baseTheme({
   },
 });
 
+/** Who wants to hear, per editor, when the draft's words change. */
+const draftWatchers = new WeakMap<EditorView, Set<() => void>>();
+
+/** Tells the watchers of an editor when the words of the comment being
+ * written read differently: typed into, or the draft moved elsewhere. */
+const draftNotice = EditorView.updateListener.of((update) => {
+  const watchers = draftWatchers.get(update.view);
+  if (!watchers?.size || draftText(update.startState) === draftText(update.state)) return;
+  watchers.forEach((watch) => watch());
+});
+
 /** The editor extension that draws the highlights. */
-export const commentMarks: Extension = [field, theme];
+export const commentMarks: Extension = [field, theme, draftNotice];
+
+/** Calls `watch` each time the draft's words in `view` change; gives the
+ * function that stops it. */
+export function watchDraft(view: EditorView, watch: () => void): () => void {
+  const watchers = draftWatchers.get(view) ?? new Set();
+  draftWatchers.set(view, watchers.add(watch));
+  return () => watchers.delete(watch);
+}
+
+/** The words of the comment being written, as they read now; null when
+ * none is being written. */
+export function draftText(state: EditorState): string | null {
+  const range = draftRange(state);
+  return range ? state.sliceDoc(range.from, range.to) : null;
+}
 
 /** Where the words of the comment being written stand now, or null when
  * none is being written (or its words were all deleted). */

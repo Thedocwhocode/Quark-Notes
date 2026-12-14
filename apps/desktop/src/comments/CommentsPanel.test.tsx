@@ -418,12 +418,30 @@ describe("suggested changes", () => {
     expect(onError).not.toHaveBeenCalled();
   });
 
+  it("weighs the suggested words again as the words change or the draft moves", async () => {
+    const { view, ask } = await suggesting();
+    const send = () => screen.getByShadowRole("button", { name: "Sugerir" }).hasAttribute("disabled");
+    expect(send()).toBe(true);
+    // Typed into, with the field left alone: "dois" is a change now.
+    act(() => view.dispatch({ changes: { from: 4, insert: "r" } }));
+    await waitFor(() => expect(send()).toBe(false));
+    act(() => view.dispatch({ changes: { from: 4, to: 5 } }));
+    await waitFor(() => expect(send()).toBe(true));
+    // The draft moved to "três", the field still saying "dois".
+    act(() => view.dispatch({ selection: { anchor: 8, head: 12 } }));
+    ask(3);
+    await waitFor(() => expect(send()).toBe(false));
+  });
+
   it("refuses at sending a suggestion the words came to read as", async () => {
-    const { api, view, onError } = await suggesting();
+    const { api, view, onError, hold, release } = await suggesting();
     fireEvent.input(await screen.findByShadowLabelText("Texto sugerido no lugar do trecho"), { target: { value: "2" } });
-    // The words were changed to the same ones after the field last moved.
-    act(() => view.dispatch({ changes: { from: 3, to: 7, insert: "2" } }));
+    // Sent while the typing before it is still on its way, and the words
+    // are changed to the same ones before it goes.
+    hold();
     fireEvent.click(screen.getByShadowRole("button", { name: "Sugerir" }));
+    act(() => view.dispatch({ changes: { from: 3, to: 7, insert: "2" } }));
+    release(true);
     await waitFor(() => expect(onError).toHaveBeenCalledWith("As palavras sugeridas dizem o mesmo que o trecho agora."));
     expect(api.commentsApply).not.toHaveBeenCalled();
     // The draft stays for another try.
