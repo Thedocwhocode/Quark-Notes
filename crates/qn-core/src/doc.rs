@@ -8,8 +8,8 @@ use std::collections::{HashMap, HashSet};
 
 use loro::cursor::Side;
 use loro::{
-    ContainerID, ExportMode, Frontiers, ID, LoroDoc, LoroText, LoroValue, UpdateOptions,
-    ValueOrContainer, VersionVector,
+    ContainerID, ContainerTrait, ExportMode, Frontiers, ID, LoroDoc, LoroText, LoroValue,
+    UpdateOptions, ValueOrContainer, VersionVector,
 };
 use serde::Deserialize;
 
@@ -91,6 +91,89 @@ fn blank(c: char) -> char {
 /// [`blank`]).
 pub(crate) fn is_blank(c: char, original: char) -> bool {
     c != original && c == blank(original)
+}
+
+/// Character offset `at` of `text` as a UTF-16 offset (the editor's).
+fn unicode_to_utf16(text: &LoroText, at: usize) -> Option<usize> {
+    text.convert_pos(
+        at,
+        loro::cursor::PosType::Unicode,
+        loro::cursor::PosType::Utf16,
+    )
+}
+
+/// UTF-16 offset `at` of `text` (the editor's) as a character offset;
+/// `None` when it falls between the two halves of one character, which
+/// the conversion would otherwise round silently.
+fn utf16_to_unicode(text: &LoroText, at: usize) -> Option<usize> {
+    let unicode = text.convert_pos(
+        at,
+        loro::cursor::PosType::Utf16,
+        loro::cursor::PosType::Unicode,
+    )?;
+    (unicode_to_utf16(text, unicode)? == at).then_some(unicode)
+}
+
+/// The version a [`NoteDoc::version_token`] names.
+fn decode_frontiers(token: &str) -> Result<Frontiers> {
+    URL_SAFE_NO_PAD
+        .decode(token)
+        .ok()
+        .and_then(|b| Frontiers::decode(&b).ok())
+        .ok_or_else(|| CoreError::Invalid("unknown note version".into()))
+}
+
+/// A stretch of a note's text held by its first and last characters'
+/// ids, not by offsets (see [`NoteDoc::anchor`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Anchor {
+    pub first: ID,
+    pub last: ID,
+}
+
+impl Anchor {
+    /// The anchor as stored: `peer.counter-peer.counter`.
+    pub fn encode(&self) -> String {
+        let one = |id: &ID| format!("{}.{}", id.peer, id.counter);
+        format!("{}-{}", one(&self.first), one(&self.last))
+    }
+
+    /// An anchor read back from [`Anchor::encode`]; `None` for anything
+    /// else (a damaged or forged value), never a panic.
+    pub fn decode(s: &str) -> Option<Self> {
+        let one = |part: &str| {
+            let (peer, counter) = part.split_once('.')?;
+            let counter: i32 = counter.parse().ok().filter(|c| *c >= 0)?;
+            Some(ID::new(peer.parse().ok()?, counter))
+        };
+        let (first, last) = s.split_once('-')?;
+        Some(Self {
+            first: one(first)?,
+            last: one(last)?,
+        })
+    }
+}
+
+/// Where an [`Anchor`] falls in the text now, in UTF-16 offsets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Anchored {
+    pub from: usize,
+    pub to: usize,
+    /// Every character of the stretch was deleted: `from == to` marks
+    /// where it stood.
+    pub gone: bool,
+}
+
+/// Where an [`Anchor`] falls in the text at a given version.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Placing {
+    /// Its words, or the place where they stood.
+    At(Anchored),
+    /// Its words were written after that version (on another device, and
+    /// the editor has not shown them yet).
+    Later,
+    /// The note cannot tell (its history forgotten, or a forged anchor).
+    Unknown,
 }
 
 /// Applies sequential editor edits to a text container, checking bounds.
@@ -182,11 +265,7 @@ impl NoteDoc {
         base: &str,
         edits: &[TextEdit],
     ) -> Result<(Option<Vec<u8>>, String)> {
-        let frontiers = URL_SAFE_NO_PAD
-            .decode(base)
-            .ok()
-            .and_then(|b| Frontiers::decode(&b).ok())
-            .ok_or_else(|| CoreError::Invalid("unknown note version".into()))?;
+        let frontiers = decode_frontiers(base)?;
         if frontiers == self.doc.oplog_frontiers() {
             let update = self.apply_edits(edits)?;
             return Ok((update, self.version_token()));
@@ -301,6 +380,129 @@ impl NoteDoc {
             Some(ValueOrContainer::Value(LoroValue::String(s))) => Some(s.to_string()),
             _ => None,
         }
+    }
+
+    /// The places of the first and the last character of the stretch
+    /// `from..to` (UTF-16 offsets into the text at version `base`, a
+    /// [`version_token`](Self::version_token)) as stable anchors, with the
+    /// stretch's text. An anchor names a character, not an offset, so it
+    /// stays on the same words while text is written before them, on this
+    /// device or another (see [`NoteDoc::anchored`]). Refuses an empty or
+    /// out-of-bounds stretch, or a version this note does not know.
+    ///
+    /// Analogy: a sticky flag pressed onto two letters of the page, not a
+    /// note saying "line 12": whatever is added above, the flags stay on
+    /// the same letters.
+    pub fn anchor(&self, base: &str, from: usize, to: usize) -> Result<(Anchor, String)> {
+        let mut one = self.anchors(base, &[(from, to)])?;
+        Ok(one.remove(0))
+    }
+
+    /// [`anchor`](Self::anchor) for several stretches at once, read in the
+    /// same text: the note is forked at `base` once for all of them.
+    pub fn anchors(
+        &self,
+        base: &str,
+        stretches: &[(usize, usize)],
+    ) -> Result<Vec<(Anchor, String)>> {
+        let fork = self.fork_unless_current(base)?;
+        let text = fork.as_ref().unwrap_or(&self.doc).get_text("body");
+        let len = text.len_utf16();
+        let id_at = |at: usize| {
+            text.get_cursor(at, Side::Middle)
+                .and_then(|c| c.id)
+                .ok_or_else(|| CoreError::Invalid("no character to anchor to".into()))
+        };
+        stretches
+            .iter()
+            .map(|&(from, to)| {
+                if from >= to || to > len {
+                    return Err(CoreError::Invalid(format!(
+                        "stretch {from}..{to} outside text of length {len}"
+                    )));
+                }
+                let unicode = |at: usize| {
+                    utf16_to_unicode(&text, at).ok_or_else(|| {
+                        CoreError::Invalid(format!("offset {at} splits a character"))
+                    })
+                };
+                let (start, end) = (unicode(from)?, unicode(to)?);
+                let anchor = Anchor {
+                    first: id_at(start)?,
+                    last: id_at(end - 1)?,
+                };
+                Ok((anchor, text.slice(start, end).map_err(crdt)?))
+            })
+            .collect()
+    }
+
+    /// Whether `base` is the version the note is at now (so nothing,
+    /// from this device or another, was written since). Refuses a token
+    /// that is not a version.
+    pub fn is_current(&self, base: &str) -> Result<bool> {
+        Ok(decode_frontiers(base)? == self.doc.oplog_frontiers())
+    }
+
+    /// The note as it was at version `base` when that is not the version
+    /// it is at now (`None`: use the note itself). Refuses a version this
+    /// note does not know.
+    fn fork_unless_current(&self, base: &str) -> Result<Option<LoroDoc>> {
+        if self.is_current(base)? {
+            return Ok(None);
+        }
+        self.doc
+            .fork_at(&decode_frontiers(base)?)
+            .map(Some)
+            .map_err(crdt)
+    }
+
+    /// Where each of `anchors` falls in the text as it was at version
+    /// `base` (the one the editor shows), as UTF-16 offsets: from its first
+    /// character to just after its last. When those characters were
+    /// deleted the stretch shrinks to what is left of it, or to the empty
+    /// place where it stood ([`Anchored::gone`]). An anchor on characters
+    /// written after `base` is [`Placing::Later`]; one the note cannot
+    /// place (its history forgotten, or a forged anchor) is
+    /// [`Placing::Unknown`]. The text is forked at `base` once for all.
+    pub fn anchored_at(&self, base: &str, anchors: &[Anchor]) -> Result<Vec<Placing>> {
+        let fork = self.fork_unless_current(base)?;
+        let doc = fork.as_ref().unwrap_or(&self.doc);
+        let known = doc.oplog_vv();
+        let everything = self.doc.oplog_vv();
+        let text = doc.get_text("body");
+        let body = text.id();
+        // Where a character stands at `base`, and whether it is still there.
+        let place = |id: ID| -> Option<(usize, bool)> {
+            let cursor = loro::cursor::Cursor::new(Some(id), body.clone(), Side::Middle, 0);
+            let pos = doc.get_cursor_pos(&cursor).ok()?.current.pos;
+            let here = text.get_cursor(pos, Side::Middle).and_then(|c| c.id) == Some(id);
+            Some((pos, here))
+        };
+        let utf16 = |at: usize| unicode_to_utf16(&text, at);
+        let one = |anchor: &Anchor| -> Option<Anchored> {
+            let (start, _) = place(anchor.first)?;
+            let (last, here) = place(anchor.last)?;
+            // A deleted last character resolves to the one after it: the
+            // stretch then ends there; a present one ends just after it.
+            let end = (if here { last + 1 } else { last }).max(start);
+            Some(Anchored {
+                from: utf16(start)?,
+                to: utf16(end)?,
+                gone: start == end,
+            })
+        };
+        Ok(anchors
+            .iter()
+            .map(|anchor| {
+                let ids = [anchor.first, anchor.last];
+                if ids.iter().any(|id| !known.includes_id(*id))
+                    && ids.iter().all(|id| everything.includes_id(*id))
+                {
+                    return Placing::Later;
+                }
+                one(anchor).map_or(Placing::Unknown, Placing::At)
+            })
+            .collect())
     }
 
     /// Merges an update from elsewhere (another device or a collaborator).
@@ -748,5 +950,197 @@ mod tests {
             assert!(!String::from_utf8_lossy(u).contains("SUMIU"));
         }
         assert!(String::from_utf8_lossy(&typed).contains("SUMIU"));
+    }
+
+    /// A note holding `text`, written by peer 1.
+    fn note(text: &str) -> NoteDoc {
+        let d = NoteDoc::new(1).unwrap();
+        d.set_text(text).unwrap();
+        d
+    }
+
+    /// Where `a` falls in `d`'s text as it is now.
+    fn placed(d: &NoteDoc, a: &Anchor) -> Placing {
+        d.anchored_at(&d.version_token(), &[*a]).unwrap()[0]
+    }
+
+    /// Where `a`'s words stand in `d`'s text now; they must be placed.
+    fn here(d: &NoteDoc, a: &Anchor) -> Anchored {
+        match placed(d, a) {
+            Placing::At(at) => at,
+            other => panic!("not placed: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_anchor_stays_on_its_words_while_text_moves_around_them() {
+        let d = note("O gato dorme no sofá.");
+        let (a, quote) = d.anchor(&d.version_token(), 2, 6).unwrap();
+        assert_eq!(quote, "gato");
+        // Text written before and inside the stretch, on another device.
+        let other = NoteDoc::load(2, Some(&d.snapshot().unwrap()), &[]).unwrap();
+        let up = other
+            .apply_edits(&[
+                TextEdit {
+                    from: 0,
+                    to: 0,
+                    insert: "Hoje, ".into(),
+                },
+                TextEdit {
+                    from: 9,
+                    to: 9,
+                    insert: "r".into(),
+                },
+            ])
+            .unwrap()
+            .unwrap();
+        d.import(&up).unwrap();
+        assert_eq!(d.text(), "Hoje, O grato dorme no sofá.");
+        let at = here(&d, &a);
+        assert_eq!(&d.text()[at.from..at.to], "grato");
+        assert!(!at.gone);
+        // The anchor survives being stored and read back.
+        assert_eq!(Anchor::decode(&a.encode()), Some(a));
+    }
+
+    #[test]
+    fn an_anchor_made_on_an_older_version_names_the_same_words() {
+        let d = note("um dois três");
+        let old = d.version_token();
+        d.apply_edits(&[TextEdit {
+            from: 0,
+            to: 0,
+            insert: "zero ".into(),
+        }])
+        .unwrap();
+        // The editor still showed the old text when the stretch was picked.
+        let (a, quote) = d.anchor(&old, 3, 7).unwrap();
+        assert_eq!(quote, "dois");
+        let at = here(&d, &a);
+        assert_eq!(&d.text()[at.from..at.to], "dois");
+    }
+
+    #[test]
+    fn deleted_words_leave_what_is_left_or_the_place_they_stood() {
+        let d = note("abc DEF ghi");
+        let (a, _) = d.anchor(&d.version_token(), 4, 7).unwrap();
+        // The last letter goes: the stretch keeps the rest.
+        d.apply_edits(&[TextEdit {
+            from: 6,
+            to: 7,
+            insert: String::new(),
+        }])
+        .unwrap();
+        let at = here(&d, &a);
+        assert_eq!(&d.text()[at.from..at.to], "DE");
+        // All of it goes: an empty stretch where it was.
+        d.apply_edits(&[TextEdit {
+            from: 4,
+            to: 6,
+            insert: String::new(),
+        }])
+        .unwrap();
+        let at = here(&d, &a);
+        assert!(at.gone);
+        assert_eq!((at.from, at.to), (4, 4));
+        assert_eq!(d.text(), "abc  ghi");
+    }
+
+    #[test]
+    fn places_are_given_in_the_text_the_editor_shows() {
+        let d = note("um dois três");
+        let shown = d.version_token();
+        let (dois, _) = d.anchor(&shown, 3, 7).unwrap();
+        // Another device writes before the words and adds new words the
+        // editor has not shown yet; a comment is pinned to those.
+        let other = NoteDoc::load(2, Some(&d.snapshot().unwrap()), &[]).unwrap();
+        other
+            .apply_edits(&[TextEdit {
+                from: 0,
+                to: 0,
+                insert: "zero ".into(),
+            }])
+            .unwrap();
+        let (zero, _) = other.anchor(&other.version_token(), 0, 4).unwrap();
+        d.import(&other.export_all().unwrap()).unwrap();
+        // In the editor's text, "dois" is where it was and "zero" is not
+        // there yet; in the note's text now, both are.
+        let old = d.anchored_at(&shown, &[dois, zero]).unwrap();
+        assert_eq!(
+            old,
+            vec![
+                Placing::At(Anchored {
+                    from: 3,
+                    to: 7,
+                    gone: false
+                }),
+                Placing::Later
+            ]
+        );
+        let now = d.anchored_at(&d.version_token(), &[dois, zero]).unwrap();
+        assert_eq!(
+            now,
+            vec![
+                Placing::At(Anchored {
+                    from: 8,
+                    to: 12,
+                    gone: false
+                }),
+                Placing::At(Anchored {
+                    from: 0,
+                    to: 4,
+                    gone: false
+                }),
+            ]
+        );
+        assert!(d.anchored_at("não é versão", &[dois]).is_err());
+    }
+
+    #[test]
+    fn offsets_count_utf16_like_the_editor() {
+        let d = note("😀 olá mundo");
+        // The emoji is two UTF-16 units: "olá" starts at 3.
+        let (a, quote) = d.anchor(&d.version_token(), 3, 6).unwrap();
+        assert_eq!(quote, "olá");
+        let at = here(&d, &a);
+        assert_eq!((at.from, at.to), (3, 6));
+    }
+
+    #[test]
+    fn bad_stretches_and_forged_anchors_are_refused_quietly() {
+        let d = note("curto");
+        let v = d.version_token();
+        assert!(d.anchor(&v, 3, 3).is_err());
+        assert!(d.anchor(&v, 4, 2).is_err());
+        assert!(d.anchor(&v, 0, 6).is_err());
+        assert!(d.anchor("não é versão", 0, 1).is_err());
+        // An anchor on a character this note never had, or on an element
+        // of its map, resolves to nothing; malformed text decodes to none.
+        let elsewhere = Anchor {
+            first: ID::new(99, 0),
+            last: ID::new(99, 3),
+        };
+        assert_eq!(placed(&d, &elsewhere), Placing::Unknown);
+        let map_op = d.canvas_put("x", "1").unwrap();
+        assert!(map_op.is_some());
+        let v = d.version();
+        let peer = 1;
+        let counter = v.get(&peer).copied().unwrap_or(1) - 1;
+        let on_map = Anchor {
+            first: ID::new(peer, counter),
+            last: ID::new(peer, counter),
+        };
+        assert_eq!(placed(&d, &on_map), Placing::Unknown);
+        for s in [
+            "",
+            "1.2",
+            "1.2-",
+            "a.b-c.d",
+            "1.-2-1.2",
+            "1.2-3.4-5.6",
+            "1.2.3-4.5",
+        ] {
+            assert_eq!(Anchor::decode(s), None, "{s}");
+        }
     }
 }

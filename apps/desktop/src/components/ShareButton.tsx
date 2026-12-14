@@ -5,10 +5,32 @@ import { IconButton, Tooltip, type IconName } from "../ui";
 import { useT } from "../i18n";
 
 /** One icon button on a note's toolbar, with its label as the tooltip. */
-function NoteToolButton({ label, icon, onClick, disabled }: { label: string; icon: IconName; onClick: () => void; disabled?: boolean }) {
+function NoteToolButton({
+  label,
+  icon,
+  onClick,
+  disabled,
+  selected,
+}: {
+  label: string;
+  icon: IconName;
+  onClick: () => void;
+  disabled?: boolean;
+  /** A toggle that is on (its panel is open). */
+  selected?: boolean;
+}) {
   return (
     <Tooltip title={label}>
-      <IconButton size="small" label={label} icon={icon} disabled={disabled} onClick={onClick} style={{ flexShrink: 0 }} />
+      <IconButton
+        size="small"
+        label={label}
+        icon={icon}
+        disabled={disabled}
+        onClick={onClick}
+        toggle={selected !== undefined}
+        selected={selected}
+        style={{ flexShrink: 0 }}
+      />
     </Tooltip>
   );
 }
@@ -35,6 +57,12 @@ export function AssistantButton({ onClick, disabled }: { onClick: () => void; di
 export function CiteCheckButton({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
   const { t } = useT();
   return <NoteToolButton label={t("citecheck:button")} icon="format_quote" onClick={onClick} disabled={disabled} />;
+}
+
+/** "Comentários", beside the share button: comments on the selected words. */
+export function CommentsButton({ onClick, selected }: { onClick: () => void; selected: boolean }) {
+  const { t } = useT();
+  return <NoteToolButton label={t("comments:button")} icon="add_comment" onClick={onClick} selected={selected} />;
 }
 
 /** "O que o servidor vê", beside the share button: opens the playground. */

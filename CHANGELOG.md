@@ -9,6 +9,35 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.97] - 2026-12-14
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Comentários presos às palavras.** Num texto, selecione um trecho e toque em "Comentários" (ou Ctrl+Alt+M): o comentário fica preso àquelas palavras, que ganham um grifo. Do lado, cada conversa mostra o trecho, quem escreveu e quando; dá para responder, editar ou apagar o que é seu, resolver a conversa e reabri-la. Tocar no trecho de uma conversa leva até ele no texto. É a margem do manuscrito que a orientadora rabisca a lápis, só que cada um no próprio aparelho.
+- **Um nome para os comentários.** Quem comenta escolhe como aparece ("Profa. Bia", "Ana"), e esse nome vale só naquela nota. Sem nome, aparece "Sem nome"; os seus aparecem como "Você". Quando duas pessoas usam o mesmo nome, ou nenhum, um código curto vem ao lado, para ninguém passar por outra.
+- **Comentários viajam com a nota, cifrados.** Numa nota compartilhada como editor, o comentário de um chega ao outro como uma edição do texto: o servidor só repassa o pacote lacrado e não vê nem o comentário nem o nome. Quem tem a nota só para leitura lê os comentários, mas não escreve.
+
+#### Limites conhecidos
+
+- Se o trecho é apagado do texto, a conversa continua, com o que ele dizia e o aviso "O trecho foi apagado do texto".
+- Um aparelho com a versão anterior do app não mostra os comentários, mas também não os apaga: eles aparecem quando o app é atualizado.
+- Quem só pode editar o próprio comentário é o app que decide; alguém com a chave da nota e um programa próprio poderia escrever qualquer coisa, como já pode no texto.
+- As sugestões de alteração (aceitar ou recusar uma mudança no texto) vêm na próxima versão.
+
+### Adicionado
+
+- `crates/qn-core/src/comments.rs` (novo): `Workspace::comments_read` e `comments_apply` guardam as conversas no mapa de elementos da nota (`rc:<id>:{a,q,re,t,w,at,done,gone}` e `rn:<autor>`), um valor por campo, para que duas pessoas comentando ao mesmo tempo fiquem com as duas. `CommentOp` (comentar, responder, editar, resolver, apagar, dar nome), `CommentThread`, `NoteComment`, `CommentPlace` (`Here`, `Gone`, `Later`, `Lost`) e `CommentsView`. Limites: 2000 comentários por nota, 4000 caracteres por comentário, 300 do trecho guardado, 80 do nome e 16 operações por chamada. Quem escreveu é um pseudônimo do cofre (`Keyed::pseudonym`), nunca o código de contato. As respostas são agrupadas por conversa numa só passada (sem laço quadrático). 8 testes no módulo, entre eles um com 320 conversas e um que confere que o apagado não fica legível, e 6 em `tests/comments.rs`.
+- `crates/qn-core/src/doc.rs`: `Anchor` (dois ids de caractere), `Anchored` e `Placing`; `anchor` prende um trecho ao texto na versão que o editor mostrava e `anchored_at` devolve, de uma vez para todas as conversas, onde cada trecho está nessa mesma versão (`Later` quando as palavras ainda não chegaram ao editor). 1 teste novo.
+- Desktop: comandos `comments_read` e `comments_apply`; `apps/desktop/src/comments/` (novo) com `marks.ts` (os grifos no CodeMirror, que seguem a digitação feita durante a leitura) e `CommentsPanel.tsx` (o painel); botão "Comentários" na barra do editor de texto, atalho Ctrl+Alt+M; ícones `add_comment` e `reply`. Frases nos quatro idiomas (`comments.json`). 12 testes da janela e 1 do editor.
+- Revisão local: um comentário feito sobre o texto mais novo devolve a versão que criou (`CommentsView::version`, `NoteDoc::is_current`), e o editor a adota, para que a próxima gravação não precise copiar a nota numa versão antiga; vários trechos de uma vez são lidos numa cópia só (`NoteDoc::anchors`); um deslocamento no meio de um emoji é recusado em vez de arredondado; uma resposta escrita enquanto a conversa era apagada noutro aparelho conta como apagada e some de vez na alteração seguinte (`Model::orphans`, `bury`); o painel relê quando o editor traz a mudança de outro aparelho (`textRead`), não por relógio, não deixa grifos depois de fechado, relê quando uma leitura mais nova passou à frente de uma alteração, deixa de guardar mudanças depois de uma leitura que falhou (`trackChanges.of(false)`) e só escreve com o editor destravado. Um teste para cada um.
+- Sincronização: teste de ponta a ponta com duas contas (`comments_reach_everyone_who_shares_the_note`: a editora comenta com o próprio nome, a dona vê no mesmo trecho e responde; `Dev::accepts` junta o aceite de convite repetido nos testes) e o teste de nada em claro confere que nem o comentário nem o nome chegam legíveis ao servidor ou ao disco.
+
+### Mudado
+
+- `Keyed::pseudonym` junta o cálculo de pseudônimo que a triagem cega fazia à parte (`screening.rs`), agora usado pelos comentários também.
+
 ## [v0.9.96] - 2026-12-14
 
 ### Em linguagem simples

@@ -221,6 +221,16 @@ impl Dev {
         .await;
     }
 
+    /// Waits for the one invite, accepts it, and waits until shared note
+    /// `note` reads `text` here.
+    pub async fn accepts(&self, note: &str, text: &str) {
+        self.invited("the invite").await;
+        let invite = self.with(|w| w.incoming_shares().unwrap().remove(0));
+        self.with(|w| w.accept_share(invite.id).unwrap());
+        self.poke();
+        self.reads("the shared note", note, text).await;
+    }
+
     /// This device's share code.
     pub fn code(&self) -> String {
         self.with(|w| w.my_share_code())

@@ -1,0 +1,556 @@
+// The comments beside a text note (phase 17, deliverable 4a): threads
+// pinned to words of the text, so an advisor and a student talk about the
+// words themselves. Select words, press "Comentar" (or Ctrl+Alt+M), write;
+// the thread shows here and its words are highlighted in the editor.
+// Anyone the note is shared with as editor can answer and settle a thread;
+// only its author rewrites or removes a comment.
+//
+// Every read and change asks the vault to place the threads in the text
+// the editor shows (its version, `base`), and the editor's highlights keep
+// up with what is typed meanwhile (see ./marks.ts). Threads whose words
+// came from another device and are not on the screen yet wait at the end
+// of the list until the editor shows them.
+//
+// Analogy: the margin of a printed draft, where each pencil note has an
+// arrow to the words it is about; turning the page keeps the arrows on.
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
+import type { EditorView } from "@codemirror/view";
+import { Alert, Button, Chip, Icon, IconButton, Switch, TextField } from "../ui";
+import { useApi } from "../lib/context";
+import { errorText } from "../lib/api";
+import { newId } from "../lib/newId";
+import { formatWhen } from "../components/NoteList";
+import { useT, type I18n } from "../i18n";
+import type { CommentOp, CommentThread, CommentsView, NoteComment } from "../lib/types";
+import { draftRange, marksFor, markRange, setActiveMark, setCommentMarks, setDraftMark, trackChanges } from "./marks";
+
+/** The longest comment the vault takes (crates/qn-core/src/comments.rs).
+ * The field counts UTF-16 units and the vault characters, so an emoji
+ * costs two here: the field is the stricter of the two, never looser. */
+const MAX_COMMENT = 4000;
+/** The longest name a person goes by in comments. */
+const MAX_NAME = 80;
+
+export interface CommentsPanelProps {
+  noteId: string;
+  /** Goes up each time the editor took in another device's change to
+   * this note (the text, the comments, or both): the comments are read
+   * again then, placed in the text it now shows. */
+  textRead: number;
+  /** The note may only be read here: the comments too. */
+  readOnly: boolean;
+  getView: () => EditorView | null;
+  /** The version of the text the editor shows. */
+  base: MutableRefObject<string>;
+  /** Runs a step once what was typed reached the vault. */
+  flush: (then: () => void) => void;
+  /** Goes up each time "Comentários" is pressed: the words selected then
+   * get a new comment. */
+  ask: number;
+  onClose: () => void;
+  onError: (message: string) => void;
+}
+
+/** Who wrote `c`, as the panel names them. Names are free text, so when
+ * another author goes by the same name (or by the panel's own "Você"), or
+ * by none, a short mark of who they are follows it, so nobody passes for
+ * another. */
+function authorName(t: I18n["t"], c: NoteComment, taken: Map<string, Set<string>>): string {
+  if (c.mine) return t("comments:you");
+  const name = c.name || t("comments:no_name");
+  const clash =
+    !c.name || (taken.get(name.toLowerCase())?.size ?? 0) > 1 || name.toLowerCase() === t("comments:you").toLowerCase();
+  return clash ? `${name} · ${c.by.slice(0, 4)}` : name;
+}
+
+/** Each name (lower case) and the authors who go by it in `threads`,
+ * this vault counted under its own name too. */
+function namesTaken(threads: CommentThread[], myName: string): Map<string, Set<string>> {
+  const taken = new Map<string, Set<string>>();
+  const add = (name: string, by: string) => {
+    const key = name.toLowerCase();
+    taken.set(key, (taken.get(key) ?? new Set()).add(by));
+  };
+  for (const th of threads) for (const c of th.comments) if (!c.mine && c.name) add(c.name, c.by);
+  if (myName) add(myName, "");
+  return taken;
+}
+
+/** The comments panel of text note `noteId`, beside its editor. */
+export function CommentsPanel({
+  noteId,
+  textRead,
+  readOnly,
+  getView,
+  base,
+  flush,
+  ask,
+  onClose,
+  onError,
+}: CommentsPanelProps) {
+  const api = useApi();
+  const { t } = useT();
+  const [data, setData] = useState<CommentsView | null>(null);
+  const [active, setActive] = useState<string | null>(null);
+  const [showDone, setShowDone] = useState(false);
+  const [drafting, setDrafting] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [noSelection, setNoSelection] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [name, setName] = useState<string | null>(null);
+  // The newest call wins: an older answer that lands later is dropped;
+  // none lands once the panel closed.
+  const seq = useRef(0);
+  const alive = useRef(true);
+  const errorRef = useRef(onError);
+  errorRef.current = onError;
+  const readRef = useRef<() => Promise<boolean>>(() => Promise.resolve(false));
+
+  // The highlights go with the panel, and no answer lands after it.
+  const getViewRef = useRef(getView);
+  getViewRef.current = getView;
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      getViewRef.current()?.dispatch({
+        effects: [setCommentMarks.of({ marks: [], tracked: false }), setDraftMark.of(null), setActiveMark.of(null)],
+      });
+    };
+  }, []);
+
+  /**
+   * Once the typing reached the vault, runs `call` with the version the
+   * editor shows and shows what it gives back, the highlights moved
+   * through what was typed while it ran. Resolves to whether it worked.
+   * A change (`write`) whose answer a newer read overtook reads once more,
+   * since that read may have been made before the change was saved.
+   */
+  const run = useCallback(
+    (call: (at: string, view: EditorView | null) => Promise<CommentsView>, write = false) =>
+      new Promise<boolean>((done) =>
+        flush(() => {
+          // The panel closed while the typing was on its way.
+          if (!alive.current) return done(false);
+          const view = getView();
+          const at = base.current;
+          const mine = ++seq.current;
+          view?.dispatch({ effects: trackChanges.of(true) });
+          const shown = () => alive.current && view !== null && getView() === view;
+          call(at, view).then(
+            (next) => {
+              // A change made on the newest text hands back the version it
+              // made, with that same text: the editor takes it as its own,
+              // unless a save moved it on meanwhile, so its next save
+              // needs no copy of the note at an older version.
+              if (base.current === at) base.current = next.version;
+              if (!alive.current) return done(true);
+              if (mine === seq.current) {
+                setData(next);
+                if (view && shown()) {
+                  view.dispatch({ effects: setCommentMarks.of({ marks: marksFor(next.threads), tracked: true }) });
+                }
+              } else if (write) {
+                void readRef.current();
+              }
+              done(true);
+            },
+            (e) => {
+              if (alive.current && mine === seq.current) {
+                errorRef.current(errorText(e));
+                if (view && shown()) view.dispatch({ effects: trackChanges.of(false) });
+              }
+              done(false);
+            },
+          );
+        }),
+      ),
+    [flush, getView, base],
+  );
+
+  const read = useCallback(() => run((at) => api.commentsRead(noteId, at)), [run, api, noteId]);
+  readRef.current = read;
+
+  // On open, and each time the editor took in another device's change:
+  // by then the editor shows that change's words, so threads pinned to
+  // them have their place.
+  useEffect(() => {
+    void read();
+  }, [read, textRead]);
+
+
+  // "Comentários" pressed: the words selected now get a draft comment.
+  // Pressed with nothing selected, it only opens the panel the first time,
+  // and says how to comment after that.
+  const opening = useRef(true);
+  useEffect(() => {
+    const first = opening.current;
+    opening.current = false;
+    if (readOnly) return;
+    const view = getView();
+    const sel = view?.state.selection.main;
+    if (!view || !sel || sel.empty) {
+      if (!first) setNoSelection(true);
+      return;
+    }
+    setNoSelection(false);
+    setDrafting(true);
+    view.dispatch({ effects: setDraftMark.of({ from: sel.from, to: sel.to }) });
+  }, [ask, getView, readOnly]);
+
+  /** Drops the comment being written and its dashed highlight. */
+  const cancelDraft = () => {
+    setDrafting(false);
+    setDraft("");
+    getView()?.dispatch({ effects: setDraftMark.of(null) });
+  };
+
+  /** Saves `ops` and shows the comments as they then stand. */
+  const change = async (ops: (at: string, view: EditorView | null) => CommentOp[]) => {
+    setBusy(true);
+    const ok = await run((at, view) => {
+      try {
+        return api.commentsApply(noteId, ops(at, view), at);
+      } catch (e) {
+        return Promise.reject(e);
+      }
+    }, true);
+    setBusy(false);
+    return ok;
+  };
+
+  /** Sends the comment being written, pinned to where its words stand
+   * now (they may have moved, or gone, while it was written). */
+  const sendDraft = async () => {
+    const text = draft.trim();
+    if (!text) return;
+    const ok = await change((_, view) => {
+      const range = view ? draftRange(view.state) : null;
+      if (!range) throw new Error(t("comments:words_gone"));
+      return [{ op: "comment", id: newId(), from: range.from, to: range.to, text }];
+    });
+    if (ok) cancelDraft();
+  };
+
+  /** Picks `thread` (or lets it go when picked already): its words are
+   * drawn stronger, and the editor's cursor goes to them. */
+  const pick = (thread: CommentThread) => {
+    const next = active === thread.id ? null : thread.id;
+    setActive(next);
+    const view = getView();
+    if (!view) return;
+    view.dispatch({ effects: setActiveMark.of(next) });
+    const at = next ? markRange(view.state, next) : null;
+    if (at) view.dispatch({ selection: { anchor: at.from }, scrollIntoView: true });
+  };
+
+  const threads = data?.threads ?? [];
+  const shown = threads.filter((th) => showDone || !th.done || th.id === active);
+  const settled = threads.filter((th) => th.done).length;
+  const writable = !readOnly && !busy;
+  const taken = namesTaken(threads, data?.my_name ?? "");
+
+  return (
+    <aside
+      aria-label={t("comments:title")}
+      data-testid="comments-panel"
+      style={{
+        width: 320,
+        flexShrink: 0,
+        display: "flex",
+        flexDirection: "column",
+        borderLeft: "1px solid var(--md-sys-color-outline-variant)",
+        background: "var(--md-sys-color-surface-container-low)",
+        minHeight: 0,
+      }}
+    >
+      <header style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 8px 8px 16px" }}>
+        <Icon name="forum" size={20} />
+        <span style={{ flex: 1, font: "var(--md-sys-typescale-title-small)" }}>{t("comments:title")}</span>
+        <IconButton size="small" icon="close" label={t("comments:close")} onClick={onClose} />
+      </header>
+      <div style={{ flex: 1, overflowY: "auto", padding: "0 12px 12px", display: "flex", flexDirection: "column", gap: 12 }}>
+        {readOnly && <Alert severity="info">{t("comments:read_only")}</Alert>}
+        {noSelection && !drafting && <Alert severity="info" onClose={() => setNoSelection(false)}>{t("comments:select_first")}</Alert>}
+        {drafting && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void sendDraft();
+            }}
+            style={{ display: "flex", flexDirection: "column", gap: 8 }}
+          >
+            <TextField
+              label={t("comments:draft_label")}
+              value={draft}
+              onValue={setDraft}
+              multiline
+              rows={3}
+              maxLength={MAX_COMMENT}
+              autoFocus
+              data-testid="comment-draft"
+            />
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+              <Button onClick={cancelDraft}>{t("comments:cancel")}</Button>
+              <Button variant="filled" type="submit" disabled={!draft.trim() || busy}>
+                {t("comments:send")}
+              </Button>
+            </div>
+          </form>
+        )}
+        {data && !readOnly && (
+          <NameField
+            name={name ?? data.my_name}
+            saved={data.my_name}
+            onName={setName}
+            disabled={!writable}
+            onSave={async (value) => {
+              if (await change(() => [{ op: "setName", name: value }])) setName(null);
+            }}
+          />
+        )}
+        {settled > 0 && (
+          <Switch checked={showDone} onChange={setShowDone} label={t("comments:show_done", { count: settled })} />
+        )}
+        {data && threads.length === 0 && !drafting && (
+          <p style={{ color: "var(--md-sys-color-on-surface-variant)", margin: 0 }}>{t("comments:empty")}</p>
+        )}
+        {shown.map((thread) => (
+          <ThreadCard
+            key={thread.id}
+            thread={thread}
+            active={thread.id === active}
+            writable={writable}
+            onPick={() => pick(thread)}
+            onChange={change}
+            taken={taken}
+          />
+        ))}
+      </div>
+    </aside>
+  );
+}
+
+/** The name this vault goes by in the note's comments, with its Save. */
+function NameField({
+  name,
+  saved,
+  onName,
+  onSave,
+  disabled,
+}: {
+  name: string;
+  saved: string;
+  onName: (name: string) => void;
+  onSave: (name: string) => void;
+  disabled: boolean;
+}) {
+  const { t } = useT();
+  const changed = name.trim() !== saved;
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (changed) onSave(name.trim());
+      }}
+      style={{ display: "flex", gap: 8, alignItems: "flex-start" }}
+    >
+      <TextField
+        label={t("comments:name_label")}
+        value={name}
+        onValue={onName}
+        maxLength={MAX_NAME}
+        helperText={t("comments:name_hint")}
+        style={{ flex: 1 }}
+      />
+      {changed && (
+        <Button type="submit" disabled={disabled} style={{ marginTop: 8 }}>
+          {t("comments:save")}
+        </Button>
+      )}
+    </form>
+  );
+}
+
+/** One thread: its words, its comments, and what can be done with them. */
+function ThreadCard({
+  thread,
+  active,
+  writable,
+  onPick,
+  onChange,
+  taken,
+}: {
+  thread: CommentThread;
+  active: boolean;
+  writable: boolean;
+  onPick: () => void;
+  onChange: (ops: () => CommentOp[]) => Promise<boolean>;
+  /** The names in use and who uses each (see `authorName`). */
+  taken: Map<string, Set<string>>;
+}) {
+  const { t } = useT();
+  const [replying, setReplying] = useState(false);
+  const [reply, setReply] = useState("");
+  const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
+  const place =
+    thread.place === "gone"
+      ? t("comments:gone")
+      : thread.place === "lost"
+        ? t("comments:lost")
+        : thread.place === "later"
+          ? t("comments:later")
+          : null;
+
+  /** Sends the reply being written to this thread. */
+  const sendReply = async () => {
+    const text = reply.trim();
+    if (!text) return;
+    if (await onChange(() => [{ op: "reply", id: newId(), parent: thread.id, text }])) {
+      setReply("");
+      setReplying(false);
+    }
+  };
+
+  /** Saves the comment being rewritten. */
+  const saveEdit = async () => {
+    if (!editing || !editing.text.trim()) return;
+    const { id, text } = editing;
+    if (await onChange(() => [{ op: "edit", id, text: text.trim() }])) setEditing(null);
+  };
+
+  return (
+    <article
+      data-testid="comment-thread"
+      style={{
+        borderRadius: 12,
+        padding: 12,
+        background: "var(--md-sys-color-surface)",
+        outline: active ? "2px solid var(--md-sys-color-tertiary)" : "1px solid var(--md-sys-color-outline-variant)",
+        opacity: thread.done && !active ? 0.75 : 1,
+        display: "flex",
+        flexDirection: "column",
+        gap: 8,
+      }}
+    >
+      <button
+        type="button"
+        onClick={onPick}
+        aria-pressed={active}
+        aria-label={t("comments:show_words", { quote: thread.quote })}
+        style={{
+          all: "unset",
+          cursor: "pointer",
+          borderLeft: "3px solid var(--md-sys-color-tertiary)",
+          paddingLeft: 8,
+          fontStyle: "italic",
+          color: "var(--md-sys-color-on-surface-variant)",
+          overflow: "hidden",
+          display: "-webkit-box",
+          WebkitLineClamp: 3,
+          WebkitBoxOrient: "vertical",
+          textDecoration: thread.place === "gone" ? "line-through" : undefined,
+        }}
+      >
+        {thread.quote}
+      </button>
+      {(place || thread.done) && (
+        <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+          {place && <Chip label={place} tone="warning" outlined />}
+          {thread.done && <Chip label={t("comments:done")} tone="success" outlined icon="check_circle" />}
+        </div>
+      )}
+      {thread.comments.map((c) => (
+        <div key={c.id} data-testid="comment" style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+          <div style={{ display: "flex", alignItems: "baseline", gap: 6 }}>
+            <strong style={{ font: "var(--md-sys-typescale-label-large)" }}>{authorName(t, c, taken)}</strong>
+            {c.at > 0 && (
+              <span style={{ font: "var(--md-sys-typescale-label-small)", color: "var(--md-sys-color-on-surface-variant)" }}>
+                {formatWhen(c.at)}
+              </span>
+            )}
+            <span style={{ flex: 1 }} />
+            {c.mine && writable && editing?.id !== c.id && (
+              <>
+                <IconButton size="small" icon="edit" label={t("comments:edit")} onClick={() => setEditing({ id: c.id, text: c.text })} />
+                <IconButton
+                  size="small"
+                  icon="delete"
+                  label={c.id === thread.id ? t("comments:remove_thread") : t("comments:remove")}
+                  onClick={() => void onChange(() => [{ op: "remove", id: c.id }])}
+                />
+              </>
+            )}
+          </div>
+          {editing?.id === c.id ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void saveEdit();
+              }}
+              style={{ display: "flex", flexDirection: "column", gap: 4 }}
+            >
+              <TextField
+                label={t("comments:edit_label")}
+                value={editing.text}
+                onValue={(text) => setEditing({ id: c.id, text })}
+                multiline
+                rows={2}
+                maxLength={MAX_COMMENT}
+                autoFocus
+              />
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 4 }}>
+                <Button onClick={() => setEditing(null)}>{t("comments:cancel")}</Button>
+                <Button type="submit" variant="tonal" disabled={!editing.text.trim() || !writable}>
+                  {t("comments:save")}
+                </Button>
+              </div>
+            </form>
+          ) : (
+            <p style={{ margin: 0, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{c.text}</p>
+          )}
+        </div>
+      ))}
+      {writable && (
+        <div style={{ display: "flex", gap: 4, justifyContent: "flex-end" }}>
+          {!replying && (
+            <Button icon="reply" onClick={() => setReplying(true)}>
+              {t("comments:reply")}
+            </Button>
+          )}
+          <Button
+            icon={thread.done ? "undo" : "check_circle"}
+            onClick={() => void onChange(() => [{ op: "resolve", id: thread.id, done: !thread.done }])}
+          >
+            {thread.done ? t("comments:reopen") : t("comments:resolve")}
+          </Button>
+        </div>
+      )}
+      {replying && writable && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void sendReply();
+          }}
+          style={{ display: "flex", flexDirection: "column", gap: 4 }}
+        >
+          <TextField
+            label={t("comments:reply_label")}
+            value={reply}
+            onValue={setReply}
+            multiline
+            rows={2}
+            maxLength={MAX_COMMENT}
+            autoFocus
+          />
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: 4 }}>
+            <Button onClick={() => setReplying(false)}>{t("comments:cancel")}</Button>
+            <Button type="submit" variant="tonal" disabled={!reply.trim()}>
+              {t("comments:reply")}
+            </Button>
+          </div>
+        </form>
+      )}
+    </article>
+  );
+}

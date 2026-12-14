@@ -2591,12 +2591,7 @@ impl Workspace {
     /// identity), and two people have different ones. The hash keeps the
     /// vault's id itself out of the screening others read.
     pub(crate) fn reviewer(&self) -> String {
-        let mut seed = b"qn/screening/reviewer".to_vec();
-        seed.extend_from_slice(&self.header.vault_id);
-        qn_crypto::file_fingerprint(&seed)
-            .chars()
-            .take(MAX_ID)
-            .collect()
+        self.pseudonym(b"qn/screening/reviewer")
     }
 
     /// A screening note as the editor shows it: the searches, the reasons,

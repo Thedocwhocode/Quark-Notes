@@ -11,6 +11,13 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.97: comentarios sujetos a las palabras
+
+- **Comentarios sujetos a las palabras.** En un texto, selecciona un fragmento y toca "Comentarios" (o Ctrl+Alt+M): el comentario queda sujeto a esas palabras, que se resaltan. Al lado, cada conversación muestra el fragmento, quién lo escribió y cuándo; se puede responder, editar o borrar lo propio, resolver la conversación y reabrirla. Tocar el fragmento de una conversación lleva a él en el texto. Es el margen del manuscrito que la directora anota a lápiz, solo que cada uno en su propio dispositivo.
+- **Un nombre para los comentarios.** Quien comenta elige cómo aparece ("Prof. Bia", "Ana"), y ese nombre vale solo en esa nota. Sin nombre, aparece "Sin nombre"; los tuyos aparecen como "Tú". Cuando dos personas usan el mismo nombre, o ninguno, aparece un código corto al lado, para que nadie pase por otra.
+- **Los comentarios viajan con la nota, cifrados.** En una nota compartida como editor, el comentario de uno llega al otro como una edición del texto: el servidor solo reenvía el paquete sellado y no ve ni el comentario ni el nombre. Quien tiene la nota solo para lectura lee los comentarios, pero no escribe.
+- **Límites conocidos.** Si el fragmento se borra del texto, la conversación sigue, con lo que decía y el aviso "El fragmento se borró del texto". Un dispositivo con la versión anterior de la app no muestra los comentarios, pero tampoco los borra: aparecen cuando se actualiza la app. Que solo el autor edite su comentario lo controla la app; alguien con la clave de la nota y un programa propio podría escribir cualquier cosa, como ya puede en el texto. Las sugerencias de cambio (aceptar o rechazar un cambio en el texto) llegan en la próxima versión.
+
 ### v0.9.96: la tesis como documento de Word
 
 - **La tesis también sale en Word.** "Exportar DOCX", junto a "Exportar PDF", compone la misma tesis, con las mismas partes en el mismo orden ABNT, en un archivo .docx en Descargas, para quien pide Word: la directora que comenta al margen, la secretaría del programa, la revista. El archivo lleva las reglas como estilos (A4, márgenes de 3 y 2 cm, letra de 12, interlineado de 1,5, sangría de párrafo, títulos numerados, leyendas encima de tablas y figuras, citas largas con sangría, referencias alineadas a la izquierda) y divide las páginas como pide la norma: portada y portadilla repartidas en la página, ficha y dedicatoria al pie, número de página arriba a la derecha desde el texto. Si el PDF es la tesis ya impresa, el DOCX es el original que recibe la imprenta junto con la hoja de estilo: quien lo abre ajusta lo que quiera sin perder el formato.

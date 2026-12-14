@@ -778,6 +778,23 @@ impl Backend {
         self.change(|ws| ws.code_apply(id, &ops))
     }
 
+    /// Text note `id`'s comments (phase 17, deliverable 4a), each
+    /// thread placed in the text at version `at`, the one the editor shows.
+    pub fn comments_read(&self, id: &str, at: &str) -> CmdResult<qn_core::CommentsView> {
+        self.with(|ws| ws.comments_read(id, at))
+    }
+
+    /// Saves changes to text note `id`'s comments as one change and gives
+    /// them back as they now stand; a refused op saves none of them.
+    pub fn comments_apply(
+        &self,
+        id: &str,
+        ops: Vec<qn_core::CommentOp>,
+        at: &str,
+    ) -> CmdResult<qn_core::CommentsView> {
+        self.change(|ws| ws.comments_apply(id, ops, at))
+    }
+
     /// Extraction matrix `id` as the editor shows it (phase 16, deliverable
     /// 2): variables and rows in order, each row's article named, each cell
     /// with its page and words.

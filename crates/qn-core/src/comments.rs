@@ -1,0 +1,873 @@
+//! Comments on a text note (phase 17, deliverable 4a): notes pinned to a stretch
+//! of a text note, so an advisor and a student can talk about the words
+//! themselves, each on their own device.
+//!
+//! The comments live inside the note they talk about, in the note's
+//! element map (the one a code note keeps its language in), so they travel
+//! with the note through sync, sealed with the same key, and nobody the
+//! note is not shared with (the server included) can read them. One value
+//! per field, so two people who comment at once keep both:
+//!
+//! - `rc:<id>:a`: where a thread is pinned, two character ids
+//!   ([`crate::doc::Anchor`]), written once;
+//! - `rc:<id>:q`: the words it was pinned to, as they read then, shown
+//!   when those words are later deleted;
+//! - `rc:<id>:re`: for a reply, the thread it answers (a reply has no pin);
+//! - `rc:<id>:t`: what the comment says (its author may change it);
+//! - `rc:<id>:w`: who wrote it, as a pseudonymous id of their vault;
+//! - `rc:<id>:at`: when it was written, in milliseconds;
+//! - `rc:<id>:done`: the thread was settled ("resolvido");
+//! - `rc:<id>:gone`: the comment was removed; its id stays taken;
+//! - `rn:<author>`: the name an author goes by in this note's comments.
+//!
+//! The server only ever relays sealed changes, so it cannot tell a comment
+//! from a word of the text, and it cannot stop someone the note is shared
+//! with as editor from writing the text itself. Who may change which
+//! comment (its author edits and removes it) is kept by the app, not by
+//! cryptography: a person with the note's key could write anything.
+//!
+//! Analogy: pencil notes in the margin of a shared manuscript, each one
+//! with an arrow drawn to the exact words. Copies of the manuscript travel
+//! in a locked envelope, margins included; when a word is crossed out, the
+//! arrow still points to where it stood, and the note keeps a copy of what
+//! the word said.
+
+use std::collections::{HashMap, HashSet};
+
+use crate::doc::{Anchor, Placing};
+use crate::keyed::prelude::*;
+
+/// Most comments (threads and replies, removed ones included) one note
+/// keeps: every device that syncs the note holds them all.
+pub const MAX_COMMENTS: usize = 2000;
+/// Longest comment, in characters.
+pub const MAX_COMMENT: usize = 4000;
+/// Longest stretch of text a thread keeps a copy of, in characters.
+pub const MAX_COMMENT_QUOTE: usize = 300;
+/// Longest name an author goes by, in characters.
+pub const MAX_COMMENTER_NAME: usize = 80;
+/// Most changes one save may carry.
+pub const MAX_COMMENT_OPS: usize = 16;
+
+/// One change to a note's comments, as the window sends it. Who writes is
+/// never in the change: it is always this vault.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase")]
+pub enum CommentOp {
+    /// Opens a thread on the text `from..to` (UTF-16 offsets into the text
+    /// at the version the editor shows, given with the change).
+    Comment {
+        id: String,
+        from: usize,
+        to: usize,
+        text: String,
+    },
+    /// Answers thread `parent`.
+    Reply {
+        id: String,
+        parent: String,
+        text: String,
+    },
+    /// Rewrites one's own comment.
+    Edit { id: String, text: String },
+    /// Settles thread `id`, or opens it again.
+    Resolve { id: String, done: bool },
+    /// Removes one's own comment; a thread goes with its replies.
+    Remove { id: String },
+    /// The name this vault goes by in the note's comments.
+    SetName { name: String },
+}
+
+/// Where a thread's words stand in the text the editor shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CommentPlace {
+    /// The words are there (maybe changed): `from..to` holds them.
+    Here,
+    /// The words were deleted: `from` is where they stood.
+    Gone,
+    /// The words came from another device and the editor does not show
+    /// them yet; they get a place once it does.
+    Later,
+    /// The note cannot tell where they were (its history forgotten).
+    Lost,
+}
+
+/// One comment as the window shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct NoteComment {
+    pub id: String,
+    /// Its author's pseudonymous id.
+    pub by: String,
+    /// The name its author goes by here; empty when they gave none.
+    pub name: String,
+    pub text: String,
+    /// When it was written, in milliseconds (0 when unknown).
+    pub at: i64,
+    /// Written by this vault: it may edit and remove it.
+    pub mine: bool,
+}
+
+/// One thread: the comment pinned to the text, then its replies in order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CommentThread {
+    pub id: String,
+    /// The words, as UTF-16 offsets into the text at [`CommentsView::version`].
+    pub from: usize,
+    pub to: usize,
+    pub place: CommentPlace,
+    /// The words as they read when the thread was opened.
+    pub quote: String,
+    pub done: bool,
+    /// The thread's own comment first, then the replies.
+    pub comments: Vec<NoteComment>,
+}
+
+/// A note's comments as the window shows them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CommentsView {
+    /// The name this vault goes by here.
+    pub my_name: String,
+    /// The threads in reading order; those without a place last.
+    pub threads: Vec<CommentThread>,
+    /// The text version the offsets are for: the one the editor shows.
+    /// After a change made while the editor showed the newest text, the
+    /// version that change made: the same text, which the editor can then
+    /// take as its own instead of a version that is now behind.
+    pub version: String,
+}
+
+/// One stored comment, as read from the map.
+#[derive(Clone, Debug, Default)]
+struct Stored {
+    anchor: Option<Anchor>,
+    quote: String,
+    parent: Option<String>,
+    text: String,
+    by: String,
+    at: i64,
+    done: bool,
+}
+
+/// A change checked and ready to store: a new thread carries its pin,
+/// worked out from the note's text before the check.
+enum Checked {
+    Comment {
+        id: String,
+        anchor: Anchor,
+        quote: String,
+        text: String,
+    },
+    Other(CommentOp),
+}
+
+/// A note's comments, read from its element map.
+#[derive(Debug, Default)]
+struct Model {
+    comments: HashMap<String, Stored>,
+    gone: HashSet<String>,
+    names: HashMap<String, String>,
+    /// Replies whose thread was removed, on another device while they
+    /// were written: never shown, and removed at the next change.
+    orphans: Vec<String>,
+}
+
+impl Model {
+    /// Every `rc:` and `rn:` entry of `elements`; the rest of the map (the
+    /// note's cover, its highlights) is not ours and is left alone. A
+    /// comment without an author or a text, or with a damaged pin, is left
+    /// out, so a damaged entry never keeps the others from showing.
+    fn read(elements: &[(String, String)]) -> Self {
+        let mut m = Self::default();
+        let mut fields: HashMap<String, Stored> = HashMap::new();
+        let mut has_text = HashSet::new();
+        for (key, value) in entries(elements) {
+            match (key.as_slice(), value) {
+                (["rn", who], Value::String(name)) if valid_id(who) => {
+                    m.names.insert((*who).to_owned(), name);
+                }
+                (["rc", id, field], value) if valid_id(id) => {
+                    if *field == "gone" {
+                        m.gone.insert((*id).to_owned());
+                        continue;
+                    }
+                    let c = fields.entry((*id).to_owned()).or_default();
+                    match (*field, value) {
+                        ("a", Value::String(s)) => c.anchor = Anchor::decode(&s),
+                        ("q", Value::String(s)) => c.quote = s,
+                        ("re", Value::String(s)) if valid_id(&s) => c.parent = Some(s),
+                        ("t", Value::String(s)) => {
+                            c.text = s;
+                            has_text.insert((*id).to_owned());
+                        }
+                        ("w", Value::String(s)) if valid_id(&s) => c.by = s,
+                        ("at", Value::Number(n)) => c.at = n.as_i64().unwrap_or(0),
+                        ("done", Value::Bool(b)) => c.done = b,
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+        for (id, c) in fields {
+            // A thread needs its pin, a reply its thread, both a text and
+            // an author: anything else is a half-arrived or damaged entry.
+            let whole = !c.by.is_empty()
+                && has_text.contains(&id)
+                && (c.anchor.is_some() != c.parent.is_some());
+            if whole && !m.gone.contains(&id) {
+                m.comments.insert(id, c);
+            }
+        }
+        // A reply written while its thread was being removed elsewhere
+        // answers nothing that is left: it counts as removed (its id stays
+        // taken) until a change writes its removal for good. (A reply to a
+        // thread that never arrived whole is only kept out of sight: that
+        // thread is damaged, not removed.)
+        let orphans: Vec<String> = m
+            .comments
+            .iter()
+            .filter(|(_, c)| c.parent.as_ref().is_some_and(|p| m.gone.contains(p)))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in &orphans {
+            m.comments.remove(id);
+            m.gone.insert(id.clone());
+        }
+        m.orphans = orphans;
+        m
+    }
+
+    /// Whether comment `id` is a live thread (not a reply).
+    fn is_thread(&self, id: &str) -> bool {
+        self.comments.get(id).is_some_and(|c| c.parent.is_none())
+    }
+
+    /// Checks `op` from author `me` at time `now` against the comments as
+    /// earlier changes left them; when it fits, applies it here and adds
+    /// its keys to `edits`.
+    fn check(&mut self, op: Checked, me: &str, now: i64, edits: &mut Edits) -> Result<()> {
+        let refuse = |why: &str| Err(CoreError::Invalid(format!("comments: {why}")));
+        match op {
+            Checked::Comment {
+                id,
+                anchor,
+                quote,
+                text,
+            } => {
+                self.check_new(&id, &text)?;
+                let quote: String = quote.chars().take(MAX_COMMENT_QUOTE).collect();
+                edits.insert(format!("rc:{id}:a"), Some(json_str(&anchor.encode())));
+                edits.insert(format!("rc:{id}:q"), Some(json_str(&quote)));
+                let thread = Stored {
+                    anchor: Some(anchor),
+                    quote,
+                    text,
+                    ..Stored::default()
+                };
+                self.add(id, thread, me, now, edits);
+            }
+            Checked::Other(CommentOp::Reply { id, parent, text }) => {
+                if !self.is_thread(&parent) {
+                    return refuse("unknown thread");
+                }
+                self.check_new(&id, &text)?;
+                edits.insert(format!("rc:{id}:re"), Some(json_str(&parent)));
+                let reply = Stored {
+                    parent: Some(parent),
+                    text,
+                    ..Stored::default()
+                };
+                self.add(id, reply, me, now, edits);
+            }
+            Checked::Other(CommentOp::Edit { id, text }) => {
+                check_text(&text)?;
+                let c = self.own(&id, me)?;
+                c.text.clone_from(&text);
+                edits.insert(format!("rc:{id}:t"), Some(json_str(&text)));
+            }
+            Checked::Other(CommentOp::Resolve { id, done }) => {
+                if !self.is_thread(&id) {
+                    return refuse("unknown thread");
+                }
+                if let Some(c) = self.comments.get_mut(&id) {
+                    c.done = done;
+                }
+                edits.insert(format!("rc:{id}:done"), Some(done.to_string()));
+            }
+            Checked::Other(CommentOp::Remove { id }) => {
+                self.own(&id, me)?;
+                // A thread goes with its replies, whoever wrote them: they
+                // answer words nobody can point to any longer.
+                let mut going = vec![id.clone()];
+                going.extend(
+                    self.comments
+                        .iter()
+                        .filter(|(_, c)| c.parent.as_deref() == Some(id.as_str()))
+                        .map(|(r, _)| r.clone()),
+                );
+                for c in going {
+                    self.bury(&c, edits);
+                }
+            }
+            Checked::Other(CommentOp::SetName { name }) => {
+                check_label("comments", &name, MAX_COMMENTER_NAME, "name")?;
+                edits.insert(format!("rn:{me}"), Some(json_str(&name)));
+                self.names.insert(me.to_owned(), name);
+            }
+            // A new thread is checked as `Checked::Comment`, its pin first
+            // worked out from the text (see `Workspace::comments_apply`).
+            Checked::Other(CommentOp::Comment { .. }) => return refuse("unpinned thread"),
+        }
+        Ok(())
+    }
+
+    /// Refuses a new comment whose id is malformed or taken, or that would
+    /// pass [`MAX_COMMENTS`], or whose text does not fit. Two devices
+    /// writing at once each check against what they have, so together they
+    /// may pass the limit by a little; it bounds the work, not an exact
+    /// count.
+    fn check_new(&self, id: &str, text: &str) -> Result<()> {
+        check_text(text)?;
+        let count = self.comments.len() + self.gone.len();
+        check_new_item(
+            "comments",
+            id,
+            (self.comments.contains_key(id), self.gone.contains(id)),
+            (count, MAX_COMMENTS),
+            "comments",
+        )
+    }
+
+    /// Stores new comment `c` (a thread or a reply, its own fields already
+    /// in `edits`) as written by `me` at `now`, with the fields every new
+    /// comment writes: text, author and time.
+    fn add(&mut self, id: String, mut c: Stored, me: &str, now: i64, edits: &mut Edits) {
+        edits.insert(format!("rc:{id}:t"), Some(json_str(&c.text)));
+        edits.insert(format!("rc:{id}:w"), Some(json_str(me)));
+        edits.insert(format!("rc:{id}:at"), Some(now.to_string()));
+        me.clone_into(&mut c.by);
+        c.at = now;
+        self.comments.insert(id, c);
+    }
+
+    /// Removes comment `id` for good: every field is cleared, so its words
+    /// leave the note, and a mark keeps its id taken.
+    fn bury(&mut self, id: &str, edits: &mut Edits) {
+        self.comments.remove(id);
+        self.gone.insert(id.to_owned());
+        for field in ["a", "q", "re", "t", "w", "at", "done"] {
+            edits.insert(format!("rc:{id}:{field}"), None);
+        }
+        edits.insert(format!("rc:{id}:gone"), Some("true".into()));
+    }
+
+    /// Comment `id`, when `me` wrote it.
+    fn own(&mut self, id: &str, me: &str) -> Result<&mut Stored> {
+        match self.comments.get_mut(id) {
+            Some(c) if c.by == me => Ok(c),
+            Some(_) => Err(CoreError::Invalid(
+                "comments: only its author may change a comment".into(),
+            )),
+            None => Err(CoreError::Invalid("comments: unknown comment".into())),
+        }
+    }
+
+    /// One comment as the window shows it.
+    fn shown(&self, id: &str, c: &Stored, me: &str) -> NoteComment {
+        NoteComment {
+            id: id.to_owned(),
+            by: c.by.clone(),
+            name: self.names.get(&c.by).cloned().unwrap_or_default(),
+            text: c.text.clone(),
+            at: c.at,
+            mine: c.by == me,
+        }
+    }
+}
+
+/// Refuses an empty comment, or one longer than [`MAX_COMMENT`].
+fn check_text(text: &str) -> Result<()> {
+    if text.trim().is_empty() {
+        return Err(CoreError::Invalid("comments: empty comment".into()));
+    }
+    if too_long(text, MAX_COMMENT) {
+        return Err(CoreError::Invalid(format!(
+            "comments: comment longer than {MAX_COMMENT} characters"
+        )));
+    }
+    Ok(())
+}
+
+/// Whether element `key` belongs to the comments.
+fn is_comment_key(key: &str) -> bool {
+    key.starts_with("rc:") || key.starts_with("rn:")
+}
+
+impl Workspace {
+    /// This vault's author id in comments and suggestions, the same in
+    /// every note.
+    fn author(&self) -> String {
+        self.pseudonym(b"qn/review/author")
+    }
+
+    /// Text note `id`'s comments, each thread placed in the text as it was
+    /// at version `at`, the one the editor shows (so the offsets match its
+    /// text even while another device's change is on its way in).
+    pub fn comments_read(&mut self, id: &str, at: &str) -> Result<CommentsView> {
+        self.ensure_kind(id, NoteKind::Doc)?;
+        let me = self.author();
+        let doc = self.doc(id)?;
+        let model = Model::read(&doc.canvas_elements_where(is_comment_key));
+        // Each thread's replies, gathered in one pass over the comments.
+        let mut replies: HashMap<&str, Vec<(&String, &Stored)>> = HashMap::new();
+        for (rid, r) in &model.comments {
+            if let Some(parent) = &r.parent {
+                replies.entry(parent.as_str()).or_default().push((rid, r));
+            }
+        }
+        let pinned: Vec<(&String, &Stored, Anchor)> = model
+            .comments
+            .iter()
+            .filter_map(|(tid, c)| Some((tid, c, c.anchor?)))
+            .collect();
+        let anchors: Vec<Anchor> = pinned.iter().map(|(_, _, a)| *a).collect();
+        let places = doc.anchored_at(at, &anchors)?;
+        let mut threads: Vec<CommentThread> = pinned
+            .into_iter()
+            .zip(places)
+            .map(|((tid, c, _), placing)| {
+                let (from, to, place) = match placing {
+                    Placing::At(a) if a.gone => (a.from, a.from, CommentPlace::Gone),
+                    Placing::At(a) => (a.from, a.to, CommentPlace::Here),
+                    Placing::Later => (0, 0, CommentPlace::Later),
+                    Placing::Unknown => (0, 0, CommentPlace::Lost),
+                };
+                let mut answers = replies.remove(tid.as_str()).unwrap_or_default();
+                answers.sort_by(|a, b| (a.1.at, a.0).cmp(&(b.1.at, b.0)));
+                let mut comments = vec![model.shown(tid, c, &me)];
+                comments.extend(answers.into_iter().map(|(r, s)| model.shown(r, s, &me)));
+                CommentThread {
+                    id: tid.clone(),
+                    from,
+                    to,
+                    place,
+                    quote: c.quote.clone(),
+                    done: c.done,
+                    comments,
+                }
+            })
+            .collect();
+        threads.sort_by(|a, b| {
+            let unplaced =
+                |t: &CommentThread| matches!(t.place, CommentPlace::Later | CommentPlace::Lost);
+            (unplaced(a), a.from, a.to, &a.id).cmp(&(unplaced(b), b.from, b.to, &b.id))
+        });
+        Ok(CommentsView {
+            my_name: model.names.get(&me).cloned().unwrap_or_default(),
+            threads,
+            version: at.to_owned(),
+        })
+    }
+
+    /// Checks `ops` in order against text note `id`'s comments and saves
+    /// them all as one change, or none of them. Every comment is this
+    /// vault's own; only its author edits or removes one.
+    /// `at` is the version the editor shows: a new thread's offsets are
+    /// read in it, and the comments come back placed in it.
+    pub fn comments_apply(
+        &mut self,
+        id: &str,
+        ops: Vec<CommentOp>,
+        at: &str,
+    ) -> Result<CommentsView> {
+        self.ensure_kind(id, NoteKind::Doc)?;
+        if ops.len() > MAX_COMMENT_OPS {
+            return Err(CoreError::Invalid(
+                "comments: too many changes at once".into(),
+            ));
+        }
+        let me = self.author();
+        let now = crate::now_ms();
+        let doc = self.doc(id)?;
+        let current = doc.is_current(at)?;
+        let mut model = Model::read(&doc.canvas_elements_where(is_comment_key));
+        let mut edits = Edits::new();
+        for orphan in std::mem::take(&mut model.orphans) {
+            model.bury(&orphan, &mut edits);
+        }
+        // Every new thread's words, read in the editor's text at once.
+        let stretches: Vec<(usize, usize)> = ops
+            .iter()
+            .filter_map(|op| match op {
+                CommentOp::Comment { from, to, .. } => Some((*from, *to)),
+                _ => None,
+            })
+            .collect();
+        let mut pins = doc.anchors(at, &stretches)?.into_iter();
+        for op in ops {
+            let op = match op {
+                CommentOp::Comment { id, text, .. } => {
+                    let (anchor, quote) = pins
+                        .next()
+                        .ok_or_else(|| CoreError::Invalid("comments: unpinned thread".into()))?;
+                    Checked::Comment {
+                        id,
+                        anchor,
+                        quote,
+                        text,
+                    }
+                }
+                other => Checked::Other(other),
+            };
+            model.check(op, &me, now, &mut edits)?;
+        }
+        let update = self.edits_update(id, edits)?;
+        self.after_change(id, update)?;
+        // The editor showed the newest text: this change touched only the
+        // comments, so the version it made has that same text, and reading
+        // there needs no copy of the note at an older version.
+        let shown = if current {
+            self.doc(id)?.version_token()
+        } else {
+            at.to_owned()
+        };
+        self.comments_read(id, &shown)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keyed::stored;
+    use loro::ID;
+
+    /// A pin on characters 0..3 of peer 1.
+    fn pin() -> Anchor {
+        Anchor {
+            first: ID::new(1, 0),
+            last: ID::new(1, 3),
+        }
+    }
+
+    /// `ops` (threads pinned with [`pin`]) checked from nothing by `me`.
+    fn built(me: &str, ops: Vec<CommentOp>) -> Result<(Model, Edits)> {
+        let mut m = Model::default();
+        let mut edits = Edits::new();
+        for op in ops {
+            let op = match op {
+                CommentOp::Comment { id, text, .. } => Checked::Comment {
+                    id,
+                    anchor: pin(),
+                    quote: "o gato".into(),
+                    text,
+                },
+                other => Checked::Other(other),
+            };
+            m.check(op, me, 7, &mut edits)?;
+        }
+        Ok((m, edits))
+    }
+
+    /// A new thread `id` saying `text` (its pin comes from [`built`]).
+    fn comment(id: &str, text: &str) -> CommentOp {
+        CommentOp::Comment {
+            id: id.into(),
+            from: 0,
+            to: 1,
+            text: text.into(),
+        }
+    }
+
+    /// Reply `id` to thread `parent`, saying `text`.
+    fn reply(id: &str, parent: &str, text: &str) -> CommentOp {
+        CommentOp::Reply {
+            id: id.into(),
+            parent: parent.into(),
+            text: text.into(),
+        }
+    }
+
+    #[test]
+    fn a_thread_and_its_reply_are_stored_and_read_back() {
+        let (_, edits) = built(
+            "ana",
+            vec![
+                comment("c1", "Cite a fonte."),
+                reply("c2", "c1", "Feito."),
+                CommentOp::Resolve {
+                    id: "c1".into(),
+                    done: true,
+                },
+                CommentOp::SetName {
+                    name: "Profa. Ana".into(),
+                },
+            ],
+        )
+        .unwrap();
+        let m = Model::read(&stored(&edits));
+        let c1 = &m.comments["c1"];
+        assert_eq!(
+            (
+                c1.anchor,
+                c1.quote.as_str(),
+                c1.text.as_str(),
+                c1.done,
+                c1.at
+            ),
+            (Some(pin()), "o gato", "Cite a fonte.", true, 7)
+        );
+        assert_eq!(m.comments["c2"].parent.as_deref(), Some("c1"));
+        assert_eq!(m.names["ana"], "Profa. Ana");
+        // Nothing of the note's own map is read as a comment.
+        assert!(edits.keys().all(|k| is_comment_key(k)));
+        assert!(!is_comment_key("quark-cover") && !is_comment_key("highlight/x"));
+    }
+
+    #[test]
+    fn a_reply_to_a_thread_removed_elsewhere_counts_as_removed() {
+        // Bia answers on her device while Ana, on hers, removes the thread.
+        let (_, answered) = built(
+            "ana",
+            vec![comment("c1", "Revise."), reply("c2", "c1", "Revisei.")],
+        )
+        .unwrap();
+        let (mut ana, _) = built("ana", vec![comment("c1", "Revise.")]).unwrap();
+        let mut removed = Edits::new();
+        let remove = Checked::Other(CommentOp::Remove { id: "c1".into() });
+        ana.check(remove, "ana", 8, &mut removed).unwrap();
+        let mut merged = answered;
+        merged.extend(removed);
+        let mut m = Model::read(&stored(&merged));
+        assert!(m.comments.is_empty());
+        assert_eq!(m.orphans, vec!["c2".to_owned()]);
+        // Its id stays taken, and the next change clears its words.
+        assert!(m.check_new("c2", "de novo").is_err());
+        let mut edits = Edits::new();
+        for orphan in std::mem::take(&mut m.orphans) {
+            m.bury(&orphan, &mut edits);
+        }
+        merged.extend(edits);
+        let after = stored(&merged);
+        assert!(after.iter().all(|(k, _)| !k.starts_with("rc:c2:t")));
+        assert!(Model::read(&after).orphans.is_empty());
+    }
+
+    #[test]
+    fn only_the_author_edits_or_removes_a_comment() {
+        let (mut m, _) = built("ana", vec![comment("c1", "Revise.")]).unwrap();
+        let mut edits = Edits::new();
+        let edit = |text: &str| {
+            Checked::Other(CommentOp::Edit {
+                id: "c1".into(),
+                text: text.into(),
+            })
+        };
+        assert!(m.check(edit("Outro"), "bia", 8, &mut edits).is_err());
+        let remove = || Checked::Other(CommentOp::Remove { id: "c1".into() });
+        assert!(m.check(remove(), "bia", 8, &mut edits).is_err());
+        assert!(edits.is_empty());
+        // Anyone settles a thread; its author changes and removes it.
+        let settle = Checked::Other(CommentOp::Resolve {
+            id: "c1".into(),
+            done: true,
+        });
+        m.check(settle, "bia", 8, &mut edits).unwrap();
+        m.check(edit("Revise o método."), "ana", 8, &mut edits)
+            .unwrap();
+        assert_eq!(m.comments["c1"].text, "Revise o método.");
+        m.check(remove(), "ana", 8, &mut edits).unwrap();
+        assert!(m.comments.is_empty());
+    }
+
+    #[test]
+    fn removing_a_thread_takes_its_replies_and_keeps_the_ids_taken() {
+        let (mut m, mut edits) = built(
+            "ana",
+            vec![
+                comment("c1", "a"),
+                comment("c3", "c"),
+                reply("c2", "c1", "b"),
+            ],
+        )
+        .unwrap();
+        m.check(
+            Checked::Other(CommentOp::Remove { id: "c1".into() }),
+            "ana",
+            8,
+            &mut edits,
+        )
+        .unwrap();
+        let again = Model::read(&stored(&edits));
+        assert_eq!(again.comments.keys().collect::<Vec<_>>(), ["c3"]);
+        assert!(again.gone.contains("c1") && again.gone.contains("c2"));
+        // A removed id is never used again, by a thread or a reply.
+        assert!(built("ana", vec![comment("c1", "x"), comment("c1", "y")]).is_err());
+        let mut m = again;
+        let mut e = Edits::new();
+        assert!(
+            m.check(Checked::Other(reply("c2", "c3", "x")), "ana", 9, &mut e)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn bad_comments_are_refused() {
+        for ops in [
+            vec![comment("c1", "   ")],
+            vec![comment("c1", &"x".repeat(MAX_COMMENT + 1))],
+            vec![comment("C1", "maiúscula no id")],
+            vec![reply("c2", "nada", "sem fio")],
+            vec![
+                comment("c1", "a"),
+                reply("c2", "c1", "b"),
+                reply("c3", "c2", "resposta a resposta"),
+            ],
+            vec![CommentOp::SetName {
+                name: "a\nb".into(),
+            }],
+            vec![CommentOp::Resolve {
+                id: "c9".into(),
+                done: true,
+            }],
+            // A thread must come with its pin worked out from the text.
+            vec![],
+        ] {
+            if ops.is_empty() {
+                let mut m = Model::default();
+                let raw = Checked::Other(comment("c1", "a"));
+                assert!(m.check(raw, "ana", 1, &mut Edits::new()).is_err());
+            } else {
+                assert!(built("ana", ops.clone()).is_err(), "{ops:?}");
+            }
+        }
+        // The longest comment passes.
+        assert!(built("ana", vec![comment("c1", &"é".repeat(MAX_COMMENT))]).is_ok());
+    }
+
+    #[test]
+    fn damaged_or_half_arrived_entries_are_left_out() {
+        let m = Model::read(&crate::keyed::elements(&[
+            // A thread with a damaged pin, and one without an author.
+            ("rc:c1:a", r#""não é pino""#),
+            ("rc:c1:t", r#""a""#),
+            ("rc:c1:w", r#""ana""#),
+            ("rc:c2:a", r#""1.0-1.3""#),
+            ("rc:c2:t", r#""b""#),
+            // A whole one, and a reply to a thread that is not there.
+            ("rc:c3:a", r#""1.0-1.3""#),
+            ("rc:c3:t", r#""c""#),
+            ("rc:c3:w", r#""ana""#),
+            ("rc:c4:re", r#""c9""#),
+            ("rc:c4:t", r#""d""#),
+            ("rc:c4:w", r#""bia""#),
+            // A removed comment whose fields arrived late.
+            ("rc:c5:gone", "true"),
+            ("rc:c5:a", r#""1.0-1.3""#),
+            ("rc:c5:t", r#""e""#),
+            ("rc:c5:w", r#""ana""#),
+        ]));
+        let mut ids: Vec<&String> = m.comments.keys().collect();
+        ids.sort();
+        // c4 is kept as data but shows only under its thread, which is
+        // not there (see `comments_read`).
+        assert_eq!(ids, ["c3", "c4"]);
+        assert!(m.gone.contains("c5"));
+    }
+
+    #[test]
+    fn too_many_comments_are_refused() {
+        let mut m = Model::default();
+        for i in 0..MAX_COMMENTS {
+            m.gone.insert(format!("g{i}"));
+        }
+        assert!(
+            m.check(
+                Checked::Comment {
+                    id: "c1".into(),
+                    anchor: pin(),
+                    quote: String::new(),
+                    text: "a".into(),
+                },
+                "ana",
+                1,
+                &mut Edits::new()
+            )
+            .is_err()
+        );
+    }
+
+    /// A vault with a text note of `words` numbered words.
+    fn vault_with(words: usize) -> (tempfile::TempDir, Workspace, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut ws, _) = Workspace::create(
+            dir.path(),
+            "senha-de-teste-longa",
+            qn_crypto::KdfParams::insecure_fast(),
+        )
+        .unwrap();
+        let id = ws.create_note(None, NoteKind::Doc).unwrap().id;
+        let text: Vec<String> = (0..words).map(|i| format!("p{i:04}")).collect();
+        ws.set_note_text(&id, &text.join(" ")).unwrap();
+        (dir, ws, id)
+    }
+
+    #[test]
+    fn a_removed_comment_leaves_the_history_when_versions_are_forgotten() {
+        let (_d, mut ws, id) = vault_with(3);
+        let at = ws.doc(&id).unwrap().version_token();
+        let ops = vec![CommentOp::Comment {
+            id: "c1".into(),
+            from: 0,
+            to: 5,
+            text: "COMENTARIOSECRETO".into(),
+        }];
+        ws.comments_apply(&id, ops, &at).unwrap();
+        let stored = crate::history::tests::stored_history;
+        ws.comments_apply(&id, vec![CommentOp::Remove { id: "c1".into() }], &at)
+            .unwrap();
+        assert!(stored(&ws, &id).contains("COMENTARIOSECRETO"));
+        ws.forget_note_versions(&id).unwrap();
+        assert!(!stored(&ws, &id).contains("COMENTARIOSECRETO"));
+        let at = ws.doc(&id).unwrap().version_token();
+        assert!(ws.comments_read(&id, &at).unwrap().threads.is_empty());
+    }
+
+    #[test]
+    fn many_threads_on_deleted_text_still_read_quickly() {
+        const N: usize = 320;
+        let (_d, mut ws, id) = vault_with(N);
+        for chunk in (0..N).collect::<Vec<_>>().chunks(MAX_COMMENT_OPS) {
+            let at = ws.doc(&id).unwrap().version_token();
+            let ops = chunk
+                .iter()
+                .map(|&i| CommentOp::Comment {
+                    id: format!("c{i}"),
+                    from: i * 6,
+                    to: i * 6 + 5,
+                    text: "veja".into(),
+                })
+                .collect();
+            ws.comments_apply(&id, ops, &at).unwrap();
+        }
+        // Every word is deleted, one edit each, so each pin has its own
+        // past to look back through.
+        for i in (0..N).rev() {
+            let edit = crate::TextEdit {
+                from: i * 6,
+                to: i * 6 + 5,
+                insert: String::new(),
+            };
+            ws.edit_note(&id, &[edit]).unwrap();
+        }
+        let at = ws.doc(&id).unwrap().version_token();
+        let started = std::time::Instant::now();
+        let v = ws.comments_read(&id, &at).unwrap();
+        let took = started.elapsed();
+        assert_eq!(v.threads.len(), N);
+        assert!(v.threads.iter().all(|t| t.place == CommentPlace::Gone));
+        // A debug build on a slow runner: generous, but it catches a cost
+        // that grows with the square of the history.
+        assert!(took.as_secs() < 5, "{took:?}");
+    }
+}

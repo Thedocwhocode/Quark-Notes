@@ -494,6 +494,80 @@ async fn sharing_a_note_with_someone_else() {
     bia.stop().await;
 }
 
+/// Comments travel with the note: an editor comments under a name of her
+/// own, the owner's device shows the thread on the same words with that
+/// name, and the owner's reply reaches the editor (phase 17, deliverable 4a).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn comments_reach_everyone_who_shares_the_note() {
+    let addr = serve().await;
+    let [mut ana, mut bia] = online(addr).await;
+
+    let note = ana
+        .posted_note("the note on the server", "Introdução\nresultado bom")
+        .await;
+    let bia_code = bia.code();
+    ana.client().share(&note, &bia_code).await.unwrap();
+    bia.accepts(&note, "Introdução\nresultado bom").await;
+
+    // Bia comments on "resultado" (chars 11..20) under her own name.
+    bia.with(|w| {
+        let at = w.read_note(&note).unwrap().version;
+        let ops = vec![
+            qn_core::CommentOp::SetName {
+                name: "Bia Orientadora".into(),
+            },
+            qn_core::CommentOp::Comment {
+                id: "c1".into(),
+                from: 11,
+                to: 20,
+                text: "Cite a fonte.".into(),
+            },
+        ];
+        w.comments_apply(&note, ops, &at).unwrap()
+    });
+    bia.poke();
+    let seen = |d: &Dev, replies: usize| {
+        d.with(|w| {
+            let at = w.read_note(&note).unwrap().version;
+            w.comments_read(&note, &at)
+                .is_ok_and(|v| v.threads.len() == 1 && v.threads[0].comments.len() == replies + 1)
+        })
+    };
+    ana.until("bia's comment", |d| seen(d, 0)).await;
+    let view = ana.with(|w| {
+        let at = w.read_note(&note).unwrap().version;
+        w.comments_read(&note, &at).unwrap()
+    });
+    let thread = &view.threads[0];
+    assert_eq!(thread.quote, "resultado");
+    assert_eq!((thread.from, thread.to), (11, 20));
+    assert_eq!(thread.place, qn_core::CommentPlace::Here);
+    assert_eq!(thread.comments[0].name, "Bia Orientadora");
+    assert!(!thread.comments[0].mine);
+
+    // Ana answers; the reply reaches Bia, marked as not hers.
+    ana.with(|w| {
+        let at = w.read_note(&note).unwrap().version;
+        let ops = vec![qn_core::CommentOp::Reply {
+            id: "c2".into(),
+            parent: "c1".into(),
+            text: "Feito.".into(),
+        }];
+        w.comments_apply(&note, ops, &at).unwrap()
+    });
+    ana.poke();
+    bia.until("ana's reply", |d| seen(d, 1)).await;
+    let reply = bia.with(|w| {
+        let at = w.read_note(&note).unwrap().version;
+        w.comments_read(&note, &at).unwrap().threads[0].comments[1].clone()
+    });
+    assert_eq!(reply.text, "Feito.");
+    assert!(!reply.mine);
+
+    ana.stop().await;
+    bia.stop().await;
+}
+
 /// An invite to someone who has not opened the updated app waits on the
 /// owner's device, sends the server nothing but a request for their key
 /// card, and goes out once the card is there, sealed with the hybrid

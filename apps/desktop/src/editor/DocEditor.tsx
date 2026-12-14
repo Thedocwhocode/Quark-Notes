@@ -36,6 +36,7 @@ import {
 import {
   AssistantButton,
   CiteCheckButton,
+  CommentsButton,
   PlaygroundButton,
   ShareButton,
   TranslateButton,
@@ -57,6 +58,8 @@ import { ReloadNotice } from "../components/ReloadNotice";
 import { errorText } from "../lib/api";
 import { citeIdSource, citeRange, type CiteAsk } from "./citeById";
 import { CiteIdDialog } from "./CiteIdDialog";
+import { CommentsPanel } from "../comments/CommentsPanel";
+import { commentMarks } from "../comments/marks";
 import { getLocale, useT, type I18n } from "../i18n";
 
 const RENDER_DELAY = 150;
@@ -165,6 +168,16 @@ export function DocEditor({
   // An `@doi:`/`@pmid:` lookup waiting on the person's yes (CiteIdDialog).
   const [citeAsk, setCiteAsk] = useState<CiteAsk | null>(null);
   const [engineDown, setEngineDown] = useState<string | null>(null);
+  // The comments panel is open; `commentAsk` goes up with each press of
+  // "Comentários" (or Ctrl+Alt+M), which comments on the selected words.
+  const [commenting, setCommenting] = useState(false);
+  const [commentAsk, setCommentAsk] = useState(0);
+  const comment = useCallback(() => {
+    setCommenting(true);
+    setCommentAsk((n) => n + 1);
+  }, []);
+  const commentRef = useRef(comment);
+  commentRef.current = comment;
   // A refused edit locks the editor until the note is read again.
   const recovery = useTextRecovery(
     () => api.readNote(noteId),
@@ -238,6 +251,7 @@ export function DocEditor({
             closeBrackets(),
             indentUnit.of("    "),
             citeRange,
+            commentMarks,
             autocompletion({
               override: [
                 slashSource(() => catalogRef.current),
@@ -256,6 +270,7 @@ export function DocEditor({
               { key: "Mod-i", run: (v) => (toggleWrap(v, "*"), true) },
               { key: "Mod-e", run: (v) => (toggleWrap(v, "`"), true) },
               { key: "Mod-Shift-x", run: (v) => (toggleWrap(v, "~~"), true) },
+              { key: "Mod-Alt-m", run: () => (commentRef.current(), true) },
               {
                 key: "Mod-k",
                 run: (v) => (insertTemplate(v, TEMPLATES.link), true),
@@ -331,6 +346,9 @@ export function DocEditor({
   // failed read's error goes once a later read works, unless another
   // message took its place meanwhile.
   const syncFailure = useRef<string | null>(null);
+  // How many times another device's change reached the editor: the
+  // comments panel reads again on each.
+  const [textRead, setTextRead] = useState(0);
   useRemoteText(
     remoteVersion,
     () => api.readNote(noteId),
@@ -347,6 +365,7 @@ export function DocEditor({
       const text = syncFailure.current;
       syncFailure.current = null;
       if (text !== null) setError((shown) => (shown === text ? null : shown));
+      setTextRead((n) => n + 1);
     },
   );
 
@@ -393,12 +412,20 @@ export function DocEditor({
    * the editor closed, meanwhile, the click is dropped: it was for the note
    * that went.
    */
-  const afterFlush = (then: () => void) => {
+  const afterFlush = useCallback((then: () => void) => {
     const queue = queueRef.current;
     if (!queue) return then();
     void queue.flush().then(() => {
       if (queueRef.current === queue) then();
     });
+  }, []);
+
+  // "Comentários" on the toolbar: comments on the selected words, or, with
+  // the panel open and nothing selected, closes it.
+  const toggleComments = () => {
+    const sel = viewRef.current?.state.selection.main;
+    if (commenting && (!sel || sel.empty)) setCommenting(false);
+    else comment();
   };
 
   // Tasks made here (from an "Assistente" list) bump the panel's version,
@@ -446,6 +473,7 @@ export function DocEditor({
               <AssistantButton onClick={() => afterFlush(() => setAssisting(true))} />
             )}
             {onOpenNote && <CiteCheckButton disabled={!loaded} onClick={() => setChecking(true)} />}
+            <CommentsButton selected={commenting} onClick={toggleComments} />
             {onPlayground && <PlaygroundButton onClick={() => afterFlush(onPlayground)} />}
             {attach}
             {onShare && <ShareButton onClick={onShare} />}
@@ -480,6 +508,20 @@ export function DocEditor({
               cursor={showEditor ? cursor : undefined}
             />
           </div>
+        )}
+        {commenting && loaded && (
+          <CommentsPanel
+            key={noteId}
+            noteId={noteId}
+            textRead={textRead}
+            readOnly={locked}
+            getView={getView}
+            base={baseRef}
+            flush={afterFlush}
+            ask={commentAsk}
+            onClose={() => setCommenting(false)}
+            onError={setError}
+          />
         )}
         {bubble && viewRef.current && showEditor && (
           <FloatingMenu

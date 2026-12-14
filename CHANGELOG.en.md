@@ -11,6 +11,13 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.97: comments pinned to the words
+
+- **Comments pinned to the words.** In a text note, select a passage and tap "Comments" (or Ctrl+Alt+M): the comment is pinned to those words, which get a highlight. Alongside, each thread shows the passage, who wrote it and when; you can reply, edit or remove what is yours, resolve the thread and reopen it. Tapping a thread's passage takes you to it in the text. It is the margin of the manuscript the advisor marks in pencil, only each on their own device.
+- **A name for comments.** Whoever comments picks how they appear ("Prof. Bia", "Ana"), and that name holds only in that note. With no name, "No name" shows; your own show as "You". When two people use the same name, or none, a short code appears beside it, so nobody passes for someone else.
+- **Comments travel with the note, encrypted.** In a note shared as editor, one person's comment reaches the other like an edit to the text: the server only relays the sealed package and sees neither the comment nor the name. Whoever has the note read-only reads the comments but cannot write.
+- **Known limits.** If the passage is deleted from the text, the thread stays, with what it said and the notice "The passage was deleted from the text". A device on the previous version of the app does not show comments, but does not remove them either: they appear once the app is updated. That only the author can edit their comment is kept by the app; someone with the note's key and a program of their own could write anything, as they already can in the text. Suggested changes (accepting or rejecting a change to the text) come in the next version.
+
 ### v0.9.96: the thesis as a Word document
 
 - **The thesis also comes out in Word.** "Export DOCX", next to "Export PDF", puts the same thesis together, with the same parts in the same ABNT order, as a .docx file in Downloads, for whoever asks for Word: the advisor who comments in the margin, the programme office, the journal. The file carries the rules as styles (A4, 3 and 2 cm margins, 12 pt type, 1.5 line spacing, paragraph indent, numbered headings, captions above tables and figures, indented long quotes, references aligned left) and splits the pages as the standard asks: cover and title page spread over the page, catalogue card and dedication at the foot, page number at the top right from the text on. If the PDF is the thesis already printed, the DOCX is the original the printer gets along with the style sheet: whoever opens it can adjust what they like without losing the format.

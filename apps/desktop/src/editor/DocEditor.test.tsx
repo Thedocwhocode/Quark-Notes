@@ -28,6 +28,7 @@ function setup(initial: string, onTranslate?: () => void, onNoteMade?: () => voi
     onAsk: vi.fn(async () => () => undefined),
     tasksList: vi.fn(async () => ({ tasks: [], projects: [], focus_min: {}, day: { start: "09:00", end: "17:00" } })),
     tasksFromNote: vi.fn(async () => ({ added: [], skipped: 1, over: 0 })),
+    commentsRead: vi.fn(async (_id: string, at: string) => ({ my_name: "", threads: [], version: at })),
   };
   const view = (remoteVersion: number, noteId = "n1") => (
     <ApiContext.Provider value={api as unknown as Api}>
@@ -194,5 +195,21 @@ describe("DocEditor", () => {
     setup("texto");
     await waitFor(() => expect(cm().state.doc.toString()).toBe("texto"));
     expect(shadow.queryByShadowRole("button", { name: "Conferir referências" })).toBeNull();
+  });
+
+  it("opens the comments on the toolbar and on Ctrl+Alt+M, placed in the text it shows", async () => {
+    const { api } = setup("abc");
+    await waitFor(() => expect(cm().state.doc.toString()).toBe("abc"));
+    // Typed text reaches the vault first: the comments are read on its version.
+    act(() => cm().dispatch({ changes: { from: 3, insert: "d" } }));
+    fireEvent.click(await shadow.findByShadowRole("button", { name: "Comentários" }));
+    await waitFor(() => expect(api.commentsRead).toHaveBeenCalledWith("n1", "local1"));
+    expect(screen.getByTestId("comments-panel")).toBeTruthy();
+    // With nothing selected, the toolbar button closes it again.
+    fireEvent.click(shadow.getByShadowRole("button", { name: "Comentários" }));
+    expect(screen.queryByTestId("comments-panel")).toBeNull();
+    act(() => cm().dispatch({ selection: { anchor: 0, head: 2 } }));
+    fireEvent.keyDown(cm().contentDOM, { key: "m", code: "KeyM", ctrlKey: true, altKey: true });
+    expect(await shadow.findByShadowLabelText("Seu comentário sobre o trecho")).toBeTruthy();
   });
 });
