@@ -6,6 +6,7 @@
 
 import accountTree from "@material-symbols/svg-400/outlined/account_tree.svg?raw";
 import add from "@material-symbols/svg-400/outlined/add.svg?raw";
+import addComment from "@material-symbols/svg-400/outlined/add_comment.svg?raw";
 import article from "@material-symbols/svg-400/outlined/article.svg?raw";
 import arrowDownward from "@material-symbols/svg-400/outlined/arrow_downward.svg?raw";
 import arrowUpward from "@material-symbols/svg-400/outlined/arrow_upward.svg?raw";
@@ -93,6 +94,7 @@ import recordVoiceOver from "@material-symbols/svg-400/outlined/record_voice_ove
 import redo from "@material-symbols/svg-400/outlined/redo.svg?raw";
 import qrCode from "@material-symbols/svg-400/outlined/qr_code.svg?raw";
 import remove from "@material-symbols/svg-400/outlined/remove.svg?raw";
+import reply from "@material-symbols/svg-400/outlined/reply.svg?raw";
 import search from "@material-symbols/svg-400/outlined/search.svg?raw";
 import settings from "@material-symbols/svg-400/outlined/settings.svg?raw";
 import spaceDashboard from "@material-symbols/svg-400/outlined/space_dashboard.svg?raw";
@@ -119,6 +121,7 @@ export const icons = {
   "account_tree": accountTree,
   "auto_awesome_mosaic": autoAwesomeMosaic,
   "add": add,
+  "add_comment": addComment,
   "article": article,
   "arrow_downward": arrowDownward,
   "arrow_upward": arrowUpward,
@@ -207,6 +210,7 @@ export const icons = {
   "redo": redo,
   "qr_code": qrCode,
   "remove": remove,
+  "reply": reply,
   "search": search,
   "settings": settings,
   "space_dashboard": spaceDashboard,

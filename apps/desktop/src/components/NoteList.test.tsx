@@ -11,6 +11,12 @@ describe("formatWhen", () => {
     expect(formatWhen(earlier, now, "es")).toBe(new Intl.DateTimeFormat("es", { day: "2-digit", month: "short" }).format(earlier));
   });
 
+  it("shows nothing for a time no date can hold, rather than throwing", () => {
+    const now = new Date(2026, 11, 1, 15, 30).getTime();
+    expect(formatWhen(9e18, now, "en")).toBe("");
+    expect(formatWhen(Number.NaN, now, "pt-BR")).toBe("");
+  });
+
   it("builds a language's formatters once, not once per note", () => {
     const built = vi.spyOn(Intl, "DateTimeFormat");
     const now = new Date(2026, 11, 1, 15, 30).getTime();

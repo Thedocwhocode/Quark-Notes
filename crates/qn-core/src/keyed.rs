@@ -384,9 +384,21 @@ impl SearchText {
 }
 
 impl Workspace {
+    /// This vault's pseudonym for one use (`label`): the same in every note,
+    /// different for each label, and never the vault's id itself, which a
+    /// shared note would then carry to everyone it is shared with.
+    pub(crate) fn pseudonym(&self, label: &[u8]) -> String {
+        let mut seed = label.to_vec();
+        seed.extend_from_slice(&self.header.vault_id);
+        qn_crypto::file_fingerprint(&seed)
+            .chars()
+            .take(MAX_ID)
+            .collect()
+    }
+
     /// The change that saves `edits` to the element map of note `id`,
     /// made in memory only; the caller stores it.
-    fn edits_update(&mut self, id: &str, edits: Edits) -> Result<Option<Vec<u8>>> {
+    pub(crate) fn edits_update(&mut self, id: &str, edits: Edits) -> Result<Option<Vec<u8>>> {
         let mut puts = Vec::new();
         let mut removes = Vec::new();
         for (key, value) in edits {

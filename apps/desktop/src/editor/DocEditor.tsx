@@ -36,6 +36,7 @@ import {
 import {
   AssistantButton,
   CiteCheckButton,
+  CommentsButton,
   PlaygroundButton,
   ShareButton,
   TranslateButton,
@@ -57,6 +58,8 @@ import { ReloadNotice } from "../components/ReloadNotice";
 import { errorText } from "../lib/api";
 import { citeIdSource, citeRange, type CiteAsk } from "./citeById";
 import { CiteIdDialog } from "./CiteIdDialog";
+import { CommentsPanel } from "../comments/CommentsPanel";
+import { commentMarks } from "../comments/marks";
 import { getLocale, useT, type I18n } from "../i18n";
 
 const RENDER_DELAY = 150;
@@ -165,6 +168,23 @@ export function DocEditor({
   // An `@doi:`/`@pmid:` lookup waiting on the person's yes (CiteIdDialog).
   const [citeAsk, setCiteAsk] = useState<CiteAsk | null>(null);
   const [engineDown, setEngineDown] = useState<string | null>(null);
+  // The comments panel is open; `commentAsk` goes up with each press of
+  // "Comentários" (or Ctrl+Alt+M), which comments on the selected words.
+  const [commenting, setCommenting] = useState(false);
+  const [commentAsk, setCommentAsk] = useState(0);
+  const comment = useCallback(() => {
+    setCommenting(true);
+    setCommentAsk((n) => n + 1);
+  }, []);
+  const commentRef = useRef(comment);
+  commentRef.current = comment;
+  // How many times the editor's text was replaced by the vault's: by
+  // another device's change, by the stored text shown again after a
+  // refused save, or by a comment written after its panel closed. The
+  // comments panel reads again on each, so its highlights are placed in
+  // the text now shown.
+  const [textRead, setTextRead] = useState(0);
+  const textWasRead = useCallback(() => setTextRead((n) => n + 1), []);
   // A refused edit locks the editor until the note is read again.
   const recovery = useTextRecovery(
     () => api.readNote(noteId),
@@ -172,6 +192,7 @@ export function DocEditor({
     baseRef,
     lock,
     (e) => setError(errorText(e)),
+    textWasRead,
   );
   const recoverRef = useRef(recovery.recover);
   recoverRef.current = recovery.recover;
@@ -238,6 +259,7 @@ export function DocEditor({
             closeBrackets(),
             indentUnit.of("    "),
             citeRange,
+            commentMarks,
             autocompletion({
               override: [
                 slashSource(() => catalogRef.current),
@@ -256,6 +278,7 @@ export function DocEditor({
               { key: "Mod-i", run: (v) => (toggleWrap(v, "*"), true) },
               { key: "Mod-e", run: (v) => (toggleWrap(v, "`"), true) },
               { key: "Mod-Shift-x", run: (v) => (toggleWrap(v, "~~"), true) },
+              { key: "Mod-Alt-m", run: () => (commentRef.current(), true) },
               {
                 key: "Mod-k",
                 run: (v) => (insertTemplate(v, TEMPLATES.link), true),
@@ -347,6 +370,7 @@ export function DocEditor({
       const text = syncFailure.current;
       syncFailure.current = null;
       if (text !== null) setError((shown) => (shown === text ? null : shown));
+      textWasRead();
     },
   );
 
@@ -391,14 +415,28 @@ export function DocEditor({
    * Runs `then` once what was just typed has reached the store, so a tool
    * reads the note as it is on the screen. If another note was opened, or
    * the editor closed, meanwhile, the click is dropped: it was for the note
-   * that went.
+   * that went. `then` is told whether the screen's text is the stored one:
+   * not when the store refused what was typed and the note is still being
+   * read again, so a step that reads offsets on the screen stops there.
    */
-  const afterFlush = (then: () => void) => {
-    const queue = queueRef.current;
-    if (!queue) return then();
-    void queue.flush().then(() => {
-      if (queueRef.current === queue) then();
-    });
+  const recovering = recovery.recovering;
+  const afterFlush = useCallback(
+    (then: (ok: boolean) => void) => {
+      const queue = queueRef.current;
+      if (!queue) return then(!recovering());
+      void queue.flush().then((ok) => {
+        if (queueRef.current === queue) then(ok && !recovering());
+      });
+    },
+    [recovering],
+  );
+
+  // "Comentários" on the toolbar: comments on the selected words, or, with
+  // the panel open and nothing selected, closes it.
+  const toggleComments = () => {
+    const sel = viewRef.current?.state.selection.main;
+    if (commenting && (!sel || sel.empty)) setCommenting(false);
+    else comment();
   };
 
   // Tasks made here (from an "Assistente" list) bump the panel's version,
@@ -440,13 +478,14 @@ export function DocEditor({
               />
             )}
             {onTranslate && (
-              <TranslateButton onClick={() => afterFlush(onTranslate)} />
+              <TranslateButton onClick={() => afterFlush(() => onTranslate())} />
             )}
             {onNoteMade && (
               <AssistantButton onClick={() => afterFlush(() => setAssisting(true))} />
             )}
             {onOpenNote && <CiteCheckButton disabled={!loaded} onClick={() => setChecking(true)} />}
-            {onPlayground && <PlaygroundButton onClick={() => afterFlush(onPlayground)} />}
+            <CommentsButton selected={commenting} onClick={toggleComments} />
+            {onPlayground && <PlaygroundButton onClick={() => afterFlush(() => onPlayground())} />}
             {attach}
             {onShare && <ShareButton onClick={onShare} />}
           </>
@@ -480,6 +519,21 @@ export function DocEditor({
               cursor={showEditor ? cursor : undefined}
             />
           </div>
+        )}
+        {commenting && loaded && (
+          <CommentsPanel
+            key={noteId}
+            noteId={noteId}
+            textRead={textRead}
+            readOnly={locked}
+            getView={getView}
+            base={baseRef}
+            flush={afterFlush}
+            ask={commentAsk}
+            onWritten={textWasRead}
+            onClose={() => setCommenting(false)}
+            onError={setError}
+          />
         )}
         {bubble && viewRef.current && showEditor && (
           <FloatingMenu

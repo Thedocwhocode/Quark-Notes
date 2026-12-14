@@ -176,7 +176,14 @@ impl Workspace {
         let last = self.sent_unless_syncing(&updates, sync)?;
         let unsent: Vec<_> = updates.into_iter().filter(|u| sync && !u.synced).collect();
         let data: Vec<Vec<u8>> = unsent.iter().map(|u| u.data.clone()).collect();
-        let (snapshot, again) = self.peek_doc(id, |d| d.scrubbed(&data))??;
+        // A note we may only read cannot write the removal of replies left
+        // by a thread removed elsewhere: their words go from this copy here.
+        let hidden = if self.is_writable(id)? {
+            Default::default()
+        } else {
+            self.comment_orphan_keys(id)?
+        };
+        let (snapshot, again) = self.peek_doc(id, |d| d.scrubbed_hiding(&data, &hidden))??;
         self.store.transaction(|st| {
             st.compact(id, &snapshot, last)?;
             for (u, data) in unsent.iter().zip(&again) {
@@ -221,6 +228,10 @@ impl Workspace {
     /// owner's to fold.
     pub fn forget_note_versions(&mut self, id: &str) -> Result<()> {
         self.store.note(id)?;
+        // Replies left behind by a thread removed elsewhere are still in
+        // the note, out of sight: removed for good first, their words go
+        // with the rest of what the note no longer shows.
+        self.bury_comment_orphans(id)?;
         self.scrub_note_history(id, true)
     }
 

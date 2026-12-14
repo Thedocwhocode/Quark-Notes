@@ -75,12 +75,7 @@ async fn an_erased_note_leaves_nothing_on_the_server() {
     });
     desk.poke();
     desk.client().share(&note, &bia.code()).await.unwrap();
-    bia.invited("the invite").await;
-    let invite = bia.with(|w| w.incoming_shares().unwrap().remove(0));
-    bia.with(|w| w.accept_share(invite.id).unwrap());
-    bia.poke();
-    bia.reads("the shared note", &note, "# Diário\nsegredo que deve sumir")
-        .await;
+    bia.accepts(&note, "# Diário\nsegredo que deve sumir").await;
     laptop
         .reads(
             "the note on the laptop",

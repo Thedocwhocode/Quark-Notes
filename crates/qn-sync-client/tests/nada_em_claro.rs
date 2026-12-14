@@ -55,6 +55,8 @@ const PHRASES: &[(&str, &str)] = &[
     ("título compartilhado", "Gaivota Compartilhada"),
     ("texto compartilhado", "segredo-dividido-3141"),
     ("edição de quem recebeu", "golfinho-da-bia-5150"),
+    ("comentário num trecho", "comentario-jacare-8080"),
+    ("nome de quem comenta", "Cegonha Comentadora"),
 ];
 
 // ---------------------------------------------------------------- relay
@@ -349,10 +351,32 @@ async fn write_everything_and_sync(server: SocketAddr) -> Loot {
         )
         .unwrap()
     });
+    // Bia comments on words of the shared note, under a name of her own.
+    bia.with(|w| {
+        let at = w.read_note(&shared).unwrap().version;
+        let ops = vec![
+            qn_core::CommentOp::SetName {
+                name: "Cegonha Comentadora".into(),
+            },
+            qn_core::CommentOp::Comment {
+                seen: None,
+                id: "c1".into(),
+                from: 0,
+                to: 7,
+                text: "comentario-jacare-8080".into(),
+            },
+        ];
+        w.comments_apply(&shared, ops, &at).unwrap()
+    });
     bia.poke();
-    a1.until("Bia's edit", |d| {
+    a1.until("Bia's edit and comment", |d| {
         d.body(&shared)
             .is_some_and(|b| b.contains("golfinho-da-bia-5150"))
+            && d.with(|w| {
+                let at = w.read_note(&shared).unwrap().version;
+                w.comments_read(&shared, &at)
+                    .is_ok_and(|v| v.threads.len() == 1 && v.threads[0].quote == "Gaivota")
+            })
     })
     .await;
     a2.until("the contact name and the share on the second device", |d| {

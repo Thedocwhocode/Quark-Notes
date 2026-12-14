@@ -10,7 +10,9 @@
 // whether one came back with a refusal nobody has signed off yet.
 /** What this logbook needs of an ordered writer (see orderedWriter.ts). */
 interface Saver {
-  flush(): Promise<void>;
+  /** Settles once every queued write has gone; what it settles with
+   * (some writers say whether all were accepted) is not needed here. */
+  flush(): Promise<unknown>;
   readonly pending: boolean;
 }
 

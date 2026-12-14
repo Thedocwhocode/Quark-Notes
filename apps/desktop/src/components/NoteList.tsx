@@ -25,6 +25,9 @@ function formattersFor(locale: Locale) {
 /** The hour for today, the day and month otherwise, in the app's language. */
 export function formatWhen(ms: number, now = Date.now(), locale: Locale = getLocale()): string {
   const d = new Date(ms);
+  // A time no date can hold (a damaged or forged value) shows as nothing,
+  // rather than stopping the whole list from drawing.
+  if (!Number.isFinite(d.getTime())) return "";
   const today = new Date(now).toDateString() === d.toDateString();
   const f = formattersFor(locale);
   return (today ? f.time : f.date).format(d);

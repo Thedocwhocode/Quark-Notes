@@ -601,6 +601,59 @@ export interface CodeView {
  * as a text note's is. */
 export type CodeOp = { op: "setTitle"; title: string } | { op: "setLang"; lang: string };
 
+/** Where a comment thread's words stand in the text the editor shows:
+ * there, deleted (`from` is where they stood), not shown yet (they came
+ * from another device), or unknown (the history was forgotten). */
+type CommentPlace = "here" | "gone" | "later" | "lost";
+
+/** One comment on a text note (phase 17). `by` is its author's pseudonymous id;
+ * `name` the name they go by in this note, "" when they gave none. */
+export interface NoteComment {
+  id: string;
+  by: string;
+  name: string;
+  text: string;
+  at: number;
+  /** Written by this vault: it may edit and remove it. */
+  mine: boolean;
+}
+
+/** A thread pinned to `from..to` (UTF-16 offsets into the text at the
+ * view's `version`), its own comment first, then the replies. */
+export interface CommentThread {
+  id: string;
+  from: number;
+  to: number;
+  place: CommentPlace;
+  /** The words as they read when the thread was opened. */
+  quote: string;
+  done: boolean;
+  comments: NoteComment[];
+}
+
+/** A text note's comments, threads in reading order. */
+export interface CommentsView {
+  my_name: string;
+  threads: CommentThread[];
+  /** The text version the places are for; after a change made on the
+   * newest text, the version that change made (the same text). */
+  version: string;
+  /** A change was stored but the comments were not read back after it:
+   * the lists are empty and are to be read again, not shown. */
+  unread: boolean;
+}
+
+/** One change to a note's comments; who writes is always this vault. */
+export type CommentOp =
+  /** `seen`: the words the editor shows at `from..to`, so the note can
+   * tell a real character from one its history forgot. */
+  | { op: "comment"; id: string; from: number; to: number; text: string; seen?: string }
+  | { op: "reply"; id: string; parent: string; text: string }
+  | { op: "edit"; id: string; text: string }
+  | { op: "resolve"; id: string; done: boolean }
+  | { op: "remove"; id: string }
+  | { op: "setName"; name: string };
+
 export interface NoteSummary {
   id: string;
   folder_id: string | null;

@@ -10,6 +10,7 @@ mod attachment;
 mod citeid;
 mod cloud;
 mod code;
+mod comments;
 mod compare;
 mod cover;
 mod dashboard;
@@ -55,6 +56,10 @@ pub use attachment::{
 pub use citeid::{CiteId, CitedReference};
 pub use cloud::{CloudChoice, MAX_CLOUD_KEY_BYTES, check_cloud_key};
 pub use code::{CodeOp, CodeView, MAX_CODE_LANG, MAX_CODE_OPS, MAX_CODE_TITLE};
+pub use comments::{
+    CommentOp, CommentPlace, CommentThread, CommentsView, MAX_COMMENT, MAX_COMMENT_OPS,
+    MAX_COMMENT_QUOTE, MAX_COMMENTER_NAME, MAX_COMMENTS, NoteComment,
+};
 pub use compare::{Change, Comparison, Paragraph, Piece};
 pub use cover::{
     COVER_ELEMENT, COVER_FIELDS, CoverChoice, CoverContext, CoverKind, CoverRequest, CoverTemplate,

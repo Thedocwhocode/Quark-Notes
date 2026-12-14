@@ -48,7 +48,7 @@ describe("EditQueue", () => {
     q.push([{ from: 1, to: 1, insert: "b" }]);
     q.push([{ from: 2, to: 2, insert: "c" }]);
     release();
-    await q.flush();
+    expect(await q.flush()).toBe(true);
     expect(sent).toEqual([
       [{ from: 0, to: 0, insert: "a" }],
       [
@@ -62,9 +62,13 @@ describe("EditQueue", () => {
     const onError = vi.fn();
     const q = new EditQueue(() => Promise.reject(new Error("disk full")), onError);
     q.push([{ from: 0, to: 0, insert: "a" }]);
-    await q.flush();
+    // The flush says the store did not take it: what reads offsets in the
+    // screen's text after it must not go on.
+    expect(await q.flush()).toBe(false);
     expect(onError).toHaveBeenCalledOnce();
     expect(q.size).toBe(0);
+    // A refusal before the call is not this flush's.
+    expect(await q.flush()).toBe(true);
   });
 
   it("ignores empty pushes", async () => {

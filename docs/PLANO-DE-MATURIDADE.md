@@ -2151,6 +2151,15 @@ entregar em DOCX e em PDF.
    Ficam para depois: as imagens (como no PDF) e as fórmulas em OMML (hoje vão como texto
    LaTeX, contadas no aviso).
 4. Comentários e controle de alterações.
+   *4a feito na v0.9.97:* comentários presos a trechos de uma nota de texto
+   (`crates/qn-core/src/comments.rs`), guardados no mapa de elementos da própria nota,
+   um valor por campo, e por isso cifrados e sincronizados como o texto: o servidor não
+   vê nem o comentário nem o nome de quem comenta. Cada conversa prende o trecho por dois
+   ids de caractere (`doc::Anchor`) e é posta no texto na versão que o editor mostra
+   (`doc::anchored_at`); trecho apagado mantém a conversa com o que ele dizia. Respostas,
+   edição e remoção pelo autor, resolver e reabrir, um nome por nota. Painel e grifos no
+   editor de texto (`apps/desktop/src/comments/`). Falta 4b: sugestões de alteração com
+   aceitar e recusar, que convergem quando duas pessoas aceitam ao mesmo tempo.
 
 **Pronto quando:** uma tese de exemplo sai em PDF com todos os elementos pré-textuais na
 ordem da NBR 14724, sumário e listas com as páginas certas e referências cruzadas que

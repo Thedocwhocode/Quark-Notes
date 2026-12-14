@@ -161,8 +161,9 @@ pub struct Workspace {
     /// reader had failed.
     #[cfg(test)]
     pub(crate) fail_pdf_reader: bool,
-    /// Makes the next reading of a note's summary after a kept write
-    /// fail, as a store hiccup between the write and the read would.
+    /// Makes the next reading of a note (its summary, its comments) after
+    /// a kept write fail, as a store hiccup between the write and the read
+    /// would.
     #[cfg(test)]
     pub(crate) fail_kept_reread: bool,
     /// Makes the next move of a note to the trash fail.
@@ -843,7 +844,16 @@ impl Workspace {
 
     /// A note's summary, its text and the version the editor sends back with
     /// its edits.
+    ///
+    /// A body that still holds a `\r` (written before line breaks were
+    /// stored as `\n`, see [`crate::doc::plain_breaks`]) is set right first
+    /// when we may change the note, so the editor and its comments count
+    /// the same characters as the note.
     pub fn read_note(&mut self, id: &str) -> Result<NoteContent> {
+        let old = self.doc(id)?.text();
+        if old.contains('\r') && self.is_writable(id)? {
+            self.set_note_text(id, &old)?;
+        }
         let row = self.store.note(id)?;
         let doc = self.doc(id)?;
         let (body, version) = (doc.text(), doc.version_token());

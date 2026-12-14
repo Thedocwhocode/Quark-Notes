@@ -104,6 +104,8 @@ import type {
   ReferenceFormat,
   NoteSummary,
   Rendered,
+  CommentOp,
+  CommentsView,
   Role,
   PdfHit,
   SaveOutcome,
@@ -558,6 +560,14 @@ export const api = {
   /** Saves `ops` on code note `id`'s name and language in order, as one
    * change; a refused op saves none. The code goes through `editNote`. */
   codeApply: (id: string, ops: CodeOp[]) => invoke<NoteSummary>("code_apply", { id, ops }),
+  /** Text note `id`'s comments (phase 17): threads pinned to its words,
+   * placed in the text at version `at`, the one the editor shows. */
+  commentsRead: (id: string, at: string) => invoke<CommentsView>("comments_read", { id, at }),
+  /** Saves `ops` on text note `id`'s comments in order, as one change, and
+   * gives the comments back placed at `at`; a refused op saves none. A new
+   * thread's offsets count in the text at `at` too. */
+  commentsApply: (id: string, ops: CommentOp[], at: string) =>
+    invoke<CommentsView>("comments_apply", { id, ops, at }),
 
   functions: () => invoke<FunctionInfo[]>("engine_functions"),
   render: (source: string, doctype?: string) =>

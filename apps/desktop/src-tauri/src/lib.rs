@@ -1423,6 +1423,23 @@ async fn code_read(b: B<'_>, id: String) -> CmdResult<qn_core::CodeView> {
 async fn code_apply(b: B<'_>, id: String, ops: Vec<qn_core::CodeOp>) -> CmdResult<NoteSummary> {
     blocking(&b, move |b| b.code_apply(&id, ops)).await
 }
+/// Text note `id`'s comments (phase 17): threads pinned to its words, in
+/// reading order, each with its replies, placed in the text at version `at`.
+#[tauri::command]
+async fn comments_read(b: B<'_>, id: String, at: String) -> CmdResult<qn_core::CommentsView> {
+    blocking(&b, move |b| b.comments_read(&id, &at)).await
+}
+/// Saves changes to text note `id`'s comments as one change, tells sync to push, and
+/// gives the comments back as they now stand.
+#[tauri::command]
+async fn comments_apply(
+    b: B<'_>,
+    id: String,
+    ops: Vec<qn_core::CommentOp>,
+    at: String,
+) -> CmdResult<qn_core::CommentsView> {
+    blocking(&b, move |b| b.comments_apply(&id, ops, &at)).await
+}
 /// What the sync screen shows: on or off, the server, the connection state and its
 /// error, this vault's share code and fingerprint, and whether the account was closed.
 #[tauri::command]
@@ -1885,6 +1902,8 @@ pub fn run() {
             manuscript_compare,
             code_read,
             code_apply,
+            comments_read,
+            comments_apply,
             engine_functions,
             engine_render,
             sync_info,
