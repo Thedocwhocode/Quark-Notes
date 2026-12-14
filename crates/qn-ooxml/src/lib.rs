@@ -121,18 +121,32 @@ pub fn read_stored(z: &[u8]) -> Option<Vec<(String, Vec<u8>)>> {
     let mut at = usize::try_from(u32_at(end + 16)?).ok()?;
     let mut out = Vec::with_capacity(count);
     for _ in 0..count {
-        (u32_at(at)? == 0x0201_4b50).then_some(())?;
+        (u32_at(at)? == 0x0201_4b50 && u16_at(at + 10)? == 0).then_some(())?;
         let name_len = u16_at(at + 28)?;
         let local = usize::try_from(u32_at(at + 42)?).ok()?;
-        let name = String::from_utf8(z.get(at + 46..at + 46 + name_len)?.to_vec()).ok()?;
-        (u32_at(local)? == 0x0403_4b50 && u16_at(local + 8)? == 0).then_some(())?;
-        let size = usize::try_from(u32_at(local + 18)?).ok()?;
-        let start = local + 30 + u16_at(local + 26)?;
-        let data = z.get(start..start + size)?.to_vec();
-        let crc = u32_at(local + 14)?;
-        (crc32(&data) == crc && u32_at(at + 16)? == crc).then_some(())?;
+        let name_bytes = z.get(at + 46..at + 46 + name_len)?;
+        let name = String::from_utf8(name_bytes.to_vec()).ok()?;
+        let crc = u32_at(at + 16)?;
+        let size = u32_at(at + 24)?;
+        // The local header must say the same as the central entry: stored,
+        // the same CRC, both sizes equal (nothing is compressed), the same
+        // name.
+        let agrees = u32_at(local)? == 0x0403_4b50
+            && u16_at(local + 8)? == 0
+            && u32_at(local + 14)? == crc
+            && u32_at(at + 20)? == size
+            && u32_at(local + 18)? == size
+            && u32_at(local + 22)? == size
+            && u16_at(local + 26)? == name_len
+            && z.get(local + 30..local + 30 + name_len)? == name_bytes;
+        agrees.then_some(())?;
+        let start = local + 30 + name_len + u16_at(local + 28)?;
+        let data = z
+            .get(start..start.checked_add(usize::try_from(size).ok()?)?)?
+            .to_vec();
+        (crc32(&data) == crc).then_some(())?;
         out.push((name, data));
-        at += 46 + name_len;
+        at += 46 + name_len + u16_at(at + 30)? + u16_at(at + 32)?;
     }
     Some(out)
 }
@@ -167,6 +181,27 @@ mod tests {
         assert!(read_stored(&bad).is_none());
         assert!(read_stored(&z[..z.len() - 1]).is_none());
         assert!(read_stored(b"").is_none());
+    }
+
+    #[test]
+    fn a_central_entry_that_disagrees_with_its_local_header_is_refused() {
+        let files: [(&str, &[u8]); 2] = [("a.xml", b"<a/>"), ("b.xml", b"<b/>")];
+        let z = zip_stored(&files);
+        let central = z.len() - 22 - 2 * (46 + "a.xml".len());
+        assert_eq!(&z[central..central + 4], &[0x50, 0x4b, 1, 2]);
+        // The central entry says the first file is empty; its local header
+        // still holds the bytes.
+        let mut sizes = z.clone();
+        sizes[central + 20..central + 28].fill(0);
+        assert!(read_stored(&sizes).is_none());
+        // The local header names another file of the same length.
+        let mut renamed = z.clone();
+        renamed[30] = b'x';
+        assert!(read_stored(&renamed).is_none());
+        // Marked compressed in the central entry only.
+        let mut method = z;
+        method[central + 10] = 8;
+        assert!(read_stored(&method).is_none());
     }
 
     #[test]

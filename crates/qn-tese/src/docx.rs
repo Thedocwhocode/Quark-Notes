@@ -24,6 +24,7 @@
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
+use std::ops::Range;
 
 use qn_ooxml::escape;
 use serde_json::Value;
@@ -38,6 +39,22 @@ use crate::tree::{
 /// The width of the text on an A4 page with the margins of the rules
 /// (21 cm less 3 cm and 2 cm), in twentieths of a point.
 const TEXT_WIDTH: u32 = 9071;
+/// The most columns a Word table may have.
+const WORD_COLUMNS: usize = 63;
+
+/// The styles of the five heading levels, which the summary lists.
+const HEADINGS: [&str; 5] = ["Heading1", "Heading2", "Heading3", "Heading4", "Heading5"];
+
+/// The same five looks with no outline level, for the headings of the
+/// pre-textual parts, which stay out of the summary.
+const PLAIN_HEADINGS: [&str; 5] = ["Titulo1", "Titulo2", "Titulo3", "Titulo4", "Titulo5"];
+
+/// The letters of each heading level, as the rules set them.
+const HEADING_LOOKS: [&str; 5] = ["<w:b/><w:caps/>", "<w:caps/>", "<w:b/>", "", "<w:i/>"];
+
+/// The bookmark at the very end of the text: the total of pages is the
+/// page it falls on.
+const END_MARK: &str = "_qnFim";
 /// Half of it: where the nature block and the dedication start.
 const HALF: u32 = 4536;
 /// The marks around a reference's number until every number is known: a
@@ -429,6 +446,7 @@ impl<'a> Writer<'a> {
         }
         self.paragraph(&mut out, &mut runs);
         move_page_breaks(&mut out);
+        separate_tables(&mut out);
         out
     }
 
@@ -474,8 +492,9 @@ impl<'a> Writer<'a> {
                     code: true,
                     ..Look::default()
                 };
-                let body = vec![Block::P(Para::new("Codigo", run(text, code)))];
-                self.figure(c, body, "Código", depth)
+                self.figure(c, "Código", depth, |_| {
+                    vec![Block::P(Para::new("Codigo", run(text, code)))]
+                })
             }
             "MathBlock" => {
                 let tex = c.get("tex").and_then(Value::as_str).unwrap_or("");
@@ -499,14 +518,10 @@ impl<'a> Writer<'a> {
                 }
                 vec![Block::P(Para::new("Equacao", runs))]
             }
-            "Figure" => {
-                let body = self.contained_blocks(c.get("content").unwrap_or(&tree::NULL), depth);
-                self.figure(c, body, "Figura", depth)
-            }
-            "Table" => {
-                let table = self.table(c, depth);
-                self.figure(c, vec![Block::Table(table)], "Tabela", depth)
-            }
+            "Figure" => self.figure(c, "Figura", depth, |w| {
+                w.contained_blocks(c.get("content").unwrap_or(&tree::NULL), depth)
+            }),
+            "Table" => self.figure(c, "Tabela", depth, |w| w.table(c, depth)),
             "List" => self.list(c, depth),
             "Quote" => {
                 let outer = std::mem::replace(&mut self.style, "CitacaoLonga");
@@ -551,8 +566,11 @@ impl<'a> Writer<'a> {
     fn titled(&mut self, level: u64, title: &str, body: String, label: Option<&str>) -> Vec<Block> {
         // `level` is 1 to 5, so the index is in range.
         let index = usize::try_from(level.clamp(1, MAX_LEVEL)).unwrap_or(1) - 1;
-        let style = ["Heading1", "Heading2", "Heading3", "Heading4", "Heading5"][index];
         if !self.numbered {
+            // A look-alike style with no outline level: the summary field
+            // gathers the Heading styles by name (`\o`), whatever level a
+            // paragraph sets for itself.
+            let style = PLAIN_HEADINGS[index];
             let runs = match label {
                 Some(label) => {
                     let name = self.mark_name(Some(label));
@@ -578,15 +596,23 @@ impl<'a> Writer<'a> {
             text: format!("{number} {title}"),
             mark: name,
         });
-        vec![Block::P(Para::new(style, runs))]
+        vec![Block::P(Para::new(HEADINGS[index], runs))]
     }
 
-    /// `body` as a numbered figure of `word` ("Figura", "Tabela",
-    /// "Código") when the node has a caption: the caption on top, in the
-    /// look of the rules; as it is otherwise.
-    fn figure(&mut self, c: &Value, body: Vec<Block>, word: &str, depth: usize) -> Vec<Block> {
+    /// The blocks `body` writes as a numbered figure of `word` ("Figura",
+    /// "Tabela", "Código") when the node has a caption: the caption on top,
+    /// in the look of the rules; as they are otherwise. The caption takes
+    /// its number before `body` is written, so a captioned figure inside
+    /// another comes after it, in the order Word counts them.
+    fn figure(
+        &mut self,
+        c: &Value,
+        word: &str,
+        depth: usize,
+        body: impl FnOnce(&mut Self) -> Vec<Block>,
+    ) -> Vec<Block> {
         let Some(given) = caption(c) else {
-            return body;
+            return body(self);
         };
         let n = match word {
             "Figura" => {
@@ -633,22 +659,38 @@ impl<'a> Writer<'a> {
             keep_next: true,
             ..Para::new("Legenda", runs)
         })];
-        out.extend(body);
+        out.extend(body(self));
         out
     }
 
     /// A table: a line above, one under the header row and one at the end,
     /// and nothing else (the way ABNT tables are drawn); each column
     /// aligned as the note says.
-    fn table(&mut self, c: &Value, depth: usize) -> String {
+    fn table(&mut self, c: &Value, depth: usize) -> Vec<Block> {
         let shape = TableShape::of(c);
-        let columns = u32::try_from(shape.columns).unwrap_or(1);
+        // Word takes at most 63 columns: a wider table goes as parts of
+        // equal width, one under the other, each with the header's part,
+        // so no cell is lost.
+        let parts = shape.columns.div_ceil(WORD_COLUMNS);
+        let per = shape.columns.div_ceil(parts);
+        (0..shape.columns)
+            .step_by(per)
+            .map(|from| {
+                let to = (from + per).min(shape.columns);
+                Block::Table(self.table_part(&shape, from..to, depth))
+            })
+            .collect()
+    }
+
+    /// The columns `cols` of the table `shape` as one Word table.
+    fn table_part(&mut self, shape: &TableShape, cols: Range<usize>, depth: usize) -> String {
+        let columns = u32::try_from(cols.len()).unwrap_or(1).max(1);
         let width = TEXT_WIDTH / columns;
         let line = r#"w:val="single" w:sz="8" w:space="0" w:color="000000""#;
         let mut out = format!(
             r#"<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:jc w:val="center"/><w:tblBorders><w:top {line}/><w:bottom {line}/></w:tblBorders><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>"#
         );
-        for _ in 0..shape.columns {
+        for _ in cols.clone() {
             let _ = write!(out, r#"<w:gridCol w:w="{width}"/>"#);
         }
         out.push_str("</w:tblGrid>");
@@ -661,7 +703,7 @@ impl<'a> Writer<'a> {
             if header {
                 out.push_str("<w:trPr><w:tblHeader/></w:trPr>");
             }
-            for i in 0..shape.columns {
+            for i in cols.clone() {
                 let look = Look {
                     bold: header,
                     ..Look::default()
@@ -845,7 +887,10 @@ impl<'a> Writer<'a> {
             }
             "TotalPages" => {
                 self.ink = true;
-                field("NUMPAGES", "1", look)
+                // The number shown on the last page, as the PDF gives it
+                // (the count restarts at the title page); NUMPAGES would
+                // count the cover and every unnumbered page too.
+                field(&format!("PAGEREF {END_MARK}"), "1", look)
             }
             "Element" => {
                 let c = c.unwrap_or(&Value::Null);
@@ -915,6 +960,23 @@ impl Book {
     fn add(&mut self, blocks: impl IntoIterator<Item = Block>) {
         if let Some((_, _, body)) = self.sections.last_mut() {
             body.extend(blocks);
+        }
+    }
+
+    /// Puts `mark` (an empty bookmark) at the end of the last paragraph
+    /// with text, so a reference to it gives the last page without adding
+    /// a line that could spill onto a page of its own.
+    fn mark_end(&mut self, mark: &str) {
+        let Some((_, _, blocks)) = self.sections.last_mut() else {
+            return;
+        };
+        let last = blocks.iter_mut().rev().find_map(|b| match b {
+            Block::P(p) if !p.runs.is_empty() => Some(p),
+            _ => None,
+        });
+        match last {
+            Some(p) => p.runs.push_str(mark),
+            None => blocks.push(Block::P(Para::new("", mark.to_owned()))),
         }
     }
 
@@ -1015,6 +1077,23 @@ fn move_page_breaks(blocks: &mut Vec<Block>) {
         {
             next.page_before = true;
             out.pop();
+        }
+        out.push(block);
+    }
+    *blocks = out;
+}
+
+/// Puts a small empty paragraph between two tables that would otherwise
+/// touch: Word joins tables with nothing between them into one.
+fn separate_tables(blocks: &mut Vec<Block>) {
+    let touching = |pair: &[Block]| matches!(pair, [Block::Table(_), Block::Table(_)]);
+    if !blocks.windows(2).any(touching) {
+        return;
+    }
+    let mut out: Vec<Block> = Vec::with_capacity(blocks.len() + 1);
+    for block in blocks.drain(..) {
+        if matches!(block, Block::Table(_)) && matches!(out.last(), Some(Block::Table(_))) {
+            out.push(Block::P(Para::new("TabelaTexto", String::new())));
         }
         out.push(block);
     }
@@ -1323,6 +1402,8 @@ pub fn build(
         blocks.extend(contents("TOC \\o \"1-5\" \\h \\z \\u", &summary));
     }
 
+    let end = writer.bookmarked(END_MARK, "");
+    book.mark_end(&end);
     let title = details.shown_title();
     let body = writer.resolve(&book.body());
     let document = format!(
@@ -1455,12 +1536,25 @@ fn numbering(ordered: &[(usize, u64)]) -> String {
 fn styles(font: &str) -> String {
     let font = escape(font);
     // (id, name, paragraph properties, run properties)
-    let defs: Vec<(&str, &str, String, &str)> = vec![
-        ("Heading1", "heading 1", heading_ppr(true, 0), "<w:b/><w:caps/>"),
-        ("Heading2", "heading 2", heading_ppr(false, 1), "<w:caps/>"),
-        ("Heading3", "heading 3", heading_ppr(false, 2), "<w:b/>"),
-        ("Heading4", "heading 4", heading_ppr(false, 3), ""),
-        ("Heading5", "heading 5", heading_ppr(false, 4), "<w:i/>"),
+    let mut defs: Vec<(&str, String, String, &str)> = Vec::new();
+    for (level, (id, plain)) in (0u8..).zip(HEADINGS.iter().zip(PLAIN_HEADINGS)) {
+        let look = HEADING_LOOKS[usize::from(level)];
+        let first = level == 0;
+        let shown = level + 1;
+        defs.push((
+            id,
+            format!("heading {shown}"),
+            heading_ppr(first, Some(level)),
+            look,
+        ));
+        defs.push((
+            plain,
+            format!("Título {shown} fora do sumário"),
+            heading_ppr(first, None),
+            look,
+        ));
+    }
+    let others: Vec<(&str, &str, String, &str)> = vec![
         (
             "TituloParte",
             "Título de parte",
@@ -1551,6 +1645,11 @@ fn styles(font: &str) -> String {
         ("TOC4", "toc 4", toc_ppr(), ""),
         ("TOC5", "toc 5", toc_ppr(), ""),
     ];
+    defs.extend(
+        others
+            .into_iter()
+            .map(|(id, name, ppr, rpr)| (id, name.to_owned(), ppr, rpr)),
+    );
     let mut out = format!(
         r#"{HEAD}<w:styles xmlns:w="{W}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="{font}" w:hAnsi="{font}" w:cs="{font}" w:eastAsia="{font}"/><w:sz w:val="24"/><w:szCs w:val="24"/><w:lang w:val="pt-BR"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="0" w:line="360" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/><w:pPr><w:ind w:firstLine="709"/><w:jc w:val="both"/></w:pPr></w:style>"#
     );
@@ -1570,12 +1669,13 @@ fn styles(font: &str) -> String {
 }
 
 /// A heading's paragraph properties: kept with what follows, left
-/// aligned, no indent, outline `level` for the summary; the first level
-/// starts a new page.
-fn heading_ppr(new_page: bool, level: u8) -> String {
+/// aligned, no indent, outline `level` for the summary (none for a
+/// heading kept out of it); the first level starts a new page.
+fn heading_ppr(new_page: bool, level: Option<u8>) -> String {
     let page = if new_page { "<w:pageBreakBefore/>" } else { "" };
+    let outline = level.map_or(String::new(), |l| format!(r#"<w:outlineLvl w:val="{l}"/>"#));
     format!(
-        r#"<w:keepNext/>{page}<w:spacing w:before="360" w:after="360"/><w:ind w:firstLine="0"/><w:jc w:val="left"/><w:outlineLvl w:val="{level}"/>"#
+        r#"<w:keepNext/>{page}<w:spacing w:before="360" w:after="360"/><w:ind w:firstLine="0"/><w:jc w:val="left"/>{outline}"#
     )
 }
 
@@ -1591,7 +1691,7 @@ fn toc_ppr() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fixture::{self, chapter_section, para, silva_marks, table_quote_list};
+    use crate::fixture::{self, chapter_section, para, section, silva_marks, table_quote_list};
     use serde_json::json;
 
     /// The shared details, with characters XML must escape.
@@ -1826,6 +1926,142 @@ mod tests {
         assert!(paragraph_with(doc, "Depois da quebra.").contains("<w:pageBreakBefore/>"));
         // A caption opening a list item is not numbered; a marker is.
         assert!(!paragraph_with(doc, "Na lista").contains("<w:numPr>"));
+    }
+
+    #[test]
+    fn a_figure_inside_another_is_numbered_after_it() {
+        let inner = json!({"t": "Figure", "c": {"caption": [{"t": "Text", "c": "Dentro"}],
+            "content": [{"t": "Para", "c": {"content": [{"t": "Text", "c": "x"}]}}]}});
+        let body = json!([{"t": "Figure", "c": {"caption": [{"t": "Text", "c": "Fora"}],
+            "content": [inner]}}]);
+        let doc = chapter_doc(&details(), &body);
+        // The list of illustrations and the captions both count in
+        // document order, as Word does when it updates the fields.
+        assert!(at(&doc, "Figura 1 – Fora") < at(&doc, "Figura 2 – Dentro"));
+        assert!(!doc.contains("Figura 1 – Dentro"));
+    }
+
+    /// The value of `attr` in the first `<tag .../>` of `xml`.
+    fn attr_of<'x>(xml: &'x str, tag: &str) -> Option<&'x str> {
+        let at = xml.find(&format!("<{tag} w:val=\""))? + tag.len() + 9;
+        xml[at..].split('"').next()
+    }
+
+    /// The text of the paragraphs Word gathers when it refreshes the
+    /// summary field `TOC \o "1-5" \u`: those in a Heading 1–5 style,
+    /// and those whose outline level (their own, or else their style's)
+    /// is 0 to 8.
+    fn summary_picks(doc: &str, styles: &str) -> Vec<String> {
+        let style_outline = |id: &str| {
+            let start = styles.find(&format!(r#"w:styleId="{id}""#))?;
+            let def = styles[start..].split("</w:style>").next()?;
+            attr_of(def, "w:outlineLvl")
+        };
+        doc.split("<w:p>")
+            .skip(1)
+            .filter_map(|p| p.split("</w:p>").next())
+            .filter(|p| {
+                let style = attr_of(p, "w:pStyle").unwrap_or("");
+                let by_name = HEADINGS.contains(&style);
+                let level = attr_of(p, "w:outlineLvl").or_else(|| style_outline(style));
+                by_name || level.is_some_and(|l| l != "9")
+            })
+            .map(|p| {
+                p.split("</w:t>")
+                    .filter_map(|t| t.rfind("<w:t").and_then(|at| t[at..].split_once('>')))
+                    .map(|(_, text)| text)
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_summary_field_leaves_out_the_pre_textual_headings() {
+        let t = |text: &str| json!({"t": "Text", "c": text});
+        let resumo = json!([
+            {"t": "Para", "c": {"content": [t("Um resumo.")]}},
+            {"t": "Heading", "c": {"level": 1, "content": [t("Contexto")]}},
+            {"t": "Para", "c": {"content": [t("Mais resumo.")]}},
+        ]);
+        let chapter = json!([{"t": "Heading", "c": {"level": 1, "content": [t("Método")]}}]);
+        let sections = [
+            section(Role::Resumo, "Resumo", 0, &resumo),
+            chapter_section(&chapter),
+        ];
+        let reference = vec![Styled {
+            text: "SILVA, A. Obra. 2020.".into(),
+            ..Styled::default()
+        }];
+        let built = build(&details(), &sections, &HashMap::new(), &[reference]);
+        let mut files = parts(&built);
+        let doc = files.remove("word/document.xml").expect("a document");
+        let styles = files.remove("word/styles.xml").expect("styles");
+        assert!(doc.contains(r#" TOC \o &quot;1-5&quot; \h \z \u "#));
+        assert!(doc.contains(">Contexto<"));
+        let picked = summary_picks(&doc, &styles);
+        assert!(picked.iter().any(|p| p.ends_with("Método")), "{picked:?}");
+        assert!(picked.iter().any(|p| p == "REFERÊNCIAS"), "{picked:?}");
+        assert!(
+            !picked
+                .iter()
+                .any(|p| p.contains("Contexto") || p == "RESUMO"),
+            "{picked:?}"
+        );
+    }
+
+    #[test]
+    fn the_total_of_pages_is_the_number_of_the_last_page() {
+        let t = |text: &str| json!({"t": "Text", "c": text});
+        let body = json!([
+            {"t": "Para", "c": {"content": [t("página "), {"t": "CurrentPage"}, t(" de "), {"t": "TotalPages"}]}},
+            {"t": "Para", "c": {"content": [t("Fim do texto.")]}},
+        ]);
+        let doc = chapter_doc(&details(), &body);
+        // NUMPAGES would count the cover and the unnumbered pages.
+        assert!(!doc.contains("NUMPAGES"));
+        assert!(doc.contains(" PAGEREF _qnFim "));
+        assert_eq!(doc.matches(r#"w:name="_qnFim""#).count(), 1);
+        // The mark sits in the last paragraph with text, adding none.
+        let mark = doc.find(r#"w:name="_qnFim""#).unwrap_or(0);
+        let last_text = doc.rfind("</w:t>").unwrap_or(0);
+        assert_eq!(doc[..mark].rfind("<w:p>"), doc[..last_text].rfind("<w:p>"));
+        assert!(mark > last_text);
+    }
+
+    #[test]
+    fn tables_never_touch_and_a_wide_one_keeps_every_cell() {
+        let cell = |t: String| json!([{"t": "Text", "c": t}]);
+        let table = |n: usize, tag: &str| {
+            json!({"t": "Table", "c": {"aligns": [],
+                "head": (0..n).map(|i| cell(format!("h{i}"))).collect::<Vec<_>>(),
+                "rows": [(0..n).map(|i| cell(format!("{tag}{i}"))).collect::<Vec<_>>()]}})
+        };
+        let body = json!([table(2, "a"), table(2, "b"), table(64, "w")]);
+        let doc = chapter_doc(&details(), &body);
+        // Word joins tables with nothing between them.
+        assert!(!doc.contains("</w:tbl><w:tbl>"));
+        // 64 columns go as two tables of 32 (Word takes 63 at most), with
+        // every cell kept.
+        // Body tables span the text width; the pre-textual frame does not.
+        assert_eq!(
+            doc.matches(r#"<w:tblW w:w="5000" w:type="pct"/>"#).count(),
+            4
+        );
+        let widest = doc
+            .split("<w:tblGrid>")
+            .skip(1)
+            .map(|t| {
+                t.split("</w:tblGrid>")
+                    .next()
+                    .unwrap_or("")
+                    .matches("<w:gridCol")
+                    .count()
+            })
+            .max();
+        assert_eq!(widest, Some(32));
+        for i in 0..64 {
+            assert!(doc.contains(&format!(">w{i}<")), "w{i} lost");
+        }
     }
 
     #[test]

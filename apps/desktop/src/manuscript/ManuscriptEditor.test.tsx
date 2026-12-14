@@ -450,7 +450,9 @@ describe("manuscript note editor", () => {
     type(dialog, "Nome da versão", " Enviada ao orientador\t");
     fireEvent.click(within(dialog).getByShadowRole("button", { name: "Guardar" }));
     await waitFor(() => expect(manuscriptSaveVersion).toHaveBeenCalledWith("m1", expect.stringMatching(/^[a-z0-9]{12}$/), "Enviada ao orientador"));
-    await waitFor(() => expect(manuscriptRead).toHaveBeenCalledTimes(2));
+    // Read on opening, before saving (to check the chapters the vault
+    // holds) and once more after.
+    await waitFor(() => expect(manuscriptRead).toHaveBeenCalledTimes(3));
     expect(await screen.findByShadowText(/A versão foi guardada sem 1 seção/)).toBeTruthy();
     await waitFor(() => expect(screen.queryByShadowRole("dialog", { name: "Guardar versão" })).toBeNull());
   });
@@ -504,6 +506,21 @@ describe("manuscript note editor", () => {
     expect(noteSaves.refused("n1")).toBe(false);
     fireEvent.click(within(dialog).getByShadowRole("button", { name: "Guardar" }));
     await waitFor(() => expect(manuscriptSaveVersion).toHaveBeenCalled());
+  });
+
+  it("checks the chapters the vault holds at export, not only the ones on screen", async () => {
+    const manuscriptDocx = vi.fn(() =>
+      Promise.resolve({ path: "/tmp/Tese.docx", skipped: 0, imagesLeftOut: 0, unknownKeys: [], sharedKeys: [], formatError: null, fontFound: true, sectionErrors: [], equationsAsText: 0 }),
+    );
+    // Another device added chapter n9, whose typing here was refused; the
+    // view on screen was drawn before, without it.
+    const later = { ...THESIS, sections: [...THESIS.sections, { ...THESIS.sections[0], id: "s9", note: "n9", title: "Novo" }] };
+    const manuscriptRead = vi.fn().mockResolvedValueOnce(THESIS).mockResolvedValue(later);
+    noteSaves.refuse("n9");
+    show({ manuscriptDocx, manuscriptRead });
+    await press("Exportar DOCX");
+    expect(await screen.findByShadowText(/Uma alteração num capítulo não foi salva/)).toBeTruthy();
+    expect(manuscriptDocx).not.toHaveBeenCalled();
   });
 
   it("keeps no version while a change on screen is refused", async () => {

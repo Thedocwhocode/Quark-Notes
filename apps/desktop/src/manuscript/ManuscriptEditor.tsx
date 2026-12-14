@@ -132,10 +132,18 @@ export function ManuscriptEditor({
   /** Resolves once every change on screen is stored and every chapter's
    * typing has landed (an editor closed mid-save included): null, or why
    * the text cannot be put together now (a change refused here, or in a
-   * chapter, not yet acknowledged). */
+   * chapter, not yet acknowledged). The chapters checked are the ones on
+   * screen and the ones the vault holds now, which the export reads: a
+   * chapter another device added since this view was drawn counts too. */
   const stored = async (): Promise<string | null> => {
     if (!(await flush())) return t("manuscript:export_refused");
-    const chapters = [...have];
+    let now: ManuscriptView;
+    try {
+      now = await api.manuscriptRead(noteId);
+    } catch (e) {
+      return errorText(e);
+    }
+    const chapters = [...new Set([...have, ...now.sections.map((s) => s.note)])];
     await Promise.all(chapters.map((n) => noteSaves.settle(n)));
     const left = chapters.filter((n) => noteSaves.refused(n)).length;
     return left > 0 ? t("manuscript:chapter_refused_block", { count: left }) : null;

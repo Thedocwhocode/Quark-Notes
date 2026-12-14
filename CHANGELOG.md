@@ -24,6 +24,7 @@ com os nomes dos arquivos e das funções. Cada correção tem um teste que falh
 - As fórmulas entram como o texto LaTeX que você escreveu, centralizadas e numeradas; o aviso diz quantas, para refazer no editor de equações do Word se quiser vê-las desenhadas.
 - As imagens ainda ficam de fora, como no PDF: no lugar de cada uma há um aviso com a descrição, e o aviso depois de exportar conta quantas.
 - O arquivo diz qual letra usar (Times New Roman ou Arial) e quem abre o arquivo a procura no próprio computador; nada é composto no app.
+- Uma tabela com mais de 63 colunas, o máximo que o Word aceita, sai em partes, na ordem das colunas, uma abaixo da outra, com todas as células.
 - Nenhuma dependência nova: o .docx é escrito pelo próprio app, como XML num zip sem compressão.
 
 ### Adicionado
@@ -33,6 +34,7 @@ com os nomes dos arquivos e das funções. Cada correção tem um teste que falh
 - `crates/qn-tese/src/abnt.rs`: a ordem da norma separada do formato, para os dois escritores: `prepare` (ordem das partes, rótulos, letras de apêndices e anexos), `Shape`, `Prepared`, `Piece` e `pieces`, e `Details::shown_title`, `shown_nature`, `examiners`. A fonte Typst gerada continua idêntica byte a byte. `tree.rs`: `code_lang`, `caption`, `check_mark`, `Align`, `TableShape` e `Tag`, partilhados pelos dois; `Notes::equations_as_text`.
 - Desktop: comando `manuscript_docx`; `Backend::thesis_read` lê as seções e as citações uma vez para os dois formatos (`ThesisRead`); `ThesisSaved` ganha `equations_as_text`. 1 teste em `src-tauri/tests/backend.rs` (o mesmo manuscrito em PDF e em DOCX, com os mesmos avisos).
 - Janela: botão "Exportar DOCX" em `ManuscriptEditor.tsx`, `ThesisNotices` (antes `PdfNotices`) com as frases de cada formato e o aviso dos campos; ícone `article`. Frases nos quatro idiomas. 1 teste do editor.
+- Revisão do CodeRabbit: "Exportar DOCX" confere os capítulos que o cofre guarda na hora, não só os que estão na tela; `read_stored` confere o cabeçalho local de cada arquivo contra o central (nome, método, tamanhos, CRC); a legenda de uma figura recebe o número antes do que vai dentro dela; tabelas largas saem em partes (`WORD_COLUMNS`) e duas tabelas seguidas ganham um parágrafo entre elas (`separate_tables`), que o Word as juntaria; o total de páginas é um `PAGEREF` ao marcador do fim do texto (`END_MARK`), o número da última página como no PDF; os títulos das partes pré-textuais usam estilos iguais sem nível de tópico (`PLAIN_HEADINGS`), que o campo do sumário não recolhe. Um teste para cada um.
 - Código repetido juntado (o portão de duplicação volta à linha de base): `escape_markup` passa do `qn-cite` para o `qn-ooxml` (o `qn-cite` reexporta); `downloads()` no `lib.rs` do desktop serve aos nove comandos que gravam em Downloads; `tree.rs` ganha `kind_and_content`, `inline_items`, `link_href` e `image_alt`, usados pelos dois escritores; `crates/qn-tese/src/fixture.rs` (só nos testes) monta os dados de exemplo dos testes do PDF e do DOCX.
 
 ## [v0.9.95] - 2026-12-13
