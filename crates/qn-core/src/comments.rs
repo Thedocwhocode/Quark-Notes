@@ -182,6 +182,11 @@ struct Model {
     /// Replies whose thread was removed, on another device while they
     /// were written: never shown, and removed at the next change.
     orphans: Vec<String>,
+    /// Ids that hold some field but are neither whole nor removed: a
+    /// damaged entry, or a reply whose words a read-only copy forgot (see
+    /// `Workspace::comment_orphan_keys`). Never shown, but their ids stay
+    /// taken, so a new comment never mixes its fields with theirs.
+    taken: HashSet<String>,
 }
 
 impl Model {
@@ -233,8 +238,13 @@ impl Model {
             let whole = !c.by.is_empty()
                 && has_text.contains(&id)
                 && (c.anchor.is_some() != c.parent.is_some());
-            if whole && !m.gone.contains(&id) {
+            if m.gone.contains(&id) {
+                continue;
+            }
+            if whole {
                 m.comments.insert(id, c);
+            } else {
+                m.taken.insert(id);
             }
         }
         // A reply written while its thread was being removed elsewhere
@@ -356,11 +366,12 @@ impl Model {
     /// count.
     fn check_new(&self, id: &str, text: &str) -> Result<()> {
         check_text(text)?;
-        let count = self.comments.len() + self.gone.len();
+        let count = self.comments.len() + self.gone.len() + self.taken.len();
+        let live = self.comments.contains_key(id) || self.taken.contains(id);
         check_new_item(
             "comments",
             id,
-            (self.comments.contains_key(id), self.gone.contains(id)),
+            (live, self.gone.contains(id)),
             (count, MAX_COMMENTS),
             "comments",
         )
@@ -604,7 +615,9 @@ impl Workspace {
     /// cannot write their removal ([`Workspace::bury_comment_orphans`]),
     /// so its scrub forgets their words in this copy instead (see
     /// `Workspace::scrub_note_history`): they were never shown, and nothing
-    /// is sent. Empty for any other kind of note.
+    /// is sent. The link to the removed thread (`re`, no words) is kept, so
+    /// the reply's id stays taken (`Model::taken`) should this copy be
+    /// allowed to write later. Empty for any other kind of note.
     pub(crate) fn comment_orphan_keys(&mut self, id: &str) -> Result<HashSet<String>> {
         if self.ensure_kind(id, NoteKind::Doc).is_err() {
             return Ok(HashSet::new());
@@ -613,7 +626,12 @@ impl Workspace {
         Ok(model
             .orphans
             .iter()
-            .flat_map(|o| FIELDS.iter().map(move |f| format!("rc:{o}:{f}")))
+            .flat_map(|o| {
+                FIELDS
+                    .iter()
+                    .filter(|f| **f != "re")
+                    .map(move |f| format!("rc:{o}:{f}"))
+            })
             .collect())
     }
 }
@@ -967,6 +985,26 @@ mod tests {
         assert_eq!(ws.doc(&id).unwrap().text(), text);
         let at = ws.doc(&id).unwrap().version_token();
         assert!(ws.comments_read(&id, &at).unwrap().threads.is_empty());
+        // Allowed to write later, this copy still holds the reply's id as
+        // taken: a new comment cannot reuse it, as a thread or as a reply.
+        ws.store.set_shared_role(&id, "editor").unwrap();
+        let used = |r: Result<CommentsView>| matches!(&r, Err(CoreError::Invalid(why)) if why.contains("already used"));
+        let thread = |id: &str| CommentOp::Comment {
+            seen: None,
+            id: id.into(),
+            from: 0,
+            to: 5,
+            text: "nova".into(),
+        };
+        assert!(used(ws.comments_apply(&id, vec![thread("c2")], &at)));
+        ws.comments_apply(&id, vec![thread("c3")], &at).unwrap();
+        let at = ws.doc(&id).unwrap().version_token();
+        assert!(used(ws.comments_apply(
+            &id,
+            vec![reply("c2", "c3", "oi")],
+            &at
+        )));
+        assert!(!crate::history::tests::stored_history(&ws, &id).contains("RESPOSTASECRETA"));
     }
 
     #[test]
