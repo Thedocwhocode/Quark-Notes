@@ -159,6 +159,28 @@ fn a_reply_too_deep_to_read_is_a_protocol_error_at_once_not_a_timeout() {
 }
 
 #[test]
+fn a_broken_reply_that_names_no_request_is_a_protocol_error_and_a_new_engine() {
+    // Not JSON, so its id cannot be read: no call is guessed at, every
+    // waiting one fails now, and the next call starts a new engine (this
+    // fake answers each start the same way, so it fails fast again).
+    let dir = tempfile::tempdir().unwrap();
+    let e = answering(
+        &dir,
+        "broken",
+        "{\\\"id\\\":$id,\\\"ok\\\":true,\\\"nodes\\\":[}",
+    );
+    for _ in 0..2 {
+        let started = std::time::Instant::now();
+        let r = e.tree(&RenderRequest::default());
+        assert!(
+            matches!(&r, Err(EngineError::Protocol(m)) if m.contains("names no request")),
+            "{r:?}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+}
+
+#[test]
 fn a_tree_deeper_than_serde_default_is_read_whole() {
     // 1000 levels: past serde_json's own limit of 128, under the client's cap.
     let deep = format!("{}1{}", "[".repeat(1000), "]".repeat(1000));

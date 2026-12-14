@@ -162,6 +162,16 @@ describe("compareRows", () => {
     expect(mergeThesis(now, details)).toEqual(details);
   });
 
+  it("takes an empty kind and \"tese\" as the same stored default, as the vault does", () => {
+    const opened = { ...NO_THESIS, author: "Ana", kind: "" as const };
+    // Another device chose "dissertacao"; here the kind went to "tcc" and back to "tese".
+    const now = { ...opened, kind: "dissertacao" as const };
+    const details = { ...opened, author: "Ana Lima", kind: "tese" as const };
+    expect(mergeThesis(now, details, opened)).toEqual({ ...now, author: "Ana Lima" });
+    // A real change of kind still goes in.
+    expect(mergeThesis(now, { ...details, kind: "tcc" }, opened).kind).toBe("tcc");
+  });
+
   it("keeps a list the dialog left alone as it was, semicolons and all", () => {
     const opened = { ...NO_THESIS, keywords: ["a;b", "c"] };
     const form = { ...thesisForm(opened), author: "Ana" };

@@ -75,6 +75,12 @@ export function applyOp(v: ManuscriptView, op: ManuscriptOp): ManuscriptView {
   }
 }
 
+/** A thesis field as the vault stores it, for comparing two values: an
+ * empty kind and "tese" are the same stored default. */
+function storedThesis(details: ThesisDetails, key: keyof ThesisDetails): string {
+  return JSON.stringify(key === "kind" ? details.kind || "tese" : details[key]);
+}
+
 /** `now` with the fields of `details` that differ from `before` (all of
  * them without a `before`), as the vault applies a thesis change: a field
  * the dialog did not touch keeps what another device wrote meanwhile. */
@@ -82,7 +88,7 @@ export function mergeThesis(now: ThesisDetails, details: ThesisDetails, before?:
   if (!before) return details;
   const merged: ThesisDetails = { ...now };
   for (const key of Object.keys(details) as (keyof ThesisDetails)[]) {
-    if (JSON.stringify(details[key]) !== JSON.stringify(before[key])) {
+    if (storedThesis(details, key) !== storedThesis(before, key)) {
       Object.assign(merged, { [key]: details[key] });
     }
   }

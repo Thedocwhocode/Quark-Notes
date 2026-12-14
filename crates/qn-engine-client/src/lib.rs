@@ -161,7 +161,16 @@ pub struct RenderRequest {
     pub files: BTreeMap<String, String>,
 }
 
-type Pending = Arc<Mutex<HashMap<u64, Sender<Reply>>>>;
+/// The calls waiting on this engine, by request id, and whether its replies
+/// can no longer be trusted to name their request (the engine is then
+/// replaced on the next call).
+#[derive(Default)]
+struct Waiting {
+    calls: HashMap<u64, Sender<Reply>>,
+    broken: bool,
+}
+
+type Pending = Arc<Mutex<Waiting>>;
 
 struct Process {
     child: Child,
@@ -170,6 +179,23 @@ struct Process {
 }
 
 impl Process {
+    /// Whether this engine's replies stopped naming their requests (or it
+    /// stopped answering): it is replaced rather than written to again.
+    fn broken(&self) -> bool {
+        self.pending.lock().expect("lock").broken
+    }
+
+    /// Registers the call `id` to get the reply on `tx`; `false`, with
+    /// nothing registered, once this engine is broken.
+    fn wait_for(&self, id: u64, tx: Sender<Reply>) -> bool {
+        let mut waiting = self.pending.lock().expect("lock");
+        if waiting.broken {
+            return false;
+        }
+        waiting.calls.insert(id, tx);
+        true
+    }
+
     /// Starts the engine with piped stdin and stdout (retrying briefly while its file
     /// is busy) and a thread that hands each reply to the call waiting on its `id`.
     fn spawn(path: &PathBuf) -> Result<Self> {
@@ -206,28 +232,42 @@ impl Process {
             .spawn(move || {
                 for line in BufReader::new(stdout).lines() {
                     let Ok(line) = line else { break };
-                    let (id, reply) = match read_reply(&line) {
-                        Ok(v) => match v.get("id").and_then(Value::as_u64) {
-                            Some(id) => (id, Ok(v)),
-                            None => continue,
-                        },
-                        // A reply that cannot be read (too deep, or not
-                        // JSON) still names its request, which is read
-                        // without building the rest: that call gets a
-                        // protocol error now rather than waiting out its time.
+                    let named = match read_reply(&line) {
+                        Ok(v) => v.get("id").and_then(Value::as_u64).map(|id| (id, Ok(v))),
+                        // A reply that cannot be read (too deep) may still
+                        // name its request, which is read without building
+                        // the rest: that call gets a protocol error now
+                        // rather than waiting out its time.
                         Err(why) => match serde_json::from_str::<ReplyId>(&line) {
                             Ok(ReplyId { id: Some(id) }) => {
-                                (id, Err(format!("unreadable engine reply: {why}")))
+                                Some((id, Err(format!("unreadable engine reply: {why}"))))
                             }
-                            _ => continue,
+                            _ => None,
                         },
                     };
-                    if let Some(tx) = reader_pending.lock().expect("lock").remove(&id) {
+                    let mut waiting = reader_pending.lock().expect("lock");
+                    let Some((id, reply)) = named else {
+                        // A reply that names no request (broken JSON, or no
+                        // id) cannot be matched to its call without guessing:
+                        // every waiting call gets a protocol error, and the
+                        // engine is replaced on the next call.
+                        waiting.broken = true;
+                        for (_, tx) in waiting.calls.drain() {
+                            let _ = tx.send(Err("unreadable engine reply that names no request; \
+                                 the engine is restarted"
+                                .to_owned()));
+                        }
+                        break;
+                    };
+                    if let Some(tx) = waiting.calls.remove(&id) {
                         let _ = tx.send(reply);
                     }
                 }
-                // Engine gone: dropping the senders wakes every waiter.
-                reader_pending.lock().expect("lock").clear();
+                // Engine gone (or out of step): dropping the senders wakes
+                // every waiter, and the next call starts a new engine.
+                let mut waiting = reader_pending.lock().expect("lock");
+                waiting.broken = true;
+                waiting.calls.clear();
             })
             .expect("spawn reader thread");
         Ok(Self {
@@ -360,8 +400,9 @@ impl EngineClient {
         }
     }
 
-    /// Writes the request to the engine, starting it if needed, and gives the channel its
-    /// reply comes on. A broken pipe gets one new process and one retry, then `Gone`.
+    /// Writes the request to the engine, starting it if needed (or replacing
+    /// one whose replies went out of step), and gives the channel its reply
+    /// comes on. A broken pipe gets one new process and one retry, then `Gone`.
     fn send(&self, id: u64, msg: &Value) -> Result<Receiver<Reply>> {
         let mut line =
             serde_json::to_string(msg).map_err(|e| EngineError::Protocol(e.to_string()))?;
@@ -369,12 +410,19 @@ impl EngineClient {
         let mut guard = self.proc.lock().expect("lock");
         // Two tries: if the pipe is broken, respawn once and retry.
         for _ in 0..2 {
+            if guard.as_ref().is_some_and(Process::broken) {
+                *guard = None;
+            }
             if guard.is_none() {
                 *guard = Some(Process::spawn(&self.path)?);
             }
             let p = guard.as_mut().expect("set above");
             let (tx, rx) = channel();
-            p.pending.lock().expect("lock").insert(id, tx);
+            if !p.wait_for(id, tx) {
+                // Broke since the check above: replace it and try again.
+                *guard = None;
+                continue;
+            }
             if p.stdin
                 .write_all(line.as_bytes())
                 .and_then(|_| p.stdin.flush())

@@ -21,7 +21,18 @@ jobs:
       # it is now, so HEAD^1 gives exactly what the PR changes; on a push to
       # main it is the commit before the push.
       QN_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+      # Line tables only: panics still show file and line, while the debug
+      # build of the whole workspace (Tauri, Typst, whisper, candle) stays
+      # within the runner's disk; full debug info filled it (Dec 14, PR 129).
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
+      - name: Room on the runner's disk
+        # SDKs the runner ships and this job never uses (.NET, Android,
+        # Haskell, CodeQL): removing them frees tens of GB for the build.
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
       - uses: actions/checkout@v7
         with:
           # The whole history, so the base above is in the clone.

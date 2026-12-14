@@ -1173,53 +1173,69 @@ pub struct ThesisSaved {
     pub section_errors: Vec<String>,
 }
 
-/// The font files tried for the thesis, by family: Times New Roman and
-/// Arial as Windows, macOS and Linux's core-fonts package name them, then
-/// their free look-alikes (Liberation). Matched without regard to case.
-const SERIF_FILES: &[&str] = &[
-    "times.ttf",
-    "timesbd.ttf",
-    "timesi.ttf",
-    "timesbi.ttf",
-    "times new roman.ttf",
-    "times new roman bold.ttf",
-    "times new roman italic.ttf",
-    "times new roman bold italic.ttf",
-    "times_new_roman.ttf",
-    "times_new_roman_bold.ttf",
-    "times_new_roman_italic.ttf",
-    "times_new_roman_bold_italic.ttf",
-    "liberationserif-regular.ttf",
-    "liberationserif-bold.ttf",
-    "liberationserif-italic.ttf",
-    "liberationserif-bolditalic.ttf",
+/// One font family the thesis may be set in: its file names, as Windows,
+/// macOS and Linux's core-fonts package name them, and which of those are
+/// its upright, regular face. Matched without regard to case.
+struct FontFamily {
+    files: &'static [&'static str],
+    regular: &'static [&'static str],
+}
+
+/// Times New Roman, then its free look-alike (Liberation Serif).
+const SERIF_FAMILIES: &[FontFamily] = &[
+    FontFamily {
+        files: &[
+            "times.ttf",
+            "timesbd.ttf",
+            "timesi.ttf",
+            "timesbi.ttf",
+            "times new roman.ttf",
+            "times new roman bold.ttf",
+            "times new roman italic.ttf",
+            "times new roman bold italic.ttf",
+            "times_new_roman.ttf",
+            "times_new_roman_bold.ttf",
+            "times_new_roman_italic.ttf",
+            "times_new_roman_bold_italic.ttf",
+        ],
+        regular: &["times.ttf", "times new roman.ttf", "times_new_roman.ttf"],
+    },
+    FontFamily {
+        files: &[
+            "liberationserif-regular.ttf",
+            "liberationserif-bold.ttf",
+            "liberationserif-italic.ttf",
+            "liberationserif-bolditalic.ttf",
+        ],
+        regular: &["liberationserif-regular.ttf"],
+    },
 ];
-const SANS_FILES: &[&str] = &[
-    "arial.ttf",
-    "arialbd.ttf",
-    "ariali.ttf",
-    "arialbi.ttf",
-    "arial bold.ttf",
-    "arial italic.ttf",
-    "arial bold italic.ttf",
-    "arial_bold.ttf",
-    "arial_italic.ttf",
-    "arial_bold_italic.ttf",
-    "liberationsans-regular.ttf",
-    "liberationsans-bold.ttf",
-    "liberationsans-italic.ttf",
-    "liberationsans-bolditalic.ttf",
-];
-/// The upright, regular face of each family above: without one the text
-/// itself would not be set in the family, so a bold face alone does not
-/// count as the family found.
-const REGULAR_FILES: &[&str] = &[
-    "times.ttf",
-    "times new roman.ttf",
-    "times_new_roman.ttf",
-    "liberationserif-regular.ttf",
-    "arial.ttf",
-    "liberationsans-regular.ttf",
+/// Arial, then its free look-alike (Liberation Sans).
+const SANS_FAMILIES: &[FontFamily] = &[
+    FontFamily {
+        files: &[
+            "arial.ttf",
+            "arialbd.ttf",
+            "ariali.ttf",
+            "arialbi.ttf",
+            "arial bold.ttf",
+            "arial italic.ttf",
+            "arial bold italic.ttf",
+            "arial_bold.ttf",
+            "arial_italic.ttf",
+            "arial_bold_italic.ttf",
+        ],
+        regular: &["arial.ttf"],
+    },
+    FontFamily {
+        files: &[
+            "liberationsans-regular.ttf",
+            "liberationsans-bold.ttf",
+            "liberationsans-italic.ttf",
+            "liberationsans-bolditalic.ttf",
+        ],
+        regular: &["liberationsans-regular.ttf"],
+    },
 ];
 /// Largest font file read: the families above are well under it.
 const MAX_FONT_FILE: u64 = 32 * 1024 * 1024;
@@ -1259,15 +1275,15 @@ fn font_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-/// The font files of the thesis's family found under `dirs`, read whole
-/// (they are parsed only in the locked typesetter), or none when its
-/// regular face is not among them: bold or italic alone would set the
-/// whole text in that face. Folders are walked without following links
-/// to other folders.
+/// The font files of the thesis's families found under `dirs`, read whole
+/// (they are parsed only in the locked typesetter). A family is handed in
+/// only with its regular face: Typst takes the first family listed, and a
+/// bold or italic alone would set the whole text in that face. Folders are
+/// walked without following links to other folders.
 fn thesis_fonts(dirs: &[PathBuf], sans: bool) -> Vec<Vec<u8>> {
-    let wanted = if sans { SANS_FILES } else { SERIF_FILES };
-    let mut found: Vec<Vec<u8>> = Vec::new();
-    let mut names_seen: Vec<String> = Vec::new();
+    let families = if sans { SANS_FAMILIES } else { SERIF_FAMILIES };
+    let wanted = |name: &str| families.iter().any(|f| f.files.contains(&name));
+    let mut found: Vec<(String, Vec<u8>)> = Vec::new();
     let mut seen = 0usize;
     let mut stack: Vec<(PathBuf, usize)> = dirs.iter().map(|d| (d.clone(), 0)).collect();
     'walk: while let Some((dir, depth)) = stack.pop() {
@@ -1290,20 +1306,27 @@ fn thesis_fonts(dirs: &[PathBuf], sans: bool) -> Vec<Vec<u8>> {
                 continue;
             }
             let name = entry.file_name().to_string_lossy().to_lowercase();
-            if !wanted.contains(&name.as_str()) || names_seen.contains(&name) {
+            if !wanted(&name) || found.iter().any(|(seen, _)| *seen == name) {
                 continue;
             }
             if let Some(bytes) = read_font_file(&path) {
-                names_seen.push(name);
-                found.push(bytes);
+                found.push((name, bytes));
             }
         }
     }
-    if has_regular(&names_seen) {
-        found
-    } else {
-        Vec::new()
-    }
+    let complete: Vec<&FontFamily> = families
+        .iter()
+        .filter(|f| {
+            found
+                .iter()
+                .any(|(name, _)| f.regular.contains(&name.as_str()))
+        })
+        .collect();
+    found
+        .into_iter()
+        .filter(|(name, _)| complete.iter().any(|f| f.files.contains(&name.as_str())))
+        .map(|(_, bytes)| bytes)
+        .collect()
 }
 
 /// A font file's bytes, when it is a plain file of at most
@@ -1323,11 +1346,6 @@ fn read_font_file(path: &Path) -> Option<Vec<u8>> {
     let mut bytes = Vec::with_capacity(usize::try_from(meta.len()).ok()?);
     file.take(MAX_FONT_FILE + 1).read_to_end(&mut bytes).ok()?;
     (bytes.len() as u64 <= MAX_FONT_FILE).then_some(bytes)
-}
-
-/// Whether the file names read include a regular face ([`REGULAR_FILES`]).
-fn has_regular(names: &[String]) -> bool {
-    names.iter().any(|n| REGULAR_FILES.contains(&n.as_str()))
 }
 
 /// The antivirus found on this computer, as the save dialog shows it
@@ -2097,10 +2115,10 @@ mod tests {
         std::fs::write(deep.join("Comic.ttf"), b"other").unwrap();
         let dirs = [tmp.path().to_path_buf()];
 
-        let mut serif = thesis_fonts(&dirs, false);
-        serif.sort();
-        assert_eq!(serif.len(), 2, "one times.ttf and the bold");
-        assert!(serif.contains(&b"bold".to_vec()));
+        // One times.ttf; Liberation Serif's bold goes without its regular face.
+        let serif = thesis_fonts(&dirs, false);
+        assert_eq!(serif.len(), 1);
+        assert!(serif[0] == b"serif" || serif[0] == b"same name, again");
         assert_eq!(thesis_fonts(&dirs, true), vec![b"sans".to_vec()]);
         // A bold face alone is not handed in: it would set the whole text
         // in bold while the notice says the app's font was used.
@@ -2108,6 +2126,16 @@ mod tests {
         std::fs::create_dir_all(&bold_only).unwrap();
         std::fs::write(bold_only.join("ArialBD.ttf"), b"bold").unwrap();
         assert!(thesis_fonts(&[bold_only], true).is_empty());
+        // Times bold beside Liberation's regular: Times, listed first, would
+        // set the text in bold, so only the complete family goes in.
+        let mixed = tmp.path().join("mixed");
+        std::fs::create_dir_all(&mixed).unwrap();
+        std::fs::write(mixed.join("timesbd.ttf"), b"times bold").unwrap();
+        std::fs::write(mixed.join("LiberationSerif-Regular.ttf"), b"lib").unwrap();
+        std::fs::write(mixed.join("LiberationSerif-Bold.ttf"), b"lib bold").unwrap();
+        let mut picked = thesis_fonts(&[mixed], false);
+        picked.sort();
+        assert_eq!(picked, vec![b"lib".to_vec(), b"lib bold".to_vec()]);
 
         // Too deep, or nowhere: nothing is found.
         let mut far = tmp.path().join("far");
@@ -2137,11 +2165,14 @@ mod tests {
         #[cfg(unix)]
         {
             let fifo = tmp.path().join("times.ttf");
-            let made = std::process::Command::new("mkfifo").arg(&fifo).status();
-            if made.is_ok_and(|s| s.success()) {
-                assert_eq!(read_font_file(&fifo), None);
-                assert!(thesis_fonts(&[tmp.path().to_path_buf()], false).is_empty());
-            }
+            // Without mkfifo the case is not checked, so its absence fails.
+            let made = std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .expect("mkfifo runs");
+            assert!(made.success(), "mkfifo made the pipe");
+            assert_eq!(read_font_file(&fifo), None);
+            assert!(thesis_fonts(&[tmp.path().to_path_buf()], false).is_empty());
         }
     }
 }
