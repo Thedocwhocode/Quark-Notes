@@ -2062,16 +2062,16 @@ mod tests {
                 "head": (0..n).map(|i| cell(format!("h{i}"))).collect::<Vec<_>>(),
                 "rows": [(0..n).map(|i| cell(format!("{tag}{i}"))).collect::<Vec<_>>()]}})
         };
-        let body = json!([table(2, "a"), table(2, "b"), table(64, "w")]);
+        let body = json!([table(2, "a"), table(2, "b"), table(130, "w")]);
         let doc = chapter_doc(&details(), &body);
         // Word joins tables with nothing between them.
         assert!(!doc.contains("</w:tbl><w:tbl>"));
-        // 64 columns go as two tables of 32 (Word takes 63 at most), with
-        // every cell kept.
+        // 130 columns go as three tables of 44, 44 and 42 (Word takes 63
+        // at most), with every cell kept.
         // Body tables span the text width; the pre-textual frame does not.
         assert_eq!(
             doc.matches(r#"<w:tblW w:w="5000" w:type="pct"/>"#).count(),
-            4
+            5
         );
         let widest = doc
             .split("<w:tblGrid>")
@@ -2084,8 +2084,8 @@ mod tests {
                     .count()
             })
             .max();
-        assert_eq!(widest, Some(32));
-        for i in 0..64 {
+        assert_eq!(widest, Some(44));
+        for i in 0..130 {
             assert!(doc.contains(&format!(">w{i}<")), "w{i} lost");
         }
     }

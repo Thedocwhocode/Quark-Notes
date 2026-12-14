@@ -623,7 +623,9 @@ impl Align {
 }
 
 /// A table node read once: its header cells, its rows, how many columns
-/// (the widest row, 1 to 64) and how each is aligned.
+/// (the widest row, at least 1, with no upper cap so no cell is lost; the
+/// engine already gives every row the header's width, so this pads no
+/// more than the note holds) and how each is aligned.
 pub(crate) struct TableShape<'a> {
     pub head: &'a [Value],
     pub rows: Vec<&'a [Value]>,
@@ -652,7 +654,7 @@ impl<'a> TableShape<'a> {
             .chain([head.len()])
             .max()
             .unwrap_or(0)
-            .clamp(1, 64);
+            .max(1);
         let aligns = (0..columns)
             .map(|i| {
                 match c
@@ -827,6 +829,19 @@ mod tests {
         let (out, _) = write(&nodes, false);
         assert!(out.contains("numbering: none"), "{out}");
         assert!(out.contains("Ver ??"), "{out}");
+    }
+
+    #[test]
+    fn a_table_of_any_width_keeps_every_column() {
+        let cells = |tag: &str| {
+            (0..70)
+                .map(|i| json!([{"t": "Text", "c": format!("{tag}{i}")}]))
+                .collect::<Vec<_>>()
+        };
+        let nodes = json!([{"t": "Table", "c": {"aligns": [], "head": cells("h"), "rows": [cells("w")]}}]);
+        let (out, _) = write(&nodes, true);
+        assert!(out.contains("table(columns: 70,"), "{out}");
+        assert!(out.contains("[h69],") && out.contains("[w69],"), "{out}");
     }
 
     #[test]
