@@ -361,6 +361,43 @@ fn same_author_and_year_get_letters() {
 }
 
 #[test]
+fn a_document_letters_works_alike_in_the_text_and_in_the_list() {
+    // Cited in separate marks, the two works of Lima of 2021 still get
+    // their letters, the same ones the list gives them; a work without
+    // author keeps its short title in the mark and its capitals in the list.
+    let a = article();
+    let b = Reference {
+        id: "lima2021b".into(),
+        title: "Outro estudo".into(),
+        ..article()
+    };
+    let anon = untitled();
+    let doc = document(&Style::abnt(), &[vec![&a], vec![&b, &anon], vec![&a]]).expect("formats");
+    let marks: Vec<&str> = doc.marks.iter().map(|m| m.text.as_str()).collect();
+    assert_eq!(
+        marks,
+        [
+            "(Lima; Costa, 2021a)",
+            "(Lima; Costa, 2021b; O peso..., 2015)",
+            "(Lima; Costa, 2021a)"
+        ]
+    );
+    let list: Vec<&str> = doc.list.iter().map(|e| e.formatted.text.as_str()).collect();
+    assert_eq!(list.len(), 3, "{list:?}");
+    assert!(
+        list.iter().any(|e| e.starts_with("O PESO das notas")),
+        "{list:?}"
+    );
+    assert!(
+        list.iter()
+            .filter(|e| e.contains("2021a") || e.contains("2021b"))
+            .count()
+            == 2,
+        "{list:?}"
+    );
+}
+
+#[test]
 fn list_is_sorted_by_author_and_lists_each_record_once() {
     let list =
         bibliography(&Style::abnt(), &[webpage(), article(), book(), article()]).expect("formats");

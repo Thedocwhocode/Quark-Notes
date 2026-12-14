@@ -377,6 +377,68 @@ export interface ManuscriptSection {
   title: string;
   words: number;
   state: SectionState;
+  /** The part it plays in the thesis PDF (phase 17, deliverable 2). */
+  part: ThesisPart;
+}
+
+/** The part a section plays in the thesis PDF, in the order the parts are
+ * laid out: before the summary, the text, then after the references. */
+export const THESIS_PARTS = [
+  "errata",
+  "dedicatoria",
+  "agradecimentos",
+  "epigrafe",
+  "resumo",
+  "abstract",
+  "siglas",
+  "simbolos",
+  "texto",
+  "glossario",
+  "apendice",
+  "anexo",
+] as const;
+export type ThesisPart = (typeof THESIS_PARTS)[number];
+
+/** The kinds of academic work, which set the default nature line. */
+export const THESIS_KINDS = ["tese", "dissertacao", "tcc"] as const;
+export type ThesisKind = (typeof THESIS_KINDS)[number];
+
+/** The thesis details the cover, title page and approval page are made
+ * from. Empty text or an empty list means "not given"; the title is the
+ * manuscript's own. */
+export interface ThesisDetails {
+  /** Empty reads as "tese". */
+  kind: ThesisKind | "";
+  subtitle: string;
+  author: string;
+  institution: string;
+  unit: string;
+  city: string;
+  year: string;
+  nature: string;
+  advisor: string;
+  coadvisor: string;
+  examiners: string[];
+  approvalDate: string;
+  keywords: string[];
+  keywordsEn: string[];
+  /** The Arial family instead of Times. */
+  sans: boolean;
+  /** The catalogue card the library made, line by line. */
+  ficha: string;
+}
+
+/** Where a thesis PDF went, and what it left out. */
+export interface ThesisSaved {
+  path: string;
+  skipped: number;
+  imagesLeftOut: number;
+  unknownKeys: string[];
+  sharedKeys: string[];
+  formatError: string | null;
+  fontFound: boolean;
+  /** Titles of the sections the engine read with an error. */
+  sectionErrors: string[];
 }
 
 /** One version of a manuscript (phase 17, deliverable 1b): a dated copy
@@ -398,6 +460,7 @@ export interface ManuscriptView {
   words: number;
   sections: ManuscriptSection[];
   versions: ManuscriptVersion[];
+  thesis: ThesisDetails;
 }
 
 /** One change to a manuscript. `after` places a section after another;
@@ -411,7 +474,11 @@ export type ManuscriptOp =
   | { op: "setSectionGoal"; id: string; words: number }
   | { op: "removeSection"; id: string }
   | { op: "renameVersion"; id: string; name: string }
-  | { op: "removeVersion"; id: string };
+  | { op: "removeVersion"; id: string }
+  /** `before` is what the dialog opened with: only the fields that differ
+   * from it are written, so another device's change to the others stays. */
+  | { op: "setThesis"; details: ThesisDetails; before?: ThesisDetails }
+  | { op: "setPart"; id: string; part: ThesisPart };
 
 /** A version kept: the manuscript's new summary, and how many sections the
  * version left out because their note could not be read. */

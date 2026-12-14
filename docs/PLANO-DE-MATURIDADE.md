@@ -2036,8 +2036,8 @@ entregar em DOCX e em PDF.
 1. **Modo tese ABNT.** Capa, folha de rosto, ficha catalográfica (com os dados que a
    biblioteca da instituição fornece), resumo e abstract, sumário, listas de figuras,
    tabelas e siglas, numeração cruzada de figuras, tabelas e equações, e as margens,
-   fontes e espaçamentos da NBR 14724. A saída em PDF usa o motor Quarkdown; a saída
-   em DOCX permite entregar a quem pede Word, e a forma de gerá-la (biblioteca nova ou
+   fontes e espaçamentos da NBR 14724. A saída em PDF usa o compositor Typst (decidido
+   em 13/12/2026: o Quarkdown não pagina no formato da norma); a saída em DOCX permite entregar a quem pede Word, e a forma de gerá-la (biblioteca nova ou
    formato escrito pelo próprio app) é decidida no PR, com aprovação se for
    dependência nova.
 2. **Manuscrito em capítulos.** Uma árvore de seções, cada uma numa nota, montada como
@@ -2070,6 +2070,22 @@ entregar em DOCX e em PDF.
    nova tentativa se falhar, e o do servidor, num manuscrito nosso, quando a sincronização
    permitir; um histórico limpo grande demais para o servidor espera uma limpeza que caiba).
 2. Modo tese ABNT com saída em PDF.
+   *Feito na v0.9.95:* o PDF é composto pelo Typst 0.15.1 (Apache-2.0, aprovado em
+   13/12/2026), dentro do processo trancado do leitor, sem arquivos nem rede. O
+   manuscrito guarda os dados da tese (chaves `t:<campo>`: tipo, autor, instituição,
+   orientador, banca, palavras-chave, ficha e o resto da capa e da folha de rosto) e a
+   parte de cada seção (`s:<id>:part`: errata, dedicatória, agradecimentos, epígrafe,
+   resumo, abstract, siglas, símbolos, texto, glossário, apêndice, anexo), sem mudar o
+   protocolo 22. O modelo ABNT, escrito para o app (`crates/qn-tese`), monta capa, folha
+   de rosto, ficha, folha de aprovação, os pré-textuais na ordem da NBR 14724, listas de
+   ilustrações e de tabelas, sumário, texto, referências (as do `qn-cite`, numa só
+   passada com as marcas no texto), glossário, apêndices e anexos com letras; margens
+   3/2 cm, 12 pt, 1,5 de entrelinha, números de página no alto à direita a partir da
+   parte textual. A fonte é Arial ou Times New Roman (ou as Liberation), procurada pelo
+   nome do arquivo nas pastas de fontes do sistema; sem elas, a Libertinus Serif que vai
+   no app. As fórmulas LaTeX viram matemática do Typst por um conversor próprio. Ficam
+   para depois: as imagens (o PDF diz onde estavam e o aviso conta quantas), as
+   referências cruzadas a figuras, tabelas e equações, e os modelos de instituição.
 3. Saída em DOCX.
 4. Comentários e controle de alterações.
 
@@ -2089,6 +2105,10 @@ noutro aparelho, chegam ao orientando e são aceitos sem que o servidor veja o t
 - **Controle de alterações cifrado:** sugestões concorrentes de duas pessoas precisam
   convergir sem perda, como o resto das notas no Loro; os testes de sincronização da
   fase 10 cobrem isso antes de liberar.
+- **Fontes no PDF:** a fonte de texto que vem com o Typst (New Computer Modern) é
+  GPL-3.0 com exceção só para programas de licença compatível; o app leva apenas
+  fontes de licença permissiva (Libertinus, New Computer Modern Math, DejaVu Sans Mono,
+  2,8 MB) e o texto das licenças vai junto do instalador.
 - **DOCX fiel:** o Word interpreta estilos de um jeito próprio; a conferência é feita
   abrindo o arquivo de verdade, não só lendo o XML.
 
@@ -2440,7 +2460,8 @@ máquina do usuário.
   zotero.org/support/dev/web_api/v3/local_api e o aviso de itens retratados em
   zotero.org/blog/retracted-item-notifications; a base do Retraction Watch no Crossref em
   crossref.org/documentation/retrieve-metadata/retraction-watch; `quati-abnt` em
-  typst.app/universe/package/quati-abnt (AGPL); `fsrs` em crates.io/crates/fsrs; e,
+  typst.app/universe/package/quati-abnt (AGPL); Typst 0.15.1 em crates.io/crates/typst
+  (Apache-2.0) e o `NOTICE` do `typst-assets` 0.15.1 (lido em 13/12/2026); `fsrs` em crates.io/crates/fsrs; e,
   só como referência de funções, Scrivener, Overleaf (controle de alterações), Quarto
   (referências cruzadas e saída em Word), Elicit, Rayyan (triagem), ResearchRabbit e
   Readwise (revisão de destaques), nas páginas de documentação de cada um.

@@ -33,6 +33,10 @@
     "shortDescription": "Notas cifradas com Quarkdown",
     "externalBin": ["binaries/qd-engine"],
     "licenseFile": "../../../LICENSE",
+    "resources": {
+      "../../../crates/qn-leitor/fontes/LEIAME.md": "licencas/fontes/LEIAME.md",
+      "../../../crates/qn-leitor/fontes/AVISOS-typst-assets.txt": "licencas/fontes/AVISOS-typst-assets.txt"
+    },
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"]
   }
 }

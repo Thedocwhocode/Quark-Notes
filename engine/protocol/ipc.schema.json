@@ -10,8 +10,8 @@
       "properties": {
         "id": { "description": "Echoed back in the response.", "type": ["integer", "string"] },
         "v": { "const": 1 },
-        "op": { "enum": ["render", "functions", "ping", "version"] },
-        "source": { "type": "string", "description": "Document source (render only)." },
+        "op": { "enum": ["render", "tree", "functions", "ping", "version"] },
+        "source": { "type": "string", "description": "Document source (render and tree only)." },
         "doctype": { "enum": ["plain", "paged", "slides", "docs"], "description": "Default document type; .doctype in the source wins." },
         "files": {
           "type": "object",
@@ -54,6 +54,15 @@
         "block": { "type": "boolean" }
       }
     },
+    "node": {
+      "type": "object",
+      "required": ["t"],
+      "description": "One node of the evaluated document: t names the kind (Heading, Para, Text, Emph, Strong, Strike, Code, CodeBlock, MathInline, MathBlock, Link, Image, Figure, Table, List, Quote, Rule, LineBreak, SoftBreak, Element, Ref, Toc, Bibliography, Cite, PageBreak, PageMargin, CurrentPage, TotalPages, Fragment) and c holds its fields (absent for kinds with none). Source spans are not included.",
+      "properties": {
+        "t": { "type": "string" },
+        "c": {}
+      }
+    },
     "response": {
       "type": "object",
       "required": ["id", "ok"],
@@ -70,6 +79,7 @@
         "meta": { "type": "object" },
         "outline": { "type": "array", "items": { "$ref": "#/$defs/outlineEntry" } },
         "diagnostics": { "type": "array", "items": { "$ref": "#/$defs/diagnostic" } },
+        "nodes": { "type": "array", "items": { "$ref": "#/$defs/node" }, "description": "tree only: the document after evaluation and resolution, before HTML." },
         "functions": { "type": "array", "items": { "$ref": "#/$defs/functionInfo" } }
       }
     }

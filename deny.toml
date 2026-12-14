@@ -66,6 +66,20 @@ ignore = [
     # caminhos. Sai quando o citationberg usar quick-xml 0.41 ou mais novo.
     { id = "RUSTSEC-2026-0194", reason = "quick-xml 0.38 via hayagriva: estilos limitados a 32 atributos por tag" },
     { id = "RUSTSEC-2026-0195", reason = "quick-xml 0.38 via hayagriva: xmlns contam no limite de 32 atributos" },
+    # Sem manutenção, sem falha conhecida, todos vindos do Typst 0.15.1 (o
+    # PDF da tese, fase 17, aprovado em 13/12/2026), que roda só dentro do
+    # processo trancado do leitor (sem arquivos, sem rede, com limites de
+    # memória e tempo). ttf-parser e rustybuzz leem e desenham as fontes
+    # (as do app e as Times/Arial do próprio computador). bincode 1.3.3 lê
+    # só os pacotes de realce de código que vêm compilados no syntect, e
+    # yaml-rust só serviria para ler um arquivo de sintaxe que o documento
+    # pedisse, o que o mundo fechado do `tipo.rs` recusa (e o modelo nunca
+    # pede). Saem quando o Typst trocar para harfrust e skrifa (os
+    # sucessores indicados nos avisos) e o syntect largar o bincode 1.
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser via Typst: sem falha conhecida, só no processo trancado" },
+    { id = "RUSTSEC-2026-0206", reason = "rustybuzz via Typst: sem falha conhecida, só no processo trancado" },
+    { id = "RUSTSEC-2025-0141", reason = "bincode 1.3.3 via syntect do Typst: só lê dados embutidos" },
+    { id = "RUSTSEC-2024-0320", reason = "yaml-rust via syntect do Typst: leitura de sintaxe recusada no mundo fechado" },
     # pin-project-lite: todas as versões 0.2.7 a 0.2.18 foram retiradas em
     # 2/12/2026 por um erro da macro que aceitava sintaxe que deveria
     # recusar (o código das nossas dependências não usa essa sintaxe). A

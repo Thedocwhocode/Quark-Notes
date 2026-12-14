@@ -1,7 +1,9 @@
 # Stand-in for `serde_yaml`, which is no longer maintained and sits on
-# `unsafe-libyaml` (RUSTSEC-2024-0449). Only hayagriva (the ABNT list) asks
-# for it, for its own YAML library format, which Quark Notes never calls:
-# references go in as CSL-JSON. The workspace's [patch.crates-io] points
+# `unsafe-libyaml` (RUSTSEC-2024-0449). hayagriva (the ABNT list) asks for
+# it, for its own YAML library format, which Quark Notes never calls:
+# references go in as CSL-JSON. Typst (the thesis PDF, phase 17) asks for it
+# for its `yaml()` function, which the sources Quark Notes writes never call
+# either; this crate gives it `from_slice` and the error's place too. The workspace's [patch.crates-io] points
 # hayagriva here, and this crate does the same two calls with `serde-saphyr`,
 # a maintained YAML reader written without unsafe code and made never to
 # panic. Swap approved by the user on 11/12/2026. The version is one step

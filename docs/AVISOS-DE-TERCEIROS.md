@@ -70,6 +70,34 @@ Arial sem trazer a fonte é desenhado com a fonte sem serifa genérica da janela
 Foxit não tem uma. O texto pode sair um pouco mais largo ou mais estreito que o original,
 mas a seleção e o destaque seguem a página.
 
+## Tese em PDF (fase 17, entrega 2)
+
+O PDF da tese é composto pelo [Typst](https://typst.app) 0.15.1 (Apache-2.0, © Typst
+GmbH e colaboradores), que roda dentro do processo trancado do leitor (`qn-leitor`), sem
+acesso a arquivos nem à rede. O modelo ABNT (`crates/qn-tese/src/abnt.typ`) foi escrito
+para o Quark Notes e não copia texto das normas.
+
+Quando a fonte pedida (Arial, Times New Roman ou as Liberation) não está no computador, o
+Typst usa estas, que vão dentro do app, sem alteração, em `crates/qn-leitor/fontes/`:
+
+| Fonte | Para quê | Licença |
+|---|---|---|
+| Libertinus Serif (regular, negrito, itálico, negrito itálico) | Texto | SIL Open Font License 1.1, © 2012-2024 The Libertinus Project Authors |
+| New Computer Modern Math | Fórmulas | GUST Font License 1.0 |
+| DejaVu Sans Mono | Código | Licença Bitstream Vera e Arev |
+
+O Typst também compila dentro do app as fontes Foxit (BSD-3-Clause, © 2014 PDFium
+Authors), que ele usa para as fontes padrão de imagens em PDF, perfis de cor ICC (CC0 1.0) e
+tabelas de HTML e MathML derivadas das especificações do WHATWG e do W3C (CC-BY-4.0,
+BSD-3-Clause e licença de documentos do W3C). O texto de todas essas licenças está em
+`crates/qn-leitor/fontes/AVISOS-typst-assets.txt`, cópia sem alteração do `NOTICE` do
+pacote `typst-assets`, e vai com o app instalado na pasta `licencas/fontes/`.
+
+Fica de fora, de propósito, a fonte de texto New Computer Modern (`NewCM10-Regular`),
+que é GPL-3.0 com uma exceção de distribuição que só vale para programas de licença
+compatível com a GPL. Por isso a opção `fonts` do `typst-assets` fica desligada e o app
+carrega só as fontes da tabela acima.
+
 ## Base de retratações (fase 15, entrega 5)
 
 O alerta de retratação usa a base do [Retraction Watch](https://retractionwatch.com),

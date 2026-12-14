@@ -1,0 +1,18 @@
+[package]
+name = "qn-tese"
+description = "Quark Notes thesis mode: turns a manuscript (Quarkdown tree, citations, thesis details) into a Typst source laid out by the ABNT rules"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+
+[dev-dependencies]
+# Os testes compõem cada fonte gerada com o Typst de verdade (no próprio
+# processo), para provar que o Typst a aceita.
+qn-leitor = { path = "../qn-leitor" }
+
+[lints]
+workspace = true

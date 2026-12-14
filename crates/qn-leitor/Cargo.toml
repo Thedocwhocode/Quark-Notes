@@ -1,6 +1,6 @@
 [package]
 name = "qn-leitor"
-description = "Quark Notes isolated PDF reader: parses untrusted PDFs in a child process with memory, time and file limits"
+description = "Quark Notes isolated PDF reader and typesetter: parses untrusted PDFs and typesets Typst sources in a child process with memory, time and file limits"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
@@ -9,6 +9,16 @@ publish.workspace = true
 [dependencies]
 qn-cite = { path = "../qn-cite" }
 serde_json.workspace = true
+# Fase 17, entrega 2, com o "Segue a escolha recomendada" do usuário
+# (2026-12-13): o Typst compõe a tese em PDF dentro deste mesmo processo
+# isolado. Versões fixas (todas Apache-2.0). As fontes de reserva vêm da
+# pasta fontes/ (ver fontes/LEIAME.md), não da opção "fonts" do
+# typst-assets, que traria uma fonte GPL. O rayon é o que o Typst já usa;
+# aqui ele só é configurado para trabalhar numa linha de execução só.
+typst = "=0.15.1"
+typst-layout = "=0.15.1"
+typst-pdf = "=0.15.1"
+rayon = "1.12.0"
 
 [dev-dependencies]
 # Os testes comparam o leitor isolado com a leitura no próprio processo.

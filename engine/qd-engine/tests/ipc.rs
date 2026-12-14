@@ -19,6 +19,7 @@ fn json_lines_round_trip() {
         json!({"id": 2, "v": 1, "op": "render", "source": "# Hi\n\n.sum {1} {2}"}),
         json!({"id": "x", "v": 1, "op": "functions"}),
         json!({"id": 4, "v": 9, "op": "ping"}),
+        json!({"id": 5, "v": 1, "op": "tree", "source": "# Hi {#oi}\n\nSee .ref {oi} and $ x^2 $."}),
     ];
     for r in &requests {
         writeln!(stdin, "{r}").unwrap();
@@ -31,7 +32,7 @@ fn json_lines_round_trip() {
         lines.push(serde_json::from_str::<Value>(&line).unwrap());
         line.clear();
     }
-    assert_eq!(lines.len(), 5);
+    assert_eq!(lines.len(), 6);
     assert_eq!(lines[0]["pong"], true);
     assert_eq!(lines[1]["id"], 2);
     assert!(
@@ -41,6 +42,18 @@ fn json_lines_round_trip() {
     assert_eq!(lines[1]["outline"][0]["text"], "Hi");
     assert!(lines[2]["functions"].as_array().unwrap().len() > 60);
     assert_eq!(lines[3]["ok"], false);
-    assert_eq!(lines[4]["ok"], false);
+    // The tree: a heading with its id and a paragraph holding the
+    // reference and the math as nodes, not HTML.
+    let nodes = &lines[4]["nodes"];
+    assert_eq!(lines[4]["ok"], true);
+    assert_eq!(nodes[0]["t"], "Heading");
+    assert_eq!(nodes[0]["c"]["id"], "oi");
+    let para = nodes[1]["c"]["content"].as_array().unwrap();
+    assert!(para.iter().any(|n| n["t"] == "Ref" && n["c"] == "oi"));
+    assert!(para
+        .iter()
+        .any(|n| n["t"] == "MathInline" && n["c"] == "x^2"));
+    assert!(lines[4].get("html").is_none());
+    assert_eq!(lines[5]["ok"], false);
     assert!(child.wait().unwrap().success());
 }

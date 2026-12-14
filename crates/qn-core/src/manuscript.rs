@@ -20,7 +20,9 @@
 //! - `v:<id>:body`: that copy's text, read only to compare or export it;
 //! - `v:<id>:words`, `v:<id>:bytes`: its words and size, counted once;
 //! - `v:<id>:gone`: a version deleted; its text leaves the note's history
-//!   too (see `crate::history`).
+//!   too (see `crate::history`);
+//! - `t:<field>` and `s:<id>:part`: the thesis details and the part each
+//!   section plays in the PDF (deliverable 2, see `crate::thesis`).
 //!
 //! The tree is kept as a list with a level per section, not as parents and
 //! children: two devices that move sections at the same time can never
@@ -46,6 +48,8 @@ use crate::LeftNote;
 use crate::compare::Comparison;
 use crate::fences::Fences;
 use crate::keyed::prelude::*;
+use crate::thesis::{ThesisDetails, check_part, part_value, read_part};
+use qn_tese::abnt::Role;
 
 /// Most sections a manuscript holds.
 pub const MAX_MANUSCRIPT_SECTIONS: usize = 500;
@@ -144,6 +148,8 @@ pub struct ManuscriptSection {
     /// The words the note holds now (see [`word_count`]).
     pub words: u64,
     pub state: SectionState,
+    /// The part it plays in the thesis PDF ("texto", "resumo", "apendice"...).
+    pub part: &'static str,
 }
 
 /// One version as the editor lists it; its text stays in the vault until
@@ -170,6 +176,8 @@ pub struct ManuscriptView {
     pub words: u64,
     pub sections: Vec<ManuscriptSection>,
     pub versions: Vec<ManuscriptVersion>,
+    /// The details the thesis PDF's first pages are made from.
+    pub thesis: ThesisDetails,
 }
 
 /// A version kept: the manuscript's new summary, and how many sections
@@ -189,6 +197,9 @@ pub struct ManuscriptExport {
     pub text: String,
     pub skipped: usize,
 }
+
+/// A manuscript's sections in order, as (note, level, part).
+pub(crate) type SectionOrder = Vec<(String, u8, Role)>;
 
 /// One change to a manuscript. `after` places a section after the one it
 /// names; without it, the section goes first.
@@ -249,6 +260,21 @@ pub enum ManuscriptOp {
     RemoveVersion {
         id: String,
     },
+    /// Sets the thesis details; only the fields that differ are written.
+    /// `before` is what the dialog opened with: when given, the fields are
+    /// compared with it rather than with the details now, so a field
+    /// another device changed meanwhile, and left alone here, is kept.
+    /// Boxed: the details are far larger than any other change.
+    SetThesis {
+        details: Box<ThesisDetails>,
+        #[serde(default)]
+        before: Option<Box<ThesisDetails>>,
+    },
+    /// The part a section plays in the thesis PDF, by its code.
+    SetPart {
+        id: String,
+        part: String,
+    },
 }
 
 /// The level a section takes when none is given: a chapter.
@@ -307,6 +333,7 @@ struct Section {
     rank: String,
     depth: u8,
     goal: u32,
+    part: Role,
 }
 
 /// One version while a save is checked; its text is not read.
@@ -344,6 +371,7 @@ struct Model {
     versions: HashMap<String, Version>,
     /// Ids of deleted versions, never reused.
     versions_gone: HashSet<String>,
+    thesis: ThesisDetails,
 }
 
 /// Refuses a version of `body` when, with it, the manuscript's history
@@ -372,6 +400,7 @@ impl Model {
             match (parts.as_slice(), value) {
                 (["title"], Value::String(s)) => m.title = s,
                 (["goal"], v) => m.goal = read_goal(&v),
+                (["t", field], v) => m.thesis.read_field(field, v),
                 (["s", id, field], value) if valid_id(id) => items.take(id, field, value),
                 (["v", id, "gone"], _) if valid_id(id) => {
                     m.versions_gone.insert((*id).to_owned());
@@ -405,6 +434,7 @@ impl Model {
                 .filter(|d| (1..=MAX_DEPTH).contains(d))
                 .unwrap_or(1);
             let goal = items.field(id, "goal").map_or(0, read_goal);
+            let part = read_part(items.text(id, "part"));
             let (note, rank) = (note.to_owned(), rank.clone());
             m.sections.insert(
                 id.clone(),
@@ -413,6 +443,7 @@ impl Model {
                     rank,
                     depth,
                     goal,
+                    part,
                 },
             );
         }
@@ -586,6 +617,7 @@ impl Model {
                         rank,
                         depth: *depth,
                         goal: 0,
+                        part: Role::default(),
                     },
                 );
             }
@@ -652,6 +684,18 @@ impl Model {
                     .ok_or_else(|| bad("unknown version"))?;
                 v.name.clone_from(name);
                 edits.insert(format!("v:{id}:name"), Some(json_str(name)));
+            }
+            ManuscriptOp::SetThesis { details, before } => {
+                details.check()?;
+                let mut changed = Edits::new();
+                details.changes(before.as_deref().unwrap_or(&self.thesis), &mut changed);
+                self.thesis.apply(&changed);
+                edits.extend(changed);
+            }
+            ManuscriptOp::SetPart { id, part } => {
+                let role = check_part(part)?;
+                self.section(id)?.part = role;
+                edits.insert(format!("s:{id}:part"), part_value(role));
             }
             ManuscriptOp::RemoveVersion { id } => {
                 remove_item(
@@ -894,7 +938,7 @@ fn paragraphs(text: &str) -> Vec<&str> {
 impl Workspace {
     /// How note `note` stands as a section, with its title and text when
     /// it can be read.
-    fn section_note(&mut self, note: &str) -> (SectionState, String, Option<String>) {
+    pub(crate) fn section_note(&mut self, note: &str) -> (SectionState, String, Option<String>) {
         let Ok(row) = self.store.note(note) else {
             return (SectionState::Missing, String::new(), None);
         };
@@ -928,6 +972,7 @@ impl Workspace {
                 title,
                 words: count,
                 state,
+                part: s.part.code(),
             });
         }
         Ok(ManuscriptView {
@@ -936,7 +981,23 @@ impl Workspace {
             goal: model.goal,
             words,
             sections,
+            thesis: model.thesis,
         })
+    }
+
+    /// Manuscript `id`'s title, thesis details and sections in order, as
+    /// (note, level, part), for the thesis PDF (see `crate::thesis`).
+    pub(crate) fn manuscript_parts(
+        &mut self,
+        id: &str,
+    ) -> Result<(String, ThesisDetails, SectionOrder)> {
+        let model = self.read_keyed::<Model>(id)?;
+        let order = model
+            .in_order()
+            .into_iter()
+            .map(|(_, s)| (s.note.clone(), s.depth, s.part))
+            .collect();
+        Ok((model.title, model.thesis, order))
     }
 
     /// Refuses `ops` when one adds a section for a note that is not a text
@@ -1271,6 +1332,44 @@ mod tests {
         assert_eq!((again.title.as_str(), again.goal), ("Tese", 80_000));
         let b = &again.sections["b"];
         assert_eq!((b.note.as_str(), b.depth, b.goal), ("n2", 2, 3000));
+    }
+
+    #[test]
+    fn a_thesis_change_writes_only_what_the_dialog_changed() {
+        let opened = ThesisDetails {
+            author: "Ana".into(),
+            city: "Recife".into(),
+            ..ThesisDetails::default()
+        };
+        // Another device set the city meanwhile; this dialog, opened
+        // before, changed only the author.
+        let (m, edits) = built::<Model>(&[
+            ManuscriptOp::SetThesis {
+                details: Box::new(opened.clone()),
+                before: None,
+            },
+            ManuscriptOp::SetThesis {
+                details: Box::new(ThesisDetails {
+                    city: "Natal".into(),
+                    ..opened.clone()
+                }),
+                before: None,
+            },
+            ManuscriptOp::SetThesis {
+                details: Box::new(ThesisDetails {
+                    author: "Ana Lima".into(),
+                    ..opened.clone()
+                }),
+                before: Some(Box::new(opened)),
+            },
+        ])
+        .unwrap();
+        assert_eq!(
+            (m.thesis.author.as_str(), m.thesis.city.as_str()),
+            ("Ana Lima", "Natal")
+        );
+        let again = Model::read(&stored(&edits));
+        assert_eq!(again.thesis.city, "Natal");
     }
 
     #[test]

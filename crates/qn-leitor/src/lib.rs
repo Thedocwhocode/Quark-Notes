@@ -1,4 +1,5 @@
-//! The isolated PDF reader (phase 14, deliverable 5b).
+//! The isolated PDF reader (phase 14, deliverable 5b), which also typesets
+//! the thesis PDF (phase 17, deliverable 2).
 //!
 //! A PDF imported from disk may have been made by anyone, and reading it
 //! means parsing a format built for printers, full of compressed streams
@@ -15,8 +16,12 @@
 //!   request and exits.
 //! - At startup the app also calls [`use_helper`] with its own path. From
 //!   then on [`try_read_pdf`], [`first_pages_texts`], [`first_pages_text`],
-//!   [`first_pages_pdf`] and [`clean_pdf`] start a reader for each call.
-//!   Without it (tests, tools), they read in process, as before.
+//!   [`first_pages_pdf`], [`clean_pdf`] and [`typeset`] start a reader for
+//!   each call. Without it (tests, tools), they run in process, as before.
+//! - [`typeset`] lays out a thesis written in Typst with the fonts found on
+//!   the computer: the source is the app's own, but the font files are not,
+//!   and a font parser is as exposed as a PDF parser, so they are read only
+//!   in here, under larger memory and time limits (see `tipo`).
 //! - What holds depends on the platform:
 //!   - Linux: before it reads a byte of the file, the reader caps its
 //!     memory and CPU time, writes no file, opens no new file, starts no
@@ -53,6 +58,7 @@ use std::time::{Duration, Instant};
 use qn_cite::{DoiSource, PdfDetails};
 use serde_json::{Value, json};
 
+mod tipo;
 #[cfg(target_os = "linux")]
 mod tranca;
 
@@ -90,6 +96,17 @@ const MAX_DETAILS_REPLY: u64 = 4 * 1024 * 1024;
 const MAX_TEXT_REPLY: u64 = 256 * 1024 * 1024;
 /// The largest copy, whatever the file's size.
 const MAX_COPY_REPLY: u64 = 2 * 1024 * 1024 * 1024;
+/// The most bytes a typeset PDF may come back as.
+const MAX_TYPESET_REPLY: u64 = 1024 * 1024 * 1024;
+/// The memory a typesetter starts with: Typst holds the whole document,
+/// its fonts and every laid-out page in memory at once.
+const TYPESET_MEMORY: u64 = 2 * 1024 * 1024 * 1024;
+/// CPU seconds and wall clock for a typesetter: a long thesis is laid out
+/// in a few seconds, so these only stop a source that runs away.
+const TYPESET_CPU_SECS: u32 = 120;
+const TYPESET_WALL: Duration = Duration::from_secs(180);
+/// The most font files one request may carry.
+const MAX_FONTS: u32 = 256;
 
 /// The reader the free functions use, once the app has named one.
 static INSTALLED: OnceLock<Reader> = OnceLock::new();
@@ -103,6 +120,8 @@ enum Op {
     Texts = 2,
     /// [`qn_cite::first_pages_pdf`].
     Pages = 3,
+    /// [`typeset`]: Typst source and fonts in, PDF out.
+    Typeset = 4,
 }
 
 impl Op {
@@ -112,6 +131,7 @@ impl Op {
             1 => Some(Op::Details),
             2 => Some(Op::Texts),
             3 => Some(Op::Pages),
+            4 => Some(Op::Typeset),
             _ => None,
         }
     }
@@ -138,6 +158,38 @@ impl Limits {
             wall: WALL,
         }
     }
+
+    /// The usual limits for typesetting a request of `len` bytes (source
+    /// and fonts): more memory and time than reading a PDF takes.
+    pub fn for_typesetting(len: usize) -> Limits {
+        let share = (len as u64).saturating_mul(MEMORY_PER_BYTE);
+        Limits {
+            memory: TYPESET_MEMORY.saturating_add(share).min(MAX_MEMORY),
+            cpu_secs: TYPESET_CPU_SECS,
+            wall: TYPESET_WALL,
+        }
+    }
+}
+
+/// A typeset document: the PDF, and whether a font file handed in gave
+/// an upright regular face (when none did, the text is in the app's own
+/// font, and the app says so).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Typeset {
+    /// The PDF file.
+    pub pdf: Vec<u8>,
+    /// Whether a font handed in parsed into a regular, upright face.
+    pub regular_font: bool,
+}
+
+/// Why typesetting gave no PDF.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TypesetError {
+    /// The typesetter failed: it crashed, ran out of memory or time, or
+    /// answered garbage. Nothing is known about the source.
+    Failed,
+    /// Typst refused the source; the text is its first error messages.
+    Refused(String),
 }
 
 /// A way to start readers: the program to run (started with
@@ -213,6 +265,21 @@ impl Reader {
             .saturating_add(16 * 1024 * 1024)
             .min(MAX_COPY_REPLY);
         self.ask(Op::Pages, bytes, pages, 0, cap)?
+    }
+
+    /// [`typeset`] in a typesetter, under the typesetting limits (or the
+    /// ones given with [`Reader::with_limits`]).
+    pub fn typeset(&self, source: &str, fonts: &[Vec<u8>]) -> Result<Typeset, TypesetError> {
+        let job = encode_job(source, fonts).ok_or(TypesetError::Failed)?;
+        let reader = match self.limits {
+            Some(_) => self.clone(),
+            None => self.clone().with_limits(Limits::for_typesetting(job.len())),
+        };
+        let payload = reader
+            .ask(Op::Typeset, &job, 0, 0, MAX_TYPESET_REPLY)
+            .flatten()
+            .ok_or(TypesetError::Failed)?;
+        decode_typeset_reply(payload)
     }
 
     /// Starts a reader, hands it the request and `bytes`, and gives back
@@ -493,6 +560,11 @@ fn serve() -> i32 {
     if stdin.take(len).read_to_end(&mut bytes).is_err() || bytes.len() as u64 != len {
         return 2;
     }
+    // Typst lays out with rayon; its pool must be the calling thread alone
+    // before the locks, which leave no way to start another.
+    if op == Op::Typeset {
+        tipo::one_thread();
+    }
     // The whole file is in: from here on the reader needs no file, no
     // socket and no new process, so the kernel takes them all away.
     #[cfg(target_os = "linux")]
@@ -501,6 +573,7 @@ fn serve() -> i32 {
     }
     let max_chars = usize::try_from(max_chars).unwrap_or(usize::MAX);
     let payload = match op {
+        Op::Typeset => Some(typeset_reply(&bytes)),
         Op::Details => Some(details_to_json(&qn_cite::read_pdf(&bytes))),
         Op::Texts => Some(texts_to_json(&qn_cite::first_pages_texts(
             &bytes, pages, max_chars,
@@ -648,6 +721,97 @@ pub fn clean_pdf(bytes: &[u8]) -> Option<Vec<u8>> {
     first_pages_pdf(bytes, u32::MAX)
 }
 
+/// Typesets Typst `source` with `fonts` (whole font files) plus the fonts the
+/// app carries, in a typesetter once [`use_helper`] named one, in
+/// process otherwise. The source sees no file, package or clock.
+pub fn typeset(source: &str, fonts: &[Vec<u8>]) -> Result<Typeset, TypesetError> {
+    match INSTALLED.get() {
+        Some(reader) => reader.typeset(source, fonts),
+        None => tipo::typeset(source, fonts.to_vec()).map_err(TypesetError::Refused),
+    }
+}
+
+/// A typesetting request as it goes to the child: the number of fonts, the
+/// length of each, the fonts, then the source. `None` when there are too
+/// many fonts or it would be too large to send.
+fn encode_job(source: &str, fonts: &[Vec<u8>]) -> Option<Vec<u8>> {
+    let count = u32::try_from(fonts.len())
+        .ok()
+        .filter(|&n| n <= MAX_FONTS)?;
+    let total = fonts
+        .iter()
+        .try_fold(source.len(), |sum, font| sum.checked_add(font.len()))?
+        .checked_add(4 + 8 * fonts.len())?;
+    if total as u64 > MAX_INPUT {
+        return None;
+    }
+    let mut job = Vec::with_capacity(total);
+    job.extend_from_slice(&count.to_le_bytes());
+    for font in fonts {
+        job.extend_from_slice(&(font.len() as u64).to_le_bytes());
+    }
+    for font in fonts {
+        job.extend_from_slice(font);
+    }
+    job.extend_from_slice(source.as_bytes());
+    Some(job)
+}
+
+/// A request read back from [`encode_job`]: the source and the fonts, or
+/// `None` when the lengths do not add up or the source is not UTF-8.
+fn decode_job(job: &[u8]) -> Option<(&str, Vec<Vec<u8>>)> {
+    let (count, mut rest) = job.split_first_chunk::<4>()?;
+    let count = u32::from_le_bytes(*count);
+    if count > MAX_FONTS {
+        return None;
+    }
+    let mut lengths = Vec::with_capacity(count as usize);
+    for _ in 0..count {
+        let (len, after) = rest.split_first_chunk::<8>()?;
+        lengths.push(usize::try_from(u64::from_le_bytes(*len)).ok()?);
+        rest = after;
+    }
+    let mut fonts = Vec::with_capacity(lengths.len());
+    for len in lengths {
+        let (font, after) = rest.split_at_checked(len)?;
+        fonts.push(font.to_vec());
+        rest = after;
+    }
+    Some((std::str::from_utf8(rest).ok()?, fonts))
+}
+
+/// The child's answer to a typesetting request: `P`, a byte saying whether
+/// a regular face was handed in (`1`) or not (`0`) and the PDF; `E` and
+/// Typst's error messages; or `F` alone for a request that does not decode
+/// (a fault of the app, not of the text, read back as
+/// [`TypesetError::Failed`]).
+fn typeset_reply(job: &[u8]) -> Vec<u8> {
+    let Some((source, fonts)) = decode_job(job) else {
+        return b"F".to_vec();
+    };
+    match tipo::typeset(source, fonts) {
+        Ok(out) => [b"P".as_slice(), &[u8::from(out.regular_font)], &out.pdf].concat(),
+        Err(message) => [b"E".as_slice(), message.as_bytes()].concat(),
+    }
+}
+
+/// [`typeset_reply`] read back on the app's side.
+fn decode_typeset_reply(payload: Vec<u8>) -> Result<Typeset, TypesetError> {
+    match payload.split_first() {
+        Some((b'P', rest)) => match rest.split_first() {
+            Some((&flag @ (0 | 1), pdf)) if pdf.starts_with(b"%PDF-") => Ok(Typeset {
+                pdf: pdf.to_vec(),
+                regular_font: flag == 1,
+            }),
+            _ => Err(TypesetError::Failed),
+        },
+        Some((b'E', message)) => Err(TypesetError::Refused(
+            String::from_utf8_lossy(message).into_owned(),
+        )),
+        _ => Err(TypesetError::Failed),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -727,5 +891,60 @@ mod tests {
         assert_eq!(Limits::for_input(0).memory, BASE_MEMORY);
         assert_eq!(Limits::for_input(1024).memory, BASE_MEMORY + 8 * 1024);
         assert_eq!(Limits::for_input(usize::MAX).memory, MAX_MEMORY);
+    }
+
+    #[test]
+    fn a_typesetting_request_survives_the_trip_and_bad_ones_do_not() {
+        let fonts = vec![b"fonte um".to_vec(), Vec::new(), b"dois".to_vec()];
+        let job = encode_job("= Título", &fonts).expect("job");
+        let (source, back) = decode_job(&job).expect("decoded");
+        assert_eq!((source, back), ("= Título", fonts));
+        // Cut short, a length past the end, too many fonts, not UTF-8.
+        assert_eq!(decode_job(&job[..10]), None);
+        let mut long = job.clone();
+        long[4] = 0xff;
+        assert_eq!(decode_job(&long), None);
+        assert_eq!(decode_job(&(MAX_FONTS + 1).to_le_bytes()), None);
+        assert_eq!(decode_job(&[0, 0, 0, 0, 0xff]), None);
+        assert_eq!(
+            encode_job("", &vec![Vec::new(); MAX_FONTS as usize + 1]),
+            None
+        );
+    }
+
+    #[test]
+    fn a_typesetting_reply_is_a_pdf_or_a_message() {
+        assert_eq!(
+            decode_typeset_reply(b"P\x01%PDF-1.7 ...".to_vec()),
+            Ok(Typeset {
+                pdf: b"%PDF-1.7 ...".to_vec(),
+                regular_font: true
+            })
+        );
+        assert_eq!(
+            decode_typeset_reply(b"P\x00%PDF-1.7".to_vec()).map(|t| t.regular_font),
+            Ok(false)
+        );
+        assert_eq!(
+            decode_typeset_reply(b"Eunknown variable".to_vec()),
+            Err(TypesetError::Refused("unknown variable".into()))
+        );
+        for garbage in [
+            &b""[..],
+            b"Pnot a pdf",
+            b"P%PDF-1.7",
+            b"P\x02%PDF-1.7",
+            b"Xwhat",
+        ] {
+            assert_eq!(
+                decode_typeset_reply(garbage.to_vec()),
+                Err(TypesetError::Failed)
+            );
+        }
+        // A request that does not decode is the app's fault, not the text's.
+        assert_eq!(
+            decode_typeset_reply(typeset_reply(&[0xff, 0xff])),
+            Err(TypesetError::Failed)
+        );
     }
 }

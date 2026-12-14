@@ -922,6 +922,78 @@ impl Backend {
         self.change(|ws| ws.manuscript_save_version(id, version, name))
     }
 
+    /// Writes manuscript `id` as a thesis PDF laid out by the ABNT rules
+    /// into `dir` (phase 17, deliverable 2): each section read by the
+    /// engine, its citations formatted from the vault's references, the
+    /// whole laid out by Typst in the locked typesetter, with the chosen
+    /// font family when this computer has it. Named after the title
+    /// ("tese" when it has none); says where it went and what the person
+    /// should know (sections, images or citations left out).
+    pub fn manuscript_pdf(&self, dir: &Path, id: &str) -> CmdResult<ThesisSaved> {
+        let source = self.with(|ws| ws.manuscript_thesis(id))?;
+        // The engine reads each section alone, as the editor shows it. A
+        // section it read with an error (or could not answer for) still
+        // goes out, without what failed, and is named to the person.
+        let mut trees = Vec::with_capacity(source.sections.len());
+        let mut section_errors = Vec::new();
+        for section in &source.sections {
+            let req = RenderRequest {
+                source: section.text.clone(),
+                ..RenderRequest::default()
+            };
+            let nodes = match self.engine.tree(&req) {
+                Ok(tree) => {
+                    if tree.diagnostics.iter().any(|d| d.severity == "error") {
+                        section_errors.push(section.title.clone());
+                    }
+                    tree.nodes
+                }
+                Err(EngineError::Engine(_)) => {
+                    section_errors.push(section.title.clone());
+                    serde_json::Value::Array(Vec::new())
+                }
+                Err(e) => return Err(engine_error(e)),
+            };
+            trees.push(nodes);
+        }
+        let mut groups = Vec::new();
+        for nodes in &trees {
+            qn_tese::tree::cite_groups(nodes, &mut groups);
+        }
+        let cites = self.with(|ws| ws.thesis_citations(&groups))?;
+        let sections: Vec<qn_tese::abnt::Section<'_>> = source
+            .sections
+            .iter()
+            .zip(&trees)
+            .map(|(s, nodes)| qn_tese::abnt::Section {
+                role: s.part,
+                title: &s.title,
+                depth: s.depth,
+                nodes,
+            })
+            .collect();
+        let built =
+            qn_tese::abnt::build(&source.details, &sections, &cites.marks, &cites.references);
+        let fonts = thesis_fonts(&font_dirs(), source.details.sans);
+        let out = qn_leitor::typeset(&built.source, &fonts).map_err(|e| match e {
+            qn_leitor::TypesetError::Failed => Msg::new("thesis_failed"),
+            qn_leitor::TypesetError::Refused(why) => Msg::new("thesis_refused").with("detail", why),
+        })?;
+        let path = save_titled(dir, &source.details.title, "tese", "pdf", &out.pdf)?;
+        Ok(ThesisSaved {
+            path: path.display().to_string(),
+            skipped: source.skipped,
+            images_left_out: built.notes.images_left_out,
+            unknown_keys: cites.unknown,
+            shared_keys: cites.shared,
+            format_error: cites.error,
+            // Found only when the typesetter loaded a regular face from
+            // the files handed in: a broken file is not the font.
+            font_found: out.regular_font,
+            section_errors,
+        })
+    }
+
     /// Two texts of manuscript `id` compared by paragraph and by word:
     /// version `before` with version `after`, `None` for the text now.
     pub fn manuscript_compare(
@@ -1073,6 +1145,207 @@ pub fn save_titled(
 pub struct ManuscriptSaved {
     pub path: String,
     pub skipped: usize,
+}
+
+/// Where a thesis PDF went, and what it left out that the person should
+/// know about.
+#[derive(Serialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ThesisSaved {
+    pub path: String,
+    /// Sections whose note could not be read (in the trash, deleted).
+    pub skipped: usize,
+    /// Images, which this version does not carry into the PDF.
+    pub images_left_out: usize,
+    /// Citation keys no reference has, and keys several references share:
+    /// their marks show as the keys, and they are not in the list.
+    pub unknown_keys: Vec<String>,
+    pub shared_keys: Vec<String>,
+    /// Why the citations could not be formatted, if they could not.
+    pub format_error: Option<String>,
+    /// Whether the chosen family (Times or Arial, or a free look-alike) was
+    /// found here and loaded; when not, the PDF uses the serif font the
+    /// app carries.
+    pub font_found: bool,
+    /// Titles of the sections the engine read with an error: they go out
+    /// without what failed (an error box, or the whole section when the
+    /// engine could not answer for it).
+    pub section_errors: Vec<String>,
+}
+
+/// One font family the thesis may be set in: its file names, as Windows,
+/// macOS and Linux's core-fonts package name them, and which of those are
+/// its upright, regular face. Matched without regard to case.
+struct FontFamily {
+    files: &'static [&'static str],
+    regular: &'static [&'static str],
+}
+
+/// Times New Roman, then its free look-alike (Liberation Serif).
+const SERIF_FAMILIES: &[FontFamily] = &[
+    FontFamily {
+        files: &[
+            "times.ttf",
+            "timesbd.ttf",
+            "timesi.ttf",
+            "timesbi.ttf",
+            "times new roman.ttf",
+            "times new roman bold.ttf",
+            "times new roman italic.ttf",
+            "times new roman bold italic.ttf",
+            "times_new_roman.ttf",
+            "times_new_roman_bold.ttf",
+            "times_new_roman_italic.ttf",
+            "times_new_roman_bold_italic.ttf",
+        ],
+        regular: &["times.ttf", "times new roman.ttf", "times_new_roman.ttf"],
+    },
+    FontFamily {
+        files: &[
+            "liberationserif-regular.ttf",
+            "liberationserif-bold.ttf",
+            "liberationserif-italic.ttf",
+            "liberationserif-bolditalic.ttf",
+        ],
+        regular: &["liberationserif-regular.ttf"],
+    },
+];
+/// Arial, then its free look-alike (Liberation Sans).
+const SANS_FAMILIES: &[FontFamily] = &[
+    FontFamily {
+        files: &[
+            "arial.ttf",
+            "arialbd.ttf",
+            "ariali.ttf",
+            "arialbi.ttf",
+            "arial bold.ttf",
+            "arial italic.ttf",
+            "arial bold italic.ttf",
+            "arial_bold.ttf",
+            "arial_italic.ttf",
+            "arial_bold_italic.ttf",
+        ],
+        regular: &["arial.ttf"],
+    },
+    FontFamily {
+        files: &[
+            "liberationsans-regular.ttf",
+            "liberationsans-bold.ttf",
+            "liberationsans-italic.ttf",
+            "liberationsans-bolditalic.ttf",
+        ],
+        regular: &["liberationsans-regular.ttf"],
+    },
+];
+/// Largest font file read: the families above are well under it.
+const MAX_FONT_FILE: u64 = 32 * 1024 * 1024;
+/// Most entries looked at while searching the font folders, and how deep:
+/// enough for a full Linux font tree, bounded for a strange one.
+const MAX_FONT_ENTRIES: usize = 50_000;
+const MAX_FONT_DEPTH: usize = 5;
+
+/// The folders this system keeps fonts in.
+fn font_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    if cfg!(windows) {
+        if let Some(win) = std::env::var_os("WINDIR") {
+            dirs.push(PathBuf::from(win).join("Fonts"));
+        }
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            dirs.push(
+                PathBuf::from(local)
+                    .join("Microsoft")
+                    .join("Windows")
+                    .join("Fonts"),
+            );
+        }
+    } else if cfg!(target_os = "macos") {
+        dirs.push("/System/Library/Fonts".into());
+        dirs.push("/Library/Fonts".into());
+        dirs.extend(home.map(|h| h.join("Library").join("Fonts")));
+    } else {
+        dirs.push("/usr/share/fonts".into());
+        dirs.push("/usr/local/share/fonts".into());
+        if let Some(h) = home {
+            dirs.push(h.join(".local").join("share").join("fonts"));
+            dirs.push(h.join(".fonts"));
+        }
+    }
+    dirs
+}
+
+/// The font files of the thesis's families found under `dirs`, read whole
+/// (they are parsed only in the locked typesetter). A family is handed in
+/// only with its regular face: Typst takes the first family listed, and a
+/// bold or italic alone would set the whole text in that face. Folders are
+/// walked without following links to other folders.
+fn thesis_fonts(dirs: &[PathBuf], sans: bool) -> Vec<Vec<u8>> {
+    let families = if sans { SANS_FAMILIES } else { SERIF_FAMILIES };
+    let wanted = |name: &str| families.iter().any(|f| f.files.contains(&name));
+    let mut found: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut seen = 0usize;
+    let mut stack: Vec<(PathBuf, usize)> = dirs.iter().map(|d| (d.clone(), 0)).collect();
+    'walk: while let Some((dir, depth)) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            seen += 1;
+            if seen > MAX_FONT_ENTRIES {
+                break 'walk;
+            }
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                if depth < MAX_FONT_DEPTH {
+                    stack.push((path, depth + 1));
+                }
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_lowercase();
+            if !wanted(&name) || found.iter().any(|(seen, _)| *seen == name) {
+                continue;
+            }
+            if let Some(bytes) = read_font_file(&path) {
+                found.push((name, bytes));
+            }
+        }
+    }
+    let complete: Vec<&FontFamily> = families
+        .iter()
+        .filter(|f| {
+            found
+                .iter()
+                .any(|(name, _)| f.regular.contains(&name.as_str()))
+        })
+        .collect();
+    found
+        .into_iter()
+        .filter(|(name, _)| complete.iter().any(|f| f.files.contains(&name.as_str())))
+        .map(|(_, bytes)| bytes)
+        .collect()
+}
+
+/// A font file's bytes, when it is a plain file of at most
+/// [`MAX_FONT_FILE`] bytes. The size is checked before anything is read,
+/// and the read stops one byte past the limit, so a file that grew, a
+/// device or a pipe in its place is never read whole.
+fn read_font_file(path: &Path) -> Option<Vec<u8>> {
+    use std::io::Read as _;
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_FONT_FILE {
+        return None;
+    }
+    let file = std::fs::File::open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(usize::try_from(meta.len()).ok()?);
+    file.take(MAX_FONT_FILE + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= MAX_FONT_FILE).then_some(bytes)
 }
 
 /// The antivirus found on this computer, as the save dialog shows it
@@ -1424,8 +1697,9 @@ pub fn engine_path() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::{
-        Antivirus, SaveOutcome, check_copy, header_text, qr_code, save_export, save_export_with,
-        save_matrix, save_pdf, save_qr, stop_for, user_error,
+        Antivirus, MAX_FONT_DEPTH, MAX_FONT_FILE, SaveOutcome, check_copy, header_text, qr_code,
+        read_font_file, save_export, save_export_with, save_matrix, save_pdf, save_qr, stop_for,
+        thesis_fonts, user_error,
     };
     use qn_core::{AttachmentError, CoreError, LeftNote};
     use std::path::Path;
@@ -1821,5 +2095,84 @@ mod tests {
         assert!(header_text(Some(b"%FF%FE")).is_err());
         // "%+1" is not hex, though from_str_radix would take a sign.
         assert!(header_text(Some(b"%+1")).is_err());
+    }
+
+    /// The thesis's fonts are found by file name, in any case and at any
+    /// depth up to the limit, each name read once, the other family and
+    /// other fonts left alone; with none, the PDF says the app's font was
+    /// used.
+    #[test]
+    fn thesis_fonts_are_found_by_name_once_each() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = tmp.path().join("a");
+        let deep = tmp.path().join("b").join("truetype").join("msttcorefonts");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(a.join("Times.TTF"), b"serif").unwrap();
+        std::fs::write(deep.join("times.ttf"), b"same name, again").unwrap();
+        std::fs::write(deep.join("LiberationSerif-Bold.ttf"), b"bold").unwrap();
+        std::fs::write(deep.join("arial.ttf"), b"sans").unwrap();
+        std::fs::write(deep.join("Comic.ttf"), b"other").unwrap();
+        let dirs = [tmp.path().to_path_buf()];
+
+        // One times.ttf; Liberation Serif's bold goes without its regular face.
+        let serif = thesis_fonts(&dirs, false);
+        assert_eq!(serif.len(), 1);
+        assert!(serif[0] == b"serif" || serif[0] == b"same name, again");
+        assert_eq!(thesis_fonts(&dirs, true), vec![b"sans".to_vec()]);
+        // A bold face alone is not handed in: it would set the whole text
+        // in bold while the notice says the app's font was used.
+        let bold_only = tmp.path().join("bold-only");
+        std::fs::create_dir_all(&bold_only).unwrap();
+        std::fs::write(bold_only.join("ArialBD.ttf"), b"bold").unwrap();
+        assert!(thesis_fonts(&[bold_only], true).is_empty());
+        // Times bold beside Liberation's regular: Times, listed first, would
+        // set the text in bold, so only the complete family goes in.
+        let mixed = tmp.path().join("mixed");
+        std::fs::create_dir_all(&mixed).unwrap();
+        std::fs::write(mixed.join("timesbd.ttf"), b"times bold").unwrap();
+        std::fs::write(mixed.join("LiberationSerif-Regular.ttf"), b"lib").unwrap();
+        std::fs::write(mixed.join("LiberationSerif-Bold.ttf"), b"lib bold").unwrap();
+        let mut picked = thesis_fonts(&[mixed], false);
+        picked.sort();
+        assert_eq!(picked, vec![b"lib".to_vec(), b"lib bold".to_vec()]);
+
+        // Too deep, or nowhere: nothing is found.
+        let mut far = tmp.path().join("far");
+        for _ in 0..=MAX_FONT_DEPTH {
+            far = far.join("d");
+        }
+        std::fs::create_dir_all(&far).unwrap();
+        std::fs::write(far.join("arial.ttf"), b"too deep").unwrap();
+        assert!(thesis_fonts(&[tmp.path().join("far")], true).is_empty());
+        assert!(thesis_fonts(&[tmp.path().join("none")], false).is_empty());
+    }
+
+    #[test]
+    fn a_font_file_too_large_or_not_a_file_is_never_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let big = tmp.path().join("big");
+        std::fs::File::create(&big)
+            .unwrap()
+            .set_len(MAX_FONT_FILE + 1)
+            .unwrap();
+        assert_eq!(read_font_file(&big), None);
+        let small = tmp.path().join("small");
+        std::fs::write(&small, b"font").unwrap();
+        assert_eq!(read_font_file(&small), Some(b"font".to_vec()));
+        assert_eq!(read_font_file(tmp.path()), None);
+        // A pipe named like a font would block a plain read forever.
+        #[cfg(unix)]
+        {
+            let fifo = tmp.path().join("times.ttf");
+            // Without mkfifo the case is not checked, so its absence fails.
+            let made = std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .expect("mkfifo runs");
+            assert!(made.success(), "mkfifo made the pipe");
+            assert_eq!(read_font_file(&fifo), None);
+            assert!(thesis_fonts(&[tmp.path().to_path_buf()], false).is_empty());
+        }
     }
 }

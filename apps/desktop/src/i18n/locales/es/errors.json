@@ -187,5 +187,7 @@
   "version_too_large": "El texto pasa de {{megabytes}} MB y no cabe en una versión.",
   "version_no_room": "Guardar esta versión haría que las versiones de este manuscrito pasaran del límite de {{megabytes}} MB. Borre alguna para guardar otra.",
   "version_no_sync_room": "Con esta versión el manuscrito pasaría de {{megabytes}} MB, demasiado grande para sincronizar. Borre alguna versión para guardar otra.",
-  "version_empty": "El manuscrito no tiene texto para guardar en una versión."
+  "version_empty": "El manuscrito no tiene texto para guardar en una versión.",
+  "thesis_failed": "No se pudo componer el PDF: el compositor se detuvo sin respuesta. Inténtelo de nuevo; si sigue, exporte en Markdown.",
+  "thesis_refused": "No se pudo componer el PDF: {{detail}}"
 }

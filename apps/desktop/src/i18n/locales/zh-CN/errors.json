@@ -184,5 +184,7 @@
   "version_too_large": "文本超过 {{megabytes}} MB，无法保存为版本。",
   "version_no_room": "保存这个版本会让这部书稿的版本超过 {{megabytes}} MB 的上限。请删除某个版本后再保存新的版本。",
   "version_no_sync_room": "加上这个版本，书稿将超过 {{megabytes}} MB，过大而无法同步。请删除某个版本后再保存新的版本。",
-  "version_empty": "书稿没有可保存为版本的文本。"
+  "version_empty": "书稿没有可保存为版本的文本。",
+  "thesis_failed": "无法生成 PDF：排版程序未响应而停止。请重试；若仍失败，请导出为 Markdown。",
+  "thesis_refused": "无法生成 PDF：{{detail}}"
 }

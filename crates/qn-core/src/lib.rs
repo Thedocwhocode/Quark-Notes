@@ -44,6 +44,7 @@ mod summary;
 mod sync;
 mod table;
 mod tasks;
+mod thesis;
 mod workspace;
 mod zotero;
 
@@ -132,6 +133,10 @@ pub use tasks::{
     MIN_FIT_ANSWERS, NewTaskPlace, NoteTasksAdded, PomodoroView, ProjectView, ReminderPrefs,
     RemindersDue, ReviewCard, ReviewQueue, ReviewTraining, ReviewWeights, TaskList, TaskMove,
     TimerView,
+};
+pub use thesis::{
+    MAX_EXAMINERS, MAX_KEYWORD, MAX_KEYWORDS, MAX_THESIS_FICHA, MAX_THESIS_FIELD,
+    MAX_THESIS_NATURE, ThesisCitations, ThesisDetails, ThesisSection, ThesisSource,
 };
 pub use workspace::{NoteContent, NoteSummary, SearchHit, Workspace};
 pub use zotero::{ZOTERO_KEY, ZOTERO_SOURCE, ZoteroReport, zotero_key};

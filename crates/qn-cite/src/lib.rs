@@ -24,8 +24,8 @@ pub use check::{CiteUse, Field, bad_doi, cite_uses, missing_fields};
 pub use csl::{from_csl_json, to_csl_item, to_csl_json};
 pub use doi::{find_doi, find_dois, normalize_doi};
 pub use format::{
-    Cite, Entry, FormatError, Formatted, MAX_STYLE_ATTRIBUTES, MAX_STYLE_BYTES, Run, Style,
-    bibliography, citation, escape_markup,
+    Cite, Document, Entry, FormatError, Formatted, MAX_STYLE_ATTRIBUTES, MAX_STYLE_BYTES, Run,
+    Style, bibliography, citation, document, escape_markup,
 };
 pub use name::Name;
 pub use pdf::{
