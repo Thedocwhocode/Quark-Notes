@@ -39,6 +39,11 @@ pub struct NoteDoc {
     /// note's past (no stand-in held them yet): what the stand-ins save is
     /// counted, not timed (see [`NoteDoc::looked_back`]).
     looked_back: std::sync::atomic::AtomicUsize,
+    /// How many times readings have gone through the note's history: each
+    /// deleted character Loro looked up alone, each shared look
+    /// ([`past_places`]) by its passes. Counted, not timed, so a test can
+    /// tell work that grows with the history from a slow runner.
+    history_passes: std::sync::atomic::AtomicUsize,
 }
 
 /// Most stand-ins one note keeps; past this the cache starts again empty
@@ -84,20 +89,26 @@ const SHARED_PAST_MIN: usize = 4;
 /// text written right where it was deleted, which only the note's own
 /// order settles) is left out, for Loro to look up alone.
 ///
+/// Also returns how many passes over the history that took (the read,
+/// then one per version opened), which readings count
+/// ([`NoteDoc::history_passes`]).
+///
 /// Analogy: rather than opening the city archives once per demolished
 /// house, open the plans of the year before the demolitions began, mark
 /// every house there, then follow one list of the changes since.
-fn past_places(doc: &LoroDoc, body: &ContainerID, gone: &[ID]) -> HashMap<ID, usize> {
+fn past_places(doc: &LoroDoc, body: &ContainerID, gone: &[ID]) -> (HashMap<ID, usize>, usize) {
     use loro::json::{JsonOpContent, TextOp};
     let mut out = HashMap::new();
     if gone.len() < SHARED_PAST_MIN {
-        return out;
+        return (out, 0);
     }
     let Ok(json) = doc
         .export_json_updates_without_peer_compression(&VersionVector::default(), &doc.oplog_vv())
     else {
-        return out;
+        return (out, 0);
     };
+    // The read of the whole history above, then one per version opened.
+    let mut passes = 1;
     let mut changes: Vec<_> = json.changes.iter().collect();
     changes.sort_by_key(|c| (c.lamport, c.id.peer));
     let index: HashMap<ID, usize> = changes.iter().enumerate().map(|(i, c)| (c.id, i)).collect();
@@ -167,8 +178,9 @@ fn past_places(doc: &LoroDoc, body: &ContainerID, gone: &[ID]) -> HashMap<ID, us
         }
         let then = doc.vv_to_frontiers(&vv);
         out.extend(carried_forward(doc, body, &then, &target, &ids));
+        passes += 1;
     }
-    out
+    (out, passes)
 }
 
 /// [`past_places`] for the characters `ids`, all standing at version
@@ -308,8 +320,21 @@ fn shown_content(doc: &LoroDoc) -> Vec<(String, LoroValue)> {
 
 /// Whether `id` is the root map `elements` (a canvas's elements, a text
 /// note's comments).
-fn is_elements(id: &ContainerID) -> bool {
+pub(crate) fn is_elements(id: &ContainerID) -> bool {
     matches!(id, ContainerID::Root { name, .. } if name.as_str() == "elements")
+}
+
+/// The entries of `doc`'s `elements` map whose key `keep` accepts, as
+/// `(key, JSON)` sorted by key (see [`NoteDoc::canvas_elements_where`]).
+pub(crate) fn elements_where(doc: &LoroDoc, keep: impl Fn(&str) -> bool) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    doc.get_map("elements").for_each(|k, v| {
+        if let (true, ValueOrContainer::Value(LoroValue::String(s))) = (keep(k), v) {
+            out.push((k.to_owned(), s.to_string()));
+        }
+    });
+    out.sort();
+    out
 }
 
 /// `shown` ([`shown_content`]) with the `elements` keys in `hidden` left
@@ -435,7 +460,21 @@ pub enum Placing {
     Unknown,
 }
 
-/// Applies sequential editor edits to a text container, checking bounds.
+/// `s` with every line break as `\n`: `\r\n` and a lone `\r` both become
+/// `\n`. The body never holds a `\r`, because the editor (CodeMirror)
+/// shows `\r\n` as one character: offsets it sends, for edits and for
+/// comments, would land one place further per such break than the body
+/// counts. Analogy: a ruler and the page must agree on what one step is.
+pub(crate) fn plain_breaks(s: &str) -> std::borrow::Cow<'_, str> {
+    if s.contains('\r') {
+        std::borrow::Cow::Owned(s.replace("\r\n", "\n").replace('\r', "\n"))
+    } else {
+        std::borrow::Cow::Borrowed(s)
+    }
+}
+
+/// Applies sequential editor edits to a text container, checking bounds;
+/// inserted text keeps only `\n` breaks ([`plain_breaks`]).
 fn apply_to(text: &LoroText, edits: &[TextEdit]) -> Result<()> {
     for e in edits {
         let len = text.len_utf16();
@@ -449,7 +488,8 @@ fn apply_to(text: &LoroText, edits: &[TextEdit]) -> Result<()> {
             text.delete_utf16(e.from, e.to - e.from).map_err(crdt)?;
         }
         if !e.insert.is_empty() {
-            text.insert_utf16(e.from, &e.insert).map_err(crdt)?;
+            text.insert_utf16(e.from, &plain_breaks(&e.insert))
+                .map_err(crdt)?;
         }
     }
     Ok(())
@@ -465,6 +505,7 @@ impl NoteDoc {
             stand_ins: Mutex::default(),
             seen_live: Mutex::default(),
             looked_back: Default::default(),
+            history_passes: Default::default(),
         })
     }
 
@@ -551,11 +592,12 @@ impl NoteDoc {
     }
 
     /// Replaces the whole body with `new_text`, recording only the diff.
+    /// Line breaks are stored as `\n` ([`plain_breaks`]).
     pub fn set_text(&self, new_text: &str) -> Result<Option<Vec<u8>>> {
         let before = self.version();
         self.doc
             .get_text("body")
-            .update(new_text, UpdateOptions::default())
+            .update(&plain_breaks(new_text), UpdateOptions::default())
             .map_err(crdt)?;
         self.finish(&before)
     }
@@ -587,7 +629,7 @@ impl NoteDoc {
         if let Some(text) = text {
             self.doc
                 .get_text("body")
-                .update(text, UpdateOptions::default())
+                .update(&plain_breaks(text), UpdateOptions::default())
                 .map_err(crdt)?;
         }
         self.finish(&before)
@@ -627,15 +669,7 @@ impl NoteDoc {
     /// The elements whose id `keep` accepts, sorted by id: the others'
     /// JSON is never copied (a manuscript's versions, megabytes each).
     pub fn canvas_elements_where(&self, keep: impl Fn(&str) -> bool) -> Vec<(String, String)> {
-        let mut out = Vec::new();
-        let map = self.doc.get_map("elements");
-        map.for_each(|k, v| {
-            if let (true, ValueOrContainer::Value(LoroValue::String(s))) = (keep(k), v) {
-                out.push((k.to_owned(), s.to_string()));
-            }
-        });
-        out.sort();
-        out
+        elements_where(&self.doc, keep)
     }
 
     /// Element `id`'s JSON, when the map holds it.
@@ -762,6 +796,14 @@ impl NoteDoc {
         self.looked_back.load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// How many passes over the note's history readings have made so far
+    /// (see the field of the same name).
+    #[cfg(test)]
+    pub(crate) fn history_passes(&self) -> usize {
+        self.history_passes
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// Where each of `anchors` falls in the text as it was at version
     /// `base` (the one the editor shows), as UTF-16 offsets: from its first
     /// character to just after its last. When those characters were
@@ -817,7 +859,10 @@ impl NoteDoc {
                 let (live, gone): (Vec<ID>, Vec<ID>) =
                     unknown.into_iter().partition(|id| shown.contains(id));
                 seen_live.extend(live);
-                past_places(doc, &body, &gone)
+                let (places, passes) = past_places(doc, &body, &gone);
+                self.history_passes
+                    .fetch_add(passes, std::sync::atomic::Ordering::Relaxed);
+                places
             }
         };
         // Where a character stands at `base` (or where it stood, when it
@@ -827,7 +872,13 @@ impl NoteDoc {
                 return Some(pos);
             }
             let cursor = loro::cursor::Cursor::new(Some(id), body.clone(), Side::Middle, 0);
-            Some(doc.get_cursor_pos(&cursor).ok()?.current.pos)
+            let pos = doc.get_cursor_pos(&cursor).ok()?.current.pos;
+            // Not standing there: Loro went through the history for it.
+            if text.get_cursor(pos, Side::Middle).and_then(|c| c.id) != Some(id) {
+                self.history_passes
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            Some(pos)
         };
         let id_at = |pos: usize| text.get_cursor(pos, Side::Middle).and_then(|c| c.id);
         // The stand-in for a character deleted at `base` that stood at `pos`.
@@ -1191,7 +1242,9 @@ mod tests {
             .filter(|id| !now.contains(id))
             .copied()
             .collect();
-        let found = past_places(&a.doc, &body, &gone);
+        let (found, passes) = past_places(&a.doc, &body, &gone);
+        // One look at the past and a pass per version opened, not per char.
+        assert!(passes * 10 < gone.len().max(10), "{passes} passes");
         // Most are found together; those with text typed where they were
         // deleted are left to Loro.
         assert!(

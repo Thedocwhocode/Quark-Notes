@@ -17,7 +17,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use loro::json::{JsonChange, JsonOpContent, ListOp, MapOp, MovableListOp, TextOp};
 use loro::{ContainerID, ContainerTrait, ID, LoroDoc, LoroValue, VersionVector};
 
-use crate::doc::{crdt, is_blank, shown_chars};
+use crate::comments::orphan_reply_keys;
+use crate::doc::{crdt, is_blank, is_elements, shown_chars};
 use crate::{CoreError, Result};
 
 /// What [`import_scrubbed`] says when the changes held on both sides
@@ -381,6 +382,12 @@ pub(crate) fn import_scrubbed(doc: &LoroDoc, update: &[u8]) -> Result<Merged> {
         return Err(refused());
     }
     let mut we_hold_more = false;
+    // The words of replies left by a thread removed elsewhere, which a
+    // copy that may only read forgets in its own history although they
+    // still win their fields (see `comments::orphan_reply_keys`): never
+    // shown on either side, so the null here may stand for them. Read
+    // from the other side only when such a null comes up.
+    let mut there_orphans: Option<HashSet<String>> = None;
     for ((id, step_a), step_b) in a.iter().zip(b.values()) {
         // The same step after other steps: two copies under one peer id,
         // whatever they wrote (the field each won is not the same).
@@ -392,6 +399,10 @@ pub(crate) fn import_scrubbed(doc: &LoroDoc, update: &[u8]) -> Result<Merged> {
             (Some(Scrubbed::Same), ..) => true,
             (Some(Scrubbed::Here), Atom::Put { container, key, .. }, _) => {
                 may_be_scrubbed(here.doc, &here.won, *id, container, key)
+                    || (is_elements(container)
+                        && there_orphans
+                            .get_or_insert_with(|| orphan_reply_keys(there.doc))
+                            .contains(key.as_str()))
             }
             (Some(Scrubbed::There), _, Atom::Put { container, key, .. }) => {
                 we_hold_more = true;

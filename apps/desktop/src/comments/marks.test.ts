@@ -60,6 +60,28 @@ describe("comment highlights", () => {
     expect(draftRange(e.get())).toBeNull();
   });
 
+  it("keep the draft on a repeated word when far too much changed around it", () => {
+    const many = (p: string) => Array.from({ length: 300 }, (_, i) => `${p}${i}`).join(" ");
+    // No word stands once in each text: "target" is there twice in both.
+    const before = `${many("a")} target target ${many("c")}`;
+    const after = `${many("b")} target target ${many("d")}`;
+    for (const which of [0, 1]) {
+      const e = start(before);
+      const at = before.indexOf("target") + which * 7;
+      e.run({ effects: setDraftMark.of({ from: at, to: at + 6 }) });
+      e.run({ changes: remoteChanges(before, after) });
+      expect(e.get().doc.toString()).toBe(after);
+      const now = after.indexOf("target") + which * 7;
+      expect(draftRange(e.get())).toEqual({ from: now, to: now + 6 });
+    }
+    // One of the two taken away: the draft on it goes too.
+    const e = start(before);
+    const at = before.indexOf("target");
+    e.run({ effects: setDraftMark.of({ from: at, to: at + 6 }) });
+    e.run({ changes: remoteChanges(before, `${many("b")} ${many("d")}`) });
+    expect(draftRange(e.get())).toBeNull();
+  });
+
   it("follow their words while text is typed before and inside them", () => {
     const e = start("O gato dorme.");
     e.run({ effects: setCommentMarks.of({ marks: marksFor([thread("a", 2, 6)]), tracked: false }) });

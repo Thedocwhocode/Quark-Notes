@@ -124,6 +124,10 @@ const MAX_DIFF_STEPS = 256;
  * unique words: each cut leaves smaller pieces, so a few are plenty. */
 const MAX_PATIENCE_DEPTH = 6;
 
+/** How many times a word may stand in each piece and still pin the two
+ * pieces together, when no word stands just once ([`rareAnchors`]). */
+const MAX_REPEAT = 8;
+
 /** A run of tokens that differ: `[aFrom, aTo, bFrom, bTo]`. */
 type Run = [number, number, number, number];
 
@@ -171,8 +175,9 @@ export function remoteChanges(before: string, after: string): TextEdit[] {
  * Adds to `out`, in order, the runs that differ between `a[ra]` and
  * `b[rb]` (each a `[from, to)` token range). The shared start and end are
  * skipped; the rest goes to Myers' diff and, when that is too costly, is
- * cut at the words found once in each piece and in the same order
- * ([`uniqueAnchors`]), each piece between them compared the same way.
+ * cut at the words found once in each piece and in the same order, or else
+ * a few times ([`rareAnchors`]), each piece between them compared the
+ * same way.
  * A piece with no such word, or once `depth` cuts are spent, is one run.
  *
  * Analogy: two drafts of a long chapter. When too much changed to compare
@@ -196,7 +201,7 @@ function diffPiece(a: string[], ra: [number, number], b: string[], rb: [number, 
     for (const [x0, x1, y0, y1] of runs) pushRun(out, [aLo + x0, aLo + x1, bLo + y0, bLo + y1]);
     return;
   }
-  const anchors = depth > 0 && aLo < aHi && bLo < bHi ? uniqueAnchors(a, aLo, aHi, b, bLo, bHi) : [];
+  const anchors = depth > 0 && aLo < aHi && bLo < bHi ? rareAnchors(a, aLo, aHi, b, bLo, bHi) : [];
   if (anchors.length === 0) {
     pushRun(out, [aLo, aHi, bLo, bHi]);
     return;
@@ -223,24 +228,44 @@ function pushRun(out: Run[], run: Run) {
 }
 
 /**
- * The tokens found exactly once in `a[aLo, aHi)` and once in
- * `b[bLo, bHi)`, as `[i, j]` index pairs: the longest chain of them in the
- * same order in both (patience sorting, `O(k log k)`), so none crosses
- * another.
+ * Where to cut two pieces too different to compare at once, as `[i, j]`
+ * index pairs in order: the tokens found exactly once in `a[aLo, aHi)`
+ * and once in `b[bLo, bHi)` (patience diff). When no token is, the tokens
+ * found the same small number of times in each (up to [`MAX_REPEAT`]),
+ * the k-th in one paired with the k-th in the other: a word repeated next
+ * to a comment ("target target") still pins the pieces, where a single
+ * replacement would sweep the comment's words away. Of those pairs, the
+ * longest chain in the same order in both is kept (patience sorting,
+ * `O(k log k)`), so none crosses another.
+ *
+ * Analogy: lining up two drafts by their headings. A heading used once
+ * in each is the surest pin; failing that, "Methods" used twice in each
+ * still lines up first with first and second with second.
  */
-function uniqueAnchors(a: string[], aLo: number, aHi: number, b: string[], bLo: number, bHi: number): [number, number][] {
-  const once = (t: string[], lo: number, hi: number) => {
-    const seen = new Map<string, number>();
-    for (let i = lo; i < hi; i++) seen.set(t[i], seen.has(t[i]) ? -1 : i);
-    return seen;
+function rareAnchors(a: string[], aLo: number, aHi: number, b: string[], bLo: number, bHi: number): [number, number][] {
+  /** Where each token stands in `t[lo, hi)`, kept only up to `MAX_REPEAT + 1`. */
+  const places = (t: string[], lo: number, hi: number) => {
+    const at = new Map<string, number[]>();
+    for (let i = lo; i < hi; i++) {
+      const list = at.get(t[i]);
+      if (!list) at.set(t[i], [i]);
+      else if (list.length <= MAX_REPEAT) list.push(i);
+    }
+    return at;
   };
-  const inA = once(a, aLo, aHi);
-  const inB = once(b, bLo, bHi);
-  const pairs: [number, number][] = [];
-  for (const [t, i] of inA) {
-    const j = inB.get(t);
-    if (i >= 0 && j !== undefined && j >= 0) pairs.push([i, j]);
-  }
+  const inA = places(a, aLo, aHi);
+  const inB = places(b, bLo, bHi);
+  /** Pairs of the tokens found `most` times or fewer, equally often in both. */
+  const paired = (most: number) => {
+    const pairs: [number, number][] = [];
+    for (const [t, is] of inA) {
+      const js = inB.get(t);
+      if (js && js.length === is.length && is.length <= most) is.forEach((i, k) => pairs.push([i, js[k]]));
+    }
+    return pairs;
+  };
+  let pairs = paired(1);
+  if (pairs.length === 0) pairs = paired(MAX_REPEAT);
   pairs.sort((p, q) => p[0] - q[0]);
   // Patience sorting on `j`: `tops[h]` ends the best chain of length h + 1.
   const tops: number[] = [];

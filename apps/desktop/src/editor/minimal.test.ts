@@ -58,10 +58,15 @@ describe("remoteChanges", () => {
     expect(remoteChanges("o gato", "o gatos")).toEqual([{ from: 6, to: 6, insert: "s" }]);
   });
 
-  /** A seeded stand-in for `Math.random`: `rand(n)` is in `0..n`. */
+  /**
+   * A seeded stand-in for `Math.random`: `rand(n)` is in `0..n`. The
+   * multiply stays in 32-bit integers (`Math.imul`), since a float product
+   * past 2^53 loses its low digits and the sequence turns to a few values;
+   * the low bits of such a generator repeat quickly, so the high ones pick.
+   */
   const seeded = (seed: number) => (n: number) => {
-    seed = (seed * 1103515245 + 12345) % 2147483648;
-    return seed % n;
+    seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+    return (seed >>> 16) % n;
   };
   /** `n` words `${p}0`, `${p}1`… joined by spaces. */
   const words = (p: string, n: number) => Array.from({ length: n }, (_, i) => `${p}${i}`).join(" ");
@@ -100,14 +105,27 @@ describe("remoteChanges", () => {
     expect(edits.every((e) => e.to <= at || e.from >= at + 6)).toBe(true);
   });
 
+  it("keeps a word found the same few times in each text when no word stands once", () => {
+    const before = `${words("a", 300)} x x ${words("c", 300)}`;
+    const after = `${words("b", 300)} x x ${words("d", 300)}`;
+    const edits = remoteChanges(before, after);
+    expect(apply(before, edits)).toBe(after);
+    const at = before.indexOf(" x x ") + 1;
+    expect(edits.every((e) => e.to <= at || e.from >= at + 3)).toBe(true);
+    // Found a different number of times in each: no pin, one replacement.
+    const uneven = `${words("b", 300)} x ${words("d", 300)}`;
+    expect(apply(before, remoteChanges(before, uneven))).toBe(uneven);
+  });
+
   it("rebuilds long texts that differ too much to compare in one go", () => {
     const vocabulary = ["o", "gato", "😀", "dorme", ",", "\n", "é", "x"];
     const rand = seeded(11);
-    const text = () =>
-      Array.from({ length: 900 }, (_, i) => (rand(5) ? vocabulary[rand(vocabulary.length)] : `w${i}`)).join(rand(2) ? " " : "");
-    for (let i = 0; i < 30; i++) {
-      const before = text();
-      const after = text();
+    const text = (separator: string) =>
+      Array.from({ length: 900 }, (_, i) => (rand(5) ? vocabulary[rand(vocabulary.length)] : `w${i}`)).join(separator);
+    // Each separator for both sides: words joined, and words run together.
+    for (let i = 0; i < 32; i++) {
+      const before = text(i % 2 ? " " : "");
+      const after = text(i % 4 < 2 ? " " : "");
       const edits = remoteChanges(before, after);
       expect(apply(before, edits)).toBe(after);
       keepsPairs(before, edits);

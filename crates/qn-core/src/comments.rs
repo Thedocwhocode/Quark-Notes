@@ -441,6 +441,31 @@ fn check_text(text: &str) -> Result<()> {
 /// mark `gone` aside.
 const FIELDS: [&str; 7] = ["a", "q", "re", "t", "w", "at", "done"];
 
+/// The keys of `doc`'s `elements` map holding the words of replies whose
+/// thread was removed elsewhere (see `Model::orphans`): every field but
+/// `re`, the link to that thread, which holds no words and keeps the
+/// reply's id taken (`Model::taken`). A read-only copy forgets these in
+/// its own history (`Workspace::comment_orphan_keys`), and a history from
+/// elsewhere that still holds them merges with it all the same (see
+/// `scrub_merge::import_scrubbed`).
+pub(crate) fn orphan_reply_keys(doc: &loro::LoroDoc) -> HashSet<String> {
+    orphan_keys_in(&crate::doc::elements_where(doc, is_comment_key))
+}
+
+/// [`orphan_reply_keys`] for the comment entries `elements` of a note.
+fn orphan_keys_in(elements: &[(String, String)]) -> HashSet<String> {
+    Model::read(elements)
+        .orphans
+        .iter()
+        .flat_map(|o| {
+            FIELDS
+                .iter()
+                .filter(|f| **f != "re")
+                .map(move |f| format!("rc:{o}:{f}"))
+        })
+        .collect()
+}
+
 /// Whether element `key` belongs to the comments.
 fn is_comment_key(key: &str) -> bool {
     key.starts_with("rc:") || key.starts_with("rn:")
@@ -622,17 +647,9 @@ impl Workspace {
         if self.ensure_kind(id, NoteKind::Doc).is_err() {
             return Ok(HashSet::new());
         }
-        let model = Model::read(&self.doc(id)?.canvas_elements_where(is_comment_key));
-        Ok(model
-            .orphans
-            .iter()
-            .flat_map(|o| {
-                FIELDS
-                    .iter()
-                    .filter(|f| **f != "re")
-                    .map(move |f| format!("rc:{o}:{f}"))
-            })
-            .collect())
+        Ok(orphan_keys_in(
+            &self.doc(id)?.canvas_elements_where(is_comment_key),
+        ))
     }
 }
 
@@ -1008,6 +1025,32 @@ mod tests {
     }
 
     #[test]
+    fn a_reader_that_forgot_such_a_reply_still_takes_the_owners_fold() {
+        let (_d, mut ws, id) = crossed_reply();
+        // The owner's copy: the same history, the reply still in it (its
+        // thread's removal not written for good there yet), then an edit.
+        let all = ws.doc(&id).unwrap().export_all().unwrap();
+        let owner = crate::doc::NoteDoc::load(11, None, &[all]).unwrap();
+        let edit = crate::TextEdit {
+            from: 0,
+            to: 0,
+            insert: "Novo ".into(),
+        };
+        owner.apply_edits(&[edit]).unwrap();
+        let fold = owner.export_all().unwrap();
+        ws.store.set_note_owner(&id, &[7; 16]).unwrap();
+        ws.store.set_shared_role(&id, "reader").unwrap();
+        ws.forget_note_versions(&id).unwrap();
+        // The reader's copy forgot the reply while it still wins its
+        // fields: the owner's history merges all the same, the new edit
+        // arrives and the reply's words do not come back.
+        let doc = ws.doc(&id).unwrap();
+        doc.import(&fold).unwrap();
+        assert!(doc.text().starts_with("Novo "), "{}", doc.text());
+        assert!(!doc.history_json().contains("RESPOSTASECRETA"));
+    }
+
+    #[test]
     fn forgotten_words_of_an_older_version_cannot_be_commented() {
         let (_d, mut ws, id) = vault_with(3);
         let old = ws.doc(&id).unwrap().version_token();
@@ -1041,6 +1084,60 @@ mod tests {
         // Words still there are commented as before, quoted as they read.
         let v = ws.comments_apply(&id, vec![on(0, 5)], &old).unwrap();
         assert_eq!(v.threads[0].quote, "p0000");
+    }
+
+    #[test]
+    fn windows_line_breaks_are_stored_as_one_so_comments_land_on_their_words() {
+        let (_d, mut ws, id) = vault_with(0);
+        // A body written whole, as the Assistant and imports do, with
+        // Windows breaks: the editor counts each as one character.
+        ws.set_note_text(&id, "aa\r\nbb\r\ncc target\rfim").unwrap();
+        let shown = "aa\nbb\ncc target\nfim";
+        let read = ws.read_note(&id).unwrap();
+        assert_eq!(read.body, shown);
+        let from = shown.find("target").unwrap();
+        let v = ws
+            .comments_apply(
+                &id,
+                vec![CommentOp::Comment {
+                    id: "c1".into(),
+                    from,
+                    to: from + 6,
+                    text: "fonte?".into(),
+                    seen: Some("target".into()),
+                }],
+                &read.version,
+            )
+            .unwrap();
+        let t = &v.threads[0];
+        assert_eq!((t.from, t.to, t.quote.as_str()), (from, from + 6, "target"));
+        // An edit typed with a break is stored the same way.
+        let edit = crate::TextEdit {
+            from: 0,
+            to: 0,
+            insert: "x\r\n".into(),
+        };
+        ws.edit_note(&id, &[edit]).unwrap();
+        assert_eq!(ws.read_note(&id).unwrap().body, format!("x\n{shown}"));
+    }
+
+    #[test]
+    fn a_body_stored_with_windows_breaks_is_set_right_when_opened() {
+        let (_d, mut ws, id) = vault_with(0);
+        // As a device from before this rule left it.
+        let old = loro::LoroDoc::new();
+        old.set_peer_id(99).unwrap();
+        old.get_text("body").insert(0, "um\r\ndois alvo").unwrap();
+        ws.doc(&id)
+            .unwrap()
+            .import(&old.export(loro::ExportMode::all_updates()).unwrap())
+            .unwrap();
+        assert!(ws.doc(&id).unwrap().text().contains('\r'));
+        let read = ws.read_note(&id).unwrap();
+        assert_eq!(read.body, "um\ndois alvo");
+        assert_eq!(ws.doc(&id).unwrap().text(), "um\ndois alvo");
+        let v = ws.comments_read(&id, &read.version).unwrap();
+        assert!(v.threads.is_empty());
     }
 
     #[test]
@@ -1117,15 +1214,18 @@ mod tests {
             let (_d, mut ws, id) = threads_on_deleted_words(n);
             ws.docs.remove(&id);
             let at = ws.doc(&id).unwrap().version_token();
-            let started = std::time::Instant::now();
             let v = ws.comments_read(&id, &at).unwrap();
             assert_eq!(v.threads.len(), n);
-            started.elapsed()
+            ws.doc(&id).unwrap().history_passes()
         };
+        // Each pass costs about the whole history, which grows with the
+        // threads: the number of passes must not grow too, or the first
+        // reading costs the square (one look into the past per pin took
+        // two passes per thread). Counted, not timed, so a slow runner
+        // never fails it and a real regression always does.
         let (small, large) = (first_read(200), first_read(800));
-        // Four times the threads: about four times the time, where one
-        // look into the past per thread took about sixteen.
-        assert!(large < small * 9, "{small:?} then {large:?}");
+        assert!(large <= small, "{small} passes, then {large}");
+        assert!(large * 50 < 800, "{large} passes for 800 threads");
     }
 
     /// A note of `n` words, each commented as its own thread and then
