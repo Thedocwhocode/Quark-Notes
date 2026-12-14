@@ -228,6 +228,9 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   // the list now shown is this one, or a newer one of the same place: a
   // list that failed or was overtaken by another place's says no (a
   // failure is already shown).
+  // The list last shown for a place (not a search), read when a link
+  // checks that its note is really there (`openFromAll`).
+  const listedRef = useRef<NoteSummary[]>([]);
   const loadNotes = useCallback(
     async (at: Place = place): Promise<boolean> => {
       const read = ++reads.current;
@@ -271,6 +274,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           setByMeaning({});
           setPdfPages({});
           setNotes(list);
+          listedRef.current = list;
         });
       } catch (e) {
         // The failure of a place left behind is no longer news.
@@ -722,7 +726,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         }
         onReferenceMade={() => void loadNotesRef.current()}
         tasksVersion={listVersion}
-        onOpenNote={(id) => void openFromAll(id)}
+        onOpenNote={(id) => void openLinked(id)}
         attach={
           <>
             <CoverButton noteId={n.id} readOnly={!!readOnly[n.id]} onChanged={coversChanged} />
@@ -768,14 +772,31 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
     }
   }
 
-  // Opens note `id` from all notes; true when it opened. Picking another
-  // note or place meanwhile wins (the answer is then false).
-  function openFromAll(id: string): Promise<boolean> {
-    const all: Place = { kind: "all" };
+  // Opens a linked note where it is now. The titles a link shows may be
+  // older than a trash or a restore made on another device, so the vault
+  // is asked again when the link is opened: a note in the trash opens from
+  // there, any other from all notes (also when the question fails).
+  function openLinked(id: string): Promise<boolean> {
+    return api.noteLinkTitles([id]).then(
+      ([found]) => openFromAll(id, found?.trashed ?? false),
+      () => openFromAll(id),
+    );
+  }
+
+  // Opens note `id` from all notes (or from the trash, for a `trashed`
+  // one); true when it opened. Picking another note or place meanwhile
+  // wins (the answer is then false). A note asked for in the trash that
+  // the trash no longer lists was restored in between (on another device):
+  // it opens from all notes.
+  function openFromAll(id: string, trashed = false): Promise<boolean> {
+    const all: Place = trashed ? { kind: "trash" } : { kind: "all" };
     const was = selectedRef.current;
     go(all);
     return loadNotes(all).then((listed) => {
       const opened = listed && placeRef.current === all && selectedRef.current === was;
+      if (opened && trashed && !listedRef.current.some((n) => n.id === id)) {
+        return openFromAll(id);
+      }
       if (opened) {
         setSelected(id);
         // The note may already be the selected one, which does not close the library.

@@ -107,6 +107,33 @@ fn notes_folders_search_and_render() {
 }
 
 #[test]
+fn a_link_made_for_a_new_title_resolves_to_that_note() {
+    let (_tmp, b, n) = vault_with_note("doc");
+    let made = b.create_linked_note(&n.id, "Conceito novo").unwrap();
+    assert_eq!(made.title, "Conceito novo");
+    let link = format!("[[qn:{}]]", made.id);
+    b.edit_note(
+        &n.id,
+        &[TextEdit {
+            from: 0,
+            to: 0,
+            insert: format!("# De\n{link}"),
+        }],
+    )
+    .unwrap();
+    // The note asked about comes back with its title; an id this vault
+    // does not hold is left out (a note you don't have).
+    let other = "00000000-0000-4000-8000-000000000001".to_owned();
+    let found = b.link_titles(&[made.id.clone(), other]).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        (found[0].id.as_str(), found[0].title.as_str()),
+        (made.id.as_str(), "Conceito novo")
+    );
+    assert!(b.create_linked_note(&n.id, "   ").is_err());
+}
+
+#[test]
 fn canvas_elements_round_trip() {
     let (_tmp, b, n) = vault_with_note("canvas");
     b.canvas_put(&n.id, "e1", r#"{"type":"rect","x":1}"#)

@@ -173,6 +173,24 @@ async fn notes_trashed(b: B<'_>) -> CmdResult<Vec<NoteSummary>> {
 async fn note_create(b: B<'_>, folder_id: Option<String>, kind: String) -> CmdResult<NoteSummary> {
     blocking(&b, move |b| b.create_note(folder_id.as_deref(), &kind)).await
 }
+/// A new text note titled `title`, in the folder of the note `from` where a `[[`
+/// link to a note that does not exist yet was typed.
+#[tauri::command]
+async fn note_create_linked(b: B<'_>, from: String, title: String) -> CmdResult<NoteSummary> {
+    blocking(&b, move |b| b.create_linked_note(&from, &title)).await
+}
+/// The notes among `ids` this vault holds, with their current titles, for the links
+/// the editor shows (at most 500 at once); an id left out is a note you don't have.
+#[tauri::command]
+async fn note_link_titles(b: B<'_>, ids: Vec<String>) -> CmdResult<Vec<NoteSummary>> {
+    blocking(&b, move |b| b.link_titles(&ids)).await
+}
+/// The note outside the trash titled `title` (case and spaces aside), other than
+/// `except`: the `[[` menu links it in place of offering to make a new one.
+#[tauri::command]
+async fn note_titled(b: B<'_>, title: String, except: String) -> CmdResult<Option<NoteSummary>> {
+    blocking(&b, move |b| b.note_titled(&title, &except)).await
+}
 /// A note's summary, its text and the version the editor sends back with its edits.
 #[tauri::command]
 async fn note_read(b: B<'_>, id: String) -> CmdResult<NoteContent> {
@@ -1751,6 +1769,9 @@ pub fn run() {
             notes_list,
             notes_trashed,
             note_create,
+            note_create_linked,
+            note_link_titles,
+            note_titled,
             note_read,
             note_playground,
             note_edit,

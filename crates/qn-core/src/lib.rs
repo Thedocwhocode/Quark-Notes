@@ -25,6 +25,7 @@ mod highlight;
 mod history;
 mod keyed;
 mod library;
+mod links;
 mod manifest;
 mod manuscript;
 mod matrix;

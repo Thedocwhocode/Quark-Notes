@@ -58,6 +58,10 @@ const PHRASES: &[(&str, &str)] = &[
     ("comentário num trecho", "comentario-jacare-8080"),
     ("nome de quem comenta", "Cegonha Comentadora"),
     ("sugestão de alteração", "sugestao-seriema-6060"),
+    ("título de nota ligada", "Nota Ligada Mandacaru"),
+    // A link names the other note only by id, inside the note's sealed
+    // text: the server must not even see that one note points to another.
+    ("link entre notas", "[[qn:"),
 ];
 
 // ---------------------------------------------------------------- relay
@@ -255,6 +259,12 @@ async fn write_everything_and_sync(server: SocketAddr) -> Loot {
              O coração da questão é ação.",
         )
         .unwrap();
+        let target = w.create_note(Some(&f.id), NoteKind::Doc).unwrap();
+        w.set_note_text(&target.id, "# Nota Ligada Mandacaru\n")
+            .unwrap();
+        let source = w.create_note(Some(&f.id), NoteKind::Doc).unwrap();
+        w.set_note_text(&source.id, &format!("# Fonte\nVeja [[qn:{}]].", target.id))
+            .unwrap();
         let board = w.create_note(None, NoteKind::Canvas).unwrap();
         w.canvas_put_with_text(
             &board.id,

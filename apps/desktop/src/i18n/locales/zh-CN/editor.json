@@ -16,5 +16,10 @@
   "cite_busy": "正在 {{service}} 查找",
   "cite_done": "已引用：{{key}}。",
   "cite_added": "文献 {{key}} 已加入文献库并引用。",
-  "cite_moved": "文献 {{key}} 已准备好，但引用未能插入文本。笔记可以编辑后，请在要引用的位置输入 {{cite}}。"
+  "cite_moved": "文献 {{key}} 已准备好，但引用未能插入文本。笔记可以编辑后，请在要引用的位置输入 {{cite}}。",
+  "link_detail": "笔记",
+  "link_untitled": "无标题",
+  "link_create": "新建笔记“{{title}}”",
+  "link_missing": "你没有的笔记",
+  "link_failed": "无法创建链接的笔记（{{error}}）。"
 }

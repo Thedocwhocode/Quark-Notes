@@ -949,7 +949,16 @@ impl Workspace {
             return (SectionState::NotText, row.title, None);
         }
         match self.doc(note) {
-            Ok(doc) => (SectionState::Ready, row.title, Some(doc.text())),
+            // Links read as the titles they point to, so an export never
+            // shows a note's id (see `crate::links`).
+            Ok(doc) => {
+                let text = doc.text();
+                (
+                    SectionState::Ready,
+                    row.title,
+                    Some(self.titled_links(text)),
+                )
+            }
             Err(_) => (SectionState::Missing, row.title, None),
         }
     }

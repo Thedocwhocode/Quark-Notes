@@ -4932,9 +4932,11 @@ impl Workspace {
             context: &context,
         };
         let envelope = seal_invite(&self.identity, &self.recipient_for(recipient)?, key, inside)?;
+        // The title with its links unread: the invite never carries the
+        // title of a linked note the person may not be given.
         let meta = serde_json::to_vec(&ShareMeta {
             kind: row.kind.as_str().into(),
-            title: row.title,
+            title: self.share_title(&row)?,
         })?;
         let mut payload = SharePayload {
             envelope,

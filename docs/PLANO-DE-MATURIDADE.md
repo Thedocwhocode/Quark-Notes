@@ -2247,6 +2247,18 @@ sirva também para organizar conhecimento, como o Logseq e o Heptabase, sem que 
 ### Entregas, em PRs separados
 
 1. Links `[[ ]]` por id, com renomear seguro, e o índice local cifrado.
+   *Feito na v0.9.99:* o link é `[[qn:<id>]]`, só o id, sem rótulo, para que uma nota
+   compartilhada não leve os títulos das notas que quem recebe não tem; o editor e a
+   visualização mostram o título atual (ou "nota que você não tem"), e as exportações do
+   manuscrito trocam o link pelo título. `crates/qn-core/src/links.rs` indexa as ligações
+   na tabela `note_links` do SQLCipher (migração 14) toda vez que `summarize` roda, então
+   edição local e remota caem no mesmo caminho; as notas antigas entram uma vez, ao abrir
+   o cofre. Digitar `[[` busca pela busca do cofre e oferece criar a nota que falta, na
+   pasta da nota de origem (`apps/desktop/src/editor/noteLinks.ts`). Medido: 50
+   referências num cofre de 10.000 notas respondem em menos de 100 ms. O teste de nada em
+   claro procura também um título de nota ligada e o próprio `[[qn:`. Os links dos
+   cartões do quadro já entram no índice (pelo texto do quadro); mostrar o título no
+   cartão fica para a entrega 4. Link para uma seção (`[[nota#seção]]`) fica para depois.
 2. Painel de referências de volta e de menções sem link.
 3. Grafo da nota e grafo geral, com filtros.
 4. Quadro de cartões com notas vivas e setas que contam como ligação.

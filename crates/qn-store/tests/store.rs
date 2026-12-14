@@ -959,26 +959,26 @@ fn members_from_before_count_from_zero_and_read_epochs_carry_over() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("v9.db");
     let key = Key32::random().unwrap();
-    {
-        // A version 9 vault: no `since`, epochs read kept as `epoch_seen`.
-        let s = Store::open(&path, &key).unwrap();
-        let mut n = note("n", None, 1);
-        n.key_version = 4;
-        s.put_note(&n).unwrap();
-        s.add_member_with_role("n", &[5; 16], "qn1:a", "editor")
-            .unwrap();
-        s.raise_meta_u32("epoch_seen:n", 4).unwrap();
-    }
+    // A version 9 vault: no `since`, epochs read kept as `epoch_seen`. Its
+    // schema is migrations 1 to 9 as recorded before migration 13
+    // (`fixtures/cofre-v12.sql`, cut before its migration 10), not today's
+    // schema taken back down, and its rows are written in its own columns.
+    let v12 = include_str!("fixtures/cofre-v12.sql");
+    let v9 = &v12[..v12.find("\n-- 10\n").expect("migration 10 is marked")];
     run_raw(
         &path,
         &key,
-        "DROP TRIGGER attachment_unsettled_gone;
-             DROP TABLE attachment_unsettled;
-             DROP TABLE attachment_copies;
-             ALTER TABLE note_members DROP COLUMN since;
-             ALTER TABLE contacts DROP COLUMN kem_card;
-             DELETE FROM meta WHERE key LIKE 'epoch\\_read:%' ESCAPE '\\';
+        &(v9.to_owned()
+            + &format!(
+                "
+             INSERT INTO notes (id, created_at, updated_at, key_version) VALUES ('n', 1, 1, 4);
+             INSERT INTO note_members (note_id, account, code, role)
+                 VALUES ('n', x'{}', 'qn1:a', 'editor');
+             -- Epoch 4, kept as four big-endian bytes.
+             INSERT INTO meta (key, value) VALUES ('epoch_seen:n', x'00000004');
              PRAGMA user_version = 9;",
+                "05".repeat(16)
+            )),
     );
     let s = Store::open(&path, &key).unwrap();
     assert_eq!(

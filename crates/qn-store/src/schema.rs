@@ -230,6 +230,22 @@ const MIGRATIONS: &[&str] = &[
     BEGIN
         DELETE FROM attachment_unsettled WHERE attachment_id = OLD.id;
     END",
+    // 14: links between notes (phase 18). Who points to whom, worked out
+    // on this device from each note's text and never sent anywhere: a row
+    // says note `src` links to note `dst` at place `pos` (0 for its first
+    // link), found in its text (`origin` 'text') or, later, in a board.
+    // `dst` has no foreign key: a link may name a note this device does
+    // not have (in a note shared with us) or one erased since. The index
+    // by `dst` serves the backlinks. Filled for notes already here when
+    // the vault next opens (qn-core's `Workspace::backfill_links`).
+    "CREATE TABLE note_links (
+        src TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+        dst TEXT NOT NULL,
+        origin TEXT NOT NULL,
+        pos INTEGER NOT NULL,
+        PRIMARY KEY (src, origin, dst)
+    );
+    CREATE INDEX links_by_dst ON note_links(dst, src)",
 ];
 
 /// Runs the migrations this database has not had yet, each with its version bump in one

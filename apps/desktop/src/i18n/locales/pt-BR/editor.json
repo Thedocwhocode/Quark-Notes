@@ -16,5 +16,10 @@
   "cite_busy": "Buscando no {{service}}",
   "cite_done": "Citado: {{key}}.",
   "cite_added": "A referência {{key}} entrou na biblioteca e foi citada.",
-  "cite_moved": "A referência {{key}} está pronta, mas a citação não pôde entrar no texto. Escreva {{cite}} onde quiser citar, assim que a nota puder ser editada."
+  "cite_moved": "A referência {{key}} está pronta, mas a citação não pôde entrar no texto. Escreva {{cite}} onde quiser citar, assim que a nota puder ser editada.",
+  "link_detail": "nota",
+  "link_untitled": "Sem título",
+  "link_create": "Criar nota “{{title}}”",
+  "link_missing": "nota que você não tem",
+  "link_failed": "Não consegui criar a nota do link ({{error}})."
 }

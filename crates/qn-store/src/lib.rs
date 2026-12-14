@@ -573,6 +573,25 @@ impl Store {
         }
     }
 
+    /// Runs `f` as one step: all of its writes are kept, or, when it fails,
+    /// none. A savepoint, unlike [`Store::transaction`], nests inside a
+    /// caller's transaction or savepoint and needs only `&self`. Each one
+    /// takes the same name: SQLite closes the latest one so named, and
+    /// these always close innermost first, like nested brackets.
+    pub fn savepoint<T>(&self, f: impl FnOnce(&Store) -> Result<T>) -> Result<T> {
+        self.conn.execute_batch("SAVEPOINT step")?;
+        match f(self) {
+            Ok(v) => {
+                self.conn.execute_batch("RELEASE step")?;
+                Ok(v)
+            }
+            Err(e) => {
+                let _ = self.conn.execute_batch("ROLLBACK TO step; RELEASE step");
+                Err(e)
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- folders
 
     /// Writes a folder, replacing the one with the same id.
@@ -719,19 +738,7 @@ impl Store {
     /// (the manifest's projection purges inside one), so a failure half way
     /// cannot leave the note gone with its queue and notes still kept.
     pub fn purge_note(&self, id: &str) -> Result<()> {
-        self.conn.execute_batch("SAVEPOINT purge_note")?;
-        match self.purge_note_rows(id) {
-            Ok(()) => {
-                self.conn.execute_batch("RELEASE purge_note")?;
-                Ok(())
-            }
-            Err(e) => {
-                let _ = self
-                    .conn
-                    .execute_batch("ROLLBACK TO purge_note; RELEASE purge_note");
-                Err(e)
-            }
-        }
+        self.savepoint(|st| st.purge_note_rows(id))
     }
 
     /// The deletes of [`Store::purge_note`], inside its savepoint.
@@ -1971,39 +1978,26 @@ impl Store {
     /// or nothing: a savepoint (which also nests inside a transaction)
     /// puts the old pieces back if a write fails halfway.
     pub fn put_copy_pieces(&self, id: &str, pieces: &[Vec<u8>]) -> Result<()> {
-        self.conn.execute_batch("SAVEPOINT put_copy_pieces")?;
-        let written = (|| -> Result<()> {
-            self.conn.execute(
+        self.savepoint(|st| {
+            st.conn.execute(
                 "DELETE FROM attachment_copies WHERE attachment_id = ?1",
                 [id],
             )?;
             let total = pieces.len() as i64;
-            let mut st = self.conn.prepare(
+            let mut insert = st.conn.prepare(
                 "INSERT INTO attachment_copies (attachment_id, seq, total, data) VALUES (?1, ?2, ?3, ?4)",
             )?;
             for (i, p) in pieces.iter().enumerate() {
-                st.execute(params![id, i as i64, total, p])?;
+                insert.execute(params![id, i as i64, total, p])?;
             }
             // The copy's document is an upload of ours like any other: it
             // is settled once all of it is there (protocol 13).
-            self.conn.execute(
+            st.conn.execute(
                 "INSERT OR IGNORE INTO attachment_unsettled (attachment_id) VALUES (?1)",
                 [id],
             )?;
             Ok(())
-        })();
-        match written {
-            Ok(()) => {
-                self.conn.execute_batch("RELEASE put_copy_pieces")?;
-                Ok(())
-            }
-            Err(e) => {
-                let _ = self
-                    .conn
-                    .execute_batch("ROLLBACK TO put_copy_pieces; RELEASE put_copy_pieces");
-                Err(e)
-            }
-        }
+        })
     }
 
     /// Queued pieces of listed copies, as `(file, place, how many pieces the
@@ -2165,6 +2159,37 @@ impl Store {
         Ok(())
     }
 
+    /// Replaces the links note `src` makes from `origin` ('text' for its
+    /// text) with `dsts`, in order, as one step: what the note links to now.
+    pub fn set_links(&self, src: &str, origin: &str, dsts: &[String]) -> Result<()> {
+        self.savepoint(|st| {
+            st.conn.execute(
+                "DELETE FROM note_links WHERE src = ?1 AND origin = ?2",
+                params![src, origin],
+            )?;
+            let mut insert = st.conn.prepare_cached(
+                "INSERT OR IGNORE INTO note_links (src, dst, origin, pos) VALUES (?1, ?2, ?3, ?4)",
+            )?;
+            for (pos, dst) in dsts.iter().enumerate() {
+                insert.execute(params![src, dst, origin, pos as i64])?;
+            }
+            Ok(())
+        })
+    }
+
+    /// The notes outside the trash that link to `dst`, each once, most
+    /// recently edited first: its backlinks.
+    pub fn links_to(&self, dst: &str) -> Result<Vec<String>> {
+        let mut st = self.conn.prepare(concat!(
+            "SELECT DISTINCT l.src FROM note_links l JOIN notes n ON n.id = l.src
+             WHERE l.dst = ?1 AND n.trashed_at IS NULL AND n.kind IN ",
+            note_kinds!(),
+            " ORDER BY n.updated_at DESC, l.src"
+        ))?;
+        let rows = st.query_map([dst], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Takes a note out of the word index and the passage vectors: the
     /// assistant's conversations and memories are never searched.
     pub fn unindex(&self, note_id: &str) -> Result<()> {
@@ -2174,6 +2199,9 @@ impl Store {
             .execute("DELETE FROM note_chunks WHERE note_id = ?1", [note_id])?;
         self.conn
             .execute("DELETE FROM note_semantic WHERE note_id = ?1", [note_id])?;
+        // Nor do they link anywhere.
+        self.conn
+            .execute("DELETE FROM note_links WHERE src = ?1", [note_id])?;
         Ok(())
     }
 

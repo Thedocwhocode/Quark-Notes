@@ -9,6 +9,36 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.99] - 2026-12-14
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Links entre notas com `[[`.** Numa nota de texto, digite `[[` e o começo do título de outra nota: o menu mostra as notas encontradas pela busca do cofre, e escolher uma põe o link no texto. Se nenhuma nota tem aquele título, o menu oferece "Criar nota", que cria a nota na mesma pasta e já faz o link. No editor e na visualização, o link aparece com o título atual da nota; um clique (ou Alt+Enter com o cursor nele) abre a nota. Com o cursor em cima do link, aparece o texto guardado, para você poder editá-lo. É a ficha da biblioteca que aponta para o livro pelo número de chamada: trocar a capa não estraga a ficha.
+- **Renomear não quebra link nenhum.** O link guarda só o número de identidade da nota, nunca o título. Mude o título de uma nota e todo link para ela passa a mostrar o nome novo.
+- **Compartilhar não revela títulos.** Numa nota compartilhada, o link para uma nota que a outra pessoa não tem aparece como "nota que você não tem", sem título.
+- **Índice de ligações cifrado, só no aparelho.** O app guarda quem aponta para quem numa tabela dentro do banco cifrado, refeita no próprio aparelho quando uma nota muda (aqui ou vinda da sincronização). O servidor continua vendo só blocos lacrados: não sabe nem os títulos nem que uma nota aponta para outra. As notas que já existiam entram no índice uma vez, ao abrir o cofre.
+- **Exportações com o título no lugar do link.** No manuscrito, a exportação em Markdown, o PDF e o DOCX da tese e a contagem de palavras leem o título da nota ligada, ou "nota indisponível".
+- **Renomear, convidar e código, tudo certo.** Renomear uma nota também atualiza o título, na lista, de cada nota que aponta para ela, sem mudá-la de lugar. O convite de compartilhamento nunca leva o título de uma nota ligada. Exemplos de código (entre crases ou em bloco) e fórmulas (`$ … $`) mantêm o link como escrito, e um título com `*`, `[` ou um ponto no começo sai como texto nas exportações e no resumo da lista, não como formatação. Se já existe uma nota com o título digitado depois do `[[` (maiúsculas e espaços à parte), o menu a mostra primeiro, mesmo além dos primeiros resultados da busca, e não oferece criar outra. Um link abre a nota onde ela está agora: pela lixeira se ela está lá, por todas as notas se outro aparelho a restaurou, e na visualização os links são alcançados com Tab e abertos com Enter.
+
+#### Limites conhecidos
+
+- O painel de referências de volta (quem aponta para esta nota) chega na entrega 2 da fase 18; o índice que ele vai usar já está pronto e responde em menos de 100 ms para uma nota com 50 referências num cofre de 10.000 notas.
+- O título de uma nota renomeada em outro aparelho aparece atualizado quando a nota aberta é relida ou quando a janela volta para a frente.
+- O menu do `[[` busca a partir da primeira letra digitada; `[[` sozinho não mostra nada.
+- Um aparelho com a v0.9.98 mostra o link como texto (`[[qn:…]]`), sem o título.
+- Os links nos cartões do quadro já entram no índice, mas o cartão ainda mostra o texto guardado: o título vem com o quadro de cartões (entrega 4).
+
+### Adicionado
+
+- `crates/qn-core/src/links.rs` (novo): sintaxe `[[qn:<id em minúsculas>]]` (`link_targets`, sem repetir, em ordem, até 2000 por nota); `Workspace::index_links` (chamado por `summarize`, então vale para edição local e remota), `link_titles` (até 500 ids, só tipos de nota, inclusive na lixeira; o que o cofre não tem fica de fora), `backlinks`, `create_linked_note` (título numa linha, até 120 caracteres, na pasta da nota de origem; desfeita por inteiro se algo falha), `titled_links` e `backfill_links` (uma vez por cofre, em lotes de 500, marca `links_backfilled`). 15 testes no módulo, entre eles renomear mantendo os links, lixeira e restauração, nota que você não tem, link escrito num cartão do quadro, título e resumo da lista com o título ligado e o painel de 50 referências num cofre de 10.000 notas abaixo de 100 ms.
+- `crates/qn-store`: migração 14, tabela `note_links (src, dst, origin, pos)` com `ON DELETE CASCADE` e índice por destino; `Store::set_links` e `Store::links_to`; `unindex` apaga as ligações de conversas, lembranças e tarefas.
+- `crates/qn-core/src/manuscript.rs`: `section_note` lê o título no lugar de cada link. `crates/qn-core/src/workspace.rs`: `summarize` monta o título e o resumo de uma nota de texto com o título ligado no lugar do id (o texto de busca guarda o id, que o índice lê).
+- Desktop: comandos `note_create_linked` e `note_link_titles`; `apps/desktop/src/editor/noteLinks.ts` (novo: fonte de autocompletar do `[[`, cache de títulos compartilhado entre editor e visualização, títulos no lugar dos links com `Decoration.replace`, Alt+Enter); `Preview.showNoteLinks` troca os links fora de código pelo título; frases nos quatro idiomas (`editor.json`).
+- Achados da revisão (PR 134): `Workspace::retitle_linkers` reescreve título e resumo da lista das notas que apontam para uma nota renomeada (um passo, sem mexer em `updated_at`); `share_title` monta o título do convite com "nota indisponível" no lugar de cada link, lendo o próprio documento da nota (nunca a busca nem o título gravado); `with_titles` lê cada bloco como o motor (trechos entre crases e fórmulas `$ … $` podem seguir para a linha seguinte do parágrafo, e uma barra invertida anula a marca) e deixa intactos código e fórmulas; `titled_links` escapa a pontuação do título para as exportações e para o resumo da lista; `Workspace::note_titled` e o comando `note_titled` acham a nota com o título exato (maiúsculas e espaços à parte) para o menu do `[[`; o cache de títulos descarta respostas pedidas antes de um `forget`, e o link pergunta ao cofre, ao ser aberto, se a nota está na lixeira (e abre por todas as notas quando a lixeira lida em seguida já não a lista); `Store::savepoint` grava linha, busca, links e impressão digital da nota como um passo só (e substitui os três savepoints repetidos de `purge_note`, `put_copy_pieces` e `set_links`); `redrawLinks` redesenha os links quando o idioma muda; a visualização não aninha links e dá `href` aos que abrem algo. Teste de migração da v9 refeito a partir do esquema gravado (`cofre-v12.sql`).
+- Testes: 11 do editor, 2 da visualização, 1 do comando no app, 1 do motor (o link sai do Quarkdown como texto, inteiro) e o teste ponta a ponta de nada em claro agora procura um título de nota ligada e o próprio `[[qn:` no tráfego, no servidor e no disco.
+
 ## [v0.9.98] - 2026-12-14
 
 ### Em linguagem simples

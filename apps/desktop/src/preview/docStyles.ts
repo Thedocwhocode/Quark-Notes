@@ -11,6 +11,9 @@ h1 { font-size: 1.9em; } h2 { font-size: 1.45em; } h3 { font-size: 1.2em; }
 .qd-number { color: var(--qn-muted); margin-right: .4em; font-variant-numeric: tabular-nums; }
 p { margin: .7em 0; }
 a { color: var(--qn-accent); }
+/* A link to another note: its title, underlined with dots; one you don't have, in italics and not clickable. */
+a.qn-note-link { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+a.qn-note-link-missing { color: var(--qn-muted); font-style: italic; cursor: default; }
 code, kbd, pre { font-family: var(--qn-mono); font-size: .9em; }
 code { background: var(--qn-code-bg); border-radius: 4px; padding: .1em .35em; }
 pre.qd-code { background: var(--qn-code-bg); border-radius: 8px; padding: 14px 16px; overflow: auto; }
