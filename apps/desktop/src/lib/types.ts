@@ -720,8 +720,18 @@ interface Snippet {
 export interface Referrer {
   note: NoteSummary;
   snippets: Snippet[];
-  /** Its links or mentions in all. */
+  /** The boards where an arrow from this note's card to the open note's
+   * card links the two (phase 18, deliverable 4b); none for a mention. */
+  boards: BoardLink[];
+  /** Its links or mentions in its text, in all (the arrows are listed
+   * apart, in `boards`). */
   count: number;
+}
+
+/** A board on which an arrow links two notes: its id and its title. */
+interface BoardLink {
+  id: string;
+  title: string;
 }
 
 /** The notes that refer to a note (200 at most listed) and how many in all. */

@@ -24,6 +24,7 @@ const note = (id: string, title: string): NoteSummary => ({
 const referrer = (id: string, title: string, before: string, mark: string, after: string, count = 1): Referrer => ({
   note: note(id, title),
   snippets: [{ before, mark, after, at: 0 }],
+  boards: [],
   count,
 });
 
@@ -118,5 +119,34 @@ describe("note references panel", () => {
     rerender(panel(api, onOpenNote, 1, "Outro"));
     expect(await screen.findByShadowText("0 com link · 0 sem link")).toBeTruthy();
     expect(noteMentions).toHaveBeenCalledTimes(3);
+  });
+  it("shows a link drawn as an arrow on a board, and opens that board", async () => {
+    const byArrow: Referrer = {
+      note: note("a", "Hipótese"),
+      snippets: [],
+      boards: [
+        { id: "b1", title: "Mapa da tese" },
+        { id: "b2", title: "  " },
+      ],
+      count: 0,
+    };
+    // Three links in the text (one passage shown) and one arrow: the count
+    // is of the text alone, as the label says "in this note".
+    const both: Referrer = { ...referrer("c", "Método", "ver ", "Tese", " aqui", 3), boards: [{ id: "b3", title: "Outro" }] };
+    const { onOpenNote } = show({
+      noteReferences: vi.fn(() => Promise.resolve(found([byArrow, both]))),
+      noteMentions: vi.fn(() => Promise.resolve(found([]))),
+    });
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Mostrar as referências" }));
+    expect(await screen.findByShadowText('Seta no quadro "Mapa da tese"')).toBeTruthy();
+    // A board with no title is named as one, and no count repeats what is shown.
+    expect(screen.getByShadowText('Seta no quadro "Quadro sem título"')).toBeTruthy();
+    expect(screen.queryByShadowText("2 vezes nesta nota")).toBeNull();
+    expect(screen.getByShadowText("3 vezes nesta nota")).toBeTruthy();
+    expect(screen.queryByShadowText("4 vezes nesta nota")).toBeNull();
+    fireEvent.click(
+      screen.getByShadowRole("button", { name: 'Abrir o quadro "Mapa da tese", onde a seta liga as duas notas' }),
+    );
+    expect(onOpenNote).toHaveBeenCalledWith("b1");
   });
 });

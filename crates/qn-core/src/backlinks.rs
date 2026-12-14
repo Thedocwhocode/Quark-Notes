@@ -3,9 +3,10 @@
 //! name it without a link yet ("unlinked mentions"), each of which can be
 //! turned into a link with one press.
 //!
-//! The links come from the encrypted link index (`note_links`) and the
-//! passages from the search text already kept, so no note is opened to
-//! list them. The mentions are found by the word index first (a phrase
+//! The links come from the encrypted link index (`note_links`, and
+//! `board_links` for an arrow drawn between two cards on a board, which
+//! shows the board instead of a passage) and the passages from the search
+//! text already kept, so no note is opened to list them. The mentions are found by the word index first (a phrase
 //! query on the title) and then read word for word in each candidate,
 //! outside code, formulas, links and web addresses, so a match the index
 //! finds loosely (other case, no accents) is shown only when the words are
@@ -62,13 +63,24 @@ pub struct Snippet {
     pub at: usize,
 }
 
-/// A note that refers to another, with up to `MAX_SNIPPETS` passages and
-/// how many links or mentions it has in all.
+/// A note that refers to another, with up to `MAX_SNIPPETS` passages,
+/// the boards where an arrow links the two (phase 18, deliverable 4b) and
+/// how many links or mentions its text has in all (the arrows are
+/// listed apart, in `boards`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Referrer {
     pub note: NoteSummary,
     pub snippets: Vec<Snippet>,
+    pub boards: Vec<BoardLink>,
     pub count: usize,
+}
+
+/// A board on which an arrow from one note's card to another's links
+/// them: its id (to open it) and its title.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct BoardLink {
+    pub id: String,
+    pub title: String,
 }
 
 /// The notes that refer to a note, most recently edited first, and how
@@ -96,6 +108,11 @@ impl Workspace {
             Err(e) => return Err(e.into()),
         };
         let mark = escape_markup(&title);
+        // The boards where an arrow links each referrer here, read once.
+        let mut drawn: HashMap<String, Vec<BoardLink>> = HashMap::new();
+        for (src, id, title) in self.store.boards_linking_to(id)? {
+            drawn.entry(src).or_default().push(BoardLink { id, title });
+        }
         let mut notes = Vec::with_capacity(listed.len());
         for src in listed {
             // `links_to` lists only notes the vault holds, so each is there.
@@ -105,7 +122,11 @@ impl Workspace {
                 .match_indices(&link)
                 .map(|(at, l)| at..at + l.len())
                 .collect();
-            notes.push(self.referrer(note, &body, &found, Some(&mark)));
+            let mut r = self.referrer(note, &body, &found, Some(&mark));
+            // An arrow drawn between the two notes' cards links them too;
+            // it is listed apart, and `count` stays the links in the text.
+            r.boards = drawn.remove(src).unwrap_or_default();
+            notes.push(r);
         }
         Ok(Referrers {
             notes,
@@ -228,7 +249,7 @@ impl Workspace {
         }
         for id in ids.iter().filter(|id| self.summaries_owed.contains(*id)) {
             let kind = self.store.note(id)?.kind;
-            let (_, _, body) = self.index_parts(kind, &self.load_doc(id)?);
+            let body = self.index_parts(kind, &self.load_doc(id)?).body;
             out.insert(id.clone(), body);
         }
         Ok(out)
@@ -262,6 +283,7 @@ impl Workspace {
         Referrer {
             note,
             snippets,
+            boards: Vec::new(),
             count: found.len(),
         }
     }

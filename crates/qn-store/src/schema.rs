@@ -260,6 +260,22 @@ const MIGRATIONS: &[&str] = &[
         fts_row INTEGER NOT NULL UNIQUE
     );
     INSERT INTO notes_fts_rows (note_id, fts_row) SELECT note_id, rowid FROM notes_fts",
+    // 16: links drawn on a board (phase 18, deliverable 4b): an arrow from
+    // the card of note `src` to the card of note `dst` on board `board`
+    // links the two notes, worked out on this device from the board and
+    // never sent anywhere. Kept apart from `note_links` (whose `src` is the
+    // note that writes the link, and must be here) because neither note
+    // here writes it: the board does, and erasing the board erases them.
+    // `src` and `dst` have no foreign key, like `note_links.dst`: a card
+    // may stand for a note this device does not hold. Filled for boards
+    // already here when the vault next opens (qn-core's board backfill).
+    "CREATE TABLE board_links (
+        board TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+        src TEXT NOT NULL,
+        dst TEXT NOT NULL,
+        PRIMARY KEY (board, src, dst)
+    );
+    CREATE INDEX board_links_by_dst ON board_links(dst, src)",
 ];
 
 /// Runs the migrations this database has not had yet, each with its version bump in one

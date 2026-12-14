@@ -2,7 +2,8 @@
 //! links as lines, for one note (its neighbours up to two steps away) or
 //! for the whole vault (with filters by folder, kind and date).
 //!
-//! The lines come from the encrypted link index (`note_links`), so no note
+//! The lines come from the encrypted link index (`note_links`, and
+//! `board_links` for arrows drawn between cards on a board), so no note
 //! is opened to draw them, and the positions are computed here, in memory
 //! only: nothing about the graph is written to disk or sent anywhere.
 //! Reading the vault and laying the graph out are two steps, so the vault

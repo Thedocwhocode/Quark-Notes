@@ -14,5 +14,8 @@
   "untitled": "无标题笔记",
   "link": "转为链接",
   "link_label": "把“{{title}}”中的这处提及转为链接",
-  "linked_done": "“{{title}}”中的提及已转为链接。"
+  "linked_done": "“{{title}}”中的提及已转为链接。",
+  "arrow": "画板“{{title}}”上的箭头",
+  "arrow_open": "打开画板“{{title}}”，箭头在那里连接这两篇笔记",
+  "board_untitled": "无标题画板"
 }

@@ -16,5 +16,8 @@
   "untitled": "Untitled note",
   "link": "Make a link",
   "link_label": "Make this mention in \"{{title}}\" a link",
-  "linked_done": "The mention in \"{{title}}\" is now a link."
+  "linked_done": "The mention in \"{{title}}\" is now a link.",
+  "arrow": "Arrow on the board \"{{title}}\"",
+  "arrow_open": "Open the board \"{{title}}\", where the arrow links the two notes",
+  "board_untitled": "Untitled board"
 }

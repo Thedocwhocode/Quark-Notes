@@ -765,6 +765,137 @@ pub(crate) mod tests {
         assert_eq!(summary.title, "");
     }
 
+    /// An arrow as the board writes it, its start held to element
+    /// `from` and its end to element `to`, with the heads given.
+    fn arrow(from: &str, to: &str, start_head: bool, end_head: bool) -> String {
+        let head = |on: bool| {
+            if on {
+                "arrow".into()
+            } else {
+                serde_json::Value::Null
+            }
+        };
+        serde_json::json!({
+            "type": "arrow", "x": 0, "y": 0, "points": [[0, 0], [100, 0]],
+            "startBinding": { "elementId": from, "focus": 0, "gap": 6 },
+            "endBinding": { "elementId": to, "focus": 0, "gap": 6 },
+            "startArrowhead": head(start_head), "endArrowhead": head(end_head),
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn an_arrow_between_two_cards_links_their_notes_the_way_it_points() {
+        let (_d, mut w) = ws();
+        let a = note(
+            &mut w,
+            "# Hipótese
+",
+        );
+        let b = note(
+            &mut w,
+            "# Resultado
+",
+        );
+        let board = w.create_note(None, NoteKind::Canvas).unwrap().id;
+        let title = serde_json::json!({ "type": "text", "text": "Mapa", "x": 0, "y": -100 });
+        let puts = vec![
+            ("ca".to_owned(), card(&a, 0.0, 0.0)),
+            ("cb".to_owned(), card(&b, 600.0, 0.0)),
+            ("ar".to_owned(), arrow("ca", "cb", false, true)),
+            ("t".to_owned(), title.to_string()),
+        ];
+        w.canvas_apply(&board, &puts, &[]).unwrap();
+        // A points to B: B's references list A, through the board.
+        let refs = w.linked_references(&b).unwrap();
+        let a_ref = refs.notes.iter().find(|r| r.note.id == a).unwrap();
+        assert!(a_ref.snippets.is_empty());
+        // The arrow is listed apart; the count is of the text alone.
+        assert_eq!(a_ref.count, 0);
+        assert_eq!(a_ref.boards.len(), 1);
+        assert_eq!(
+            (a_ref.boards[0].id.as_str(), a_ref.boards[0].title.as_str()),
+            (board.as_str(), "Mapa")
+        );
+        // And not the other way round: A's references hold only the board.
+        assert_eq!(ids(backlinks(&w, &a)), vec![board.clone()]);
+        // The graph draws the line between the two notes.
+        assert!(
+            w.store
+                .note_link_pairs()
+                .unwrap()
+                .contains(&(a.clone(), b.clone()))
+        );
+        // A head at the start only turns it round; both heads link each way.
+        w.canvas_apply(
+            &board,
+            &[("ar".to_owned(), arrow("ca", "cb", true, false))],
+            &[],
+        )
+        .unwrap();
+        assert!(!ids(backlinks(&w, &b)).contains(&a));
+        assert!(ids(backlinks(&w, &a)).contains(&b));
+        w.canvas_apply(
+            &board,
+            &[("ar".to_owned(), arrow("ca", "cb", true, true))],
+            &[],
+        )
+        .unwrap();
+        assert!(ids(backlinks(&w, &a)).contains(&b) && ids(backlinks(&w, &b)).contains(&a));
+        // The board in the trash takes its arrows' links with it; back, they
+        // return; erased, they are gone for good.
+        w.trash_note(&board).unwrap();
+        assert!(backlinks(&w, &b).is_empty());
+        assert!(w.store.note_link_pairs().unwrap().is_empty());
+        w.restore_note(&board).unwrap();
+        assert!(ids(backlinks(&w, &b)).contains(&a));
+        w.trash_note(&board).unwrap();
+        w.purge_note(&board).unwrap();
+        assert!(w.store.boards_linking_to(&b).unwrap().is_empty());
+    }
+
+    #[test]
+    fn only_an_arrow_held_at_both_ends_to_two_live_cards_links() {
+        let (_d, mut w) = ws();
+        let a = note(
+            &mut w, "# A
+",
+        );
+        let b = note(
+            &mut w, "# B
+",
+        );
+        let board = w.create_note(None, NoteKind::Canvas).unwrap().id;
+        let mut gone: serde_json::Value = serde_json::from_str(&card(&b, 0.0, 0.0)).unwrap();
+        gone["isDeleted"] = true.into();
+        let mut loose: serde_json::Value =
+            serde_json::from_str(&arrow("ca", "cb", false, true)).unwrap();
+        loose["endBinding"] = serde_json::Value::Null;
+        let plain = serde_json::json!({ "type": "rectangle", "x": 0, "y": 0 });
+        let puts = vec![
+            ("ca".to_owned(), card(&a, 0.0, 0.0)),
+            ("ca2".to_owned(), card(&a, 0.0, 300.0)),
+            ("cb".to_owned(), gone.to_string()),
+            ("r".to_owned(), plain.to_string()),
+            // To a deleted card, to a plain box, held at one end only, and
+            // between two cards of the same note: none of them links.
+            ("x1".to_owned(), arrow("ca", "cb", false, true)),
+            ("x2".to_owned(), arrow("ca", "r", false, true)),
+            ("x3".to_owned(), loose.to_string()),
+            ("x4".to_owned(), arrow("ca", "ca2", false, true)),
+        ];
+        w.canvas_apply(&board, &puts, &[]).unwrap();
+        assert!(
+            w.store
+                .note_link_pairs()
+                .unwrap()
+                .iter()
+                .all(|(s, d)| s == &board || d == &board)
+        );
+        assert!(!ids(backlinks(&w, &b)).contains(&a));
+        assert!(!ids(backlinks(&w, &a)).contains(&a));
+    }
+
     #[test]
     fn the_index_follows_the_text_and_the_trash() {
         let (_d, mut w) = ws();
