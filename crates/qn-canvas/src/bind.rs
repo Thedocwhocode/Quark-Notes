@@ -117,6 +117,21 @@ pub fn set_bound(e: &mut Element, end: End, to: Option<&str>) {
     }
 }
 
+/// Points end `end` of `e`, if it is held, at element `to` instead,
+/// keeping the rest of its binding as it came (an Excalidraw drawing's
+/// own `focus`, `gap` and any other field), or lets it go when `to` is
+/// none: for a pasted copy, whose ends follow the copies of their cards.
+pub fn remap(e: &mut Element, end: End, to: Option<&str>) {
+    match (to, e.extra.get_mut(end.key())) {
+        (Some(id), Some(Value::Object(b))) => {
+            b.insert("elementId".into(), Value::String(id.to_owned()));
+        }
+        _ => {
+            e.extra.remove(end.key());
+        }
+    }
+}
+
 /// Lets both ends of `e` go: a copy of an arrow (duplicate, paste) is
 /// never held, since the cards it was held to are never copied with it.
 pub fn unbind(e: &mut Element) {
