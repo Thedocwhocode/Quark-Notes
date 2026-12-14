@@ -1,0 +1,14 @@
+[package]
+name = "qn-ooxml"
+description = "Quark Notes office files by hand: the stored zip, CRC-32 and XML text shared by the .xlsx and .docx writers (and the CRC by the PNG of qn-qr)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Sem dependências: o zip guardado e o CRC-32 cabem em poucas linhas, e um
+# leitor de zip ou de XML de fora traria código que o app não precisa.
+[dependencies]
+
+[lints]
+workspace = true

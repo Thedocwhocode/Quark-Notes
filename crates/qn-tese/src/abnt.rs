@@ -133,7 +133,7 @@ impl Role {
     /// The fixed title of a part whose sections all go under one heading;
     /// `None` for parts with no title (dedication, epigraph) or with one
     /// heading per section (text, appendices, annexes).
-    fn shared_title(self) -> Option<&'static str> {
+    pub(crate) fn shared_title(self) -> Option<&'static str> {
         match self {
             Role::Errata => Some("ERRATA"),
             Role::Agradecimentos => Some("AGRADECIMENTOS"),
@@ -147,7 +147,7 @@ impl Role {
     }
 
     /// Whether the part comes after the summary and so shows in it.
-    fn in_summary(self) -> bool {
+    pub(crate) fn in_summary(self) -> bool {
         self >= Role::Texto
     }
 }
@@ -263,24 +263,214 @@ fn letter(mut n: usize) -> String {
     String::from_utf8(out).unwrap_or_default()
 }
 
-/// The parts written so far, in order, as `build` walks them.
-type Parts<'b> = std::iter::Peekable<std::slice::Iter<'b, (Role, String)>>;
+/// What a section's text becomes in the thesis, the same for every format
+/// the thesis is written in (Typst for the PDF, Word for the DOCX).
+pub(crate) enum Shape<'a> {
+    /// A section of the text with its own leading "# Title": all of it,
+    /// that heading being the section's.
+    Own(&'a Value),
+    /// A section of the text without one: a heading made from its title at
+    /// `level`, then all of it.
+    Titled {
+        level: u64,
+        title: &'a str,
+        nodes: &'a Value,
+    },
+    /// An appendix or annex: its "APÊNDICE A – Title" heading, then the
+    /// text after the note's own title.
+    Lettered { heading: String, rest: &'a [Value] },
+    /// A dedication or epigraph: the text at the foot of the page, on the
+    /// right half.
+    Foot(&'a [Value]),
+    /// Any other part: the text after the note's own title, under the
+    /// part's shared heading.
+    Rest(&'a [Value]),
+}
 
-/// Writes every next part of `role` (under its shared heading, if the role
-/// has one); whether there was any.
-fn write_role(out: &mut String, role: Role, parts: &mut Parts<'_>) -> bool {
-    let mut first = true;
-    while let Some((_, text)) = parts.next_if(|(r, _)| *r == role) {
-        if first {
-            if let Some(title) = role.shared_title() {
-                out.push_str(&part_heading(title, role.in_summary()));
-            }
-            first = false;
-        }
-        out.push_str(text);
-        out.push_str("\n\n");
+/// One section ready to be written: its role, how its headings go and
+/// what it becomes.
+pub(crate) struct Prepared<'a> {
+    pub role: Role,
+    /// Whether headings are numbered (the textual part).
+    pub numbered: bool,
+    /// The level the section's own title has (see `tree::Context`).
+    pub base_level: u64,
+    pub shape: Shape<'a>,
+}
+
+/// The sections in the order of the rules (a stable sort keeps the
+/// manuscript order inside each part), each prepared, and every id they
+/// give, collected first so a reference can point forward.
+pub(crate) fn prepare<'a>(sections: &[Section<'a>]) -> (Labels, Vec<Prepared<'a>>) {
+    let mut order: Vec<&Section<'a>> = sections.iter().collect();
+    order.sort_by_key(|s| s.role);
+    let mut labels = Labels::default();
+    for section in &order {
+        labels.collect(section.nodes, section.role == Role::Texto);
     }
-    !first
+    let mut appendix = 0;
+    let mut annex = 0;
+    let prepared = order
+        .into_iter()
+        .map(|section| {
+            let numbered = section.role == Role::Texto;
+            // A section note starts with its "# Title". In the text that
+            // heading is the section's own, one level below its parent; in
+            // the other parts the fixed title (or the appendix line)
+            // replaces it.
+            let (leading, rest) = tree::split_title(section.nodes);
+            // Without its own heading the section gets one from its title,
+            // and the headings in its text go one level further down.
+            let base_level = if numbered {
+                (section.depth + u64::from(leading.is_none())).min(MAX_LEVEL - 1)
+            } else {
+                0
+            };
+            let title = section.title.trim();
+            let shape = match section.role {
+                Role::Texto if leading.is_some() => Shape::Own(section.nodes),
+                Role::Texto => Shape::Titled {
+                    level: base_level.max(1),
+                    title: if title.is_empty() {
+                        "Sem título"
+                    } else {
+                        title
+                    },
+                    nodes: section.nodes,
+                },
+                Role::Apendice | Role::Anexo => {
+                    let (word, n) = if section.role == Role::Apendice {
+                        appendix += 1;
+                        ("APÊNDICE", appendix)
+                    } else {
+                        annex += 1;
+                        ("ANEXO", annex)
+                    };
+                    let given =
+                        leading.map(|h| tree::plain(h.get("content").unwrap_or(&Value::Null)));
+                    let title = given
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|t| !t.is_empty())
+                        .unwrap_or(title);
+                    let heading = if title.is_empty() {
+                        format!("{word} {}", letter(n - 1))
+                    } else {
+                        format!("{word} {} – {title}", letter(n - 1))
+                    };
+                    Shape::Lettered { heading, rest }
+                }
+                Role::Dedicatoria | Role::Epigrafe => Shape::Foot(rest),
+                _ => Shape::Rest(rest),
+            };
+            Prepared {
+                role: section.role,
+                numbered,
+                base_level,
+                shape,
+            }
+        })
+        .collect();
+    (labels, prepared)
+}
+
+/// One piece of the finished thesis, in the order the rules give.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Piece {
+    Cover,
+    TitlePage,
+    /// The catalogue card, when the person gave one.
+    Card,
+    /// Every section of a role, under its shared heading if it has one.
+    Part(Role),
+    /// The approval page, when examiners or a date are given.
+    Approval,
+    /// The keywords line after the abstract in Portuguese (`false`) or in
+    /// English (`true`), when that abstract is there.
+    Keywords(bool),
+    /// The list of illustrations, when there is any figure with a caption.
+    Figures,
+    /// The list of tables, likewise.
+    Tables,
+    Summary,
+    /// Where the textual part, and the page numbers, start.
+    TextStart,
+    /// The reference list, when there is any reference.
+    References,
+}
+
+/// The pieces of the thesis in order: `has` says whether a role has any
+/// section, `figures` and `tables` how many captioned ones the text has.
+pub(crate) fn pieces(
+    details: &Details,
+    has: impl Fn(Role) -> bool,
+    figures: usize,
+    tables: usize,
+    references: bool,
+) -> Vec<Piece> {
+    let mut out = vec![Piece::Cover, Piece::TitlePage];
+    if !details.ficha.trim().is_empty() {
+        out.push(Piece::Card);
+    }
+    out.push(Piece::Part(Role::Errata));
+    if !details.examiners().is_empty() || !details.approval_date.trim().is_empty() {
+        out.push(Piece::Approval);
+    }
+    out.extend([Role::Dedicatoria, Role::Agradecimentos, Role::Epigrafe].map(Piece::Part));
+    for (role, english) in [(Role::Resumo, false), (Role::Abstract, true)] {
+        out.push(Piece::Part(role));
+        if has(role) {
+            out.push(Piece::Keywords(english));
+        }
+    }
+    if figures > 0 {
+        out.push(Piece::Figures);
+    }
+    if tables > 0 {
+        out.push(Piece::Tables);
+    }
+    out.extend([
+        Piece::Part(Role::Siglas),
+        Piece::Part(Role::Simbolos),
+        Piece::Summary,
+        Piece::TextStart,
+        Piece::Part(Role::Texto),
+    ]);
+    if references {
+        out.push(Piece::References);
+    }
+    out.extend([Role::Glossario, Role::Apendice, Role::Anexo].map(Piece::Part));
+    out
+}
+
+impl Details {
+    /// The title shown: "Sem título" when none was given.
+    pub(crate) fn shown_title(&self) -> &str {
+        let title = self.title.trim();
+        if title.is_empty() {
+            "Sem título"
+        } else {
+            title
+        }
+    }
+
+    /// The nature line shown: the person's, or the default for the kind.
+    pub(crate) fn shown_nature(&self) -> String {
+        if self.nature.trim().is_empty() {
+            self.kind.default_nature(self)
+        } else {
+            self.nature.clone()
+        }
+    }
+
+    /// The examiners' names that are not blank.
+    pub(crate) fn examiners(&self) -> Vec<&str> {
+        self.examiners
+            .iter()
+            .map(String::as_str)
+            .filter(|e| !e.trim().is_empty())
+            .collect()
+    }
 }
 
 /// Builds the thesis: `sections` in manuscript order, `marks` the
@@ -292,84 +482,36 @@ pub fn build(
     marks: &HashMap<Vec<String>, Vec<Styled>>,
     references: &[Vec<Styled>],
 ) -> Built {
-    // Parts in the order of the rules; a stable sort keeps the manuscript
-    // order inside each part.
-    let mut order: Vec<&Section<'_>> = sections.iter().collect();
-    order.sort_by_key(|s| s.role);
-
-    // First pass: every id, so a reference can point forward.
-    let mut labels = Labels::default();
-    for section in &order {
-        labels.collect(section.nodes, section.role == Role::Texto);
-    }
-
-    // Second pass: each section's body.
+    let (labels, prepared) = prepare(sections);
     let mut notes = Notes::default();
-    let mut bodies: Vec<(Role, String)> = Vec::with_capacity(order.len());
-    let mut appendix = 0;
-    let mut annex = 0;
-    for section in &order {
-        let numbered = section.role == Role::Texto;
-        // A section note starts with its "# Title". In the text that
-        // heading is the section's own, one level below its parent; in the
-        // other parts the fixed title (or the appendix line) replaces it.
-        let (leading, rest) = tree::split_title(section.nodes);
-        // Without its own heading the section gets one from its title, and
-        // the headings in its text go one level further down.
-        let base_level = if numbered {
-            (section.depth + u64::from(leading.is_none())).min(MAX_LEVEL - 1)
-        } else {
-            0
-        };
+    let mut bodies: Vec<(Role, String)> = Vec::with_capacity(prepared.len());
+    for section in &prepared {
         let context = Context {
             labels: &labels,
             marks,
-            base_level,
-            numbered,
+            base_level: section.base_level,
+            numbered: section.numbered,
         };
         let mut writer = Writer::new(&context, &mut notes);
-        let title = section.title.trim();
-        let text = match section.role {
-            Role::Texto if leading.is_some() => writer.blocks(section.nodes, 0),
-            Role::Texto => {
-                let body = writer.blocks(section.nodes, 0);
-                let title = if title.is_empty() {
-                    "Sem título"
-                } else {
-                    title
-                };
+        let text = match &section.shape {
+            Shape::Own(nodes) => writer.blocks(nodes, 0),
+            Shape::Titled {
+                level,
+                title,
+                nodes,
+            } => {
+                let body = writer.blocks(nodes, 0);
                 format!(
-                    "#heading(level: {})[{}]\n\n{body}",
-                    base_level.max(1),
+                    "#heading(level: {level})[{}]\n\n{body}",
                     markup::text(title)
                 )
             }
-            Role::Apendice | Role::Anexo => {
-                let (word, n) = if section.role == Role::Apendice {
-                    appendix += 1;
-                    ("APÊNDICE", appendix)
-                } else {
-                    annex += 1;
-                    ("ANEXO", annex)
-                };
+            Shape::Lettered { heading, rest } => {
                 let body = writer.blocks_of(rest, 0);
-                let given = leading.map(|h| tree::plain(h.get("content").unwrap_or(&Value::Null)));
-                let title = given
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|t| !t.is_empty())
-                    .unwrap_or(title);
-                let heading = if title.is_empty() {
-                    format!("{word} {}", letter(n - 1))
-                } else {
-                    format!("{word} {} – {title}", letter(n - 1))
-                };
-                format!("{}{body}", part_heading(&heading, true))
+                format!("{}{body}", part_heading(heading, true))
             }
-            Role::Dedicatoria | Role::Epigrafe => {
-                format!("#qn-pe-direita[{}]\n\n", writer.blocks_of(rest, 0))
-            }
-            _ => writer.blocks_of(rest, 0),
+            Shape::Foot(rest) => format!("#qn-pe-direita[{}]\n\n", writer.blocks_of(rest, 0)),
+            Shape::Rest(rest) => writer.blocks_of(rest, 0),
         };
         bodies.push((section.role, text));
     }
@@ -379,11 +521,7 @@ pub fn build(
     );
     out.push_str(TEMPLATE);
     out.push_str("\n// ---- Dados do trabalho, escritos pelo app ----\n\n");
-    let title = if details.title.trim().is_empty() {
-        "Sem título"
-    } else {
-        details.title.trim()
-    };
+    let title = details.shown_title();
     let _ = writeln!(
         out,
         "#set document(title: {}, author: ({},))",
@@ -399,135 +537,130 @@ pub fn build(
         "#show: qn-tese.with(fontes: ({},))\n\n",
         fonts.join(", ")
     );
-
-    let nature = if details.nature.trim().is_empty() {
-        details.kind.default_nature(details)
-    } else {
-        details.nature.clone()
-    };
-    let _ = write!(
-        out,
-        "#qn-capa(instituicao: {}, unidade: {}, autor: {}, titulo: {}, subtitulo: {}, cidade: {}, ano: {})\n\n",
-        optional(&details.institution),
-        optional(&details.unit),
-        content(&details.author),
-        content(title),
-        optional(&details.subtitle),
-        content(&details.city),
-        content(&details.year),
+    let nature = details.shown_nature();
+    let has = |role: Role| bodies.iter().any(|(r, _)| *r == role);
+    let order = pieces(
+        details,
+        has,
+        notes.figures,
+        notes.tables,
+        !references.is_empty(),
     );
-    let _ = write!(
-        out,
-        "#qn-rosto(autor: {}, titulo: {}, subtitulo: {}, natureza: {}, orientador: {}, coorientador: {}, cidade: {}, ano: {})\n\n",
-        content(&details.author),
-        content(title),
-        optional(&details.subtitle),
-        content(&nature),
-        optional(&details.advisor),
-        optional(&details.coadvisor),
-        content(&details.city),
-        content(&details.year),
-    );
-    if !details.ficha.trim().is_empty() {
-        let lines: Vec<String> = details
-            .ficha
-            .lines()
-            .map(|l| markup::text(l.trim()))
-            .collect();
-        let _ = write!(out, "#qn-ficha[{}]\n\n", lines.join(" #linebreak() "));
-    }
-
-    // The parts before the approval page (only the errata).
     let mut parts = bodies.iter().peekable();
-    write_role(&mut out, Role::Errata, &mut parts);
-
-    let examiners: Vec<String> = details
-        .examiners
-        .iter()
-        .filter(|e| !e.trim().is_empty())
-        .map(|e| content(e))
-        .collect();
-    if !examiners.is_empty() || !details.approval_date.trim().is_empty() {
-        let _ = write!(
-            out,
-            "#qn-aprovacao(autor: {}, titulo: {}, subtitulo: {}, natureza: {}, data: {}, banca: ({}))\n\n",
-            content(&details.author),
-            content(title),
-            optional(&details.subtitle),
-            content(&nature),
-            optional(&details.approval_date),
-            examiners
-                .iter()
-                .map(|e| format!("{e},"))
-                .collect::<String>(),
-        );
-    }
-    for role in [Role::Dedicatoria, Role::Agradecimentos, Role::Epigrafe] {
-        write_role(&mut out, role, &mut parts);
-    }
-    if write_role(&mut out, Role::Resumo, &mut parts) {
-        out.push_str(&keywords("Palavras-chave", &details.keywords));
-    }
-    if write_role(&mut out, Role::Abstract, &mut parts) {
-        out.push_str(&keywords("Keywords", &details.keywords_en));
-    }
-    if notes.figures > 0 {
-        out.push_str(
-            "#outline(title: [LISTA DE ILUSTRAÇÕES], target: figure.where(kind: image))\n\n",
-        );
-    }
-    if notes.tables > 0 {
-        out.push_str("#outline(title: [LISTA DE TABELAS], target: figure.where(kind: table))\n\n");
-    }
-    for role in [Role::Siglas, Role::Simbolos] {
-        write_role(&mut out, role, &mut parts);
-    }
-    out.push_str("#outline(title: [SUMÁRIO], depth: 5)\n\n");
-
-    // The textual part: its first page is where page numbers start showing.
-    out.push_str("#pagebreak(weak: true)\n#metadata(none) <qn:inicio-textual>\n\n");
-    write_role(&mut out, Role::Texto, &mut parts);
-    if !references.is_empty() {
-        out.push_str(&part_heading("REFERÊNCIAS", true));
-        let items: Vec<String> = references
-            .iter()
-            .map(|r| format!("[{}],", tree::styled(r)))
-            .collect();
-        let _ = write!(out, "#qn-referencias(({}))\n\n", items.join(" "));
-    }
-    for role in [Role::Glossario, Role::Apendice, Role::Anexo] {
-        write_role(&mut out, role, &mut parts);
+    for piece in order {
+        match piece {
+            Piece::Cover => {
+                let _ = write!(
+                    out,
+                    "#qn-capa(instituicao: {}, unidade: {}, autor: {}, titulo: {}, subtitulo: {}, cidade: {}, ano: {})\n\n",
+                    optional(&details.institution),
+                    optional(&details.unit),
+                    content(&details.author),
+                    content(title),
+                    optional(&details.subtitle),
+                    content(&details.city),
+                    content(&details.year),
+                );
+            }
+            Piece::TitlePage => {
+                let _ = write!(
+                    out,
+                    "#qn-rosto(autor: {}, titulo: {}, subtitulo: {}, natureza: {}, orientador: {}, coorientador: {}, cidade: {}, ano: {})\n\n",
+                    content(&details.author),
+                    content(title),
+                    optional(&details.subtitle),
+                    content(&nature),
+                    optional(&details.advisor),
+                    optional(&details.coadvisor),
+                    content(&details.city),
+                    content(&details.year),
+                );
+            }
+            Piece::Card => {
+                let lines: Vec<String> = details
+                    .ficha
+                    .lines()
+                    .map(|l| markup::text(l.trim()))
+                    .collect();
+                let _ = write!(out, "#qn-ficha[{}]\n\n", lines.join(" #linebreak() "));
+            }
+            Piece::Part(role) => write_role(&mut out, role, &mut parts),
+            Piece::Approval => {
+                let _ = write!(
+                    out,
+                    "#qn-aprovacao(autor: {}, titulo: {}, subtitulo: {}, natureza: {}, data: {}, banca: ({}))\n\n",
+                    content(&details.author),
+                    content(title),
+                    optional(&details.subtitle),
+                    content(&nature),
+                    optional(&details.approval_date),
+                    details
+                        .examiners()
+                        .iter()
+                        .map(|e| format!("{},", content(e)))
+                        .collect::<String>(),
+                );
+            }
+            Piece::Keywords(false) => {
+                out.push_str(&keywords("Palavras-chave", &details.keywords));
+            }
+            Piece::Keywords(true) => out.push_str(&keywords("Keywords", &details.keywords_en)),
+            Piece::Figures => out.push_str(
+                "#outline(title: [LISTA DE ILUSTRAÇÕES], target: figure.where(kind: image))\n\n",
+            ),
+            Piece::Tables => out.push_str(
+                "#outline(title: [LISTA DE TABELAS], target: figure.where(kind: table))\n\n",
+            ),
+            Piece::Summary => out.push_str("#outline(title: [SUMÁRIO], depth: 5)\n\n"),
+            // Its first page is where page numbers start showing.
+            Piece::TextStart => {
+                out.push_str("#pagebreak(weak: true)\n#metadata(none) <qn:inicio-textual>\n\n");
+            }
+            Piece::References => {
+                out.push_str(&part_heading("REFERÊNCIAS", true));
+                let items: Vec<String> = references
+                    .iter()
+                    .map(|r| format!("[{}],", tree::styled(r)))
+                    .collect();
+                let _ = write!(out, "#qn-referencias(({}))\n\n", items.join(" "));
+            }
+        }
     }
     Built { source: out, notes }
+}
+
+/// The parts written so far, in order, as `build` walks them.
+type Parts<'b> = std::iter::Peekable<std::slice::Iter<'b, (Role, String)>>;
+
+/// Writes every next part of `role` (under its shared heading, if the role
+/// has one).
+fn write_role(out: &mut String, role: Role, parts: &mut Parts<'_>) {
+    let mut first = true;
+    while let Some((_, text)) = parts.next_if(|(r, _)| *r == role) {
+        if first {
+            if let Some(title) = role.shared_title() {
+                out.push_str(&part_heading(title, role.in_summary()));
+            }
+            first = false;
+        }
+        out.push_str(text);
+        out.push_str("\n\n");
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fixture::{self, chapter_section, para, section, silva_marks, table_quote_list};
     use serde_json::json;
 
+    /// The shared details, with characters Typst markup must escape.
     fn details() -> Details {
-        Details {
-            kind: Kind::Dissertacao,
-            title: "Um título de teste: com *asteriscos* e #cerquilha".into(),
-            subtitle: "subtítulo [entre colchetes]".into(),
-            author: "Fulana de Tal".into(),
-            institution: "Universidade Imaginária".into(),
-            unit: "Programa de Pós-Graduação em Exemplos".into(),
-            city: "São Paulo".into(),
-            year: "2026".into(),
-            advisor: "Prof. Dr. Beltrano".into(),
-            examiners: vec!["Prof.ª Dr.ª Ciclana".into(), "Prof. Dr. Fulano".into()],
-            approval_date: "1 de dezembro de 2026".into(),
-            keywords: vec!["teste".into(), "modelo".into()],
-            keywords_en: vec!["test".into()],
-            ficha: "Tal, Fulana de\n  Um título de teste / Fulana de Tal. -- 2026.".into(),
-            ..Details::default()
-        }
-    }
-
-    fn para(text: &str) -> Value {
-        json!([{"t": "Para", "c": {"content": [{"t": "Text", "c": text}]}}])
+        fixture::details(
+            "Um título de teste: com *asteriscos* e #cerquilha",
+            "subtítulo [entre colchetes]",
+            "Tal, Fulana de\n  Um título de teste / Fulana de Tal. -- 2026.",
+        )
     }
 
     #[test]
@@ -544,7 +677,6 @@ mod tests {
 
     #[test]
     fn a_whole_thesis_compiles_with_every_part_in_its_place() {
-        let resumo = para("Este é o resumo.");
         let chapter = json!([
             {"t": "Para", "c": {"content": [
                 {"t": "Text", "c": "Como diz "}, {"t": "Cite", "c": ["silva"]},
@@ -552,17 +684,12 @@ mod tests {
                 {"t": "Ref", "c": "eq"}, {"t": "Text", "c": "."}
             ]}},
             {"t": "MathBlock", "c": {"tex": "\\frac{a}{b} = \\sqrt{c}", "id": "eq"}},
-            {"t": "Heading", "c": {"level": 1, "content": [{"t": "Text", "c": "Subseção"}], "id": "sub"}},
-            {"t": "Table", "c": {"aligns": ["Left", "Right"],
-              "head": [[{"t": "Text", "c": "Item"}], [{"t": "Text", "c": "Valor"}]],
-              "rows": [[[{"t": "Text", "c": "a"}], [{"t": "Text", "c": "1"}]]],
-              "caption": [{"t": "Text", "c": "Dados"}], "id": "tab"}},
-            {"t": "Quote", "c": {"children": [{"t": "Para", "c": {"content": [{"t": "Text", "c": "Uma citação longa."}]}}]}},
-            {"t": "List", "c": {"ordered": true, "start": 1, "items": [
-                {"children": [{"t": "Para", "c": {"content": [{"t": "Text", "c": "um"}]}}]}
-            ]}},
-            {"t": "Para", "c": {"content": [{"t": "Image", "c": {"src": "x.png", "alt": "um gráfico"}}]}}
+            {"t": "Heading", "c": {"level": 1, "content": [{"t": "Text", "c": "Subseção"}], "id": "sub"}}
         ]);
+        let mut chapter = chapter.as_array().cloned().unwrap_or_default();
+        chapter.extend(table_quote_list(1, "um"));
+        chapter.push(json!({"t": "Para", "c": {"content": [{"t": "Image", "c": {"src": "x.png", "alt": "um gráfico"}}]}}));
+        let chapter = Value::Array(chapter);
         let apendice = json!([
             {"t": "Heading", "c": {"level": 1, "content": [{"t": "Text", "c": "Questionário "}, {"t": "Emph", "c": [{"t": "Text", "c": "aplicado"}]}]}},
             {"t": "Para", "c": {"content": [{"t": "Text", "c": "Material extra."}]}}
@@ -571,57 +698,12 @@ mod tests {
             {"t": "Heading", "c": {"level": 1, "content": [{"t": "Text", "c": "Método"}], "id": "metodo"}},
             {"t": "Para", "c": {"content": [{"t": "Text", "c": "Texto."}]}}
         ]);
-        let sections = [
-            Section {
-                role: Role::Apendice,
-                title: "Questionário",
-                depth: 0,
-                nodes: &apendice,
-            },
-            Section {
-                role: Role::Texto,
-                title: "Introdução",
-                depth: 0,
-                nodes: &chapter,
-            },
-            Section {
-                role: Role::Resumo,
-                title: "Resumo",
-                depth: 0,
-                nodes: &resumo,
-            },
-            Section {
-                role: Role::Abstract,
-                title: "Abstract",
-                depth: 0,
-                nodes: &para("This is it."),
-            },
-            Section {
-                role: Role::Dedicatoria,
-                title: "",
-                depth: 0,
-                nodes: &para("Aos meus."),
-            },
-            Section {
-                role: Role::Agradecimentos,
-                title: "",
-                depth: 0,
-                nodes: &para("Obrigada."),
-            },
-            Section {
-                role: Role::Texto,
-                title: "Método",
-                depth: 1,
-                nodes: &metodo,
-            },
-        ];
-        let marks = HashMap::from([(
-            vec!["silva".to_owned()],
-            vec![Styled {
-                text: "Silva (2020)".into(),
-                ..Styled::default()
-            }],
-        )]);
+        let parts = fixture::Parts::new();
+        let agradecimentos = para("Obrigada.");
+        let mut sections = parts.sections(&apendice, &chapter);
+        sections.push(section(Role::Agradecimentos, "", 0, &agradecimentos));
+        sections.push(section(Role::Texto, "Método", 1, &metodo));
+        let marks = silva_marks();
         let references = vec![vec![
             Styled {
                 text: "SILVA, A. ".into(),
@@ -709,18 +791,8 @@ mod tests {
         ]);
         let resumo = para("(começa com parêntese)");
         let sections = [
-            Section {
-                role: Role::Resumo,
-                title: "Resumo",
-                depth: 0,
-                nodes: &resumo,
-            },
-            Section {
-                role: Role::Texto,
-                title: "Capítulo",
-                depth: 0,
-                nodes: &chapter,
-            },
+            section(Role::Resumo, "Resumo", 0, &resumo),
+            chapter_section(&chapter),
         ];
         let built = build(&details(), &sections, &HashMap::new(), &[]);
         let src = &built.source;
@@ -804,12 +876,7 @@ mod tests {
             nodes.push(json!({"t": "Para", "c": {"content": [{"t": "MathInline", "c": f}]}}));
         }
         let nodes = Value::Array(nodes);
-        let sections = [Section {
-            role: Role::Texto,
-            title: &ascii,
-            depth: 0,
-            nodes: &nodes,
-        }];
+        let sections = [section(Role::Texto, &ascii, 0, &nodes)];
         let references = vec![vec![Styled {
             text: ascii.clone(),
             italic: true,

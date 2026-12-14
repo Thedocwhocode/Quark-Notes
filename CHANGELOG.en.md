@@ -11,6 +11,13 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.96: the thesis as a Word document
+
+- **The thesis also comes out in Word.** "Export DOCX", next to "Export PDF", puts the same thesis together, with the same parts in the same ABNT order, as a .docx file in Downloads, for whoever asks for Word: the advisor who comments in the margin, the programme office, the journal. The file carries the rules as styles (A4, 3 and 2 cm margins, 12 pt type, 1.5 line spacing, paragraph indent, numbered headings, captions above tables and figures, indented long quotes, references aligned left) and splits the pages as the standard asks: cover and title page spread over the page, catalogue card and dedication at the foot, page number at the top right from the text on. If the PDF is the thesis already printed, the DOCX is the original the printer gets along with the style sheet: whoever opens it can adjust what they like without losing the format.
+- **References to sections, tables and formulas with the right number.** In the DOCX, "see Tabela 1", "Seção 1.2" and "Equação (3)" come out with their number and become a link to the place. A reference to something that does not exist shows as "??", so you can find it.
+- **A table of contents and lists Word completes.** The table of contents and the lists of illustrations and tables already hold their lines; the page numbers go in when Word asks whether to update the fields and you answer Yes (in LibreOffice, Tools › Update › Update All). A notice says so after the export.
+- **Known limits.** Formulas go in as the LaTeX text you wrote, centred and numbered; the notice says how many, to redo in Word's equation editor if you want them drawn. Images are still left out, as in the PDF: a notice with the description stands in each one's place, and the notice after the export counts them. The file names the type to use (Times New Roman or Arial) and whoever opens it looks for it on their own computer; nothing is typeset in the app. No new dependency: the app writes the .docx itself, as XML in an uncompressed zip.
+
 ### v0.9.95: the thesis as an ABNT PDF
 
 - **The thesis comes out as a PDF in ABNT format.** "Export PDF", at the top of the manuscript, puts the whole thesis together in a PDF in Downloads: cover, title page, catalogue card, approval page, the pre-textual elements in the standard's order, lists of illustrations and tables, a table of contents with page numbers, the text, references, glossary, appendices and annexes. The page is A4, with 3 and 2 cm margins, 12 pt type, 1.5 line spacing and the page number at the top right from the main text on. Like sending the binder to the printer with the ABNT instruction sheet clipped to the cover: you write, it binds.

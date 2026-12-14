@@ -65,36 +65,19 @@ pub(crate) fn csv(rows: &[Vec<Cell>]) -> String {
     out
 }
 
-/// `s` without the control characters XML 1.0 does not allow (a tab and a
-/// line break stay).
-fn xml_chars(s: &str) -> String {
-    s.chars()
-        .filter(|&c| {
-            matches!(c, '\t' | '\n' | '\r')
-                || !(c.is_control() || matches!(c, '\u{FFFE}' | '\u{FFFF}'))
-        })
-        .collect()
-}
-
-/// `s` with the five characters special to XML escaped.
-fn markup(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    qn_cite::escape_markup(&mut out, s);
-    out
-}
-
-/// `s` made safe inside XML text or an attribute (see [`xml_chars`] and
-/// [`markup`]).
+/// `s` made safe inside XML text or an attribute.
 pub(crate) fn xml(s: &str) -> String {
-    markup(&xml_chars(s))
+    qn_ooxml::escape(s)
 }
 
 /// A cell's text as the worksheet holds it. The characters XML refuses go
 /// first, and only then is text that looks like an escape protected: done
 /// the other way round, `_x00` + U+0001 + `41_` would lose its U+0001 after
 /// the check and reach the spreadsheet as `_x0041_`, read back as "A".
+/// (Escaping `&`, `<`, `>` and quotes first changes nothing for the check:
+/// none of them is part of the pattern.)
 fn cell_text(s: &str) -> String {
-    markup(&literal_escapes(&xml_chars(s)))
+    literal_escapes(&xml(s))
 }
 
 /// `s` with every `_xHHHH_` it holds kept as written: a spreadsheet reads
@@ -210,7 +193,7 @@ pub(crate) fn xlsx(title: &str, rows: &[Vec<Cell>]) -> Vec<u8> {
     let styles = format!(
         r#"{HEAD}<styleSheet xmlns="{MAIN}"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>"#
     );
-    zip_stored(&[
+    qn_ooxml::zip_stored(&[
         ("[Content_Types].xml", types.as_bytes()),
         ("_rels/.rels", rels.as_bytes()),
         ("xl/workbook.xml", workbook.as_bytes()),
@@ -218,49 +201,6 @@ pub(crate) fn xlsx(title: &str, rows: &[Vec<Cell>]) -> Vec<u8> {
         ("xl/styles.xml", styles.as_bytes()),
         ("xl/worksheets/sheet1.xml", worksheet(rows).as_bytes()),
     ])
-}
-
-/// A zip of `files`, each stored as it is (method 0), dated 1 January 1980
-/// (the earliest date a zip holds, so the same matrix always makes the same
-/// file). Sizes fit in 32 bits: a matrix is far smaller than 4 GB.
-fn zip_stored(files: &[(&str, &[u8])]) -> Vec<u8> {
-    // Version 2.0, no flags, stored, time 00:00, date 1980-01-01.
-    const COMMON: [u16; 5] = [20, 0, 0, 0, 0x21];
-    let u16s = |out: &mut Vec<u8>, v: &[u16]| v.iter().for_each(|x| out.extend(x.to_le_bytes()));
-    let u32s = |out: &mut Vec<u8>, v: &[u32]| v.iter().for_each(|x| out.extend(x.to_le_bytes()));
-    let len32 = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
-    let mut out = Vec::new();
-    let mut central = Vec::new();
-    for (name, data) in files {
-        let offset = len32(out.len());
-        let crc = qn_qr::crc32(data);
-        let size = len32(data.len());
-        let name_len = u16::try_from(name.len()).unwrap_or(u16::MAX);
-        // Local header.
-        u32s(&mut out, &[0x0403_4b50]);
-        u16s(&mut out, &COMMON);
-        u32s(&mut out, &[crc, size, size]);
-        u16s(&mut out, &[name_len, 0]);
-        out.extend(name.as_bytes());
-        out.extend(*data);
-        // Its entry in the central directory.
-        u32s(&mut central, &[0x0201_4b50]);
-        u16s(&mut central, &[20]);
-        u16s(&mut central, &COMMON);
-        u32s(&mut central, &[crc, size, size]);
-        u16s(&mut central, &[name_len, 0, 0, 0, 0]);
-        u32s(&mut central, &[0, offset]);
-        central.extend(name.as_bytes());
-    }
-    let at = len32(out.len());
-    let count = u16::try_from(files.len()).unwrap_or(u16::MAX);
-    out.extend(&central);
-    // End of central directory.
-    u32s(&mut out, &[0x0605_4b50]);
-    u16s(&mut out, &[0, 0, count, count]);
-    u32s(&mut out, &[len32(central.len()), at]);
-    u16s(&mut out, &[0]);
-    out
 }
 
 #[cfg(test)]
@@ -313,31 +253,9 @@ mod tests {
         assert_eq!(cell_text("_x00\u{1}41_ <b>"), "_x005F_x0041_ &lt;b&gt;");
     }
 
-    /// Reads a stored zip back: each file's name and bytes, with the CRC,
-    /// the sizes and the central directory checked against what was written.
+    /// Reads a stored zip back, checked (see [`qn_ooxml::read_stored`]).
     fn unzip(z: &[u8]) -> Vec<(String, Vec<u8>)> {
-        let u16_at = |i: usize| usize::from(u16::from_le_bytes([z[i], z[i + 1]]));
-        let u32_at = |i: usize| u32::from_le_bytes([z[i], z[i + 1], z[i + 2], z[i + 3]]);
-        let end = z.len() - 22;
-        assert_eq!(u32_at(end), 0x0605_4b50);
-        let count = u16_at(end + 10);
-        let mut at = u32_at(end + 16) as usize;
-        let mut out = Vec::new();
-        for _ in 0..count {
-            assert_eq!(u32_at(at), 0x0201_4b50);
-            let name_len = u16_at(at + 28);
-            let local = u32_at(at + 42) as usize;
-            let name = String::from_utf8(z[at + 46..at + 46 + name_len].to_vec()).unwrap();
-            assert_eq!(u32_at(local), 0x0403_4b50);
-            let size = u32_at(local + 18) as usize;
-            let start = local + 30 + u16_at(local + 26);
-            let data = z[start..start + size].to_vec();
-            assert_eq!(qn_qr::crc32(&data), u32_at(local + 14));
-            assert_eq!(u32_at(at + 16), u32_at(local + 14));
-            out.push((name, data));
-            at += 46 + name_len;
-        }
-        out
+        qn_ooxml::read_stored(z).expect("a well-formed stored zip")
     }
 
     #[test]

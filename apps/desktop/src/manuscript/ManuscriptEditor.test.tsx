@@ -333,6 +333,7 @@ describe("manuscript note editor", () => {
         formatError: null,
         fontFound: false,
         sectionErrors: ["Métodos"],
+        equationsAsText: 0,
       }),
     );
     const manuscriptSave = vi.fn(() => Promise.resolve({ path: "/tmp/Tese.md", skipped: 0 }));
@@ -353,9 +354,35 @@ describe("manuscript note editor", () => {
     expect(screen.queryByShadowText(/Não consegui usar a fonte regular/)).toBeNull();
   });
 
+  it("exports the ABNT Word document and says how to fill in its page numbers", async () => {
+    const manuscriptDocx = vi.fn(() =>
+      Promise.resolve({
+        path: "/home/ana/Downloads/Tese do sono.docx",
+        skipped: 0,
+        imagesLeftOut: 1,
+        unknownKeys: [],
+        sharedKeys: [],
+        formatError: null,
+        fontFound: true,
+        sectionErrors: ["Métodos"],
+        equationsAsText: 3,
+      }),
+    );
+    show({ manuscriptDocx });
+    await press("Exportar DOCX");
+    expect(await screen.findByShadowText("Salvo em /home/ana/Downloads/Tese do sono.docx")).toBeTruthy();
+    expect(manuscriptDocx).toHaveBeenCalledWith("m1");
+    expect(screen.getByShadowText(/responda Sim, e o sumário e as listas ganham os números de página/)).toBeTruthy();
+    expect(screen.getByShadowText(/1 imagem ficou de fora do DOCX/)).toBeTruthy();
+    expect(screen.getByShadowText(/3 fórmulas foram escritas como texto LaTeX no DOCX/)).toBeTruthy();
+    expect(screen.getByShadowText(/tiveram um erro e saíram no DOCX sem a parte que falhou \(ou vazias\): Métodos/)).toBeTruthy();
+    // None of the PDF's notices.
+    expect(screen.queryByShadowText(/ficou de fora do PDF|saíram no PDF|Não consegui usar a fonte regular/)).toBeNull();
+  });
+
   it("shows each section's part but lets none change when read-only, and still makes the PDF", async () => {
     const manuscriptPdf = vi.fn(() =>
-      Promise.resolve({ path: "/tmp/Tese.pdf", skipped: 0, imagesLeftOut: 0, unknownKeys: [], sharedKeys: [], formatError: null, fontFound: true, sectionErrors: [] }),
+      Promise.resolve({ path: "/tmp/Tese.pdf", skipped: 0, imagesLeftOut: 0, unknownKeys: [], sharedKeys: [], formatError: null, fontFound: true, sectionErrors: [], equationsAsText: 0 }),
     );
     const resumo = { ...THESIS, sections: THESIS.sections.map((x) => (x.id === "s2" ? { ...x, part: "resumo" as const } : x)) };
     show({ manuscriptPdf }, true, resumo);
@@ -380,7 +407,7 @@ describe("manuscript note editor", () => {
     expect(md.hasAttribute("disabled")).toBe(true);
     fireEvent.click(md);
     expect(manuscriptSave).not.toHaveBeenCalled();
-    finish({ path: "/tmp/Tese.pdf", skipped: 0, imagesLeftOut: 1, unknownKeys: [], sharedKeys: [], formatError: null, fontFound: true, sectionErrors: [] });
+    finish({ path: "/tmp/Tese.pdf", skipped: 0, imagesLeftOut: 1, unknownKeys: [], sharedKeys: [], formatError: null, fontFound: true, sectionErrors: [], equationsAsText: 0 });
     expect(await screen.findByShadowText("Salvo em /tmp/Tese.pdf")).toBeTruthy();
     expect(screen.getByShadowText(/1 imagem ficou de fora do PDF/)).toBeTruthy();
   });
@@ -423,7 +450,9 @@ describe("manuscript note editor", () => {
     type(dialog, "Nome da versão", " Enviada ao orientador\t");
     fireEvent.click(within(dialog).getByShadowRole("button", { name: "Guardar" }));
     await waitFor(() => expect(manuscriptSaveVersion).toHaveBeenCalledWith("m1", expect.stringMatching(/^[a-z0-9]{12}$/), "Enviada ao orientador"));
-    await waitFor(() => expect(manuscriptRead).toHaveBeenCalledTimes(2));
+    // Read on opening, before saving (to check the chapters the vault
+    // holds) and once more after.
+    await waitFor(() => expect(manuscriptRead).toHaveBeenCalledTimes(3));
     expect(await screen.findByShadowText(/A versão foi guardada sem 1 seção/)).toBeTruthy();
     await waitFor(() => expect(screen.queryByShadowRole("dialog", { name: "Guardar versão" })).toBeNull());
   });
@@ -477,6 +506,21 @@ describe("manuscript note editor", () => {
     expect(noteSaves.refused("n1")).toBe(false);
     fireEvent.click(within(dialog).getByShadowRole("button", { name: "Guardar" }));
     await waitFor(() => expect(manuscriptSaveVersion).toHaveBeenCalled());
+  });
+
+  it("checks the chapters the vault holds at export, not only the ones on screen", async () => {
+    const manuscriptDocx = vi.fn(() =>
+      Promise.resolve({ path: "/tmp/Tese.docx", skipped: 0, imagesLeftOut: 0, unknownKeys: [], sharedKeys: [], formatError: null, fontFound: true, sectionErrors: [], equationsAsText: 0 }),
+    );
+    // Another device added chapter n9, whose typing here was refused; the
+    // view on screen was drawn before, without it.
+    const later = { ...THESIS, sections: [...THESIS.sections, { ...THESIS.sections[0], id: "s9", note: "n9", title: "Novo" }] };
+    const manuscriptRead = vi.fn().mockResolvedValueOnce(THESIS).mockResolvedValue(later);
+    noteSaves.refuse("n9");
+    show({ manuscriptDocx, manuscriptRead });
+    await press("Exportar DOCX");
+    expect(await screen.findByShadowText(/Uma alteração num capítulo não foi salva/)).toBeTruthy();
+    expect(manuscriptDocx).not.toHaveBeenCalled();
   });
 
   it("keeps no version while a change on screen is refused", async () => {

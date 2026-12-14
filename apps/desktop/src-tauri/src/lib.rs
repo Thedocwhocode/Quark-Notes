@@ -233,10 +233,7 @@ async fn references_save(
     format: String,
     name: String,
 ) -> CmdResult<String> {
-    let dir = app
-        .path()
-        .download_dir()
-        .map_err(|_| Msg::new("export_no_folder"))?;
+    let dir = downloads(&app)?;
     blocking(&b, move |b| {
         let text = b.export_references(folder.as_deref(), &format)?;
         backend::save_export(&dir, &name, &text).map(|p| p.display().to_string())
@@ -274,10 +271,7 @@ async fn qr_save(
     level: String,
     format: String,
 ) -> CmdResult<String> {
-    let dir = app
-        .path()
-        .download_dir()
-        .map_err(|_| Msg::new("export_no_folder"))?;
+    let dir = downloads(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         let qr = backend::qr_code(&text, &level)?;
         backend::save_qr(&dir, &qr, &format).map(|p| p.display().to_string())
@@ -328,6 +322,14 @@ async fn attachments_incoming(
 ) -> CmdResult<Vec<qn_core::IncomingAttachment>> {
     blocking(&b, move |b| b.incoming_attachments(&note_id)).await
 }
+/// The person's Downloads folder, where every export lands; an error the
+/// window can show when the system names none.
+fn downloads(app: &tauri::AppHandle) -> CmdResult<std::path::PathBuf> {
+    app.path()
+        .download_dir()
+        .map_err(|_| Msg::new("export_no_folder"))
+}
+
 /// The app's own folder for the antivirus' scratch files. Defender reads
 /// its copy (and the app reads Defender's settings) from there, not from
 /// the shared temporary folder, which on Windows may be open to other
@@ -370,10 +372,7 @@ async fn attachment_save(
     scan: bool,
     allow_send: bool,
 ) -> CmdResult<backend::SaveOutcome> {
-    let dir = app
-        .path()
-        .download_dir()
-        .map_err(|_| Msg::new("export_no_folder"))?;
+    let dir = downloads(&app)?;
     let scratch = antivirus_scratch(&app)?;
     blocking(&b, move |b| {
         let (info, bytes) = b.attachment_copy(&id, !original)?;
@@ -1251,10 +1250,7 @@ async fn matrix_save(
     format: qn_core::MatrixFormat,
     labels: qn_core::MatrixLabels,
 ) -> CmdResult<String> {
-    let dir = app
-        .path()
-        .download_dir()
-        .map_err(|_| Msg::new("export_no_folder"))?;
+    let dir = downloads(&app)?;
     blocking(&b, move |b| {
         b.matrix_save(&dir, &id, format, &labels)
             .map(|p| p.display().to_string())
@@ -1297,10 +1293,7 @@ async fn screening_save_prisma(
     id: String,
     labels: qn_core::PrismaLabels,
 ) -> CmdResult<String> {
-    let dir = app
-        .path()
-        .download_dir()
-        .map_err(|_| Msg::new("export_no_folder"))?;
+    let dir = downloads(&app)?;
     blocking(&b, move |b| {
         b.screening_save_prisma(&dir, &id, &labels)
             .map(|p| p.display().to_string())
@@ -1316,10 +1309,7 @@ async fn screening_save_csv(
     id: String,
     labels: qn_core::ScreeningLabels,
 ) -> CmdResult<String> {
-    let dir = app
-        .path()
-        .download_dir()
-        .map_err(|_| Msg::new("export_no_folder"))?;
+    let dir = downloads(&app)?;
     blocking(&b, move |b| {
         b.screening_save_csv(&dir, &id, &labels)
             .map(|p| p.display().to_string())
@@ -1367,10 +1357,7 @@ async fn manuscript_save(
     id: String,
     version: Option<String>,
 ) -> CmdResult<backend::ManuscriptSaved> {
-    let dir = app
-        .path()
-        .download_dir()
-        .map_err(|_| Msg::new("export_no_folder"))?;
+    let dir = downloads(&app)?;
     blocking(&b, move |b| {
         b.manuscript_save(&dir, &id, version.as_deref())
     })
@@ -1385,11 +1372,20 @@ async fn manuscript_pdf(
     b: B<'_>,
     id: String,
 ) -> CmdResult<backend::ThesisSaved> {
-    let dir = app
-        .path()
-        .download_dir()
-        .map_err(|_| Msg::new("export_no_folder"))?;
+    let dir = downloads(&app)?;
     blocking(&b, move |b| b.manuscript_pdf(&dir, &id)).await
+}
+/// Saves manuscript `id` as a Word document laid out by the ABNT rules (phase
+/// 17, deliverable 3) in the Downloads folder, under a name not taken there;
+/// says where and what it left out.
+#[tauri::command]
+async fn manuscript_docx(
+    app: tauri::AppHandle,
+    b: B<'_>,
+    id: String,
+) -> CmdResult<backend::ThesisSaved> {
+    let dir = downloads(&app)?;
+    blocking(&b, move |b| b.manuscript_docx(&dir, &id)).await
 }
 /// Keeps the text manuscript `id` puts together now as version `version` named
 /// `name` (phase 17, deliverable 1b), and tells sync to push.
@@ -1884,6 +1880,7 @@ pub fn run() {
             manuscript_add_chapter,
             manuscript_save,
             manuscript_pdf,
+            manuscript_docx,
             manuscript_save_version,
             manuscript_compare,
             code_read,

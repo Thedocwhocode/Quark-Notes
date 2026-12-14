@@ -218,7 +218,7 @@ fn chunk(out: &mut Vec<u8>, kind: [u8; 4], data: &[u8]) {
     let start = out.len();
     out.extend_from_slice(&kind);
     out.extend_from_slice(data);
-    let crc = crc32(&out[start..]);
+    let crc = qn_ooxml::crc32(&out[start..]);
     out.extend_from_slice(&crc.to_be_bytes());
 }
 
@@ -248,21 +248,6 @@ fn zlib_stored(data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// O CRC-32 do PNG (polinômio 0xEDB88320, o mesmo do zip), bit a bit. Os
-/// arquivos são pequenos, então a tabela de 1 KB não compensa. Público
-/// porque a planilha da matriz de extração (`qn_core`) monta um zip.
-pub fn crc32(data: &[u8]) -> u32 {
-    let mut crc = !0u32;
-    for &byte in data {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
-            let mask = (crc & 1).wrapping_neg();
-            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
-        }
-    }
-    !crc
-}
-
 /// O Adler-32 do zlib: duas somas módulo 65 521.
 fn adler32(data: &[u8]) -> u32 {
     const MOD: u32 = 65_521;
@@ -289,7 +274,11 @@ mod tests {
             let kind = &png[at + 4..at + 8];
             let data = &png[at + 8..at + 8 + len];
             let crc = u32::from_be_bytes(png[at + 8 + len..at + 12 + len].try_into().unwrap());
-            assert_eq!(crc, crc32(&png[at + 4..at + 8 + len]), "CRC of {kind:?}");
+            assert_eq!(
+                crc,
+                qn_ooxml::crc32(&png[at + 4..at + 8 + len]),
+                "CRC of {kind:?}"
+            );
             match kind {
                 b"IHDR" => {
                     side = u32::from_be_bytes(data[..4].try_into().unwrap()) as usize;
@@ -336,11 +325,10 @@ mod tests {
     }
 
     #[test]
-    fn crc_and_adler_match_known_values() {
-        // Valores de referência do zlib para "123456789".
-        assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
+    fn adler_matches_known_values() {
+        // Valores de referência do zlib para "123456789" (o CRC-32 é
+        // testado no qn-ooxml, onde mora).
         assert_eq!(adler32(b"123456789"), 0x091E_01DE);
-        assert_eq!(crc32(b""), 0);
         assert_eq!(adler32(b""), 1);
     }
 

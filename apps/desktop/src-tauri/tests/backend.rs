@@ -744,6 +744,27 @@ fn a_manuscript_goes_out_as_an_abnt_pdf_saying_what_it_left_out() {
     assert_eq!(saved["skipped"], 0);
     assert!(saved["fontFound"].is_boolean());
     assert_eq!(saved["sectionErrors"], serde_json::json!(["Conta"]));
+    assert_eq!(saved["equationsAsText"], 0);
+
+    // The same manuscript as a Word document: the same notices, and the
+    // parts inside a zip Word reads.
+    let docx = serde_json::to_value(b.manuscript_docx(&out, &n.id).unwrap()).unwrap();
+    let path = docx["path"].as_str().unwrap();
+    assert!(path.ends_with("Tese do sono.docx"), "{path}");
+    let files = qn_ooxml::read_stored(&std::fs::read(path).unwrap()).unwrap();
+    let document = files
+        .iter()
+        .find(|(name, _)| name == "word/document.xml")
+        .map(|(_, data)| String::from_utf8_lossy(data).into_owned())
+        .unwrap();
+    assert!(document.contains("TESE DO SONO"));
+    assert!(document.contains("ANA LIMA"));
+    assert!(document.contains("APÊNDICE A"));
+    assert!(document.contains("[lima2021]"));
+    assert_eq!(docx["imagesLeftOut"], 1);
+    assert_eq!(docx["unknownKeys"], serde_json::json!(["lima2021"]));
+    assert_eq!(docx["sectionErrors"], serde_json::json!(["Conta"]));
+    assert_eq!(docx["fontFound"], true);
 
     // A thesis detail the PDF could not take is refused before it is kept.
     let bad: Vec<qn_core::ManuscriptOp> = serde_json::from_value(serde_json::json!([

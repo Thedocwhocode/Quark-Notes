@@ -922,18 +922,13 @@ impl Backend {
         self.change(|ws| ws.manuscript_save_version(id, version, name))
     }
 
-    /// Writes manuscript `id` as a thesis PDF laid out by the ABNT rules
-    /// into `dir` (phase 17, deliverable 2): each section read by the
-    /// engine, its citations formatted from the vault's references, the
-    /// whole laid out by Typst in the locked typesetter, with the chosen
-    /// font family when this computer has it. Named after the title
-    /// ("tese" when it has none); says where it went and what the person
-    /// should know (sections, images or citations left out).
-    pub fn manuscript_pdf(&self, dir: &Path, id: &str) -> CmdResult<ThesisSaved> {
+    /// Manuscript `id` read for the thesis (phase 17, deliverables 2 and
+    /// 3): each section read by the engine alone, as the editor shows it,
+    /// and its citations formatted from the vault's references. A section
+    /// the engine read with an error (or could not answer for) still goes
+    /// out, without what failed, and is named in `section_errors`.
+    fn thesis_read(&self, id: &str) -> CmdResult<ThesisRead> {
         let source = self.with(|ws| ws.manuscript_thesis(id))?;
-        // The engine reads each section alone, as the editor shows it. A
-        // section it read with an error (or could not answer for) still
-        // goes out, without what failed, and is named to the person.
         let mut trees = Vec::with_capacity(source.sections.len());
         let mut section_errors = Vec::new();
         for section in &source.sections {
@@ -961,37 +956,62 @@ impl Backend {
             qn_tese::tree::cite_groups(nodes, &mut groups);
         }
         let cites = self.with(|ws| ws.thesis_citations(&groups))?;
-        let sections: Vec<qn_tese::abnt::Section<'_>> = source
-            .sections
-            .iter()
-            .zip(&trees)
-            .map(|(s, nodes)| qn_tese::abnt::Section {
-                role: s.part,
-                title: &s.title,
-                depth: s.depth,
-                nodes,
-            })
-            .collect();
-        let built =
-            qn_tese::abnt::build(&source.details, &sections, &cites.marks, &cites.references);
-        let fonts = thesis_fonts(&font_dirs(), source.details.sans);
+        Ok(ThesisRead {
+            source,
+            trees,
+            cites,
+            section_errors,
+        })
+    }
+
+    /// Writes manuscript `id` as a thesis PDF laid out by the ABNT rules
+    /// into `dir` (phase 17, deliverable 2): the manuscript as
+    /// [`Backend::thesis_read`] reads it, laid out by Typst in the locked
+    /// typesetter, with the chosen font family when this computer has it.
+    /// Named after the title ("tese" when it has none); says where it went
+    /// and what the person should know (sections, images or citations left
+    /// out).
+    pub fn manuscript_pdf(&self, dir: &Path, id: &str) -> CmdResult<ThesisSaved> {
+        let read = self.thesis_read(id)?;
+        let built = qn_tese::abnt::build(
+            &read.source.details,
+            &read.sections(),
+            &read.cites.marks,
+            &read.cites.references,
+        );
+        let fonts = thesis_fonts(&font_dirs(), read.source.details.sans);
         let out = qn_leitor::typeset(&built.source, &fonts).map_err(|e| match e {
             qn_leitor::TypesetError::Failed => Msg::new("thesis_failed"),
             qn_leitor::TypesetError::Refused(why) => Msg::new("thesis_refused").with("detail", why),
         })?;
-        let path = save_titled(dir, &source.details.title, "tese", "pdf", &out.pdf)?;
-        Ok(ThesisSaved {
-            path: path.display().to_string(),
-            skipped: source.skipped,
-            images_left_out: built.notes.images_left_out,
-            unknown_keys: cites.unknown,
-            shared_keys: cites.shared,
-            format_error: cites.error,
-            // Found only when the typesetter loaded a regular face from
-            // the files handed in: a broken file is not the font.
-            font_found: out.regular_font,
-            section_errors,
-        })
+        let path = save_titled(dir, &read.source.details.title, "tese", "pdf", &out.pdf)?;
+        // Found only when the typesetter loaded a regular face from the
+        // files handed in: a broken file is not the font.
+        Ok(read.saved(path, &built.notes, out.regular_font))
+    }
+
+    /// Writes manuscript `id` as a Word document laid out by the ABNT rules
+    /// into `dir` (phase 17, deliverable 3): the same parts in the same
+    /// order as the PDF, as styles and fields Word or LibreOffice lay out
+    /// when the file opens. Nothing is typeset here and no font is needed:
+    /// the file names the family and the program that opens it finds it.
+    /// Named after the title ("tese" when it has none).
+    pub fn manuscript_docx(&self, dir: &Path, id: &str) -> CmdResult<ThesisSaved> {
+        let read = self.thesis_read(id)?;
+        let built = qn_tese::docx::build(
+            &read.source.details,
+            &read.sections(),
+            &read.cites.marks,
+            &read.cites.references,
+        );
+        let path = save_titled(
+            dir,
+            &read.source.details.title,
+            "tese",
+            "docx",
+            &built.bytes,
+        )?;
+        Ok(read.saved(path, &built.notes, true))
     }
 
     /// Two texts of manuscript `id` compared by paragraph and by word:
@@ -1171,6 +1191,51 @@ pub struct ThesisSaved {
     /// without what failed (an error box, or the whole section when the
     /// engine could not answer for it).
     pub section_errors: Vec<String>,
+    /// Equations written as their LaTeX text (the Word document only), to
+    /// be redone with Word's own equation editor.
+    pub equations_as_text: usize,
+}
+
+/// A manuscript read for the thesis: its details and sections, the tree
+/// the engine read from each section, the formatted citations, and the
+/// sections read with an error.
+struct ThesisRead {
+    source: qn_core::ThesisSource,
+    trees: Vec<serde_json::Value>,
+    cites: qn_core::ThesisCitations,
+    section_errors: Vec<String>,
+}
+
+impl ThesisRead {
+    /// The sections as the thesis writers take them, each with its tree.
+    fn sections(&self) -> Vec<qn_tese::abnt::Section<'_>> {
+        self.source
+            .sections
+            .iter()
+            .zip(&self.trees)
+            .map(|(s, nodes)| qn_tese::abnt::Section {
+                role: s.part,
+                title: &s.title,
+                depth: s.depth,
+                nodes,
+            })
+            .collect()
+    }
+
+    /// What the person is told about the file saved at `path`.
+    fn saved(self, path: PathBuf, notes: &qn_tese::tree::Notes, font_found: bool) -> ThesisSaved {
+        ThesisSaved {
+            path: path.display().to_string(),
+            skipped: self.source.skipped,
+            images_left_out: notes.images_left_out,
+            unknown_keys: self.cites.unknown,
+            shared_keys: self.cites.shared,
+            format_error: self.cites.error,
+            font_found,
+            section_errors: self.section_errors,
+            equations_as_text: notes.equations_as_text,
+        }
+    }
 }
 
 /// One font family the thesis may be set in: its file names, as Windows,

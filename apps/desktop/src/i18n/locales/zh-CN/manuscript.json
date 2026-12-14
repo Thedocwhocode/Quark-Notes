@@ -116,6 +116,9 @@
   "pdf_button": "导出 PDF",
   "pdf_button_hint": "按 ABNT 规范排版论文（封面、扉页、目录、正文、参考文献），并将 PDF 保存到“下载”文件夹",
   "pdf_making": "正在生成 PDF…",
+  "docx_button": "导出 DOCX",
+  "docx_button_hint": "按 ABNT 规范将论文排成 Word 文档，便于导师审阅和批注；保存到“下载”文件夹",
+  "docx_making": "正在生成 DOCX…",
   "part_label": "“{{title}}”在 PDF 中的部分",
   "part_errata": "勘误",
   "part_dedicatoria": "献词",
@@ -134,5 +137,10 @@
   "pdf_shared": "这些键对应文献库中的多条文献，使用它们的引用按原文输出：{{keys}}。",
   "pdf_format": "引用样式出错：引用按原文输出，PDF 中也没有参考文献列表。详情：{{detail}}",
   "pdf_sections": "这些章节出现错误，放入 PDF 时略去了出错的部分（或为空）：{{names}}。请逐一打开查看错误。",
-  "pdf_font": "此电脑上无法使用 Times New Roman 或 Liberation Serif 的常规字体（选用 Arial 时为 Arial 或 Liberation Sans）：未找到、只有粗体或斜体，或文件无法读取。PDF 使用了应用自带的 Libertinus Serif 字体。如果您的机构有要求，请安装其中一种。"
+  "pdf_font": "此电脑上无法使用 Times New Roman 或 Liberation Serif 的常规字体（选用 Arial 时为 Arial 或 Liberation Sans）：未找到、只有粗体或斜体，或文件无法读取。PDF 使用了应用自带的 Libertinus Serif 字体。如果您的机构有要求，请安装其中一种。",
+  "docx_fields": "打开文件时，Word 会询问是否更新域：请选择“是”，目录和各类列表就会显示页码。在 LibreOffice 中，请使用“工具 › 更新 › 全部更新”。",
+  "docx_images_other": "{{count}} 张图片未放入 DOCX：原位置显示一条带说明的提示。请在 Word 中插入图片。",
+  "docx_equations_other": "{{count}} 个公式在 DOCX 中以 LaTeX 文本写出。如需显示为公式，请在 Word 的公式编辑器中重新输入。",
+  "docx_format": "引用样式出错：引用按原文输出，DOCX 中也没有参考文献列表。详情：{{detail}}",
+  "docx_sections": "这些章节出现错误，放入 DOCX 时略去了出错的部分（或为空）：{{names}}。请逐一打开查看错误。"
 }

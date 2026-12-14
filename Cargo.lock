@@ -6089,6 +6089,7 @@ version = "0.1.0"
 dependencies = [
  "hayagriva",
  "lopdf",
+ "qn-ooxml",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -6108,8 +6109,8 @@ dependencies = [
  "qn-crypto",
  "qn-disco",
  "qn-leitor",
+ "qn-ooxml",
  "qn-planner",
- "qn-qr",
  "qn-semantic",
  "qn-store",
  "qn-sync-proto",
@@ -6191,6 +6192,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "qn-ooxml"
+version = "0.1.0"
+
+[[package]]
 name = "qn-planner"
 version = "0.1.0"
 dependencies = [
@@ -6205,6 +6210,7 @@ dependencies = [
 name = "qn-qr"
 version = "0.1.0"
 dependencies = [
+ "qn-ooxml",
  "qrcodegen",
  "thiserror 2.0.21",
 ]
@@ -6298,6 +6304,7 @@ name = "qn-tese"
 version = "0.1.0"
 dependencies = [
  "qn-leitor",
+ "qn-ooxml",
  "serde_json",
 ]
 
@@ -6336,6 +6343,7 @@ dependencies = [
  "qn-crypto",
  "qn-engine-client",
  "qn-leitor",
+ "qn-ooxml",
  "qn-qr",
  "qn-semantic",
  "qn-store",

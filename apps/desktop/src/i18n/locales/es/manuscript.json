@@ -124,6 +124,9 @@
   "pdf_button": "Exportar PDF",
   "pdf_button_hint": "Compone la tesis según las normas ABNT (portada, portadilla, sumario, texto, referencias) y guarda el PDF en la carpeta Descargas",
   "pdf_making": "Componiendo el PDF…",
+  "docx_button": "Exportar DOCX",
+  "docx_button_hint": "Compone la tesis según las normas ABNT como documento de Word, para que su director la revise y comente; la guarda en la carpeta Descargas",
+  "docx_making": "Componiendo el DOCX…",
   "part_label": "Parte de «{{title}}» en el PDF",
   "part_errata": "Fe de erratas",
   "part_dedicatoria": "Dedicatoria",
@@ -143,5 +146,12 @@
   "pdf_shared": "Estas claves sirven a más de una referencia de la biblioteca, así que las citas con ellas salieron tal como están escritas: {{keys}}.",
   "pdf_format": "El estilo de citas falló: las citas salieron tal como están escritas y la lista de referencias quedó fuera del PDF. Detalle: {{detail}}",
   "pdf_sections": "Estas secciones tuvieron un error y entraron en el PDF sin la parte que falló (o vacías): {{names}}. Abra cada una para ver el error.",
-  "pdf_font": "No se pudo usar la fuente regular de Times New Roman ni de Liberation Serif en este ordenador (ni de Arial y Liberation Sans, con la opción Arial): no se encontró, solo había negrita o cursiva, o el archivo no se pudo leer. El PDF salió con la fuente que trae la app, Libertinus Serif. Instale una de ellas si su institución lo exige."
+  "pdf_font": "No se pudo usar la fuente regular de Times New Roman ni de Liberation Serif en este ordenador (ni de Arial y Liberation Sans, con la opción Arial): no se encontró, solo había negrita o cursiva, o el archivo no se pudo leer. El PDF salió con la fuente que trae la app, Libertinus Serif. Instale una de ellas si su institución lo exige.",
+  "docx_fields": "Al abrir el archivo, Word pregunta si debe actualizar los campos: responda Sí, y el sumario y las listas reciben los números de página. En LibreOffice, use Herramientas › Actualizar › Actualizar todo.",
+  "docx_images_one": "{{count}} imagen quedó fuera del DOCX: en su lugar hay un aviso con su descripción. Inserte la imagen en Word.",
+  "docx_images_other": "{{count}} imágenes quedaron fuera del DOCX: en el lugar de cada una hay un aviso con su descripción. Inserte las imágenes en Word.",
+  "docx_equations_one": "{{count}} fórmula se escribió como texto LaTeX en el DOCX. Rehágala en el editor de ecuaciones de Word si la quiere dibujada.",
+  "docx_equations_other": "{{count}} fórmulas se escribieron como texto LaTeX en el DOCX. Rehágalas en el editor de ecuaciones de Word si las quiere dibujadas.",
+  "docx_format": "El estilo de citas falló: las citas salieron tal como están escritas y la lista de referencias quedó fuera del DOCX. Detalle: {{detail}}",
+  "docx_sections": "Estas secciones tuvieron un error y entraron en el DOCX sin la parte que falló (o vacías): {{names}}. Abra cada una para ver el error."
 }

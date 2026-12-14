@@ -428,7 +428,7 @@ export interface ThesisDetails {
   ficha: string;
 }
 
-/** Where a thesis PDF went, and what it left out. */
+/** Where a thesis PDF or Word document went, and what it left out. */
 export interface ThesisSaved {
   path: string;
   skipped: number;
@@ -439,6 +439,8 @@ export interface ThesisSaved {
   fontFound: boolean;
   /** Titles of the sections the engine read with an error. */
   sectionErrors: string[];
+  /** Equations written as LaTeX text (the Word document only). */
+  equationsAsText: number;
 }
 
 /** One version of a manuscript (phase 17, deliverable 1b): a dated copy

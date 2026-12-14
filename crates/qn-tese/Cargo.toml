@@ -1,12 +1,14 @@
 [package]
 name = "qn-tese"
-description = "Quark Notes thesis mode: turns a manuscript (Quarkdown tree, citations, thesis details) into a Typst source laid out by the ABNT rules"
+description = "Quark Notes thesis mode: turns a manuscript (Quarkdown tree, citations, thesis details) into a Typst source or a Word document laid out by the ABNT rules"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# O .docx é escrito à mão: XML e um zip sem compressão.
+qn-ooxml = { path = "../qn-ooxml" }
 serde_json.workspace = true
 
 [dev-dependencies]

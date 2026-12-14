@@ -124,6 +124,9 @@
   "pdf_button": "Export PDF",
   "pdf_button_hint": "Lays out the thesis by the ABNT rules (cover, title page, contents, text, references) and saves the PDF to your Downloads folder",
   "pdf_making": "Making the PDF…",
+  "docx_button": "Export DOCX",
+  "docx_button_hint": "Lays out the thesis by the ABNT rules as a Word document, for your advisor to review and comment on; saves it to your Downloads folder",
+  "docx_making": "Making the DOCX…",
   "part_label": "Part “{{title}}” plays in the PDF",
   "part_errata": "Errata",
   "part_dedicatoria": "Dedication",
@@ -143,5 +146,12 @@
   "pdf_shared": "These keys belong to more than one reference in your library, so the citations using them came out as written: {{keys}}.",
   "pdf_format": "The citation style failed: the citations came out as written and the reference list was left out of the PDF. Detail: {{detail}}",
   "pdf_sections": "These sections had an error and went into the PDF without the part that failed (or empty): {{names}}. Open each one to see the error.",
-  "pdf_font": "The regular face of Times New Roman or Liberation Serif could not be used on this computer (or of Arial and Liberation Sans, with the Arial option): it was not found, only bold or italic was there, or the file could not be read. The PDF used the font that comes with the app, Libertinus Serif. Install one of them if your institution requires it."
+  "pdf_font": "The regular face of Times New Roman or Liberation Serif could not be used on this computer (or of Arial and Liberation Sans, with the Arial option): it was not found, only bold or italic was there, or the file could not be read. The PDF used the font that comes with the app, Libertinus Serif. Install one of them if your institution requires it.",
+  "docx_fields": "When the file opens, Word asks whether to update the fields: answer Yes, and the contents and lists get their page numbers. In LibreOffice, use Tools › Update › Update All.",
+  "docx_images_one": "{{count}} image was left out of the DOCX: a notice with its description stands in its place. Insert the image in Word.",
+  "docx_images_other": "{{count}} images were left out of the DOCX: a notice with each description stands in its place. Insert the images in Word.",
+  "docx_equations_one": "{{count}} formula was written as LaTeX text in the DOCX. Redo it in Word's equation editor if you want it drawn.",
+  "docx_equations_other": "{{count}} formulas were written as LaTeX text in the DOCX. Redo them in Word's equation editor if you want them drawn.",
+  "docx_format": "The citation style failed: the citations came out as written and the reference list was left out of the DOCX. Detail: {{detail}}",
+  "docx_sections": "These sections had an error and went into the DOCX without the part that failed (or empty): {{names}}. Open each one to see the error."
 }

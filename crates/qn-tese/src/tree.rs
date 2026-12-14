@@ -25,7 +25,7 @@ use crate::math;
 pub const MAX_LEVEL: u64 = 5;
 /// How deep nodes may nest before the rest is left out: a guard against a
 /// tree built to exhaust the stack.
-const MAX_DEPTH: usize = 64;
+pub(crate) const MAX_DEPTH: usize = 64;
 
 /// A stretch of formatted text with one look, as the reference library
 /// formats a citation mark or a reference.
@@ -69,9 +69,9 @@ pub fn styled(runs: &[Styled]) -> String {
 #[derive(Clone, Debug, Default)]
 pub struct Labels {
     /// Labels a reference can show a number for (numbered things).
-    numbered: HashSet<String>,
+    pub(crate) numbered: HashSet<String>,
     /// Every label given so far, numbered or not.
-    given: HashSet<String>,
+    pub(crate) given: HashSet<String>,
 }
 
 impl Labels {
@@ -164,7 +164,7 @@ fn walk_cites(value: &Value, out: &mut Vec<Vec<String>>, depth: usize) {
 }
 
 /// The keys of a `Cite` node's fields: a list of strings.
-fn keys_of(value: &Value) -> Option<Vec<String>> {
+pub(crate) fn keys_of(value: &Value) -> Option<Vec<String>> {
     let keys: Vec<String> = value
         .as_array()?
         .iter()
@@ -195,8 +195,11 @@ pub struct Notes {
     /// illustrations and tables.
     pub figures: usize,
     pub tables: usize,
+    /// Equations written as their LaTeX text (the DOCX does not draw them
+    /// yet; the PDF always does, so it never counts any).
+    pub equations_as_text: usize,
     /// Labels already placed, so a repeated id is placed once.
-    placed: HashSet<String>,
+    pub(crate) placed: HashSet<String>,
 }
 
 /// Writes nodes as Typst markup.
@@ -263,13 +266,10 @@ impl<'a, 'n> Writer<'a, 'n> {
 
     /// Inline nodes as one stretch of markup.
     fn inlines(&mut self, nodes: Option<&Value>, depth: usize) -> String {
-        let Some(items) = nodes.and_then(Value::as_array) else {
-            return String::new();
-        };
-        if depth > MAX_DEPTH {
-            return String::new();
-        }
-        items.iter().map(|n| self.inline(n, depth + 1)).collect()
+        inline_items(nodes, depth)
+            .iter()
+            .map(|n| self.inline(n, depth + 1))
+            .collect()
     }
 
     /// The label to place after an element with this id: only the first
@@ -290,9 +290,7 @@ impl<'a, 'n> Writer<'a, 'n> {
 
     /// One block node.
     fn block(&mut self, node: &Value, depth: usize) -> String {
-        let kind = node.get("t").and_then(Value::as_str).unwrap_or("");
-        let empty = Value::Null;
-        let c = node.get("c").unwrap_or(&empty);
+        let (kind, c) = kind_and_content(node);
         match kind {
             "Heading" => {
                 let level = c.get("level").and_then(Value::as_u64).unwrap_or(1).max(1);
@@ -318,17 +316,7 @@ impl<'a, 'n> Writer<'a, 'n> {
             "Para" => self.inlines(c.get("content"), depth),
             "CodeBlock" => {
                 let text = c.get("text").and_then(Value::as_str).unwrap_or("");
-                let lang = c
-                    .get("lang")
-                    .and_then(Value::as_str)
-                    .map(|l| {
-                        l.chars()
-                            .filter(|c| c.is_ascii_alphanumeric() || *c == '+' || *c == '-')
-                            .take(24)
-                            .collect::<String>()
-                    })
-                    .filter(|l| !l.is_empty());
-                let lang = lang
+                let lang = code_lang(c)
                     .map(|l| format!(", lang: {}", math::string(&l)))
                     .unwrap_or_default();
                 let raw = format!("#raw({}, block: true{lang})", math::string(text));
@@ -340,7 +328,7 @@ impl<'a, 'n> Writer<'a, 'n> {
                 format!("$ {} ${label}", math::to_typst(tex))
             }
             "Figure" => {
-                let body = self.contained_blocks(c.get("content").unwrap_or(&empty), depth);
+                let body = self.contained_blocks(c.get("content").unwrap_or(&NULL), depth);
                 let body = format!("[{body}]");
                 self.figure(c, &body, "image", "Figura", depth)
             }
@@ -350,7 +338,7 @@ impl<'a, 'n> Writer<'a, 'n> {
             }
             "List" => self.list(c, depth),
             "Quote" => {
-                let body = self.contained_blocks(c.get("children").unwrap_or(&empty), depth);
+                let body = self.contained_blocks(c.get("children").unwrap_or(&NULL), depth);
                 format!("#citacao-longa[{body}]")
             }
             "Rule" => "#line(length: 100%, stroke: 0.5pt)".into(),
@@ -373,8 +361,7 @@ impl<'a, 'n> Writer<'a, 'n> {
         supplement: &str,
         depth: usize,
     ) -> String {
-        let caption = c.get("caption").filter(|v| !v.is_null());
-        let Some(caption) = caption else {
+        let Some(caption) = caption(c) else {
             return format!("#{body}");
         };
         let caption = self.inlines(Some(caption), depth);
@@ -397,30 +384,13 @@ impl<'a, 'n> Writer<'a, 'n> {
     /// A table: its header row, its rows, each column aligned as the note
     /// says, with only horizontal rules (the way ABNT tables are drawn).
     fn table(&mut self, c: &Value, depth: usize) -> String {
-        let empty = Vec::new();
-        let head = c.get("head").and_then(Value::as_array).unwrap_or(&empty);
-        let rows = c.get("rows").and_then(Value::as_array).unwrap_or(&empty);
-        let columns = rows
-            .iter()
-            .filter_map(Value::as_array)
-            .map(Vec::len)
-            .chain([head.len()])
-            .max()
-            .unwrap_or(0)
-            .clamp(1, 64);
-        let aligns: Vec<&str> = (0..columns)
-            .map(|i| {
-                match c
-                    .get("aligns")
-                    .and_then(|a| a.get(i))
-                    .and_then(Value::as_str)
-                {
-                    Some("Center") => "center",
-                    Some("Right") => "right",
-                    _ => "left",
-                }
-            })
-            .collect();
+        let TableShape {
+            head,
+            rows,
+            columns,
+            aligns,
+        } = TableShape::of(c);
+        let aligns: Vec<&str> = aligns.iter().map(|a| a.name()).collect();
         let mut out = format!(
             "table(columns: {columns}, align: ({},), stroke: none, table.hline(),",
             aligns.join(", ")
@@ -439,7 +409,7 @@ impl<'a, 'n> Writer<'a, 'n> {
             row(head, &mut out);
             out.push_str("), table.hline(),");
         }
-        for cells in rows.iter().filter_map(Value::as_array) {
+        for cells in rows {
             row(cells, &mut out);
         }
         out.push_str("table.hline())");
@@ -459,12 +429,7 @@ impl<'a, 'n> Writer<'a, 'n> {
             .map(|item| {
                 let body =
                     self.contained_blocks(item.get("children").unwrap_or(&Value::Null), depth);
-                let mark = match item.get("checked").and_then(Value::as_bool) {
-                    Some(true) => "☑ ",
-                    Some(false) => "☐ ",
-                    None => "",
-                };
-                format!("[{mark}{}]", body.trim())
+                format!("[{}{}]", check_mark(item), body.trim())
             })
             .collect();
         if ordered {
@@ -487,16 +452,16 @@ impl<'a, 'n> Writer<'a, 'n> {
         } else {
             self.contained_blocks(children, depth)
         };
-        match c.get("tag").and_then(Value::as_str).unwrap_or("") {
-            "sup" => format!("#super[{body}]"),
-            "sub" => format!("#sub[{body}]"),
-            "mark" => format!("#highlight[{body}]"),
-            "u" | "ins" => format!("#underline[{body}]"),
-            "s" | "del" => format!("#strike[{body}]"),
-            "b" | "strong" => format!("#strong[{body}]"),
-            "i" | "em" => format!("#emph[{body}]"),
-            _ if inline => body,
-            _ => format!("#block[{body}]"),
+        match Tag::of(c) {
+            Tag::Sup => format!("#super[{body}]"),
+            Tag::Sub => format!("#sub[{body}]"),
+            Tag::Mark => format!("#highlight[{body}]"),
+            Tag::Underline => format!("#underline[{body}]"),
+            Tag::Strike => format!("#strike[{body}]"),
+            Tag::Bold => format!("#strong[{body}]"),
+            Tag::Italic => format!("#emph[{body}]"),
+            Tag::Plain if inline => body,
+            Tag::Plain => format!("#block[{body}]"),
         }
     }
 
@@ -522,22 +487,14 @@ impl<'a, 'n> Writer<'a, 'n> {
             ),
             "Link" => {
                 let content = self.inlines(c.and_then(|c| c.get("content")), depth);
-                match c
-                    .and_then(|c| c.get("href"))
-                    .and_then(Value::as_str)
-                    .and_then(markup::safe_href)
-                {
+                match link_href(c) {
                     Some(href) => format!("#link({})[{content}]", math::string(href)),
                     None => content,
                 }
             }
             "Image" => {
                 self.notes.images_left_out += 1;
-                let alt = c
-                    .and_then(|c| c.get("alt"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                format!("#imagem-ausente({})", math::string(alt))
+                format!("#imagem-ausente({})", math::string(image_alt(c)))
             }
             "LineBreak" => "#linebreak()".into(),
             "SoftBreak" => " ".into(),
@@ -616,6 +573,140 @@ pub fn split_title(nodes: &Value) -> (Option<&Value>, &[Value]) {
     }
 }
 
+/// A code block's language, kept to the characters a language name has
+/// (letters, digits, `+` and `-`, at most 24); `None` when there is none.
+pub(crate) fn code_lang(c: &Value) -> Option<String> {
+    c.get("lang")
+        .and_then(Value::as_str)
+        .map(|l| {
+            l.chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '+' || *c == '-')
+                .take(24)
+                .collect::<String>()
+        })
+        .filter(|l| !l.is_empty())
+}
+
+/// A figure's, table's or code block's caption, when it has one (a node
+/// with a caption is numbered and listed).
+pub(crate) fn caption(c: &Value) -> Option<&Value> {
+    c.get("caption").filter(|v| !v.is_null())
+}
+
+/// The box in front of a list item's text: ticked, empty, or none for an
+/// item that is not a task.
+pub(crate) fn check_mark(item: &Value) -> &'static str {
+    match item.get("checked").and_then(Value::as_bool) {
+        Some(true) => "☑ ",
+        Some(false) => "☐ ",
+        None => "",
+    }
+}
+
+/// How a column of a table is aligned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Align {
+    Left,
+    Center,
+    Right,
+}
+
+impl Align {
+    /// The name Typst and Word both use for it.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Align::Left => "left",
+            Align::Center => "center",
+            Align::Right => "right",
+        }
+    }
+}
+
+/// A table node read once: its header cells, its rows, how many columns
+/// (the widest row, at least 1, with no upper cap so no cell is lost; the
+/// engine already gives every row the header's width, so this pads no
+/// more than the note holds) and how each is aligned.
+pub(crate) struct TableShape<'a> {
+    pub head: &'a [Value],
+    pub rows: Vec<&'a [Value]>,
+    pub columns: usize,
+    pub aligns: Vec<Align>,
+}
+
+impl<'a> TableShape<'a> {
+    /// The shape of the table node with fields `c`.
+    pub(crate) fn of(c: &'a Value) -> Self {
+        let head = c
+            .get("head")
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice);
+        let rows: Vec<&[Value]> = c
+            .get("rows")
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .filter_map(Value::as_array)
+            .map(Vec::as_slice)
+            .collect();
+        let columns = rows
+            .iter()
+            .map(|r| r.len())
+            .chain([head.len()])
+            .max()
+            .unwrap_or(0)
+            .max(1);
+        let aligns = (0..columns)
+            .map(|i| {
+                match c
+                    .get("aligns")
+                    .and_then(|a| a.get(i))
+                    .and_then(Value::as_str)
+                {
+                    Some("Center") => Align::Center,
+                    Some("Right") => Align::Right,
+                    _ => Align::Left,
+                }
+            })
+            .collect();
+        TableShape {
+            head,
+            rows,
+            columns,
+            aligns,
+        }
+    }
+}
+
+/// The look an engine element's tag gives its content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Tag {
+    Sup,
+    Sub,
+    Mark,
+    Underline,
+    Strike,
+    Bold,
+    Italic,
+    /// Any other tag: the content as it is.
+    Plain,
+}
+
+impl Tag {
+    /// The look of the element with fields `c`.
+    pub(crate) fn of(c: &Value) -> Tag {
+        match c.get("tag").and_then(Value::as_str).unwrap_or("") {
+            "sup" => Tag::Sup,
+            "sub" => Tag::Sub,
+            "mark" => Tag::Mark,
+            "u" | "ins" => Tag::Underline,
+            "s" | "del" => Tag::Strike,
+            "b" | "strong" => Tag::Bold,
+            "i" | "em" => Tag::Italic,
+            _ => Tag::Plain,
+        }
+    }
+}
+
 /// Ends the paragraph being gathered, if any.
 fn flush(out: &mut String, paragraph: &mut String) {
     if !paragraph.trim().is_empty() {
@@ -628,7 +719,7 @@ fn flush(out: &mut String, paragraph: &mut String) {
 /// Whether the writer leaves a node out with all it holds: the table of
 /// contents, the reference list and page margins (the template's own), and
 /// an engine error. The label pass skips the same nodes.
-fn left_out(kind: &str, fields: Option<&Value>) -> bool {
+pub(crate) fn left_out(kind: &str, fields: Option<&Value>) -> bool {
     match kind {
         "Toc" | "Bibliography" | "PageMargin" => true,
         "Element" => fields
@@ -639,8 +730,42 @@ fn left_out(kind: &str, fields: Option<&Value>) -> bool {
     }
 }
 
+/// The value an absent field stands for, so a missing `c` or `content`
+/// reads as nothing instead of needing a check at every step.
+pub(crate) static NULL: Value = Value::Null;
+
+/// A node's kind (`t`) and its content (`c`); either may be missing.
+pub(crate) fn kind_and_content(node: &Value) -> (&str, &Value) {
+    let kind = node.get("t").and_then(Value::as_str).unwrap_or("");
+    (kind, node.get("c").unwrap_or(&NULL))
+}
+
+/// The inline nodes under `nodes`, or none when `nodes` is not a list or
+/// the nesting guard is reached.
+pub(crate) fn inline_items(nodes: Option<&Value>, depth: usize) -> &[Value] {
+    match nodes.and_then(Value::as_array) {
+        Some(items) if depth <= MAX_DEPTH => items,
+        _ => &[],
+    }
+}
+
+/// A link's address, only when it is safe to keep (see
+/// [`markup::safe_href`]).
+pub(crate) fn link_href(c: Option<&Value>) -> Option<&str> {
+    c.and_then(|c| c.get("href"))
+        .and_then(Value::as_str)
+        .and_then(markup::safe_href)
+}
+
+/// An image's alternative text, or "" when it has none.
+pub(crate) fn image_alt(c: Option<&Value>) -> &str {
+    c.and_then(|c| c.get("alt"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+}
+
 /// Whether a node is inline (phrasing) content, as the engine defines it.
-fn is_inline(node: &Value) -> bool {
+pub(crate) fn is_inline(node: &Value) -> bool {
     matches!(
         node.get("t").and_then(Value::as_str),
         Some(
@@ -704,6 +829,20 @@ mod tests {
         let (out, _) = write(&nodes, false);
         assert!(out.contains("numbering: none"), "{out}");
         assert!(out.contains("Ver ??"), "{out}");
+    }
+
+    #[test]
+    fn a_table_of_any_width_keeps_every_column() {
+        let cells = |tag: &str| {
+            (0..70)
+                .map(|i| json!([{"t": "Text", "c": format!("{tag}{i}")}]))
+                .collect::<Vec<_>>()
+        };
+        let nodes =
+            json!([{"t": "Table", "c": {"aligns": [], "head": cells("h"), "rows": [cells("w")]}}]);
+        let (out, _) = write(&nodes, true);
+        assert!(out.contains("table(columns: 70,"), "{out}");
+        assert!(out.contains("[h69],") && out.contains("[w69],"), "{out}");
     }
 
     #[test]
