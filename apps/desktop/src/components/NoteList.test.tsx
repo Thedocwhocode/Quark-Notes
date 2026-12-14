@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { formatWhen } from "./NoteList";
+import { fireEvent, render } from "@testing-library/react";
+import { screen } from "shadow-dom-testing-library";
+import { NoteList, formatWhen } from "./NoteList";
+import { NOTE_DRAG_TYPE, carriesNote, droppedNote } from "../lib/noteDrag";
+import { listProps, listedNote } from "../test/noteList";
 
 describe("formatWhen", () => {
   afterEach(() => vi.restoreAllMocks());
@@ -24,5 +28,39 @@ describe("formatWhen", () => {
       formatWhen(now - i * 86_400_000, now, "zh-CN");
     }
     expect(built.mock.calls.length).toBeLessThanOrEqual(2);
+  });
+});
+
+describe("dragging a note out of the list", () => {
+  const list = (inTrash: boolean) => <NoteList {...listProps([listedNote("n1", "Artigo")], { inTrash })} />;
+
+  it("carries the note's id under the app's own type, as a copy", () => {
+    render(list(false));
+    const item = screen.getByShadowText("Artigo").closest<HTMLElement>("[draggable]")!;
+    expect(item.getAttribute("draggable")).toBe("true");
+    const data = new Map<string, string>();
+    const dataTransfer = {
+      effectAllowed: "all",
+      setData: (t: string, v: string) => data.set(t, v),
+      getData: (t: string) => data.get(t) ?? "",
+      get types() {
+        return [...data.keys()];
+      },
+    };
+    fireEvent.dragStart(item, { dataTransfer });
+    expect(dataTransfer.effectAllowed).toBe("copy");
+    const carried = { dataTransfer: dataTransfer as unknown as DataTransfer };
+    expect(carriesNote(carried)).toBe(true);
+    expect(droppedNote(carried)).toBe("n1");
+    expect(data.get(NOTE_DRAG_TYPE)).toBe("n1");
+  });
+
+  it("lets nothing be dragged out of the trash, and reads no note from another drag", () => {
+    render(list(true));
+    expect(screen.getByShadowText("Artigo").closest("[draggable=true]")).toBeNull();
+    const plain = { dataTransfer: { types: ["text/plain"], getData: () => "" } as unknown as DataTransfer };
+    expect(carriesNote(plain)).toBe(false);
+    expect(droppedNote(plain)).toBeNull();
+    expect(carriesNote({ dataTransfer: null })).toBe(false);
   });
 });

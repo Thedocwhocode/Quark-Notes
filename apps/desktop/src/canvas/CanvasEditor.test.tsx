@@ -1,9 +1,12 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
-import { screen } from "shadow-dom-testing-library";
+import { screen, within } from "shadow-dom-testing-library";
+import { findDialog } from "../test/dialog";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
-import type { CanvasState } from "./wasm";
+import type { CanvasState, CardText } from "./wasm";
+import type { NoteSummary } from "../lib/types";
+import { NOTE_DRAG_TYPE } from "../lib/noteDrag";
 
 // A stand-in for the WebAssembly CanvasApp: it records calls and reports a
 // state the toolbar can render, so the host's wiring is tested without wasm.
@@ -13,13 +16,19 @@ let state: CanvasState;
 
 class FakeApp {
   constructor(public canvas: HTMLCanvasElement, public seed: number) {}
+  static max_cards_at_once() {
+    return maxCards;
+  }
   free() {}
   load(json: string) {
     calls.push(`load ${json}`);
   }
   resize() {}
+  // True once after the cards changed, like a frame that moved them.
   render() {
-    return false;
+    const drew = redraw;
+    redraw = false;
+    return drew;
   }
   zoom_to_fit() {}
   state() {
@@ -32,6 +41,37 @@ class FakeApp {
   }
   take_text_request() {
     return undefined;
+  }
+  take_card_request() {
+    const r = cardRequest;
+    cardRequest = undefined;
+    return r;
+  }
+  insert_cards(notes: string, x?: number) {
+    calls.push(`cards ${notes} ${x ?? "-"}`);
+    if (busyNow) return 0;
+    // Notes the board already shows add nothing.
+    const ids = (JSON.parse(notes) as string[]).filter((id) => !shown.has(id));
+    if (ids.length === 0) return 0;
+    ids.forEach((id) => shown.add(id));
+    changes = JSON.stringify(ids.map((_, i) => ({ op: "put", id: `c${i}`, element: { id: `c${i}`, type: "rectangle" } })));
+    cardsNow = JSON.stringify([...shown].map((note, i) => ({ id: `c${i}`, note })));
+    cardsKey += 1;
+    redraw = true;
+    return ids.length;
+  }
+  cards() {
+    cardsRead += 1;
+    return cardsNow;
+  }
+  cards_key() {
+    return cardsKey;
+  }
+  set_card_texts(json: string) {
+    texts = JSON.parse(json) as Record<string, CardText>;
+  }
+  can_insert() {
+    return !busyNow;
   }
   set_tool(t: string) {
     calls.push(`tool ${t}`);
@@ -94,6 +134,16 @@ class FakeApp {
 }
 
 let busyNow = false;
+let cardsNow = "[]";
+// The notes with a card on the board, and the text the board was handed for them.
+let shown = new Set<string>();
+let cardsKey = 0;
+// How often the list was built, and the board's limit on one addition.
+let cardsRead = 0;
+let maxCards = 50;
+let texts: Record<string, CardText> = {};
+let cardRequest: string | undefined;
+let redraw = false;
 
 vi.mock("./wasm", async (orig) => ({
   ...(await orig<typeof import("./wasm")>()),
@@ -102,14 +152,33 @@ vi.mock("./wasm", async (orig) => ({
 
 const { CanvasEditor } = await import("./CanvasEditor");
 
+// Notes of the vault for the cards: a text note, another board, one in
+// the trash, and the board being edited.
+const DOC = "11111111-1111-4111-8111-111111111111";
+const OTHER = "22222222-2222-4222-8222-222222222222";
+const GONE = "33333333-3333-4333-8333-333333333333";
+const TRASHED = "44444444-4444-4444-8444-444444444444";
+function summary(id: string, title: string, kind: NoteSummary["kind"], trashed = false): NoteSummary {
+  return { id, folder_id: null, kind, title, excerpt: `Começo de ${title}`, pinned: false, created_at: 1, updated_at: 1, trashed };
+}
+const vault = [
+  summary(DOC, "Introdução", "doc"),
+  summary(OTHER, "Outro quadro", "canvas"),
+  summary(TRASHED, "Rascunho velho", "doc", true),
+  summary("n1", "Quadro", "canvas"),
+];
+
 function fakeApi() {
   return {
+    // GONE is a note this device does not have.
+    noteLinkTitles: vi.fn(async (ids: string[]) => vault.filter((n) => ids.includes(n.id))),
+    noteWritable: vi.fn(async () => true),
     canvasElements: vi.fn(async () => [
       { id: "a", json: '{"id":"a","type":"ellipse"}' },
       { id: "bad", json: "{oops" },
     ]),
     canvasApply: vi.fn(async () => ({ id: "n1", title: "Quadro" })),
-    notes: vi.fn(async () => []),
+    notes: vi.fn(async () => vault),
     askStatus: vi.fn(async (): Promise<{ chosen: string | null; server_found: boolean; cpu_ok: boolean }> => ({
       chosen: null,
       server_found: false,
@@ -125,6 +194,14 @@ beforeEach(() => {
   calls.length = 0;
   changes = "[]";
   busyNow = false;
+  cardsNow = "[]";
+  shown = new Set();
+  cardsKey = 0;
+  cardsRead = 0;
+  maxCards = 50;
+  texts = {};
+  cardRequest = undefined;
+  redraw = false;
   state = {
     tool: "select",
     toolLocked: false,
@@ -160,15 +237,52 @@ beforeEach(() => {
 async function setup() {
   const api = fakeApi();
   const onSummary = vi.fn();
-  const view = (remoteVersion: number) => (
+  const onOpenNote = vi.fn();
+  // The note's editor: its text, and a button standing for a save that
+  // renames the note.
+  const noteEditor = (id: string, readOnly: boolean, saved: (note: NoteSummary) => void) => (
+    <>
+      <p>{`editor ${id} ${readOnly ? "ro" : "rw"}`}</p>
+      <button onClick={() => saved({ ...vault.find((n) => n.id === id)!, title: "Introdução revista", excerpt: "Texto novo" })}>salvar</button>
+    </>
+  );
+  const view = (remoteVersion: number, vaultVersion = 0) => (
     <ApiContext.Provider value={api as unknown as Api}>
-      <CanvasEditor noteId="n1" onSummary={onSummary} remoteVersion={remoteVersion} />
+      <CanvasEditor
+        noteId="n1"
+        onSummary={onSummary}
+        remoteVersion={remoteVersion}
+        vaultVersion={vaultVersion}
+        onOpenNote={onOpenNote}
+        noteEditor={noteEditor}
+      />
     </ApiContext.Provider>
   );
   const r = render(view(0));
   await screen.findByShadowRole("toolbar", { name: "Ferramentas" });
-  screen.getByShadowRole("application", { name: "Quadro" });
-  return { api, onSummary, bump: (v: number) => r.rerender(view(v)) };
+  const board = screen.getByShadowRole("application", { name: "Quadro" });
+  return {
+    api,
+    onSummary,
+    onOpenNote,
+    board,
+    bump: (v: number) => r.rerender(view(v)),
+    synced: (v: number) => r.rerender(view(0, v)),
+  };
+}
+
+// Drags note `id` over the board and drops it at (x, y).
+function dropNote(board: HTMLElement, id: string, x = 30, y = 40) {
+  const dataTransfer = { types: [NOTE_DRAG_TYPE], getData: (t: string) => (t === NOTE_DRAG_TYPE ? id : ""), dropEffect: "none" };
+  const over = fireEvent.dragOver(board, { dataTransfer });
+  fireEvent.drop(board, { dataTransfer, clientX: x, clientY: y });
+  return { overAccepted: !over, dataTransfer };
+}
+
+// Asks the board to open the card of note `id`, as a double click on it would.
+function openCardOf(board: HTMLElement, id: string) {
+  cardRequest = id;
+  fireEvent.keyDown(board, { key: "Enter" });
 }
 
 describe("CanvasEditor", () => {
@@ -270,5 +384,141 @@ describe("CanvasEditor", () => {
     expect(calls).toEqual(expect.arrayContaining(["zoom true", "undo"]));
     expect(screen.getByShadowRole("button", { name: "Refazer" })).toHaveProperty("disabled", true);
     await act(async () => {});
+  });
+
+  it("pins a dragged note as a card where it lands, and the card shows the note as it is now", async () => {
+    const { api, board } = await setup();
+    const { overAccepted, dataTransfer } = dropNote(board, DOC);
+    expect(overAccepted).toBe(true);
+    expect(dataTransfer.dropEffect).toBe("copy");
+    // (The test DOM gives a drop no position: it counts as none.)
+    expect(calls).toContain(`cards ["${DOC}"] -`);
+    await waitFor(() => expect(api.canvasApply).toHaveBeenCalledTimes(1));
+    expect(await screen.findByShadowText("1 cartão no quadro. Ctrl+Z desfaz.")).toBeTruthy();
+    // The board writes the note's title and first lines inside the card;
+    // a screen reader hears the title from the list.
+    await waitFor(() => expect(texts[DOC]).toEqual({ title: "Introdução", tag: "", body: "Começo de Introdução", missing: false }));
+    const cards = await screen.findByShadowRole("list", { name: "Cartões de notas" });
+    expect(await within(cards).findByShadowText("Introdução")).toBeTruthy();
+    // The board itself never becomes a card of itself; a drag of anything
+    // else is left alone.
+    calls.length = 0;
+    dropNote(board, "n1");
+    const plain = fireEvent.dragOver(board, { dataTransfer: { types: ["text/plain"], getData: () => "x" } });
+    expect(plain).toBe(true);
+    expect(calls.filter((c) => c.startsWith("cards"))).toEqual([]);
+  });
+
+  it("says a card's note is missing on this device, and reads the notes again after a sync", async () => {
+    const { api, board, synced } = await setup();
+    dropNote(board, GONE);
+    const cards = await screen.findByShadowRole("list", { name: "Cartões de notas" });
+    expect(await within(cards).findByShadowText("Nota que você não tem")).toBeTruthy();
+    expect(texts[GONE]).toEqual({ title: "Nota que você não tem", tag: "", body: "", missing: true });
+    const reads = api.noteLinkTitles.mock.calls.length;
+    synced(1);
+    await waitFor(() => expect(api.noteLinkTitles.mock.calls.length).toBe(reads + 1));
+    openCardOf(board, GONE);
+    expect(await screen.findByShadowText("Este cartão é de uma nota que não está neste aparelho.")).toBeTruthy();
+  });
+
+  it("adds the ticked notes as cards, listing neither the board nor the trash", async () => {
+    await setup();
+    fireEvent.click(screen.getByShadowRole("button", { name: "Adicionar notas" }));
+    const dialog = await findDialog("Adicionar notas ao quadro");
+    await within(dialog).findByShadowRole("checkbox", { name: "Introdução" });
+    expect(within(dialog).queryByShadowRole("checkbox", { name: "Quadro" })).toBeNull();
+    expect(within(dialog).queryByShadowRole("checkbox", { name: "Rascunho velho" })).toBeNull();
+    fireEvent.click(within(dialog).getByShadowRole("checkbox", { name: "Outro quadro" }));
+    fireEvent.click(within(dialog).getByShadowRole("checkbox", { name: "Introdução" }));
+    fireEvent.click(within(dialog).getByShadowRole("button", { name: "Adicionar 2 notas" }));
+    await waitFor(() => expect(calls).toContain(`cards ["${OTHER}","${DOC}"] -`));
+    expect(await screen.findByShadowText("2 cartões no quadro. Ctrl+Z desfaz tudo de uma vez.")).toBeTruthy();
+  });
+
+  it("lists neither a note already pinned nor more than the board takes at once", async () => {
+    maxCards = 1;
+    const { board } = await setup();
+    dropNote(board, DOC);
+    await waitFor(() => expect(texts[DOC]?.title).toBe("Introdução"));
+    // Frames that change no card build no list.
+    const built = cardsRead;
+    redraw = true;
+    await waitFor(() => expect(redraw).toBe(false));
+    expect(cardsRead).toBe(built);
+    fireEvent.click(screen.getByShadowRole("button", { name: "Adicionar notas" }));
+    const dialog = await findDialog("Adicionar notas ao quadro");
+    await within(dialog).findByShadowRole("checkbox", { name: "Outro quadro" });
+    expect(within(dialog).queryByShadowRole("checkbox", { name: "Introdução" })).toBeNull();
+    fireEvent.click(within(dialog).getByShadowRole("checkbox", { name: "Outro quadro" }));
+    expect(await within(dialog).findByShadowText("Entram no máximo 1 notas de uma vez.")).toBeTruthy();
+  });
+
+  it("closes the note beside the board when it goes to the trash", async () => {
+    const { api, board, synced } = await setup();
+    dropNote(board, DOC);
+    await waitFor(() => expect(texts[DOC]?.title).toBe("Introdução"));
+    openCardOf(board, DOC);
+    await screen.findByShadowRole("dialog", { name: "Nota Introdução ao lado do quadro" });
+    api.noteLinkTitles.mockImplementation(async (ids: string[]) =>
+      vault.filter((n) => ids.includes(n.id)).map((n) => (n.id === DOC ? { ...n, trashed: true } : n)),
+    );
+    synced(1);
+    await waitFor(() => expect(screen.queryByShadowRole("dialog")).toBeNull());
+    expect(await screen.findByShadowText("A nota aberta ao lado do quadro foi para a lixeira ou saiu deste aparelho, e o painel dela fechou.")).toBeTruthy();
+    await waitFor(() => expect(texts[DOC]?.tag).toBe("Na lixeira"));
+  });
+
+  it("asks to finish first when the board is busy and takes no card", async () => {
+    const { api, board } = await setup();
+    busyNow = true;
+    dropNote(board, DOC);
+    expect(await screen.findByShadowText("Termine o que está fazendo no quadro e tente de novo.")).toBeTruthy();
+    expect(api.canvasApply).not.toHaveBeenCalled();
+    expect(calls.filter((c) => c.startsWith("cards"))).toEqual([]);
+  });
+
+  it("says nothing when every note dropped is already on the board", async () => {
+    const { api, board } = await setup();
+    dropNote(board, DOC);
+    expect(await screen.findByShadowText("1 cartão no quadro. Ctrl+Z desfaz.")).toBeTruthy();
+    await waitFor(() => expect(api.canvasApply).toHaveBeenCalledTimes(1));
+    dropNote(board, DOC);
+    await act(async () => {});
+    expect(calls.filter((c) => c.startsWith("cards"))).toHaveLength(2);
+    expect(screen.queryByShadowText("Termine o que está fazendo no quadro e tente de novo.")).toBeNull();
+    expect(api.canvasApply).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a trashed note's card with its tag", async () => {
+    const { board } = await setup();
+    dropNote(board, TRASHED);
+    await waitFor(() => expect(texts[TRASHED]?.tag).toBe("Na lixeira"));
+    const cards = await screen.findByShadowRole("list", { name: "Cartões de notas" });
+    expect(within(cards).getByShadowText("Rascunho velho, Na lixeira")).toBeTruthy();
+  });
+
+  it("opens a card's text note beside the board and another kind in its own place", async () => {
+    const { api, board, onOpenNote } = await setup();
+    dropNote(board, DOC);
+    await waitFor(() => expect(texts[DOC]?.title).toBe("Introdução"));
+    api.noteWritable.mockResolvedValueOnce(false);
+    openCardOf(board, DOC);
+    const panel = await screen.findByShadowRole("dialog", { name: "Nota Introdução ao lado do quadro" });
+    expect(within(panel).getByShadowText(`editor ${DOC} ro`)).toBeTruthy();
+    fireEvent.click(within(panel).getByShadowRole("button", { name: "Abrir a nota" }));
+    expect(onOpenNote).toHaveBeenCalledWith(DOC);
+    // A save there renames the note: the panel and the card follow at once,
+    // without asking the vault again.
+    const reads = api.noteLinkTitles.mock.calls.length;
+    fireEvent.click(within(panel).getByShadowRole("button", { name: "salvar" }));
+    expect(await screen.findByShadowRole("dialog", { name: "Nota Introdução revista ao lado do quadro" })).toBeTruthy();
+    await waitFor(() => expect(texts[DOC]).toMatchObject({ title: "Introdução revista", body: "Texto novo" }));
+    expect(api.noteLinkTitles.mock.calls.length).toBe(reads);
+    fireEvent.keyDown(screen.getByShadowRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByShadowRole("dialog")).toBeNull());
+    openCardOf(board, OTHER);
+    await waitFor(() => expect(onOpenNote).toHaveBeenCalledWith(OTHER));
+    expect(screen.queryByShadowRole("dialog")).toBeNull();
   });
 });

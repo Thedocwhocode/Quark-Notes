@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use wasm_bindgen::prelude::*;
 use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement};
 
+use crate::card::card_note;
 use crate::editor::{Change, Editor, Handle, Mods, Tool};
 use crate::geom::{Pt, pt};
 use crate::model::{Element, LINE_HEIGHT, Style, TextAlign};
@@ -349,6 +350,52 @@ impl CanvasApp {
             .map_err(fail)
     }
 
+    /// Pins cards for the notes in `notes` (a JSON array of ids), centred
+    /// on the screen point `(x, y)` when given (a drop), as one undo step.
+    /// Returns how many came in; see `Editor::insert_cards`.
+    pub fn insert_cards(&mut self, notes: &str, x: Option<f64>, y: Option<f64>) -> u32 {
+        let ids: Vec<String> = serde_json::from_str(notes).unwrap_or_default();
+        let at = x.zip(y).map(|(x, y)| pt(x, y));
+        self.ed.insert_cards(&ids, at) as u32
+    }
+
+    /// Every card on the board as JSON `[{id, note}]`: the notes the host
+    /// reads to hand their text back (`set_card_texts`).
+    pub fn cards(&self) -> String {
+        serde_json::to_string(&self.ed.cards()).unwrap_or_else(|_| "[]".into())
+    }
+
+    /// Changes when the list `cards` gives changes, and only then: the host
+    /// checks it after each frame and reads the list when it moved.
+    pub fn cards_key(&self) -> u32 {
+        self.ed.cards_key()
+    }
+
+    /// The most cards one addition takes in: the picker's limit too, so
+    /// the number lives in one place.
+    pub fn max_cards_at_once() -> usize {
+        crate::card::MAX_CARDS_AT_ONCE
+    }
+
+    /// What the cards write, as JSON `{noteId: {title, tag, body,
+    /// missing}}` in the user's language; ignored when it does not parse.
+    pub fn set_card_texts(&mut self, json: &str) {
+        if let Ok(texts) = serde_json::from_str(json) {
+            self.ed.set_card_texts(texts);
+        }
+    }
+
+    /// Whether something may be added to the board now (see
+    /// `Editor::free_to_insert`): the host tells "busy" from "nothing to add".
+    pub fn can_insert(&self) -> bool {
+        self.ed.free_to_insert()
+    }
+
+    /// The note of the card the user asked to open, once.
+    pub fn take_card_request(&mut self) -> Option<String> {
+        self.ed.take_card_request()
+    }
+
     /// Whole scene as JSON, for export.
     pub fn elements(&self) -> String {
         serde_json::to_string(self.ed.elements()).unwrap_or_else(|_| "[]".into())
@@ -389,6 +436,14 @@ impl CanvasApp {
             let fade = if erasing.contains(&e.id) { 0.25 } else { 1.0 };
             let cmds = self.renderer.element(e);
             replay(ctx, cmds, fade);
+            // A card's note text goes right after its box, so whatever is
+            // drawn above the card covers its text as well.
+            if card_note(e).is_some() {
+                let text = self
+                    .renderer
+                    .card(e, self.ed.card_round(), || self.ed.card_text(e));
+                replay(ctx, text, fade);
+            }
         }
         let alive: HashSet<&str> = self.ed.elements().iter().map(|e| e.id.as_str()).collect();
         self.renderer.retain(|id| alive.contains(id));

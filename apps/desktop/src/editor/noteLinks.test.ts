@@ -9,6 +9,7 @@ import {
   forgetLinkTitles,
   linkText,
   linkTitleCache,
+  noteCache,
   noteLinkSource,
   noteLinks,
   redrawLinks,
@@ -99,6 +100,21 @@ describe("linkTitleCache", () => {
     answer([summary(A, "Nova"), summary(B, "Outra")]);
     await again;
     expect(cache.get(A)).toBe("Nova");
+  });
+});
+
+describe("noteCache", () => {
+  it("keeps the whole note, and null for one the vault lacks, reading each once", async () => {
+    const lookup = vi.fn(async (ids: string[]) => [summary(A, "Método")].filter((n) => ids.includes(n.id)));
+    const cache = noteCache(lookup);
+    const read = await cache.read([A, B, A]);
+    expect(read.get(A)?.title).toBe("Método");
+    expect(read.get(B)).toBeNull();
+    expect(lookup).toHaveBeenCalledWith([A, B]);
+    await cache.read([B, A]);
+    expect(lookup).toHaveBeenCalledTimes(1);
+    cache.remember(summary(SELF, "Esta"));
+    expect(cache.get(SELF)?.title).toBe("Esta");
   });
 });
 

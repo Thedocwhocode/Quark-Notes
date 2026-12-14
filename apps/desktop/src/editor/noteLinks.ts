@@ -57,51 +57,71 @@ export function linkLabel(title: LinkTitle, untitled: string, missing: string): 
 }
 
 /**
- * Titles of linked notes, asked of the vault once per id and kept while
- * the note is open (`forget` drops them, after a sync may have renamed
- * one). Ids the vault does not have come back as null. Shared by the
- * editor and the preview, so each id is read once for both.
+ * Notes read from the vault by id, asked once per id and kept until
+ * `forget` (after a sync may have renamed or trashed one). Ids the vault
+ * does not have come back as null. The link titles below and the cards of
+ * a board (phase 18, deliverable 4a) both read through it.
  */
-export function linkTitleCache(lookup: (ids: string[]) => Promise<NoteSummary[]>) {
-  const known = new Map<string, LinkTitle>();
+export function noteCache(lookup: (ids: string[]) => Promise<NoteSummary[]>) {
+  const known = new Map<string, NoteSummary | null>();
   // Goes up at each `forget`: a lookup asked before it answers for an older
-  // state of the vault, so its titles are returned but never kept.
+  // state of the vault, so its notes are returned but never kept.
   let generation = 0;
-  const keep = (note: NoteSummary) => {
-    known.set(note.id, note.title);
-  };
   return {
-    /** The title already read for `id`, or undefined when it was not asked yet. */
-    get: (id: string): LinkTitle | undefined => known.get(id),
-    /** Reads the titles of `ids` not read yet (in batches the vault accepts) and returns all of them. */
-    async titles(ids: string[]): Promise<Map<string, LinkTitle>> {
+    /** The note already read for `id` (null: the vault lacks it), or undefined when it was not asked yet. */
+    get: (id: string): NoteSummary | null | undefined => known.get(id),
+    /** Reads the notes of `ids` not read yet (in batches the vault accepts) and returns all of them. */
+    async read(ids: string[]): Promise<Map<string, NoteSummary | null>> {
       const asked = generation;
-      const read = new Map<string, LinkTitle>();
+      const read = new Map<string, NoteSummary | null>();
       for (const id of ids) {
-        const title = known.get(id);
-        if (title !== undefined) read.set(id, title);
+        const note = known.get(id);
+        if (note !== undefined) read.set(id, note);
       }
       const missing = [...new Set(ids)].filter((id) => !read.has(id));
       for (let i = 0; i < missing.length; i += MAX_LOOKUP) {
         const batch = missing.slice(i, i + MAX_LOOKUP);
         const rows = new Map((await lookup(batch)).map((r) => [r.id, r]));
         for (const id of batch) {
-          const row = rows.get(id);
-          read.set(id, row ? row.title : null);
-          if (asked !== generation) continue;
-          if (row) keep(row);
-          else known.set(id, null);
+          const row = rows.get(id) ?? null;
+          read.set(id, row);
+          if (asked === generation) known.set(id, row);
         }
       }
-      return new Map(ids.map((id) => [id, read.get(id) ?? null]));
+      return read;
     },
     /** Keeps a note learned another way (picked in the `[[` menu, or just made from a link). */
-    remember: keep,
-    /** Forgets every title, so the next read asks the vault again. */
+    remember: (note: NoteSummary) => {
+      known.set(note.id, note);
+    },
+    /** Forgets every note, so the next read asks the vault again. */
     forget: () => {
       known.clear();
       generation += 1;
     },
+  };
+}
+
+/**
+ * Titles of linked notes, read through a `noteCache` while the note is
+ * open. Shared by the editor and the preview, so each id is read once for
+ * both.
+ */
+export function linkTitleCache(lookup: (ids: string[]) => Promise<NoteSummary[]>) {
+  const notes = noteCache(lookup);
+  return {
+    /** The title already read for `id`, or undefined when it was not asked yet. */
+    get: (id: string): LinkTitle | undefined => {
+      const note = notes.get(id);
+      return note === undefined ? undefined : (note?.title ?? null);
+    },
+    /** Reads the titles of `ids` not read yet and returns all of them. */
+    async titles(ids: string[]): Promise<Map<string, LinkTitle>> {
+      const read = await notes.read(ids);
+      return new Map(ids.map((id) => [id, read.get(id)?.title ?? null]));
+    },
+    remember: notes.remember,
+    forget: notes.forget,
   };
 }
 

@@ -1,4 +1,4 @@
-import { Children, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { Children, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import "@material/web/ripple/ripple.js";
 import "@material/web/focus/md-focus-ring.js";
 
@@ -19,6 +19,9 @@ export interface ListItemProps {
   indent?: number;
   className?: string;
   style?: CSSProperties;
+  /** A row that can be dragged elsewhere (a note onto a board). */
+  draggable?: boolean;
+  onDragStart?: (e: DragEvent<HTMLElement>) => void;
   "data-testid"?: string;
   "aria-label"?: string;
   /** For a row that opens and closes children, like a folder. */

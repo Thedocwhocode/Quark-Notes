@@ -717,8 +717,28 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           noteId={n.id}
           onSummary={onSummary}
           remoteVersion={remote[n.id] ?? 0}
+          vaultVersion={sourcesTotal}
           onShare={canShare(n) ? () => setSharing(n) : undefined}
           onPlayground={() => setPeeking(n)}
+          onOpenNote={(id) => void openLinked(id)}
+          // A card's text note opens beside the board, in its own editor.
+          noteEditor={(id, ro, saved) => (
+            <DocEditor
+              key={id}
+              noteId={id}
+              catalog={catalog}
+              onSummary={(n) => {
+                onSummary(n);
+                saved(n);
+              }}
+              initialMode="edit"
+              remoteVersion={remote[id] ?? 0}
+              vaultVersion={sourcesTotal}
+              folders={folders}
+              readOnly={ro}
+              onOpenNote={(other) => void openLinked(other)}
+            />
+          )}
         />,
       )
     ) : (

@@ -11,6 +11,13 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.10.2: notes as cards on the board
+
+- **Notes as cards on the board.** Drag a note from the list onto the board, or use "Add notes" on the board's toolbar (up to 50 at once), and each note becomes a card, one per note, with its title and first lines. The card shows the note as it is now: change the text and the card follows. The board itself writes the text inside the card, so a shape placed over it covers it, as on paper, and a screen reader reads each card's title. It is a researcher's corkboard with index cards pinned up, except each card is the note itself, not a copy going stale on the wall.
+- **Edit the note without leaving the board.** Double-click (or Enter) a text note's card and the note opens beside the board, in the usual editor: what you type changes the note everywhere, and the card and the panel's title follow at once. If the note goes to the trash, the panel closes and says so. "Open the note" takes you to it; Esc or "Close the note" goes back to the board. A card of another kind of note (another board, a table, a PDF) opens that note in its own place.
+- **The board counts as a link.** Each note pinned as a card now shows the board in its references and in the graph, as if the board had a `[[ ]]` link to it. The board's name still comes from its own text, never from a card.
+- Known limits: a card for a note this device doesn't have says "A note you don't have", without its title; a device older than v0.10.2 shows the card as an empty box; arrows between cards count as links in deliverable 4b.
+
 ### v0.10.1: the note graph, with filters
 
 - **The note graph, in the sidebar.** The new "Graph" tab draws the whole vault: each note is a dot, each `[[ ]]` link a line. Dots take their folder's color and grow with their links, so central notes stand out. Drag to move, use the wheel or the buttons to zoom, and click a dot to open its note. It is the detective's wall from the movies, photos pinned up and string running from clue to clue, except it builds itself from your links.

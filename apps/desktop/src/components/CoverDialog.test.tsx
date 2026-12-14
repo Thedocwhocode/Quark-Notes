@@ -3,12 +3,13 @@ import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
-import type { CoverChoice, CoverRendered, CoverTemplate, NoteCover, NoteSummary } from "../lib/types";
+import type { CoverChoice, CoverRendered, CoverTemplate, NoteCover } from "../lib/types";
 import { t } from "../i18n";
 import { CoverDialog, PREVIEW_DELAY_MS, lineCol } from "./CoverDialog";
 import { CLAMP_MAX_LINES, CoverThumb, FIT_MIN } from "./CoverThumb";
 import { COVER_CSS } from "../lib/cover";
 import { NoteList } from "./NoteList";
+import { listProps, listedNote } from "../test/noteList";
 
 const cover = (over: Partial<CoverRendered> = {}): CoverRendered => ({
   note_id: "n1",
@@ -211,25 +212,7 @@ describe("a long title on a cover", () => {
 
 describe("cover in the note list", () => {
   it("shows a cover only beside the notes that have one", () => {
-    const note = (id: string, title: string): NoteSummary => ({ id, folder_id: null, kind: "doc", title, excerpt: "", pinned: false, created_at: 0, updated_at: 0, trashed: false });
-    render(
-      <NoteList
-        title="Notas"
-        notes={[note("n1", "Artigo"), note("n2", "Ideias")]}
-        covers={{ n1: cover() }}
-        selectedId={null}
-        folders={[]}
-        inTrash={false}
-        canCreate
-        onSelect={() => undefined}
-        onCreate={() => undefined}
-        onPin={() => undefined}
-        onMove={() => undefined}
-        onTrash={() => undefined}
-        onRestore={() => undefined}
-        onPurge={() => undefined}
-      />,
-    );
+    render(<NoteList {...listProps([listedNote("n1", "Artigo"), listedNote("n2", "Ideias")], { covers: { n1: cover() } })} />);
     expect(screen.getAllByShadowTestId("cover-thumb")).toHaveLength(1);
   });
 });

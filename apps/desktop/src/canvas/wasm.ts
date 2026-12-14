@@ -65,6 +65,24 @@ export interface TextEditInfo {
   align: TextAlign;
 }
 
+/** A note card on screen (phase 18, deliverable 4a): its box and its note.
+ * The board writes the note's text itself; the host reads the note and
+ * hands the text back with `set_card_texts`. */
+export interface CardView {
+  id: string;
+  note: string;
+}
+
+/** What a card writes inside its box, already translated: the title (or the
+ * words for a note this device lacks, with `missing`), a short tag such as
+ * "Na lixeira", and the note's first lines. */
+export interface CardText {
+  title: string;
+  tag: string;
+  body: string;
+  missing: boolean;
+}
+
 export type CanvasChange =
   | { op: "put"; id: string; element: Record<string, unknown> }
   | { op: "remove"; id: string };
@@ -117,12 +135,28 @@ export interface CanvasApp {
   shapes(): string;
   /** Throws JSON `{code, line}` when the actions are turned down; `listed` is a JSON array of `{id, members}`. */
   apply_actions(src: string, listed: string): number;
+  /** Pins cards for the notes in `notes` (a JSON array of ids), centred on `(x, y)` when given; returns how many came in. */
+  insert_cards(notes: string, x?: number, y?: number): number;
+  /** The cards on screen, as JSON `CardView[]`. */
+  cards(): string;
+  /** Changes when the list `cards` gives changes, and only then (not on a pan or a drag). */
+  cards_key(): number;
+  /** What each card writes, as JSON `Record<noteId, CardText>`; redraws only when it changed. */
+  set_card_texts(json: string): void;
+  /** Whether something may be added now (false mid-gesture or while editing text). */
+  can_insert(): boolean;
+  /** The note of the card the user asked to open (double click, or Enter on it), once. */
+  take_card_request(): string | undefined;
   elements(): string;
   render(force: boolean): boolean;
 }
 
 export interface CanvasModule {
-  CanvasApp: new (canvas: HTMLCanvasElement, seed: number) => CanvasApp;
+  CanvasApp: {
+    new (canvas: HTMLCanvasElement, seed: number): CanvasApp;
+    /** The most cards one addition takes in (the picker's limit too). */
+    max_cards_at_once(): number;
+  };
 }
 
 const packages = import.meta.glob("./pkg/qn_canvas.js");

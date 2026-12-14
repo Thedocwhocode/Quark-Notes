@@ -15,6 +15,9 @@ qn-leitor = { path = "../qn-leitor" }
 qn-semantic = { path = "../qn-semantic" }
 qn-sync-proto = { path = "../qn-sync-proto" }
 qn-planner = { path = "../qn-planner" }
+# O que é um cartão de nota no quadro (fase 18, entrega 4a): o índice usa a
+# mesma regra do quadro, numa função só.
+qn-canvas = { path = "../qn-canvas" }
 # O modo tese (fase 17, entrega 2): as partes e os tipos de trabalho do PDF ABNT.
 qn-tese = { path = "../qn-tese" }
 # O zip e o texto XML da planilha exportada pela matriz de extração.

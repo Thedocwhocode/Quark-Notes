@@ -1618,55 +1618,9 @@ impl Workspace {
             return Err(CoreError::Invalid("test: summarize".into()));
         }
         let mut row = self.store.note(id)?;
-        let (title, excerpt, index_body) = match row.kind {
-            NoteKind::Doc => {
-                let body = self.doc(id)?.text();
-                let (t, e) = self.doc_summary(&body);
-                (t, e, body)
-            }
-            NoteKind::Canvas => {
-                let all = board_texts(&self.doc(id)?.canvas_elements());
-                let title = all
-                    .first()
-                    .and_then(|t| t.lines().map(str::trim).find(|l| !l.is_empty()))
-                    .unwrap_or_default();
-                (
-                    title.chars().take(80).collect(),
-                    String::new(),
-                    all.join("\n"),
-                )
-            }
-            NoteKind::Table => crate::table::table_summary(&self.doc(id)?.canvas_elements()),
-            NoteKind::Mindmap => crate::mindmap::mindmap_summary(&self.doc(id)?.canvas_elements()),
-            NoteKind::Dashboard => {
-                crate::dashboard::dashboard_summary(&self.doc(id)?.canvas_elements())
-            }
-            NoteKind::Matrix => crate::matrix::matrix_summary(&self.doc(id)?.canvas_elements()),
-            NoteKind::Screening => {
-                crate::screening::screening_summary(&self.doc(id)?.canvas_elements())
-            }
-            NoteKind::Manuscript => crate::manuscript::manuscript_summary(
-                &self
-                    .doc(id)?
-                    .canvas_elements_where(crate::manuscript::wanted),
-            ),
-            NoteKind::Code => {
-                let doc = self.doc(id)?;
-                crate::code::code_summary(&doc.canvas_elements(), &doc.text())
-            }
-            NoteKind::Memory => {
-                let body = self.doc(id)?.text();
-                (one_line(&body, 120), String::new(), String::new())
-            }
-            NoteKind::Chat => {
-                let messages = crate::memory::chat_messages_of(self.doc(id)?);
-                let (first, last) = chat_title_and_excerpt(&messages);
-                (first, last, String::new())
-            }
-            // The task list has no title of its own: the Tasks tab shows
-            // its tasks, never the document.
-            NoteKind::Tasks => (String::new(), String::new(), String::new()),
-        };
+        self.doc(id)?;
+        let doc = self.docs.get(id).expect("loaded above");
+        let (title, excerpt, index_body) = self.index_parts(row.kind, doc);
         let retitled = row.title != title;
         row.title = title;
         row.excerpt = excerpt;
@@ -1684,6 +1638,54 @@ impl Workspace {
             self.store.unindex(id)?;
         }
         Ok(row.into())
+    }
+
+    /// A note's title, excerpt and search text, read from its document
+    /// `doc` the way a note of kind `kind` keeps them. `summarize` stores
+    /// them; the references panel builds the search text here when the
+    /// stored one is owed, so a board's passages still hold its cards.
+    pub(crate) fn index_parts(&self, kind: NoteKind, doc: &NoteDoc) -> (String, String, String) {
+        match kind {
+            NoteKind::Doc => {
+                let body = doc.text();
+                let (t, e) = self.doc_summary(&body);
+                (t, e, body)
+            }
+            NoteKind::Canvas => {
+                let board = BoardIndex::read(&doc.canvas_elements());
+                let title = board
+                    .texts
+                    .first()
+                    .and_then(|t| t.lines().map(str::trim).find(|l| !l.is_empty()))
+                    .unwrap_or_default();
+                (
+                    title.chars().take(80).collect(),
+                    String::new(),
+                    board.body(),
+                )
+            }
+            NoteKind::Table => crate::table::table_summary(&doc.canvas_elements()),
+            NoteKind::Mindmap => crate::mindmap::mindmap_summary(&doc.canvas_elements()),
+            NoteKind::Dashboard => crate::dashboard::dashboard_summary(&doc.canvas_elements()),
+            NoteKind::Matrix => crate::matrix::matrix_summary(&doc.canvas_elements()),
+            NoteKind::Screening => crate::screening::screening_summary(&doc.canvas_elements()),
+            NoteKind::Manuscript => crate::manuscript::manuscript_summary(
+                &doc.canvas_elements_where(crate::manuscript::wanted),
+            ),
+            NoteKind::Code => crate::code::code_summary(&doc.canvas_elements(), &doc.text()),
+            NoteKind::Memory => {
+                let body = doc.text();
+                (one_line(&body, 120), String::new(), String::new())
+            }
+            NoteKind::Chat => {
+                let messages = crate::memory::chat_messages_of(doc);
+                let (first, last) = chat_title_and_excerpt(&messages);
+                (first, last, String::new())
+            }
+            // The task list has no title of its own: the Tasks tab shows
+            // its tasks, never the document.
+            NoteKind::Tasks => (String::new(), String::new(), String::new()),
+        }
     }
 
     /// A text note's title and excerpt from its text. In the list, a link
@@ -2413,36 +2415,85 @@ pub(crate) fn chat_title_and_excerpt(messages: &[crate::memory::ChatMessage]) ->
     (first, last)
 }
 
-/// The live texts on a board in reading order: top to bottom, then left
-/// to right. The first one names the board, so the name follows what the
-/// user sees at the top and never the random ids the elements carry.
-fn board_texts(elements: &[(String, String)]) -> Vec<String> {
-    let num = |v: &serde_json::Value, k: &str| {
-        v.get(k)
-            .and_then(serde_json::Value::as_f64)
-            .filter(|n| n.is_finite())
-            .unwrap_or(0.0)
-    };
-    let mut found: Vec<(f64, f64, &str, String)> = elements
-        .iter()
-        .filter_map(|(id, json)| {
-            let v: serde_json::Value = serde_json::from_str(json).ok()?;
+/// What a board gives the index: its live texts in reading order (top to
+/// bottom, then left to right), and the notes its cards stand for (phase
+/// 18, deliverable 4a), each once, in the same order. The first text names
+/// the board, so the name follows what the user sees at the top and never
+/// the random ids the elements carry; the cards never name it.
+struct BoardIndex {
+    texts: Vec<String>,
+    cards: Vec<String>,
+}
+
+impl BoardIndex {
+    /// Reads every element once. What is a card is decided by the board's
+    /// own rule (`qn_canvas::card::card_note_in_json`: a live rectangle
+    /// whose `customData.qnNote` is a note id); anything else is not.
+    fn read(elements: &[(String, String)]) -> BoardIndex {
+        let num = |v: &serde_json::Value, k: &str| {
+            v.get(k)
+                .and_then(serde_json::Value::as_f64)
+                .filter(|n| n.is_finite())
+                .unwrap_or(0.0)
+        };
+        // Texts and cards together, each with where it sits, so one sort
+        // puts both in reading order.
+        enum Found<'a> {
+            Text(String),
+            Card(&'a str),
+        }
+        let mut found: Vec<(f64, f64, &str, Found)> = Vec::new();
+        let parsed: Vec<(&str, serde_json::Value)> = elements
+            .iter()
+            .filter_map(|(id, json)| Some((id.as_str(), serde_json::from_str(json).ok()?)))
+            .collect();
+        for (id, v) in &parsed {
             if v.get("isDeleted").and_then(serde_json::Value::as_bool) == Some(true) {
-                return None;
+                continue;
             }
-            let text = v.get("text")?.as_str()?;
-            if text.trim().is_empty() {
-                return None;
+            let (y, x) = (num(v, "y"), num(v, "x"));
+            if let Some(text) = v.get("text").and_then(serde_json::Value::as_str)
+                && !text.trim().is_empty()
+            {
+                found.push((y, x, id, Found::Text(text.to_owned())));
             }
-            Some((num(&v, "y"), num(&v, "x"), id.as_str(), text.to_owned()))
-        })
-        .collect();
-    found.sort_by(|a, b| {
-        a.0.total_cmp(&b.0)
-            .then(a.1.total_cmp(&b.1))
-            .then(a.2.cmp(b.2))
-    });
-    found.into_iter().map(|(_, _, _, t)| t).collect()
+            if let Some(note) = qn_canvas::card::card_note_in_json(v) {
+                found.push((y, x, id, Found::Card(note)));
+            }
+        }
+        found.sort_by(|a, b| {
+            a.0.total_cmp(&b.0)
+                .then(a.1.total_cmp(&b.1))
+                .then(a.2.cmp(b.2))
+        });
+        let mut index = BoardIndex {
+            texts: Vec::new(),
+            cards: Vec::new(),
+        };
+        // The same note pinned twice links once.
+        let mut pinned = std::collections::HashSet::new();
+        for (_, _, _, item) in found {
+            match item {
+                Found::Text(text) => index.texts.push(text),
+                Found::Card(note) if pinned.insert(note) => index.cards.push(note.to_owned()),
+                Found::Card(_) => {}
+            }
+        }
+        index
+    }
+
+    /// The search text: the texts, then one link per card on a line of
+    /// its own, which the link index reads like a link typed in a text.
+    fn body(&self) -> String {
+        let mut body = self.texts.join("\n");
+        for note in &self.cards {
+            body.push('\n');
+            body.push_str(crate::links::LINK_OPEN);
+            body.push_str(note);
+            body.push_str("]]");
+        }
+        body
+    }
 }
 
 /// The text on one line with single spaces, cut to `max` characters with

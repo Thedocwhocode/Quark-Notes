@@ -9,6 +9,43 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.10.2] - 2026-12-14
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Notas como cartões no quadro.** Arraste uma nota da lista para o quadro, ou use o botão "Adicionar notas" na barra do quadro (até 50 de uma vez), e cada nota vira um cartão, um só por nota, com o título e as primeiras linhas. O cartão mostra a nota como ela está agora: mudou o texto, o cartão acompanha. O próprio quadro escreve o texto dentro do cartão, então uma forma posta por cima cobre o texto, como no papel, e o leitor de tela lê o título de cada cartão. É o quadro de cortiça do pesquisador, com as fichas presas por alfinete, só que cada ficha é a própria nota, e não uma cópia que envelhece na parede.
+- **Editar a nota sem sair do quadro.** Um duplo clique (ou Enter) num cartão de nota de texto abre a nota ao lado do quadro, no editor de sempre: o que você escreve muda a nota em todo lugar, e o cartão e o título do painel acompanham na hora. Se a nota for para a lixeira, o painel fecha e avisa. "Abrir a nota" leva para ela; Esc ou "Fechar a nota" volta ao quadro. Um cartão de outro tipo de nota (outro quadro, tabela, PDF) abre a nota no lugar dela.
+- **O quadro conta como ligação.** Cada nota presa num cartão passa a mostrar o quadro nas referências dela e no grafo, como se o quadro tivesse um link `[[ ]]` para ela. O nome do quadro continua vindo do texto do próprio quadro, nunca de um cartão.
+
+#### Limites conhecidos
+
+- Um cartão de uma nota que este aparelho não tem (por exemplo, num quadro compartilhado) diz "Nota que você não tem", sem mostrar o título dela.
+- Um aparelho com versão anterior à v0.10.2 mostra o cartão como uma caixa vazia; a nota ligada aparece quando ele atualizar.
+- As setas entre cartões ainda não contam como ligação: isso vem na entrega 4b.
+
+### Adicionado
+
+- `crates/qn-canvas/src/card.rs` (novo): o cartão é um retângulo com `customData.qnNote` (o id da nota em minúsculas, guardado em `Element.extra`), sem tipo novo de elemento. `is_note_id`, `card_note`, `mark_card` (mantém o resto de `customData`), `card_note_in_json` (a mesma regra lida no JSON guardado), `CardView` (só a caixa e a nota), `CardText` e `card_text_cmds`, que escreve dentro da caixa, girando junto com ela, o título numa linha (cortado com "…"), uma etiqueta opcional ("Na lixeira") e as primeiras linhas quebradas no espaço que sobra; um cartão pequeno demais para o título fica só com a caixa. As tintas seguem o preenchimento: num cartão pintado de cor escura (luminância relativa abaixo de 0,19), o texto sai claro. As medidas `CARD_WIDTH`, `CARD_HEIGHT`, `CARD_GAP`, `MAX_CARDS_AT_ONCE`.
+- `Editor::insert_cards` (grade quase quadrada, centrada no ponto da soltura ou onde houver espaço; um passo só de desfazer; um ponto que não é número conta como nenhum), `Editor::cards` (todos os cartões, na ordem do desenho), `Editor::cards_key` (uma impressão curta da lista, que só muda quando um cartão entra, sai ou troca de lugar na ordem; a tela lê a lista só quando ela muda, e não a cada quadro de um arrasto), `Editor::set_card_texts` (o texto de cada cartão, já traduzido; redesenha só quando muda), `Editor::take_card_request` (duplo clique ou Enter num cartão); exportados no wasm, com `can_insert` (a tela distingue "ocupado" de "nada a acrescentar") e `max_cards_at_once` (o limite de 50 mora só no motor; o seletor e as frases recebem o número). `insert_cards` põe um cartão só por nota: uma nota já no quadro, ou repetida, não entra de novo, e o seletor não a lista. `Renderer::card` guarda os comandos do texto de cada cartão e só os refaz quando a caixa ou o texto mudam. O texto é desenhado logo depois da caixa, na ordem do desenho: uma forma acima do cartão o cobre, e as barras de ferramentas ficam sempre por cima.
+- `crates/qn-core/src/workspace.rs`: `BoardIndex` substitui `board_texts`; lê cada elemento uma vez e acrescenta ao corpo do índice um `[[qn:id]]` por nota presa (uma vez só por nota), então referências e grafo veem o quadro. `qn-core` passa a depender do crate interno `qn-canvas` (sem dependência externa nova) e reusa `is_note_id` e `card_note_in_json`: uma regra só decide o que é cartão, no quadro e no índice.
+- Desktop: `lib/noteDrag.ts` (o tipo `application/x-quark-note` do arrastar), `canvas/NoteCards.tsx` (`cardTexts` monta o texto de cada cartão a partir do cofre, no idioma do usuário; a lista dos cartões fica só para o leitor de tela), `canvas/CardPanel.tsx` (a nota ao lado do quadro; o `noteEditor` recebe um terceiro parâmetro, `onSummary`, e cada gravação atualiza o cartão e o título do painel sem perguntar ao cofre de novo), `components/NoteTickPicker.tsx` (a lista de marcar notas, agora comum ao manuscrito e ao quadro), `noteCache` em `editor/noteLinks.ts` (guarda a nota inteira; `linkTitleCache` passou a usá-lo); frases nos quatro idiomas (`canvas.json`).
+
+### Mudado
+
+- `manuscript/NotePicker.tsx` virou uma camada fina sobre `NoteTickPicker`.
+- `Editor::add_selected` junta o passo de pôr, selecionar e mostrar, antes repetido no diagrama Mermaid; agora também serve aos cartões. `free_to_insert`, `selection_in_view` e `reveal_selection` saíram de `insert_mermaid` para servir aos dois.
+- Os testes da lista de notas dividem `test/noteList.ts`.
+- `Workspace::index_parts` junta o título, o resumo e o texto de busca de cada tipo de nota, antes escritos dentro de `summarize`; o painel de referências usa o mesmo caminho quando o texto de busca de uma nota está pendente. Antes ele lia o texto puro do documento, que num quadro (e em tabela, mapa mental e outros) não tem nada: o quadro aparecia nas referências sem trecho e com contagem zero.
+- `tauri.conf.json`: `dragDropEnabled: false` na janela principal. No Windows o Tauri tomava o arrastar para si, e o arrastar do HTML (a nota para o quadro, e também os cartões do quadro de tarefas) não chegava à página. Nada no app usa o arrastar de arquivos do Tauri.
+
+### Testes
+
+- 15 do motor do quadro (id de nota só em minúsculas, cartão sobrevive ao JSON, o índice lê cartões pela mesma regra do quadro, o cartão escreve título, etiqueta e quantas linhas couberem, nota que falta em tom suave e cartão minúsculo sem texto, palavra mais larga que a linha cortada, tinta clara em cartão escuro, inserir centrado num passo, pular ids ruins e esperar o usuário terminar, no máximo 50 numa grade, cair abaixo do desenho, a tela vê todos os cartões e só ouve falar deles quando mudam, uma nota entra uma vez só, o texto entregue aparece e redesenha quando muda, abrir com duplo clique ou Enter), 3 do índice (o quadro liga às notas sem mudar de nome, só caixa viva com id de nota conta, e o cartão continua nas referências quando o texto de busca do quadro está pendente), 9 da tela do quadro (arrastar e soltar, nota que falta e releitura depois da sincronização, a lista de marcar sem o próprio quadro nem a lixeira, quadro ocupado, nada a acrescentar sem aviso, nota na lixeira com etiqueta, o seletor sem a nota já presa e com o limite do motor, o painel fecha quando a nota vai para a lixeira, abrir ao lado e no lugar com o título acompanhando a gravação), 4 dos cartões e do painel, 2 do arrastar na lista e 1 do `noteCache`. Um deles pegou um erro antes do PR: uma soltura sem posição na tela levaria o cartão para um ponto que não é número; agora ele vai para onde houver espaço.
+- A revisão local achou 5 pontos, todos corrigidos com teste antes do PR: o texto dos cartões, escrito numa camada por cima, cobria as barras de ferramentas e as formas postas acima do cartão (agora o quadro o desenha na ordem certa); o aviso de "quadro ocupado" aparecia também quando a nota já estava no quadro; o título do painel ficava velho depois de renomear a nota; e havia duas cópias da regra do id de nota (uma em `qn-canvas`, outra em `qn-core`).
+- A segunda revisão local achou mais 7, todos corrigidos antes do PR: o arrastar não chegava à página no Windows; o painel seguia aberto numa nota mandada para a lixeira; uma nota já presa ganhava um segundo cartão; o texto sumia num cartão pintado de cor escura; a lista de cartões era montada a cada quadro de um arrasto; o limite de 50 estava escrito em três lugares; e as referências mostravam um quadro sem trecho quando o texto de busca dele estava pendente (este último já existia antes).
+
 ## [v0.10.1] - 2026-12-14
 
 ### Em linguagem simples
