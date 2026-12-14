@@ -13,6 +13,8 @@ import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, waitFor } from "@testing-library/react";
 import { screen, within } from "shadow-dom-testing-library";
 import { ManuscriptEditor } from "./ManuscriptEditor";
+import { NO_THESIS } from "./model";
+import { pickSelect } from "../test/select";
 import { fakeApi } from "../test/app";
 import { findDialog } from "../test/dialog";
 import { ApiContext } from "../lib/context";
@@ -27,11 +29,12 @@ const THESIS: ManuscriptView = {
   goal: 1000,
   words: 250,
   sections: [
-    { id: "s1", note: "n1", depth: 1, goal: 400, title: "Introdução", words: 200, state: "ready" },
-    { id: "s2", note: "n2", depth: 2, goal: 0, title: "Objetivos", words: 50, state: "ready" },
-    { id: "s3", note: "n3", depth: 1, goal: 0, title: "Métodos", words: 90, state: "trashed" },
+    { id: "s1", note: "n1", depth: 1, goal: 400, title: "Introdução", words: 200, state: "ready", part: "texto" },
+    { id: "s2", note: "n2", depth: 2, goal: 0, title: "Objetivos", words: 50, state: "ready", part: "texto" },
+    { id: "s3", note: "n3", depth: 1, goal: 0, title: "Métodos", words: 90, state: "trashed", part: "texto" },
   ],
   versions: [],
+  thesis: NO_THESIS,
 };
 
 /** The thesis with two versions kept, newest first. */
@@ -273,12 +276,108 @@ describe("manuscript note editor", () => {
     expect(manuscriptSave).toHaveBeenCalledWith("m1");
   });
 
+  it("fills in the thesis details, keeping lists and lines as the vault takes them", async () => {
+    const { manuscriptApply } = show();
+    await press("Dados da tese");
+    const dialog = await findDialog("Dados da tese");
+    type(dialog, "Autor", "  Ana\tLima  ");
+    type(dialog, "Banca examinadora", "Profa. Bia Reis\n\n  Prof. Caio Melo (UFX) ");
+    type(dialog, "Palavras-chave", "sono; memória ;; ");
+    type(dialog, "Ficha catalográfica", "Lima, Ana\r\nTese do sono.\t2026");
+    await pickSelect(dialog, "dissertacao");
+    fireEvent.click(within(dialog).getByShadowRole("switch", { name: "Fonte Arial em vez de Times" }));
+    fireEvent.click(within(dialog).getByShadowRole("button", { name: "Salvar" }));
+    await waitFor(() => expect(sent(manuscriptApply)).toHaveLength(1));
+    expect(sent(manuscriptApply)[0]).toEqual({
+      op: "setThesis",
+      details: {
+        ...NO_THESIS,
+        kind: "dissertacao",
+        author: "Ana Lima",
+        examiners: ["Profa. Bia Reis", "Prof. Caio Melo (UFX)"],
+        keywords: ["sono", "memória"],
+        sans: true,
+        ficha: "Lima, Ana\nTese do sono. 2026",
+      },
+    });
+  });
+
+  it("will not keep a board longer than the vault takes", async () => {
+    const { manuscriptApply } = show();
+    await press("Dados da tese");
+    const dialog = await findDialog("Dados da tese");
+    type(dialog, "Banca examinadora", Array.from({ length: 11 }, (_, i) => `Prof. ${i}`).join("\n"));
+    const save = within(dialog).getByShadowRole("button", { name: "Salvar" });
+    await waitFor(() => expect(save.hasAttribute("disabled")).toBe(true));
+    expect(within(dialog).getAllByShadowText("Até 10 itens, com até 300 caracteres cada.").length).toBeGreaterThan(0);
+    fireEvent.click(save);
+    expect(sent(manuscriptApply)).toEqual([]);
+  });
+
+  it("sets the part a section plays in the PDF", async () => {
+    const { manuscriptApply } = show();
+    const row = (await screen.findByShadowRole("button", { name: "Abrir Introdução" })).closest("li") as HTMLElement;
+    await pickSelect(row, "resumo");
+    await waitFor(() => expect(sent(manuscriptApply)).toEqual([{ op: "setPart", id: "s1", part: "resumo" }]));
+  });
+
+  it("exports the ABNT PDF and says what it could not take in", async () => {
+    const manuscriptPdf = vi.fn(() =>
+      Promise.resolve({
+        path: "/home/ana/Downloads/Tese do sono.pdf",
+        skipped: 1,
+        imagesLeftOut: 2,
+        unknownKeys: ["silva2020"],
+        sharedKeys: [],
+        formatError: null,
+        fontFound: false,
+      }),
+    );
+    const manuscriptSave = vi.fn(() => Promise.resolve({ path: "/tmp/Tese.md", skipped: 0 }));
+    show({ manuscriptPdf, manuscriptSave });
+    await press("Exportar PDF");
+    expect(await screen.findByShadowText("Salvo em /home/ana/Downloads/Tese do sono.pdf")).toBeTruthy();
+    expect(manuscriptPdf).toHaveBeenCalledWith("m1");
+    expect(screen.getByShadowText(/1 seção ficou de fora do arquivo/)).toBeTruthy();
+    expect(screen.getByShadowText(/2 imagens ficaram de fora do PDF/)).toBeTruthy();
+    expect(screen.getByShadowText(/não estão na sua biblioteca e saíram como estão escritas: silva2020/)).toBeTruthy();
+    expect(screen.getByShadowText(/Não achei Times New Roman/)).toBeTruthy();
+    expect(screen.queryByShadowText(/mais de uma referência/)).toBeNull();
+    // A Markdown export afterwards drops the PDF's notices.
+    await press("Exportar .md");
+    expect(await screen.findByShadowText("Salvo em /tmp/Tese.md")).toBeTruthy();
+    expect(screen.queryByShadowText(/imagens ficaram de fora/)).toBeNull();
+    expect(screen.queryByShadowText(/Não achei Times New Roman/)).toBeNull();
+  });
+
+  it("shows each section's part but lets none change when read-only, and still makes the PDF", async () => {
+    const manuscriptPdf = vi.fn(() =>
+      Promise.resolve({ path: "/tmp/Tese.pdf", skipped: 0, imagesLeftOut: 0, unknownKeys: [], sharedKeys: [], formatError: null, fontFound: true }),
+    );
+    const resumo = { ...THESIS, sections: THESIS.sections.map((x) => (x.id === "s2" ? { ...x, part: "resumo" as const } : x)) };
+    show({ manuscriptPdf }, true, resumo);
+    expect(await screen.findByShadowText("Resumo")).toBeTruthy();
+    // Only the part that is not plain text is named.
+    expect(screen.queryByShadowText("Texto")).toBeNull();
+    expect(document.querySelector("md-outlined-select")).toBeNull();
+    await press("Exportar PDF");
+    expect(await screen.findByShadowText("Salvo em /tmp/Tese.pdf")).toBeTruthy();
+    expect(screen.queryByShadowText(/Não achei Times New Roman/)).toBeNull();
+  });
+
+  it("says why the PDF could not be made", async () => {
+    const manuscriptPdf = vi.fn(() => Promise.reject({ code: "thesis_refused", params: { detail: "fórmula grande demais" } }));
+    show({ manuscriptPdf });
+    await press("Exportar PDF");
+    expect(await screen.findByShadowText("O PDF não pôde ser montado: fórmula grande demais")).toBeTruthy();
+  });
+
   it("changes nothing when read-only, but still exports and opens", async () => {
     const manuscriptSave = vi.fn(() => Promise.resolve({ path: "/tmp/Tese.md", skipped: 0 }));
     const { onOpenNote } = show({ manuscriptSave }, true);
     await press("Abrir Introdução");
     expect(onOpenNote).toHaveBeenCalledWith("n1");
-    for (const name of ["Novo capítulo", "Incluir notas", "Meta", "Descer Introdução"]) {
+    for (const name of ["Novo capítulo", "Incluir notas", "Meta", "Dados da tese", "Descer Introdução"]) {
       expect(screen.queryByShadowRole("button", { name })).toBeNull();
     }
     await press("Exportar .md");
@@ -287,7 +386,7 @@ describe("manuscript note editor", () => {
   });
 
   it("invites a first chapter when empty", async () => {
-    show({}, false, { title: "", goal: 0, words: 0, sections: [], versions: [] });
+    show({}, false, { title: "", goal: 0, words: 0, sections: [], versions: [], thesis: NO_THESIS });
     expect(await screen.findByShadowText(/Nenhum capítulo ainda/)).toBeTruthy();
     expect(screen.getByShadowText("0 palavras")).toBeTruthy();
     expect(screen.getByShadowText("Nenhuma seção")).toBeTruthy();

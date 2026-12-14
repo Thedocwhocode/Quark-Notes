@@ -93,17 +93,23 @@ fn seccomp_filter(arch: TargetArch) -> Result<BpfProgram, seccompiler::BackendEr
             2,
         )?])?,
     ];
-    // Memory may be mapped, never as code.
+    // Memory may be mapped, or have its protection changed, never as code
+    // (the third argument of both calls is the protection). Typst grows its
+    // stack for deep documents on a fresh mapping with a guard page made
+    // inaccessible with `mprotect`.
     let exec = libc::PROT_EXEC as u64;
-    let never_executable = vec![SeccompRule::new(vec![SeccompCondition::new(
-        2,
-        SeccompCmpArgLen::Dword,
-        SeccompCmpOp::MaskedEq(exec),
-        0,
-    )?])?];
+    let never_executable = || -> Result<Vec<SeccompRule>, seccompiler::BackendError> {
+        Ok(vec![SeccompRule::new(vec![SeccompCondition::new(
+            2,
+            SeccompCmpArgLen::Dword,
+            SeccompCmpOp::MaskedEq(exec),
+            0,
+        )?])?])
+    };
     let mut rules: BTreeMap<i64, Vec<SeccompRule>> = BTreeMap::new();
     rules.insert(libc::SYS_write, to_stdout_or_stderr);
-    rules.insert(libc::SYS_mmap, never_executable);
+    rules.insert(libc::SYS_mmap, never_executable()?);
+    rules.insert(libc::SYS_mprotect, never_executable()?);
     for call in [
         libc::SYS_munmap,
         libc::SYS_mremap,
@@ -175,7 +181,7 @@ mod tests {
     /// it can name, write one, open a socket, start a program. Each must
     /// fail; memory and stdout must still work. (Executable memory cannot
     /// be asked for without unsafe code, which the workspace forbids; the
-    /// filter's mmap rule covers it.)
+    /// filter's mmap and mprotect rules cover it.)
     fn locked_side() {
         // A file that surely exists (this test binary) and a name beside it
         // in the build folder, not in a folder other users can write to.

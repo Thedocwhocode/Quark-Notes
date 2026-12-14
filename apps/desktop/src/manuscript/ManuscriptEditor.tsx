@@ -6,6 +6,11 @@
 // in from a picker. The export puts every readable chapter together, in
 // order, as one Markdown file with each heading moved to its level.
 //
+// For an academic work, the manuscript also goes out as a PDF laid out by
+// the ABNT rules (deliverable 2): the thesis details fill the cover and the
+// pages before the text (Thesis.tsx), and each section says which part it
+// plays (text, abstract, appendix and so on).
+//
 // Below the outline, the versions: dated copies of the whole text that
 // can be compared with each other or with the text now (Versions.tsx).
 //
@@ -19,20 +24,21 @@
 // page count pencilled on each, and the photocopier copies the sheaves in
 // binder order into one bound volume.
 import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
-import { Alert, Button, Icon, IconButton, Progress, Tooltip } from "../ui";
+import { Alert, Button, Icon, IconButton, Progress, Select, Tooltip } from "../ui";
 import { isAppMessage, useT } from "../i18n";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import { noteSaves } from "../lib/noteSaves";
 import { newId } from "../lib/newId";
 import { useOrderedView, type KeyedEditorProps } from "../lib/useOrderedView";
-import type { ManuscriptOp, ManuscriptSection, ManuscriptView } from "../lib/types";
+import { THESIS_PARTS, type ManuscriptOp, type ManuscriptSection, type ManuscriptView, type ThesisPart, type ThesisSaved } from "../lib/types";
 import { KeyedBar } from "../components/KeyedBar";
 import { KeyedNotices } from "../components/KeyedNotices";
 import { ExportNotice, exportStored, type ExportResult } from "../components/ExportNotice";
 import { NoteLoading } from "../components/NoteLoading";
 import { ChapterDialog, GoalDialog, type GoalTarget } from "./Dialogs";
 import { NotePicker } from "./NotePicker";
+import { ThesisDialog } from "./Thesis";
 import { Versions } from "./Versions";
 import { MAX_DEPTH, MAX_SECTIONS, MAX_TITLE, addSections, applyOp, needsReload, reached, shiftDepth, shiftSection } from "./model";
 
@@ -74,6 +80,11 @@ export function ManuscriptEditor({
   const [picking, setPicking] = useState(false);
   const [saved, setSaved] = useState<ExportResult | null>(null);
   const [skipped, setSkipped] = useState(0);
+  // The thesis details dialog, the last PDF's report and whether a PDF is
+  // being made (it takes a few seconds; the button waits).
+  const [thesisOpen, setThesisOpen] = useState(false);
+  const [pdf, setPdf] = useState<ThesisSaved | null>(null);
+  const [making, setMaking] = useState(false);
 
   const have = useMemo(() => new Set(view?.sections.map((s) => s.note)), [view]);
   // The chapters whose typing the vault refused, the editor since closed
@@ -126,11 +137,13 @@ export function ManuscriptEditor({
   };
 
   /** Writes the manuscript, put together, to the Downloads folder once
-   * every change is stored; a refused change not yet discarded, here or in
-   * a chapter, stops it. */
-  const exportMd = async () => {
+   * every change is stored, by `save` (the Markdown file or the ABNT PDF),
+   * which gives back the file's path and how many sections it left out; a
+   * refused change not yet discarded, here or in a chapter, stops it. */
+  const exportWith = async (save: () => Promise<{ path: string; skipped: number }>) => {
     setSaved(null);
     setSkipped(0);
+    setPdf(null);
     const blocked = await stored();
     if (blocked) {
       setSaved({ kind: "error", text: blocked });
@@ -138,11 +151,24 @@ export function ManuscriptEditor({
     }
     setSaved(
       await exportStored(async () => true, "", async () => {
-        const r = await api.manuscriptSave(noteId);
+        const r = await save();
         setSkipped(r.skipped);
         return r.path;
       }),
     );
+  };
+  const exportMd = () => exportWith(() => api.manuscriptSave(noteId));
+  const exportPdf = async () => {
+    setMaking(true);
+    try {
+      await exportWith(async () => {
+        const r = await api.manuscriptPdf(noteId);
+        setPdf(r);
+        return r;
+      });
+    } finally {
+      setMaking(false);
+    }
   };
 
   // The goal dialog reads its section as it now stands: a section removed
@@ -184,11 +210,21 @@ export function ManuscriptEditor({
                 {t("manuscript:goal_button")}
               </Button>
             </Tooltip>
+            <Tooltip title={t("manuscript:thesis_button_hint")}>
+              <Button variant="text" icon="description" onClick={() => setThesisOpen(true)}>
+                {t("manuscript:thesis_button")}
+              </Button>
+            </Tooltip>
           </>
         )}
         <Tooltip title={t("manuscript:export_hint")}>
           <Button variant="text" icon="download" onClick={() => void exportMd()}>
             {t("manuscript:export")}
+          </Button>
+        </Tooltip>
+        <Tooltip title={t("manuscript:pdf_button_hint")}>
+          <Button variant="text" icon="picture_as_pdf" disabled={making} onClick={() => void exportPdf()}>
+            {making ? t("manuscript:pdf_making") : t("manuscript:pdf_button")}
           </Button>
         </Tooltip>
       </KeyedBar>
@@ -215,6 +251,7 @@ export function ManuscriptEditor({
           {t("manuscript:skipped", { count: skipped })}
         </Alert>
       )}
+      {saved?.kind === "saved" && pdf && <PdfNotices pdf={pdf} />}
       <Total view={view} />
       <div className="qn-mx-scroll">
         {view.sections.length === 0 ? (
@@ -233,6 +270,7 @@ export function ManuscriptEditor({
                 onShift={(by) => run(shiftSection(view, s.id, by))}
                 onDepth={(by) => run(shiftDepth(s, by))}
                 onGoal={() => setGoal({ kind: "section", id: s.id, title: name(s), goal: s.goal })}
+                onPart={(part) => write([{ op: "setPart", id: s.id, part }])}
                 onRemove={() => write([{ op: "removeSection", id: s.id }])}
               />
             ))}
@@ -248,6 +286,11 @@ export function ManuscriptEditor({
           if (goalTarget?.kind === "section") write([{ op: "setSectionGoal", id: goalTarget.id, words }]);
           else write([{ op: "setGoal", words }]);
         }}
+      />
+      <ThesisDialog
+        details={thesisOpen && !readOnly ? view.thesis : null}
+        onClose={() => setThesisOpen(false)}
+        onSave={(details) => write([{ op: "setThesis", details }])}
       />
       <ChapterDialog open={naming && !readOnly} onClose={() => setNaming(false)} onMake={makeChapter} />
       <NotePicker
@@ -273,6 +316,24 @@ function useWordsText(words: number, goal: number): { words: string; of: string 
   };
 }
 
+/** What the last PDF could not take in as written, each a notice of its
+ * own: the PDF exists, but the person should know before handing it in. */
+function PdfNotices({ pdf }: { pdf: ThesisSaved }) {
+  const { t } = useT();
+  const notes = [
+    pdf.imagesLeftOut > 0 && t("manuscript:pdf_images", { count: pdf.imagesLeftOut }),
+    pdf.unknownKeys.length > 0 && t("manuscript:pdf_unknown", { keys: pdf.unknownKeys.join(", ") }),
+    pdf.sharedKeys.length > 0 && t("manuscript:pdf_shared", { keys: pdf.sharedKeys.join(", ") }),
+    pdf.formatError !== null && t("manuscript:pdf_format", { detail: pdf.formatError }),
+    !pdf.fontFound && t("manuscript:pdf_font"),
+  ].filter((n): n is string => typeof n === "string");
+  return notes.map((n) => (
+    <Alert key={n} severity="warning">
+      {n}
+    </Alert>
+  ));
+}
+
 /** The words of the whole and, with a goal, a bar of how far they go. */
 function Total({ view }: { view: ManuscriptView }) {
   const { words, of, share } = useWordsText(view.words, view.goal);
@@ -289,8 +350,9 @@ function Total({ view }: { view: ManuscriptView }) {
 
 /** One section of the outline: its title (a link to its note when it can
  * open), indented by level, a mark when the note cannot go into the
- * export, its words against its goal, and its tools (move, level, goal,
- * take out of the manuscript; the note itself stays). */
+ * export, its words against its goal, the part it plays in the thesis PDF,
+ * and its tools (move, level, goal, take out of the manuscript; the note
+ * itself stays). */
 function SectionRow({
   section: s,
   name,
@@ -301,6 +363,7 @@ function SectionRow({
   onShift,
   onDepth,
   onGoal,
+  onPart,
   onRemove,
 }: {
   section: ManuscriptSection;
@@ -312,9 +375,11 @@ function SectionRow({
   onShift: (by: -1 | 1) => void;
   onDepth: (by: -1 | 1) => void;
   onGoal: () => void;
+  onPart: (part: ThesisPart) => void;
   onRemove: () => void;
 }) {
   const { t } = useT();
+  const parts = THESIS_PARTS.map((p) => ({ value: p, label: t(`manuscript:part_${p}`) }));
   const { words, of } = useWordsText(s.words, s.goal);
   const count = of === null ? words : `${words} · ${of}`;
   return (
@@ -334,6 +399,11 @@ function SectionRow({
         </span>
       )}
       {s.state === "ready" && <span className="qn-ms-words">{count}</span>}
+      {readOnly ? (
+        s.part !== "texto" && <span className="qn-ms-part">{t(`manuscript:part_${s.part}`)}</span>
+      ) : (
+        <Select<ThesisPart> dense aria-label={t("manuscript:part_label", { title: name })} value={s.part} options={parts} onChange={onPart} />
+      )}
       {!readOnly && (
         <span className="qn-mx-row-tools">
           <IconButton size="small" icon="keyboard_arrow_up" label={t("manuscript:move_up", { title: name })} disabled={first} onClick={() => onShift(-1)} />

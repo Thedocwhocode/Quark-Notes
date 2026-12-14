@@ -1376,6 +1376,21 @@ async fn manuscript_save(
     })
     .await
 }
+/// Saves manuscript `id` as a thesis PDF laid out by the ABNT rules (phase 17,
+/// deliverable 2) in the Downloads folder, under a name not taken there; says
+/// where and what it left out.
+#[tauri::command]
+async fn manuscript_pdf(
+    app: tauri::AppHandle,
+    b: B<'_>,
+    id: String,
+) -> CmdResult<backend::ThesisSaved> {
+    let dir = app
+        .path()
+        .download_dir()
+        .map_err(|_| Msg::new("export_no_folder"))?;
+    blocking(&b, move |b| b.manuscript_pdf(&dir, &id)).await
+}
 /// Keeps the text manuscript `id` puts together now as version `version` named
 /// `name` (phase 17, deliverable 1b), and tells sync to push.
 #[tauri::command]
@@ -1868,6 +1883,7 @@ pub fn run() {
             manuscript_apply,
             manuscript_add_chapter,
             manuscript_save,
+            manuscript_pdf,
             manuscript_save_version,
             manuscript_compare,
             code_read,

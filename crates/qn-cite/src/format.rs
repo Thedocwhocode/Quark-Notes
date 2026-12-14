@@ -25,7 +25,7 @@ use hayagriva::citationberg::{
 };
 use hayagriva::{
     BibliographyDriver, BibliographyRequest, CitationItem, CitationRequest, ElemChild,
-    ElemChildren, LocatorPayload, SpecificLocator, TransparentLocator,
+    ElemChildren, LocatorPayload, RenderedBibliography, SpecificLocator, TransparentLocator,
 };
 use serde_json::{Map, Value};
 
@@ -217,6 +217,8 @@ pub struct Cite<'a> {
 enum Purpose {
     List,
     Cite,
+    /// One record serving as both, for a whole document.
+    Both,
 }
 
 /// The reference list for these records, sorted the way the style says.
@@ -236,18 +238,85 @@ pub fn bibliography(style: &Style, refs: &[Reference]) -> Result<Vec<Entry>, For
             ));
         }
         let rendered = driver.finish(BibliographyRequest::new(&style.csl, None, &[]));
-        rendered
-            .bibliography
-            .map(|b| {
-                b.items
-                    .into_iter()
-                    .map(|i| Entry {
-                        formatted: render(&i.content, &[]),
-                        key: i.key,
-                    })
-                    .collect()
+        entries(rendered.bibliography)
+    })
+}
+
+/// The entries of a rendered reference list, each with the key of its work;
+/// none when the style has no list.
+fn entries(list: Option<RenderedBibliography>) -> Vec<Entry> {
+    list.map(|b| {
+        b.items
+            .into_iter()
+            .map(|i| Entry {
+                formatted: render(&i.content, &[]),
+                key: i.key,
             })
-            .unwrap_or_default()
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+/// A whole document's citations: each mark in the order of the text, and
+/// the reference list of every work they cite.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Document {
+    /// One mark per group given, in the same order.
+    pub marks: Vec<Formatted>,
+    pub list: Vec<Entry>,
+}
+
+/// The marks of every citation of a document (`groups`, one per mark, in
+/// the order of the text) and its reference list, made in one pass so the
+/// letters that tell apart works of one author and year ("2021a",
+/// "2021b") are the same in the text and in the list. Records that share
+/// an id are one work.
+///
+/// Like a teller numbering tickets for the whole day rather than per
+/// customer: two people never hold the same number.
+pub fn document(style: &Style, groups: &[Vec<&Reference>]) -> Result<Document, FormatError> {
+    // One item per work, shaped for both uses, so the mark and the entry
+    // the processor pairs are the same record.
+    let mut ids: Vec<String> = Vec::new();
+    let mut items: Vec<Item> = Vec::new();
+    let mut picks: Vec<Vec<usize>> = Vec::with_capacity(groups.len());
+    for group in groups {
+        let mut pick = Vec::with_capacity(group.len());
+        for r in group {
+            let item = csl_item(r, style.abnt, Purpose::Both)?;
+            let id = item
+                .id()
+                .map(std::borrow::Cow::into_owned)
+                .unwrap_or_default();
+            let at = match ids.iter().position(|i| *i == id) {
+                Some(at) => at,
+                None => {
+                    ids.push(id);
+                    items.push(item);
+                    items.len() - 1
+                }
+            };
+            pick.push(at);
+        }
+        picks.push(pick);
+    }
+    run(|| {
+        let mut driver = BibliographyDriver::new();
+        for pick in &picks {
+            let cites = pick
+                .iter()
+                .map(|&i| CitationItem::with_entry(&items[i]))
+                .collect();
+            driver.citation(CitationRequest::from_items(cites, &style.csl, &[]));
+        }
+        let rendered = driver.finish(BibliographyRequest::new(&style.csl, None, &[]));
+        let marks = rendered
+            .citations
+            .iter()
+            .map(|c| render(&c.citation, &[]))
+            .collect();
+        let list = entries(rendered.bibliography);
+        Document { marks, list }
     })
 }
 
@@ -464,21 +533,21 @@ fn prepare(item: &mut Map<String, Value>, purpose: Purpose) {
         return;
     };
     let (lead, rest) = title_lead(&title);
-    match purpose {
-        Purpose::List => {
-            item.insert(
-                "title".into(),
-                Value::String(format!("{}{rest}", lead.to_uppercase())),
-            );
-        }
-        Purpose::Cite => {
-            let short = if rest.trim().is_empty() {
-                lead.to_owned()
-            } else {
-                format!("{lead}...")
-            };
-            item.insert("title-short".into(), Value::String(short));
-        }
+    // The citation shows the lead word as written ("O peso..."), the list
+    // shows it in capitals ("O PESO das notas").
+    if purpose != Purpose::List {
+        let short = if rest.trim().is_empty() {
+            lead.to_owned()
+        } else {
+            format!("{lead}...")
+        };
+        item.insert("title-short".into(), Value::String(short));
+    }
+    if purpose != Purpose::Cite {
+        item.insert(
+            "title".into(),
+            Value::String(format!("{}{rest}", lead.to_uppercase())),
+        );
     }
 }
 

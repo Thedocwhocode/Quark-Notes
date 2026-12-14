@@ -9,6 +9,38 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.95] - 2026-12-13
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **A tese sai em PDF no formato da ABNT.** "Exportar PDF", no alto do manuscrito, monta a tese inteira num PDF na pasta Downloads: capa, folha de rosto, ficha catalográfica, folha de aprovação, os elementos pré-textuais na ordem da norma, listas de ilustrações e de tabelas, sumário com as páginas, o texto, as referências, o glossário, os apêndices e os anexos. A página é A4, com margens de 3 e 2 cm, letra 12, entrelinha de 1,5 e o número da página no alto à direita a partir da parte textual. É como mandar o fichário à gráfica com a ficha de instruções da ABNT presa na capa: você escreve, ela encaderna.
+- **Os dados da capa num lugar só.** "Dados da tese" pede o tipo de trabalho (tese, dissertação ou TCC), autor, instituição, unidade, cidade, ano, natureza do trabalho, orientador e coorientador, banca, data da aprovação, palavras-chave em português e em inglês e o texto da ficha que a biblioteca fornece. "Fonte Arial em vez de Times" troca a letra do trabalho todo.
+- **Cada seção diz o que ela é.** Ao lado de cada seção do sumário, uma lista escolhe a parte que ela ocupa no PDF: errata, dedicatória, agradecimentos, epígrafe, resumo, abstract, lista de siglas, lista de símbolos, texto, glossário, apêndice ou anexo. O PDF põe cada uma no seu lugar, com o título que a norma pede, mesmo que o sumário esteja em outra ordem.
+- **Citações e referências juntas.** As marcas `.cite {chave}` do texto e a lista de referências saem da mesma passada pela base de referências, então "2021a" e "2021b" são os mesmos no texto e na lista.
+- **O que ficou de fora, você fica sabendo.** Depois de exportar, avisos dizem quantas imagens ficaram de fora, quais chaves de citação não têm referência ou são de mais de uma, se as referências não puderam ser formatadas e se a fonte pedida não estava no computador.
+
+#### Limites conhecidos
+
+- As imagens ainda não entram no PDF: no lugar de cada uma sai o aviso "Imagem não incluída nesta versão do PDF", com a descrição dela. Referências cruzadas a figuras, tabelas e equações e modelos próprios de cada instituição ficam para depois.
+- A letra é Times New Roman ou Arial, ou as parecidas e livres Liberation Serif e Liberation Sans, procuradas nas pastas de fontes do computador. Sem nenhuma delas, o PDF sai na Libertinus Serif, que vem com o app, e o aviso diz isso.
+- O PDF é montado num processo separado e trancado, sem acesso a arquivos nem à rede, com até 3 minutos para terminar.
+- Os dados da tese e a parte de cada seção viajam no próprio manuscrito, sem mudar o protocolo 22. Um aparelho ainda na v0.9.94 não mostra esses campos, mas também não os apaga.
+- O app passa a levar 2,8 MB de fontes de licença livre; a fonte de texto que vem com o compositor ficou de fora por causa da licença (veja `docs/AVISOS-DE-TERCEIROS.md`).
+
+### Adicionado
+
+- `crates/qn-tese` (novo): monta a fonte Typst da tese. `tree.rs` lê a árvore do Quarkdown de cada seção (`blocks_of`, `plain`, `split_title`: o "# Título" da nota vira o título da seção, sem duplicar) e junta os grupos de citação (`cite_groups`); `markup.rs` escapa texto e strings do Typst; `math.rs` converte LaTeX das fórmulas em matemática do Typst, com o que não reconhece saindo como texto; `abnt.rs` (`build`, `Details`, `Kind`, `Role`, `Section`, `families`) escreve as chamadas do modelo `abnt.typ`, feito do zero para o app. Testes de uma tese completa com cada parte no lugar, de uma tese vazia e de todo caractere imprimível e toda fórmula compilando.
+- `crates/qn-leitor`: `typeset` compõe o PDF no processo trancado (`Op::Typeset`, `TypesetError`), em `tipo.rs` (mundo fechado: sem arquivos nem pacotes) com as fontes que o app recebe e as de `fontes/` (`BUNDLED`), sob limites maiores de memória e tempo (`TYPESET_WALL`, 180 s); o filtro de chamadas do sistema passa a aceitar `mprotect` sem `PROT_EXEC`. Dependências novas `typst`, `typst-layout` e `typst-pdf` 0.15.1, sem a opção `fonts` do `typst-assets`.
+- `crates/qn-leitor/fontes/` (novo): Libertinus Serif, New Computer Modern Math e DejaVu Sans Mono, cópias sem alteração das do `typst-assets` 0.15.1, com o `NOTICE` desse pacote (`AVISOS-typst-assets.txt`) e um `LEIAME.md` com licenças e SHA-256. `tauri.conf.json` leva o aviso e o LEIAME para a pasta `licencas/fontes/` do app instalado.
+- `crates/qn-cite`: `document()` formata as marcas e a lista de referências num só passo do hayagriva (`Document`, `Purpose::Both`). Testes de letras de desempate iguais no texto e na lista.
+- `crates/qn-core`: `thesis.rs` (novo) com `ThesisDetails` (campos `t:<campo>` do manuscrito, conferidos por `check` com os limites `MAX_THESIS_FIELD`, `MAX_THESIS_NATURE`, `MAX_THESIS_FICHA`, `MAX_EXAMINERS`, `MAX_KEYWORDS` e `MAX_KEYWORD`), `Workspace::manuscript_thesis` e `thesis_citations`. `manuscript.rs`: operações `SetThesis` e `SetPart` (chave `s:<id>:part`), `part` e `thesis` na leitura do manuscrito.
+- Motor `qd-engine`: operação `tree`, que devolve a árvore de nós de um texto; `qn-engine-client`: `tree()`. `compat/serde_yaml` ganha `from_slice` e o lugar de um erro de leitura (`Error::location`), que o Typst pede.
+- Desktop: comando `manuscript_pdf` (`ThesisSaved` com o caminho, seções puladas, imagens de fora, chaves sem referência ou repetidas, erro de formatação e se a fonte foi achada); `thesis_fonts` procura os arquivos da família pelo nome, até `MAX_FONT_DEPTH` pastas abaixo, uma vez cada. Erros `thesis_failed` e `thesis_refused`. 1 teste de unidade e 1 em `src-tauri/tests/backend.rs` (PDF gerado, avisos, dados recusados, seção na lixeira).
+- Janela: `manuscript/Thesis.tsx` (diálogo "Dados da tese"); `model.ts` com `NO_THESIS`, `thesisForm`, `readThesis` (limpa quebras e caracteres de controle e aponta a lista que passou do limite), `setThesis` e `setPart`; `ManuscriptEditor.tsx` com "Exportar PDF", os avisos (`PdfNotices`) e a parte de cada seção. Frases nos quatro idiomas. Testes do modelo e do editor.
+- `docs/AVISOS-DE-TERCEIROS.md`: seção "Tese em PDF". `docs/LICENCAS.md` refeito.
+
 ## [v0.9.94] - 2026-12-13
 
 ### Em linguagem simples

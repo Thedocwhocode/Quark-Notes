@@ -3,7 +3,7 @@
 // versions renamed and removed, and a comparison folded for the screen.
 import { describe, expect, it } from "vitest";
 import type { ManuscriptSection, ManuscriptView } from "../lib/types";
-import { MAX_SECTIONS, addSections, applyOp, compareRows, needsReload, reached, readGoal, shiftDepth, shiftSection } from "./model";
+import { MAX_SECTIONS, NO_THESIS, addSections, readLines, readThesis, thesisForm, applyOp, compareRows, needsReload, reached, readGoal, shiftDepth, shiftSection } from "./model";
 
 const section = (id: string, words: number, extra: Partial<ManuscriptSection> = {}): ManuscriptSection => ({
   id,
@@ -13,6 +13,7 @@ const section = (id: string, words: number, extra: Partial<ManuscriptSection> = 
   title: id.toUpperCase(),
   words,
   state: "ready",
+  part: "texto",
   ...extra,
 });
 const view = (): ManuscriptView => ({
@@ -21,6 +22,7 @@ const view = (): ManuscriptView => ({
   words: 30,
   sections: [section("a", 10), section("b", 20), section("c", 5, { state: "trashed" })],
   versions: [],
+  thesis: NO_THESIS,
 });
 const ids = (v: ManuscriptView) => v.sections.map((s) => s.id);
 
@@ -78,7 +80,7 @@ describe("helpers", () => {
       { op: "addSection", id: "s1", note: "x", after: "c" },
       { op: "addSection", id: "s2", note: "y", after: "s1" },
     ]);
-    const empty: ManuscriptView = { title: "", goal: 0, words: 0, sections: [], versions: [] };
+    const empty: ManuscriptView = { title: "", goal: 0, words: 0, sections: [], versions: [], thesis: NO_THESIS };
     expect(addSections(empty, ["x"], next)).toEqual([{ op: "addSection", id: "s3", note: "x" }]);
     const full = { ...empty, sections: Array.from({ length: MAX_SECTIONS - 1 }, (_, i) => section(`f${i}`, 0)) };
     expect(addSections(full, ["x", "y"], next)).toHaveLength(1);
@@ -140,5 +142,37 @@ describe("compareRows", () => {
 
   it("gives nothing for nothing", () => {
     expect(compareRows([])).toEqual([]);
+  });
+
+  it("keeps the thesis details and a section's part as the vault will", () => {
+    const details = { ...NO_THESIS, author: "Ana Lima", keywords: ["sono"] };
+    expect(applyOp(view(), { op: "setThesis", details }).thesis).toEqual(details);
+    const parted = applyOp(view(), { op: "setPart", id: "b", part: "apendice" });
+    expect(parted.sections.map((s) => s.part)).toEqual(["texto", "apendice", "texto"]);
+  });
+
+  it("reads typed lists one item a line, keywords also by semicolons", () => {
+    expect(readLines(" a \n\n b\tc \n")).toEqual(["a", "b c"]);
+    expect(readLines("sono; memória\nvigília;;", true)).toEqual(["sono", "memória", "vigília"]);
+    expect(readLines("a;b")).toEqual(["a;b"]);
+  });
+
+  it("turns the thesis details into the dialog's text and back", () => {
+    const details = { ...NO_THESIS, kind: "tcc" as const, examiners: ["Bia", "Caio"], keywords: ["sono", "memória"], keywordsEn: ["sleep"] };
+    const form = thesisForm(details);
+    expect(form.examiners).toBe("Bia\nCaio");
+    expect(form.keywords).toBe("sono; memória");
+    expect(readThesis(form)).toEqual({ details, problem: null });
+  });
+
+  it("cleans the details typed and names the list the vault would refuse", () => {
+    const form = { ...thesisForm(NO_THESIS), city: " São\u0007Paulo ", ficha: "Lima, Ana\r\nTese.\t2026\n\n" };
+    expect(readThesis(form).details).toMatchObject({ city: "São Paulo", ficha: "Lima, Ana\nTese. 2026" });
+    const keywords = Array.from({ length: 13 }, (_, i) => `k${i}`).join(";");
+    expect(readThesis({ ...form, keywords }).problem).toBe("keywords");
+    expect(readThesis({ ...form, keywordsEn: "x".repeat(101) }).problem).toBe("keywordsEn");
+    expect(readThesis({ ...form, examiners: "y".repeat(301) }).problem).toBe("examiners");
+    // Astral characters count once, as the vault counts them.
+    expect(readThesis({ ...form, keywords: "😀".repeat(100) }).problem).toBeNull();
   });
 });

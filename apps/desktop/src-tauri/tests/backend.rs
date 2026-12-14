@@ -699,6 +699,63 @@ fn a_manuscript_reads_writes_chapters_and_saves_in_the_shape_the_window_reads() 
 }
 
 #[test]
+fn a_manuscript_goes_out_as_an_abnt_pdf_saying_what_it_left_out() {
+    let (tmp, b, n) = vault_with_note("manuscript");
+    let chapter = b
+        .manuscript_add_chapter(&n.id, "a", "Introdução", 1)
+        .unwrap();
+    b.set_note_text(
+        &chapter.id,
+        "# Introdução\n\nO sono importa .cite {lima2021}.\n\n![Gráfico](grafico.png)\n",
+    )
+    .unwrap();
+    let appendix = b
+        .manuscript_add_chapter(&n.id, "b", "Questionário", 1)
+        .unwrap();
+    b.set_note_text(&appendix.id, "# Questionário\n\nPergunta 1.\n")
+        .unwrap();
+    let ops: Vec<qn_core::ManuscriptOp> = serde_json::from_value(serde_json::json!([
+        {"op": "setTitle", "title": "Tese do sono"},
+        {"op": "setPart", "id": "b", "part": "apendice"},
+        {"op": "setThesis", "details": {"author": "Ana Lima", "city": "São Paulo", "year": "2026",
+            "examiners": ["Profa. Bia Reis"], "keywords": ["sono"]}},
+    ]))
+    .unwrap();
+    b.manuscript_apply(&n.id, ops).unwrap();
+    let view = serde_json::to_value(b.manuscript_read(&n.id).unwrap()).unwrap();
+    assert_eq!(view["sections"][1]["part"], "apendice");
+    assert_eq!(view["thesis"]["author"], "Ana Lima");
+    assert_eq!(view["thesis"]["examiners"][0], "Profa. Bia Reis");
+
+    let out = tmp.path().join("saida");
+    std::fs::create_dir(&out).unwrap();
+    let saved = serde_json::to_value(b.manuscript_pdf(&out, &n.id).unwrap()).unwrap();
+    let path = saved["path"].as_str().unwrap();
+    assert!(path.ends_with(".pdf"), "{path}");
+    assert!(std::fs::read(path).unwrap().starts_with(b"%PDF-"));
+    // The image stays out, and the key no reference has is named.
+    assert_eq!(saved["imagesLeftOut"], 1);
+    assert_eq!(saved["unknownKeys"], serde_json::json!(["lima2021"]));
+    assert_eq!(saved["sharedKeys"], serde_json::json!([]));
+    assert_eq!(saved["skipped"], 0);
+    assert!(saved["fontFound"].is_boolean());
+
+    // A thesis detail the PDF could not take is refused before it is kept.
+    let bad: Vec<qn_core::ManuscriptOp> = serde_json::from_value(serde_json::json!([
+        {"op": "setThesis", "details": {"author": "Ana\nLima"}},
+    ]))
+    .unwrap();
+    assert_eq!(
+        b.manuscript_apply(&n.id, bad).unwrap_err().code,
+        "invalid_input"
+    );
+    // A chapter in the trash is left out and counted.
+    b.trash_note(&appendix.id).unwrap();
+    let again = serde_json::to_value(b.manuscript_pdf(&out, &n.id).unwrap()).unwrap();
+    assert_eq!(again["skipped"], 1);
+}
+
+#[test]
 fn a_manuscript_version_is_kept_compared_and_saved_in_the_shape_the_window_reads() {
     let (tmp, b, n) = vault_with_note("manuscript");
     let chapter = b.manuscript_add_chapter(&n.id, "a", "Sono", 1).unwrap();

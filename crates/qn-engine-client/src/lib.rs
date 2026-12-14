@@ -66,6 +66,16 @@ pub struct Rendered {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+/// A document as the engine reads it, before it is laid out as HTML: its
+/// nodes (each `{"t": kind, "c": fields}`), the metadata of its header and
+/// what the engine found wrong. The thesis PDF is written from the nodes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Tree {
+    pub nodes: Value,
+    pub meta: Value,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FunctionInfo {
     pub name: String,
@@ -222,6 +232,16 @@ impl EngineClient {
         let mut msg =
             serde_json::to_value(req).map_err(|e| EngineError::Protocol(e.to_string()))?;
         msg["op"] = json!("render");
+        let v = self.call(msg)?;
+        serde_json::from_value(v).map_err(|e| EngineError::Protocol(e.to_string()))
+    }
+
+    /// Asks the engine for a document's tree (the "tree" op), with the
+    /// same request a render takes.
+    pub fn tree(&self, req: &RenderRequest) -> Result<Tree> {
+        let mut msg =
+            serde_json::to_value(req).map_err(|e| EngineError::Protocol(e.to_string()))?;
+        msg["op"] = json!("tree");
         let v = self.call(msg)?;
         serde_json::from_value(v).map_err(|e| EngineError::Protocol(e.to_string()))
     }

@@ -3,7 +3,10 @@
 
 use crate::ast::{Align, Span};
 
-#[derive(Debug, Clone, PartialEq)]
+/// Serialized for the `tree` operation as `{"t": "Variant", "c": ...}`;
+/// source spans are left out (the caller has no use for byte offsets).
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(tag = "t", content = "c")]
 pub enum Node {
     Heading {
         level: u8,
@@ -11,10 +14,12 @@ pub enum Node {
         id: Option<String>,
         numbered: bool,
         number: Option<String>,
+        #[serde(skip)]
         src: Option<Span>,
     },
     Para {
         content: Vec<Node>,
+        #[serde(skip)]
         src: Option<Span>,
     },
     Text(String),
@@ -28,6 +33,7 @@ pub enum Node {
         caption: Option<Vec<Node>>,
         id: Option<String>,
         number: Option<String>,
+        #[serde(skip)]
         src: Option<Span>,
     },
     MathInline(String),
@@ -35,6 +41,7 @@ pub enum Node {
         tex: String,
         id: Option<String>,
         number: Option<String>,
+        #[serde(skip)]
         src: Option<Span>,
     },
     Link {
@@ -54,6 +61,7 @@ pub enum Node {
         caption: Option<Vec<Node>>,
         id: Option<String>,
         number: Option<String>,
+        #[serde(skip)]
         src: Option<Span>,
     },
     Table {
@@ -63,6 +71,7 @@ pub enum Node {
         caption: Option<Vec<Node>>,
         id: Option<String>,
         number: Option<String>,
+        #[serde(skip)]
         src: Option<Span>,
     },
     List {
@@ -70,10 +79,12 @@ pub enum Node {
         start: u64,
         tight: bool,
         items: Vec<Item>,
+        #[serde(skip)]
         src: Option<Span>,
     },
     Quote {
         children: Vec<Node>,
+        #[serde(skip)]
         src: Option<Span>,
     },
     Rule,
@@ -87,6 +98,7 @@ pub enum Node {
         style: String,
         attrs: Vec<(&'static str, String)>,
         children: Vec<Node>,
+        #[serde(skip)]
         src: Option<Span>,
     },
     Ref(String),
@@ -109,7 +121,7 @@ pub enum Node {
     Fragment(Vec<Node>),
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Item {
     pub checked: Option<bool>,
     pub children: Vec<Node>,

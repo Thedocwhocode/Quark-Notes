@@ -42,6 +42,22 @@ fn renders_and_lists_functions() {
 }
 
 #[test]
+fn the_tree_gives_the_nodes_the_thesis_is_written_from() {
+    let e = EngineClient::new(engine_path());
+    let out = e
+        .tree(&RenderRequest {
+            source: "# Introdução\n\nComo diz .cite {silva2020}.".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let nodes = out.nodes.as_array().expect("a list of nodes");
+    assert_eq!(nodes[0]["t"], "Heading");
+    assert_eq!(nodes[0]["c"]["level"], 1);
+    assert!(out.nodes.to_string().contains("\"Cite\""));
+    assert!(out.diagnostics.is_empty());
+}
+
+#[test]
 fn diagnostics_and_files_pass_through() {
     let e = EngineClient::new(engine_path());
     let mut req = RenderRequest {

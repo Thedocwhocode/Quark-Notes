@@ -2,10 +2,11 @@
 //! file, giving the same answers as reading in process, and nothing at all
 //! when it fails, is killed or answers garbage.
 
+use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use qn_leitor::{Limits, Reader};
+use qn_leitor::{Limits, Reader, TypesetError};
 
 /// The reader program cargo built for these tests.
 fn reader() -> Reader {
@@ -152,4 +153,57 @@ fn a_program_that_is_no_reader_or_is_missing_gives_nothing() {
     let missing = Reader::new(PathBuf::from("/nao/existe/qn-leitor"));
     assert_eq!(missing.try_first_pages_texts(&file, 3, 10_000), None);
     assert!(missing.first_pages_texts(&file, 3, 10_000).is_empty());
+}
+
+/// A source that uses what a thesis does: numbered headings, an outline
+/// with page numbers, pt-BR hyphenation, an equation and many pages.
+fn thesis_source() -> String {
+    let mut source = String::from(
+        "#set page(paper: \"a4\", margin: (top: 3cm, left: 3cm, right: 2cm, bottom: 2cm))\n\
+         #set text(lang: \"pt\", region: \"br\", size: 12pt)\n\
+         #set par(justify: true)\n#set heading(numbering: \"1.1\")\n\
+         #outline(title: [SUMÁRIO])\n",
+    );
+    for chapter in 1..=12 {
+        let _ = writeln!(
+            source,
+            "#pagebreak(weak: true)\n= Capítulo {chapter}\n$ x^2 + y^2 = z^2 $\n#lorem(400)"
+        );
+    }
+    source
+}
+
+#[test]
+fn the_typesetter_lays_out_a_thesis_inside_the_locked_child() {
+    // On Linux this runs under seccomp and Landlock: Typst must lay out the
+    // whole document on one thread, with no file, socket or new process.
+    let pdf = reader().typeset(&thesis_source(), &[]).expect("pdf");
+    assert!(pdf.starts_with(b"%PDF-"));
+    // Every page holds text, so the pages with text are all the pages.
+    let pages = qn_cite::first_pages_texts(&pdf, 1000, usize::MAX).len();
+    assert!(pages >= 13, "only {pages} pages");
+}
+
+#[test]
+fn the_typesetter_reports_what_typst_refuses_and_fails_without_crashing_the_app() {
+    match reader().typeset("#image(\"/etc/hostname\")", &[]) {
+        Err(TypesetError::Refused(message)) => assert!(!message.is_empty()),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+    // A source that would loop for hours is stopped by the clock (Typst
+    // stops a `while` itself, so this loops over long arrays instead).
+    let hurried = reader().with_limits(Limits {
+        cpu_secs: 2,
+        wall: Duration::from_secs(5),
+        ..Limits::for_typesetting(0)
+    });
+    assert_eq!(
+        hurried.typeset(
+            "#for i in range(100000) { for j in range(100000) { } }",
+            &[]
+        ),
+        Err(TypesetError::Failed)
+    );
+    let echo = Reader::new(PathBuf::from("/bin/echo"));
+    assert_eq!(echo.typeset("Olá", &[]), Err(TypesetError::Failed));
 }

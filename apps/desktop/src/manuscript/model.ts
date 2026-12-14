@@ -11,7 +11,7 @@
 // Analogy: the ring binder of a thesis. These functions are the assistant
 // who moves the tabbed dividers and pencils the page targets on them; the
 // binder itself (the vault) counts the pages again before it closes.
-import type { CompareParagraph, ManuscriptOp, ManuscriptSection, ManuscriptView } from "../lib/types";
+import type { CompareParagraph, ManuscriptOp, ManuscriptSection, ManuscriptView, ThesisDetails } from "../lib/types";
 import { dropped, moved, placed, shifted } from "../lib/placed";
 
 /** Limits the vault keeps (same values as in manuscript.rs). */
@@ -22,6 +22,14 @@ export const MAX_WORD_GOAL = 10_000_000;
 /** Versions a manuscript keeps, and the longest name of one. */
 export const MAX_VERSIONS = 50;
 export const MAX_VERSION_NAME = 120;
+/** Thesis details the vault takes (same values as in thesis.rs): one-line
+ * fields, the nature line, the catalogue card, the board and keywords. */
+export const MAX_THESIS_FIELD = 300;
+export const MAX_THESIS_NATURE = 1_000;
+export const MAX_THESIS_FICHA = 3_000;
+export const MAX_EXAMINERS = 10;
+export const MAX_KEYWORDS = 12;
+export const MAX_KEYWORD = 100;
 
 /** The words of the sections the vault can read, as it counts the whole. */
 function totalWords(sections: ManuscriptSection[]): number {
@@ -30,7 +38,7 @@ function totalWords(sections: ManuscriptSection[]): number {
 
 /** A section for note `note` before the vault has read the note. */
 function newSection(id: string, note: string, depth: number): ManuscriptSection {
-  return { id, note, depth, goal: 0, title: "", words: 0, state: "ready" };
+  return { id, note, depth, goal: 0, title: "", words: 0, state: "ready", part: "texto" };
 }
 
 /** The manuscript after one change, as the vault will keep it. */
@@ -60,6 +68,10 @@ export function applyOp(v: ManuscriptView, op: ManuscriptOp): ManuscriptView {
       return { ...v, versions: v.versions.map((x) => (x.id === op.id ? { ...x, name: op.name } : x)) };
     case "removeVersion":
       return { ...v, versions: v.versions.filter((x) => x.id !== op.id) };
+    case "setThesis":
+      return { ...v, thesis: op.details };
+    case "setPart":
+      return edit(op.id, (s) => ({ ...s, part: op.part }));
   }
 }
 
@@ -100,6 +112,99 @@ export function addSections(v: ManuscriptView, notes: string[], newId: () => str
     after = id;
   }
   return ops;
+}
+
+/** A manuscript without thesis details, as the vault reads one. */
+export const NO_THESIS: ThesisDetails = {
+  kind: "",
+  subtitle: "",
+  author: "",
+  institution: "",
+  unit: "",
+  city: "",
+  year: "",
+  nature: "",
+  advisor: "",
+  coadvisor: "",
+  examiners: [],
+  approvalDate: "",
+  keywords: [],
+  keywordsEn: [],
+  sans: false,
+  ficha: "",
+};
+
+/** The thesis details as typed in their dialog: every field as text, the
+ * board one examiner a line and the keywords separated by semicolons (or
+ * lines), as they are printed. */
+export type ThesisForm = Omit<ThesisDetails, "examiners" | "keywords" | "keywordsEn"> & {
+  examiners: string;
+  keywords: string;
+  keywordsEn: string;
+};
+
+/** The one-line fields, in the order the dialog shows them. */
+export const THESIS_LINES = [
+  "subtitle",
+  "author",
+  "institution",
+  "unit",
+  "city",
+  "year",
+  "nature",
+  "advisor",
+  "coadvisor",
+  "approvalDate",
+] as const satisfies readonly (keyof ThesisDetails)[];
+
+/** Which list the vault would refuse, for the dialog to name it. */
+export type ThesisProblem = "examiners" | "keywords" | "keywordsEn";
+
+/** The dialog's text for `d`. */
+export function thesisForm(d: ThesisDetails): ThesisForm {
+  return { ...d, examiners: d.examiners.join("\n"), keywords: d.keywords.join("; "), keywordsEn: d.keywordsEn.join("; ") };
+}
+
+/** Characters as the vault counts them (code points, not UTF-16 units). */
+const chars = (s: string) => [...s].length;
+
+/** A one-line field as the vault takes it: tabs and other control
+ * characters (a pasted line break) become spaces, ends trimmed. */
+function oneLine(s: string): string {
+  return s.replace(/\p{Cc}+/gu, " ").trim();
+}
+
+/** A list typed one item a line (the board, the keywords) as the vault
+ * keeps it: each item made one line and trimmed, blank ones dropped.
+ * Keywords may also be separated by semicolons, as they are printed. */
+export function readLines(text: string, semicolons = false): string[] {
+  const parts = semicolons ? text.split(/[\n;]/u) : text.split("\n");
+  return parts.map(oneLine).filter((p) => p !== "");
+}
+
+/** The details typed in `f` as the vault will keep them, and the list it
+ * would refuse (too many items, or one too long), if any. The one-line
+ * fields cannot be too long: their fields stop at the vault's limit. */
+export function readThesis(f: ThesisForm): { details: ThesisDetails; problem: ThesisProblem | null } {
+  const details: ThesisDetails = {
+    ...f,
+    examiners: readLines(f.examiners),
+    keywords: readLines(f.keywords, true),
+    keywordsEn: readLines(f.keywordsEn, true),
+    // The catalogue card keeps its lines; any other control character
+    // (a tab, a carriage return) becomes a space.
+    ficha: f.ficha.replace(/\r\n?/gu, "\n").replace(/[^\P{Cc}\n]/gu, " ").trimEnd(),
+  };
+  for (const key of THESIS_LINES) details[key] = oneLine(f[key]);
+  const over = (list: string[], most: number, longest: number) => list.length > most || list.some((x) => chars(x) > longest);
+  const problem: ThesisProblem | null = over(details.examiners, MAX_EXAMINERS, MAX_THESIS_FIELD)
+    ? "examiners"
+    : over(details.keywords, MAX_KEYWORDS, MAX_KEYWORD)
+      ? "keywords"
+      : over(details.keywordsEn, MAX_KEYWORDS, MAX_KEYWORD)
+        ? "keywordsEn"
+        : null;
+  return { details, problem };
 }
 
 /** A word goal as typed: a whole number from 0 (no goal) to

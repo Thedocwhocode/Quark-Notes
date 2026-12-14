@@ -22,6 +22,7 @@ import type {
   ManuscriptOp,
   ManuscriptSaved,
   ManuscriptView,
+  ThesisSaved,
   VersionSaved,
   Comparison,
   MatrixFormat,
@@ -537,6 +538,9 @@ export const api = {
    * together now or, with `version`, the text that version keeps. */
   manuscriptSave: (id: string, version?: string) =>
     invoke<ManuscriptSaved>("manuscript_save", { id, version: version ?? null }),
+  /** Saves manuscript `id` as a thesis PDF laid out by the ABNT rules in the
+   * Downloads folder (phase 17, deliverable 2); says where and what it left out. */
+  manuscriptPdf: (id: string) => invoke<ThesisSaved>("manuscript_pdf", { id }),
   /** Keeps the text manuscript `id` puts together now as version `version`
    * named `name` (phase 17, deliverable 1b). */
   manuscriptSaveVersion: (id: string, version: string, name: string) =>

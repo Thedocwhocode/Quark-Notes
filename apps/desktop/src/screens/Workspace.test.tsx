@@ -9,6 +9,7 @@ import { findDialog } from "../test/dialog";
 import { findLabelled } from "../test/labelled";
 import { fakeApi, off } from "../test/app";
 import { ready } from "../test/askStatus";
+import { NO_THESIS } from "../manuscript/model";
 
 // pdf.js can't draw in the test window: the reader gets a three-page file.
 vi.mock("../pdf/engine", () => ({
@@ -308,8 +309,9 @@ describe("a manuscript open while one of its chapters is trashed", () => {
         title: "Tese",
         goal: 0,
         words: 3,
-        sections: [{ ...section, state: listed.includes(chapter) ? "ready" : "trashed" }],
+        sections: [{ ...section, state: listed.includes(chapter) ? "ready" : "trashed", part: "texto" }],
         versions: [],
+        thesis: NO_THESIS,
       }),
     );
     const trashNote = vi.fn((id: string) => {

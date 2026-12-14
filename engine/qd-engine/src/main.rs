@@ -4,7 +4,7 @@
 use std::io::{self, BufRead, Write};
 use std::panic::{self, AssertUnwindSafe};
 
-use qd_engine::{render, stdlib, RenderRequest, PROTOCOL_VERSION};
+use qd_engine::{render, stdlib, tree, RenderRequest, PROTOCOL_VERSION};
 use serde_json::{json, Value};
 
 fn handle(line: &str) -> Value {
@@ -29,21 +29,34 @@ fn handle(line: &str) -> Value {
             "license": "GPL-3.0-only",
         }),
         "functions" => json!({ "id": id, "ok": true, "functions": stdlib::catalog() }),
-        "render" => {
+        "render" | "tree" => {
             let r: RenderRequest = match serde_json::from_value(req.clone()) {
                 Ok(r) => r,
                 Err(e) => {
                     return json!({ "id": id, "ok": false, "error": format!("invalid render request: {e}") })
                 }
             };
-            match panic::catch_unwind(AssertUnwindSafe(|| render(&r))) {
-                Ok(out) => json!({
-                    "id": id, "ok": true,
-                    "html": out.html, "css": out.css, "meta": out.meta,
-                    "outline": out.outline, "diagnostics": out.diagnostics,
-                }),
-                Err(_) => json!({ "id": id, "ok": false, "error": "internal engine error" }),
-            }
+            let tree_asked = req.get("op").and_then(Value::as_str) == Some("tree");
+            let answer = panic::catch_unwind(AssertUnwindSafe(|| {
+                if tree_asked {
+                    let out = tree(&r);
+                    json!({
+                        "id": id, "ok": true,
+                        "nodes": out.nodes, "meta": out.meta,
+                        "diagnostics": out.diagnostics,
+                    })
+                } else {
+                    let out = render(&r);
+                    json!({
+                        "id": id, "ok": true,
+                        "html": out.html, "css": out.css, "meta": out.meta,
+                        "outline": out.outline, "diagnostics": out.diagnostics,
+                    })
+                }
+            }));
+            answer.unwrap_or_else(
+                |_| json!({ "id": id, "ok": false, "error": "internal engine error" }),
+            )
         }
         other => json!({ "id": id, "ok": false, "error": format!("unknown op '{other}'") }),
     }
