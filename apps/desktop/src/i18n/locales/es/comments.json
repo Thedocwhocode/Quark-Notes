@@ -28,5 +28,17 @@
   "resolve": "Resolver",
   "reopen": "Reabrir",
   "show_words": "Mostrar en el texto: {{quote}}",
-  "words_gone": "El fragmento seleccionado se borró; selecciona otro."
+  "words_gone": "El fragmento seleccionado se borró; selecciona otro.",
+  "suggest_switch": "Sugerir otras palabras para el fragmento",
+  "suggest_label": "Texto sugerido en lugar del fragmento",
+  "suggest_hint": "Déjelo vacío para sugerir borrar el fragmento.",
+  "suggest": "Sugerir",
+  "suggests": "sugiere",
+  "delete_words": "Borrar el fragmento",
+  "accepted": "Aceptada",
+  "rejected": "Rechazada",
+  "accept": "Aceptar",
+  "reject": "Rechazar",
+  "take_back": "Retirar",
+  "clear": "Quitar de la lista"
 }

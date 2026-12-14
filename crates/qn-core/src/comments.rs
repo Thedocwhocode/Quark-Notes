@@ -36,6 +36,9 @@ use std::collections::{HashMap, HashSet};
 
 use crate::doc::{Anchor, Placing};
 use crate::keyed::prelude::*;
+use crate::suggestions::{
+    Acceptance, NoteSuggestion, SuggestionOp, Suggestions, is_suggestion_key,
+};
 
 /// Most comments (threads and replies, removed ones included) one note
 /// keeps: every device that syncs the note holds them all.
@@ -84,6 +87,25 @@ pub enum CommentOp {
     Remove { id: String },
     /// The name this vault goes by in the note's comments.
     SetName { name: String },
+    /// Proposes `text` in place of the text `from..to` (UTF-16 offsets into
+    /// the text at the version the editor shows, as for `Comment`): a
+    /// suggested change (see [`crate::suggestions`]).
+    Suggest {
+        id: String,
+        from: usize,
+        to: usize,
+        text: String,
+        #[serde(default)]
+        seen: Option<String>,
+    },
+    /// Accepts suggestion `id`: the text takes its words in the same
+    /// change. One per save.
+    Accept { id: String },
+    /// Turns suggestion `id` down.
+    Reject { id: String },
+    /// Takes suggestion `id` out of the list (see
+    /// [`crate::suggestions`] for who may).
+    Dismiss { id: String },
 }
 
 /// Where a thread's words stand in the text the editor shows.
@@ -138,6 +160,8 @@ pub struct CommentsView {
     pub my_name: String,
     /// The threads in reading order; those without a place last.
     pub threads: Vec<CommentThread>,
+    /// The suggested changes, in the same order.
+    pub suggestions: Vec<NoteSuggestion>,
     /// The text version the offsets are for: the one the editor shows.
     /// After a change made while the editor showed the newest text, the
     /// version that change made: the same text, which the editor can then
@@ -147,6 +171,10 @@ pub struct CommentsView {
     /// it: the lists above are empty, and the window reads them again
     /// instead of showing them (the change is not to be offered again).
     pub unread: bool,
+    /// The change accepted a suggestion, so the text changed too: the
+    /// editor reads it again (the places above are still in the text it
+    /// shows).
+    pub text_changed: bool,
 }
 
 /// One stored comment, as read from the map.
@@ -355,6 +383,13 @@ impl Model {
             // A new thread is checked as `Checked::Comment`, its pin first
             // worked out from the text (see `Workspace::comments_apply`).
             Checked::Other(CommentOp::Comment { .. }) => return refuse("unpinned thread"),
+            // Suggestions are checked by their own rules (`Suggestions`).
+            Checked::Other(
+                CommentOp::Suggest { .. }
+                | CommentOp::Accept { .. }
+                | CommentOp::Reject { .. }
+                | CommentOp::Dismiss { .. },
+            ) => return refuse("not a comment"),
         }
         Ok(())
     }
@@ -471,6 +506,35 @@ fn is_comment_key(key: &str) -> bool {
     key.starts_with("rc:") || key.starts_with("rn:")
 }
 
+/// Whether element `key` belongs to the comments or the suggestions, read
+/// together (they share the names).
+fn is_review_key(key: &str) -> bool {
+    is_comment_key(key) || is_suggestion_key(key)
+}
+
+/// Where a pin falls, as the window shows it: the words' offsets and
+/// whether they are there.
+fn spot(placing: Placing) -> (usize, usize, CommentPlace) {
+    match placing {
+        Placing::At(a) if a.gone => (a.from, a.from, CommentPlace::Gone),
+        Placing::At(a) => (a.from, a.to, CommentPlace::Here),
+        Placing::Later => (0, 0, CommentPlace::Later),
+        Placing::Unknown => (0, 0, CommentPlace::Lost),
+    }
+}
+
+/// The order the panel lists pinned items in: by where their words
+/// stand, those without a place last, the id breaking ties.
+fn reading_order(
+    place: CommentPlace,
+    from: usize,
+    to: usize,
+    id: &str,
+) -> (bool, usize, usize, &str) {
+    let unplaced = matches!(place, CommentPlace::Later | CommentPlace::Lost);
+    (unplaced, from, to, id)
+}
+
 impl Workspace {
     /// This vault's author id in comments and suggestions, the same in
     /// every note.
@@ -485,7 +549,9 @@ impl Workspace {
         self.ensure_kind(id, NoteKind::Doc)?;
         let me = self.author();
         let doc = self.doc(id)?;
-        let model = Model::read(&doc.canvas_elements_where(is_comment_key));
+        let elements = doc.canvas_elements_where(is_review_key);
+        let model = Model::read(&elements);
+        let suggestions = Suggestions::read(&elements);
         // Each thread's replies, gathered in one pass over the comments.
         let mut replies: HashMap<&str, Vec<(&String, &Stored)>> = HashMap::new();
         for (rid, r) in &model.comments {
@@ -498,18 +564,20 @@ impl Workspace {
             .iter()
             .filter_map(|(tid, c)| Some((tid, c, c.anchor?)))
             .collect();
-        let anchors: Vec<Anchor> = pinned.iter().map(|(_, _, a)| *a).collect();
-        let places = doc.anchored_at(at, &anchors)?;
+        let suggested = suggestions.pinned();
+        // Threads and suggestions placed together: one copy of the note
+        // at the editor's version for all.
+        let anchors: Vec<Anchor> = pinned
+            .iter()
+            .map(|(_, _, a)| *a)
+            .chain(suggested.iter().map(|(_, a)| *a))
+            .collect();
+        let mut places = doc.anchored_at(at, &anchors)?.into_iter();
         let mut threads: Vec<CommentThread> = pinned
             .into_iter()
-            .zip(places)
+            .zip(places.by_ref())
             .map(|((tid, c, _), placing)| {
-                let (from, to, place) = match placing {
-                    Placing::At(a) if a.gone => (a.from, a.from, CommentPlace::Gone),
-                    Placing::At(a) => (a.from, a.to, CommentPlace::Here),
-                    Placing::Later => (0, 0, CommentPlace::Later),
-                    Placing::Unknown => (0, 0, CommentPlace::Lost),
-                };
+                let (from, to, place) = spot(placing);
                 let mut answers = replies.remove(tid.as_str()).unwrap_or_default();
                 answers.sort_by(|a, b| (a.1.at, a.0).cmp(&(b.1.at, b.0)));
                 let mut comments = vec![model.shown(tid, c, &me)];
@@ -526,15 +594,27 @@ impl Workspace {
             })
             .collect();
         threads.sort_by(|a, b| {
-            let unplaced =
-                |t: &CommentThread| matches!(t.place, CommentPlace::Later | CommentPlace::Lost);
-            (unplaced(a), a.from, a.to, &a.id).cmp(&(unplaced(b), b.from, b.to, &b.id))
+            reading_order(a.place, a.from, a.to, &a.id)
+                .cmp(&reading_order(b.place, b.from, b.to, &b.id))
+        });
+        let mut suggestions: Vec<NoteSuggestion> = suggested
+            .into_iter()
+            .zip(places)
+            .filter_map(|((sid, _), placing)| {
+                suggestions.shown(sid, spot(placing), &model.names, &me)
+            })
+            .collect();
+        suggestions.sort_by(|a, b| {
+            reading_order(a.place, a.from, a.to, &a.id)
+                .cmp(&reading_order(b.place, b.from, b.to, &b.id))
         });
         Ok(CommentsView {
             my_name: model.names.get(&me).cloned().unwrap_or_default(),
             threads,
+            suggestions,
             version: at.to_owned(),
             unread: false,
+            text_changed: false,
         })
     }
 
@@ -559,45 +639,82 @@ impl Workspace {
         let now = crate::now_ms();
         let doc = self.doc(id)?;
         let current = doc.is_current(at)?;
-        let mut model = Model::read(&doc.canvas_elements_where(is_comment_key));
+        let elements = doc.canvas_elements_where(is_review_key);
+        let mut model = Model::read(&elements);
+        let mut suggestions = Suggestions::read(&elements);
         let mut edits = Edits::new();
         model.bury_orphans(&mut edits);
-        // Every new thread's words, read in the editor's text at once.
+        // Every new thread's and suggestion's words, read in the editor's
+        // text at once.
         let stretches: Vec<(usize, usize, Option<&str>)> = ops
             .iter()
             .filter_map(|op| match op {
-                CommentOp::Comment { from, to, seen, .. } => Some((*from, *to, seen.as_deref())),
+                CommentOp::Comment { from, to, seen, .. }
+                | CommentOp::Suggest { from, to, seen, .. } => Some((*from, *to, seen.as_deref())),
                 _ => None,
             })
             .collect();
         let mut pins = doc.anchors(at, &stretches)?.into_iter();
+        let mut pin = || {
+            pins.next()
+                .ok_or_else(|| CoreError::Invalid("comments: unpinned words".into()))
+        };
+        let mut acceptance: Option<Acceptance> = None;
         for op in ops {
-            let op = match op {
+            let suggestion = match op {
                 CommentOp::Comment { id, text, .. } => {
-                    let (anchor, quote) = pins
-                        .next()
-                        .ok_or_else(|| CoreError::Invalid("comments: unpinned thread".into()))?;
-                    Checked::Comment {
+                    let (anchor, quote) = pin()?;
+                    let thread = Checked::Comment {
+                        id,
+                        anchor,
+                        quote,
+                        text,
+                    };
+                    model.check(thread, &me, now, &mut edits)?;
+                    continue;
+                }
+                CommentOp::Suggest { id, text, .. } => {
+                    let (anchor, quote) = pin()?;
+                    let text = crate::doc::plain_breaks(&text).into_owned();
+                    SuggestionOp::Suggest {
                         id,
                         anchor,
                         quote,
                         text,
                     }
                 }
-                other => Checked::Other(other),
+                CommentOp::Accept { id } => SuggestionOp::Accept(id),
+                CommentOp::Reject { id } => SuggestionOp::Reject(id),
+                CommentOp::Dismiss { id } => SuggestionOp::Dismiss(id),
+                other => {
+                    model.check(Checked::Other(other), &me, now, &mut edits)?;
+                    continue;
+                }
             };
-            model.check(op, &me, now, &mut edits)?;
+            if let Some(accepted) = suggestions.check(suggestion, &me, now, &mut edits)? {
+                if acceptance.is_some() {
+                    return Err(CoreError::Invalid(
+                        "suggestions: one acceptance per change".into(),
+                    ));
+                }
+                acceptance = Some(accepted);
+            }
         }
-        let update = self.edits_update(id, edits)?;
+        let text_changed = acceptance.is_some();
+        let update = match acceptance {
+            Some(accepted) => self.accept_update(id, &accepted, edits)?,
+            None => self.edits_update(id, edits)?,
+        };
         // Once stored, the change counts as done: a title that could not be
         // remade stays owed, and a reading back that fails is reported as
         // unread, never as a refused change the window would send again.
         self.after_change_kept(id, update)?;
         // The editor showed the newest text: this change touched only the
         // comments, so the version it made has that same text, and reading
-        // there needs no copy of the note at an older version.
+        // there needs no copy of the note at an older version. An accepted
+        // suggestion changed the text: read in the one the editor shows.
         let shown = match self.doc(id) {
-            Ok(doc) if current => doc.version_token(),
+            Ok(doc) if current && !text_changed => doc.version_token(),
             _ => at.to_owned(),
         };
         let read = self.comments_read(id, &shown);
@@ -607,12 +724,16 @@ impl Workspace {
         } else {
             read
         };
-        Ok(read.unwrap_or_else(|_| CommentsView {
+        let mut view = read.unwrap_or_else(|_| CommentsView {
             my_name: String::new(),
             threads: Vec::new(),
+            suggestions: Vec::new(),
             version: shown,
             unread: true,
-        }))
+            text_changed: false,
+        });
+        view.text_changed = text_changed;
+        Ok(view)
     }
 
     /// Writes for good the removal of the replies whose thread another

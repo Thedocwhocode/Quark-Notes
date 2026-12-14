@@ -27,5 +27,17 @@
   "resolve": "解决",
   "reopen": "重新打开",
   "show_words": "在正文中显示：{{quote}}",
-  "words_gone": "选中的文字已被删除，请重新选择。"
+  "words_gone": "选中的文字已被删除，请重新选择。",
+  "suggest_switch": "为这段文字建议其他措辞",
+  "suggest_label": "建议替换这段文字的内容",
+  "suggest_hint": "留空表示建议删除这段文字。",
+  "suggest": "建议",
+  "suggests": "建议",
+  "delete_words": "删除这段文字",
+  "accepted": "已接受",
+  "rejected": "已拒绝",
+  "accept": "接受",
+  "reject": "拒绝",
+  "take_back": "撤回",
+  "clear": "从列表移除"
 }

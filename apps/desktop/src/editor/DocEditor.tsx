@@ -185,6 +185,10 @@ export function DocEditor({
   // the text now shown.
   const [textRead, setTextRead] = useState(0);
   const textWasRead = useCallback(() => setTextRead((n) => n + 1), []);
+  // How many suggestions accepted here changed the text: the editor reads
+  // the note again on each, as it does for another device's change.
+  const [accepted, setAccepted] = useState(0);
+  const textChanged = useCallback(() => setAccepted((n) => n + 1), []);
   // A refused edit locks the editor until the note is read again.
   const recovery = useTextRecovery(
     () => api.readNote(noteId),
@@ -355,7 +359,7 @@ export function DocEditor({
   // message took its place meanwhile.
   const syncFailure = useRef<string | null>(null);
   useRemoteText(
-    remoteVersion,
+    remoteVersion + accepted,
     () => api.readNote(noteId),
     viewRef,
     queueRef,
@@ -531,6 +535,7 @@ export function DocEditor({
             flush={afterFlush}
             ask={commentAsk}
             onWritten={textWasRead}
+            onTextChanged={textChanged}
             onClose={() => setCommenting(false)}
             onError={setError}
           />

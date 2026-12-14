@@ -854,6 +854,10 @@ impl Workspace {
         if old.contains('\r') && self.is_writable(id)? {
             self.set_note_text(id, &old)?;
         }
+        // A suggestion accepted on two devices at once: one copy of its
+        // words goes (see `crate::suggestions`). The editor reads the note
+        // again whenever another device's change arrives, so here.
+        self.drop_double_accepts(id)?;
         let row = self.store.note(id)?;
         let doc = self.doc(id)?;
         let (body, version) = (doc.text(), doc.version_token());
@@ -971,9 +975,7 @@ impl Workspace {
         removes: &[String],
     ) -> Result<Option<Vec<u8>>> {
         self.ensure_writable(id)?;
-        for (_, json) in puts {
-            serde_json::from_str::<serde_json::Value>(json)?;
-        }
+        crate::keyed::check_json(puts)?;
         self.doc(id)?.canvas_apply(puts, removes)
     }
 

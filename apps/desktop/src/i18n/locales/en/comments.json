@@ -28,5 +28,17 @@
   "resolve": "Resolve",
   "reopen": "Reopen",
   "show_words": "Show in the text: {{quote}}",
-  "words_gone": "The selected passage was deleted; select another."
+  "words_gone": "The selected passage was deleted; select another.",
+  "suggest_switch": "Suggest other words for the passage",
+  "suggest_label": "Suggested text in place of the passage",
+  "suggest_hint": "Leave it empty to suggest deleting the passage.",
+  "suggest": "Suggest",
+  "suggests": "suggests",
+  "delete_words": "Delete the passage",
+  "accepted": "Accepted",
+  "rejected": "Turned down",
+  "accept": "Accept",
+  "reject": "Turn down",
+  "take_back": "Take back",
+  "clear": "Remove from the list"
 }

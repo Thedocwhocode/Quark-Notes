@@ -12,7 +12,7 @@ import {
   setDraftMark,
   trackChanges,
 } from "./marks";
-import type { CommentThread } from "../lib/types";
+import type { CommentThread, NoteSuggestion } from "../lib/types";
 import { remoteChanges } from "../editor/edits";
 
 /** An editor state holding `text`, with the comment highlights. */
@@ -161,6 +161,56 @@ describe("comment highlights", () => {
     expect(out).toEqual([
       [0, 1],
       [2, 6],
+    ]);
+  });
+
+  it("strike an open suggestion's words, keep its proposed words out of the marks, and draw a decided one only while picked", () => {
+    const e = start("abc def ghi");
+    const suggestion = (id: string, from: number, to: number, state: NoteSuggestion["state"]): NoteSuggestion => ({
+      id,
+      from,
+      to,
+      place: "here",
+      quote: "",
+      text: "X",
+      by: "b",
+      name: "",
+      at: 0,
+      mine: false,
+      state,
+      decided_by: "",
+      decided_name: "",
+      decided_mine: false,
+    });
+    const marks = marksFor([thread("t", 0, 3)], [suggestion("s", 4, 7, "open"), suggestion("r", 8, 11, "rejected")]);
+    expect(marks.map((m) => [m.id, m.done, m.text])).toEqual([
+      ["t", false, undefined],
+      ["s", false, "X"],
+      ["r", true, "X"],
+    ]);
+    e.run({ effects: setCommentMarks.of({ marks, tracked: false }) });
+    expect(drawnMarks(e.get())).toEqual([
+      [0, 3],
+      [4, 7],
+    ]);
+    // Restyled through its own spec: the proposed words go along, and the
+    // drawing after the words is never taken for a mark.
+    e.run({ effects: setActiveMark.of("r") });
+    expect(drawnMarks(e.get())).toEqual([
+      [0, 3],
+      [4, 7],
+      [8, 11],
+    ]);
+    expect(markRange(e.get(), "s")).toEqual({ from: 4, to: 7 });
+    const classes: string[] = [];
+    decorations(marks, "r", 11).between(0, 11, (_f, _t, d) => {
+      classes.push(d.spec.widget ? "widget" : (d.spec.class as string));
+    });
+    expect(classes).toEqual([
+      "qn-comment-mark",
+      "qn-comment-mark qn-suggest-del",
+      "widget",
+      "qn-comment-mark qn-comment-mark-active qn-suggest-del",
     ]);
   });
 });

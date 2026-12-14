@@ -651,6 +651,13 @@ impl NoteDoc {
         removes: &[String],
     ) -> Result<Option<Vec<u8>>> {
         let before = self.version();
+        self.put_elements(puts, removes)?;
+        self.finish(&before)
+    }
+
+    /// Writes `puts` into the element map and takes `removes` out, without
+    /// committing: the caller makes it one change with anything else.
+    fn put_elements(&self, puts: &[(String, String)], removes: &[String]) -> Result<()> {
         let map = self.doc.get_map("elements");
         for (id, json) in puts {
             map.insert(id, json.as_str()).map_err(crdt)?;
@@ -658,7 +665,7 @@ impl NoteDoc {
         for id in removes {
             map.delete(id).map_err(crdt)?;
         }
-        self.finish(&before)
+        Ok(())
     }
 
     /// Canvas elements as `(id, json)`, sorted by id for stable output.
@@ -953,6 +960,104 @@ impl NoteDoc {
                 one(anchor).map_or(Placing::Unknown, Placing::At)
             })
             .collect())
+    }
+
+    /// Replaces the words `anchor` holds now with `insert` and writes the
+    /// element-map changes `puts` and `removes`, all as one change: an
+    /// accepted suggestion (see `crate::suggestions`). Refused unless the
+    /// words are all there and still read `expect`: nobody changed them
+    /// since they were suggested on. Element `mark` followed by this
+    /// device's peer id records the acceptance: the anchor of the
+    /// characters written, or "" when `insert` is empty. Two devices that
+    /// accept the same suggestion at once each write their own record, so
+    /// the copy of the words written twice can be told apart and taken
+    /// back ([`NoteDoc::drop_runs`]).
+    ///
+    /// Analogy: crossing out the advisor's flagged words and writing the
+    /// proposed ones above, in one stroke of the pen, then signing the
+    /// margin with the pen's own number.
+    pub fn replace_stretch(
+        &self,
+        anchor: &Anchor,
+        expect: &str,
+        insert: &str,
+        mark: &str,
+        (puts, removes): (&[(String, String)], &[String]),
+    ) -> Result<Option<Vec<u8>>> {
+        let changed = || {
+            Err(CoreError::Invalid(
+                "suggestions: the words changed since; read the note again".into(),
+            ))
+        };
+        let token = self.version_token();
+        let Some(Placing::At(at)) = self.anchored_at(&token, &[*anchor])?.pop() else {
+            return changed();
+        };
+        let text = self.doc.get_text("body");
+        let (Some(start), Some(end)) = (
+            utf16_to_unicode(&text, at.from),
+            utf16_to_unicode(&text, at.to),
+        ) else {
+            return changed();
+        };
+        if at.gone || text.slice(start, end).map_err(crdt)? != expect {
+            return changed();
+        }
+        let before = self.version();
+        text.delete(start, end - start).map_err(crdt)?;
+        let insert = plain_breaks(insert);
+        let mut written = String::new();
+        if !insert.is_empty() {
+            text.insert(start, &insert).map_err(crdt)?;
+            let id_at = |at: usize| text.get_cursor(at, Side::Middle).and_then(|c| c.id);
+            let last = start + insert.chars().count() - 1;
+            if let (Some(first), Some(last)) = (id_at(start), id_at(last)) {
+                written = Anchor { first, last }.encode();
+            }
+        }
+        let record = serde_json::Value::String(written).to_string();
+        let signed = [(format!("{mark}{}", self.doc.peer_id()), record)];
+        self.put_elements(puts, removes)?;
+        self.put_elements(&signed, &[])?;
+        self.finish(&before)
+    }
+
+    /// Deletes, as one change, the characters of each of `runs` still in
+    /// the text: each run was written at once by one device (the words of
+    /// an acceptance, see [`NoteDoc::replace_stretch`]), so its characters'
+    /// ids follow one another, and only those go; anything typed among
+    /// them since stays. A run already gone changes nothing, so two
+    /// devices that take the same run back at once agree.
+    pub fn drop_runs(&self, runs: &[Anchor]) -> Result<Option<Vec<u8>>> {
+        let text = self.doc.get_text("body");
+        let body = text.id();
+        let before = self.version();
+        let pos_of = |id: ID| {
+            let cursor = loro::cursor::Cursor::new(Some(id), body.clone(), Side::Middle, 0);
+            self.doc.get_cursor_pos(&cursor).ok().map(|p| p.current.pos)
+        };
+        for run in runs {
+            let (first, last) = (run.first, run.last);
+            if first.peer != last.peer || first.counter > last.counter {
+                continue;
+            }
+            let ours = |id: Option<ID>| {
+                id.is_some_and(|id| {
+                    id.peer == first.peer && (first.counter..=last.counter).contains(&id.counter)
+                })
+            };
+            let (Some(a), Some(b)) = (pos_of(first), pos_of(last)) else {
+                continue;
+            };
+            // From the end back, so each deletion leaves the places before
+            // it where they were.
+            for at in (a.min(b)..=a.max(b)).rev() {
+                if ours(text.get_cursor(at, Side::Middle).and_then(|c| c.id)) {
+                    text.delete(at, 1).map_err(crdt)?;
+                }
+            }
+        }
+        self.finish(&before)
     }
 
     /// Merges an update from elsewhere (another device or a collaborator).

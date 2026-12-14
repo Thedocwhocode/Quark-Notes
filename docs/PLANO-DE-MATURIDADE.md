@@ -2158,8 +2158,15 @@ entregar em DOCX e em PDF.
    ids de caractere (`doc::Anchor`) e é posta no texto na versão que o editor mostra
    (`doc::anchored_at`); trecho apagado mantém a conversa com o que ele dizia. Respostas,
    edição e remoção pelo autor, resolver e reabrir, um nome por nota. Painel e grifos no
-   editor de texto (`apps/desktop/src/comments/`). Falta 4b: sugestões de alteração com
-   aceitar e recusar, que convergem quando duas pessoas aceitam ao mesmo tempo.
+   editor de texto (`apps/desktop/src/comments/`).
+   *4b feito na v0.9.98:* sugestões de alteração no mesmo painel
+   (`crates/qn-core/src/suggestions.rs`), guardadas no mesmo mapa e cifradas do mesmo
+   jeito. Aceitar troca o trecho e grava o registro do aceite num só commit
+   (`NoteDoc::replace_stretch`), e só se o trecho ainda diz o que foi sugerido; quando dois
+   aparelhos aceitam ao mesmo tempo, a leitura fica com a cópia do aparelho de menor número
+   e apaga as outras (`drop_double_accepts`), então o texto converge igual em todos. Um
+   aceite vence uma recusa simultânea. Com isso, as quatro entregas da fase 17 estão
+   feitas; falta só conferir o campo de sumário do DOCX num Word de verdade.
 
 **Pronto quando:** uma tese de exemplo sai em PDF com todos os elementos pré-textuais na
 ordem da NBR 14724, sumário e listas com as páginas certas e referências cruzadas que

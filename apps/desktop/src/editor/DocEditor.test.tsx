@@ -28,7 +28,8 @@ function setup(initial: string, onTranslate?: () => void, onNoteMade?: () => voi
     onAsk: vi.fn(async () => () => undefined),
     tasksList: vi.fn(async () => ({ tasks: [], projects: [], focus_min: {}, day: { start: "09:00", end: "17:00" } })),
     tasksFromNote: vi.fn(async () => ({ added: [], skipped: 1, over: 0 })),
-    commentsRead: vi.fn(async (_id: string, at: string) => ({ my_name: "", threads: [], version: at, unread: false })),
+    commentsRead: vi.fn(async (_id: string, at: string) => ({ my_name: "", threads: [], suggestions: [] as unknown[], version: at, unread: false, text_changed: false })),
+    commentsApply: vi.fn(async (_id: string, _ops: unknown[], at: string) => ({ my_name: "", threads: [], suggestions: [], version: at, unread: false, text_changed: false })),
   };
   const view = (remoteVersion: number, noteId = "n1") => (
     <ApiContext.Provider value={api as unknown as Api}>
@@ -211,5 +212,46 @@ describe("DocEditor", () => {
     act(() => cm().dispatch({ selection: { anchor: 0, head: 2 } }));
     fireEvent.keyDown(cm().contentDOM, { key: "m", code: "KeyM", ctrlKey: true, altKey: true });
     expect(await shadow.findByShadowLabelText("Seu comentário sobre o trecho")).toBeTruthy();
+  });
+
+  it("shows the text an accepted suggestion changed", async () => {
+    const { api, store } = setup("um dois");
+    await waitFor(() => expect(cm().state.doc.toString()).toBe("um dois"));
+    const offered = {
+      id: "s",
+      from: 3,
+      to: 7,
+      place: "here",
+      quote: "dois",
+      text: "2",
+      by: "bia",
+      name: "",
+      at: 0,
+      mine: false,
+      state: "open",
+      decided_by: "",
+      decided_name: "",
+      decided_mine: false,
+    };
+    api.commentsRead.mockImplementation(async (_id: string, at: string) => ({
+      my_name: "",
+      threads: [],
+      suggestions: store.body === "um dois" ? [offered] : [],
+      version: at,
+      unread: false,
+      text_changed: false,
+    }));
+    // The vault swaps the words and answers in the text the editor showed.
+    api.commentsApply.mockImplementation(async (_id: string, _ops: unknown[], at: string) => {
+      store.body = "um 2";
+      store.version = "v1";
+      return { my_name: "", threads: [], suggestions: [], version: at, unread: false, text_changed: true };
+    });
+    fireEvent.click(await shadow.findByShadowRole("button", { name: "Comentários" }));
+    fireEvent.click(await shadow.findByShadowRole("button", { name: "Aceitar" }));
+    await waitFor(() => expect(cm().state.doc.toString()).toBe("um 2"));
+    expect(api.commentsApply).toHaveBeenCalledWith("n1", [{ op: "accept", id: "s" }], "v0");
+    // Read as the vault's text, not typed: nothing sent back.
+    expect(api.editNote).not.toHaveBeenCalled();
   });
 });

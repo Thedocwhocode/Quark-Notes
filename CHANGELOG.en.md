@@ -11,6 +11,13 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.98: suggested changes, with accept and reject
+
+- **Suggested changes, with accept and reject.** In the comments panel, turn on "Suggest other words for the passage", select a passage and write how it should read (or leave it empty to suggest deleting it). In the text, the current words show struck through, with the proposal right beside them; in the panel, the card shows who suggested it and when. Whoever can edit the note accepts, and the text changes at once, or rejects; the author can take a suggestion back while nobody has decided, and a decided one can leave the list. It is the advisor's red pen on the manuscript, only the swap happens with a tap.
+- **Two accepts at once do not double the text.** If two devices accept the same suggestion offline, when they meet the text has the swap only once, the same on both. If one accepted and the other rejected at the same time, the accept wins, and the card shows who accepted.
+- **Suggestions travel encrypted, like comments.** The server only relays the sealed package: it sees neither the passage, nor the proposal, nor the name of who suggested it.
+- **Known limits.** Accepting is refused when the passage's words changed after the suggestion (the notice asks you to read the note again); the suggestion stays open to be rejected or made again. One accept per save: to accept several suggestions, accept them one at a time. A device on v0.9.97 does not show suggestions, but text already accepted reaches it like any edit.
+
 ### v0.9.97: comments pinned to the words
 
 - **Comments pinned to the words.** In a text note, select a passage and tap "Comments" (or Ctrl+Alt+M): the comment is pinned to those words, which get a highlight. Alongside, each thread shows the passage, who wrote it and when; you can reply, edit or remove what is yours, resolve the thread and reopen it. Tapping a thread's passage takes you to it in the text. It is the margin of the manuscript the advisor marks in pencil, only each on their own device.

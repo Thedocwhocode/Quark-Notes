@@ -6,6 +6,11 @@
 // Anyone the note is shared with as editor can answer and settle a thread;
 // only its author rewrites or removes a comment.
 //
+// The same draft can instead suggest other words for the selected ones
+// (deliverable 4b): the suggestion shows here and in the text, struck
+// through with the proposed words after them, until someone who may write
+// the note accepts it (the text takes them) or turns it down.
+//
 // Every read and change asks the vault to place the threads in the text
 // the editor shows (its version, `base`), and the editor's highlights keep
 // up with what is typed meanwhile (see ./marks.ts). Threads whose words
@@ -20,15 +25,19 @@ import { Alert, Button, Chip, Icon, IconButton, Switch, TextField } from "../ui"
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import { newId } from "../lib/newId";
-import { formatWhen } from "../components/NoteList";
-import { useT, type I18n } from "../i18n";
-import type { CommentOp, CommentThread, CommentsView, NoteComment } from "../lib/types";
+import { useT } from "../i18n";
+import type { CommentOp, CommentThread, CommentsView, NoteSuggestion } from "../lib/types";
 import { draftRange, marksFor, markRange, setActiveMark, setCommentMarks, setDraftMark, trackChanges } from "./marks";
+import { authorName, namesTaken, placeLabel, When, type CardProps } from "./people";
+import { SuggestionCard } from "./SuggestionCard";
 
 /** The longest comment the vault takes (crates/qn-core/src/comments.rs).
  * The field counts UTF-16 units and the vault characters, so an emoji
  * costs two here: the field is the stricter of the two, never looser. */
 const MAX_COMMENT = 4000;
+/** The longest suggested words (crates/qn-core/src/suggestions.rs), the
+ * field counting the same way. */
+const MAX_SUGGESTED = 4000;
 /** The longest name a person goes by in comments. */
 const MAX_NAME = 80;
 
@@ -54,6 +63,8 @@ export interface CommentsPanelProps {
    * closed: a panel opened again meanwhile may have read the comments
    * before it, so the editor has it read them again. */
   onWritten: () => void;
+  /** An accepted suggestion changed the text: the editor reads it again. */
+  onTextChanged: () => void;
   onClose: () => void;
   onError: (message: string) => void;
 }
@@ -63,31 +74,6 @@ export interface CommentsPanelProps {
  * Apple computer (the same test it makes), Ctrl elsewhere. */
 export function commentKeys(platform: string = navigator.platform): string {
   return /Mac|iPhone|iPad|iPod/.test(platform) ? "Cmd+Option+M" : "Ctrl+Alt+M";
-}
-
-/** Who wrote `c`, as the panel names them. Names are free text, so when
- * another author goes by the same name (or by the panel's own "Você"), or
- * by none, a short mark of who they are follows it, so nobody passes for
- * another. */
-function authorName(t: I18n["t"], c: NoteComment, taken: Map<string, Set<string>>): string {
-  if (c.mine) return t("comments:you");
-  const name = c.name || t("comments:no_name");
-  const clash =
-    !c.name || (taken.get(name.toLowerCase())?.size ?? 0) > 1 || name.toLowerCase() === t("comments:you").toLowerCase();
-  return clash ? `${name} · ${c.by.slice(0, 4)}` : name;
-}
-
-/** Each name (lower case) and the authors who go by it in `threads`,
- * this vault counted under its own name too. */
-function namesTaken(threads: CommentThread[], myName: string): Map<string, Set<string>> {
-  const taken = new Map<string, Set<string>>();
-  const add = (name: string, by: string) => {
-    const key = name.toLowerCase();
-    taken.set(key, (taken.get(key) ?? new Set()).add(by));
-  };
-  for (const th of threads) for (const c of th.comments) if (!c.mine && c.name) add(c.name, c.by);
-  if (myName) add(myName, "");
-  return taken;
 }
 
 /** The comments panel of text note `noteId`, beside its editor. */
@@ -100,6 +86,7 @@ export function CommentsPanel({
   flush,
   ask,
   onWritten,
+  onTextChanged,
   onClose,
   onError,
 }: CommentsPanelProps) {
@@ -110,6 +97,9 @@ export function CommentsPanel({
   const [showDone, setShowDone] = useState(false);
   const [drafting, setDrafting] = useState(false);
   const [draft, setDraft] = useState("");
+  // The draft suggests other words (with the words it would replace, to
+  // tell when nothing would change) instead of commenting.
+  const [suggesting, setSuggesting] = useState<string | null>(null);
   const [noSelection, setNoSelection] = useState(false);
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState<string | null>(null);
@@ -121,6 +111,8 @@ export function CommentsPanel({
   errorRef.current = onError;
   const writtenRef = useRef(onWritten);
   writtenRef.current = onWritten;
+  const textChangedRef = useRef(onTextChanged);
+  textChangedRef.current = onTextChanged;
   // A change is on its way: a press of "Comentários" meanwhile does not
   // move the draft its text is being sent for.
   const busyRef = useRef(false);
@@ -168,6 +160,9 @@ export function CommentsPanel({
               // unless a save moved it on meanwhile, so its next save
               // needs no copy of the note at an older version.
               if (base.current === at) base.current = next.version;
+              // An accepted suggestion: the editor reads the new text,
+              // and the panel with it (see `textRead`).
+              if (next.text_changed) textChangedRef.current();
               if (!alive.current) {
                 if (write) writtenRef.current();
                 return done(true);
@@ -179,7 +174,9 @@ export function CommentsPanel({
               } else if (mine === seq.current) {
                 setData(next);
                 if (view && shown()) {
-                  view.dispatch({ effects: setCommentMarks.of({ marks: marksFor(next.threads), tracked: true }) });
+                  view.dispatch({
+                    effects: setCommentMarks.of({ marks: marksFor(next.threads, next.suggestions), tracked: true }),
+                  });
                 }
               } else if (write) {
                 void readRef.current();
@@ -233,7 +230,18 @@ export function CommentsPanel({
   const cancelDraft = () => {
     setDrafting(false);
     setDraft("");
+    setSuggesting(null);
     getView()?.dispatch({ effects: setDraftMark.of(null) });
+  };
+
+  /** Turns the draft into a suggestion, its field starting from the
+   * words it is about, or back into a comment. */
+  const toggleSuggesting = (on: boolean) => {
+    const view = getView();
+    const range = view ? draftRange(view.state) : null;
+    const words = view && range ? view.state.sliceDoc(range.from, range.to) : "";
+    setSuggesting(on ? words : null);
+    setDraft(on ? words : "");
   };
 
   /** Saves `ops` and shows the comments as they then stand. */
@@ -255,21 +263,23 @@ export function CommentsPanel({
   /** Sends the comment being written, pinned to where its words stand
    * now (they may have moved, or gone, while it was written). */
   const sendDraft = async () => {
-    const text = draft.trim();
-    if (!text) return;
+    // Suggested words are sent as typed (spaces count); a comment trimmed.
+    const text = suggesting === null ? draft.trim() : draft;
+    if (!canSend) return;
     const ok = await change((_, view) => {
       const range = view ? draftRange(view.state) : null;
       if (!view || !range) throw new Error(t("comments:words_gone"));
       const seen = view.state.sliceDoc(range.from, range.to);
-      return [{ op: "comment", id: newId(), from: range.from, to: range.to, text, seen }];
+      const op = suggesting === null ? "comment" : "suggest";
+      return [{ op, id: newId(), from: range.from, to: range.to, text, seen }];
     });
     if (ok) cancelDraft();
   };
 
-  /** Picks `thread` (or lets it go when picked already): its words are
+  /** Picks `item` (or lets it go when picked already): its words are
    * drawn stronger, and the editor's cursor goes to them. */
-  const pick = (thread: CommentThread) => {
-    const next = active === thread.id ? null : thread.id;
+  const pick = (item: { id: string }) => {
+    const next = active === item.id ? null : item.id;
     setActive(next);
     const view = getView();
     if (!view) return;
@@ -278,11 +288,14 @@ export function CommentsPanel({
     if (at) view.dispatch({ selection: { anchor: at.from }, scrollIntoView: true });
   };
 
+  const canSend = suggesting === null ? draft.trim() !== "" : draft !== suggesting;
   const threads = data?.threads ?? [];
-  const shown = threads.filter((th) => showDone || !th.done || th.id === active);
-  const settled = threads.filter((th) => th.done).length;
+  const suggestions = data?.suggestions ?? [];
+  const items = listed(threads, suggestions);
+  const shown = items.filter((x) => showDone || !x.settled || x.item.id === active);
+  const settled = items.filter((x) => x.settled).length;
   const writable = !readOnly && !busy;
-  const taken = namesTaken(threads, data?.my_name ?? "");
+  const taken = namesTaken({ threads, suggestions }, data?.my_name ?? "");
 
   return (
     <aside
@@ -314,13 +327,20 @@ export function CommentsPanel({
             }}
             style={{ display: "flex", flexDirection: "column", gap: 8 }}
           >
+            <Switch
+              checked={suggesting !== null}
+              onChange={toggleSuggesting}
+              label={t("comments:suggest_switch")}
+              disabled={busy}
+            />
             <TextField
-              label={t("comments:draft_label")}
+              label={suggesting === null ? t("comments:draft_label") : t("comments:suggest_label")}
               value={draft}
               onValue={setDraft}
               multiline
               rows={3}
-              maxLength={MAX_COMMENT}
+              maxLength={suggesting === null ? MAX_COMMENT : MAX_SUGGESTED}
+              helperText={suggesting === null ? undefined : t("comments:suggest_hint")}
               autoFocus
               disabled={busy}
               data-testid="comment-draft"
@@ -329,8 +349,8 @@ export function CommentsPanel({
               <Button onClick={cancelDraft} disabled={busy}>
                 {t("comments:cancel")}
               </Button>
-              <Button variant="filled" type="submit" disabled={!draft.trim() || busy}>
-                {t("comments:send")}
+              <Button variant="filled" type="submit" disabled={!canSend || busy}>
+                {suggesting === null ? t("comments:send") : t("comments:suggest")}
               </Button>
             </div>
           </form>
@@ -349,31 +369,52 @@ export function CommentsPanel({
         {settled > 0 && (
           <Switch checked={showDone} onChange={setShowDone} label={t("comments:show_done", { count: settled })} />
         )}
-        {data && threads.length === 0 && !drafting && (
+        {data && items.length === 0 && !drafting && (
           <p style={{ color: "var(--md-sys-color-on-surface-variant)", margin: 0 }}>{t("comments:empty")}</p>
         )}
-        {shown.map((thread) => (
-          <ThreadCard
-            key={thread.id}
-            thread={thread}
-            active={thread.id === active}
-            writable={writable}
-            onPick={() => pick(thread)}
-            onChange={change}
-            taken={taken}
-          />
-        ))}
+        {shown.map(({ item }) =>
+          "comments" in item ? (
+            <ThreadCard
+              key={item.id}
+              thread={item}
+              active={item.id === active}
+              writable={writable}
+              onPick={() => pick(item)}
+              onChange={change}
+              taken={taken}
+            />
+          ) : (
+            <SuggestionCard
+              key={item.id}
+              suggestion={item}
+              active={item.id === active}
+              writable={writable}
+              onPick={() => pick(item)}
+              onChange={change}
+              taken={taken}
+            />
+          ),
+        )}
       </div>
     </aside>
   );
 }
 
-/** When a comment was written, as the note list shows times; nothing for
- * a time not known (0) or one no date can hold. */
-function When({ at }: { at: number }) {
-  const when = at > 0 ? formatWhen(at) : "";
-  if (!when) return null;
-  return <span style={{ font: "var(--md-sys-typescale-label-small)", color: "var(--md-sys-color-on-surface-variant)" }}>{when}</span>;
+/** Threads and suggestions in one list, in reading order (those whose
+ * words have no place last), each marked settled when it is resolved or
+ * decided: the switch shows those. */
+function listed(
+  threads: CommentThread[],
+  suggestions: NoteSuggestion[],
+): { item: CommentThread | NoteSuggestion; settled: boolean }[] {
+  const unplaced = (x: { place: string }) => x.place === "later" || x.place === "lost";
+  return [
+    ...threads.map((th) => ({ item: th as CommentThread | NoteSuggestion, settled: th.done })),
+    ...suggestions.map((s) => ({ item: s, settled: s.state !== "open" })),
+  ].sort(
+    ({ item: a }, { item: b }) =>
+      Number(unplaced(a)) - Number(unplaced(b)) || a.from - b.from || a.to - b.to || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  );
 }
 
 /** The name this vault goes by in the note's comments, with its Save. */
@@ -426,27 +467,12 @@ function ThreadCard({
   onPick,
   onChange,
   taken,
-}: {
-  thread: CommentThread;
-  active: boolean;
-  writable: boolean;
-  onPick: () => void;
-  onChange: (ops: () => CommentOp[]) => Promise<boolean>;
-  /** The names in use and who uses each (see `authorName`). */
-  taken: Map<string, Set<string>>;
-}) {
+}: { thread: CommentThread } & CardProps) {
   const { t } = useT();
   const [replying, setReplying] = useState(false);
   const [reply, setReply] = useState("");
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
-  const place =
-    thread.place === "gone"
-      ? t("comments:gone")
-      : thread.place === "lost"
-        ? t("comments:lost")
-        : thread.place === "later"
-          ? t("comments:later")
-          : null;
+  const place = placeLabel(t, thread.place);
 
   /** Sends the reply being written to this thread. */
   const sendReply = async () => {

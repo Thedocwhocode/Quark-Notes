@@ -11,6 +11,13 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.98: sugerencias de cambio, con aceptar y rechazar
+
+- **Sugerencias de cambio, con aceptar y rechazar.** En el panel de comentarios, activa "Sugerir otras palabras para el fragmento", selecciona un fragmento y escribe cómo debería quedar (o déjalo vacío para sugerir borrarlo). En el texto, las palabras actuales aparecen tachadas, con la propuesta justo al lado; en el panel, la tarjeta muestra quién lo sugirió y cuándo. Quien puede editar la nota acepta, y el texto cambia al instante, o rechaza; quien sugirió puede retirar la sugerencia mientras nadie haya decidido, y una ya decidida puede salir de la lista. Es el bolígrafo rojo de la directora sobre el manuscrito, solo que el cambio se hace con un toque.
+- **Dos aceptaciones a la vez no duplican el texto.** Si dos dispositivos aceptan la misma sugerencia sin red, cuando se encuentran el texto queda con el cambio una sola vez, igual en los dos. Si uno aceptó y el otro rechazó al mismo tiempo, gana la aceptación, y la tarjeta muestra quién aceptó.
+- **Las sugerencias viajan cifradas, como los comentarios.** El servidor solo reenvía el paquete sellado: no ve ni el fragmento, ni la propuesta, ni el nombre de quien sugirió.
+- **Límites conocidos.** Aceptar se rechaza cuando las palabras del fragmento cambiaron después de la sugerencia (el aviso pide volver a leer la nota); la sugerencia sigue abierta para rechazarla o hacerla de nuevo. Una aceptación por guardado: para aceptar varias sugerencias, acéptalas una por una. Un dispositivo con la v0.9.97 no muestra las sugerencias, pero el texto ya aceptado le llega como cualquier edición.
+
 ### v0.9.97: comentarios sujetos a las palabras
 
 - **Comentarios sujetos a las palabras.** En un texto, selecciona un fragmento y toca "Comentarios" (o Ctrl+Alt+M): el comentario queda sujeto a esas palabras, que se resaltan. Al lado, cada conversación muestra el fragmento, quién lo escribió y cuándo; se puede responder, editar o borrar lo propio, resolver la conversación y reabrirla. Tocar el fragmento de una conversación lleva a él en el texto. Es el margen del manuscrito que la directora anota a lápiz, solo que cada uno en su propio dispositivo.

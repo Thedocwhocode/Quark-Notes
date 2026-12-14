@@ -57,6 +57,7 @@ const PHRASES: &[(&str, &str)] = &[
     ("edição de quem recebeu", "golfinho-da-bia-5150"),
     ("comentário num trecho", "comentario-jacare-8080"),
     ("nome de quem comenta", "Cegonha Comentadora"),
+    ("sugestão de alteração", "sugestao-seriema-6060"),
 ];
 
 // ---------------------------------------------------------------- relay
@@ -365,17 +366,28 @@ async fn write_everything_and_sync(server: SocketAddr) -> Loot {
                 to: 7,
                 text: "comentario-jacare-8080".into(),
             },
+            qn_core::CommentOp::Suggest {
+                seen: None,
+                id: "s1".into(),
+                from: 8,
+                to: 21,
+                text: "sugestao-seriema-6060".into(),
+            },
         ];
         w.comments_apply(&shared, ops, &at).unwrap()
     });
     bia.poke();
-    a1.until("Bia's edit and comment", |d| {
+    a1.until("Bia's edit, comment and suggestion", |d| {
         d.body(&shared)
             .is_some_and(|b| b.contains("golfinho-da-bia-5150"))
             && d.with(|w| {
                 let at = w.read_note(&shared).unwrap().version;
-                w.comments_read(&shared, &at)
-                    .is_ok_and(|v| v.threads.len() == 1 && v.threads[0].quote == "Gaivota")
+                w.comments_read(&shared, &at).is_ok_and(|v| {
+                    v.threads.len() == 1
+                        && v.threads[0].quote == "Gaivota"
+                        && v.suggestions.len() == 1
+                        && v.suggestions[0].text == "sugestao-seriema-6060"
+                })
             })
     })
     .await;
