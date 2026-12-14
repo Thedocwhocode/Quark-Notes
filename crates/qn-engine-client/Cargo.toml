@@ -11,7 +11,9 @@ publish.workspace = true
 # separate program.
 [dependencies]
 serde.workspace = true
-serde_json.workspace = true
+# unbounded_depth (no extra crates): a sound tree of nested quotes is
+# deeper than serde_json's default limit of 128; the client caps it itself.
+serde_json = { workspace = true, features = ["unbounded_depth"] }
 thiserror.workspace = true
 
 [dev-dependencies]

@@ -128,37 +128,73 @@ fn a_hung_engine_times_out() {
     assert!(matches!(e.ping(), Err(EngineError::Timeout)));
 }
 
-#[test]
-fn a_reply_too_deep_to_read_is_an_error_at_once_not_a_timeout() {
-    // Nested past serde_json's limit, the reply cannot be read whole; its
-    // id still can, so the call fails now instead of waiting 30 s.
-    let deep = format!("{}1{}", "[".repeat(300), "]".repeat(300));
-    // The fake engine answers with the request's own id.
+/// A fake engine that answers its first request with `reply`, where `$id`
+/// stands for the request's own id.
+fn answering(dir: &tempfile::TempDir, name: &str, reply: &str) -> EngineClient {
     let body = format!(
         "read line\nid=$(echo \"$line\" | sed 's/.*\"id\":\\([0-9]*\\).*/\\1/')\n\
-         echo \"{{\\\"id\\\":$id,\\\"ok\\\":true,\\\"pong\\\":{deep}}}\"\nsleep 30"
+         echo \"{reply}\"\nsleep 30"
     );
+    EngineClient::new(script(dir, name, &body)).with_timeout(Duration::from_secs(30))
+}
+
+#[test]
+fn a_reply_too_deep_to_read_is_a_protocol_error_at_once_not_a_timeout() {
+    // Nested past the client's cap, the reply is not read whole; its id
+    // still is, so the call fails now instead of waiting 30 s.
+    let deep = format!("{}1{}", "[".repeat(2000), "]".repeat(2000));
     let dir = tempfile::tempdir().unwrap();
-    let e = EngineClient::new(script(&dir, "deep", &body)).with_timeout(Duration::from_secs(30));
+    let e = answering(
+        &dir,
+        "deep",
+        &format!("{{\\\"id\\\":$id,\\\"ok\\\":true,\\\"pong\\\":{deep}}}"),
+    );
     let started = std::time::Instant::now();
     let r = e.ping();
     assert!(
-        matches!(&r, Err(EngineError::Engine(m)) if m.contains("unreadable")),
+        matches!(&r, Err(EngineError::Protocol(m)) if m.contains("unreadable")),
         "{r:?}"
     );
     assert!(started.elapsed() < Duration::from_secs(10));
 }
 
 #[test]
-fn a_deeply_nested_note_gives_an_answer_not_a_timeout() {
-    // Each quote level is several JSON levels in the tree: a note nested
-    // far enough once left the caller waiting for nothing.
+fn a_tree_deeper_than_serde_default_is_read_whole() {
+    // 1000 levels: past serde_json's own limit of 128, under the client's cap.
+    let deep = format!("{}1{}", "[".repeat(1000), "]".repeat(1000));
+    let dir = tempfile::tempdir().unwrap();
+    let e = answering(
+        &dir,
+        "deeptree",
+        &format!(
+            "{{\\\"id\\\":$id,\\\"ok\\\":true,\\\"nodes\\\":{deep},\\\"meta\\\":{{}},\\\"diagnostics\\\":[]}}"
+        ),
+    );
+    let tree = e.tree(&RenderRequest::default()).unwrap();
+    let mut level = &tree.nodes;
+    let mut depth = 0;
+    while let Some(inner) = level.as_array().and_then(|a| a.first()) {
+        level = inner;
+        depth += 1;
+    }
+    assert_eq!(depth, 1000);
+}
+
+#[test]
+fn a_deeply_nested_note_gives_its_tree() {
+    // Each quote level is several JSON levels in the tree: 44 quotes once
+    // passed serde_json's limit and the export lost the section. The
+    // engine keeps nesting past 48 levels as plain text, so 60 reads too.
     let e = EngineClient::new(engine_path()).with_timeout(Duration::from_secs(20));
-    let started = std::time::Instant::now();
-    let r = e.tree(&RenderRequest {
-        source: format!("{}fundo", "> ".repeat(60)),
-        ..Default::default()
-    });
-    assert!(!matches!(r, Err(EngineError::Timeout)), "{r:?}");
-    assert!(started.elapsed() < Duration::from_secs(10));
+    for levels in [44, 48, 60] {
+        let started = std::time::Instant::now();
+        let tree = e
+            .tree(&RenderRequest {
+                source: format!("{}fundo", "> ".repeat(levels)),
+                ..Default::default()
+            })
+            .unwrap_or_else(|err| panic!("{levels} quotes: {err:?}"));
+        assert!(tree.nodes.to_string().contains("fundo"), "{levels} quotes");
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
 }
