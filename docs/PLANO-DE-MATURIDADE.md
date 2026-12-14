@@ -74,7 +74,7 @@ segue o mesmo princípio: o áudio é transcrito no próprio aparelho.
 | 8 | Portão de abertura: critérios para abrir o projeto | todas | nenhum |
 | 9 | Aba Científico: biblioteca de artigos, pastas com ícones e cores, capas | fases 2 e 4, anexos cifrados | o mesmo da fase 4 |
 | 10 | Auditoria da criptografia ponta a ponta, com um playground que mostra o que o servidor vê | todas as anteriores | nenhum |
-| 11 | Modelos de página, novos tipos de nota, IA na escrita, servidor MCP e CLI para agentes, com um painel em Configurações para ligar cada um e criar tokens | fase 2; fase 4 para a IA na escrita | o mesmo da fase 4 para a IA |
+| 11 | Modelos de página, novos tipos de nota, IA na escrita, servidor MCP e CLI para agentes (no aparelho ou pela nuvem), a IA de sua escolha com a sua chave (BYOK) e um painel em Configurações para ligar cada um e criar tokens | fase 2; fase 4 para a IA na escrita | o mesmo da fase 4 para a IA |
 | 12 | Interface migrada do MUI para o Material Web, os componentes oficiais do Material 3 | nada | nenhum |
 | 13 | Dia a dia: planejador, tarefas, pomodoro, QR code e encurtador de link | nada para o núcleo; fase 0 para o encurtador; fase 4 para a ajuda opcional do modelo | nenhum |
 | 14 | Defesa dos arquivos enviados à nuvem: o servidor não interpreta, cotas, isolamento, inspeção no aparelho | fase 0 para o deploy; fase 10 para o manifesto e os envelopes híbridos | nenhum |
@@ -1051,6 +1051,45 @@ que você já usa, sem abrir mão de o cofre continuar cifrado e local.
     - **Só neste aparelho:** chaves e tokens não sincronizam. Ligar o acesso de agentes
       no notebook não liga no celular, porque cada aparelho tem o seu risco.
 
+11. **A IA que você escolher (BYOK) e agentes pela nuvem**, pedido do autor em 14/12:
+    a pessoa liga o Quark Notes à IA de preferência dela, e decide se agentes de fora
+    entram só pelo próprio aparelho ou também pela nuvem.
+    - **BYOK, "traga a sua chave":** em Configurações › IA, um seletor de provedor que
+      estende a nuvem da fase 7 (hoje só Anthropic). Opções: modelo local (o padrão),
+      Anthropic, OpenAI, Google Gemini e **qualquer endpoint compatível com a API da
+      OpenAI**, o que cobre OpenRouter, Groq, Mistral e também Ollama, LM Studio ou vLLM
+      rodando em outra máquina da pessoa. Endereço, modelo e chave são dela.
+    - **Uma escolha por função:** perguntas às notas, tradução, diagrama, assistente,
+      Organizar e IA na escrita podem usar provedores diferentes (a tradução no aparelho
+      e o assistente na nuvem, por exemplo), com "usar o mesmo para tudo" como atalho.
+    - **A chave fica guardada só no aparelho:** cifrada no cofre como a da Anthropic hoje,
+      fora da sincronização, nunca devolvida à janela (aparece mascarada) e nunca em log.
+      Ela sai do aparelho só para um lugar: o provedor escolhido, no cabeçalho de cada
+      chamada, porque é assim que ele confere quem está pedindo. Um botão "Testar" faz uma chamada mínima e mostra só
+      "funcionou" ou o erro do provedor.
+    - **Aviso honesto:** ao ligar um provedor de nuvem, o app diz que o texto mandado ao
+      modelo sai do aparelho e passa a valer a política daquele provedor. A marca "fora
+      do alcance da IA" da entrega 6 vale para qualquer provedor, local ou não.
+    - **Sem dependência nova:** o cliente segue o caminho da fase 7, HTTP direto pelo
+      `ureq`, com um adaptador por formato de API (Anthropic, OpenAI e Gemini) e testes
+      contra um servidor falso local. Só endereços `https://` são aceitos, com duas
+      exceções marcadas de propósito: `127.0.0.1` (o próprio aparelho, sem rede no meio)
+      e um endereço `http://` em outra máquina da rede local. Esse segundo caso só liga
+      depois de um aviso explícito, que a pessoa confirma: sem cifra, quem enxerga a rede
+      (o Wi-Fi de um café, por exemplo) pode ler a chave e o texto das notas mandadas.
+    - **MCP pela nuvem:** uma terceira chave no painel da entrega 10, "Permitir agentes
+      pela nuvem (MCP remoto)", também desligada de início, para agentes que não rodam no
+      aparelho (um assistente na web, por exemplo). O app abre uma conexão de saída até um
+      ponto de encontro no servidor do Sync, e o agente remoto fala MCP por HTTPS com esse
+      ponto. A decisão de desenho que falta, registrada em "Riscos e decisões em aberto":
+      o TLS precisa terminar no aparelho, e não no servidor, para que o servidor continue
+      cego ao conteúdo; o servidor só repassa bytes cifrados. Login do agente por OAuth
+      2.1, como pede a especificação do MCP para servidores remotos, com os mesmos tokens,
+      permissões, pastas e histórico da entrega 10. Só responde com o app aberto e o cofre
+      destrancado; fechar o app derruba o túnel.
+    - **CLI local continua local:** a CLI `qn` fala só pelo socket do aparelho; quem quer
+      automação de outra máquina usa o MCP pela nuvem, que tem login e escopo próprios.
+
 > **Analogia do painel.** É o quadro de chaves da portaria: você decide se a portaria
 > abre para entregadores (a chave geral), faz um crachá para cada um com os andares que
 > ele pode visitar e a validade, vê no livro quem entrou e quando, e recolhe um crachá
@@ -1066,6 +1105,12 @@ que você já usa, sem abrir mão de o cofre continuar cifrado e local.
   as ferramentas que escrevem perguntam no app.
 - **A auditoria da fase 10** precisa cobrir o servidor MCP e a CLI: nada de nota em
   claro em log, em arquivo temporário ou na porta HTTP.
+- **Chaves de terceiros (BYOK):** a chave de um provedor de IA é um segredo da pessoa,
+  não do app. Ela nunca sincroniza, nunca vai para o servidor do Sync, nunca aparece em
+  log, em relatório de erro ou na janela, e apagar o provedor apaga a chave na hora.
+- **MCP pela nuvem:** o ponto de encontro no servidor não pode ver o conteúdo; se o
+  desenho com o TLS terminando no aparelho não fechar, o MCP remoto não entra, em vez de
+  entrar com o servidor lendo as notas.
 
 **Pronto quando:** os cinco tipos de nota e as cinco visões funcionam e sincronizam
 cifrados; os oito modelos estão na galeria; o Claude Code e o Cursor conseguem buscar
@@ -1073,7 +1118,17 @@ e ler uma nota pelo MCP com um token de leitura e são barrados ao tentar escrev
 sua confirmação; e a CLI faz o mesmo pelo terminal. Com as duas chaves do painel
 desligadas, nenhuma porta escuta no aparelho (conferido com `ss`/`netstat` no teste);
 um token revogado ou vencido é recusado na hora, até numa conexão aberta; e o token
-nunca aparece em claro no banco, no log nem no histórico.
+nunca aparece em claro no banco, no log nem no histórico. Com BYOK, cada função responde
+pelo provedor escolhido para ela (testado contra servidores falsos dos três formatos de
+API), a chave não aparece no banco sem cifra, no log nem na janela, e uma nota marcada
+"fora do alcance da IA" nunca chega a provedor nenhum. Com o MCP pela nuvem ligado, um
+agente remoto lê uma nota com um token de leitura e o TLS dessa conversa termina no
+aparelho: o certificado que o agente confere é o do aparelho (a chave privada nasce e
+fica nele, e o servidor nunca a recebe), e um teste com um servidor de encontro
+adulterado, que tenta abrir o TLS no meio do caminho, faz o agente recusar a conexão.
+O servidor do Sync, por desenho, só tem bytes cifrados para repassar; uma captura no
+fio sozinha não prova isso, porque mostra bytes cifrados de qualquer jeito. Com a chave
+desligada, nenhuma conexão de saída fica aberta.
 
 ## Fase 12 · Interface em Material 3 com o Material Web
 
@@ -2432,6 +2487,12 @@ máquina do usuário.
 - **Acesso de agentes de IA (fase 11):** um agente com token de escrita é uma porta a
   mais. Por isso as duas chaves vêm desligadas, cada token tem pastas e validade, e
   toda escrita pede confirmação no app.
+- **MCP pela nuvem e BYOK (fase 11, entrega 11):** falta decidir como o TLS do agente
+  remoto termina no aparelho passando pelo servidor do Sync sem que ele leia o conteúdo
+  (repasse de bytes cifrados até o túnel aberto pelo app). Se não houver desenho que
+  mantenha o servidor cego, o MCP remoto fica de fora. O BYOK não tem essa dúvida: o
+  aparelho fala direto com o provedor escolhido, e o risco é o que a pessoa aceita ao
+  ligar um provedor de nuvem.
 - **Publicação na web (fase 19):** é a única saída de texto em claro por escolha sua, e
   traz obrigações legais de quem hospeda conteúdo público. Fica numa avaliação antes
   de qualquer código, e a parte hospedada só na versão paga.
