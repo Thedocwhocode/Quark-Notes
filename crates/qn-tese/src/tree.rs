@@ -838,7 +838,8 @@ mod tests {
                 .map(|i| json!([{"t": "Text", "c": format!("{tag}{i}")}]))
                 .collect::<Vec<_>>()
         };
-        let nodes = json!([{"t": "Table", "c": {"aligns": [], "head": cells("h"), "rows": [cells("w")]}}]);
+        let nodes =
+            json!([{"t": "Table", "c": {"aligns": [], "head": cells("h"), "rows": [cells("w")]}}]);
         let (out, _) = write(&nodes, true);
         assert!(out.contains("table(columns: 70,"), "{out}");
         assert!(out.contains("[h69],") && out.contains("[w69],"), "{out}");
