@@ -27,7 +27,7 @@ sincroniza cifrada como qualquer outra edição.
 - **[`rig`](https://github.com/0xPlaygrounds/rig) 0.47** como orquestrador: agentes com ferramentas tipadas, streaming e mais de 20 provedores, entre eles **Ollama** e **llama.cpp** para modelos locais. A nuvem opcional (Anthropic, com a chave da própria pessoa) fala direto com a API, pelo mesmo cliente HTTP dos downloads.
 - As ferramentas do agente são funções Rust do próprio núcleo (ler nota, inserir trecho, criar elemento no quadro, buscar), e não acesso livre ao disco.
 - Um servidor **MCP** (`rig-rmcp`, sobre o `rmcp`) para que agentes externos usem o cofre, sempre com a permissão de quem está com o cofre aberto.
-- No plano (fase 11): em Configurações, ligar a CLI local ou o MCP pela nuvem para agentes, e escolher a IA de preferência com a própria chave (BYOK): Anthropic, OpenAI, Gemini ou qualquer endpoint compatível com a OpenAI. Tudo desligado de início, e a chave fica cifrada só no aparelho.
+- No plano (fase 11): em Configurações, ligar a CLI local ou o MCP pela nuvem para agentes, e escolher a IA de preferência com a própria chave (BYOK): Anthropic, OpenAI, Gemini ou qualquer endpoint compatível com a OpenAI. Tudo desligado de início, e a chave fica guardada cifrada só no aparelho, indo apenas ao provedor escolhido.
 - Cuidado registrado: o Rig ainda é pré-1.0 e quebra API entre versões, então ele fica atrás de uma trait nossa.
 - Feito na v0.4.0: o provedor llama.cpp do Rig responde às perguntas às notas, atrás da trait `Llm` do crate `qn-ask`. Falta o agente com ferramentas.
 

@@ -1062,17 +1062,21 @@ que você já usa, sem abrir mão de o cofre continuar cifrado e local.
     - **Uma escolha por função:** perguntas às notas, tradução, diagrama, assistente,
       Organizar e IA na escrita podem usar provedores diferentes (a tradução no aparelho
       e o assistente na nuvem, por exemplo), com "usar o mesmo para tudo" como atalho.
-    - **A chave nunca sai do aparelho:** cifrada no cofre como a da Anthropic hoje, fora
-      da sincronização, lida só com o provedor ligado, nunca devolvida à janela (aparece
-      mascarada) e nunca em log. Um botão "Testar" faz uma chamada mínima e mostra só
+    - **A chave fica guardada só no aparelho:** cifrada no cofre como a da Anthropic hoje,
+      fora da sincronização, nunca devolvida à janela (aparece mascarada) e nunca em log.
+      Ela sai do aparelho só para um lugar: o provedor escolhido, no cabeçalho de cada
+      chamada, porque é assim que ele confere quem está pedindo. Um botão "Testar" faz uma chamada mínima e mostra só
       "funcionou" ou o erro do provedor.
     - **Aviso honesto:** ao ligar um provedor de nuvem, o app diz que o texto mandado ao
       modelo sai do aparelho e passa a valer a política daquele provedor. A marca "fora
       do alcance da IA" da entrega 6 vale para qualquer provedor, local ou não.
     - **Sem dependência nova:** o cliente segue o caminho da fase 7, HTTP direto pelo
       `ureq`, com um adaptador por formato de API (Anthropic, OpenAI e Gemini) e testes
-      contra um servidor falso local. Só endereços `https://` são aceitos, exceto
-      `127.0.0.1` e a rede local da pessoa, que precisam ser marcados de propósito.
+      contra um servidor falso local. Só endereços `https://` são aceitos, com duas
+      exceções marcadas de propósito: `127.0.0.1` (o próprio aparelho, sem rede no meio)
+      e um endereço `http://` em outra máquina da rede local. Esse segundo caso só liga
+      depois de um aviso explícito, que a pessoa confirma: sem cifra, quem enxerga a rede
+      (o Wi-Fi de um café, por exemplo) pode ler a chave e o texto das notas mandadas.
     - **MCP pela nuvem:** uma terceira chave no painel da entrega 10, "Permitir agentes
       pela nuvem (MCP remoto)", também desligada de início, para agentes que não rodam no
       aparelho (um assistente na web, por exemplo). O app abre uma conexão de saída até um
@@ -1118,9 +1122,13 @@ nunca aparece em claro no banco, no log nem no histórico. Com BYOK, cada funç�
 pelo provedor escolhido para ela (testado contra servidores falsos dos três formatos de
 API), a chave não aparece no banco sem cifra, no log nem na janela, e uma nota marcada
 "fora do alcance da IA" nunca chega a provedor nenhum. Com o MCP pela nuvem ligado, um
-agente remoto lê uma nota com um token de leitura enquanto o servidor do Sync só vê bytes
-cifrados (conferido capturando o tráfego no servidor), e com a chave desligada nenhuma
-conexão de saída fica aberta.
+agente remoto lê uma nota com um token de leitura e o TLS dessa conversa termina no
+aparelho: o certificado que o agente confere é o do aparelho (a chave privada nasce e
+fica nele, e o servidor nunca a recebe), e um teste com um servidor de encontro
+adulterado, que tenta abrir o TLS no meio do caminho, faz o agente recusar a conexão.
+O servidor do Sync, por desenho, só tem bytes cifrados para repassar; uma captura no
+fio sozinha não prova isso, porque mostra bytes cifrados de qualquer jeito. Com a chave
+desligada, nenhuma conexão de saída fica aberta.
 
 ## Fase 12 · Interface em Material 3 com o Material Web
 
