@@ -1993,7 +1993,12 @@ mod tests {
             {"t": "Heading", "c": {"level": 1, "content": [t("Contexto")]}},
             {"t": "Para", "c": {"content": [t("Mais resumo.")]}},
         ]);
-        let chapter = json!([{"t": "Heading", "c": {"level": 1, "content": [t("Método")]}}]);
+        // A chapter with a second-level heading: textual headings of every
+        // level stay in the summary.
+        let chapter = json!([
+            {"t": "Heading", "c": {"level": 1, "content": [t("Método")]}},
+            {"t": "Heading", "c": {"level": 2, "content": [t("Amostra")]}},
+        ]);
         let sections = [
             section(Role::Resumo, "Resumo", 0, &resumo),
             chapter_section(&chapter),
@@ -2010,6 +2015,8 @@ mod tests {
         assert!(doc.contains(">Contexto<"));
         let picked = summary_picks(&doc, &styles);
         assert!(picked.iter().any(|p| p.ends_with("Método")), "{picked:?}");
+        assert!(picked.iter().any(|p| p.ends_with("Amostra")), "{picked:?}");
+        assert!(paragraph_with(&doc, ">Amostra<").contains(r#"<w:pStyle w:val="Heading2"/>"#));
         assert!(picked.iter().any(|p| p == "REFERÊNCIAS"), "{picked:?}");
         assert!(
             !picked
