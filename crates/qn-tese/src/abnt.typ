@@ -139,14 +139,24 @@
 })
 
 // Ficha catalográfica (feita pela biblioteca): um quadro de 12,5 × 7,5 cm
-// no pé da página.
+// no pé da página. O texto sai em 10 pt e desce até 8 pt para caber; se
+// nem assim couber, o PDF não é montado e o erro diz por quê (nada some
+// em silêncio fora do quadro).
 #let qn-ficha(texto) = page(header: none, {
   v(1fr)
-  align(center, block(width: 12.5cm, height: 7.5cm, stroke: 0.5pt, inset: 0.5cm, clip: true, align(left, {
-    set text(size: 10pt)
+  let corpo(tamanho) = {
+    set text(size: tamanho)
     set par(leading: qn-simples, spacing: qn-simples, first-line-indent: 0pt, justify: false)
     texto
-  })))
+  }
+  context {
+    // O miolo do quadro: 12,5 × 7,5 cm menos 0,5 cm de margem de cada lado.
+    let cabe = (10pt, 9pt, 8pt).find(t => measure(block(width: 11.5cm, corpo(t))).height <= 6.5cm)
+    if cabe == none {
+      panic("a ficha catalográfica não cabe no quadro de 12,5 × 7,5 cm, nem em letra 8: encurte o texto da ficha")
+    }
+    align(center, block(width: 12.5cm, height: 7.5cm, stroke: 0.5pt, inset: 0.5cm, align(left, corpo(cabe))))
+  }
 })
 
 // Folha de aprovação: dados do trabalho, data e uma linha de assinatura

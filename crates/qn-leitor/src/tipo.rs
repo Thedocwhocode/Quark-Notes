@@ -18,7 +18,7 @@ use std::sync::Once;
 use typst::diag::{FileError, FileResult, Severity};
 use typst::foundations::{Bytes, Datetime, Duration};
 use typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
-use typst::text::{Font, FontBook};
+use typst::text::{Font, FontBook, FontStyle, FontWeight};
 use typst::utils::LazyHash;
 use typst::{Library, LibraryExt, World};
 
@@ -105,17 +105,23 @@ const BUNDLED: &[&[u8]] = &[
 /// the first error messages when Typst refuses the source. Font files that
 /// do not parse are skipped. A panic inside Typst counts as a refusal. The
 /// fonts are taken by value so their bytes go to Typst without a copy.
-pub fn typeset(source: &str, fonts: Vec<Vec<u8>>) -> Result<Vec<u8>, String> {
+pub fn typeset(source: &str, fonts: Vec<Vec<u8>>) -> Result<crate::Typeset, String> {
     std::panic::catch_unwind(move || typeset_unguarded(source, fonts))
         .unwrap_or_else(|_| Err("o Typst parou com um erro interno".into()))
 }
 
 /// [`typeset`] without the panic guard.
-fn typeset_unguarded(source: &str, fonts: Vec<Vec<u8>>) -> Result<Vec<u8>, String> {
+fn typeset_unguarded(source: &str, fonts: Vec<Vec<u8>>) -> Result<crate::Typeset, String> {
     let mut loaded = Vec::new();
     for data in fonts {
         loaded.extend(Font::iter(Bytes::new(data)));
     }
+    // A file handed in counts only when it parsed into an upright regular
+    // face: a broken or bold-only set leaves the text in the app's font.
+    let regular_font = loaded.iter().any(|font| {
+        let variant = font.info().variant;
+        variant.style == FontStyle::Normal && variant.weight == FontWeight::REGULAR
+    });
     for data in BUNDLED {
         loaded.extend(Font::iter(Bytes::new(*data)));
     }
@@ -139,14 +145,16 @@ fn typeset_unguarded(source: &str, fonts: Vec<Vec<u8>>) -> Result<Vec<u8>, Strin
                 .collect::<Vec<_>>()
                 .join("\n")
         })?;
-    typst_pdf::pdf(&document, &typst_pdf::PdfOptions::default()).map_err(|diagnostics| {
-        diagnostics
-            .iter()
-            .take(MAX_ERRORS)
-            .map(|d| d.message.to_string())
-            .collect::<Vec<_>>()
-            .join("\n")
-    })
+    let pdf =
+        typst_pdf::pdf(&document, &typst_pdf::PdfOptions::default()).map_err(|diagnostics| {
+            diagnostics
+                .iter()
+                .take(MAX_ERRORS)
+                .map(|d| d.message.to_string())
+                .collect::<Vec<_>>()
+                .join("\n")
+        })?;
+    Ok(crate::Typeset { pdf, regular_font })
 }
 
 #[cfg(test)]
@@ -155,8 +163,10 @@ mod tests {
 
     #[test]
     fn a_small_document_comes_out_as_a_pdf() {
-        let pdf = typeset("= Introdução\n\nTexto com $x^2$.", Vec::new()).expect("pdf");
-        assert!(pdf.starts_with(b"%PDF-"));
+        let out = typeset("= Introdução\n\nTexto com $x^2$.", Vec::new()).expect("pdf");
+        assert!(out.pdf.starts_with(b"%PDF-"));
+        // The app's own fonts are not a font handed in.
+        assert!(!out.regular_font);
     }
 
     #[test]
@@ -181,7 +191,16 @@ mod tests {
 
     #[test]
     fn a_broken_font_file_is_skipped() {
-        let pdf = typeset("Olá", vec![b"isto nao e uma fonte".to_vec()]).expect("pdf");
-        assert!(pdf.starts_with(b"%PDF-"));
+        let out = typeset("Olá", vec![b"isto nao e uma fonte".to_vec()]).expect("pdf");
+        assert!(out.pdf.starts_with(b"%PDF-"));
+        assert!(!out.regular_font);
+    }
+
+    #[test]
+    fn only_a_regular_face_handed_in_counts_as_the_font_found() {
+        let regular = include_bytes!("../fontes/LibertinusSerif-Regular.otf").to_vec();
+        let bold = include_bytes!("../fontes/LibertinusSerif-Bold.otf").to_vec();
+        assert!(typeset("Olá", vec![regular]).expect("pdf").regular_font);
+        assert!(!typeset("Olá", vec![bold]).expect("pdf").regular_font);
     }
 }

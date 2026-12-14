@@ -127,3 +127,38 @@ fn a_hung_engine_times_out() {
         .with_timeout(Duration::from_millis(300));
     assert!(matches!(e.ping(), Err(EngineError::Timeout)));
 }
+
+#[test]
+fn a_reply_too_deep_to_read_is_an_error_at_once_not_a_timeout() {
+    // Nested past serde_json's limit, the reply cannot be read whole; its
+    // id still can, so the call fails now instead of waiting 30 s.
+    let deep = format!("{}1{}", "[".repeat(300), "]".repeat(300));
+    // The fake engine answers with the request's own id.
+    let body = format!(
+        "read line\nid=$(echo \"$line\" | sed 's/.*\"id\":\\([0-9]*\\).*/\\1/')\n\
+         echo \"{{\\\"id\\\":$id,\\\"ok\\\":true,\\\"pong\\\":{deep}}}\"\nsleep 30"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let e = EngineClient::new(script(&dir, "deep", &body)).with_timeout(Duration::from_secs(30));
+    let started = std::time::Instant::now();
+    let r = e.ping();
+    assert!(
+        matches!(&r, Err(EngineError::Engine(m)) if m.contains("unreadable")),
+        "{r:?}"
+    );
+    assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+#[test]
+fn a_deeply_nested_note_gives_an_answer_not_a_timeout() {
+    // Each quote level is several JSON levels in the tree: a note nested
+    // far enough once left the caller waiting for nothing.
+    let e = EngineClient::new(engine_path()).with_timeout(Duration::from_secs(20));
+    let started = std::time::Instant::now();
+    let r = e.tree(&RenderRequest {
+        source: format!("{}fundo", "> ".repeat(60)),
+        ..Default::default()
+    });
+    assert!(!matches!(r, Err(EngineError::Timeout)), "{r:?}");
+    assert!(started.elapsed() < Duration::from_secs(10));
+}

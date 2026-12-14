@@ -714,6 +714,10 @@ fn a_manuscript_goes_out_as_an_abnt_pdf_saying_what_it_left_out() {
         .unwrap();
     b.set_note_text(&appendix.id, "# Questionário\n\nPergunta 1.\n")
         .unwrap();
+    // A chapter the engine reads with an error still goes out, named.
+    let broken = b.manuscript_add_chapter(&n.id, "c", "Conta", 1).unwrap();
+    b.set_note_text(&broken.id, "# Conta\n\nResultado: .divide {1} {0}.\n")
+        .unwrap();
     let ops: Vec<qn_core::ManuscriptOp> = serde_json::from_value(serde_json::json!([
         {"op": "setTitle", "title": "Tese do sono"},
         {"op": "setPart", "id": "b", "part": "apendice"},
@@ -739,6 +743,7 @@ fn a_manuscript_goes_out_as_an_abnt_pdf_saying_what_it_left_out() {
     assert_eq!(saved["sharedKeys"], serde_json::json!([]));
     assert_eq!(saved["skipped"], 0);
     assert!(saved["fontFound"].is_boolean());
+    assert_eq!(saved["sectionErrors"], serde_json::json!(["Conta"]));
 
     // A thesis detail the PDF could not take is refused before it is kept.
     let bad: Vec<qn_core::ManuscriptOp> = serde_json::from_value(serde_json::json!([

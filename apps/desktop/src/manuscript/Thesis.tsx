@@ -29,7 +29,8 @@ import {
 } from "./model";
 
 /** The thesis details dialog, open while `details` is not null; `onSave`
- * gets the details as the vault will keep them. */
+ * gets the details as the vault will keep them and the details the dialog
+ * opened with, so only what was changed here is written. */
 export function ThesisDialog({
   details,
   onClose,
@@ -37,21 +38,26 @@ export function ThesisDialog({
 }: {
   details: ThesisDetails | null;
   onClose: () => void;
-  onSave: (details: ThesisDetails) => void;
+  onSave: (details: ThesisDetails, before: ThesisDetails) => void;
 }) {
   const { t } = useT();
   const [form, setForm] = useState<ThesisForm | null>(null);
+  // What the dialog opened with: the form starts from it, and only the
+  // fields that differ from it are saved.
+  const [opened, setOpened] = useState<ThesisDetails | null>(null);
   // The form starts from the details each time the dialog opens, and only
   // then, so another device's change does not wipe what is being typed.
   const latest = useRef(details);
   latest.current = details;
   const open = details !== null;
   useEffect(() => {
-    setForm(open && latest.current ? thesisForm(latest.current) : null);
+    const start = open ? latest.current : null;
+    setOpened(start);
+    setForm(start ? thesisForm(start) : null);
   }, [open]);
-  if (!open || !form) return <Dialog open={false} />;
+  if (!open || !form || !opened) return <Dialog open={false} />;
 
-  const { details: read, problem } = readThesis(form);
+  const { details: read, problem } = readThesis(form, opened);
   const set = <K extends keyof ThesisForm>(key: K) => (value: ThesisForm[K]) => setForm({ ...form, [key]: value });
   const kinds = THESIS_KINDS.map((k) => ({ value: k, label: t(`manuscript:kind_${k}`) }));
   return (
@@ -62,7 +68,7 @@ export function ThesisDialog({
       title={t("manuscript:thesis_title")}
       onSubmit={() => {
         if (problem) return;
-        onSave(read);
+        onSave(read, opened);
         onClose();
       }}
       actions={

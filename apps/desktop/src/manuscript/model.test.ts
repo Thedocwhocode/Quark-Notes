@@ -3,7 +3,7 @@
 // versions renamed and removed, and a comparison folded for the screen.
 import { describe, expect, it } from "vitest";
 import type { ManuscriptSection, ManuscriptView } from "../lib/types";
-import { MAX_SECTIONS, NO_THESIS, addSections, readLines, readThesis, thesisForm, applyOp, compareRows, needsReload, reached, readGoal, shiftDepth, shiftSection } from "./model";
+import { MAX_SECTIONS, NO_THESIS, addSections, mergeThesis, readLines, readThesis, thesisForm, applyOp, compareRows, needsReload, reached, readGoal, shiftDepth, shiftSection } from "./model";
 
 const section = (id: string, words: number, extra: Partial<ManuscriptSection> = {}): ManuscriptSection => ({
   id,
@@ -149,6 +149,25 @@ describe("compareRows", () => {
     expect(applyOp(view(), { op: "setThesis", details }).thesis).toEqual(details);
     const parted = applyOp(view(), { op: "setPart", id: "b", part: "apendice" });
     expect(parted.sections.map((s) => s.part)).toEqual(["texto", "apendice", "texto"]);
+  });
+
+  it("writes over only the thesis fields the dialog changed", () => {
+    const before = { ...NO_THESIS, author: "Ana", city: "Recife" };
+    // Another device changed the city while the dialog was open here.
+    const now = { ...before, city: "Natal" };
+    const details = { ...before, author: "Ana Lima" };
+    expect(mergeThesis(now, details, before)).toEqual({ ...now, author: "Ana Lima" });
+    expect(applyOp({ ...view(), thesis: now }, { op: "setThesis", details, before }).thesis.city).toBe("Natal");
+    // Without what the dialog opened with, the details are taken whole.
+    expect(mergeThesis(now, details)).toEqual(details);
+  });
+
+  it("keeps a list the dialog left alone as it was, semicolons and all", () => {
+    const opened = { ...NO_THESIS, keywords: ["a;b", "c"] };
+    const form = { ...thesisForm(opened), author: "Ana" };
+    expect(readThesis(form, opened).details.keywords).toEqual(["a;b", "c"]);
+    // Once the person edits it, it is read again as typed.
+    expect(readThesis({ ...form, keywords: "a;b; c; d" }, opened).details.keywords).toEqual(["a", "b", "c", "d"]);
   });
 
   it("reads typed lists one item a line, keywords also by semicolons", () => {

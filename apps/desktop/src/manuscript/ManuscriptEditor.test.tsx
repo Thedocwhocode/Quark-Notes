@@ -19,7 +19,7 @@ import { fakeApi } from "../test/app";
 import { findDialog } from "../test/dialog";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
-import type { Comparison, ManuscriptOp, ManuscriptView, NoteSummary } from "../lib/types";
+import type { Comparison, ManuscriptOp, ManuscriptView, NoteSummary, ThesisSaved } from "../lib/types";
 import { noteSaves } from "../lib/noteSaves";
 
 /** A thesis of three sections: a chapter with a goal, a section under it,
@@ -299,6 +299,7 @@ describe("manuscript note editor", () => {
         sans: true,
         ficha: "Lima, Ana\nTese do sono. 2026",
       },
+      before: THESIS.thesis,
     });
   });
 
@@ -331,6 +332,7 @@ describe("manuscript note editor", () => {
         sharedKeys: [],
         formatError: null,
         fontFound: false,
+        sectionErrors: ["Métodos"],
       }),
     );
     const manuscriptSave = vi.fn(() => Promise.resolve({ path: "/tmp/Tese.md", skipped: 0 }));
@@ -341,18 +343,19 @@ describe("manuscript note editor", () => {
     expect(screen.getByShadowText(/1 seção ficou de fora do arquivo/)).toBeTruthy();
     expect(screen.getByShadowText(/2 imagens ficaram de fora do PDF/)).toBeTruthy();
     expect(screen.getByShadowText(/não estão na sua biblioteca e saíram como estão escritas: silva2020/)).toBeTruthy();
-    expect(screen.getByShadowText(/Não achei Times New Roman/)).toBeTruthy();
+    expect(screen.getByShadowText(/Não consegui usar a fonte regular/)).toBeTruthy();
+    expect(screen.getByShadowText(/tiveram um erro e saíram no PDF sem a parte que falhou \(ou vazias\): Métodos/)).toBeTruthy();
     expect(screen.queryByShadowText(/mais de uma referência/)).toBeNull();
     // A Markdown export afterwards drops the PDF's notices.
     await press("Exportar .md");
     expect(await screen.findByShadowText("Salvo em /tmp/Tese.md")).toBeTruthy();
     expect(screen.queryByShadowText(/imagens ficaram de fora/)).toBeNull();
-    expect(screen.queryByShadowText(/Não achei Times New Roman/)).toBeNull();
+    expect(screen.queryByShadowText(/Não consegui usar a fonte regular/)).toBeNull();
   });
 
   it("shows each section's part but lets none change when read-only, and still makes the PDF", async () => {
     const manuscriptPdf = vi.fn(() =>
-      Promise.resolve({ path: "/tmp/Tese.pdf", skipped: 0, imagesLeftOut: 0, unknownKeys: [], sharedKeys: [], formatError: null, fontFound: true }),
+      Promise.resolve({ path: "/tmp/Tese.pdf", skipped: 0, imagesLeftOut: 0, unknownKeys: [], sharedKeys: [], formatError: null, fontFound: true, sectionErrors: [] }),
     );
     const resumo = { ...THESIS, sections: THESIS.sections.map((x) => (x.id === "s2" ? { ...x, part: "resumo" as const } : x)) };
     show({ manuscriptPdf }, true, resumo);
@@ -362,7 +365,24 @@ describe("manuscript note editor", () => {
     expect(document.querySelector("md-outlined-select")).toBeNull();
     await press("Exportar PDF");
     expect(await screen.findByShadowText("Salvo em /tmp/Tese.pdf")).toBeTruthy();
-    expect(screen.queryByShadowText(/Não achei Times New Roman/)).toBeNull();
+    expect(screen.queryByShadowText(/Não consegui usar a fonte regular/)).toBeNull();
+  });
+
+  it("runs one export at a time, so a PDF's notices never sit beside another file", async () => {
+    let finish: (v: ThesisSaved) => void = () => {};
+    const manuscriptPdf = vi.fn(() => new Promise<ThesisSaved>((resolve) => (finish = resolve)));
+    const manuscriptSave = vi.fn(() => Promise.resolve({ path: "/tmp/Tese.md", skipped: 0 }));
+    show({ manuscriptPdf, manuscriptSave });
+    await press("Exportar PDF");
+    await waitFor(() => expect(manuscriptPdf).toHaveBeenCalled());
+    // While the PDF is being made, the other export waits its turn.
+    const md = screen.getByShadowRole("button", { name: "Exportar .md" });
+    expect(md.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(md);
+    expect(manuscriptSave).not.toHaveBeenCalled();
+    finish({ path: "/tmp/Tese.pdf", skipped: 0, imagesLeftOut: 1, unknownKeys: [], sharedKeys: [], formatError: null, fontFound: true, sectionErrors: [] });
+    expect(await screen.findByShadowText("Salvo em /tmp/Tese.pdf")).toBeTruthy();
+    expect(screen.getByShadowText(/1 imagem ficou de fora do PDF/)).toBeTruthy();
   });
 
   it("says why the PDF could not be made", async () => {

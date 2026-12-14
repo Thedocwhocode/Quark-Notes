@@ -23,7 +23,7 @@
 // pages; the binder holds the tabbed dividers in order, with the target
 // page count pencilled on each, and the photocopier copies the sheaves in
 // binder order into one bound volume.
-import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Alert, Button, Icon, IconButton, Progress, Select, Tooltip } from "../ui";
 import { isAppMessage, useT } from "../i18n";
 import { useApi } from "../lib/context";
@@ -85,6 +85,10 @@ export function ManuscriptEditor({
   const [thesisOpen, setThesisOpen] = useState(false);
   const [pdf, setPdf] = useState<ThesisSaved | null>(null);
   const [making, setMaking] = useState(false);
+  // One export at a time: a second one started while the first is still
+  // writing would show its notices beside the other file's path.
+  const [exportingNow, setExportingNow] = useState(false);
+  const exportBusy = useRef(false);
 
   const have = useMemo(() => new Set(view?.sections.map((s) => s.note)), [view]);
   // The chapters whose typing the vault refused, the editor since closed
@@ -140,31 +144,43 @@ export function ManuscriptEditor({
    * every change is stored, by `save` (the Markdown file or the ABNT PDF),
    * which gives back the file's path and how many sections it left out; a
    * refused change not yet discarded, here or in a chapter, stops it. */
-  const exportWith = async (save: () => Promise<{ path: string; skipped: number }>) => {
+  const exportWith = async (save: () => Promise<{ path: string; skipped: number; pdf?: ThesisSaved }>) => {
+    if (exportBusy.current) return;
+    exportBusy.current = true;
+    setExportingNow(true);
     setSaved(null);
     setSkipped(0);
     setPdf(null);
-    const blocked = await stored();
-    if (blocked) {
-      setSaved({ kind: "error", text: blocked });
-      return;
-    }
-    setSaved(
-      await exportStored(async () => true, "", async () => {
+    try {
+      const blocked = await stored();
+      if (blocked) {
+        setSaved({ kind: "error", text: blocked });
+        return;
+      }
+      // The PDF's report is kept with the path it belongs to, and shown
+      // only once that path is.
+      const report: { pdf: ThesisSaved | null } = { pdf: null };
+      const result = await exportStored(async () => true, "", async () => {
         const r = await save();
         setSkipped(r.skipped);
+        report.pdf = r.pdf ?? null;
         return r.path;
-      }),
-    );
+      });
+      setSaved(result);
+      setPdf(result.kind === "saved" ? report.pdf : null);
+    } finally {
+      exportBusy.current = false;
+      setExportingNow(false);
+    }
   };
   const exportMd = () => exportWith(() => api.manuscriptSave(noteId));
   const exportPdf = async () => {
+    if (exportBusy.current) return;
     setMaking(true);
     try {
       await exportWith(async () => {
         const r = await api.manuscriptPdf(noteId);
-        setPdf(r);
-        return r;
+        return { ...r, pdf: r };
       });
     } finally {
       setMaking(false);
@@ -218,12 +234,12 @@ export function ManuscriptEditor({
           </>
         )}
         <Tooltip title={t("manuscript:export_hint")}>
-          <Button variant="text" icon="download" onClick={() => void exportMd()}>
+          <Button variant="text" icon="download" disabled={exportingNow} onClick={() => void exportMd()}>
             {t("manuscript:export")}
           </Button>
         </Tooltip>
         <Tooltip title={t("manuscript:pdf_button_hint")}>
-          <Button variant="text" icon="picture_as_pdf" disabled={making} onClick={() => void exportPdf()}>
+          <Button variant="text" icon="picture_as_pdf" disabled={exportingNow} onClick={() => void exportPdf()}>
             {making ? t("manuscript:pdf_making") : t("manuscript:pdf_button")}
           </Button>
         </Tooltip>
@@ -290,7 +306,7 @@ export function ManuscriptEditor({
       <ThesisDialog
         details={thesisOpen && !readOnly ? view.thesis : null}
         onClose={() => setThesisOpen(false)}
-        onSave={(details) => write([{ op: "setThesis", details }])}
+        onSave={(details, before) => write([{ op: "setThesis", details, before }])}
       />
       <ChapterDialog open={naming && !readOnly} onClose={() => setNaming(false)} onMake={makeChapter} />
       <NotePicker
@@ -325,6 +341,7 @@ function PdfNotices({ pdf }: { pdf: ThesisSaved }) {
     pdf.unknownKeys.length > 0 && t("manuscript:pdf_unknown", { keys: pdf.unknownKeys.join(", ") }),
     pdf.sharedKeys.length > 0 && t("manuscript:pdf_shared", { keys: pdf.sharedKeys.join(", ") }),
     pdf.formatError !== null && t("manuscript:pdf_format", { detail: pdf.formatError }),
+    pdf.sectionErrors.length > 0 && t("manuscript:pdf_sections", { names: pdf.sectionErrors.join(", ") }),
     !pdf.fontFound && t("manuscript:pdf_font"),
   ].filter((n): n is string => typeof n === "string");
   return notes.map((n) => (

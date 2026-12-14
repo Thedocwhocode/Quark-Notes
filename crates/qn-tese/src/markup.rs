@@ -40,19 +40,20 @@ pub fn text(text: &str) -> String {
 }
 
 /// A Typst label for an id of the note (a heading's or a figure's), behind
-/// a prefix of our own. ASCII letters, digits, `-` and `_` stay; any other
-/// letter or digit is written as its code point between dots (`é` is
-/// `.e9.`), so the label holds only characters Typst takes in one (`²`,
-/// a letter but not one for Typst, would break the source). The template's
-/// own labels have a `:` (`<qn:inicio-textual>`), which no label made here
-/// can, so a note can never clash with them. `None` for an id with nothing
-/// usable in it.
+/// a prefix of our own. ASCII letters, digits, `-` and `_` stay; every
+/// other character (`.` and `:` included) is written as its code point
+/// between dots (`é` is `.e9.`, `:` is `.3a.`). A dot only ever opens or
+/// closes a code point, so two different ids never give the same label,
+/// and the label holds only characters Typst takes in one (`²`, a letter
+/// but not one for Typst, would break the source). The template's own
+/// labels have a `:` (`<qn:inicio-textual>`), which no label made here
+/// can, so a note can never clash with them. `None` for an empty id.
 pub fn label(id: &str) -> Option<String> {
-    let mut clean = String::new();
-    for c in id.chars().take(120) {
+    let mut clean = String::with_capacity(id.len());
+    for c in id.chars() {
         if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
             clean.push(c);
-        } else if c.is_alphanumeric() {
+        } else {
             let _ = write!(clean, ".{:x}.", u32::from(c));
         }
     }
@@ -86,14 +87,25 @@ mod tests {
     #[test]
     fn labels_keep_only_safe_characters() {
         assert_eq!(label("intro"), Some("qn-intro".into()));
-        assert_eq!(label("fig:1 <x>"), Some("qn-fig1x".into()));
-        assert_eq!(label("<>"), None);
+        assert_eq!(label("fig:1 <x>"), Some("qn-fig.3a.1.20..3c.x.3e.".into()));
+        assert_eq!(label(""), None);
         assert_eq!(label("método²"), Some("qn-m.e9.todo.b2.".into()));
         // The template's labels have a colon: no id reaches them.
         assert_eq!(
             label("qn:inicio-textual"),
-            Some("qn-qninicio-textual".into())
+            Some("qn-qn.3a.inicio-textual".into())
         );
+    }
+
+    #[test]
+    fn different_ids_never_share_a_label() {
+        assert_ne!(label("a:b"), label("ab"));
+        assert_ne!(label("a.b"), label("ab"));
+        assert_ne!(label("a.2e.b"), label("a.b"));
+        // Long ids are kept whole: two that differ only past any cut
+        // still differ.
+        let long = "x".repeat(200);
+        assert_ne!(label(&format!("{long}1")), label(&format!("{long}2")));
     }
 
     #[test]

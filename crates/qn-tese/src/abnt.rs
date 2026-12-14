@@ -672,7 +672,9 @@ mod tests {
         assert!(src.contains("#ref(<qn-tab>)"));
         assert_eq!(built.notes.tables, 1);
         assert_eq!(built.notes.images_left_out, 1);
-        let pdf = qn_leitor::typeset(src, &[]).unwrap_or_else(|e| panic!("{e:?}\n{src}"));
+        let pdf = qn_leitor::typeset(src, &[])
+            .unwrap_or_else(|e| panic!("{e:?}\n{src}"))
+            .pdf;
         assert!(pdf.starts_with(b"%PDF-"));
     }
 
@@ -688,9 +690,14 @@ mod tests {
                 {"t": "Emph", "c": [t("a")]}, t("(read(\"main.typ\")) "),
                 {"t": "Ref", "c": "inicio-textual"}, t(" "), {"t": "Ref", "c": "eq²"},
                 t(" página "), {"t": "CurrentPage"}, t(" de "), {"t": "TotalPages"},
+                t(" "), {"t": "Ref", "c": "fig: 1.a"}, t(" "), {"t": "Ref", "c": "margem"},
             ]}},
             {"t": "Heading", "c": {"level": 2, "content": [t("Início")], "id": "inicio-textual"}},
             {"t": "MathBlock", "c": {"tex": "x", "id": "eq²"}},
+            {"t": "MathBlock", "c": {"tex": "y", "id": "fig: 1.a"}},
+            {"t": "PageMargin", "c": {"position": "top", "content": [
+                {"t": "Heading", "c": {"level": 2, "content": [t("Margem")], "id": "margem"}},
+            ]}},
             {"t": "Quote", "c": {"children": [
                 {"t": "Heading", "c": {"level": 1, "content": [t("Dentro")]}},
                 {"t": "PageBreak", "c": null},
@@ -724,15 +731,40 @@ mod tests {
             "{src}"
         );
         assert!(src.contains("counter(page).final().first()"), "{src}");
-        let pdf = qn_leitor::typeset(src, &[]).unwrap_or_else(|e| panic!("{e:?}\n{src}"));
+        let pdf = qn_leitor::typeset(src, &[])
+            .unwrap_or_else(|e| panic!("{e:?}\n{src}"))
+            .pdf;
         assert!(pdf.starts_with(b"%PDF-"));
     }
 
     #[test]
     fn a_thesis_with_nothing_filled_in_still_compiles() {
         let built = build(&Details::default(), &[], &HashMap::new(), &[]);
-        let pdf = qn_leitor::typeset(&built.source, &[]).unwrap_or_else(|e| panic!("{e:?}"));
+        let pdf = qn_leitor::typeset(&built.source, &[])
+            .unwrap_or_else(|e| panic!("{e:?}"))
+            .pdf;
         assert!(pdf.starts_with(b"%PDF-"));
+    }
+
+    #[test]
+    fn a_catalogue_card_too_long_for_its_box_is_refused_not_cut() {
+        let typeset = |ficha: String| {
+            let mut d = details();
+            d.ficha = ficha;
+            let built = build(&d, &[], &HashMap::new(), &[]);
+            qn_leitor::typeset(&built.source, &[])
+        };
+        // A card of a few lines fits, smaller letters if need be.
+        assert!(typeset(details().ficha).is_ok());
+        let lines = typeset("Linha da ficha.\n".repeat(14));
+        assert!(lines.is_ok(), "{lines:?}");
+        // One with more lines than the box holds says so.
+        match typeset("Linha da ficha.\n".repeat(60)) {
+            Err(qn_leitor::TypesetError::Refused(why)) => {
+                assert!(why.contains("ficha catalográfica"), "{why}");
+            }
+            other => panic!("expected a refusal, got {other:?}"),
+        }
     }
 
     #[test]
@@ -763,6 +795,8 @@ mod tests {
             "#$@/\\\\",
             "\\sqrt{} \\hat{} \\frac{}{} \\sqrt[]{x} \\mathbf{}",
             "\\sqrt",
+            "\\frac12 + x^23",
+            "{2^3}^4 + {a, b}_1",
         ];
         let mut nodes = vec![json!({"t": "Para", "c": {"content": [{"t": "Text", "c": ascii}]}})];
         for f in formulas {
@@ -787,7 +821,8 @@ mod tests {
         d.keywords = vec![ascii.clone()];
         let built = build(&d, &sections, &HashMap::new(), &references);
         let pdf = qn_leitor::typeset(&built.source, &[])
-            .unwrap_or_else(|e| panic!("{e:?}\n{}", built.source));
+            .unwrap_or_else(|e| panic!("{e:?}\n{}", built.source))
+            .pdf;
         assert!(pdf.starts_with(b"%PDF-"));
     }
 }

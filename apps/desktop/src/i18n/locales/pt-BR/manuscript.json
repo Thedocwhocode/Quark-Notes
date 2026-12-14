@@ -142,6 +142,7 @@
   "pdf_images_other": "{{count}} imagens ficaram de fora do PDF: por ora, ele leva só texto, tabelas e fórmulas.",
   "pdf_unknown": "Estas citações não estão na sua biblioteca e saíram como estão escritas: {{keys}}.",
   "pdf_shared": "Estas chaves servem a mais de uma referência na biblioteca, então as citações com elas saíram como estão escritas: {{keys}}.",
-  "pdf_format": "O estilo de citação falhou e as citações saíram como estão escritas: {{detail}}",
-  "pdf_font": "Não achei Times New Roman nem Liberation Serif neste computador (ou Arial e Liberation Sans, com a opção Arial): o PDF saiu na fonte que vem com o app, Libertinus Serif. Instale uma delas se a sua instituição exigir."
+  "pdf_format": "O estilo de citação falhou: as citações saíram como estão escritas e a lista de referências ficou de fora do PDF. Detalhe: {{detail}}",
+  "pdf_sections": "Estas seções tiveram um erro e saíram no PDF sem a parte que falhou (ou vazias): {{names}}. Abra cada uma para ver o erro.",
+  "pdf_font": "Não consegui usar a fonte regular de Times New Roman nem de Liberation Serif neste computador (ou de Arial e Liberation Sans, com a opção Arial): ela não foi encontrada, só havia negrito ou itálico, ou o arquivo não pôde ser lido. O PDF saiu na fonte que vem com o app, Libertinus Serif. Instale uma delas se a sua instituição exigir."
 }

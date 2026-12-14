@@ -146,6 +146,15 @@ fn a_reader_past_its_time_is_killed_and_gives_nothing() {
 fn a_program_that_is_no_reader_or_is_missing_gives_nothing() {
     let file = article("Texto do artigo sobre sono");
     // `echo` prints its arguments and exits well: garbage for a reply.
+    // The child says whether the regular face handed in loaded: a broken
+    // file is not the font found.
+    let regular = include_bytes!("../fontes/LibertinusSerif-Regular.otf").to_vec();
+    let found = reader().typeset("Olá", &[regular]).expect("pdf");
+    assert!(found.regular_font);
+    let broken = reader()
+        .typeset("Olá", &[b"isto nao e uma fonte".to_vec()])
+        .expect("pdf");
+    assert!(!broken.regular_font);
     let echo = Reader::new(PathBuf::from("/bin/echo"));
     assert_eq!(echo.try_read_pdf(&file), None);
     assert_eq!(echo.read_pdf(&file), qn_cite::PdfDetails::default());
@@ -177,8 +186,10 @@ fn thesis_source() -> String {
 fn the_typesetter_lays_out_a_thesis_inside_the_locked_child() {
     // On Linux this runs under seccomp and Landlock: Typst must lay out the
     // whole document on one thread, with no file, socket or new process.
-    let pdf = reader().typeset(&thesis_source(), &[]).expect("pdf");
+    let out = reader().typeset(&thesis_source(), &[]).expect("pdf");
+    let pdf = out.pdf;
     assert!(pdf.starts_with(b"%PDF-"));
+    assert!(!out.regular_font);
     // Every page holds text, so the pages with text are all the pages.
     let pages = qn_cite::first_pages_texts(&pdf, 1000, usize::MAX).len();
     assert!(pages >= 13, "only {pages} pages");
@@ -204,6 +215,15 @@ fn the_typesetter_reports_what_typst_refuses_and_fails_without_crashing_the_app(
         ),
         Err(TypesetError::Failed)
     );
+    // The child says whether the regular face handed in loaded: a broken
+    // file is not the font found.
+    let regular = include_bytes!("../fontes/LibertinusSerif-Regular.otf").to_vec();
+    let found = reader().typeset("Olá", &[regular]).expect("pdf");
+    assert!(found.regular_font);
+    let broken = reader()
+        .typeset("Olá", &[b"isto nao e uma fonte".to_vec()])
+        .expect("pdf");
+    assert!(!broken.regular_font);
     let echo = Reader::new(PathBuf::from("/bin/echo"));
     assert_eq!(echo.typeset("Olá", &[]), Err(TypesetError::Failed));
 }

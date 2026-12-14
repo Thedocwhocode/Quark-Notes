@@ -437,6 +437,8 @@ export interface ThesisSaved {
   sharedKeys: string[];
   formatError: string | null;
   fontFound: boolean;
+  /** Titles of the sections the engine read with an error. */
+  sectionErrors: string[];
 }
 
 /** One version of a manuscript (phase 17, deliverable 1b): a dated copy
@@ -473,7 +475,9 @@ export type ManuscriptOp =
   | { op: "removeSection"; id: string }
   | { op: "renameVersion"; id: string; name: string }
   | { op: "removeVersion"; id: string }
-  | { op: "setThesis"; details: ThesisDetails }
+  /** `before` is what the dialog opened with: only the fields that differ
+   * from it are written, so another device's change to the others stays. */
+  | { op: "setThesis"; details: ThesisDetails; before?: ThesisDetails }
   | { op: "setPart"; id: string; part: ThesisPart };
 
 /** A version kept: the manuscript's new summary, and how many sections the

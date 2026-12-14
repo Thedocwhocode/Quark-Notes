@@ -99,6 +99,11 @@ impl Labels {
             Value::Object(object) => {
                 let fields = object.get("c");
                 let kind = object.get("t").and_then(Value::as_str).unwrap_or("");
+                // What the writer leaves out gives no label either: a
+                // reference to it would name a label Typst never sees.
+                if left_out(kind, fields) {
+                    return;
+                }
                 let id = fields
                     .and_then(|c| c.get("id"))
                     .and_then(Value::as_str)
@@ -473,8 +478,7 @@ impl<'a, 'n> Writer<'a, 'n> {
     /// rest show their children. Error boxes are left out (the editor
     /// shows the error where it is).
     fn element(&mut self, c: &Value, depth: usize, inline: bool) -> String {
-        let class = c.get("class").and_then(Value::as_str).unwrap_or("");
-        if class.split_whitespace().any(|k| k == "qd-error") {
+        if left_out("Element", Some(c)) {
             return String::new();
         }
         let children = c.get("children").unwrap_or(&Value::Null);
@@ -621,6 +625,20 @@ fn flush(out: &mut String, paragraph: &mut String) {
     paragraph.clear();
 }
 
+/// Whether the writer leaves a node out with all it holds: the table of
+/// contents, the reference list and page margins (the template's own), and
+/// an engine error. The label pass skips the same nodes.
+fn left_out(kind: &str, fields: Option<&Value>) -> bool {
+    match kind {
+        "Toc" | "Bibliography" | "PageMargin" => true,
+        "Element" => fields
+            .and_then(|c| c.get("class"))
+            .and_then(Value::as_str)
+            .is_some_and(|class| class.split_whitespace().any(|k| k == "qd-error")),
+        _ => false,
+    }
+}
+
 /// Whether a node is inline (phrasing) content, as the engine defines it.
 fn is_inline(node: &Value) -> bool {
     matches!(
@@ -685,6 +703,19 @@ mod tests {
         // Unnumbered parts cannot be referred to by number.
         let (out, _) = write(&nodes, false);
         assert!(out.contains("numbering: none"), "{out}");
+        assert!(out.contains("Ver ??"), "{out}");
+    }
+
+    #[test]
+    fn a_heading_the_writer_leaves_out_gives_no_label_to_refer_to() {
+        let nodes = json!([
+            {"t": "PageMargin", "c": {"position": "top", "content": [
+                {"t": "Heading", "c": {"level": 1, "content": [{"t": "Text", "c": "Topo"}], "id": "topo"}}
+            ]}},
+            {"t": "Para", "c": {"content": [{"t": "Text", "c": "Ver "}, {"t": "Ref", "c": "topo"}]}}
+        ]);
+        let (out, _) = write(&nodes, true);
+        assert!(!out.contains("<qn-topo>"), "{out}");
         assert!(out.contains("Ver ??"), "{out}");
     }
 

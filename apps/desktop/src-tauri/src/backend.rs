@@ -931,14 +931,30 @@ impl Backend {
     /// should know (sections, images or citations left out).
     pub fn manuscript_pdf(&self, dir: &Path, id: &str) -> CmdResult<ThesisSaved> {
         let source = self.with(|ws| ws.manuscript_thesis(id))?;
-        // The engine reads each section alone, as the editor shows it.
+        // The engine reads each section alone, as the editor shows it. A
+        // section it read with an error (or could not answer for) still
+        // goes out, without what failed, and is named to the person.
         let mut trees = Vec::with_capacity(source.sections.len());
+        let mut section_errors = Vec::new();
         for section in &source.sections {
             let req = RenderRequest {
                 source: section.text.clone(),
                 ..RenderRequest::default()
             };
-            trees.push(self.engine.tree(&req).map_err(engine_error)?.nodes);
+            let nodes = match self.engine.tree(&req) {
+                Ok(tree) => {
+                    if tree.diagnostics.iter().any(|d| d.severity == "error") {
+                        section_errors.push(section.title.clone());
+                    }
+                    tree.nodes
+                }
+                Err(EngineError::Engine(_)) => {
+                    section_errors.push(section.title.clone());
+                    serde_json::Value::Array(Vec::new())
+                }
+                Err(e) => return Err(engine_error(e)),
+            };
+            trees.push(nodes);
         }
         let mut groups = Vec::new();
         for nodes in &trees {
@@ -958,12 +974,12 @@ impl Backend {
             .collect();
         let built =
             qn_tese::abnt::build(&source.details, &sections, &cites.marks, &cites.references);
-        let (fonts, font_found) = thesis_fonts(&font_dirs(), source.details.sans);
-        let pdf = qn_leitor::typeset(&built.source, &fonts).map_err(|e| match e {
+        let fonts = thesis_fonts(&font_dirs(), source.details.sans);
+        let out = qn_leitor::typeset(&built.source, &fonts).map_err(|e| match e {
             qn_leitor::TypesetError::Failed => Msg::new("thesis_failed"),
             qn_leitor::TypesetError::Refused(why) => Msg::new("thesis_refused").with("detail", why),
         })?;
-        let path = save_titled(dir, &source.details.title, "tese", "pdf", &pdf)?;
+        let path = save_titled(dir, &source.details.title, "tese", "pdf", &out.pdf)?;
         Ok(ThesisSaved {
             path: path.display().to_string(),
             skipped: source.skipped,
@@ -971,7 +987,10 @@ impl Backend {
             unknown_keys: cites.unknown,
             shared_keys: cites.shared,
             format_error: cites.error,
-            font_found,
+            // Found only when the typesetter loaded a regular face from
+            // the files handed in: a broken file is not the font.
+            font_found: out.regular_font,
+            section_errors,
         })
     }
 
@@ -1145,8 +1164,13 @@ pub struct ThesisSaved {
     /// Why the citations could not be formatted, if they could not.
     pub format_error: Option<String>,
     /// Whether the chosen family (Times or Arial, or a free look-alike) was
-    /// found here; when not, the PDF uses the serif font the app carries.
+    /// found here and loaded; when not, the PDF uses the serif font the
+    /// app carries.
     pub font_found: bool,
+    /// Titles of the sections the engine read with an error: they go out
+    /// without what failed (an error box, or the whole section when the
+    /// engine could not answer for it).
+    pub section_errors: Vec<String>,
 }
 
 /// The font files tried for the thesis, by family: Times New Roman and
@@ -1236,23 +1260,24 @@ fn font_dirs() -> Vec<PathBuf> {
 }
 
 /// The font files of the thesis's family found under `dirs`, read whole
-/// (they are parsed only in the locked typesetter), and whether its
-/// regular face was among them. Folders are walked without following links
+/// (they are parsed only in the locked typesetter), or none when its
+/// regular face is not among them: bold or italic alone would set the
+/// whole text in that face. Folders are walked without following links
 /// to other folders.
-fn thesis_fonts(dirs: &[PathBuf], sans: bool) -> (Vec<Vec<u8>>, bool) {
+fn thesis_fonts(dirs: &[PathBuf], sans: bool) -> Vec<Vec<u8>> {
     let wanted = if sans { SANS_FILES } else { SERIF_FILES };
     let mut found: Vec<Vec<u8>> = Vec::new();
     let mut names_seen: Vec<String> = Vec::new();
     let mut seen = 0usize;
     let mut stack: Vec<(PathBuf, usize)> = dirs.iter().map(|d| (d.clone(), 0)).collect();
-    while let Some((dir, depth)) = stack.pop() {
+    'walk: while let Some((dir, depth)) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
         for entry in entries.flatten() {
             seen += 1;
             if seen > MAX_FONT_ENTRIES {
-                return (found, has_regular(&names_seen));
+                break 'walk;
             }
             let path = entry.path();
             let Ok(kind) = entry.file_type() else {
@@ -1268,15 +1293,36 @@ fn thesis_fonts(dirs: &[PathBuf], sans: bool) -> (Vec<Vec<u8>>, bool) {
             if !wanted.contains(&name.as_str()) || names_seen.contains(&name) {
                 continue;
             }
-            let fits =
-                std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= MAX_FONT_FILE);
-            if let (true, Ok(bytes)) = (fits, std::fs::read(&path)) {
+            if let Some(bytes) = read_font_file(&path) {
                 names_seen.push(name);
                 found.push(bytes);
             }
         }
     }
-    (found, has_regular(&names_seen))
+    if has_regular(&names_seen) {
+        found
+    } else {
+        Vec::new()
+    }
+}
+
+/// A font file's bytes, when it is a plain file of at most
+/// [`MAX_FONT_FILE`] bytes. The size is checked before anything is read,
+/// and the read stops one byte past the limit, so a file that grew, a
+/// device or a pipe in its place is never read whole.
+fn read_font_file(path: &Path) -> Option<Vec<u8>> {
+    use std::io::Read as _;
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_FONT_FILE {
+        return None;
+    }
+    let file = std::fs::File::open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(usize::try_from(meta.len()).ok()?);
+    file.take(MAX_FONT_FILE + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= MAX_FONT_FILE).then_some(bytes)
 }
 
 /// Whether the file names read include a regular face ([`REGULAR_FILES`]).
@@ -1633,8 +1679,9 @@ pub fn engine_path() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::{
-        Antivirus, MAX_FONT_DEPTH, SaveOutcome, check_copy, header_text, qr_code, save_export,
-        save_export_with, save_matrix, save_pdf, save_qr, stop_for, thesis_fonts, user_error,
+        Antivirus, MAX_FONT_DEPTH, MAX_FONT_FILE, SaveOutcome, check_copy, header_text, qr_code,
+        read_font_file, save_export, save_export_with, save_matrix, save_pdf, save_qr, stop_for,
+        thesis_fonts, user_error,
     };
     use qn_core::{AttachmentError, CoreError, LeftNote};
     use std::path::Path;
@@ -2050,21 +2097,17 @@ mod tests {
         std::fs::write(deep.join("Comic.ttf"), b"other").unwrap();
         let dirs = [tmp.path().to_path_buf()];
 
-        let (mut serif, found) = thesis_fonts(&dirs, false);
+        let mut serif = thesis_fonts(&dirs, false);
         serif.sort();
-        assert!(found);
         assert_eq!(serif.len(), 2, "one times.ttf and the bold");
         assert!(serif.contains(&b"bold".to_vec()));
-        let (sans, found) = thesis_fonts(&dirs, true);
-        assert_eq!((sans, found), (vec![b"sans".to_vec()], true));
-        // A bold face alone is read but does not count as the family found.
+        assert_eq!(thesis_fonts(&dirs, true), vec![b"sans".to_vec()]);
+        // A bold face alone is not handed in: it would set the whole text
+        // in bold while the notice says the app's font was used.
         let bold_only = tmp.path().join("bold-only");
         std::fs::create_dir_all(&bold_only).unwrap();
         std::fs::write(bold_only.join("ArialBD.ttf"), b"bold").unwrap();
-        assert_eq!(
-            thesis_fonts(&[bold_only], true),
-            (vec![b"bold".to_vec()], false)
-        );
+        assert!(thesis_fonts(&[bold_only], true).is_empty());
 
         // Too deep, or nowhere: nothing is found.
         let mut far = tmp.path().join("far");
@@ -2072,12 +2115,33 @@ mod tests {
             far = far.join("d");
         }
         std::fs::create_dir_all(&far).unwrap();
-        std::fs::write(far.join("arialbd.ttf"), b"too deep").unwrap();
-        let (sans, _) = thesis_fonts(&[tmp.path().join("far")], true);
-        assert!(sans.is_empty());
-        assert_eq!(
-            thesis_fonts(&[tmp.path().join("none")], false),
-            (Vec::new(), false)
-        );
+        std::fs::write(far.join("arial.ttf"), b"too deep").unwrap();
+        assert!(thesis_fonts(&[tmp.path().join("far")], true).is_empty());
+        assert!(thesis_fonts(&[tmp.path().join("none")], false).is_empty());
+    }
+
+    #[test]
+    fn a_font_file_too_large_or_not_a_file_is_never_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let big = tmp.path().join("big");
+        std::fs::File::create(&big)
+            .unwrap()
+            .set_len(MAX_FONT_FILE + 1)
+            .unwrap();
+        assert_eq!(read_font_file(&big), None);
+        let small = tmp.path().join("small");
+        std::fs::write(&small, b"font").unwrap();
+        assert_eq!(read_font_file(&small), Some(b"font".to_vec()));
+        assert_eq!(read_font_file(tmp.path()), None);
+        // A pipe named like a font would block a plain read forever.
+        #[cfg(unix)]
+        {
+            let fifo = tmp.path().join("times.ttf");
+            let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+            if made.is_ok_and(|s| s.success()) {
+                assert_eq!(read_font_file(&fifo), None);
+                assert!(thesis_fonts(&[tmp.path().to_path_buf()], false).is_empty());
+            }
+        }
     }
 }

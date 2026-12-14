@@ -261,9 +261,14 @@ pub enum ManuscriptOp {
         id: String,
     },
     /// Sets the thesis details; only the fields that differ are written.
+    /// `before` is what the dialog opened with: when given, the fields are
+    /// compared with it rather than with the details now, so a field
+    /// another device changed meanwhile, and left alone here, is kept.
     /// Boxed: the details are far larger than any other change.
     SetThesis {
         details: Box<ThesisDetails>,
+        #[serde(default)]
+        before: Option<Box<ThesisDetails>>,
     },
     /// The part a section plays in the thesis PDF, by its code.
     SetPart {
@@ -680,10 +685,12 @@ impl Model {
                 v.name.clone_from(name);
                 edits.insert(format!("v:{id}:name"), Some(json_str(name)));
             }
-            ManuscriptOp::SetThesis { details } => {
+            ManuscriptOp::SetThesis { details, before } => {
                 details.check()?;
-                details.changes(&self.thesis, edits);
-                self.thesis.clone_from(&**details);
+                let mut changed = Edits::new();
+                details.changes(before.as_deref().unwrap_or(&self.thesis), &mut changed);
+                self.thesis.apply(&changed);
+                edits.extend(changed);
             }
             ManuscriptOp::SetPart { id, part } => {
                 let role = check_part(part)?;
@@ -1325,6 +1332,44 @@ mod tests {
         assert_eq!((again.title.as_str(), again.goal), ("Tese", 80_000));
         let b = &again.sections["b"];
         assert_eq!((b.note.as_str(), b.depth, b.goal), ("n2", 2, 3000));
+    }
+
+    #[test]
+    fn a_thesis_change_writes_only_what_the_dialog_changed() {
+        let opened = ThesisDetails {
+            author: "Ana".into(),
+            city: "Recife".into(),
+            ..ThesisDetails::default()
+        };
+        // Another device set the city meanwhile; this dialog, opened
+        // before, changed only the author.
+        let (m, edits) = built::<Model>(&[
+            ManuscriptOp::SetThesis {
+                details: Box::new(opened.clone()),
+                before: None,
+            },
+            ManuscriptOp::SetThesis {
+                details: Box::new(ThesisDetails {
+                    city: "Natal".into(),
+                    ..opened.clone()
+                }),
+                before: None,
+            },
+            ManuscriptOp::SetThesis {
+                details: Box::new(ThesisDetails {
+                    author: "Ana Lima".into(),
+                    ..opened.clone()
+                }),
+                before: Some(Box::new(opened)),
+            },
+        ])
+        .unwrap();
+        assert_eq!(
+            (m.thesis.author.as_str(), m.thesis.city.as_str()),
+            ("Ana Lima", "Natal")
+        );
+        let again = Model::read(&stored(&edits));
+        assert_eq!(again.thesis.city, "Natal");
     }
 
     #[test]

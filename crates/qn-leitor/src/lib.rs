@@ -171,6 +171,17 @@ impl Limits {
     }
 }
 
+/// A typeset document: the PDF, and whether a font file handed in gave
+/// an upright regular face (when none did, the text is in the app's own
+/// font, and the app says so).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Typeset {
+    /// The PDF file.
+    pub pdf: Vec<u8>,
+    /// Whether a font handed in parsed into a regular, upright face.
+    pub regular_font: bool,
+}
+
 /// Why typesetting gave no PDF.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TypesetError {
@@ -258,7 +269,7 @@ impl Reader {
 
     /// [`typeset`] in a typesetter, under the typesetting limits (or the
     /// ones given with [`Reader::with_limits`]).
-    pub fn typeset(&self, source: &str, fonts: &[Vec<u8>]) -> Result<Vec<u8>, TypesetError> {
+    pub fn typeset(&self, source: &str, fonts: &[Vec<u8>]) -> Result<Typeset, TypesetError> {
         let job = encode_job(source, fonts).ok_or(TypesetError::Failed)?;
         let reader = match self.limits {
             Some(_) => self.clone(),
@@ -713,7 +724,7 @@ pub fn clean_pdf(bytes: &[u8]) -> Option<Vec<u8>> {
 /// Typesets Typst `source` with `fonts` (whole font files) plus the fonts the
 /// app carries, in a typesetter once [`use_helper`] named one, in
 /// process otherwise. The source sees no file, package or clock.
-pub fn typeset(source: &str, fonts: &[Vec<u8>]) -> Result<Vec<u8>, TypesetError> {
+pub fn typeset(source: &str, fonts: &[Vec<u8>]) -> Result<Typeset, TypesetError> {
     match INSTALLED.get() {
         Some(reader) => reader.typeset(source, fonts),
         None => tipo::typeset(source, fonts.to_vec()).map_err(TypesetError::Refused),
@@ -769,8 +780,9 @@ fn decode_job(job: &[u8]) -> Option<(&str, Vec<Vec<u8>>)> {
     Some((std::str::from_utf8(rest).ok()?, fonts))
 }
 
-/// The child's answer to a typesetting request: `P` and the PDF, `E` and
-/// Typst's error messages, or `F` alone for a request that does not decode
+/// The child's answer to a typesetting request: `P`, a byte saying whether
+/// a regular face was handed in (`1`) or not (`0`) and the PDF; `E` and
+/// Typst's error messages; or `F` alone for a request that does not decode
 /// (a fault of the app, not of the text, read back as
 /// [`TypesetError::Failed`]).
 fn typeset_reply(job: &[u8]) -> Vec<u8> {
@@ -778,15 +790,21 @@ fn typeset_reply(job: &[u8]) -> Vec<u8> {
         return b"F".to_vec();
     };
     match tipo::typeset(source, fonts) {
-        Ok(pdf) => [b"P".as_slice(), &pdf].concat(),
+        Ok(out) => [b"P".as_slice(), &[u8::from(out.regular_font)], &out.pdf].concat(),
         Err(message) => [b"E".as_slice(), message.as_bytes()].concat(),
     }
 }
 
 /// [`typeset_reply`] read back on the app's side.
-fn decode_typeset_reply(payload: Vec<u8>) -> Result<Vec<u8>, TypesetError> {
+fn decode_typeset_reply(payload: Vec<u8>) -> Result<Typeset, TypesetError> {
     match payload.split_first() {
-        Some((b'P', pdf)) if pdf.starts_with(b"%PDF-") => Ok(pdf.to_vec()),
+        Some((b'P', rest)) => match rest.split_first() {
+            Some((&flag @ (0 | 1), pdf)) if pdf.starts_with(b"%PDF-") => Ok(Typeset {
+                pdf: pdf.to_vec(),
+                regular_font: flag == 1,
+            }),
+            _ => Err(TypesetError::Failed),
+        },
         Some((b'E', message)) => Err(TypesetError::Refused(
             String::from_utf8_lossy(message).into_owned(),
         )),
@@ -897,14 +915,27 @@ mod tests {
     #[test]
     fn a_typesetting_reply_is_a_pdf_or_a_message() {
         assert_eq!(
-            decode_typeset_reply(b"P%PDF-1.7 ...".to_vec()),
-            Ok(b"%PDF-1.7 ...".to_vec())
+            decode_typeset_reply(b"P\x01%PDF-1.7 ...".to_vec()),
+            Ok(Typeset {
+                pdf: b"%PDF-1.7 ...".to_vec(),
+                regular_font: true
+            })
+        );
+        assert_eq!(
+            decode_typeset_reply(b"P\x00%PDF-1.7".to_vec()).map(|t| t.regular_font),
+            Ok(false)
         );
         assert_eq!(
             decode_typeset_reply(b"Eunknown variable".to_vec()),
             Err(TypesetError::Refused("unknown variable".into()))
         );
-        for garbage in [&b""[..], b"Pnot a pdf", b"Xwhat"] {
+        for garbage in [
+            &b""[..],
+            b"Pnot a pdf",
+            b"P%PDF-1.7",
+            b"P\x02%PDF-1.7",
+            b"Xwhat",
+        ] {
             assert_eq!(
                 decode_typeset_reply(garbage.to_vec()),
                 Err(TypesetError::Failed)

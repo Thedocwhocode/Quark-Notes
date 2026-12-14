@@ -409,6 +409,12 @@ impl<'t> Converter<'t> {
                 }
                 inner
             }
+            // An unbraced argument is one character, as in TeX: `\frac12` is
+            // one half and `x^23` is x squared then 3, not one number.
+            Some(Token::Char(c)) if c.is_ascii_digit() => {
+                self.at += 1;
+                c.to_string()
+            }
             // A single character argument is the character alone (`x^2`);
             // a script or brace with nothing before is nothing.
             Some(Token::Char(_) | Token::Command(_)) => self.atom(depth).unwrap_or_default(),
@@ -527,7 +533,14 @@ impl<'t> Converter<'t> {
                 if self.peek() == Some(&Token::Close) {
                     self.at += 1;
                 }
-                inner
+                // A group with a script after it stays one base (`{2^3}^4`,
+                // `{a b}^2`): Typst would attach the script to its last atom.
+                let grouped = inner.contains([' ', '^', '_']);
+                if grouped && matches!(self.peek(), Some(Token::Sup | Token::Sub)) {
+                    format!("attach({inner})")
+                } else {
+                    inner
+                }
             }
             // A brace that closes nothing, or a script with no base handled
             // by `scripts`: nothing to write.
@@ -717,6 +730,22 @@ mod tests {
         for (tex, typst) in cases {
             assert_eq!(to_typst(tex), typst, "{tex}");
         }
+    }
+
+    #[test]
+    fn an_unbraced_argument_is_one_character_as_in_tex() {
+        assert_eq!(to_typst("\\frac12"), "frac(1, 2)");
+        assert_eq!(to_typst("x^23"), "x^(2) 3");
+        assert_eq!(to_typst("x^{23}"), "x^(23)");
+        assert_eq!(to_typst("\\sqrt2"), "sqrt(2)");
+    }
+
+    #[test]
+    fn a_group_with_a_script_stays_one_base() {
+        assert_eq!(to_typst("{2^3}^4"), "attach(2^(3))^(4)");
+        assert_eq!(to_typst("{a b}_1"), "attach(a b)_(1)");
+        // A one-atom group needs nothing around it.
+        assert_eq!(to_typst("{x}^2"), "x^(2)");
     }
 
     #[test]

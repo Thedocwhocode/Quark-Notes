@@ -69,10 +69,24 @@ export function applyOp(v: ManuscriptView, op: ManuscriptOp): ManuscriptView {
     case "removeVersion":
       return { ...v, versions: v.versions.filter((x) => x.id !== op.id) };
     case "setThesis":
-      return { ...v, thesis: op.details };
+      return { ...v, thesis: mergeThesis(v.thesis, op.details, op.before) };
     case "setPart":
       return edit(op.id, (s) => ({ ...s, part: op.part }));
   }
+}
+
+/** `now` with the fields of `details` that differ from `before` (all of
+ * them without a `before`), as the vault applies a thesis change: a field
+ * the dialog did not touch keeps what another device wrote meanwhile. */
+export function mergeThesis(now: ThesisDetails, details: ThesisDetails, before?: ThesisDetails): ThesisDetails {
+  if (!before) return details;
+  const merged: ThesisDetails = { ...now };
+  for (const key of Object.keys(details) as (keyof ThesisDetails)[]) {
+    if (JSON.stringify(details[key]) !== JSON.stringify(before[key])) {
+      Object.assign(merged, { [key]: details[key] });
+    }
+  }
+  return merged;
 }
 
 /** Whether the vault must be read again after `ops`: a new section's
@@ -184,13 +198,19 @@ export function readLines(text: string, semicolons = false): string[] {
 
 /** The details typed in `f` as the vault will keep them, and the list it
  * would refuse (too many items, or one too long), if any. The one-line
- * fields cannot be too long: their fields stop at the vault's limit. */
-export function readThesis(f: ThesisForm): { details: ThesisDetails; problem: ThesisProblem | null } {
+ * fields cannot be too long: their fields stop at the vault's limit. A
+ * list left as `opened` showed it keeps its items as they were, so a
+ * keyword with a semicolon in it (typed on another device) is not split
+ * just because another field was saved. */
+export function readThesis(f: ThesisForm, opened?: ThesisDetails): { details: ThesisDetails; problem: ThesisProblem | null } {
+  const shown = opened ? thesisForm(opened) : null;
+  const list = (key: ThesisProblem, semicolons: boolean) =>
+    shown && opened && f[key] === shown[key] ? opened[key] : readLines(f[key], semicolons);
   const details: ThesisDetails = {
     ...f,
-    examiners: readLines(f.examiners),
-    keywords: readLines(f.keywords, true),
-    keywordsEn: readLines(f.keywordsEn, true),
+    examiners: list("examiners", false),
+    keywords: list("keywords", true),
+    keywordsEn: list("keywordsEn", true),
     // The catalogue card keeps its lines; any other control character
     // (a tab, a carriage return) becomes a space.
     ficha: f.ficha.replace(/\r\n?/gu, "\n").replace(/[^\P{Cc}\n]/gu, " ").trimEnd(),

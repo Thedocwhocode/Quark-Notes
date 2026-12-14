@@ -194,6 +194,21 @@ impl ThesisDetails {
         }
     }
 
+    /// Takes the stored fields in `changed` (as [`Self::changes`] wrote
+    /// them: a key removed reads as not given) and leaves the rest.
+    pub(crate) fn apply(&mut self, changed: &Edits) {
+        for (key, json) in changed {
+            let Some(field) = key.strip_prefix("t:") else {
+                continue;
+            };
+            let value = json
+                .as_deref()
+                .and_then(|j| serde_json::from_str(j).ok())
+                .unwrap_or(Value::Null);
+            self.read_field(field, value);
+        }
+    }
+
     /// Takes stored field `field`. A value of the wrong shape (or from a
     /// newer version) reads as not given, so the rest still shows.
     pub(crate) fn read_field(&mut self, field: &str, value: Value) {
@@ -454,10 +469,7 @@ mod tests {
             "unchanged fields are not written"
         );
         let mut back = ThesisDetails::default();
-        for (key, json) in &edits {
-            let value: Value = serde_json::from_str(json.as_deref().unwrap_or("null")).unwrap();
-            back.read_field(key.trim_start_matches("t:"), value);
-        }
+        back.apply(&edits);
         assert_eq!(back, filled());
 
         // Clearing a field removes its key; the others are left alone.
@@ -469,6 +481,17 @@ mod tests {
         cleared.changes(&filled(), &mut edits);
         assert_eq!(edits.len(), 1);
         assert_eq!(edits["t:examiners"], None);
+        // Applied over other details, only that field changes.
+        let mut other = ThesisDetails {
+            city: "Natal".into(),
+            ..filled()
+        };
+        other.apply(&edits);
+        assert!(other.examiners.is_empty());
+        assert_eq!(
+            (other.city.as_str(), other.author.as_str()),
+            ("Natal", "Fulana de Tal")
+        );
     }
 
     #[test]

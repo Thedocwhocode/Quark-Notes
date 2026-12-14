@@ -132,6 +132,7 @@
   "pdf_images_other": "{{count}} 张图片未放入 PDF：目前只包含文字、表格和公式。",
   "pdf_unknown": "这些引用不在您的文献库中，按原文输出：{{keys}}。",
   "pdf_shared": "这些键对应文献库中的多条文献，使用它们的引用按原文输出：{{keys}}。",
-  "pdf_format": "引用样式出错，引用按原文输出：{{detail}}",
-  "pdf_font": "此电脑上没有找到 Times New Roman 或 Liberation Serif（选用 Arial 时为 Arial 或 Liberation Sans）：PDF 使用了应用自带的 Libertinus Serif 字体。如果您的机构有要求，请安装其中一种。"
+  "pdf_format": "引用样式出错：引用按原文输出，PDF 中也没有参考文献列表。详情：{{detail}}",
+  "pdf_sections": "这些章节出现错误，放入 PDF 时略去了出错的部分（或为空）：{{names}}。请逐一打开查看错误。",
+  "pdf_font": "此电脑上无法使用 Times New Roman 或 Liberation Serif 的常规字体（选用 Arial 时为 Arial 或 Liberation Sans）：未找到、只有粗体或斜体，或文件无法读取。PDF 使用了应用自带的 Libertinus Serif 字体。如果您的机构有要求，请安装其中一种。"
 }

@@ -38,6 +38,14 @@ pub enum EngineError {
 
 pub type Result<T> = std::result::Result<T, EngineError>;
 
+/// Only the id of a reply, read when the whole reply cannot be: serde
+/// skips the other fields without building them (and without a nesting
+/// limit), so a reply too deep to read still reaches its caller.
+#[derive(Deserialize)]
+struct ReplyId {
+    id: Option<u64>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Diagnostic {
     pub severity: String,
@@ -139,8 +147,19 @@ impl Process {
             .spawn(move || {
                 for line in BufReader::new(stdout).lines() {
                     let Ok(line) = line else { break };
-                    let Ok(v) = serde_json::from_str::<Value>(&line) else {
-                        continue;
+                    let v = match serde_json::from_str::<Value>(&line) {
+                        Ok(v) => v,
+                        // A reply the parser refuses (one nested past its
+                        // limit) still names its request, which is read
+                        // without building the rest: that call gets the
+                        // error now rather than waiting out its time.
+                        Err(e) => match serde_json::from_str::<ReplyId>(&line) {
+                            Ok(ReplyId { id: Some(id) }) => json!({
+                                "id": id, "ok": false,
+                                "error": format!("unreadable engine reply: {e}"),
+                            }),
+                            _ => continue,
+                        },
                     };
                     let Some(id) = v.get("id").and_then(Value::as_u64) else {
                         continue;
