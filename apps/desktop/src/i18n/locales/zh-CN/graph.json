@@ -1,8 +1,9 @@
 {
   "title": "笔记关系图",
   "loading": "正在生成关系图…",
-  "summary_other": "{{count}} 篇笔记 · {{lines}} 条链接",
-  "summary_capped": "{{total}} 篇笔记中的 {{shown}} 篇（链接最多的）· {{lines}} 条链接",
+  "notes_other": "{{count}} 篇笔记",
+  "notes_capped": "{{total}} 篇笔记中的 {{shown}} 篇（链接最多的）",
+  "notes_capped_near": "{{total}} 篇笔记中的 {{shown}} 篇（最近的）",
   "empty": "没有符合这些筛选条件的笔记。",
   "folder": "文件夹",
   "all_folders": "所有文件夹",

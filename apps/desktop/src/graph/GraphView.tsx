@@ -12,6 +12,7 @@ import { useLatestRead } from "../lib/useLatestRead";
 import { useT } from "../i18n";
 import type { Folder, Graph, NoteKind } from "../lib/types";
 import { GraphCanvas } from "./GraphCanvas";
+import { graphSummary } from "./view";
 
 /** The kinds the filter offers, in the order of the "new note" menu. */
 const GRAPH_KINDS: NoteKind[] = ["doc", "canvas", "table", "mindmap", "dashboard", "code", "matrix", "screening", "manuscript"];
@@ -56,28 +57,34 @@ export function GraphView({
   const [folder, setFolder] = useState("*");
   const [kind, setKind] = useState<NoteKind | "*">("*");
   const [period, setPeriod] = useState<Period>("all");
-  const [graph, setGraph] = useState<Graph | null>(null);
+  // The last graph read, with the filters it was read for. It stays on
+  // screen while the next filters' reading is on its way; when that reading
+  // fails, a graph read for other filters goes, so it never stands as the
+  // new filters' answer.
+  const [read, setRead] = useState<{ key: string; graph: Graph } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(true);
   // Only the newest reading is shown: an older answer arriving late is dropped.
   const track = useLatestRead();
 
+  const key = `${folder}\n${kind}\n${period}`;
   useEffect(() => {
     setPending(true);
     const since = period === "all" ? null : now() - Number(period) * DAY_MS;
     void track(
       api.graphVault(folder === "*" ? null : folder, kind === "*" ? [] : [kind], since),
       (g) => {
-        setGraph(g);
+        setRead({ key, graph: g });
         setError(null);
         setPending(false);
       },
       (e) => {
+        setRead((r) => (r?.key === key ? r : null));
         setError(e);
         setPending(false);
       },
     );
-  }, [api, folder, kind, period, version, now, track]);
+  }, [api, key, folder, kind, period, version, now, track]);
 
   // A folder removed elsewhere stops being the filter.
   useEffect(() => {
@@ -98,11 +105,8 @@ export function GraphView({
   );
   const periodOptions = PERIODS.map((p) => ({ value: p, label: t(`graph:period_${p}`) }));
 
-  const summary = graph
-    ? graph.total > graph.nodes.length
-      ? t("graph:summary_capped", { shown: graph.nodes.length, total: graph.total, lines: graph.edges.length })
-      : t("graph:summary", { count: graph.nodes.length, lines: graph.edges.length })
-    : "";
+  const graph = read?.graph ?? null;
+  const summary = graph ? graphSummary(t, graph, "linked") : "";
 
   return (
     <section aria-label={t("graph:title")} style={{ display: "flex", flexDirection: "column", gap: 8, height: "100%", padding: "12px 16px", boxSizing: "border-box" }}>

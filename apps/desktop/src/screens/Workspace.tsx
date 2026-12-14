@@ -198,6 +198,10 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   // they read themselves again, as when sync changes a note.
   const [sourcesVersion, setSourcesVersion] = useState(0);
   const sourcesMoved = () => setSourcesVersion((v) => v + 1);
+  // Goes up each time the graph tab is asked to read its notes again after
+  // a change made here (an import, a folder deleted): with sync off, nothing
+  // else would tell the graph, which has no list of notes to refresh.
+  const [graphVersion, setGraphVersion] = useState(0);
   const [devices, setDevices] = useState<DeviceView[] | null>(null);
   // The account's room on the sync server, as the server last said.
   const [usage, setUsage] = useState<SyncUsage | null>(null);
@@ -232,8 +236,10 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   // The list last shown for a place (not a search), read when a link
   // checks that its note is really there (`openFromAll`).
   const listedRef = useRef<NoteSummary[]>([]);
+  // `opening` is the read that follows a change of place; any other read
+  // follows a change to the notes.
   const loadNotes = useCallback(
-    async (at: Place = place): Promise<boolean> => {
+    async (at: Place = place, opening = false): Promise<boolean> => {
       const read = ++reads.current;
       const show = (apply: () => void) => {
         if (placeRef.current !== at) return false;
@@ -243,6 +249,9 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         return true;
       };
       // The planning tabs read their own list; there are no notes to show.
+      // The graph reads its own notes when it opens; after a change it
+      // is told to read them again.
+      if (at.kind === "graph" && !opening && placeRef.current === at) setGraphVersion((v) => v + 1);
       if (at.kind === "tasks" || at.kind === "today" || at.kind === "pomodoro" || at.kind === "review" || at.kind === "qr" || at.kind === "graph") return show(() => setNotes([]));
       try {
         if (at.kind === "search") {
@@ -286,7 +295,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
     [api, place, fail],
   );
   useEffect(() => {
-    void loadNotes();
+    void loadNotes(undefined, true);
   }, [loadNotes]);
   // The library reads its rows again when the list changes, and when a
   // note's files do (a PDF attached here or synced from elsewhere): the
@@ -857,7 +866,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
               onOpen={(c) => setReading({ attachment: c.attachment, name: c.file, page: c.page, highlight: c.id, owner: c.owner })}
             />
           ) : place.kind === "graph" ? (
-            <GraphView folders={folders} version={sourcesTotal} onOpenNote={(id) => void openFromAll(id)} />
+            <GraphView folders={folders} version={sourcesTotal + graphVersion} onOpenNote={(id) => void openFromAll(id)} />
           ) : (
             <QrView />
           )}

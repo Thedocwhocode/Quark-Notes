@@ -83,4 +83,23 @@ describe("graph of one note", () => {
     fireEvent.click(await screen.findByShadowRole("button", { name: "1 passo" }));
     expect(await screen.findByShadowText(/nota na lixeira/)).toBeTruthy();
   });
+
+  it("names each choice of steps in words, and drops the other choice's graph when this one fails", async () => {
+    const graphNote = vi.fn<Api["graphNote"]>().mockResolvedValueOnce(star).mockRejectedValue(new Error("índice ocupado"));
+    show(graphNote);
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Mostrar o grafo desta nota" }));
+    await screen.findByShadowRole("application");
+    expect(screen.getByShadowText("1 passo")).toBeTruthy();
+    expect(screen.getByShadowText("2 passos")).toBeTruthy();
+    fireEvent.click(screen.getByShadowRole("button", { name: "1 passo" }));
+    expect(await screen.findByShadowText(/índice ocupado/)).toBeTruthy();
+    expect(screen.queryByShadowRole("application")).toBeNull();
+  });
+
+  it("says a note's capped graph keeps the nearest notes, and counts one link as one", async () => {
+    const one: Graph = { nodes: star.nodes.slice(0, 2), edges: [[0, 1]], total: 5_000, center: 0 };
+    show(vi.fn(() => Promise.resolve(one)));
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Mostrar o grafo desta nota" }));
+    expect(await screen.findByShadowText("2 de 5.000 notas (as mais próximas) · 1 ligação")).toBeTruthy();
+  });
 });

@@ -11,6 +11,7 @@ import { useLatestRead } from "../lib/useLatestRead";
 import { useT } from "../i18n";
 import type { Folder, Graph } from "../lib/types";
 import { GraphCanvas } from "./GraphCanvas";
+import { graphSummary } from "./view";
 
 /** The graph of note `noteId`, folded at the foot of its text until opened. */
 export function NoteGraph({
@@ -29,23 +30,31 @@ export function NoteGraph({
   const { t } = useT();
   const [open, setOpen] = useState(false);
   const [steps, setSteps] = useState<1 | 2>(2);
-  const [graph, setGraph] = useState<Graph | null>(null);
+  // The last graph read, with the note and steps it was read for. It stays
+  // while the next reading is on its way; when that reading fails, a graph
+  // read for other steps goes, as it is not this choice's answer.
+  const [read, setRead] = useState<{ key: string; graph: Graph } | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Only the newest reading is shown: an older answer arriving late is dropped.
   const track = useLatestRead();
 
+  const key = `${noteId}\n${steps}`;
   useEffect(() => {
     if (!open) return;
     void track(
       api.graphNote(noteId, steps),
       (g) => {
-        setGraph(g);
+        setRead({ key, graph: g });
         setError(null);
       },
-      setError,
+      (e) => {
+        setRead((r) => (r?.key === key ? r : null));
+        setError(e);
+      },
     );
-  }, [api, noteId, steps, open, version, track]);
+  }, [api, key, noteId, steps, open, version, track]);
 
+  const graph = read?.graph ?? null;
   const alone = graph !== null && graph.nodes.length <= 1;
 
   return (
@@ -58,9 +67,7 @@ export function NoteGraph({
         <span className="qn-text" style={{ fontWeight: 500 }}>{t("graph:note_title")}</span>
         {open && graph && !alone && (
           <span className="qn-text" style={{ fontSize: 12, color: "var(--md-sys-color-on-surface-variant)" }}>
-            {graph.total > graph.nodes.length
-              ? t("graph:summary_capped", { shown: graph.nodes.length, total: graph.total, lines: graph.edges.length })
-              : t("graph:summary", { count: graph.nodes.length, lines: graph.edges.length })}
+            {graphSummary(t, graph, "near")}
           </span>
         )}
         <span style={{ flex: 1 }} />
@@ -69,8 +76,8 @@ export function NoteGraph({
             value={String(steps)}
             onChange={(v) => setSteps(v === "1" ? 1 : 2)}
             options={[
-              { value: "1", label: t("graph:steps_1") },
-              { value: "2", label: t("graph:steps_2") },
+              { value: "1", text: t("graph:steps_1") },
+              { value: "2", text: t("graph:steps_2") },
             ]}
             aria-label={t("graph:steps")}
           />

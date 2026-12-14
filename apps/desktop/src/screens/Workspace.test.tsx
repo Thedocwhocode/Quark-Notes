@@ -791,3 +791,23 @@ describe("the review tab and the PDF reader", () => {
     scrolled.mockRestore();
   });
 });
+
+describe("the graph tab", () => {
+  it("reads the vault again after a folder is deleted here, with sync off", async () => {
+    // Nothing comes from sync, so only the deletion itself can tell the
+    // graph that notes moved out of the folder.
+    const graphVault = vi.fn(() => Promise.resolve({ nodes: [], edges: [], total: 0, center: null }));
+    const deleteFolder = vi.fn(() => Promise.resolve());
+    const api = fakeApi({ ...unlocked, notes: () => Promise.resolve([note]), graphVault, deleteFolder } as Partial<Api>);
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("Grafo"));
+    await waitFor(() => expect(graphVault).toHaveBeenCalledTimes(1));
+    // The folder is named in the sidebar first, then in the graph's filter.
+    fireEvent.contextMenu((await screen.findAllByShadowText("Pasta B"))[0]);
+    fireEvent.click(await screen.findByShadowText("Apagar pasta"));
+    const dialog = await findDialog();
+    fireEvent.click(await within(dialog).findByShadowRole("button", { name: "Apagar pasta" }));
+    await waitFor(() => expect(deleteFolder).toHaveBeenCalledWith("fb"));
+    await waitFor(() => expect(graphVault).toHaveBeenCalledTimes(2));
+  });
+});

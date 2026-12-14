@@ -1,9 +1,10 @@
 {
   "title": "Note graph",
   "loading": "Building the graph…",
-  "summary_one": "{{count}} note · {{lines}} links",
-  "summary_other": "{{count}} notes · {{lines}} links",
-  "summary_capped": "{{shown}} of {{total}} notes (the most linked) · {{lines}} links",
+  "notes_one": "{{count}} note",
+  "notes_other": "{{count}} notes",
+  "notes_capped": "{{shown}} of {{total}} notes (the most linked)",
+  "notes_capped_near": "{{shown}} of {{total}} notes (the nearest)",
   "empty": "No notes match these filters.",
   "folder": "Folder",
   "all_folders": "All folders",

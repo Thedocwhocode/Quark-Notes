@@ -1,9 +1,10 @@
 {
   "title": "Grafo de las notas",
   "loading": "Armando el grafo…",
-  "summary_one": "{{count}} nota · {{lines}} enlaces",
-  "summary_other": "{{count}} notas · {{lines}} enlaces",
-  "summary_capped": "{{shown}} de {{total}} notas (las más enlazadas) · {{lines}} enlaces",
+  "notes_one": "{{count}} nota",
+  "notes_other": "{{count}} notas",
+  "notes_capped": "{{shown}} de {{total}} notas (las más enlazadas)",
+  "notes_capped_near": "{{shown}} de {{total}} notas (las más cercanas)",
   "empty": "Ninguna nota con esos filtros.",
   "folder": "Carpeta",
   "all_folders": "Todas las carpetas",

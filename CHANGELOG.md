@@ -23,7 +23,7 @@ com os nomes dos arquivos e das funções. Cada correção tem um teste que falh
 
 #### Limites conhecidos
 
-- O grafo geral mostra até 20.000 notas (as mais ligadas) e o de uma nota até 2.000; acima disso, o título diz quantas ficaram de fora.
+- O grafo geral mostra até 20.000 notas (as mais ligadas) e o de uma nota até 2.000 (as mais próximas); acima disso, o título diz quantas ficaram de fora.
 - O filtro por etiqueta chega junto com as etiquetas (fase 11, item 3).
 - Só os links `[[ ]]` viram linhas; as setas do quadro de cartões entram na entrega 4.
 
@@ -42,6 +42,7 @@ com os nomes dos arquivos e das funções. Cada correção tem um teste que falh
 ### Testes
 
 - 6 do desenho (vazio, uma nota, determinístico, triângulos mais próximos, 300 notas espalhadas e finitas, notas no mesmo lugar afastadas), 8 do grafo no núcleo (linhas uma vez só, lixeira de fora, filtros de pasta com subpastas, raiz, tipo e data, um e dois passos, recusas, teto do grafo de uma nota contando também o que fica além dele, cofre de 10.000 notas lido em menos de 1 s), 1 do comando no app, 8 da câmera, 3 da leitura mais nova e 10 das telas (filtros, teto, vazio, erro, encontrar e abrir, clique contra arrasto, Enter, roda, grafo da nota fechado até abrir, passos, nota sem ligações). Um deles pegou um erro antes do PR: passar o ponteiro sobre um ponto refazia o enquadramento e perdia a nota escolhida.
+- A revisão do PR achou oito pontos, todos corrigidos com teste: a nota escolhida e a apontada ficam presas ao grafo em que foram escolhidas (um filtro com menos notas quebrava a tela); o quadro cancelado ao desmontar é esquecido (no modo de desenvolvimento do React o grafo ficava em branco); um gesto que o sistema toma para si (`pointercancel`) não abre nota nem deixa um arrasto pendurado; uma leitura que falha com filtros ou passos novos tira da tela o grafo dos filtros antigos; os botões "1 passo" e "2 passos" mostram o texto; a contagem diz "1 ligação" no singular, cada número com o seu plural; o grafo de uma nota acima do teto diz "as mais próximas", não "as mais ligadas"; e a aba "Grafo" lê o cofre de novo depois de uma importação ou de uma pasta apagada no próprio aparelho, mesmo sem sincronização (cada mudança que relê a lista avisa o grafo). A checagem local completa pegou mais um: a nota achada não se anunciava como escolhida para o leitor de tela, porque o atributo ia vazio; agora vai "true" ou "false".
 
 ## [v0.10.0] - 2026-12-14
 

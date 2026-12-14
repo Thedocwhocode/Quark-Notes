@@ -7,7 +7,7 @@
 // only moves a camera over that fixed drawing, the way a map app pans and
 // zooms over a map that does not change.
 import { PALETTE, PALETTE_NAMES, folderColor } from "../lib/folderStyle";
-import type { Folder, GraphNode } from "../lib/types";
+import type { Folder, Graph, GraphNode } from "../lib/types";
 
 /** The camera: the drawing point at the middle of the screen and how many
  * screen pixels one drawing unit takes. */
@@ -179,4 +179,19 @@ export function findNodes(nodes: readonly GraphNode[], query: string, max = 8): 
   });
   out.sort((a, b) => nodes[b].links - nodes[a].links || a - b);
   return out.slice(0, max);
+}
+
+/** What a graph shows, in words: "12 notas · 1 ligação", each count with
+ * its own plural. When the vault kept back notes past its limit, says how
+ * many of how many, and which were kept: the most linked (`kept` "linked",
+ * the whole-vault graph) or the nearest (`kept` "near", a note's graph,
+ * which keeps the closest notes first). */
+export function graphSummary(t: (key: string, vars?: Record<string, string | number>) => string, graph: Graph, kept: "linked" | "near"): string {
+  const notes =
+    graph.total > graph.nodes.length
+      ? kept === "linked"
+        ? t("graph:notes_capped", { shown: graph.nodes.length, total: graph.total })
+        : t("graph:notes_capped_near", { shown: graph.nodes.length, total: graph.total })
+      : t("graph:notes", { count: graph.nodes.length });
+  return `${notes} · ${t("graph:links", { count: graph.edges.length })}`;
 }

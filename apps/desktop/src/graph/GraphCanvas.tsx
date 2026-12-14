@@ -60,8 +60,16 @@ export function GraphCanvas({
   const sizeRef = useRef({ w: 0, h: 0 });
   const frame = useRef(0);
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
-  const [hover, setHover] = useState<number | null>(null);
-  const [selected, setSelected] = useState<number | null>(null);
+  // The dot pointed at and the one picked, each kept with the graph it
+  // belongs to: a dot is a place in that graph's list, so once a filter
+  // brings another graph the old place (which may now be another note, or
+  // none) counts as nothing, before anything is drawn or titled.
+  const [hoverAt, setHoverAt] = useState<{ graph: Graph; i: number } | null>(null);
+  const [selectedAt, setSelectedAt] = useState<{ graph: Graph; i: number } | null>(null);
+  const hover = hoverAt?.graph === graph ? hoverAt.i : null;
+  const selected = selectedAt?.graph === graph ? selectedAt.i : null;
+  const setHover = (i: number | null) => setHoverAt(i === null ? null : { graph, i });
+  const setSelected = (i: number | null) => setSelectedAt(i === null ? null : { graph, i });
   const [query, setQuery] = useState("");
   const keysId = useId();
 
@@ -203,8 +211,6 @@ export function GraphCanvas({
     };
     measure();
     viewRef.current = fit(graph.nodes, sizeRef.current.w, sizeRef.current.h);
-    setSelected(null);
-    setHover(null);
     redraw();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
@@ -220,7 +226,16 @@ export function GraphCanvas({
     redraw();
   }, [paint, redraw]);
 
-  useEffect(() => () => cancelAnimationFrame(frame.current), []);
+  // A frame waiting when the canvas goes is dropped, and forgotten: React
+  // runs effects twice in development, and a canceled frame left on record
+  // would keep `redraw` from ever asking for another.
+  useEffect(
+    () => () => {
+      cancelAnimationFrame(frame.current);
+      frame.current = 0;
+    },
+    [],
+  );
 
   // The wheel zooms toward the pointer. React listens to the wheel passively,
   // so the page around (the note under its graph) would scroll too; a
@@ -276,6 +291,12 @@ export function GraphCanvas({
       if (n !== null) onOpenNote(graph.nodes[n].id);
     }
   };
+  // A gesture the system took over (a touch turned into a scroll, a
+  // capture lost) ends without opening anything, so the next move only
+  // points again.
+  const onPointerCancel = () => {
+    drag.current = null;
+  };
   const zoomBy = (factor: number, sx?: number, sy?: number) => {
     const { w, h } = sizeRef.current;
     setView(zoomAt(viewRef.current, factor, w, h, sx ?? w / 2, sy ?? h / 2));
@@ -320,7 +341,9 @@ export function GraphCanvas({
         <ul aria-label={t("graph:found")} style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexWrap: "wrap", gap: 4 }}>
           {found.map((i) => (
             <li key={graph.nodes[i].id}>
-              <Button variant="text" aria-pressed={selected === i} onClick={() => goTo(i)}>
+              {/* A string: on a custom element React writes `true` as an empty attribute,
+                  which announces nothing. */}
+              <Button variant="text" aria-pressed={selected === i ? "true" : "false"} onClick={() => goTo(i)}>
                 {title(i)}
               </Button>
             </li>
@@ -349,6 +372,8 @@ export function GraphCanvas({
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
+          onPointerCancel={onPointerCancel}
+          onLostPointerCapture={onPointerCancel}
           onPointerLeave={() => setHover(null)}
           onKeyDown={onKeyDown}
         />
