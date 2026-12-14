@@ -6,9 +6,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use qn_core::{
-    AttachmentError, AttachmentInfo, CoreError, ImportError, ImportReport, IncomingAttachment,
-    KdfParams, MAX_ATTACHMENT_BYTES, MAX_IMPORT_BYTES, MAX_IMPORT_REFS, NoteContent, NoteKind,
-    NoteSummary, PdfAdded, Playground, Referrers, TextEdit, WeakPassword, Workspace,
+    AttachmentError, AttachmentInfo, CoreError, Graph, GraphFilter, ImportError, ImportReport,
+    IncomingAttachment, KdfParams, MAX_ATTACHMENT_BYTES, MAX_IMPORT_BYTES, MAX_IMPORT_REFS,
+    NoteContent, NoteKind, NoteSummary, PdfAdded, Playground, Referrers, TextEdit, WeakPassword,
+    Workspace,
 };
 use qn_engine_client::{
     EngineClient, EngineError, FunctionInfo, RenderRequest, Rendered, byte_to_utf16,
@@ -239,6 +240,24 @@ fn engine_error(e: EngineError) -> Msg {
     Msg::new("engine").with("detail", e)
 }
 
+/// The note kind a screen names ("doc", "canvas", "table", "mindmap",
+/// "dashboard", "code", "matrix", "screening" or "manuscript"); any other
+/// name, including the kinds that are not notes, is refused.
+pub(crate) fn note_kind(kind: &str) -> CmdResult<NoteKind> {
+    Ok(match kind {
+        "doc" => NoteKind::Doc,
+        "canvas" => NoteKind::Canvas,
+        "table" => NoteKind::Table,
+        "mindmap" => NoteKind::Mindmap,
+        "dashboard" => NoteKind::Dashboard,
+        "code" => NoteKind::Code,
+        "matrix" => NoteKind::Matrix,
+        "screening" => NoteKind::Screening,
+        "manuscript" => NoteKind::Manuscript,
+        other => return Err(Msg::new("unknown_note_kind").with("kind", other)),
+    })
+}
+
 /// The message for a call that needs the vault while it is locked.
 pub(crate) fn locked() -> Msg {
     Msg::new("vault_locked")
@@ -441,18 +460,7 @@ impl Backend {
     /// A new empty note of `kind`, "doc", "canvas", "table", "mindmap", "dashboard",
     /// "code", "matrix", "screening" or "manuscript"; any other kind is refused.
     pub fn create_note(&self, folder_id: Option<&str>, kind: &str) -> CmdResult<NoteSummary> {
-        let kind = match kind {
-            "doc" => NoteKind::Doc,
-            "canvas" => NoteKind::Canvas,
-            "table" => NoteKind::Table,
-            "mindmap" => NoteKind::Mindmap,
-            "dashboard" => NoteKind::Dashboard,
-            "code" => NoteKind::Code,
-            "matrix" => NoteKind::Matrix,
-            "screening" => NoteKind::Screening,
-            "manuscript" => NoteKind::Manuscript,
-            other => return Err(Msg::new("unknown_note_kind").with("kind", other)),
-        };
+        let kind = note_kind(kind)?;
         self.change(|ws| ws.create_note(folder_id, kind))
     }
 
@@ -483,6 +491,18 @@ impl Backend {
     /// The text notes that name note `id` by its title without a link.
     pub fn unlinked_mentions(&self, id: &str) -> CmdResult<Referrers> {
         self.with(|ws| ws.unlinked_mentions(id))
+    }
+
+    /// The whole-vault graph: the notes `filter` lets in and their links,
+    /// laid out. The vault is held only while they are read; the layout
+    /// runs after, so other calls are not kept waiting.
+    pub fn vault_graph(&self, filter: &GraphFilter) -> CmdResult<Graph> {
+        Ok(self.with(|ws| ws.vault_graph(filter))?.lay_out())
+    }
+
+    /// The graph of note `id`: its neighbours up to `steps` (1 or 2) away.
+    pub fn note_graph(&self, id: &str, steps: u8) -> CmdResult<Graph> {
+        Ok(self.with(|ws| ws.note_graph(id, steps))?.lay_out())
     }
 
     /// Turns the unlinked mention of `target` that starts at byte `at` of

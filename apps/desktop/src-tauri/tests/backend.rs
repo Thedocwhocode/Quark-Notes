@@ -4,7 +4,7 @@
 mod common;
 
 use common::new_backend as backend;
-use qn_core::TextEdit;
+use qn_core::{GraphFilter, NoteKind, TextEdit};
 use quark_notes_desktop::backend::CanvasElement;
 
 /// A fresh vault, unlocked, with one empty note of `kind` ("doc" or
@@ -168,6 +168,42 @@ fn a_mention_turned_into_a_link_is_listed_as_a_backlink() {
     assert_eq!(linked.notes[0].note.id, from.id);
     assert_eq!(linked.notes[0].snippets[0].before, "O ");
     assert!(b.link_mention(&from.id, &target.id, at).is_err());
+}
+
+/// The note graph through the app's own calls: a link typed in a note is a
+/// line of the vault graph and of the graph of either note, and the vault is
+/// let go before the layout, so a filter on a kind leaves the other notes out.
+#[test]
+fn a_typed_link_is_a_line_of_the_graphs() {
+    let (_tmp, b, target) = vault_with_note("doc");
+    let from = b.create_note(None, "doc").unwrap();
+    b.edit_note(
+        &from.id,
+        &[TextEdit {
+            from: 0,
+            to: 0,
+            insert: format!("# Aula\nVer [[qn:{}]].", target.id),
+        }],
+    )
+    .unwrap();
+    b.create_note(None, "table").unwrap();
+    let all = b.vault_graph(&GraphFilter::default()).unwrap();
+    assert_eq!(all.nodes.len(), 3);
+    assert_eq!(all.edges.len(), 1);
+    let texts = b
+        .vault_graph(&GraphFilter {
+            kinds: vec![NoteKind::Doc],
+            ..GraphFilter::default()
+        })
+        .unwrap();
+    assert_eq!(texts.nodes.len(), 2);
+    let near = b.note_graph(&target.id, 1).unwrap();
+    assert_eq!(near.nodes[near.center.unwrap() as usize].id, target.id);
+    assert_eq!(
+        near.nodes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(),
+        [target.id.as_str(), from.id.as_str()]
+    );
+    assert!(b.note_graph(&target.id, 3).is_err());
 }
 
 #[test]

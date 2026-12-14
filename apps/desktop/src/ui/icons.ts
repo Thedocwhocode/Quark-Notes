@@ -117,6 +117,8 @@ import visibilityOff from "@material-symbols/svg-400/outlined/visibility_off.svg
 import wandStars from "@material-symbols/svg-400/outlined/wand_stars.svg?raw";
 import autoAwesomeMosaic from "@material-symbols/svg-400/outlined/auto_awesome_mosaic.svg?raw";
 import warning from "@material-symbols/svg-400/outlined/warning.svg?raw";
+import zoomIn from "@material-symbols/svg-400/outlined/zoom_in.svg?raw";
+import zoomOut from "@material-symbols/svg-400/outlined/zoom_out.svg?raw";
 
 export const icons = {
   "account_tree": accountTree,
@@ -233,6 +235,8 @@ export const icons = {
   "visibility_off": visibilityOff,
   "wand_stars": wandStars,
   "warning": warning,
+  "zoom_in": zoomIn,
+  "zoom_out": zoomOut,
 } as const;
 
 export type IconName = keyof typeof icons;

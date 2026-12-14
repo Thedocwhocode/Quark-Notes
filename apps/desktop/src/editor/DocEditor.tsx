@@ -45,6 +45,7 @@ import { CiteCheckDialog } from "../components/CiteCheckDialog";
 import { ToolsDialog } from "../components/ToolsDialog";
 import { madeText, NoteTasks } from "../components/NoteTasks";
 import { NoteBacklinks } from "../components/NoteBacklinks";
+import { NoteGraph } from "../graph/NoteGraph";
 import { todayIso } from "../lib/tasks";
 import { placeBlock } from "./insert";
 import { VoiceButtons } from "../components/VoiceButtons";
@@ -52,7 +53,7 @@ import { FunctionBar, type ViewMode } from "../components/FunctionBar";
 import { FloatingMenu } from "../components/FloatingMenu";
 import { Preview } from "../preview/Preview";
 import type { CatalogEntry } from "../lib/catalog";
-import type { Diagnostic, NoteSummary, Rendered } from "../lib/types";
+import type { Diagnostic, Folder, NoteSummary, Rendered } from "../lib/types";
 import { useApi } from "../lib/context";
 import { noteSaves } from "../lib/noteSaves";
 import { ReloadNotice } from "../components/ReloadNotice";
@@ -63,6 +64,10 @@ import { forgetLinkTitles, linkTitleCache, noteLinkSource, noteLinks, redrawLink
 import { CommentsPanel } from "../comments/CommentsPanel";
 import { commentMarks } from "../comments/marks";
 import { getLocale, useT, type I18n } from "../i18n";
+
+/** The folders of a note shown without the vault's list (its graph then
+ * colors every folder from the palette). */
+const NO_FOLDERS: readonly Folder[] = [];
 
 const RENDER_DELAY = 150;
 
@@ -77,6 +82,8 @@ export interface DocEditorProps {
    * trashed, restored or purged here: the references at the foot of the
    * note are read again then, as other notes may now link to it or name it. */
   vaultVersion?: number;
+  /** The vault's folders, for the colors of the note's graph. */
+  folders?: readonly Folder[];
   /** A shared note you may only read (reader role, or access removed). */
   readOnly?: boolean;
   /** Opens the share dialog; no button without it. */
@@ -129,6 +136,7 @@ export function DocEditor({
   initialMode = "split",
   remoteVersion = 0,
   vaultVersion = 0,
+  folders = NO_FOLDERS,
   readOnly = false,
   onShare,
   onVoiceSetup,
@@ -168,9 +176,12 @@ export function DocEditor({
   // This note's title as last saved: the references panel looks for
   // mentions of it, so it reads them again when the title changes.
   const [title, setTitle] = useState<string | null>(null);
+  // Goes up with each save of this note, so its graph shows a link just typed.
+  const [saves, setSaves] = useState(0);
   const summaryRef = useRef(onSummary);
   summaryRef.current = (note: NoteSummary) => {
     setTitle(note.title);
+    setSaves((n) => n + 1);
     onSummary(note);
   };
   const lock = useRef(new Compartment());
@@ -653,6 +664,9 @@ export function DocEditor({
           title={title ?? ""}
           onOpenNote={onOpenNote}
         />
+      )}
+      {onOpenNote && loaded && (
+        <NoteGraph key={noteId} noteId={noteId} version={remoteVersion + vaultVersion + saves} folders={folders} onOpenNote={onOpenNote} />
       )}
       {onNoteMade && (
         <ToolsDialog

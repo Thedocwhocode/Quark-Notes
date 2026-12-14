@@ -495,8 +495,7 @@ fn head(s: &str) -> String {
 mod tests {
     use super::*;
     use crate::library::tests::ws;
-    use crate::links::tests::note;
-    use qn_store::NoteRow;
+    use crate::links::tests::{many_ids, note, plain_row};
     use std::time::Instant;
 
     /// The ids of the notes listed, in order.
@@ -759,25 +758,12 @@ mod tests {
         // it: the phase's measure of done (the panel opens in under 100 ms).
         let (_d, mut w) = ws();
         let target = note(&mut w, "# Muito citada\n");
-        let others: Vec<String> = (0..9_999)
-            .map(|i| format!("00000000-0000-4000-8000-{i:012x}"))
-            .collect();
+        let others = many_ids(9_999);
         let filler = "texto comum de uma nota qualquer ".repeat(20);
         w.store
             .transaction(|st| {
                 for (i, id) in others.iter().enumerate() {
-                    st.put_note(&NoteRow {
-                        id: id.clone(),
-                        folder_id: None,
-                        kind: NoteKind::Doc,
-                        title: format!("Nota {i}"),
-                        excerpt: String::new(),
-                        pinned: false,
-                        created_at: i as i64,
-                        updated_at: i as i64,
-                        trashed_at: None,
-                        key_version: 1,
-                    })?;
+                    st.put_note(&plain_row(id, i))?;
                     let body = match i % 200 {
                         0 => format!("# Nota {i}\n{filler} [[qn:{target}]] {filler}"),
                         100 => format!("# Nota {i}\n{filler} muito citada {filler}"),

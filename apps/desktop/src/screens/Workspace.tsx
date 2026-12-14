@@ -32,6 +32,7 @@ import { TasksView } from "../components/TasksView";
 import { TodayView } from "../components/TodayView";
 import { PomodoroView } from "../components/PomodoroView";
 import { QrView } from "../components/QrView";
+import { GraphView } from "../graph/GraphView";
 import { ReviewView } from "../components/ReviewView";
 import { usePomodoro } from "../lib/pomodoro";
 import { NameDialog, ConfirmDialog } from "../components/NameDialog";
@@ -197,6 +198,10 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   // they read themselves again, as when sync changes a note.
   const [sourcesVersion, setSourcesVersion] = useState(0);
   const sourcesMoved = () => setSourcesVersion((v) => v + 1);
+  // Goes up each time the graph tab is asked to read its notes again after
+  // a change made here (an import, a folder deleted): with sync off, nothing
+  // else would tell the graph, which has no list of notes to refresh.
+  const [graphVersion, setGraphVersion] = useState(0);
   const [devices, setDevices] = useState<DeviceView[] | null>(null);
   // The account's room on the sync server, as the server last said.
   const [usage, setUsage] = useState<SyncUsage | null>(null);
@@ -231,8 +236,10 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   // The list last shown for a place (not a search), read when a link
   // checks that its note is really there (`openFromAll`).
   const listedRef = useRef<NoteSummary[]>([]);
+  // `opening` is the read that follows a change of place; any other read
+  // follows a change to the notes.
   const loadNotes = useCallback(
-    async (at: Place = place): Promise<boolean> => {
+    async (at: Place = place, opening = false): Promise<boolean> => {
       const read = ++reads.current;
       const show = (apply: () => void) => {
         if (placeRef.current !== at) return false;
@@ -242,7 +249,10 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         return true;
       };
       // The planning tabs read their own list; there are no notes to show.
-      if (at.kind === "tasks" || at.kind === "today" || at.kind === "pomodoro" || at.kind === "review" || at.kind === "qr") return show(() => setNotes([]));
+      // The graph reads its own notes when it opens; after a change it
+      // is told to read them again.
+      if (at.kind === "graph" && !opening && placeRef.current === at) setGraphVersion((v) => v + 1);
+      if (at.kind === "tasks" || at.kind === "today" || at.kind === "pomodoro" || at.kind === "review" || at.kind === "qr" || at.kind === "graph") return show(() => setNotes([]));
       try {
         if (at.kind === "search") {
           const hits = await api.search(at.query);
@@ -285,7 +295,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
     [api, place, fail],
   );
   useEffect(() => {
-    void loadNotes();
+    void loadNotes(undefined, true);
   }, [loadNotes]);
   // The library reads its rows again when the list changes, and when a
   // note's files do (a PDF attached here or synced from elsewhere): the
@@ -535,6 +545,8 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
                     ? t("sidebar:review")
                     : place.kind === "qr"
                       ? t("sidebar:qr")
+                      : place.kind === "graph"
+                        ? t("sidebar:graph")
                       : (folders.find((f) => f.id === place.id)?.name ?? t("workspace:folder"));
 
   const create = async (kind: NoteKind) => {
@@ -717,6 +729,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onSummary={onSummary}
         remoteVersion={remote[n.id] ?? 0}
         vaultVersion={sourcesTotal}
+        folders={folders}
         readOnly={!!readOnly[n.id]}
         onShare={canShare(n) ? () => setSharing(n) : undefined}
         onVoiceSetup={() => setVoiceOpen(true)}
@@ -838,7 +851,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onInbox={() => setInboxOpen(true)}
         pomodoro={pomodoro.countdown}
       />
-      {place.kind === "tasks" || place.kind === "today" || place.kind === "pomodoro" || place.kind === "review" || place.kind === "qr" ? (
+      {place.kind === "tasks" || place.kind === "today" || place.kind === "pomodoro" || place.kind === "review" || place.kind === "qr" || place.kind === "graph" ? (
         <div style={{ gridColumn: "2 / span 2", minWidth: 0, height: "100%", background: "var(--md-sys-color-surface-container-low)" }}>
           {place.kind === "tasks" ? (
             <TasksView version={listVersion} onOpenNote={(id) => void openFromAll(id)} />
@@ -852,6 +865,8 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
               // A card opens the PDF at its mark, as a note made from it does.
               onOpen={(c) => setReading({ attachment: c.attachment, name: c.file, page: c.page, highlight: c.id, owner: c.owner })}
             />
+          ) : place.kind === "graph" ? (
+            <GraphView folders={folders} version={sourcesTotal + graphVersion} onOpenNote={(id) => void openFromAll(id)} />
           ) : (
             <QrView />
           )}

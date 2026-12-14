@@ -30,5 +30,6 @@
   "pomodoro_left": "Pomodoro: faltan {{left}}",
   "pomodoro_paused": "Pomodoro en pausa: faltan {{left}}",
   "qr": "Código QR",
-  "review": "Repaso"
+  "review": "Repaso",
+  "graph": "Grafo"
 }

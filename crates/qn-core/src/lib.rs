@@ -20,6 +20,7 @@ mod edits;
 mod error;
 mod fences;
 pub mod folder_style;
+mod graph;
 mod grobid;
 mod guard;
 mod highlight;
@@ -75,6 +76,9 @@ pub use dashboard::{
 };
 pub use doc::{NoteDoc, TextEdit};
 pub use error::{CoreError, LeftNote, Result};
+pub use graph::{
+    Graph, GraphFilter, GraphNode, GraphParts, MAX_GRAPH_NOTES, MAX_NOTE_GRAPH, MAX_STEPS,
+};
 pub use grobid::{GrobidServer, GrobidUrlProblem, MAX_GROBID_URL_BYTES, parse_grobid_url};
 pub use guard::{FREE_ATTEMPTS, wait_after};
 pub use highlight::{

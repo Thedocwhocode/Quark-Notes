@@ -9,6 +9,41 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.10.1] - 2026-12-14
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Grafo das notas, na barra lateral.** A nova aba "Grafo" desenha o cofre inteiro: cada nota é um ponto, cada link `[[ ]]` é uma linha. Os pontos têm a cor da pasta e crescem com o número de ligações, então as notas centrais saltam aos olhos. Arraste para mover, use a roda ou os botões para aproximar e afastar, e clique num ponto para abrir a nota. É o mural de investigação dos filmes, com as fotos presas por alfinetes e os barbantes ligando uma pista à outra, só que montado sozinho a partir dos seus links.
+- **Filtros por pasta, tipo e data.** Mostre só uma pasta (com as subpastas dela), só as notas fora de pastas, só um tipo de nota ou só as notas editadas nos últimos 7, 30 ou 365 dias. O título diz quantas notas e ligações estão na tela.
+- **Grafo desta nota, no pé do texto.** Embaixo das referências, "Grafo desta nota" mostra a nota no centro, as notas ligadas a ela e, se você quiser, as ligadas a essas (um ou dois passos). Fica fechado até você abrir, para não pesar ao abrir a nota.
+- **Encontrar no grafo, também pelo teclado.** O campo "Encontrar no grafo" acha uma nota pelo título (sem diferença de maiúsculas ou acentos), leva a câmera até ela e mostra quantas ligações ela tem, com o botão "Abrir a nota". Com o grafo em foco, as setas movem, + e − aproximam, 0 mostra tudo e Enter abre a nota encontrada.
+- **Rápido num cofre grande.** As posições são calculadas no próprio aparelho, sem biblioteca nova e sem enviar nada a lugar nenhum: 10.000 notas e 30.000 ligações ficam prontas em menos de um segundo, e o mesmo cofre dá sempre o mesmo desenho. A tela desenha só os pontos visíveis.
+
+#### Limites conhecidos
+
+- O grafo geral mostra até 20.000 notas (as mais ligadas) e o de uma nota até 2.000 (as mais próximas); acima disso, o título diz quantas ficaram de fora.
+- O filtro por etiqueta chega junto com as etiquetas (fase 11, item 3).
+- Só os links `[[ ]]` viram linhas; as setas do quadro de cartões entram na entrega 4.
+
+### Adicionado
+
+- `crates/qn-core/src/graph.rs` (novo): `Workspace::vault_graph` (as notas fora da lixeira, filtradas por `GraphFilter { folder, kinds, since }`, com a pasta incluindo as subpastas por `folder_and_inside`; acima de `MAX_GRAPH_NOTES` ficam as mais ligadas) e `Workspace::note_graph` (busca em largura, nos dois sentidos, até `MAX_STEPS` passos e `MAX_NOTE_GRAPH` notas, com a nota no índice 0). Ambos devolvem `GraphParts`, lidas com o cofre travado; `GraphParts::lay_out` calcula o desenho depois de soltá-lo. Tipos `Graph`, `GraphNode`, `GraphFilter`.
+- `crates/qn-core/src/graph/layout.rs` (novo): `lay_out`, forças de Fruchterman–Reingold com repulsão por árvore de Barnes–Hut (θ = 0,9), gravidade para o centro e esfriamento; começa numa espiral de girassol ordenada pelo grau, então é determinístico; notas no mesmo lugar são afastadas por um ângulo fixo; o desenho sai centrado.
+- `crates/qn-store`: `Store::note_link_pairs` (os pares origem e destino distintos entre notas fora da lixeira, sem a ligação de uma nota com ela mesma).
+- Desktop: comandos `graph_vault` e `graph_note`; `backend::note_kind` (o nome do tipo vira `NoteKind`, agora também usado por `create_note`); `apps/desktop/src/graph/` (novo) com `view.ts` (câmera, grade para achar o ponto sob o ponteiro, títulos que cabem, cores por pasta, busca por título), `GraphCanvas.tsx` (desenho no `<canvas>`, um quadro por mudança, com a roda presa ao desenho para a página não rolar junto), `GraphView.tsx` (aba "Grafo" com os filtros) e `NoteGraph.tsx` (no pé do `DocEditor`); frases nos quatro idiomas (`graph.json`); ícones `zoom_in` e `zoom_out`.
+
+### Mudado
+
+- `library::folder_and_inside` passou a ser usada também pelo grafo, em vez de outra cópia.
+- `apps/desktop/src/lib/useLatestRead.ts` (novo): a leitura que só mostra a resposta mais nova, antes repetida à mão, agora serve ao painel de referências e aos dois grafos. Os testes de cofre grande do núcleo dividem `many_ids` e `plain_row`.
+
+### Testes
+
+- 6 do desenho (vazio, uma nota, determinístico, triângulos mais próximos, 300 notas espalhadas e finitas, notas no mesmo lugar afastadas), 8 do grafo no núcleo (linhas uma vez só, lixeira de fora, filtros de pasta com subpastas, raiz, tipo e data, um e dois passos, recusas, teto do grafo de uma nota contando também o que fica além dele, cofre de 10.000 notas lido em menos de 1 s), 1 do comando no app, 8 da câmera, 3 da leitura mais nova e 10 das telas (filtros, teto, vazio, erro, encontrar e abrir, clique contra arrasto, Enter, roda, grafo da nota fechado até abrir, passos, nota sem ligações). Um deles pegou um erro antes do PR: passar o ponteiro sobre um ponto refazia o enquadramento e perdia a nota escolhida.
+- A revisão do PR achou oito pontos, todos corrigidos com teste: a nota escolhida e a apontada ficam presas ao grafo em que foram escolhidas (um filtro com menos notas quebrava a tela); o quadro cancelado ao desmontar é esquecido (no modo de desenvolvimento do React o grafo ficava em branco); um gesto que o sistema toma para si (`pointercancel`) não abre nota nem deixa um arrasto pendurado; uma leitura que falha com filtros ou passos novos tira da tela o grafo dos filtros antigos; os botões "1 passo" e "2 passos" mostram o texto; a contagem diz "1 ligação" no singular, cada número com o seu plural; o grafo de uma nota acima do teto diz "as mais próximas", não "as mais ligadas"; e a aba "Grafo" lê o cofre de novo depois de uma importação ou de uma pasta apagada no próprio aparelho, mesmo sem sincronização (cada mudança que relê a lista avisa o grafo). A checagem local completa pegou mais um: a nota achada não se anunciava como escolhida para o leitor de tela, porque o atributo ia vazio; agora vai "true" ou "false".
+
 ## [v0.10.0] - 2026-12-14
 
 ### Em linguagem simples

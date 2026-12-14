@@ -2215,6 +2215,26 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Every link from one note to another, both outside the trash, as
+    /// `(src, dst)` pairs, each pair once, a note's links to itself left
+    /// out: the lines of the note graph (phase 18). A link to a note the
+    /// vault does not hold (one shared by someone else) is left out too,
+    /// as are links between kinds that are not notes.
+    pub fn note_link_pairs(&self) -> Result<Vec<(String, String)>> {
+        let mut st = self.conn.prepare(concat!(
+            "SELECT DISTINCT l.src, l.dst FROM note_links l
+             JOIN notes s ON s.id = l.src JOIN notes d ON d.id = l.dst
+             WHERE l.src <> l.dst AND s.trashed_at IS NULL AND d.trashed_at IS NULL
+               AND s.kind IN ",
+            note_kinds!(),
+            " AND d.kind IN ",
+            note_kinds!(),
+            " ORDER BY l.src, l.dst"
+        ))?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Takes a note out of the word index and the passage vectors: the
     /// assistant's conversations and memories are never searched.
     pub fn unindex(&self, note_id: &str) -> Result<()> {

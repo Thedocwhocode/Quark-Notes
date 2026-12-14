@@ -30,5 +30,6 @@
   "pomodoro_left": "Pomodoro: {{left}} left",
   "pomodoro_paused": "Pomodoro paused: {{left}} left",
   "qr": "QR code",
-  "review": "Review"
+  "review": "Review",
+  "graph": "Graph"
 }

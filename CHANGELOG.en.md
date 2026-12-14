@@ -11,6 +11,15 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.10.1: the note graph, with filters
+
+- **The note graph, in the sidebar.** The new "Graph" tab draws the whole vault: each note is a dot, each `[[ ]]` link a line. Dots take their folder's color and grow with their links, so central notes stand out. Drag to move, use the wheel or the buttons to zoom, and click a dot to open its note. It is the detective's wall from the movies, photos pinned up and string running from clue to clue, except it builds itself from your links.
+- **Filters by folder, kind and date.** One folder (with its sub-folders), only the notes outside folders, one kind of note, or only the notes edited in the last 7, 30 or 365 days. The heading counts the notes and links on screen.
+- **Graph of this note, at the foot of the text.** Below the references, the note in the middle with the notes one or two steps away. It stays closed until opened, so opening a note costs nothing extra.
+- **Find in the graph, from the keyboard too.** Find a note by title (case and accents aside), bring the camera to it, see its links and open it. With the graph focused: arrows move, + and − zoom, 0 shows everything, Enter opens the note found.
+- **Fast on a large vault.** Positions are computed on the device, with no new library and nothing sent anywhere: 10,000 notes and 30,000 links in under a second, and the same vault always gives the same drawing. While testing, we caught and fixed a bug where pointing at a dot re-fitted the view and lost the chosen note.
+- Known limits: up to 20,000 notes in the vault graph (the most linked) and 2,000 in a note's graph, with the rest counted; the tag filter comes with tags (phase 11, item 3); the card board's arrows join in deliverable 4.
+
 ### v0.10.0: references to a note, and mentions that become links
 
 - **References to this note, at the foot of the text.** Every text note now has, under the editor, a "References to this note" section with the counts ("3 linked · 2 unlinked"). Opened, it lists the notes that point here with `[[ ]]`, each with the passage around the link (up to three per note, cut at whole words), and a click on a title opens that note. It is the index at the back of a book: for each entry, the pages that cite it.

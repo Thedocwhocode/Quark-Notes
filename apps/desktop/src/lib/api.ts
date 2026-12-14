@@ -104,6 +104,7 @@ import type {
   ReferenceFormat,
   NoteSummary,
   Referrers,
+  Graph,
   Rendered,
   CommentOp,
   CommentsView,
@@ -195,6 +196,11 @@ export const api = {
   /** Turns the unlinked mention of `target` starting at `at` (a snippet's `at`) in note `src` into a link. */
   noteLinkMention: (src: string, target: string, at: number) =>
     invoke<NoteSummary>("note_link_mention", { src, target, at }),
+  /** The whole-vault graph, laid out: notes in `folder` ("" for none; sub-folders too) of `kinds` (all when empty), edited since `since` (ms). */
+  graphVault: (folder: string | null, kinds: NoteKind[], since: number | null) =>
+    invoke<Graph>("graph_vault", { folder, kinds, since }),
+  /** The graph of note `id`, laid out: the notes up to `steps` (1 or 2) links away. */
+  graphNote: (id: string, steps: 1 | 2) => invoke<Graph>("graph_note", { id, steps }),
   readNote: (id: string) => invoke<NoteContent>("note_read", { id }),
   /** The note beside what the sync server would receive for it, sealed and checked by the real path; nothing is sent. */
   notePlayground: (id: string) => invoke<Playground>("note_playground", { id }),

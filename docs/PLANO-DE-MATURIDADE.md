@@ -2269,6 +2269,17 @@ sirva também para organizar conhecimento, como o Logseq e o Heptabase, sem que 
    varria o índice de palavras inteiro; a migração 15 liga cada nota à sua linha
    (`notes_fts_rows`) e o custo deixou de crescer com o cofre.
 3. Grafo da nota e grafo geral, com filtros.
+   *Feito na v0.10.1:* a aba "Grafo" da barra lateral mostra o cofre inteiro, com filtros
+   por pasta (com as subpastas), tipo e data da última edição; no pé de cada nota de
+   texto, "Grafo desta nota" mostra as notas a um ou dois passos. Sem biblioteca nova: as
+   posições são calculadas no Rust (`crates/qn-core/src/graph.rs` e `graph/layout.rs`,
+   forças de Fruchterman–Reingold com a árvore de Barnes–Hut, sempre o mesmo desenho para
+   o mesmo cofre), fora do cadeado do cofre, e a tela só desenha num `<canvas>` e move a
+   câmera (`apps/desktop/src/graph/`). Medido com o núcleo otimizado: 10.000 notas e
+   30.000 ligações em 0,7 s; ler esse cofre leva menos de 1 s no teste. Acima de 20.000
+   notas, o grafo geral mostra as mais ligadas e diz quantas ficaram de fora. Nada do
+   grafo é gravado, então o teste de texto em claro não muda. O filtro por etiqueta
+   espera as etiquetas (fase 11, item 3).
 4. Quadro de cartões com notas vivas e setas que contam como ligação.
 5. Sugestões de ligação pela busca semântica.
 
