@@ -190,6 +190,9 @@ enum Gesture {
         id: String,
         index: usize,
         original: Box<Element>,
+        /// How far the pointer was from the point when grabbed, so a click
+        /// a little off the handle's centre does not make the point jump.
+        offset: Pt,
     },
     Marquee {
         start: Pt,
@@ -1051,10 +1054,12 @@ impl Editor {
                 }
                 Handle::Point(index) => {
                     let original = Box::new(originals[0].clone());
+                    let grabbed = original.world_points().get(index).copied().unwrap_or(p);
                     self.gesture = Gesture::MovePoint {
                         id: original.id.clone(),
                         index,
                         original,
+                        offset: p - grabbed,
                     };
                 }
                 handle => {
@@ -1255,7 +1260,9 @@ impl Editor {
                 id,
                 index,
                 original,
+                offset,
             } => {
+                let p = p - offset;
                 let mut world = original.world_points();
                 if index < world.len() {
                     // Shift snaps the point to an angle from its neighbour.
@@ -1278,6 +1285,7 @@ impl Editor {
                     id,
                     index,
                     original,
+                    offset,
                 }
             }
             Gesture::Marquee { start, base, .. } => {
@@ -1392,6 +1400,7 @@ impl Editor {
                 id,
                 index,
                 original,
+                ..
             } => {
                 // An end dragged onto a card holds to it, and one dragged
                 // off its card lets go. An end only clicked (not moved)
@@ -4073,10 +4082,17 @@ mod tests {
         ed.selection = vec![ar.id.clone()];
         let end = *ar.world_points().last().unwrap();
         drag(&mut ed, (end.x, end.y), (end.x, end.y), NO);
-        assert_eq!(
-            bind::bound(ed.get(&ar.id).unwrap(), End::End),
-            Some(b.as_str())
+        // A click a little off the handle's centre neither moves the end
+        // nor lets go of the card.
+        drag(
+            &mut ed,
+            (end.x + 2.0, end.y - 2.0),
+            (end.x + 2.0, end.y - 2.0),
+            NO,
         );
+        let now = ed.get(&ar.id).unwrap();
+        assert_eq!(bind::bound(now, End::End), Some(b.as_str()));
+        assert_eq!(*now.world_points().last().unwrap(), end);
     }
 
     #[test]
