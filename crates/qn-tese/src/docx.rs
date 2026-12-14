@@ -963,21 +963,31 @@ impl Book {
         }
     }
 
-    /// Puts `mark` (an empty bookmark) at the end of the last paragraph
-    /// with text, so a reference to it gives the last page without adding
-    /// a line that could spill onto a page of its own.
+    /// Puts `mark` (an empty bookmark) at the very end of the text: after
+    /// the runs of the last paragraph with text, or inside the last
+    /// paragraph of a table that ends the text (a table can run onto
+    /// another page). A reference to it then gives the last page, with no
+    /// line added that could spill onto a page of its own.
     fn mark_end(&mut self, mark: &str) {
         let Some((_, _, blocks)) = self.sections.last_mut() else {
             return;
         };
-        let last = blocks.iter_mut().rev().find_map(|b| match b {
-            Block::P(p) if !p.runs.is_empty() => Some(p),
-            _ => None,
-        });
-        match last {
-            Some(p) => p.runs.push_str(mark),
-            None => blocks.push(Block::P(Para::new("", mark.to_owned()))),
+        for block in blocks.iter_mut().rev() {
+            match block {
+                Block::P(p) if !p.runs.is_empty() => {
+                    p.runs.push_str(mark);
+                    return;
+                }
+                Block::Table(xml) => {
+                    if let Some(at) = xml.rfind("</w:p>") {
+                        xml.insert_str(at, mark);
+                        return;
+                    }
+                }
+                Block::P(_) => {}
+            }
         }
+        blocks.push(Block::P(Para::new("", mark.to_owned())));
     }
 
     /// The body of `document.xml`: every section's blocks, its properties
@@ -2026,6 +2036,22 @@ mod tests {
         let last_text = doc.rfind("</w:t>").unwrap_or(0);
         assert_eq!(doc[..mark].rfind("<w:p>"), doc[..last_text].rfind("<w:p>"));
         assert!(mark > last_text);
+    }
+
+    #[test]
+    fn a_text_that_ends_in_a_table_is_counted_to_its_end() {
+        let cell = |t: &str| json!([{"t": "Text", "c": t}]);
+        let body = json!([
+            {"t": "Para", "c": {"content": [{"t": "Text", "c": "Antes."}]}},
+            {"t": "Table", "c": {"aligns": [], "head": [cell("Item")], "rows": [[cell("último")]]}},
+        ]);
+        let doc = chapter_doc(&details(), &body);
+        let mark = doc.find(r#"w:name="_qnFim""#).expect("the end mark");
+        // Inside the table, after its last cell's text: a table running
+        // onto another page still counts that page.
+        let table = doc.rfind("<w:tbl>").unwrap_or(usize::MAX);
+        assert!(table < mark && mark < doc.rfind("</w:tbl>").unwrap_or(0));
+        assert!(doc.find(">último<").is_some_and(|text| text < mark));
     }
 
     #[test]
