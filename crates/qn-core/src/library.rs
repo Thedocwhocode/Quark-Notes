@@ -283,7 +283,7 @@ impl Workspace {
     /// `top` and the ids of every folder inside it, at any depth, `top`
     /// first. A folder seen twice (a cycle a bad sync could leave) is
     /// taken once.
-    fn folder_and_inside(&self, top: &str) -> Result<Vec<String>> {
+    pub(crate) fn folder_and_inside(&self, top: &str) -> Result<Vec<String>> {
         let folders = self.store.folders()?;
         let mut out = vec![top.to_owned()];
         let mut seen: std::collections::HashSet<String> = out.iter().cloned().collect();

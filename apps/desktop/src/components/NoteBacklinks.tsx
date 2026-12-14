@@ -7,11 +7,12 @@
 //
 // Like the index at the back of a book: the pages that cite an entry on
 // purpose, and the pages where the word only appears in passing.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Button, Icon, IconButton } from "../ui";
 import { useApi } from "../lib/context";
 import { PanelMessages } from "./PanelMessages";
 import { errorText } from "../lib/api";
+import { useLatestRead } from "../lib/useLatestRead";
 import { useT } from "../i18n";
 import type { Referrer, Referrers } from "../lib/types";
 
@@ -44,26 +45,24 @@ export function NoteBacklinks({
   // becomes a link, so they are read again before the next press.
   const [linking, setLinking] = useState(false);
   // Only the newest reading is shown: an older answer arriving late is dropped.
-  const reads = useRef(0);
+  const track = useLatestRead();
 
   const load = useCallback(() => {
-    const read = ++reads.current;
     setPending(true);
-    return Promise.all([api.noteReferences(noteId), api.noteMentions(noteId)]).then(
+    return track(
+      Promise.all([api.noteReferences(noteId), api.noteMentions(noteId)]),
       ([l, m]) => {
-        if (read !== reads.current) return;
         setLinked(l);
         setMentions(m);
         setError(null);
         setPending(false);
       },
-      (e: unknown) => {
-        if (read !== reads.current) return;
-        setError(errorText(e));
+      (e) => {
+        setError(e);
         setPending(false);
       },
     );
-  }, [api, noteId]);
+  }, [api, noteId, track]);
 
   useEffect(() => {
     void load();

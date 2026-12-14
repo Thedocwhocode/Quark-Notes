@@ -11,6 +11,15 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.10.1: el grafo de las notas, con filtros
+
+- **Grafo de las notas, en la barra lateral.** La nueva pestaña "Grafo" dibuja toda la bóveda: cada nota es un punto y cada enlace `[[ ]]` una línea. Los puntos llevan el color de su carpeta y crecen con sus enlaces, así que las notas centrales saltan a la vista. Arrastra para moverte, usa la rueda o los botones para acercar y haz clic en un punto para abrir su nota. Es el mural de investigación de las películas, con las fotos clavadas y el hilo de una pista a otra, solo que se arma solo a partir de tus enlaces.
+- **Filtros por carpeta, tipo y fecha.** Una carpeta (con sus subcarpetas), solo las notas fuera de carpetas, un tipo de nota o solo las notas editadas en los últimos 7, 30 o 365 días. El título cuenta las notas y enlaces en pantalla.
+- **Grafo de esta nota, al pie del texto.** Debajo de las referencias, la nota en el centro con las notas a uno o dos pasos. Queda cerrado hasta abrirlo, para no pesar al abrir la nota.
+- **Buscar en el grafo, también con el teclado.** Encuentra una nota por su título (sin importar mayúsculas ni tildes), lleva la cámara hasta ella, muestra sus enlaces y ábrela. Con el grafo enfocado: las flechas mueven, + y − acercan, 0 muestra todo y Enter abre la nota encontrada.
+- **Rápido en una bóveda grande.** Las posiciones se calculan en el dispositivo, sin biblioteca nueva y sin enviar nada: 10.000 notas y 30.000 enlaces en menos de un segundo, y la misma bóveda da siempre el mismo dibujo. En las pruebas atrapamos y corregimos un error: pasar el puntero sobre un punto volvía a encuadrar la vista y perdía la nota elegida.
+- Límites conocidos: hasta 20.000 notas en el grafo general (las más enlazadas) y 2.000 en el de una nota, contando el resto; el filtro por etiqueta llega con las etiquetas (fase 11, punto 3); las flechas de la pizarra de tarjetas entran en la entrega 4.
+
 ### v0.10.0: referencias a una nota, y menciones que se vuelven enlaces
 
 - **Referencias a esta nota, al pie del texto.** Cada nota de texto tiene ahora, debajo del editor, la sección "Referencias a esta nota" con los recuentos ("3 con enlace · 2 sin enlace"). Abierta, lista las notas que apuntan aquí con `[[ ]]`, cada una con el pasaje alrededor del enlace (hasta tres por nota, cortados en palabras enteras), y un clic en el título abre esa nota. Es el índice al final de un libro: para cada entrada, las páginas que la citan.

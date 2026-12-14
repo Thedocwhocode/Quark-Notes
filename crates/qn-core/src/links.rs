@@ -503,6 +503,31 @@ pub(crate) mod tests {
         id
     }
 
+    /// `n` made-up note ids in a fixed order, for big vaults filled straight
+    /// into the store (also used by the backlinks and graph tests).
+    pub(crate) fn many_ids(n: usize) -> Vec<String> {
+        (0..n)
+            .map(|i| format!("00000000-0000-4000-8000-{i:012x}"))
+            .collect()
+    }
+
+    /// A plain text note row titled "Nota `i`", edited at time `i`, for
+    /// vaults filled straight into the store.
+    pub(crate) fn plain_row(id: &str, i: usize) -> qn_store::NoteRow {
+        qn_store::NoteRow {
+            id: id.into(),
+            folder_id: None,
+            kind: NoteKind::Doc,
+            title: format!("Nota {i}"),
+            excerpt: String::new(),
+            pinned: false,
+            created_at: i as i64,
+            updated_at: i as i64,
+            trashed_at: None,
+            key_version: 1,
+        }
+    }
+
     /// The notes that link to `id`, as the references panel lists them.
     fn backlinks(w: &Workspace, id: &str) -> Vec<NoteSummary> {
         let found = w.linked_references(id).unwrap();

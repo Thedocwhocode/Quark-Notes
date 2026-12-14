@@ -24,8 +24,8 @@ use ask::AskStatus;
 use backend::{Backend, CanvasElement, CmdResult, FolderDto, Secret};
 use msg::Msg;
 use qn_core::{
-    Contact, KdfParams, NoteContent, NoteSummary, PdfHit, Playground, Referrers, SearchHit,
-    TextEdit,
+    Contact, Graph, GraphFilter, KdfParams, NoteContent, NoteSummary, PdfHit, Playground,
+    Referrers, SearchHit, TextEdit,
 };
 use qn_engine_client::{EngineClient, FunctionInfo, Rendered};
 use semantic::SemanticStatus;
@@ -203,6 +203,34 @@ async fn note_references(b: B<'_>, id: String) -> CmdResult<Referrers> {
 #[tauri::command]
 async fn note_mentions(b: B<'_>, id: String) -> CmdResult<Referrers> {
     blocking(&b, move |b| b.unlinked_mentions(&id)).await
+}
+/// The whole-vault graph, laid out: the notes in `folder` ("" for those outside
+/// any folder; its sub-folders too), of `kinds` (empty for every kind) and edited
+/// since `since` (ms), with their links. At most 20,000 notes, the most linked.
+#[tauri::command]
+async fn graph_vault(
+    b: B<'_>,
+    folder: Option<String>,
+    kinds: Vec<String>,
+    since: Option<i64>,
+) -> CmdResult<Graph> {
+    blocking(&b, move |b| {
+        let kinds = kinds
+            .iter()
+            .map(|k| backend::note_kind(k))
+            .collect::<CmdResult<_>>()?;
+        b.vault_graph(&GraphFilter {
+            folder,
+            kinds,
+            since,
+        })
+    })
+    .await
+}
+/// The graph of note `id`, laid out: the notes up to `steps` (1 or 2) links away.
+#[tauri::command]
+async fn graph_note(b: B<'_>, id: String, steps: u8) -> CmdResult<Graph> {
+    blocking(&b, move |b| b.note_graph(&id, steps)).await
 }
 /// Turns the unlinked mention of note `target` that starts at byte `at` of
 /// text note `src` into a link; refused when the mention is no longer there.
@@ -1798,6 +1826,8 @@ pub fn run() {
             note_titled,
             note_references,
             note_mentions,
+            graph_vault,
+            graph_note,
             note_link_mention,
             note_read,
             note_playground,

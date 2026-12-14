@@ -9,7 +9,7 @@ import { type Countdown, formatClock, useMsLeft } from "../lib/pomodoro";
 
 /** What the middle and right columns show: a list of notes, or one of the
  * planning tabs (Today, Tasks, Pomodoro). */
-export type Place = { kind: "all" } | { kind: "root" } | { kind: "folder"; id: string } | { kind: "trash" } | { kind: "search"; query: string } | { kind: "tasks" } | { kind: "today" } | { kind: "pomodoro" } | { kind: "review" } | { kind: "qr" };
+export type Place = { kind: "all" } | { kind: "root" } | { kind: "folder"; id: string } | { kind: "trash" } | { kind: "search"; query: string } | { kind: "tasks" } | { kind: "today" } | { kind: "pomodoro" } | { kind: "review" } | { kind: "qr" } | { kind: "graph" };
 
 export interface TreeNode {
   folder: Folder;
@@ -215,6 +215,7 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
         <ListItem selected={place.kind === "tasks"} onClick={() => onPlace({ kind: "tasks" })} start={<Icon name="checklist" />} headline={t("sidebar:tasks")} />
         <ListItem selected={place.kind === "pomodoro"} onClick={() => onPlace({ kind: "pomodoro" })} start={<Icon name="timer" />} headline={t("sidebar:pomodoro")} end={pomodoro ? <ClockLeft countdown={pomodoro} /> : undefined} />
         <ListItem selected={place.kind === "review"} onClick={() => onPlace({ kind: "review" })} start={<Icon name="cards_stack" />} headline={t("sidebar:review")} />
+        <ListItem selected={place.kind === "graph"} onClick={() => onPlace({ kind: "graph" })} start={<Icon name="hub" />} headline={t("sidebar:graph")} />
         <ListItem selected={place.kind === "qr"} onClick={() => onPlace({ kind: "qr" })} start={<Icon name="qr_code" />} headline={t("sidebar:qr")} />
       </List>
       <div style={{ display: "flex", alignItems: "center", paddingLeft: 16, paddingRight: 16, marginTop: 8 }}>

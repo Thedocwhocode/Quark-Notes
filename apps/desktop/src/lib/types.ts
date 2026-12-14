@@ -730,6 +730,28 @@ export interface Referrers {
   total: number;
 }
 
+/** One dot of the note graph (phase 18): a note, how many notes of this
+ * graph it is linked to (the size of its dot) and where it is drawn. */
+export interface GraphNode {
+  id: string;
+  title: string;
+  folder_id: string | null;
+  kind: NoteKind;
+  links: number;
+  x: number;
+  y: number;
+}
+
+/** A note graph laid out by the vault: its notes, its lines as pairs of
+ * indexes into `nodes`, how many notes matched before the cap and, for the
+ * graph of a note, that note's index. */
+export interface Graph {
+  nodes: GraphNode[];
+  edges: [number, number][];
+  total: number;
+  center: number | null;
+}
+
 export type ReferenceFormat = "bibtex" | "ris" | "csl-json";
 
 /** A PDF kept in the vault, attached to a note. */

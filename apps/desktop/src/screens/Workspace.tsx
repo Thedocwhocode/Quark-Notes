@@ -32,6 +32,7 @@ import { TasksView } from "../components/TasksView";
 import { TodayView } from "../components/TodayView";
 import { PomodoroView } from "../components/PomodoroView";
 import { QrView } from "../components/QrView";
+import { GraphView } from "../graph/GraphView";
 import { ReviewView } from "../components/ReviewView";
 import { usePomodoro } from "../lib/pomodoro";
 import { NameDialog, ConfirmDialog } from "../components/NameDialog";
@@ -242,7 +243,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         return true;
       };
       // The planning tabs read their own list; there are no notes to show.
-      if (at.kind === "tasks" || at.kind === "today" || at.kind === "pomodoro" || at.kind === "review" || at.kind === "qr") return show(() => setNotes([]));
+      if (at.kind === "tasks" || at.kind === "today" || at.kind === "pomodoro" || at.kind === "review" || at.kind === "qr" || at.kind === "graph") return show(() => setNotes([]));
       try {
         if (at.kind === "search") {
           const hits = await api.search(at.query);
@@ -535,6 +536,8 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
                     ? t("sidebar:review")
                     : place.kind === "qr"
                       ? t("sidebar:qr")
+                      : place.kind === "graph"
+                        ? t("sidebar:graph")
                       : (folders.find((f) => f.id === place.id)?.name ?? t("workspace:folder"));
 
   const create = async (kind: NoteKind) => {
@@ -717,6 +720,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onSummary={onSummary}
         remoteVersion={remote[n.id] ?? 0}
         vaultVersion={sourcesTotal}
+        folders={folders}
         readOnly={!!readOnly[n.id]}
         onShare={canShare(n) ? () => setSharing(n) : undefined}
         onVoiceSetup={() => setVoiceOpen(true)}
@@ -838,7 +842,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onInbox={() => setInboxOpen(true)}
         pomodoro={pomodoro.countdown}
       />
-      {place.kind === "tasks" || place.kind === "today" || place.kind === "pomodoro" || place.kind === "review" || place.kind === "qr" ? (
+      {place.kind === "tasks" || place.kind === "today" || place.kind === "pomodoro" || place.kind === "review" || place.kind === "qr" || place.kind === "graph" ? (
         <div style={{ gridColumn: "2 / span 2", minWidth: 0, height: "100%", background: "var(--md-sys-color-surface-container-low)" }}>
           {place.kind === "tasks" ? (
             <TasksView version={listVersion} onOpenNote={(id) => void openFromAll(id)} />
@@ -852,6 +856,8 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
               // A card opens the PDF at its mark, as a note made from it does.
               onOpen={(c) => setReading({ attachment: c.attachment, name: c.file, page: c.page, highlight: c.id, owner: c.owner })}
             />
+          ) : place.kind === "graph" ? (
+            <GraphView folders={folders} version={sourcesTotal} onOpenNote={(id) => void openFromAll(id)} />
           ) : (
             <QrView />
           )}
