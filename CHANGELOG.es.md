@@ -11,6 +11,13 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.10.2: notas como tarjetas en la pizarra
+
+- **Notas como tarjetas en la pizarra.** Arrastra una nota de la lista a la pizarra, o usa "Añadir notas" en la barra de la pizarra (hasta 50 a la vez), y cada nota se convierte en una tarjeta, una sola por nota, con su título y sus primeras líneas. La tarjeta muestra la nota tal como está ahora: cambia el texto y la tarjeta lo sigue. La propia pizarra escribe el texto dentro de la tarjeta, así que una forma puesta encima lo tapa, como en el papel, y un lector de pantalla lee el título de cada tarjeta. Con el teclado, Tab llega a la lista de tarjetas y Enter abre la elegida. Copiar, pegar o duplicar nunca crea una segunda tarjeta de la misma nota en la misma pizarra. Es el corcho del investigador con las fichas clavadas, solo que cada ficha es la propia nota y no una copia que envejece en la pared.
+- **Editar la nota sin salir de la pizarra.** Doble clic (o Enter) en la tarjeta de una nota de texto y la nota se abre junto a la pizarra, en el editor de siempre: lo que escribes cambia la nota en todas partes, y la tarjeta y el título del panel lo siguen al instante. Si la nota va a la papelera, el panel se cierra y lo avisa. "Abrir la nota" lleva a ella; Esc o "Cerrar la nota" vuelve a la pizarra. La tarjeta de otro tipo de nota (otra pizarra, una tabla, un PDF) abre esa nota en su lugar.
+- **La pizarra cuenta como enlace.** Cada nota clavada en una tarjeta muestra la pizarra en sus referencias y en el grafo, como si la pizarra tuviera un enlace `[[ ]]` a ella. El nombre de la pizarra sigue saliendo de su propio texto, nunca de una tarjeta.
+- Límites conocidos: la tarjeta de una nota que este dispositivo no tiene dice "Una nota que no tiene", sin su título; un dispositivo anterior a la v0.10.2 muestra la tarjeta como una caja vacía; las flechas entre tarjetas cuentan como enlace en la entrega 4b.
+
 ### v0.10.1: el grafo de las notas, con filtros
 
 - **Grafo de las notas, en la barra lateral.** La nueva pestaña "Grafo" dibuja toda la bóveda: cada nota es un punto y cada enlace `[[ ]]` una línea. Los puntos llevan el color de su carpeta y crecen con sus enlaces, así que las notas centrales saltan a la vista. Arrastra para moverte, usa la rueda o los botones para acercar y haz clic en un punto para abrir su nota. Es el mural de investigación de las películas, con las fotos clavadas y el hilo de una pista a otra, solo que se arma solo a partir de tus enlaces.

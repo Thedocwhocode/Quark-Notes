@@ -1,9 +1,10 @@
-import { useState, type MouseEvent } from "react";
+import { useState, type DragEvent, type MouseEvent } from "react";
 import { Divider, Icon, IconButton, List, ListItem, Menu, MenuItem, Tooltip } from "../ui";
 import type { CoverRendered, Folder, NoteKind, NoteSummary } from "../lib/types";
 import type { IconName } from "../ui/icons";
 import { CoverThumb } from "./CoverThumb";
 import { getLocale, useT, type Locale } from "../i18n";
+import { startNoteDrag } from "../lib/noteDrag";
 
 /** Two formatters per language, built once: the list formats a date for
  * every note on every render, and building a formatter costs far more than
@@ -143,6 +144,10 @@ export function NoteList(props: NoteListProps) {
             }}
             className="qn-note-item"
             data-testid="note-item"
+            // Outside the trash a note can be dragged onto a board, which
+            // pins a card for it (phase 18, deliverable 4a).
+            draggable={!inTrash}
+            onDragStart={inTrash ? undefined : (e: DragEvent<HTMLElement>) => startNoteDrag(e, n.id)}
           >
             <div style={{ display: "flex", gap: 10, minWidth: 0 }}>
               {covers?.[n.id] && <CoverThumb cover={covers[n.id]} width={38} />}

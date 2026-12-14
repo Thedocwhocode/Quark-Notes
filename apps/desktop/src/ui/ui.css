@@ -329,6 +329,21 @@ md-outlined-select.qn-select-dense { --md-outlined-field-top-space: 6px; --md-ou
 .qn-surface { background: var(--md-sys-color-surface-container-low); border: 1px solid var(--md-sys-color-outline-variant); border-radius: 20px; }
 .qn-outlined-box { border: 1px solid var(--md-sys-color-outline-variant); border-radius: 24px; padding: 16px; }
 .qn-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* The board's cards as buttons for the keyboard: hidden like .qn-sr-only
+   until one has focus, then a small list over the board's top corner. */
+.qn-card-keys { position: absolute; z-index: 20; margin: 0; list-style: none; }
+.qn-card-keys:not(:focus-within) { width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; padding: 0; }
+.qn-card-keys:focus-within {
+  top: 64px; left: 12px; max-width: 320px; max-height: 50%; overflow: auto; padding: 4px;
+  display: flex; flex-direction: column; gap: 2px; border-radius: 16px;
+  border: 1px solid var(--md-sys-color-outline-variant); background: var(--md-sys-color-surface-container);
+}
+.qn-card-keys button {
+  width: 100%; text-align: start; padding: 8px 12px; border: 0; border-radius: 12px; cursor: pointer;
+  background: transparent; color: var(--md-sys-color-on-surface); font: inherit;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.qn-card-keys button:focus-visible { outline: 3px solid var(--md-sys-color-secondary); outline-offset: -3px; }
 .qn-floating-menu {
   position: absolute; transform: translate(-50%, -100%); z-index: 20; display: flex; align-items: center; padding: 2px 4px;
   border-radius: 16px; border: 1px solid var(--md-sys-color-outline-variant);

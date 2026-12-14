@@ -3,12 +3,19 @@
 //! (CSS px relative to the canvas); the scene lives in world units.
 
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 
 use serde::Serialize;
 
+use crate::card::{
+    CARD_GAP, CARD_HEIGHT, CARD_WIDTH, CardText, CardView, MAX_CARDS_AT_ONCE, card_note,
+    card_text_cmds, mark_card,
+};
 use crate::geom::{Pt, Rect, dist_to_polyline, ellipse_hit, point_in_polygon, pt, snap_angle};
-use crate::model::{Element, Kind, LINE_HEIGHT, Style, TextAlign, font_css};
-use crate::render::{parse_color, text_size};
+use crate::model::{
+    Element, FillStyle, Kind, LINE_HEIGHT, StrokeStyle, Style, TextAlign, font_css,
+};
+use crate::render::{Cmd, parse_color, text_size};
 use crate::zindex::{key_between, spread};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -243,6 +250,14 @@ pub struct Editor {
     /// with that shape's id: once it has words, the two are grouped.
     label_of: Option<(String, String)>,
     text_request: Option<TextEdit>,
+    /// The note of the card the user asked to open (double click, or
+    /// Enter on a picked card); the host polls it, as it does texts.
+    card_request: Option<String>,
+    /// What each card writes inside its box, by note id, as the host last
+    /// handed it in; `card_round` goes up each time it changes, so the
+    /// drawing of every card's text is made again.
+    card_texts: HashMap<String, CardText>,
+    card_round: u64,
     measure: Measure,
     space: bool,
     last_pointer: Pt,
@@ -286,6 +301,9 @@ impl Editor {
             editing: None,
             label_of: None,
             text_request: None,
+            card_request: None,
+            card_texts: HashMap::new(),
+            card_round: 0,
             measure: Box::new(approx_measure),
             space: false,
             last_pointer: pt(0.0, 0.0),
@@ -1195,14 +1213,18 @@ impl Editor {
         self.dirty = true;
     }
 
-    /// Double click: edits a text, types a label on a shape, or starts a new
-    /// text where there is nothing.
+    /// Double click: opens a card's note, edits a text, types a label on a
+    /// shape, or starts a new text where there is nothing.
     pub fn double_click(&mut self, s: Pt) {
         if self.editing.is_some() || self.tool != Tool::Select {
             return;
         }
         let p = self.view.to_world(s);
         match self.element_at(p).and_then(|id| self.get(&id).cloned()) {
+            // A card opens its note; its box takes no label of its own.
+            Some(e) if card_note(&e).is_some() => {
+                self.card_request = card_note(&e).map(str::to_owned);
+            }
             Some(e) if e.kind == Kind::Text => self.begin_text_edit(&e.id),
             Some(e) if e.kind.has_fill() => {
                 self.start_text_at(e.center(), Some(TextAlign::Center));
@@ -1501,10 +1523,17 @@ impl Editor {
 
     /// Copies the selection `offset` away with new ids and new groups (copies
     /// stay grouped like the originals) and selects the copies.
+    ///
+    /// A note card is never copied, since a note has one card per board:
+    /// it stays itself and selected, so an Alt-drag moves it instead.
     fn duplicate_selection(&mut self, offset: f64) {
         let mut new_sel = Vec::new();
         let mut group_map: HashMap<String, String> = HashMap::new();
         for mut e in self.selected() {
+            if card_note(&e).is_some() {
+                new_sel.push(e.id);
+                continue;
+            }
             e.id = self.new_id();
             e.seed = self.next() >> 33;
             e.x += offset;
@@ -1555,7 +1584,10 @@ impl Editor {
     }
 
     /// Pastes clipboard JSON (ours or Excalidraw's) centred on the pointer.
-    /// Plain text becomes a text element. Returns whether anything was added.
+    /// Plain text becomes a text element. A pasted note card whose note
+    /// the board already shows (or that the clipboard holds twice) stays
+    /// out, so a note keeps one card per board; on another board it comes
+    /// in. Returns whether anything was added.
     pub fn paste(&mut self, data: &str) -> bool {
         let parsed: Option<Vec<Element>> = serde_json::from_str::<serde_json::Value>(data)
             .ok()
@@ -1568,8 +1600,17 @@ impl Editor {
                 serde_json::from_value(arr).ok()
             });
         let at = self.view.to_world(self.last_pointer);
+        // Deleted elements and cards for notes already here stay out.
+        let mut pinned = self.pinned_notes();
+        let parsed = parsed.map(|els| {
+            els.into_iter()
+                .filter(|e| !e.is_deleted)
+                .filter(|e| card_note(e).is_none_or(|n| pinned.insert(n.to_owned())))
+                .collect::<Vec<_>>()
+        });
         match parsed {
-            Some(els) if !els.is_empty() => {
+            Some(els) if els.is_empty() => false,
+            Some(els) => {
                 let b = els
                     .iter()
                     .map(Element::world_bounds)
@@ -1578,7 +1619,7 @@ impl Editor {
                 let d = at - b.center();
                 let mut ids = Vec::new();
                 let mut group_map: HashMap<String, String> = HashMap::new();
-                for mut e in els.into_iter().filter(|e| !e.is_deleted) {
+                for mut e in els {
                     e.id = self.new_id();
                     e.x += d.x;
                     e.y += d.y;
@@ -1629,10 +1670,7 @@ impl Editor {
         // change not yet closed into an undo step counts too, or the
         // diagram's step would carry it and Ctrl+Z would take both. Changes
         // already closed and only waiting to be saved do not matter here.
-        if !matches!(self.gesture, Gesture::None)
-            || self.editing.is_some()
-            || !self.pending.is_empty()
-        {
+        if !self.free_to_insert() {
             return Err(crate::mermaid::Problem::Busy);
         }
         // Ids drawn first: the layout borrows the measure, not the editor.
@@ -1644,30 +1682,185 @@ impl Editor {
         let mut ids = || fresh.pop().expect("enough ids for the layout");
         let els = crate::mermaid::layout(&diagram, &self.style, &*self.measure, &mut ids);
         let at = self.free_spot_for(&els);
-        let mut added = Vec::with_capacity(els.len());
-        for mut e in els {
-            e.x += at.x;
-            e.y += at.y;
-            added.push(e.id.clone());
-            self.put(e);
-        }
-        self.selection.clone_from(&added);
-        self.tool = Tool::Select;
-        self.commit();
-        let fits = |ed: &Self| {
-            ed.selection_bounds()
-                .is_some_and(|b| ed.view.world_rect().contains_rect(b))
-        };
-        if !fits(self) {
-            self.zoom_to_fit(true);
-        }
+        let added = self.add_selected(els, at);
         // Too big even at the farthest zoom: rather than its middle, with
         // both ends off screen, the view shows where it starts, like a
         // long letter opened at its first line.
-        if let (false, Some(b)) = (fits(self), self.selection_bounds()) {
+        if let (false, Some(b)) = (self.selection_in_view(), self.selection_bounds()) {
             self.show_start(b, diagram.direction);
         }
-        Ok(added.len())
+        Ok(added)
+    }
+
+    /// Whether something may be added to the board now: not in the middle
+    /// of a drag or a text edit, and with no change still open (it would
+    /// ride in the new undo step, and Ctrl+Z would take both). Changes
+    /// already closed and only waiting to be saved do not matter here.
+    pub fn free_to_insert(&self) -> bool {
+        matches!(self.gesture, Gesture::None) && self.editing.is_none() && self.pending.is_empty()
+    }
+
+    /// Whether the whole selection is on screen.
+    fn selection_in_view(&self) -> bool {
+        self.selection_bounds()
+            .is_some_and(|b| self.view.world_rect().contains_rect(b))
+    }
+
+    /// Adds the new elements `els`, moved by `by`, as one undo step, and
+    /// leaves them selected and in view with the select tool on. Returns
+    /// how many were added. Shared by the Mermaid diagram and the cards.
+    fn add_selected(&mut self, els: Vec<Element>, by: Pt) -> usize {
+        let mut added = Vec::with_capacity(els.len());
+        for mut e in els {
+            e.x += by.x;
+            e.y += by.y;
+            added.push(e.id.clone());
+            self.put(e);
+        }
+        let count = added.len();
+        self.selection = added;
+        self.tool = Tool::Select;
+        self.commit();
+        self.reveal_selection();
+        count
+    }
+
+    /// Takes what the cards write (phase 18, deliverable 4a), by note id;
+    /// the board draws again when it changed.
+    pub fn set_card_texts(&mut self, texts: HashMap<String, CardText>) {
+        if texts != self.card_texts {
+            self.card_texts = texts;
+            self.card_round += 1;
+            self.dirty = true;
+        }
+    }
+
+    /// Goes up each time the cards' texts change (see `set_card_texts`).
+    pub fn card_round(&self) -> u64 {
+        self.card_round
+    }
+
+    /// The commands that write the note's text inside card `e`: none for
+    /// a box that is not a card, or whose note's text was not handed in.
+    pub fn card_text(&self, e: &Element) -> Vec<Cmd> {
+        card_note(e)
+            .and_then(|note| self.card_texts.get(note))
+            .map(|text| card_text_cmds(e, text, &*self.measure))
+            .unwrap_or_default()
+    }
+
+    /// Zooms out to the selection when part of it is off screen.
+    fn reveal_selection(&mut self) {
+        if !self.selection_in_view() {
+            self.zoom_to_fit(true);
+        }
+    }
+
+    /// The notes the board already shows as cards: a note has one card per
+    /// board, so adding, pasting and duplicating all check this first.
+    fn pinned_notes(&self) -> HashSet<String> {
+        self.els
+            .iter()
+            .filter_map(card_note)
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Pins cards for the notes `notes` (phase 18, deliverable 4a), as one
+    /// undo step: a grid of cards, in the order given, centred on the
+    /// screen point `at` (where a note was dropped), or else in the middle
+    /// of the view when that is clear and below the drawing otherwise.
+    /// Ids that are not note ids are skipped, and at most
+    /// `MAX_CARDS_AT_ONCE` come in. The cards are left selected, and the
+    /// view zooms out when they do not fit. A point `at` that is not a
+    /// number counts as none. Returns how many came in;
+    /// none while the user is busy (see `free_to_insert`).
+    pub fn insert_cards(&mut self, notes: &[String], at: Option<Pt>) -> usize {
+        if !self.free_to_insert() {
+            return 0;
+        }
+        // One card per note: a note the board already shows, or one named
+        // twice, comes in once at most.
+        let mut pinned = self.pinned_notes();
+        let notes: Vec<&String> = notes
+            .iter()
+            .filter(|n| crate::card::is_note_id(n) && pinned.insert((*n).clone()))
+            .take(MAX_CARDS_AT_ONCE)
+            .collect();
+        if notes.is_empty() {
+            return 0;
+        }
+        // A plain, solid card: it reads as paper, whatever the pen is.
+        let style = Style {
+            background_color: "#ffffff".into(),
+            fill_style: FillStyle::Solid,
+            roughness: 0.0,
+            stroke_width: 1.0,
+            stroke_style: StrokeStyle::Solid,
+            opacity: 100.0,
+            ..self.style.clone()
+        };
+        // A grid as square as the count allows, laid out around (0, 0).
+        let cols = (notes.len() as f64).sqrt().ceil() as usize;
+        let rows = notes.len().div_ceil(cols);
+        let step = pt(CARD_WIDTH + CARD_GAP, CARD_HEIGHT + CARD_GAP);
+        let half = pt(
+            (cols as f64 * step.x - CARD_GAP) / 2.0,
+            (rows as f64 * step.y - CARD_GAP) / 2.0,
+        );
+        let mut cards = Vec::with_capacity(notes.len());
+        for (i, note) in notes.into_iter().enumerate() {
+            let corner = pt((i % cols) as f64 * step.x, (i / cols) as f64 * step.y) - half;
+            let (id, seed) = (self.new_id(), self.next() >> 33);
+            let mut e = Element::new(id, Kind::Rectangle, corner, &style, seed);
+            e.width = CARD_WIDTH;
+            e.height = CARD_HEIGHT;
+            mark_card(&mut e, note);
+            cards.push(e);
+        }
+        // A point that is not a number (a drop with no position) counts as
+        // no point: the cards then go where there is room.
+        let by = match at.filter(|s| s.x.is_finite() && s.y.is_finite()) {
+            Some(s) => self.view.to_world(s),
+            None => self.free_spot_for(&cards),
+        };
+        self.add_selected(cards, by)
+    }
+
+    /// Every card on the board, in drawing order (see [`CardView`]): the
+    /// host reads their notes once, so a card scrolled into view already
+    /// has its text, and a screen reader hears all of them.
+    pub fn cards(&self) -> Vec<CardView> {
+        self.els
+            .iter()
+            .filter_map(|e| {
+                card_note(e).map(|note| CardView {
+                    id: e.id.clone(),
+                    note: note.to_owned(),
+                })
+            })
+            .collect()
+    }
+
+    /// A short fingerprint of [`Editor::cards`]: it changes when a card
+    /// comes, goes or is moved in the drawing order, and stays put while
+    /// the user pans, zooms or drags. The host asks for it after each
+    /// frame and reads the list only when it moved, so no list is built
+    /// sixty times a second during a gesture.
+    pub fn cards_key(&self) -> u32 {
+        let mut h = std::hash::DefaultHasher::new();
+        for e in &self.els {
+            if let Some(note) = card_note(e) {
+                (&e.id, note).hash(&mut h);
+            }
+        }
+        // Fewer bits than the hash, enough for "did it change".
+        h.finish() as u32
+    }
+
+    /// The host polls this after input to know when to open a card's note.
+    pub fn take_card_request(&mut self) -> Option<String> {
+        self.card_request.take()
     }
 
     /// Where a laid-out diagram goes: the middle of the view when that
@@ -2077,6 +2270,9 @@ impl Editor {
             "enter" => {
                 let sel = self.selected();
                 match sel.as_slice() {
+                    [e] if card_note(e).is_some() => {
+                        self.card_request = card_note(e).map(str::to_owned);
+                    }
                     [e] if e.kind == Kind::Text => {
                         let id = e.id.clone();
                         self.begin_text_edit(&id);
@@ -2855,6 +3051,239 @@ mod tests {
         assert_eq!(o.boxes[0].handles.len(), 9);
         ed.set_tool(Tool::Rectangle);
         assert!(ed.overlay().boxes.is_empty());
+    }
+
+    // Note cards (phase 18, deliverable 4a).
+
+    const NOTE_A: &str = "3f2a0c1e-5b6d-4e7f-8a9b-0c1d2e3f4a5b";
+    const NOTE_B: &str = "00000000-0000-4000-8000-000000000001";
+
+    fn notes(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn cards_come_in_as_one_step_centred_where_the_note_was_dropped() {
+        let mut ed = Editor::new(21);
+        ed.resize_view(1000.0, 800.0);
+        let n = ed.insert_cards(&notes(&[NOTE_A, NOTE_B]), Some(pt(500.0, 400.0)));
+        assert_eq!(n, 2);
+        let cards: Vec<&Element> = ed.elements().iter().collect();
+        assert_eq!(
+            cards.iter().map(|e| card_note(e)).collect::<Vec<_>>(),
+            vec![Some(NOTE_A), Some(NOTE_B)]
+        );
+        // Side by side, the pair centred on the drop point, the size of a card.
+        let b = ed.selection_bounds().unwrap();
+        assert!(b.center().dist(pt(500.0, 400.0)) < 2.0, "{:?}", b.center());
+        assert_eq!((cards[0].width, cards[0].height), (CARD_WIDTH, CARD_HEIGHT));
+        assert_eq!(cards[1].x - cards[0].x, CARD_WIDTH + CARD_GAP);
+        assert_eq!(cards[0].y, cards[1].y);
+        assert_eq!(ed.selection.len(), 2);
+        assert_eq!(ed.take_changes().len(), 2);
+        // One Ctrl+Z takes both back.
+        ed.undo();
+        assert!(ed.elements().is_empty());
+    }
+
+    #[test]
+    fn cards_skip_what_is_not_a_note_id_and_wait_while_the_user_is_busy() {
+        let mut ed = Editor::new(22);
+        assert_eq!(ed.insert_cards(&notes(&["x", "", "NOTA"]), None), 0);
+        assert!(ed.elements().is_empty() && !ed.can_undo());
+        let id = rect(&mut ed, (0.0, 0.0), (50.0, 50.0));
+        ed.begin_text_edit(&id);
+        ed.take_changes();
+        assert_eq!(ed.insert_cards(&notes(&[NOTE_A]), None), 0);
+        assert_eq!(ed.elements().len(), 1);
+        assert!(ed.take_changes().is_empty());
+    }
+
+    #[test]
+    fn at_most_fifty_cards_come_in_at_once_in_a_square_grid() {
+        let mut ed = Editor::new(23);
+        let many: Vec<String> = (0..60)
+            .map(|i| format!("00000000-0000-4000-8000-{i:012x}"))
+            .collect();
+        assert_eq!(ed.insert_cards(&many, None), MAX_CARDS_AT_ONCE);
+        // 50 cards: 8 columns, so 7 rows.
+        let xs: HashSet<i64> = ed.elements().iter().map(|e| e.x as i64).collect();
+        let ys: HashSet<i64> = ed.elements().iter().map(|e| e.y as i64).collect();
+        assert_eq!((xs.len(), ys.len()), (8, 7));
+        // All of them on screen afterwards.
+        assert!(ed.selection_in_view());
+    }
+
+    #[test]
+    fn cards_away_from_the_drawing_land_below_it() {
+        let mut ed = Editor::new(24);
+        ed.resize_view(800.0, 600.0);
+        rect(&mut ed, (0.0, 0.0), (800.0, 600.0));
+        ed.take_changes();
+        ed.insert_cards(&notes(&[NOTE_A]), None);
+        let card = ed
+            .elements()
+            .iter()
+            .find(|e| card_note(e).is_some())
+            .unwrap();
+        assert!(card.y >= 600.0, "{}", card.y);
+        // A drop that came with no position lands the same way, never at NaN.
+        ed.insert_cards(&notes(&[NOTE_B]), Some(pt(f64::NAN, 10.0)));
+        let b = ed
+            .elements()
+            .iter()
+            .find(|e| card_note(e) == Some(NOTE_B))
+            .unwrap();
+        assert!(b.x.is_finite() && b.y >= 600.0, "{} {}", b.x, b.y);
+    }
+
+    #[test]
+    fn the_host_sees_every_card_and_hears_of_it_only_when_cards_change() {
+        let mut ed = Editor::new(25);
+        ed.resize_view(1000.0, 800.0);
+        let empty = ed.cards_key();
+        ed.insert_cards(&notes(&[NOTE_A]), Some(pt(500.0, 400.0)));
+        rect(&mut ed, (10.0, 10.0), (60.0, 60.0));
+        let seen = ed.cards();
+        let card = ed
+            .elements()
+            .iter()
+            .find(|e| card_note(e).is_some())
+            .unwrap()
+            .clone();
+        assert_eq!(
+            seen,
+            vec![CardView {
+                id: card.id.clone(),
+                note: NOTE_A.into()
+            }]
+        );
+        // The card is centred on the drop point, at its usual size.
+        let c = ed.view.to_screen(card.center());
+        assert!((c.x - 500.0).abs() < 1e-9 && (c.y - 400.0).abs() < 1e-9);
+        assert_eq!((card.width, card.height), (CARD_WIDTH, CARD_HEIGHT));
+        let key = ed.cards_key();
+        assert_ne!(key, empty);
+        // Zooming or scrolling it out of sight changes nothing the host is
+        // told: the card is still listed, with the same key.
+        ed.zoom_at(pt(500.0, 400.0), 0.5);
+        ed.view.scroll = pt(50_000.0, 50_000.0);
+        assert_eq!((ed.cards(), ed.cards_key()), (seen, key));
+        // Another card changes the key; undoing it brings the first back.
+        ed.insert_cards(&notes(&[NOTE_B]), None);
+        assert_eq!(ed.cards().len(), 2);
+        assert_ne!(ed.cards_key(), key);
+        ed.undo();
+        assert_eq!(ed.cards_key(), key);
+    }
+
+    #[test]
+    fn a_note_comes_in_as_one_card_however_often_it_is_added() {
+        let mut ed = Editor::new(26);
+        ed.resize_view(1000.0, 800.0);
+        // Named twice in one go: one card.
+        assert_eq!(ed.insert_cards(&notes(&[NOTE_A, NOTE_A, NOTE_B]), None), 2);
+        // Already on the board: nothing comes in, and nothing is undone.
+        assert_eq!(ed.insert_cards(&notes(&[NOTE_A, NOTE_B]), None), 0);
+        assert_eq!(ed.cards().len(), 2);
+        // Once their cards are deleted, the notes can come back.
+        ed.select_all();
+        ed.delete_selection();
+        assert!(ed.cards().is_empty());
+        assert_eq!(ed.insert_cards(&notes(&[NOTE_A]), None), 1);
+    }
+
+    #[test]
+    fn duplicating_or_pasting_never_makes_a_second_card_for_a_note() {
+        let mut ed = Editor::new(28);
+        ed.resize_view(1000.0, 800.0);
+        ed.insert_cards(&notes(&[NOTE_A]), None);
+        let card = ed.cards()[0].id.clone();
+        rect(&mut ed, (600.0, 600.0), (700.0, 700.0));
+        let count = |ed: &Editor| ed.elements().iter().filter(|e| !e.is_deleted).count();
+        // Ctrl+D copies the shape but not the card, which stays selected.
+        ed.select_all();
+        let data = ed.copy().unwrap();
+        ed.duplicate();
+        assert_eq!(ed.cards().len(), 1);
+        assert_eq!(count(&ed), 3);
+        assert!(ed.selection.contains(&card));
+        // Pasting on the same board brings the shape, not the card again.
+        assert!(ed.paste(&data));
+        assert_eq!(ed.cards().len(), 1);
+        assert_eq!(count(&ed), 4);
+        // A clipboard of cards only for notes already here adds nothing.
+        ed.selection = vec![card];
+        let only_card = ed.copy().unwrap();
+        assert!(!ed.paste(&only_card));
+        // On another board the card comes in, once.
+        let mut other = Editor::new(29);
+        other.resize_view(1000.0, 800.0);
+        assert!(other.paste(&data));
+        assert_eq!(other.cards().len(), 1);
+    }
+
+    #[test]
+    fn a_card_writes_the_text_handed_in_for_its_note_and_redraws_when_it_changes() {
+        let mut ed = Editor::new(27);
+        ed.resize_view(1000.0, 800.0);
+        ed.insert_cards(&notes(&[NOTE_A, NOTE_B]), None);
+        let card = ed
+            .elements()
+            .iter()
+            .find(|e| card_note(e) == Some(NOTE_A))
+            .unwrap()
+            .clone();
+        let other = ed
+            .elements()
+            .iter()
+            .find(|e| card_note(e) == Some(NOTE_B))
+            .unwrap()
+            .clone();
+        // Nothing handed in yet: the box only.
+        assert!(ed.card_text(&card).is_empty());
+        ed.dirty = false;
+        let text = |title: &str| CardText {
+            title: title.into(),
+            ..CardText::default()
+        };
+        ed.set_card_texts(HashMap::from([(NOTE_A.to_owned(), text("Métodos"))]));
+        assert!(ed.dirty && ed.card_round() == 1);
+        let written = ed.card_text(&card);
+        assert!(
+            written
+                .iter()
+                .any(|c| matches!(c, Cmd::Text { lines, .. } if lines == &["Métodos"]))
+        );
+        assert!(ed.card_text(&other).is_empty());
+        // The same texts again: no new round, nothing to draw again.
+        ed.dirty = false;
+        ed.set_card_texts(HashMap::from([(NOTE_A.to_owned(), text("Métodos"))]));
+        assert!(!ed.dirty && ed.card_round() == 1);
+        // A plain box never writes, whatever was handed in.
+        rect(&mut ed, (2000.0, 2000.0), (2100.0, 2100.0));
+        let plain = ed.elements().last().unwrap().clone();
+        assert!(ed.card_text(&plain).is_empty());
+    }
+
+    #[test]
+    fn a_double_click_or_enter_on_a_card_opens_its_note_and_types_no_label() {
+        let mut ed = Editor::new(26);
+        ed.resize_view(1000.0, 800.0);
+        ed.insert_cards(&notes(&[NOTE_A]), Some(pt(500.0, 400.0)));
+        ed.take_changes();
+        ed.double_click(pt(500.0, 400.0));
+        assert_eq!(ed.take_card_request().as_deref(), Some(NOTE_A));
+        assert_eq!(ed.take_card_request(), None);
+        assert!(ed.editing().is_none());
+        assert_eq!(ed.elements().len(), 1);
+        assert!(ed.key_down("Enter", NO));
+        assert_eq!(ed.take_card_request().as_deref(), Some(NOTE_A));
+        // A plain box still takes a label.
+        let id = rect(&mut ed, (0.0, 0.0), (100.0, 100.0));
+        ed.double_click(pt(50.0, 50.0));
+        assert_eq!(ed.take_card_request(), None);
+        assert!(ed.editing().is_some_and(|t| t != id));
     }
 
     #[test]

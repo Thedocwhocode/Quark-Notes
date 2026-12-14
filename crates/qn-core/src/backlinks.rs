@@ -214,10 +214,11 @@ impl Workspace {
     }
 
     /// The text of each of `ids`, by id: the search text kept (read in
-    /// batches, so a long list never makes one oversized query), or the
-    /// note itself when its search text is owed (a change was stored but
-    /// its search text could not be remade), so a passage's place always
-    /// matches the note as it is.
+    /// batches, so a long list never makes one oversized query), or, when
+    /// it is owed (a change was stored but its search text could not be
+    /// remade), the search text built afresh from the note as it is, the
+    /// way its kind builds it (a board's includes its cards' links), so a
+    /// passage's place always matches the note.
     fn bodies(&self, ids: &[String]) -> Result<HashMap<String, String>> {
         let mut out = HashMap::with_capacity(ids.len());
         for batch in ids.chunks(crate::links::MAX_LOOKUP) {
@@ -226,7 +227,9 @@ impl Workspace {
             }
         }
         for id in ids.iter().filter(|id| self.summaries_owed.contains(*id)) {
-            out.insert(id.clone(), self.load_doc(id)?.text());
+            let kind = self.store.note(id)?.kind;
+            let (_, _, body) = self.index_parts(kind, &self.load_doc(id)?);
+            out.insert(id.clone(), body);
         }
         Ok(out)
     }

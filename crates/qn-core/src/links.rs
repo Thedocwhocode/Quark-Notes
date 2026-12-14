@@ -63,14 +63,9 @@ pub fn link_targets(text: &str) -> Vec<String> {
 }
 
 /// Whether `s` is a note id as the vault writes them: 8-4-4-4-12
-/// lowercase hexadecimal digits.
-pub fn is_note_id(s: &str) -> bool {
-    s.len() == ID_LEN
-        && s.bytes().enumerate().all(|(i, b)| match i {
-            8 | 13 | 18 | 23 => b == b'-',
-            _ => b.is_ascii_digit() || (b'a'..=b'f').contains(&b),
-        })
-}
+/// lowercase hexadecimal digits. One rule for links and for the board's
+/// note cards, kept in `qn-canvas` (which the board runs without this crate).
+pub use qn_canvas::card::is_note_id;
 
 /// `text` with every link outside code and math replaced by `title(id)`,
 /// or by `missing` when the vault has no such note: what an export and
@@ -680,6 +675,94 @@ pub(crate) mod tests {
         w.canvas_put_with_text(&board, "el-1", &json, Some(&text))
             .unwrap();
         assert_eq!(ids(backlinks(&w, &target)), vec![board]);
+    }
+
+    /// A note card as the board writes it: a rectangle carrying the note's
+    /// id in `customData.qnNote`, at `(x, y)`.
+    fn card(note: &str, x: f64, y: f64) -> String {
+        serde_json::json!({
+            "type": "rectangle", "x": x, "y": y, "width": 240, "height": 160,
+            "customData": { "qnNote": note },
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn a_note_pinned_as_a_card_links_the_board_to_it_without_naming_the_board() {
+        let (_d, mut w) = ws();
+        let target = note(&mut w, "# Ciclo de Krebs\nresumo");
+        let other = note(&mut w, "# Glicólise\n");
+        let board = w.create_note(None, NoteKind::Canvas).unwrap().id;
+        let title =
+            serde_json::json!({ "type": "text", "text": "Metabolismo", "x": 500, "y": 900 });
+        let puts = vec![
+            // The card sits above the board's only text, and still the
+            // text names the board.
+            ("c1".to_owned(), card(&target, 0.0, 0.0)),
+            ("c2".to_owned(), card(&target, 300.0, 0.0)),
+            ("c3".to_owned(), card(&other, 0.0, 300.0)),
+            ("t".to_owned(), title.to_string()),
+        ];
+        let summary = w.canvas_apply(&board, &puts, &[]).unwrap();
+        assert_eq!(summary.title, "Metabolismo");
+        assert_eq!(ids(backlinks(&w, &target)), vec![board.clone()]);
+        assert_eq!(ids(backlinks(&w, &other)), vec![board.clone()]);
+        // The same note twice is one link, and the passage shows its title.
+        let refs = w.linked_references(&target).unwrap();
+        assert_eq!(refs.notes[0].count, 1);
+        assert_eq!(refs.notes[0].snippets[0].mark, "Ciclo de Krebs");
+        // The graph draws the board beside the note.
+        let near = w.note_graph(&target, 1).unwrap().lay_out();
+        assert!(near.nodes.iter().any(|n| n.id == board));
+        // Taking the card off unlinks the board from that note only.
+        w.canvas_apply(&board, &[], &["c3".to_owned()]).unwrap();
+        assert!(backlinks(&w, &other).is_empty());
+        assert_eq!(ids(backlinks(&w, &target)), vec![board]);
+    }
+
+    #[test]
+    fn a_board_whose_search_text_is_owed_still_shows_its_card_in_the_references() {
+        let (_d, mut w) = ws();
+        let target = note(&mut w, "# Ciclo de Krebs\nresumo");
+        let board = w.create_note(None, NoteKind::Canvas).unwrap().id;
+        w.canvas_apply(&board, &[("c1".to_owned(), card(&target, 0.0, 0.0))], &[])
+            .unwrap();
+        // A later change lands while the search text cannot be remade.
+        w.fail_summarize = true;
+        let title = serde_json::json!({ "type": "text", "text": "Metabolismo", "x": 0, "y": 400 });
+        let _ = w.canvas_apply(&board, &[("t".to_owned(), title.to_string())], &[]);
+        assert!(w.summaries_owed.contains(&board));
+        // The panel builds the board's text as the index does: the card's
+        // link is still there, with its passage.
+        let refs = w.linked_references(&target).unwrap();
+        let found: Vec<&str> = refs.notes.iter().map(|r| r.note.id.as_str()).collect();
+        assert_eq!(found, vec![board.as_str()]);
+        assert_eq!(refs.notes[0].count, 1);
+        assert_eq!(refs.notes[0].snippets[0].mark, "Ciclo de Krebs");
+    }
+
+    #[test]
+    fn only_a_live_box_with_a_note_id_is_a_card() {
+        let (_d, mut w) = ws();
+        let target = note(&mut w, "# Alvo\n");
+        let board = w.create_note(None, NoteKind::Canvas).unwrap().id;
+        let mut deleted: serde_json::Value =
+            serde_json::from_str(&card(&target, 0.0, 0.0)).unwrap();
+        deleted["isDeleted"] = true.into();
+        let mut ellipse: serde_json::Value =
+            serde_json::from_str(&card(&target, 0.0, 0.0)).unwrap();
+        ellipse["type"] = "ellipse".into();
+        let puts = vec![
+            ("a".to_owned(), deleted.to_string()),
+            ("b".to_owned(), ellipse.to_string()),
+            ("c".to_owned(), card(&target.to_uppercase(), 0.0, 0.0)),
+            ("d".to_owned(), card("Alvo]] [[qn:x", 0.0, 0.0)),
+        ];
+        let summary = w.canvas_apply(&board, &puts, &[]).unwrap();
+        assert!(backlinks(&w, &target).is_empty());
+        assert!(w.store.links_to(&target.to_uppercase()).unwrap().is_empty());
+        // Nothing a card holds ever names the board.
+        assert_eq!(summary.title, "");
     }
 
     #[test]

@@ -52,11 +52,17 @@ pub enum Cmd {
     },
 }
 
-/// Caches the expensive rough geometry per element version.
+/// Caches the expensive rough geometry per element version, and the
+/// laid-out text of each note card per version and round of card texts.
 #[derive(Default)]
 pub struct Renderer {
     cache: HashMap<String, (u64, u64, Vec<Cmd>)>,
+    cards: HashMap<String, (CardKey, Vec<Cmd>)>,
 }
+
+/// What a card's laid-out text depends on: the element's version and
+/// nonce, and the round of card texts.
+type CardKey = (u64, u64, u64);
 
 impl Renderer {
     /// The drawing commands of an element, made again only when its version
@@ -74,9 +80,21 @@ impl Renderer {
         &self.cache[&e.id].2
     }
 
+    /// The commands that write card `e`'s note text, made by `make` again
+    /// only when the card changed or the texts' `round` went up.
+    pub fn card(&mut self, e: &Element, round: u64, make: impl FnOnce() -> Vec<Cmd>) -> &[Cmd] {
+        let key = (e.version, e.version_nonce, round);
+        let fresh = self.cards.get(&e.id).is_some_and(|(k, _)| *k == key);
+        if !fresh {
+            self.cards.insert(e.id.clone(), (key, make()));
+        }
+        &self.cards[&e.id].1
+    }
+
     /// Drops cached geometry for elements that no longer exist.
     pub fn retain(&mut self, alive: impl Fn(&str) -> bool) {
         self.cache.retain(|id, _| alive(id));
+        self.cards.retain(|id, _| alive(id));
     }
 }
 

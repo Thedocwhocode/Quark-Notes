@@ -6105,6 +6105,7 @@ dependencies = [
  "fsrs",
  "lopdf",
  "loro",
+ "qn-canvas",
  "qn-cite",
  "qn-crypto",
  "qn-disco",

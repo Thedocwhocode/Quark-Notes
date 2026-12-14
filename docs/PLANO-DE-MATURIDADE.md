@@ -2281,6 +2281,17 @@ sirva também para organizar conhecimento, como o Logseq e o Heptabase, sem que 
    grafo é gravado, então o teste de texto em claro não muda. O filtro por etiqueta
    espera as etiquetas (fase 11, item 3).
 4. Quadro de cartões com notas vivas e setas que contam como ligação.
+   *Feito na v0.10.2 (4a, os cartões):* arrastar uma nota da lista para o quadro, ou marcar
+   até 50 em "Adicionar notas", põe um cartão por nota. O cartão é um retângulo com
+   `customData.qnNote` (`crates/qn-canvas/src/card.rs`), sem tipo novo de elemento, então
+   um aparelho antigo vê uma caixa e nada se perde. O próprio quadro escreve dentro da
+   caixa, na ordem do desenho, o título e as primeiras linhas da nota como ela está agora
+   (`card_text_cmds`); a tela só lê a nota e entrega o texto traduzido
+   (`apps/desktop/src/canvas/NoteCards.tsx`), que também lista os cartões para o leitor de
+   tela. Duplo clique ou Enter abre uma nota de texto ao lado do quadro, no editor de
+   sempre (`CardPanel.tsx`), e cada gravação atualiza o cartão na hora. O índice do quadro (`BoardIndex` em `workspace.rs`) liga o quadro a
+   cada nota presa, então ele aparece nas referências e no grafo dela. *Falta a 4b:* as
+   setas presas a dois cartões contam como ligação entre as duas notas.
 5. Sugestões de ligação pela busca semântica.
 
 **Pronto quando:** renomear uma nota mantém todos os links que apontam para ela; o

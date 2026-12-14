@@ -1,15 +1,23 @@
 // The infinite whiteboard. Drawing, hit testing, selection and undo all run
 // in Rust (crates/qn-canvas, compiled to WebAssembly); this component only
 // forwards input, overlays a text box while typing, shows the toolbars and
-// stores what changed in the encrypted vault.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+// stores what changed in the encrypted vault. Note cards (phase 18,
+// deliverable 4a): a note dragged from the list, or picked with "Adicionar
+// notas", becomes a card that shows the note as it is now, and opens it
+// beside the board on a double click.
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Alert, Button, Divider, Icon, IconButton, Progress, Snackbar, Tooltip, useDark } from "../ui";
 import { useApi } from "../lib/context";
 import { useT } from "../i18n";
 import { PlaygroundButton, ShareButton } from "../components/ShareButton";
 import { errorText } from "../lib/api";
 import type { NoteSummary } from "../lib/types";
+import { carriesNote, droppedNote } from "../lib/noteDrag";
+import { noteCache } from "../editor/noteLinks";
+import { NoteTickPicker } from "../components/NoteTickPicker";
 import { Persister } from "./persist";
+import { NoteCards, cardTexts } from "./NoteCards";
+import { CardPanel } from "./CardPanel";
 import { StylePanel } from "./StylePanel";
 import { DiagramDialog, type InsertResult } from "./DiagramDialog";
 import { ArrangeDialog, type ListedShape, type ListedUnit } from "./ArrangeDialog";
@@ -20,6 +28,7 @@ import {
   type CanvasChange,
   type CanvasState,
   type CanvasStyle,
+  type CardView,
   type TextEditInfo,
   type Tool,
 } from "./wasm";
@@ -64,10 +73,26 @@ function readerOutcome(change: () => number): InsertResult {
 
 const REMOTE_RETRY = 400;
 
+type CanvasEditorProps = {
+  noteId: string;
+  onSummary: (n: NoteSummary) => void;
+  remoteVersion?: number;
+  /** Goes up when the vault changed (a sync): the cards read their notes again. */
+  vaultVersion?: number;
+  onShare?: () => void;
+  onPlayground?: () => void;
+  /** Leaves the board for note `id` (a card's note that is not text, or "Abrir a nota"). */
+  onOpenNote?: (id: string) => void;
+  /** The editor of text note `id`, shown beside the board when its card is
+   * opened; it calls `onSummary` as the note is saved, so the card and the
+   * panel's title follow what is typed. */
+  noteEditor?: (id: string, readOnly: boolean, onSummary: (note: NoteSummary) => void) => ReactNode;
+};
+
 /** The whiteboard of canvas note `noteId`: draws with the Rust canvas module, shows the
  * tools, style panel and dialogs, and stores what changed in the vault. Another device's
  * change comes in when `remoteVersion` goes up. */
-export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare, onPlayground }: { noteId: string; onSummary: (n: NoteSummary) => void; remoteVersion?: number; onShare?: () => void; onPlayground?: () => void }) {
+export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, vaultVersion = 0, onShare, onPlayground, onOpenNote, noteEditor }: CanvasEditorProps) {
   const api = useApi();
   const { t, tr } = useT();
   const dark = useDark();
@@ -84,8 +109,69 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare, on
   const [arrangeOpen, setArrangeOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const stateJson = useRef("");
+  // The cards on screen, and the notes they stand for as last read.
+  const [cards, setCards] = useState<CardView[]>([]);
+  const cardsKey = useRef<number | null>(null);
+  // The most cards one addition takes in, as the board says (picker limit).
+  const [maxCards, setMaxCards] = useState(0);
+  const cache = useMemo(() => noteCache((ids) => api.noteLinkTitles(ids)), [api]);
+  const [cardNotes, setCardNotes] = useState<ReadonlyMap<string, NoteSummary | null>>(new Map());
+  const [readVersion, setReadVersion] = useState(0);
+  // Saves from the panel, counted, and the count at each note's last save:
+  // a read of the vault started before a save never undoes it on its card.
+  const saveSeq = useRef(0);
+  const savedAt = useRef(new Map<string, number>());
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [panel, setPanel] = useState<{ note: NoteSummary; readOnly: boolean } | null>(null);
+  // The cards' text as last handed to the board (JSON), for a board loaded later.
+  const textsJson = useRef("{}");
+  const panelRef = useRef(panel);
+  panelRef.current = panel;
 
   const fail = useCallback((e: unknown) => setError(errorText(e)), []);
+
+  // Each opening of a card counts. One that a newer opening, the panel
+  // closing, a change in the vault or leaving the board overtook while it
+  // waited on the vault drops what it read, so it never brings back a note
+  // as it was before (say, before it went to the trash) or a closed panel.
+  const openSeq = useRef(0);
+
+  // Opens a card's note: a text note beside the board, any other kind in
+  // its own place, and a note this vault lacks only says so.
+  const openCard = useCallback(
+    async (id: string) => {
+      const seq = ++openSeq.current;
+      const current = () => seq === openSeq.current;
+      try {
+        const note = (await cache.read([id])).get(id) ?? null;
+        if (!current()) return;
+        if (!note) return setNotice(t("canvas:card_missing_open"));
+        if (note.kind === "doc" && !note.trashed && noteEditor) {
+          const writable = await api.noteWritable(id);
+          if (current()) setPanel({ note, readOnly: !writable });
+        } else onOpenNote?.(id);
+      } catch (e) {
+        if (current()) fail(e);
+      }
+    },
+    [api, cache, noteEditor, onOpenNote, fail, t],
+  );
+  // `sync` is built once; it reaches the current `openCard` through here.
+  const openCardRef = useRef(openCard);
+  openCardRef.current = openCard;
+
+  // The board's cards after it drew a frame. The board gives a short key
+  // that changes only when a card comes, goes or changes place in the
+  // drawing order, so the list is built and React hears of it only then,
+  // not on every frame of a pan or a drag.
+  const refreshCards = useCallback(() => {
+    const app = appRef.current;
+    if (!app) return;
+    const key = app.cards_key();
+    if (key === cardsKey.current) return;
+    cardsKey.current = key;
+    setCards(JSON.parse(app.cards()) as CardView[]);
+  }, []);
 
   // After any input: store changes, open the text box if asked, refresh UI.
   const sync = useCallback(() => {
@@ -95,6 +181,8 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare, on
     persistRef.current?.push(changes);
     const req = app.take_text_request();
     if (req) setText(JSON.parse(req) as TextEditInfo);
+    const card = app.take_card_request();
+    if (card) void openCardRef.current(card);
     const s = app.state();
     if (s !== stateJson.current) {
       stateJson.current = s;
@@ -170,6 +258,7 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare, on
         if (!alive || !canvasRef.current || !wrapRef.current) return;
         const app = new mod.CanvasApp(canvasRef.current, randomSeed());
         appRef.current = app;
+        setMaxCards(mod.CanvasApp.max_cards_at_once());
         const elements: unknown[] = [];
         for (const e of stored) {
           try {
@@ -179,6 +268,7 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare, on
           }
         }
         app.load(JSON.stringify(elements));
+        app.set_card_texts(textsJson.current);
         const fit = () => {
           const r = wrapRef.current?.getBoundingClientRect();
           if (r) app.resize(r.width, r.height, window.devicePixelRatio || 1);
@@ -188,10 +278,11 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare, on
         observer = new ResizeObserver(() => {
           fit();
           app.render(true);
+          refreshCards();
         });
         observer.observe(wrapRef.current);
         const loop = () => {
-          app.render(false);
+          if (app.render(false)) refreshCards();
           frame = requestAnimationFrame(loop);
         };
         loop();
@@ -203,6 +294,8 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare, on
     })();
     return () => {
       alive = false;
+      // Leaving the board: a card still opening opens nothing.
+      openSeq.current += 1;
       cancelAnimationFrame(frame);
       observer?.disconnect();
       const app = appRef.current;
@@ -213,7 +306,127 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare, on
       }
       void persister.flush();
     };
-  }, [api, noteId, onSummary, fail, sync]);
+  }, [api, noteId, onSummary, fail, sync, refreshCards]);
+
+  // The notes of the board's cards, read once each (the cache keeps them)
+  // and again when the vault changed (a sync, or a note trashed, restored
+  // or purged here).
+  const wanted = useMemo(() => [...new Set(cards.map((c) => c.note))].sort().join(","), [cards]);
+  const pinned = useMemo(() => new Set(cards.map((c) => c.note)), [cards]);
+  useEffect(() => {
+    if (vaultVersion === 0) return;
+    // A card opening that read the vault before this change is out of date.
+    openSeq.current += 1;
+    cache.forget();
+    setReadVersion((v) => v + 1);
+    // The note open beside the board may be the one that went to the trash
+    // or left the vault: its panel then closes instead of editing a note
+    // that is no longer there.
+    const open = panelRef.current?.note.id;
+    if (!open) return;
+    let live = true;
+    cache.read([open]).then(
+      (read) => {
+        const note = read.get(open);
+        if (!live || (note && !note.trashed)) return;
+        setPanel((p) => (p && p.note.id === open ? null : p));
+        setNotice(t("canvas:card_panel_gone"));
+      },
+      (e: unknown) => live && fail(e),
+    );
+    return () => {
+      live = false;
+    };
+  }, [cache, vaultVersion, fail, t]);
+  useEffect(() => {
+    if (!wanted) return;
+    let live = true;
+    // A note saved in the panel while this read waited keeps what was
+    // saved: the read may hold the note as it was before the save.
+    const from = saveSeq.current;
+    cache.read(wanted.split(",")).then(
+      (read) =>
+        live &&
+        setCardNotes((had) => {
+          const next = new Map(had);
+          for (const [id, note] of read) if ((savedAt.current.get(id) ?? 0) <= from) next.set(id, note);
+          return next;
+        }),
+      (e: unknown) => live && fail(e),
+    );
+    return () => {
+      live = false;
+    };
+  }, [cache, wanted, readVersion, fail]);
+
+  // Pins cards for `ids` (never the board itself), at the screen point
+  // `(x, y)` of a drop or else where the board finds room, and says how
+  // many came in.
+  const addCards = (ids: string[], x?: number, y?: number) => {
+    const pins = ids.filter((id) => id !== noteId);
+    if (pins.length === 0) return;
+    // A drop with no position on screen counts as no drop point.
+    const at = Number.isFinite(x) && Number.isFinite(y) ? ([x, y] as const) : ([undefined, undefined] as const);
+    // "Busy" only when the board turns additions away (mid-gesture or while
+    // a text is being edited); notes it already shows add nothing, silently.
+    let count = 0;
+    let busy = false;
+    run((app) => {
+      busy = !app.can_insert();
+      if (!busy) count = app.insert_cards(JSON.stringify(pins), ...at);
+    });
+    if (busy) setNotice(t("canvas:cards_busy"));
+    else if (count > 0) setNotice(t("canvas:cards_added", { count }));
+    wrapRef.current?.focus();
+  };
+
+  // The picker lists every note but the board itself.
+  const notThisBoard = useCallback((n: NoteSummary) => n.id !== noteId, [noteId]);
+  const pickWords = useMemo(
+    () => ({
+      title: t("canvas:pick_title"),
+      filter: t("canvas:pick_filter"),
+      add: (count: number) => t("canvas:pick_add", { count }),
+      over: (count: number) => t("canvas:pick_over", { count, max: maxCards }),
+      full: t("canvas:pick_full", { max: maxCards }),
+      loading: t("canvas:pick_loading"),
+      noneMatch: t("canvas:pick_none_match"),
+      empty: t("canvas:pick_empty"),
+      order: (n: number) => t("canvas:pick_order", { n }),
+      untitled: t("canvas:card_untitled"),
+    }),
+    [t, maxCards],
+  );
+  const cardWords = useMemo(
+    () => ({ untitled: t("canvas:card_untitled"), missing: t("canvas:card_missing"), trashed: t("canvas:card_trashed"), list: t("canvas:cards_list") }),
+    [t],
+  );
+
+  // The text each card writes, handed to the board whenever a note is read
+  // again or the language changes; the board redraws only when it differs.
+  const texts = useMemo(() => cardTexts(cardNotes, cardWords), [cardNotes, cardWords]);
+  useEffect(() => {
+    textsJson.current = JSON.stringify(texts);
+    appRef.current?.set_card_texts(textsJson.current);
+  }, [texts]);
+
+  // The note open beside the board was saved: its card and the panel's
+  // title follow it at once, without asking the vault again.
+  const panelSaved = useCallback(
+    (note: NoteSummary) => {
+      saveSeq.current += 1;
+      savedAt.current.set(note.id, saveSeq.current);
+      cache.remember(note);
+      setCardNotes((had) => (had.has(note.id) ? new Map(had).set(note.id, note) : had));
+      setPanel((open) => (open && open.note.id === note.id ? { ...open, note } : open));
+    },
+    [cache],
+  );
+  const closePanel = () => {
+    openSeq.current += 1;
+    setPanel(null);
+    wrapRef.current?.focus();
+  };
 
   // Another device changed this drawing: store our own changes first, then
   // take the merged scene from the vault. Wait while the user is mid-gesture.
@@ -426,7 +639,20 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare, on
         aria-roledescription={t("canvas:board_role")}
         aria-label={t("canvas:board")}
         onKeyDown={onKeyDown}
-        onKeyUp={onKeyUp}>
+        onKeyUp={onKeyUp}
+        // A note dragged from the list lands as a card where it is dropped.
+        onDragOver={(e) => {
+          if (!carriesNote(e)) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+        }}
+        onDrop={(e) => {
+          const id = droppedNote(e);
+          if (!id) return;
+          e.preventDefault();
+          const [x, y] = point(e);
+          addCards([id], x, y);
+        }}>
         <canvas
           ref={canvasRef}
           style={{ width: "100%", height: "100%", display: "block", touchAction: "none" }}
@@ -458,6 +684,14 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare, on
           />
         )}
       </div>
+
+      <NoteCards
+        cards={cards}
+        texts={texts}
+        label={cardWords.list}
+        openLabel={(name) => t("canvas:card_open", { name })}
+        onOpen={(note) => void openCard(note)}
+      />
 
       {!ui && (
         <div style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center" }}>
@@ -509,6 +743,9 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare, on
             </Tooltip>
             <Tooltip title={t("canvas:arrange_hint")}>
               <IconButton label={t("canvas:arrange")} icon="auto_awesome_mosaic" iconSize={20} onClick={() => setArrangeOpen(true)} />
+            </Tooltip>
+            <Tooltip title={t("canvas:cards_hint")}>
+              <IconButton label={t("canvas:cards_add")} icon="note_add" iconSize={20} onClick={() => setPickerOpen(true)} />
             </Tooltip>
           </div>
 
@@ -591,6 +828,26 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare, on
           wrapRef.current?.focus();
         }}
       />
+      <NoteTickPicker
+        open={pickerOpen}
+        have={pinned}
+        room={maxCards}
+        accept={notThisBoard}
+        words={pickWords}
+        onClose={() => {
+          setPickerOpen(false);
+          wrapRef.current?.focus();
+        }}
+        onAdd={(ids) => addCards(ids)}
+      />
+      {panel && noteEditor && (
+        <CardPanel
+          note={panel.note}
+          editor={noteEditor(panel.note.id, panel.readOnly, panelSaved)}
+          onOpen={onOpenNote && (() => onOpenNote(panel.note.id))}
+          onClose={closePanel}
+        />
+      )}
       <Snackbar open={!!notice} onClose={() => setNotice(null)}>
         {notice}
       </Snackbar>
