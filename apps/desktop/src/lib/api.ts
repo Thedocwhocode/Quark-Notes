@@ -192,9 +192,9 @@ export const api = {
   noteReferences: (id: string) => invoke<Referrers>("note_references", { id }),
   /** The text notes that name note `id` by its title without a link. */
   noteMentions: (id: string) => invoke<Referrers>("note_mentions", { id }),
-  /** Turns the `nth` unlinked mention of `target` in note `src` into a link. */
-  noteLinkMention: (src: string, target: string, nth: number) =>
-    invoke<NoteSummary>("note_link_mention", { src, target, nth }),
+  /** Turns the unlinked mention of `target` starting at `at` (a snippet's `at`) in note `src` into a link. */
+  noteLinkMention: (src: string, target: string, at: number) =>
+    invoke<NoteSummary>("note_link_mention", { src, target, at }),
   readNote: (id: string) => invoke<NoteContent>("note_read", { id }),
   /** The note beside what the sync server would receive for it, sealed and checked by the real path; nothing is sent. */
   notePlayground: (id: string) => invoke<Playground>("note_playground", { id }),

@@ -161,12 +161,13 @@ fn a_mention_turned_into_a_link_is_listed_as_a_backlink() {
     let mentions = b.unlinked_mentions(&target.id).unwrap();
     assert_eq!(mentions.total, 1);
     assert_eq!(mentions.notes[0].snippets[0].mark, "ciclo de Krebs");
-    b.link_mention(&from.id, &target.id, 0).unwrap();
+    let at = mentions.notes[0].snippets[0].at;
+    b.link_mention(&from.id, &target.id, at).unwrap();
     assert_eq!(b.unlinked_mentions(&target.id).unwrap().total, 0);
     let linked = b.linked_references(&target.id).unwrap();
     assert_eq!(linked.notes[0].note.id, from.id);
     assert_eq!(linked.notes[0].snippets[0].before, "O ");
-    assert!(b.link_mention(&from.id, &target.id, 0).is_err());
+    assert!(b.link_mention(&from.id, &target.id, at).is_err());
 }
 
 #[test]

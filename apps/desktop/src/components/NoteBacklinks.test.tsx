@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, waitFor } from "@testing-library/react";
-import { screen } from "shadow-dom-testing-library";
+import { screen, within } from "shadow-dom-testing-library";
 import { NoteBacklinks } from "./NoteBacklinks";
 import { fakeApi } from "../test/app";
 import { ApiContext } from "../lib/context";
@@ -23,21 +23,24 @@ const note = (id: string, title: string): NoteSummary => ({
 /** A note that names the open one once, in a passage around `mark`. */
 const referrer = (id: string, title: string, before: string, mark: string, after: string, count = 1): Referrer => ({
   note: note(id, title),
-  snippets: [{ before, mark, after, nth: 0 }],
+  snippets: [{ before, mark, after, at: 0 }],
   count,
 });
 
 const found = (notes: Referrer[], total = notes.length): Referrers => ({ notes, total });
 
+/** The panel of note "alvo" at the given vault version and title. */
+const panel = (api: Api, onOpenNote: (id: string) => void, version = 0, title = "Alvo") => (
+  <ApiContext.Provider value={api}>
+    <NoteBacklinks noteId="alvo" version={version} title={title} onOpenNote={onOpenNote} />
+  </ApiContext.Provider>
+);
+
 /** Shows the panel of note "alvo", answering with the given calls. */
 function show(extra: Partial<Api>, onOpenNote = vi.fn()) {
   const api = fakeApi(extra);
-  render(
-    <ApiContext.Provider value={api}>
-      <NoteBacklinks noteId="alvo" version={0} onOpenNote={onOpenNote} />
-    </ApiContext.Provider>,
-  );
-  return { onOpenNote };
+  const { rerender } = render(panel(api, onOpenNote));
+  return { onOpenNote, api, rerender };
 }
 
 describe("note references panel", () => {
@@ -92,9 +95,28 @@ describe("note references panel", () => {
     expect(noteMentions).toHaveBeenCalledTimes(3);
   });
 
-  it("shows an error when the references cannot be read", async () => {
+  it("shows an error when the references cannot be read, and stops saying it is looking", async () => {
     show({ noteReferences: vi.fn(() => Promise.reject({ code: "io", vars: {} })), noteMentions: vi.fn(() => Promise.resolve(found([]))) });
-    expect(await screen.findByShadowRole("alert")).toBeTruthy();
-    expect(screen.getByShadowText("Procurando referências…")).toBeTruthy();
+    const alert = await screen.findByShadowRole("alert");
+    expect(screen.queryByShadowText("Procurando referências…")).toBeNull();
+    fireEvent.click(within(alert).getByShadowRole("button", { name: "Fechar" }));
+    expect(screen.queryByShadowRole("alert")).toBeNull();
+    expect(screen.queryByShadowText("Procurando referências…")).toBeNull();
+  });
+
+  it("reads the lists again when the vault changes or the note's title does", async () => {
+    let mentioned = found([]);
+    const noteMentions = vi.fn(() => Promise.resolve(mentioned));
+    const { onOpenNote, api, rerender } = show({ noteReferences: vi.fn(() => Promise.resolve(found([]))), noteMentions });
+    expect(await screen.findByShadowText("0 com link · 0 sem link")).toBeTruthy();
+    // Another note, trashed until now, comes back naming this one.
+    mentioned = found([referrer("b", "Aula", "O ", "Alvo", "")]);
+    rerender(panel(api, onOpenNote, 1));
+    expect(await screen.findByShadowText("0 com link · 1 sem link")).toBeTruthy();
+    // Renamed: the mentions are of the new title.
+    mentioned = found([]);
+    rerender(panel(api, onOpenNote, 1, "Outro"));
+    expect(await screen.findByShadowText("0 com link · 0 sem link")).toBeTruthy();
+    expect(noteMentions).toHaveBeenCalledTimes(3);
   });
 });

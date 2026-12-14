@@ -1323,8 +1323,16 @@ fn notes_naming_a_phrase_are_found_by_their_text() {
     put("d", NoteKind::Canvas, "D", "ciclo de krebs", None);
     put("e", NoteKind::Doc, "E", "ciclo de krebs", Some(5));
     put("f", NoteKind::Doc, "F", "o ciclo dé krebs", None);
-    let mut found = s.text_notes_with_phrase("Ciclo de Krebs", 10).unwrap();
+    let mut found = s.text_notes_with_phrase("Ciclo de Krebs").unwrap();
     found.sort();
     assert_eq!(found, vec!["a".to_owned(), "f".to_owned()]);
-    assert!(s.text_notes_with_phrase("\"--\"", 10).unwrap().is_empty());
+    assert!(s.text_notes_with_phrase("\"--\"").unwrap().is_empty());
+    assert!(s.text_notes_with_phrase("  ").unwrap().is_empty());
+    // The phrase is cut into words by the index's own tokenizer, which
+    // keeps a private-use character inside its word.
+    put("g", NoteKind::Doc, "G", "o abc\u{E000}def aqui", None);
+    assert_eq!(
+        s.text_notes_with_phrase("abc\u{E000}def").unwrap(),
+        vec!["g".to_owned()]
+    );
 }

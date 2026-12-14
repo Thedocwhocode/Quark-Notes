@@ -20,6 +20,7 @@ use std::ops::Range;
 
 use qn_store::{NoteKind, StoreError};
 use serde::Serialize;
+use unicode_normalization::char::is_combining_mark;
 
 use crate::doc::TextEdit;
 use crate::error::{CoreError, Result};
@@ -39,8 +40,6 @@ const SIDE_BYTES: usize = 600;
 /// A title shorter than this (letters, digits and marks) is too common a
 /// word to look for in other notes.
 const MIN_TITLE_CHARS: usize = 3;
-/// At most this many candidates are read word for word for the mentions.
-const MENTION_CANDIDATES: u32 = 200;
 /// Marks put around the link or mention while its passage is made plain,
 /// so it can be found again once links are titled and markup is gone.
 /// Private-use characters, removed from the note's own text first.
@@ -56,9 +55,11 @@ pub struct Snippet {
     pub before: String,
     pub mark: String,
     pub after: String,
-    /// Which link or mention of the note this is, counted from 0 in the
-    /// order of the text: what "turn into a link" sends back.
-    pub nth: usize,
+    /// Where the link or mention starts in the note's text, in bytes: what
+    /// "turn into a link" sends back, so a note changed since the panel was
+    /// read (here or on another device) never has other words linked in
+    /// place of the ones shown; those are refused instead.
+    pub at: usize,
 }
 
 /// A note that refers to another, with up to `MAX_SNIPPETS` passages and
@@ -132,16 +133,19 @@ impl Workspace {
         if !row.kind.is_note() || row.trashed_at.is_some() {
             return Ok(none);
         }
+        // Every note the word index finds is read word for word (a batch at
+        // a time, so only one batch of texts is held), so the total counts
+        // each real mention however many notes name the title, and a note
+        // naming it only in code never crowds out one naming it in prose.
         let mut found = Vec::new();
-        let candidates = self
-            .store
-            .text_notes_with_phrase(&row.title, MENTION_CANDIDATES)?;
+        let candidates = self.store.text_notes_with_phrase(&row.title)?;
         let ids: Vec<String> = candidates.into_iter().filter(|c| c != id).collect();
-        for (src, body) in self.bodies(&ids)? {
-            let at = mention_ranges(&body, &words);
-            if !at.is_empty() {
-                let src_row = self.store.note(&src)?;
-                found.push((src_row, body, at));
+        for batch in ids.chunks(crate::links::MAX_LOOKUP) {
+            for (src, body) in self.bodies(batch)? {
+                let at = mention_ranges(&body, &words);
+                if !at.is_empty() {
+                    found.push((self.store.note(&src)?, at));
+                }
             }
         }
         // Most recently edited first, as the linked notes are listed.
@@ -151,21 +155,30 @@ impl Workspace {
                 .then_with(|| a.0.id.cmp(&b.0.id))
         });
         let total = found.len();
+        found.truncate(MAX_REFERRERS);
+        // Only the texts of the notes shown are read again, for passages.
+        let shown: Vec<String> = found.iter().map(|(row, _)| row.id.clone()).collect();
+        let mut bodies = self.bodies(&shown)?;
         let notes = found
             .into_iter()
-            .take(MAX_REFERRERS)
-            .map(|(row, body, at)| self.referrer(row.into(), &body, &at, None))
+            .map(|(row, at)| {
+                let body = bodies.remove(&row.id).unwrap_or_default();
+                self.referrer(row.into(), &body, &at, None)
+            })
             .collect();
         Ok(Referrers { notes, total })
     }
 
-    /// Turns the `nth` unlinked mention of note `target` in text note `src`
-    /// (counted as `unlinked_mentions` counts them, in the text as it is
-    /// now) into a link to `target`. The words are replaced by the link,
-    /// which shows `target`'s title. Refused when `src` cannot be edited
-    /// (in the trash, shared to read only) or the mention is no longer
-    /// there (the note changed since the panel was read).
-    pub fn link_mention(&mut self, src: &str, target: &str, nth: usize) -> Result<NoteSummary> {
+    /// Turns the unlinked mention of note `target` that starts at byte `at`
+    /// of text note `src` (a `Snippet::at` from `unlinked_mentions`) into a
+    /// link to `target`. The words are replaced by the link, which shows
+    /// `target`'s title. Refused when `src` cannot be edited (in the trash,
+    /// shared to read only) or no mention starts there any more (the note
+    /// changed since the panel was read). Once the link is stored the
+    /// change counts as made, even if the note's title or search text
+    /// cannot be remade just then (they stay owed and are remade later):
+    /// the panel then never reports as failed a link that landed.
+    pub fn link_mention(&mut self, src: &str, target: &str, at: usize) -> Result<NoteSummary> {
         if src == target || !is_note_id(target) {
             return Err(CoreError::Invalid("a note cannot be linked there".into()));
         }
@@ -180,10 +193,11 @@ impl Workspace {
         if from_row.trashed_at.is_some() {
             return Err(CoreError::ReadOnly("it is in the trash".into()));
         }
+        self.ensure_writable(src)?;
         let text = self.doc(src)?.text();
         let at = mention_ranges(&text, &words)
             .into_iter()
-            .nth(nth)
+            .find(|m| m.start == at)
             .ok_or_else(|| CoreError::NotFound("the mention is no longer there".into()))?;
         // The editor's offsets count UTF-16 units, as `TextEdit` does.
         let from = text[..at.start].encode_utf16().count();
@@ -192,17 +206,27 @@ impl Workspace {
             to: from + text[at].encode_utf16().count(),
             insert: format!("{LINK_OPEN}{target}]]"),
         };
-        self.edit_note(src, &[edit])
+        let update = self.doc(src)?.apply_edits(&[edit])?;
+        Ok(match self.after_change_kept(src, update)? {
+            Some(summary) => summary,
+            None => self.summary_after_kept(src, from_row.into()),
+        })
     }
 
-    /// The search text kept for each of `ids` (read in batches, so a long
-    /// list never makes one oversized query), by id.
+    /// The text of each of `ids`, by id: the search text kept (read in
+    /// batches, so a long list never makes one oversized query), or the
+    /// note itself when its search text is owed (a change was stored but
+    /// its search text could not be remade), so a passage's place always
+    /// matches the note as it is.
     fn bodies(&self, ids: &[String]) -> Result<HashMap<String, String>> {
         let mut out = HashMap::with_capacity(ids.len());
         for batch in ids.chunks(crate::links::MAX_LOOKUP) {
             for (id, _title, body) in self.store.indexed_texts(batch)? {
                 out.insert(id, body);
             }
+        }
+        for id in ids.iter().filter(|id| self.summaries_owed.contains(*id)) {
+            out.insert(id.clone(), self.load_doc(id)?.text());
         }
         Ok(out)
     }
@@ -222,15 +246,14 @@ impl Workspace {
         let snippets = found
             .iter()
             .take(MAX_SNIPPETS)
-            .enumerate()
-            .map(|(nth, at)| {
+            .map(|at| {
                 // The block holding it, so a passage never runs into the
                 // next paragraph, item or heading.
                 let block = all
                     .iter()
                     .find(|(b, _)| b.contains(&at.start))
                     .map_or(0..body.len(), |(b, _)| b.clone());
-                self.snippet(body, block, at.clone(), mark, nth)
+                self.snippet(body, block, at.clone(), mark)
             })
             .collect();
         Referrer {
@@ -249,7 +272,6 @@ impl Workspace {
         block: Range<usize>,
         at: Range<usize>,
         mark: Option<&str>,
-        nth: usize,
     ) -> Snippet {
         // Read a window of the block cut at spaces, so no link is cut in
         // half (a link holds no space) however long the paragraph is.
@@ -276,7 +298,7 @@ impl Workspace {
             before: tail(before),
             mark: mark.trim().to_owned(),
             after: head(after),
-            nth,
+            at: at.start,
         }
     }
 }
@@ -307,16 +329,19 @@ fn mention_ranges(text: &str, words: &[Vec<char>]) -> Vec<Range<usize>> {
             continue;
         }
         let base = block.start;
+        // Links and addresses are found in the whole block, before it is
+        // cut at code and formulas: a link whose label holds `code` still
+        // covers the label's words outside the code.
+        let skip = unlinkable(&text[block.clone()]);
         spans(&text[block], &mut |piece, plain| {
             if !plain {
                 return;
             }
-            let start = base + piece.start;
-            let s = &text[start..base + piece.end];
-            let skip = unlinkable(s);
+            let s = &text[base + piece.start..base + piece.end];
             for at in words_in(s, words) {
-                if !skip.iter().any(|k| k.start < at.end && at.start < k.end) {
-                    out.push(start + at.start..start + at.end);
+                let (from, to) = (piece.start + at.start, piece.start + at.end);
+                if !skip.iter().any(|k| k.start < to && from < k.end) {
+                    out.push(base + from..base + to);
                 }
             }
         });
@@ -369,9 +394,11 @@ fn match_at(s: &str, at: usize, words: &[Vec<char>]) -> Option<usize> {
     ends_word.then_some(end)
 }
 
-/// A letter, a digit or an underscore: what a word is made of.
+/// A letter, a digit, an underscore or a combining mark (an accent typed
+/// as its own character, as in "e\u{301}"): what a word is made of, so a
+/// title never matches only the letters before an accent.
 fn is_word_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
+    c.is_alphanumeric() || c == '_' || is_combining_mark(c)
 }
 
 /// The parts of a piece of prose where a mention must not be turned into a
@@ -477,6 +504,18 @@ mod tests {
         found.notes.iter().map(|r| r.note.id.as_str()).collect()
     }
 
+    /// Where each `needle` starts in note `id`'s text, in bytes.
+    fn positions(w: &Workspace, id: &str, needle: &str) -> Vec<usize> {
+        let body = w.load_doc(id).unwrap().text();
+        body.match_indices(needle).map(|(at, _)| at).collect()
+    }
+
+    /// Where each mention of `target` listed for its first note starts.
+    fn mention_starts(w: &Workspace, target: &str) -> Vec<usize> {
+        let found = w.unlinked_mentions(target).unwrap();
+        found.notes[0].snippets.iter().map(|s| s.at).collect()
+    }
+
     /// Each passage of the first note listed, as "before [mark] after".
     fn passages(found: &Referrers) -> Vec<String> {
         found.notes[0]
@@ -532,8 +571,8 @@ mod tests {
         assert_eq!(r.note.id, from);
         assert_eq!(r.count, 4);
         assert_eq!(
-            r.snippets.iter().map(|s| s.nth).collect::<Vec<_>>(),
-            [0, 1, 2]
+            r.snippets.iter().map(|s| s.at).collect::<Vec<_>>(),
+            positions(&w, &from, &link)[..3]
         );
         let first = &r.snippets[0];
         assert!(first.before.starts_with("…palavra"), "{}", first.before);
@@ -602,8 +641,9 @@ mod tests {
             &mut w,
             "# Aula\n😀 ciclo de krebs, e de novo Ciclo de Krebs.",
         );
-        assert_eq!(w.unlinked_mentions(&target).unwrap().notes[0].count, 2);
-        w.link_mention(&from, &target, 1).unwrap();
+        let starts = mention_starts(&w, &target);
+        assert_eq!(starts.len(), 2);
+        w.link_mention(&from, &target, starts[1]).unwrap();
         assert_eq!(
             w.read_note(&from).unwrap().body,
             format!("# Aula\n😀 ciclo de krebs, e de novo [[qn:{target}]].")
@@ -616,13 +656,89 @@ mod tests {
         );
         // What is no longer there, or cannot be linked, is refused.
         assert!(matches!(
-            w.link_mention(&from, &target, 1),
+            w.link_mention(&from, &target, starts[1]),
             Err(CoreError::NotFound(_))
         ));
-        assert!(w.link_mention(&from, &from, 0).is_err());
-        assert!(w.link_mention(&target, &target, 0).is_err());
+        assert!(w.link_mention(&from, &from, starts[0]).is_err());
+        assert!(w.link_mention(&target, &target, starts[0]).is_err());
         w.trash_note(&from).unwrap();
-        assert!(w.link_mention(&from, &target, 0).is_err());
+        assert!(w.link_mention(&from, &target, starts[0]).is_err());
+    }
+
+    #[test]
+    fn a_mention_read_before_the_note_changed_is_refused_not_moved() {
+        let (_d, mut w) = ws();
+        let target = note(&mut w, "# Krebs\n");
+        let from = note(&mut w, "# Aula\nUm Krebs aqui.");
+        let shown = mention_starts(&w, &target);
+        // Another device (or the note's own editor) adds an earlier mention.
+        w.set_note_text(&from, "# Aula\nKrebs antes. Um Krebs aqui.")
+            .unwrap();
+        assert!(matches!(
+            w.link_mention(&from, &target, shown[0]),
+            Err(CoreError::NotFound(_))
+        ));
+        assert_eq!(
+            w.read_note(&from).unwrap().body,
+            "# Aula\nKrebs antes. Um Krebs aqui."
+        );
+    }
+
+    #[test]
+    fn a_link_stored_counts_as_made_even_when_its_search_text_is_owed() {
+        let (_d, mut w) = ws();
+        let target = note(&mut w, "# Krebs\n");
+        let from = note(&mut w, "# Aula\nKrebs e Krebs.");
+        let starts = mention_starts(&w, &target);
+        // The search text cannot be remade just now: the change still lands.
+        w.fail_summarize = true;
+        w.link_mention(&from, &target, starts[0]).unwrap();
+        assert!(w.summaries_owed.contains(&from));
+        assert_eq!(
+            w.load_doc(&from).unwrap().text(),
+            format!("# Aula\n[[qn:{target}]] e Krebs.")
+        );
+        // The panel reads the note itself while its search text is owed,
+        // so the place it shows is the place in the text.
+        let again = mention_starts(&w, &target);
+        assert_eq!(again, positions(&w, &from, "Krebs."));
+        w.link_mention(&from, &target, again[0]).unwrap();
+    }
+
+    #[test]
+    fn a_link_label_with_code_or_an_accent_typed_apart_is_not_a_mention() {
+        let (_d, mut w) = ws();
+        let target = note(&mut w, "# Celula\n");
+        note(
+            &mut w,
+            "# A\n[Celula `x` viva](https://x.org) e Celula\u{301} com acento.",
+        );
+        assert_eq!(w.unlinked_mentions(&target).unwrap().total, 0);
+        let plain = note(&mut w, "# B\nUma Celula sem acento.");
+        assert_eq!(
+            ids(&w.unlinked_mentions(&target).unwrap()),
+            vec![plain.as_str()]
+        );
+    }
+
+    #[test]
+    fn every_note_naming_the_title_counts_past_the_first_listed() {
+        let (_d, mut w) = ws();
+        let target = note(&mut w, "# Mitocôndria\n");
+        // Notes naming it only in code come first by relevance, and must
+        // not hide the ones naming it in prose.
+        for _ in 0..60 {
+            note(&mut w, "# C\n`mitocôndria mitocôndria mitocôndria`");
+        }
+        for _ in 0..(MAX_REFERRERS + 3) {
+            note(
+                &mut w,
+                "# P\nA mitocôndria respira e muito texto em volta dela.",
+            );
+        }
+        let found = w.unlinked_mentions(&target).unwrap();
+        assert_eq!(found.total, MAX_REFERRERS + 3);
+        assert_eq!(found.notes.len(), MAX_REFERRERS);
     }
 
     #[test]

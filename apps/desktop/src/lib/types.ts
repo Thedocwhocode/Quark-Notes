@@ -711,8 +711,9 @@ interface Snippet {
   before: string;
   mark: string;
   after: string;
-  /** Which link or mention of the note this is, counted from 0. */
-  nth: number;
+  /** Where it starts in the note's text (bytes): sent back to turn a
+   * mention into a link, so a note changed since is refused. */
+  at: number;
 }
 
 /** A note that links to (or names) another, with up to three passages. */

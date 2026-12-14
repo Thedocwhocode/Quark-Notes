@@ -204,16 +204,16 @@ async fn note_references(b: B<'_>, id: String) -> CmdResult<Referrers> {
 async fn note_mentions(b: B<'_>, id: String) -> CmdResult<Referrers> {
     blocking(&b, move |b| b.unlinked_mentions(&id)).await
 }
-/// Turns the `nth` unlinked mention of note `target` in text note `src` into a
-/// link; refused when the mention is no longer there.
+/// Turns the unlinked mention of note `target` that starts at byte `at` of
+/// text note `src` into a link; refused when the mention is no longer there.
 #[tauri::command]
 async fn note_link_mention(
     b: B<'_>,
     src: String,
     target: String,
-    nth: usize,
+    at: usize,
 ) -> CmdResult<NoteSummary> {
-    blocking(&b, move |b| b.link_mention(&src, &target, nth)).await
+    blocking(&b, move |b| b.link_mention(&src, &target, at)).await
 }
 /// A note's summary, its text and the version the editor sends back with its edits.
 #[tauri::command]

@@ -716,6 +716,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         catalog={catalog}
         onSummary={onSummary}
         remoteVersion={remote[n.id] ?? 0}
+        vaultVersion={sourcesTotal}
         readOnly={!!readOnly[n.id]}
         onShare={canShare(n) ? () => setSharing(n) : undefined}
         onVoiceSetup={() => setVoiceOpen(true)}

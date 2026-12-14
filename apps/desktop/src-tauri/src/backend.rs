@@ -485,9 +485,10 @@ impl Backend {
         self.with(|ws| ws.unlinked_mentions(id))
     }
 
-    /// Turns the `nth` unlinked mention of `target` in note `src` into a link.
-    pub fn link_mention(&self, src: &str, target: &str, nth: usize) -> CmdResult<NoteSummary> {
-        self.change(|ws| ws.link_mention(src, target, nth))
+    /// Turns the unlinked mention of `target` that starts at byte `at` of
+    /// note `src` (a snippet's `at`) into a link.
+    pub fn link_mention(&self, src: &str, target: &str, at: usize) -> CmdResult<NoteSummary> {
+        self.change(|ws| ws.link_mention(src, target, at))
     }
 
     /// A note's summary, text and the version the editor sends back with its edits.

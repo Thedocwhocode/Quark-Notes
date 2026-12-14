@@ -15,15 +15,18 @@ import { errorText } from "../lib/api";
 import { useT } from "../i18n";
 import type { Referrer, Referrers } from "../lib/types";
 
-/** The links and mentions of note `noteId`. `version` goes up when another
- * device changed the vault, and the lists are read again. */
+/** The links and mentions of note `noteId`, read again when `version`
+ * goes up (another device changed the vault, or a note was trashed or
+ * restored) or the note's `title` changes (its mentions are of the title). */
 export function NoteBacklinks({
   noteId,
   version,
+  title: noteTitle,
   onOpenNote,
 }: {
   noteId: string;
   version: number;
+  title: string;
   /** Opens a note by its id, wherever it is now. */
   onOpenNote: (id: string) => void;
 }) {
@@ -33,6 +36,9 @@ export function NoteBacklinks({
   const [mentions, setMentions] = useState<Referrers | null>(null);
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A reading still on its way: the header says it is looking only then,
+  // not after a reading failed.
+  const [pending, setPending] = useState(true);
   const [notice, setNotice] = useState<string | null>(null);
   // One mention at a time: the others' places in their note move when one
   // becomes a link, so they are read again before the next press.
@@ -42,22 +48,26 @@ export function NoteBacklinks({
 
   const load = useCallback(() => {
     const read = ++reads.current;
+    setPending(true);
     return Promise.all([api.noteReferences(noteId), api.noteMentions(noteId)]).then(
       ([l, m]) => {
         if (read !== reads.current) return;
         setLinked(l);
         setMentions(m);
         setError(null);
+        setPending(false);
       },
       (e: unknown) => {
-        if (read === reads.current) setError(errorText(e));
+        if (read !== reads.current) return;
+        setError(errorText(e));
+        setPending(false);
       },
     );
   }, [api, noteId]);
 
   useEffect(() => {
     void load();
-  }, [load, version]);
+  }, [load, version, noteTitle]);
 
   const toggle = () => {
     // Opened again, the lists are read anew: this note's title, or the
@@ -68,10 +78,12 @@ export function NoteBacklinks({
 
   const title = (r: Referrer) => r.note.title || t("backlinks:untitled");
 
-  const link = (from: Referrer, nth: number) => {
+  // `at` is where the words start in that note, as the list read it: a
+  // note changed since is refused, never linked somewhere else.
+  const link = (from: Referrer, at: number) => {
     setLinking(true);
     setNotice(null);
-    api.noteLinkMention(from.note.id, noteId, nth).then(
+    api.noteLinkMention(from.note.id, noteId, at).then(
       () => {
         setNotice(t("backlinks:linked_done", { title: title(from) }));
         void load().finally(() => setLinking(false));
@@ -105,7 +117,7 @@ export function NoteBacklinks({
           </div>
           <ul style={{ listStyle: "none", margin: 0, padding: "0 0 0 12px", display: "flex", flexDirection: "column", gap: 2 }}>
             {r.snippets.map((s) => (
-              <li key={s.nth} style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <li key={s.at} style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 <span className="qn-text" style={{ flex: 1, minWidth: 0, fontSize: 13 }}>
                   {s.before}
                   <strong>{s.mark}</strong>
@@ -117,7 +129,7 @@ export function NoteBacklinks({
                     icon="add_link"
                     disabled={linking}
                     aria-label={t("backlinks:link_label", { title: title(r) })}
-                    onClick={() => link(r, s.nth)}
+                    onClick={() => link(r, s.at)}
                   >
                     {t("backlinks:link")}
                   </Button>
@@ -156,7 +168,7 @@ export function NoteBacklinks({
         <span className="qn-text" style={{ fontSize: 12, color: "var(--md-sys-color-on-surface-variant)" }}>
           {linked && mentions
             ? t("backlinks:summary", { linked: linked.total, mentions: mentions.total })
-            : t("backlinks:loading")}
+            : pending && t("backlinks:loading")}
         </span>
         <span style={{ flex: 1 }} />
         <IconButton

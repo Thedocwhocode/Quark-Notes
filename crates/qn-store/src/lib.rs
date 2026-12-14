@@ -2248,29 +2248,26 @@ impl Store {
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
-    /// Up to `limit` text notes outside the trash whose body holds the
-    /// words of `phrase` one after another (case and accents aside, as the
-    /// index reads them), best matches first: the candidates for a note's
+    /// The text notes outside the trash whose body holds the words of
+    /// `phrase` one after another (case and accents aside, as the index
+    /// reads them), all of them: the candidates for a note's
     /// unlinked mentions, which the caller then reads word for word. Only
     /// the text is searched (a note's heading is part of it), not the title
     /// column the list shows.
-    pub fn text_notes_with_phrase(&self, phrase: &str, limit: u32) -> Result<Vec<String>> {
-        let words: Vec<&str> = phrase
-            .split(|c: char| !is_token_char(c))
-            .filter(|w| !w.is_empty())
-            .collect();
-        if words.is_empty() {
+    pub fn text_notes_with_phrase(&self, phrase: &str) -> Result<Vec<String>> {
+        let phrase = phrase.trim();
+        if phrase.is_empty() {
             return Ok(Vec::new());
         }
-        // Only letters, digits and accents are left, so no quote can close
-        // the phrase early.
-        let fts = format!("body : \"{}\"", words.join(" "));
+        // The phrase goes in whole, quoted (a quote inside it doubled), so
+        // the index's own tokenizer cuts it into words exactly as it cut the
+        // notes' text.
+        let fts = format!("body : \"{}\"", phrase.replace('"', "\"\""));
         let mut st = self.conn.prepare(
             "SELECT f.note_id FROM notes_fts f JOIN notes n ON n.id = f.note_id
-             WHERE notes_fts MATCH ?1 AND n.trashed_at IS NULL AND n.kind = 'doc'
-             ORDER BY bm25(notes_fts, 0.0, 1.0) LIMIT ?2",
+             WHERE notes_fts MATCH ?1 AND n.trashed_at IS NULL AND n.kind = 'doc'",
         )?;
-        let rows = st.query_map(params![fts, limit], |r| r.get(0))?;
+        let rows = st.query_map(params![fts], |r| r.get(0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
