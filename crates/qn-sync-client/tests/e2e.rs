@@ -517,6 +517,7 @@ async fn comments_reach_everyone_who_shares_the_note() {
                 name: "Bia Orientadora".into(),
             },
             qn_core::CommentOp::Comment {
+                seen: None,
                 id: "c1".into(),
                 from: 11,
                 to: 20,

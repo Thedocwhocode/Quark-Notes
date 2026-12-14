@@ -359,6 +359,7 @@ async fn write_everything_and_sync(server: SocketAddr) -> Loot {
                 name: "Cegonha Comentadora".into(),
             },
             qn_core::CommentOp::Comment {
+                seen: None,
                 id: "c1".into(),
                 from: 0,
                 to: 7,

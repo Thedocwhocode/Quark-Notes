@@ -41,6 +41,7 @@ fn comment(ws: &mut Workspace, id: &str, cid: &str, what: &str, text: &str) -> C
         ws,
         id,
         vec![CommentOp::Comment {
+            seen: None,
             id: cid.into(),
             from,
             to,
@@ -227,6 +228,7 @@ fn a_refused_change_saves_none_of_its_batch() {
     let batch = vec![
         CommentOp::SetName { name: "Ana".into() },
         CommentOp::Comment {
+            seen: None,
             id: "c1".into(),
             from: 0,
             to: 5,
@@ -234,6 +236,7 @@ fn a_refused_change_saves_none_of_its_batch() {
         },
         // Past the end of the text.
         CommentOp::Comment {
+            seen: None,
             id: "c2".into(),
             from: 0,
             to: 500,
@@ -270,6 +273,7 @@ fn a_change_on_the_newest_text_hands_the_editor_the_version_it_made() {
     // Two threads in one change, read in the same text; a stretch that
     // starts inside the emoji's two UTF-16 halves is refused.
     let pin = |cid: &str, from, to| CommentOp::Comment {
+        seen: None,
         id: cid.into(),
         from,
         to,

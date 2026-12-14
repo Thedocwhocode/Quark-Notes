@@ -259,8 +259,9 @@ export function CommentsPanel({
     if (!text) return;
     const ok = await change((_, view) => {
       const range = view ? draftRange(view.state) : null;
-      if (!range) throw new Error(t("comments:words_gone"));
-      return [{ op: "comment", id: newId(), from: range.from, to: range.to, text }];
+      if (!view || !range) throw new Error(t("comments:words_gone"));
+      const seen = view.state.sliceDoc(range.from, range.to);
+      return [{ op: "comment", id: newId(), from: range.from, to: range.to, text, seen }];
     });
     if (ok) cancelDraft();
   };

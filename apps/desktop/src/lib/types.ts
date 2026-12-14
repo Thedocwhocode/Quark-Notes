@@ -645,7 +645,9 @@ export interface CommentsView {
 
 /** One change to a note's comments; who writes is always this vault. */
 export type CommentOp =
-  | { op: "comment"; id: string; from: number; to: number; text: string }
+  /** `seen`: the words the editor shows at `from..to`, so the note can
+   * tell a real character from one its history forgot. */
+  | { op: "comment"; id: string; from: number; to: number; text: string; seen?: string }
   | { op: "reply"; id: string; parent: string; text: string }
   | { op: "edit"; id: string; text: string }
   | { op: "resolve"; id: string; done: boolean }

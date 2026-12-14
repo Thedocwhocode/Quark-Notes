@@ -176,7 +176,14 @@ impl Workspace {
         let last = self.sent_unless_syncing(&updates, sync)?;
         let unsent: Vec<_> = updates.into_iter().filter(|u| sync && !u.synced).collect();
         let data: Vec<Vec<u8>> = unsent.iter().map(|u| u.data.clone()).collect();
-        let (snapshot, again) = self.peek_doc(id, |d| d.scrubbed(&data))??;
+        // A note we may only read cannot write the removal of replies left
+        // by a thread removed elsewhere: their words go from this copy here.
+        let hidden = if self.is_writable(id)? {
+            Default::default()
+        } else {
+            self.comment_orphan_keys(id)?
+        };
+        let (snapshot, again) = self.peek_doc(id, |d| d.scrubbed_hiding(&data, &hidden))??;
         self.store.transaction(|st| {
             st.compact(id, &snapshot, last)?;
             for (u, data) in unsent.iter().zip(&again) {

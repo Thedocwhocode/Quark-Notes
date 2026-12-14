@@ -105,7 +105,7 @@ describe("comments panel", () => {
     const [id, ops, at] = (api.commentsApply as ReturnType<typeof vi.fn>).mock.calls[0];
     expect(id).toBe("n1");
     expect(at).toBe("v7");
-    expect(ops).toEqual([{ op: "comment", id: expect.stringMatching(/^[a-z0-9]{12}$/), from: 8, to: 12, text: "Troque por três." }]);
+    expect(ops).toEqual([{ op: "comment", id: expect.stringMatching(/^[a-z0-9]{12}$/), from: 8, to: 12, text: "Troque por três.", seen: "dois" }]);
     expect(await screen.findByShadowText("Troque por três.")).toBeTruthy();
     expect(screen.queryByShadowLabelText("Seu comentário sobre o trecho")).toBeNull();
   });

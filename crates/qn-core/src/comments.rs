@@ -64,6 +64,11 @@ pub enum CommentOp {
         from: usize,
         to: usize,
         text: String,
+        /// The words the editor showed at `from..to`, when it can say: lets
+        /// a character that only looks like a forgotten one be kept (see
+        /// [`NoteDoc::anchors`](crate::doc::NoteDoc::anchors)).
+        #[serde(default)]
+        seen: Option<String>,
     },
     /// Answers thread `parent`.
     Reply {
@@ -378,7 +383,7 @@ impl Model {
     fn bury(&mut self, id: &str, edits: &mut Edits) {
         self.comments.remove(id);
         self.gone.insert(id.to_owned());
-        for field in ["a", "q", "re", "t", "w", "at", "done"] {
+        for field in FIELDS {
             edits.insert(format!("rc:{id}:{field}"), None);
         }
         edits.insert(format!("rc:{id}:gone"), Some("true".into()));
@@ -420,6 +425,10 @@ fn check_text(text: &str) -> Result<()> {
     }
     Ok(())
 }
+
+/// The fields a comment is stored in (`rc:<id>:<field>`), its removal
+/// mark `gone` aside.
+const FIELDS: [&str; 7] = ["a", "q", "re", "t", "w", "at", "done"];
 
 /// Whether element `key` belongs to the comments.
 fn is_comment_key(key: &str) -> bool {
@@ -518,10 +527,10 @@ impl Workspace {
         let mut edits = Edits::new();
         model.bury_orphans(&mut edits);
         // Every new thread's words, read in the editor's text at once.
-        let stretches: Vec<(usize, usize)> = ops
+        let stretches: Vec<(usize, usize, Option<&str>)> = ops
             .iter()
             .filter_map(|op| match op {
-                CommentOp::Comment { from, to, .. } => Some((*from, *to)),
+                CommentOp::Comment { from, to, seen, .. } => Some((*from, *to, seen.as_deref())),
                 _ => None,
             })
             .collect();
@@ -589,6 +598,24 @@ impl Workspace {
         self.after_change_kept(id, update)?;
         Ok(())
     }
+
+    /// The keys holding the replies whose thread was removed elsewhere
+    /// (see `Model::orphans`), in text note `id`. A note we may only read
+    /// cannot write their removal ([`Workspace::bury_comment_orphans`]),
+    /// so its scrub forgets their words in this copy instead (see
+    /// `Workspace::scrub_note_history`): they were never shown, and nothing
+    /// is sent. Empty for any other kind of note.
+    pub(crate) fn comment_orphan_keys(&mut self, id: &str) -> Result<HashSet<String>> {
+        if self.ensure_kind(id, NoteKind::Doc).is_err() {
+            return Ok(HashSet::new());
+        }
+        let model = Model::read(&self.doc(id)?.canvas_elements_where(is_comment_key));
+        Ok(model
+            .orphans
+            .iter()
+            .flat_map(|o| FIELDS.iter().map(move |f| format!("rc:{o}:{f}")))
+            .collect())
+    }
 }
 
 #[cfg(test)]
@@ -627,6 +654,7 @@ mod tests {
     /// A new thread `id` saying `text` (its pin comes from [`built`]).
     fn comment(id: &str, text: &str) -> CommentOp {
         CommentOp::Comment {
+            seen: None,
             id: id.into(),
             from: 0,
             to: 1,
@@ -870,6 +898,7 @@ mod tests {
     fn comment_first_word(ws: &mut Workspace, id: &str, text: &str) -> String {
         let at = ws.doc(id).unwrap().version_token();
         let ops = vec![CommentOp::Comment {
+            seen: None,
             id: "c1".into(),
             from: 0,
             to: 5,
@@ -893,12 +922,12 @@ mod tests {
         assert!(ws.comments_read(&id, &at).unwrap().threads.is_empty());
     }
 
-    #[test]
-    fn a_reply_left_by_a_thread_removed_elsewhere_is_forgotten_too() {
-        let (_d, mut ws, id) = vault_with(3);
+    /// A note whose thread `c1` was removed while Bia's reply `c2`
+    /// (`RESPOSTASECRETA`) to it was on its way: the merge holds the
+    /// reply, out of sight, its words kept.
+    fn crossed_reply() -> (tempfile::TempDir, Workspace, String) {
+        let (d, mut ws, id) = vault_with(3);
         comment_first_word(&mut ws, &id, "Revise.");
-        // Bia's reply and Ana's removal of the thread crossed on their
-        // way: the merge holds the reply, out of sight, its words kept.
         let mut crossed = Edits::new();
         crossed.insert("rc:c2:re".into(), Some(json_str("c1")));
         crossed.insert("rc:c2:t".into(), Some(json_str("RESPOSTASECRETA")));
@@ -907,15 +936,37 @@ mod tests {
         Model::default().bury("c1", &mut crossed);
         let update = ws.edits_update(&id, crossed).unwrap();
         ws.after_change(&id, update).unwrap();
-        let stored = crate::history::tests::stored_history;
-        assert!(stored(&ws, &id).contains("RESPOSTASECRETA"));
+        assert!(crate::history::tests::stored_history(&ws, &id).contains("RESPOSTASECRETA"));
         let at = ws.doc(&id).unwrap().version_token();
         assert!(ws.comments_read(&id, &at).unwrap().threads.is_empty());
+        (d, ws, id)
+    }
+
+    #[test]
+    fn a_reply_left_by_a_thread_removed_elsewhere_is_forgotten_too() {
+        let (_d, mut ws, id) = crossed_reply();
+        let stored = crate::history::tests::stored_history;
         // Forgetting earlier versions removes it for good first.
         ws.forget_note_versions(&id).unwrap();
         assert!(!stored(&ws, &id).contains("RESPOSTASECRETA"));
         let elements = ws.doc(&id).unwrap().canvas_elements_where(is_comment_key);
         assert!(Model::read(&elements).orphans.is_empty());
+    }
+
+    #[test]
+    fn a_note_we_may_only_read_forgets_such_a_reply_without_writing() {
+        let (_d, mut ws, id) = crossed_reply();
+        ws.store.set_note_owner(&id, &[7; 16]).unwrap();
+        ws.store.set_shared_role(&id, "reader").unwrap();
+        let before = ws.doc(&id).unwrap().version();
+        let text = ws.doc(&id).unwrap().text();
+        ws.forget_note_versions(&id).unwrap();
+        // Its words left this copy, and no change was made to send.
+        assert!(!crate::history::tests::stored_history(&ws, &id).contains("RESPOSTASECRETA"));
+        assert_eq!(ws.doc(&id).unwrap().version(), before);
+        assert_eq!(ws.doc(&id).unwrap().text(), text);
+        let at = ws.doc(&id).unwrap().version_token();
+        assert!(ws.comments_read(&id, &at).unwrap().threads.is_empty());
     }
 
     #[test]
@@ -932,6 +983,7 @@ mod tests {
         // The editor still shows the old text: "p0001" is a blank in the
         // note's past now, which must not be kept as the quote.
         let on = |from, to| CommentOp::Comment {
+            seen: None,
             id: format!("c{from}"),
             from,
             to,
@@ -942,9 +994,43 @@ mod tests {
             matches!(&refused, Err(CoreError::Invalid(why)) if why.contains("forgotten")),
             "{refused:?}"
         );
+        // The editor saying it showed the real words changes nothing.
+        let mut saw = on(6, 11);
+        if let CommentOp::Comment { seen, .. } = &mut saw {
+            *seen = Some("p0001".into());
+        }
+        assert!(ws.comments_apply(&id, vec![saw], &old).is_err());
         // Words still there are commented as before, quoted as they read.
         let v = ws.comments_apply(&id, vec![on(0, 5)], &old).unwrap();
         assert_eq!(v.threads[0].quote, "p0000");
+    }
+
+    #[test]
+    fn a_real_replacement_character_deleted_since_can_be_commented() {
+        let (_d, mut ws, id) = vault_with(0);
+        ws.set_note_text(&id, "A\u{FFFD}B resto").unwrap();
+        let old = ws.doc(&id).unwrap().version_token();
+        let cut = crate::TextEdit {
+            from: 1,
+            to: 2,
+            insert: String::new(),
+        };
+        ws.edit_note(&id, &[cut]).unwrap();
+        let on = |seen: Option<&str>| CommentOp::Comment {
+            id: "c1".into(),
+            from: 0,
+            to: 3,
+            text: "veja".into(),
+            seen: seen.map(Into::into),
+        };
+        // Not told what the editor showed, the note cannot tell it from a
+        // forgotten word and refuses, to be read again.
+        assert!(ws.comments_apply(&id, vec![on(None)], &old).is_err());
+        // Told, it keeps the character as written.
+        let v = ws
+            .comments_apply(&id, vec![on(Some("A\u{FFFD}B"))], &old)
+            .unwrap();
+        assert_eq!(v.threads[0].quote, "A\u{FFFD}B");
     }
 
     #[test]
@@ -952,6 +1038,7 @@ mod tests {
         let (_d, mut ws, id) = vault_with(3);
         let on = |id: &str| {
             vec![CommentOp::Comment {
+                seen: None,
                 id: id.into(),
                 from: 0,
                 to: 5,
@@ -986,14 +1073,34 @@ mod tests {
     }
 
     #[test]
-    fn many_threads_on_deleted_text_still_read_quickly() {
-        const N: usize = 320;
-        let (_d, mut ws, id) = vault_with(N);
-        for chunk in (0..N).collect::<Vec<_>>().chunks(MAX_COMMENT_OPS) {
+    fn the_first_reading_of_many_deleted_threads_grows_with_their_number() {
+        // Read on a note just loaded, so nothing was looked up before.
+        let first_read = |n: usize| {
+            let (_d, mut ws, id) = threads_on_deleted_words(n);
+            ws.docs.remove(&id);
+            let at = ws.doc(&id).unwrap().version_token();
+            let started = std::time::Instant::now();
+            let v = ws.comments_read(&id, &at).unwrap();
+            assert_eq!(v.threads.len(), n);
+            started.elapsed()
+        };
+        let (small, large) = (first_read(200), first_read(800));
+        // Four times the threads: about four times the time, where one
+        // look into the past per thread took about sixteen.
+        assert!(large < small * 9, "{small:?} then {large:?}");
+    }
+
+    /// A note of `n` words, each commented as its own thread and then
+    /// deleted, one edit each, so each pin has its own past to look back
+    /// through.
+    fn threads_on_deleted_words(n: usize) -> (tempfile::TempDir, Workspace, String) {
+        let (d, mut ws, id) = vault_with(n);
+        for chunk in (0..n).collect::<Vec<_>>().chunks(MAX_COMMENT_OPS) {
             let at = ws.doc(&id).unwrap().version_token();
             let ops = chunk
                 .iter()
                 .map(|&i| CommentOp::Comment {
+                    seen: None,
                     id: format!("c{i}"),
                     from: i * 6,
                     to: i * 6 + 5,
@@ -1002,9 +1109,7 @@ mod tests {
                 .collect();
             ws.comments_apply(&id, ops, &at).unwrap();
         }
-        // Every word is deleted, one edit each, so each pin has its own
-        // past to look back through.
-        for i in (0..N).rev() {
+        for i in (0..n).rev() {
             let edit = crate::TextEdit {
                 from: i * 6,
                 to: i * 6 + 5,
@@ -1012,6 +1117,13 @@ mod tests {
             };
             ws.edit_note(&id, &[edit]).unwrap();
         }
+        (d, ws, id)
+    }
+
+    #[test]
+    fn many_threads_on_deleted_text_still_read_quickly() {
+        const N: usize = 320;
+        let (_d, mut ws, id) = threads_on_deleted_words(N);
         let at = ws.doc(&id).unwrap().version_token();
         let started = std::time::Instant::now();
         let v = ws.comments_read(&id, &at).unwrap();
@@ -1021,9 +1133,14 @@ mod tests {
         // A debug build on a slow runner: generous, but it catches a cost
         // that grows with the square of the history.
         assert!(took.as_secs() < 5, "{took:?}");
+        // Both ends of every deleted word were looked up in the past.
+        let looked_back = ws.doc(&id).unwrap().looked_back();
+        assert!(looked_back >= N, "{looked_back}");
         // Each deleted word was looked up in the past once: reading again
-        // after a keystroke (what the panel does as one types) costs about
-        // what reading live words does, not the history again.
+        // after a keystroke (what the panel does as one types) goes back
+        // into the history for none of them, counted rather than timed (the
+        // first reading is now quick too, so a ratio of times would only
+        // measure the runner's load).
         let edit = crate::TextEdit {
             from: 0,
             to: 0,
@@ -1047,6 +1164,7 @@ mod tests {
             .map(|t| (t.id.clone(), t.from))
             .collect();
         assert_eq!(read, moved);
-        assert!(took_again * 4 < took, "{took_again:?} against {took:?}");
+        assert_eq!(ws.doc(&id).unwrap().looked_back(), looked_back);
+        assert!(took_again < took, "{took_again:?} against {took:?}");
     }
 }

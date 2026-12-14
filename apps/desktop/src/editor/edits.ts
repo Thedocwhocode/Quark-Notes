@@ -120,6 +120,13 @@ const TOKEN = /[\p{L}\p{M}\p{N}_]+|\s+|[\s\S]/gu;
  * costs about that many passes over the middle, never more. */
 const MAX_DIFF_STEPS = 256;
 
+/** How many times a piece too different to compare is cut again at its
+ * unique words: each cut leaves smaller pieces, so a few are plenty. */
+const MAX_PATIENCE_DEPTH = 6;
+
+/** A run of tokens that differ: `[aFrom, aTo, bFrom, bTo]`. */
+type Run = [number, number, number, number];
+
 /**
  * The edits that turn `before` into `after` (another device's change,
  * read back), keeping every stretch the two share. The common start and
@@ -129,7 +136,9 @@ const MAX_DIFF_STEPS = 256;
  * and what is pinned to them (a draft comment, the cursor) stays put.
  * The edits are in `before`'s offsets, in order and apart: one CodeMirror
  * change set. A middle too different to compare cheaply (see
- * `MAX_DIFF_STEPS`) comes back as the one edit `minimalChange` gives.
+ * `MAX_DIFF_STEPS`) is first cut at the words that stand once in each
+ * text, in the same order (patience diff), and each piece is compared
+ * again; only a piece with no such word comes back as one replacement.
  *
  * Analogy: proof marks on a page. Instead of striking out the whole
  * paragraph between the first and the last correction and writing it
@@ -141,8 +150,9 @@ export function remoteChanges(before: string, after: string): TextEdit[] {
   if (!whole) return [];
   const a = before.slice(whole.from, whole.to).match(TOKEN) ?? [];
   const b = whole.insert.match(TOKEN) ?? [];
-  const hunks = changedRuns(a, b, MAX_DIFF_STEPS);
-  if (!hunks || hunks.length < 2) return [whole];
+  const hunks: Run[] = [];
+  diffPiece(a, [0, a.length], b, [0, b.length], hunks, MAX_PATIENCE_DEPTH);
+  if (hunks.length < 2) return [whole];
   // Where each token of `a` starts, and the text of each run of `b`.
   const starts = [whole.from];
   for (const t of a) starts.push(starts[starts.length - 1] + t.length);
@@ -158,13 +168,107 @@ export function remoteChanges(before: string, after: string): TextEdit[] {
 }
 
 /**
+ * Adds to `out`, in order, the runs that differ between `a[ra]` and
+ * `b[rb]` (each a `[from, to)` token range). The shared start and end are
+ * skipped; the rest goes to Myers' diff and, when that is too costly, is
+ * cut at the words found once in each piece and in the same order
+ * ([`uniqueAnchors`]), each piece between them compared the same way.
+ * A piece with no such word, or once `depth` cuts are spent, is one run.
+ *
+ * Analogy: two drafts of a long chapter. When too much changed to compare
+ * line by line, first pin the headings each draft has exactly once, then
+ * compare section by section.
+ */
+function diffPiece(a: string[], ra: [number, number], b: string[], rb: [number, number], out: Run[], depth: number) {
+  let [aLo, aHi] = ra;
+  let [bLo, bHi] = rb;
+  while (aLo < aHi && bLo < bHi && a[aLo] === b[bLo]) {
+    aLo++;
+    bLo++;
+  }
+  while (aHi > aLo && bHi > bLo && a[aHi - 1] === b[bHi - 1]) {
+    aHi--;
+    bHi--;
+  }
+  if (aLo === aHi && bLo === bHi) return;
+  const runs = aLo === aHi || bLo === bHi ? null : changedRuns(a.slice(aLo, aHi), b.slice(bLo, bHi), MAX_DIFF_STEPS);
+  if (runs) {
+    for (const [x0, x1, y0, y1] of runs) pushRun(out, [aLo + x0, aLo + x1, bLo + y0, bLo + y1]);
+    return;
+  }
+  const anchors = depth > 0 && aLo < aHi && bLo < bHi ? uniqueAnchors(a, aLo, aHi, b, bLo, bHi) : [];
+  if (anchors.length === 0) {
+    pushRun(out, [aLo, aHi, bLo, bHi]);
+    return;
+  }
+  let pa = aLo;
+  let pb = bLo;
+  for (const [i, j] of anchors) {
+    diffPiece(a, [pa, i], b, [pb, j], out, depth - 1);
+    pa = i + 1;
+    pb = j + 1;
+  }
+  diffPiece(a, [pa, aHi], b, [pb, bHi], out, depth - 1);
+}
+
+/** Appends `run` to `out`, joined to the last run when the two touch. */
+function pushRun(out: Run[], run: Run) {
+  const last = out[out.length - 1];
+  if (last && last[1] === run[0] && last[3] === run[2]) {
+    last[1] = run[1];
+    last[3] = run[3];
+  } else {
+    out.push(run);
+  }
+}
+
+/**
+ * The tokens found exactly once in `a[aLo, aHi)` and once in
+ * `b[bLo, bHi)`, as `[i, j]` index pairs: the longest chain of them in the
+ * same order in both (patience sorting, `O(k log k)`), so none crosses
+ * another.
+ */
+function uniqueAnchors(a: string[], aLo: number, aHi: number, b: string[], bLo: number, bHi: number): [number, number][] {
+  const once = (t: string[], lo: number, hi: number) => {
+    const seen = new Map<string, number>();
+    for (let i = lo; i < hi; i++) seen.set(t[i], seen.has(t[i]) ? -1 : i);
+    return seen;
+  };
+  const inA = once(a, aLo, aHi);
+  const inB = once(b, bLo, bHi);
+  const pairs: [number, number][] = [];
+  for (const [t, i] of inA) {
+    const j = inB.get(t);
+    if (i >= 0 && j !== undefined && j >= 0) pairs.push([i, j]);
+  }
+  pairs.sort((p, q) => p[0] - q[0]);
+  // Patience sorting on `j`: `tops[h]` ends the best chain of length h + 1.
+  const tops: number[] = [];
+  const back = new Int32Array(pairs.length).fill(-1);
+  for (let p = 0; p < pairs.length; p++) {
+    let lo = 0;
+    let hi = tops.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (pairs[tops[mid]][1] < pairs[p][1]) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo > 0) back[p] = tops[lo - 1];
+    tops[lo] = p;
+  }
+  const chain: [number, number][] = [];
+  for (let p = tops.length ? tops[tops.length - 1] : -1; p >= 0; p = back[p]) chain.push(pairs[p]);
+  return chain.reverse();
+}
+
+/**
  * The runs of `a` and `b` that differ, as `[aFrom, aTo, bFrom, bTo]`
  * token ranges in order, by Myers' shortest edit script: `null` when more
  * than `limit` tokens must be added or removed. Each step keeps the
  * furthest reach on every diagonal (a copy of at most `2 * limit + 3`
  * numbers), which is what walks the script back once both ends meet.
  */
-function changedRuns(a: string[], b: string[], limit: number): [number, number, number, number][] | null {
+function changedRuns(a: string[], b: string[], limit: number): Run[] | null {
   const n = a.length;
   const m = b.length;
   const most = Math.min(limit, n + m);
@@ -191,7 +295,7 @@ function changedRuns(a: string[], b: string[], limit: number): [number, number, 
   if (found < 0) return null;
   // Walk back from the end: each step is one token added or removed; the
   // diagonal before it is text both share.
-  const runs: [number, number, number, number][] = [];
+  const runs: Run[] = [];
   let x = n;
   let y = m;
   for (let d = found; d > 0; d--) {

@@ -44,6 +44,22 @@ describe("comment highlights", () => {
     expect(draftRange(e.get())).toEqual({ from: 3, to: 9 });
   });
 
+  it("keep the draft when far too much changed on both sides to compare word by word", () => {
+    const many = (p: string) => Array.from({ length: 300 }, (_, i) => `${p}${i}`).join(" ");
+    const before = `${many("a")} target ${many("c")}`;
+    const e = start(before);
+    const at = before.indexOf("target");
+    e.run({ effects: setDraftMark.of({ from: at, to: at + 6 }) });
+    const after = `${many("b")} target ${many("d")}`;
+    e.run({ changes: remoteChanges(before, after) });
+    expect(e.get().doc.toString()).toBe(after);
+    const now = after.indexOf("target");
+    expect(draftRange(e.get())).toEqual({ from: now, to: now + 6 });
+    // The same change with the words themselves gone takes the draft away.
+    e.run({ changes: remoteChanges(after, `${many("e")} ${many("f")}`) });
+    expect(draftRange(e.get())).toBeNull();
+  });
+
   it("follow their words while text is typed before and inside them", () => {
     const e = start("O gato dorme.");
     e.run({ effects: setCommentMarks.of({ marks: marksFor([thread("a", 2, 6)]), tracked: false }) });

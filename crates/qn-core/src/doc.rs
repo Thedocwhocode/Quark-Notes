@@ -31,6 +31,14 @@ pub struct NoteDoc {
     /// character standing in for it (see [`StandIn`]), so they are looked
     /// up in the note's past once, not on every reading.
     stand_ins: Mutex<HashMap<ID, StandIn>>,
+    /// Characters anchors point to that a reading found still there: they
+    /// need no shared look into the past ([`past_places`]) when the next
+    /// reading counts what it does not know yet.
+    seen_live: Mutex<HashSet<ID>>,
+    /// How many deleted characters readings have had to look up in the
+    /// note's past (no stand-in held them yet): what the stand-ins save is
+    /// counted, not timed (see [`NoteDoc::looked_back`]).
+    looked_back: std::sync::atomic::AtomicUsize,
 }
 
 /// Most stand-ins one note keeps; past this the cache starts again empty
@@ -57,6 +65,176 @@ struct StandIn {
     /// The version it was found at: it holds for versions that include
     /// it, where the character is deleted too (a deletion is for good).
     since: VersionVector,
+}
+
+/// Fewer characters than this to place for the first time are looked up
+/// in the note's past one by one (Loro's cursor fallback): the shared look
+/// ([`past_places`]) costs about three passes over the history, one each
+/// costs the history since its deletion.
+const SHARED_PAST_MIN: usize = 4;
+
+/// Where the characters `gone` (deleted at `doc`'s version, the text in
+/// root container `body`) stood, as Unicode offsets into that text, found
+/// together: the history is read once to learn when each was written and
+/// deleted; the note is opened at the fewest versions where they all still
+/// stand (in Lamport order, any first part of the history is a version),
+/// each found there, and the change from that version to `doc`'s carries
+/// them forward, landing where the deleted stretch was. A character this
+/// cannot place for certain (written and deleted in one change, or with
+/// text written right where it was deleted, which only the note's own
+/// order settles) is left out, for Loro to look up alone.
+///
+/// Analogy: rather than opening the city archives once per demolished
+/// house, open the plans of the year before the demolitions began, mark
+/// every house there, then follow one list of the changes since.
+fn past_places(doc: &LoroDoc, body: &ContainerID, gone: &[ID]) -> HashMap<ID, usize> {
+    use loro::json::{JsonOpContent, TextOp};
+    let mut out = HashMap::new();
+    if gone.len() < SHARED_PAST_MIN {
+        return out;
+    }
+    let Ok(json) = doc
+        .export_json_updates_without_peer_compression(&VersionVector::default(), &doc.oplog_vv())
+    else {
+        return out;
+    };
+    let mut changes: Vec<_> = json.changes.iter().collect();
+    changes.sort_by_key(|c| (c.lamport, c.id.peer));
+    let index: HashMap<ID, usize> = changes.iter().enumerate().map(|(i, c)| (c.id, i)).collect();
+    // The first change that deletes each of `gone`.
+    let mut by_peer: HashMap<u64, Vec<i32>> = HashMap::new();
+    for id in gone {
+        by_peer.entry(id.peer).or_default().push(id.counter);
+    }
+    for counters in by_peer.values_mut() {
+        counters.sort_unstable();
+    }
+    let mut deleted_in: HashMap<ID, usize> = HashMap::new();
+    for (i, change) in changes.iter().enumerate() {
+        for op in change.ops.iter().filter(|op| &op.container == body) {
+            let JsonOpContent::Text(TextOp::Delete { len, start_id, .. }) = &op.content else {
+                continue;
+            };
+            let Some(counters) = by_peer.get(&start_id.peer) else {
+                continue;
+            };
+            let end = start_id.counter.saturating_add(len.unsigned_abs() as i32);
+            let first = counters.partition_point(|&c| c < start_id.counter);
+            for &c in counters[first..].iter().take_while(|&&c| c < end) {
+                deleted_in.entry(ID::new(start_id.peer, c)).or_insert(i);
+            }
+        }
+    }
+    // Each character stands in the versions `written..deleted`; the fewest
+    // versions that hold them all are picked, latest end first (interval
+    // stabbing).
+    let mut spans: Vec<(usize, usize, ID)> = gone
+        .iter()
+        .filter_map(|id| {
+            let written = *index.get(&doc.get_change(*id)?.id)?;
+            let deleted = *deleted_in.get(id)?;
+            // `then_some` would compute `deleted - 1` even when nothing
+            // stood before the deletion (deleted 0): checked first.
+            if deleted > written {
+                Some((written, deleted - 1, *id))
+            } else {
+                None
+            }
+        })
+        .collect();
+    spans.sort_by_key(|s| s.1);
+    let mut groups: Vec<(usize, Vec<ID>)> = Vec::new();
+    for (written, last, id) in spans {
+        match groups.last_mut() {
+            Some((at, ids)) if written <= *at => ids.push(id),
+            _ => groups.push((last, vec![id])),
+        }
+    }
+    let target = doc.oplog_frontiers();
+    let mut vv = VersionVector::default();
+    let mut upto = 0;
+    for (at, ids) in groups {
+        while upto <= at {
+            let id = changes[upto].id;
+            if let Some(meta) = doc.get_change(id) {
+                vv.extend_to_include_last_id(ID::new(id.peer, id.counter + meta.len as i32 - 1));
+            }
+            upto += 1;
+        }
+        // One character alone costs Loro no more than this would.
+        if ids.len() < 2 {
+            continue;
+        }
+        let then = doc.vv_to_frontiers(&vv);
+        out.extend(carried_forward(doc, body, &then, &target, &ids));
+    }
+    out
+}
+
+/// [`past_places`] for the characters `ids`, all standing at version
+/// `then` and deleted by `target` (a later version of `doc`): where each
+/// stood, in `target`'s text, when that is certain.
+fn carried_forward(
+    doc: &LoroDoc,
+    body: &ContainerID,
+    then: &Frontiers,
+    target: &Frontiers,
+    ids: &[ID],
+) -> Vec<(ID, usize)> {
+    use loro::TextDelta;
+    let Ok(old) = doc.fork_at(then) else {
+        return Vec::new();
+    };
+    let text = old.get_text(body.clone());
+    let mut at: Vec<(usize, ID)> = ids
+        .iter()
+        .filter_map(|id| {
+            let cursor = loro::cursor::Cursor::new(Some(*id), body.clone(), Side::Middle, 0);
+            let pos = old.get_cursor_pos(&cursor).ok()?.current.pos;
+            let here = text.get_cursor(pos, Side::Middle).and_then(|c| c.id) == Some(*id);
+            here.then_some((pos, *id))
+        })
+        .collect();
+    at.sort_unstable();
+    let Ok(diff) = doc.diff(then, target) else {
+        return Vec::new();
+    };
+    let Some(deltas) = diff.iter().find_map(|(c, d)| match d {
+        loro::event::Diff::Text(t) if c == body => Some(t),
+        _ => None,
+    }) else {
+        return Vec::new();
+    };
+    let inserts = |i: usize| matches!(deltas.get(i), Some(TextDelta::Insert { .. }));
+    let mut out = Vec::new();
+    let (mut old_pos, mut new_pos, mut next) = (0, 0, 0);
+    for (i, delta) in deltas.iter().enumerate() {
+        match delta {
+            TextDelta::Retain { retain, .. } => {
+                old_pos += retain;
+                new_pos += retain;
+            }
+            TextDelta::Insert { insert, .. } => new_pos += insert.chars().count(),
+            TextDelta::Delete { delete } => {
+                let end = old_pos + delete;
+                // Text written right where these were deleted: which side
+                // of it they stood on is the note's own order to say.
+                let certain = !(i > 0 && inserts(i - 1)) && !inserts(i + 1);
+                while next < at.len() && at[next].0 < end {
+                    if at[next].0 >= old_pos && certain {
+                        out.push((at[next].1, new_pos));
+                    }
+                    next += 1;
+                }
+                old_pos = end;
+            }
+        }
+        // Characters passed over by a retain were not deleted after all.
+        while next < at.len() && at[next].0 < old_pos {
+            next += 1;
+        }
+    }
+    out
 }
 
 /// The most a note's update may hold here to go to the sync server as
@@ -126,6 +304,34 @@ fn shown_content(doc: &LoroDoc) -> Vec<(String, LoroValue)> {
         .collect();
     out.sort_by(|a, b| a.0.cmp(&b.0));
     out
+}
+
+/// Whether `id` is the root map `elements` (a canvas's elements, a text
+/// note's comments).
+fn is_elements(id: &ContainerID) -> bool {
+    matches!(id, ContainerID::Root { name, .. } if name.as_str() == "elements")
+}
+
+/// `shown` ([`shown_content`]) with the `elements` keys in `hidden` left
+/// out: what a scrub that forgets them must still match.
+fn without(
+    mut shown: Vec<(String, LoroValue)>,
+    hidden: &HashSet<String>,
+) -> Vec<(String, LoroValue)> {
+    if hidden.is_empty() {
+        return shown;
+    }
+    for (root, value) in shown.iter_mut() {
+        if let (true, LoroValue::Map(map)) = (root == "elements", &*value) {
+            let kept: HashMap<String, LoroValue> = map
+                .iter()
+                .filter(|(k, _)| !hidden.contains(k.as_str()))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            *value = LoroValue::Map(kept.into());
+        }
+    }
+    shown
 }
 
 /// What stands in the history for a character the note no longer shows:
@@ -257,6 +463,8 @@ impl NoteDoc {
         Ok(Self {
             doc,
             stand_ins: Mutex::default(),
+            seen_live: Mutex::default(),
+            looked_back: Default::default(),
         })
     }
 
@@ -450,20 +658,24 @@ impl NoteDoc {
     /// note saying "line 12": whatever is added above, the flags stay on
     /// the same letters.
     pub fn anchor(&self, base: &str, from: usize, to: usize) -> Result<(Anchor, String)> {
-        let mut one = self.anchors(base, &[(from, to)])?;
+        let mut one = self.anchors(base, &[(from, to, None)])?;
         Ok(one.remove(0))
     }
 
     /// [`anchor`](Self::anchor) for several stretches at once, read in the
     /// same text: the note is forked at `base` once for all of them.
     ///
+    /// Each stretch may come with the words the editor showed there.
     /// Refuses a stretch of an older version holding words the note has
     /// forgotten since ("Forget earlier versions" leaves a blank in their
-    /// place, see [`blank`]): the blank would be kept as the words.
+    /// place, see [`blank`]): the blank would be kept as the words. A
+    /// deleted character that reads as a blank is taken for one, unless
+    /// the editor showed that same character there: a real U+FFFD deleted
+    /// since, not a forgotten word.
     pub fn anchors(
         &self,
         base: &str,
-        stretches: &[(usize, usize)],
+        stretches: &[(usize, usize, Option<&str>)],
     ) -> Result<Vec<(Anchor, String)>> {
         let fork = self.fork_unless_current(base)?;
         let text = fork.as_ref().unwrap_or(&self.doc).get_text("body");
@@ -478,7 +690,7 @@ impl NoteDoc {
         let mut shown: Option<HashSet<ID>> = None;
         stretches
             .iter()
-            .map(|&(from, to)| {
+            .map(|&(from, to, seen)| {
                 if from >= to || to > len {
                     return Err(CoreError::Invalid(format!(
                         "stretch {from}..{to} outside text of length {len}"
@@ -498,10 +710,15 @@ impl NoteDoc {
                 // A deleted character of an older version that still reads
                 // as itself was not forgotten; a blank there may stand for
                 // one that was (the note's own text never holds a blank of
-                // a scrub: only deleted characters are blanked).
+                // a scrub: only deleted characters are blanked), unless the
+                // editor showed that very character there.
                 if fork.is_some() {
+                    let seen: Option<Vec<char>> = seen
+                        .map(|s| s.chars().collect())
+                        .filter(|s: &Vec<char>| s.len() == quote.chars().count());
                     for (i, c) in quote.chars().enumerate() {
-                        if c != blank(c) {
+                        let shown_so = seen.as_ref().is_some_and(|s| s[i] == c);
+                        if c != blank(c) || shown_so {
                             continue;
                         }
                         let now = shown.get_or_insert_with(|| shown_chars(&self.doc, &text.id()));
@@ -537,6 +754,14 @@ impl NoteDoc {
             .map_err(crdt)
     }
 
+    /// How many deleted characters [`NoteDoc::anchored_at`] has looked up
+    /// in the note's past so far: a second reading that finds them all
+    /// held by stand-ins adds none.
+    #[cfg(test)]
+    pub(crate) fn looked_back(&self) -> usize {
+        self.looked_back.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// Where each of `anchors` falls in the text as it was at version
     /// `base` (the one the editor shows), as UTF-16 offsets: from its first
     /// character to just after its last. When those characters were
@@ -561,9 +786,46 @@ impl NoteDoc {
             .stand_ins
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Many characters this note has not placed yet (its first reading,
+        // or many words deleted at once): the deleted ones among them are
+        // looked up in the past together, once, rather than one by one.
+        let past = {
+            let mut seen_live = self
+                .seen_live
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut unknown: Vec<ID> = anchors
+                .iter()
+                .flat_map(|a| [a.first, a.last])
+                .filter(|id| {
+                    known.includes_id(*id)
+                        && !seen_live.contains(id)
+                        && !stand_ins
+                            .get(id)
+                            .is_some_and(|s| known.includes_vv(&s.since))
+                })
+                .collect();
+            unknown.sort();
+            unknown.dedup();
+            if unknown.len() < SHARED_PAST_MIN {
+                HashMap::new()
+            } else {
+                let shown = shown_chars(doc, &body);
+                if seen_live.len() >= MAX_STAND_INS {
+                    seen_live.clear();
+                }
+                let (live, gone): (Vec<ID>, Vec<ID>) =
+                    unknown.into_iter().partition(|id| shown.contains(id));
+                seen_live.extend(live);
+                past_places(doc, &body, &gone)
+            }
+        };
         // Where a character stands at `base` (or where it stood, when it
         // was deleted: Loro looks that up in the note's past, slowly).
         let pos_of = |id: ID| {
+            if let Some(&pos) = past.get(&id) {
+                return Some(pos);
+            }
             let cursor = loro::cursor::Cursor::new(Some(id), body.clone(), Side::Middle, 0);
             Some(doc.get_cursor_pos(&cursor).ok()?.current.pos)
         };
@@ -603,6 +865,8 @@ impl NoteDoc {
                 }
             };
             if !here {
+                self.looked_back
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 if stand_ins.len() >= MAX_STAND_INS {
                     stand_ins.clear();
                 }
@@ -742,13 +1006,27 @@ impl NoteDoc {
     /// shown becomes null. Fails, handing on nothing, if the clean history
     /// would show anything else or lack a change.
     pub fn scrubbed(&self, unsent: &[Vec<u8>]) -> Result<(Vec<u8>, Vec<Vec<u8>>)> {
-        let clean = self.scrubbed_doc()?;
+        self.scrubbed_hiding(unsent, &HashSet::new())
+    }
+
+    /// [`NoteDoc::scrubbed`], with the values of the `elements` keys in
+    /// `hidden` forgotten too though the map still holds them: entries the
+    /// note never shows and this copy may not remove (a note we may only
+    /// read; see `Workspace::comment_orphan_keys`). This copy then reads
+    /// them as empty, which shows nothing new, so the clean history must
+    /// match the note everywhere else.
+    pub fn scrubbed_hiding(
+        &self,
+        unsent: &[Vec<u8>],
+        hidden: &HashSet<String>,
+    ) -> Result<(Vec<u8>, Vec<Vec<u8>>)> {
+        let clean = self.scrubbed_doc(hidden)?;
         let snapshot = clean.export(ExportMode::Snapshot).map_err(crdt)?;
         Ok((snapshot, same_changes(&clean, unsent)?))
     }
 
-    /// [`NoteDoc::scrubbed`]'s clean history, as a document of its own.
-    fn scrubbed_doc(&self) -> Result<LoroDoc> {
+    /// [`NoteDoc::scrubbed_hiding`]'s clean history, as a document of its own.
+    fn scrubbed_doc(&self, hidden: &HashSet<String>) -> Result<LoroDoc> {
         use loro::json::{JsonOp, JsonOpContent, MapOp, TextOp};
         // Without peer compression every change names its peer, so a
         // character's id is the change's peer and the op's counter plus
@@ -796,7 +1074,7 @@ impl NoteDoc {
                         // A root map is never deleted.
                         let still =
                             matches!(map.get(key), Some(ValueOrContainer::Value(v)) if v == *value);
-                        if !still {
+                        if !still || (is_elements(container) && hidden.contains(key.as_str())) {
                             *value = LoroValue::Null;
                         }
                     }
@@ -807,7 +1085,8 @@ impl NoteDoc {
         let clean = LoroDoc::new();
         clean.import_json_updates(json).map_err(crdt)?;
         // Never hand on a note that shows anything else, or lacks a change.
-        if clean.oplog_vv() != self.version() || shown_content(&clean) != shown_content(&self.doc) {
+        let shown = |d: &LoroDoc| without(shown_content(d), hidden);
+        if clean.oplog_vv() != self.version() || shown(&clean) != shown(&self.doc) {
             return Err(CoreError::Crdt(
                 "the scrubbed note does not match the note".into(),
             ));
@@ -861,6 +1140,74 @@ mod tests {
             a.import(&theirs).unwrap();
         }
         a
+    }
+
+    /// Characters deleted on two devices, in edits made apart and merged:
+    /// those found together in the past land just where Loro, looking up
+    /// each alone, puts them.
+    #[test]
+    fn deleted_characters_found_together_land_where_loro_puts_them() {
+        for seed in [5u64, 11, 23, 42, 77, 101, 313, 999] {
+            found_together_as_loro_finds_them(seed);
+        }
+    }
+
+    /// [`deleted_characters_found_together_land_where_loro_puts_them`]
+    /// for one run of edits, drawn from `seed`.
+    fn found_together_as_loro_finds_them(mut seed: u64) {
+        let (a, b) = (NoteDoc::new(1).unwrap(), NoteDoc::new(2).unwrap());
+        let words: Vec<String> = (0..60).map(|i| format!("w{i:02}")).collect();
+        b.import(&a.set_text(&words.join(" ")).unwrap().unwrap())
+            .unwrap();
+        let body = a.doc.get_text("body").id();
+        let first = shown_chars(&a.doc, &body);
+        let mut rand = |n: usize| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % n.max(1)
+        };
+        for round in 0..40 {
+            let doc = if round % 3 == 0 { &b } else { &a };
+            let len = doc.doc.get_text("body").len_utf16();
+            let from = rand(len);
+            let to = (from + 1 + rand(6)).min(len);
+            // Plain deletions, and now and then text typed in their place.
+            let insert = if rand(4) == 0 {
+                "novo".to_owned()
+            } else {
+                String::new()
+            };
+            doc.apply_edits(&[TextEdit { from, to, insert }]).unwrap();
+            if round % 5 == 4 {
+                b.import(&a.export_all().unwrap()).unwrap();
+                a.import(&b.export_all().unwrap()).unwrap();
+            }
+        }
+        a.import(&b.export_all().unwrap()).unwrap();
+        let now = shown_chars(&a.doc, &body);
+        let gone: Vec<ID> = first
+            .iter()
+            .filter(|id| !now.contains(id))
+            .copied()
+            .collect();
+        let found = past_places(&a.doc, &body, &gone);
+        // Most are found together; those with text typed where they were
+        // deleted are left to Loro.
+        assert!(
+            found.len() * 3 > gone.len(),
+            "{} of {}",
+            found.len(),
+            gone.len()
+        );
+        for (id, pos) in found {
+            let cursor = loro::cursor::Cursor::new(Some(id), body.clone(), Side::Middle, 0);
+            assert_eq!(
+                pos,
+                a.doc.get_cursor_pos(&cursor).unwrap().current.pos,
+                "{id:?}"
+            );
+        }
     }
 
     /// A history larger than one update goes in several, each within the
