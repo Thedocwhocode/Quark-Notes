@@ -722,7 +722,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         }
         onReferenceMade={() => void loadNotesRef.current()}
         tasksVersion={listVersion}
-        onOpenNote={(id, trashed) => void openFromAll(id, trashed)}
+        onOpenNote={(id) => void openLinked(id)}
         attach={
           <>
             <CoverButton noteId={n.id} readOnly={!!readOnly[n.id]} onChanged={coversChanged} />
@@ -768,10 +768,20 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
     }
   }
 
+  // Opens a linked note where it is now. The titles a link shows may be
+  // older than a trash or a restore made on another device, so the vault
+  // is asked again when the link is opened: a note in the trash opens from
+  // there, any other from all notes (also when the question fails).
+  function openLinked(id: string): Promise<boolean> {
+    return api.noteLinkTitles([id]).then(
+      ([found]) => openFromAll(id, found?.trashed ?? false),
+      () => openFromAll(id),
+    );
+  }
+
   // Opens note `id` from all notes (or from the trash, for a `trashed`
-  // one: a link can point to a note that was trashed since); true when it
-  // opened. Picking another note or place meanwhile wins (the answer is
-  // then false).
+  // one); true when it opened. Picking another note or place meanwhile
+  // wins (the answer is then false).
   function openFromAll(id: string, trashed = false): Promise<boolean> {
     const all: Place = trashed ? { kind: "trash" } : { kind: "all" };
     const was = selectedRef.current;

@@ -64,21 +64,15 @@ export function linkLabel(title: LinkTitle, untitled: string, missing: string): 
  */
 export function linkTitleCache(lookup: (ids: string[]) => Promise<NoteSummary[]>) {
   const known = new Map<string, LinkTitle>();
-  // The linked notes read as being in the trash (they open from there).
-  const trashed = new Set<string>();
   // Goes up at each `forget`: a lookup asked before it answers for an older
   // state of the vault, so its titles are returned but never kept.
   let generation = 0;
   const keep = (note: NoteSummary) => {
     known.set(note.id, note.title);
-    if (note.trashed) trashed.add(note.id);
-    else trashed.delete(note.id);
   };
   return {
     /** The title already read for `id`, or undefined when it was not asked yet. */
     get: (id: string): LinkTitle | undefined => known.get(id),
-    /** Whether the linked note `id` was read as being in the trash. */
-    isTrashed: (id: string): boolean => trashed.has(id),
     /** Reads the titles of `ids` not read yet (in batches the vault accepts) and returns all of them. */
     async titles(ids: string[]): Promise<Map<string, LinkTitle>> {
       const asked = generation;
@@ -106,7 +100,6 @@ export function linkTitleCache(lookup: (ids: string[]) => Promise<NoteSummary[]>
     /** Forgets every title, so the next read asks the vault again. */
     forget: () => {
       known.clear();
-      trashed.clear();
       generation += 1;
     },
   };

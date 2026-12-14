@@ -104,10 +104,10 @@ export interface DocEditorProps {
   /**
    * Opens another note by its id. With it, the toolbar has "Conferir
    * referências", whose results open the cited references' notes, and a
-   * `[[` link's title opens the note it points to (`trashed` when that
-   * note was read as being in the trash, so it opens from there).
+   * `[[` link's title opens the note it points to (the workspace asks
+   * where that note is when the link is opened, in the trash or not).
    */
-  onOpenNote?: (id: string, trashed?: boolean) => void;
+  onOpenNote?: (id: string) => void;
 }
 
 /** The editor's own phrases, swapped in place when the language changes. */
@@ -280,7 +280,7 @@ export function DocEditor({
             commentMarks,
             noteLinks({
               titles: linkTitles,
-              open: (id) => openRef.current?.(id, linkTitles.isTrashed(id)),
+              open: (id) => openRef.current?.(id),
               t: (key, vars) => i18nRef.current.t(key, vars),
             }),
             autocompletion({
@@ -582,7 +582,7 @@ export function DocEditor({
                 titles: linkTitles,
                 missing: t("editor:link_missing"),
                 untitled: t("editor:link_untitled"),
-                open: onOpenNote && ((id) => onOpenNote(id, linkTitles.isTrashed(id))),
+                open: onOpenNote,
                 round: linkRound,
               }}
             />

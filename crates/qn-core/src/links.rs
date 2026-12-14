@@ -71,43 +71,124 @@ pub fn is_note_id(s: &str) -> bool {
         })
 }
 
-/// `text` with every link outside code replaced by `title(id)`, or by
-/// `missing` when the vault has no such note: what an export and the
-/// notes list show in place of the ids. A link written inside code (a
-/// fenced block, or an inline span between backticks on one line) is an
-/// example of the syntax and stays as written, as the preview shows it.
+/// `text` with every link outside code and math replaced by `title(id)`,
+/// or by `missing` when the vault has no such note: what an export and
+/// the notes list show in place of the ids. A link written inside code (a
+/// fenced block, or an inline span between backticks) or inside a formula
+/// (`$ … $`) is part of that code or formula and stays as written, as the
+/// preview shows it.
+///
+/// Inline spans are read as the engine reads them (engine/qd-engine/src/
+/// inline.rs): within one block of text, so a span may go on to the next
+/// line of a paragraph or list item but never past a blank line, a heading
+/// or a table row. Analogy: quotation marks in a paragraph; an unclosed
+/// one at the paragraph's end quotes nothing in the next.
 pub fn with_titles(text: &str, title: impl Fn(&str) -> Option<String>, missing: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut fences = crate::fences::Fences::default();
+    // The prose lines of the block being read, titled once it ends.
+    let mut block = String::new();
     for line in text.split_inclusive('\n') {
-        if fences.prose(line) {
+        let prose = fences.prose(line);
+        let lead = line.trim_start();
+        if prose && !lead.is_empty() && !starts_block(lead) {
+            block.push_str(line);
+            continue;
+        }
+        titles_outside_spans(&block, &title, missing, &mut out);
+        block.clear();
+        if !prose {
+            out.push_str(line);
+        } else if lead.starts_with('#') || lead.starts_with('|') {
+            // A heading or a table row is a block of one line.
             titles_outside_spans(line, &title, missing, &mut out);
         } else {
-            out.push_str(line);
+            // A blank line, or a list item that starts a block of its own.
+            block.push_str(line);
         }
     }
+    titles_outside_spans(&block, &title, missing, &mut out);
     out
 }
 
-/// Writes `line` to `out` with its links titled, leaving each inline code
-/// span (a run of backticks up to the next run of the same length) as it
-/// is. A run with no closer on the line is plain text.
+/// Whether a line (without its indent) starts a block of its own: a
+/// heading, a table row or a list item.
+fn starts_block(lead: &str) -> bool {
+    if lead.starts_with('#') || lead.starts_with('|') {
+        return true;
+    }
+    if ["- ", "* ", "+ "].iter().any(|m| lead.starts_with(m)) {
+        return true;
+    }
+    let digits = lead.bytes().take_while(u8::is_ascii_digit).count();
+    digits > 0 && (lead[digits..].starts_with(". ") || lead[digits..].starts_with(") "))
+}
+
+/// Writes `text` (one block) to `out` with its links titled, leaving each
+/// inline code span (a run of backticks up to the next run of the same
+/// length) and each formula (`$ … $`) as it is. A backslash makes the mark
+/// after it a character, and a run or a `$` with no closer is plain text.
 fn titles_outside_spans(
-    line: &str,
+    text: &str,
     title: &dyn Fn(&str) -> Option<String>,
     missing: &str,
     out: &mut String,
 ) {
-    let mut rest = line;
-    while let Some(at) = rest.find('`') {
-        titles_in(&rest[..at], title, missing, out);
-        let run = rest[at..].bytes().take_while(|b| *b == b'`').count();
-        let after = &rest[at + run..];
-        let end = closing_run(after, run).map_or(run, |close| run + close);
-        out.push_str(&rest[at..at + end]);
-        rest = &rest[at + end..];
+    let b = text.as_bytes();
+    // `from` is where the text not yet written starts.
+    let (mut i, mut from) = (0, 0);
+    while i < b.len() {
+        let (span_end, step) = match b[i] {
+            b'\\' if b.get(i + 1).is_some_and(u8::is_ascii_punctuation) => (None, 2),
+            b'`' => {
+                let run = b[i..].iter().take_while(|c| **c == b'`').count();
+                let end = closing_run(&text[i + run..], run).map(|close| i + run + close);
+                (end, run)
+            }
+            b'$' => (math_end(text, i), 1),
+            _ => (None, 1),
+        };
+        match span_end {
+            Some(end) => {
+                titles_in(&text[from..i], title, missing, out);
+                out.push_str(&text[i..end]);
+                i = end;
+                from = end;
+            }
+            None => i += step,
+        }
     }
-    titles_in(rest, title, missing, out);
+    titles_in(&text[from..], title, missing, out);
+}
+
+/// Where the formula opened by the `$` at `i` ends (just past its closing
+/// `$`), if one opens there. As the engine reads it: the `$` starts a word
+/// and is followed by a space or a tab; the closing one follows a space or
+/// a tab and is followed by a space, a punctuation mark or the end; and a
+/// formula with nothing in it is no formula ("custa $5" is money).
+fn math_end(s: &str, i: usize) -> Option<usize> {
+    let b = s.as_bytes();
+    let starts_word = s[..i]
+        .chars()
+        .next_back()
+        .is_none_or(|c| c.is_whitespace() || matches!(c, '(' | '[' | '"' | '\'' | '{' | '“'));
+    if !starts_word || !matches!(b.get(i + 1), Some(b' ' | b'\t')) {
+        return None;
+    }
+    let mut j = i + 2;
+    while j < b.len() {
+        let closes = b[j] == b'$'
+            && matches!(b[j - 1], b' ' | b'\t')
+            && s[j + 1..]
+                .chars()
+                .next()
+                .is_none_or(|c| c.is_whitespace() || c.is_ascii_punctuation());
+        if closes {
+            return (!s[i + 1..j].trim().is_empty()).then_some(j + 1);
+        }
+        j += 1;
+    }
+    None
 }
 
 /// Where the first run of exactly `n` backticks in `s` ends, if any.
@@ -187,12 +268,6 @@ fn title_key(title: &str) -> String {
 }
 
 impl Workspace {
-    /// Indexes the links of note `id`, found in `text` (what its search
-    /// text holds): what it points to now replaces what it pointed to.
-    pub(crate) fn index_links(&self, id: &str, text: &str) -> Result<()> {
-        Ok(self.store.set_links(id, FROM_TEXT, &link_targets(text))?)
-    }
-
     /// The notes among `ids` this vault holds as notes (in or out of the
     /// trash), each with its current title, in the order asked. An id it
     /// does not hold (a note shared with us links to one of the sender's),
@@ -278,21 +353,12 @@ impl Workspace {
     }
 
     /// `text` with each link written as the title of the note it points to
-    /// (in or out of the trash), or as "nota indisponível": what the notes
-    /// list reads. Plain text: the title's characters as they are.
+    /// (in or out of the trash), or as "nota indisponível". The text is
+    /// read again as Quarkdown, by a manuscript's exports (PDF, Word, word
+    /// counts) and by the notes list's title and excerpt, so each title is
+    /// escaped: its characters stay characters ("*importante*", ".csv")
+    /// and never become emphasis or a call.
     pub(crate) fn titled_links(&self, text: String) -> String {
-        self.titles_for(text, false)
-    }
-
-    /// [`Self::titled_links`] for text that is read again as Quarkdown (a
-    /// manuscript's exports, PDF and word counts): each title is escaped,
-    /// so its characters stay characters and never become markup.
-    pub(crate) fn titled_links_markup(&self, text: String) -> String {
-        self.titles_for(text, true)
-    }
-
-    /// The links of `text` written as titles, escaped as markup or not.
-    fn titles_for(&self, text: String, markup: bool) -> String {
         if !text.contains(LINK_OPEN) {
             return text;
         }
@@ -301,35 +367,29 @@ impl Workspace {
                 .note(id)
                 .ok()
                 .filter(|row| row.kind.is_note())
-                .map(|row| {
-                    if markup {
-                        escape_markup(&row.title)
-                    } else {
-                        row.title
-                    }
-                })
+                .map(|row| escape_markup(&row.title))
         };
         with_titles(&text, title, MISSING)
     }
 
     /// The title note `row` goes by in an invite: worked out from its own
-    /// text with every link read as "nota indisponível", never as the title
-    /// of the note it points to, which the person invited may not be given
-    /// (the list here shows the linked titles; see `Workspace::summarize`).
+    /// document with every link read as "nota indisponível", never as the
+    /// title of the note it points to, which the person invited may not be
+    /// given (the list here shows the linked titles; see
+    /// `Workspace::summarize`). Read from the document itself, not from the
+    /// search text or the stored title, so a note whose index or title was
+    /// not rewritten after a change still never hands out a linked title.
     /// The person's device writes the titles of the notes it has once the
     /// text arrives.
     pub(crate) fn share_title(&self, row: &NoteRow) -> Result<String> {
         if row.kind != NoteKind::Doc {
             return Ok(row.title.clone());
         }
-        // The search text of a text note is its text as written.
-        let texts = self.store.indexed_texts(std::slice::from_ref(&row.id))?;
-        match texts.into_iter().next() {
-            Some((_, _, body)) if body.contains(LINK_OPEN) => {
-                Ok(crate::workspace::title_and_excerpt(&with_titles(&body, |_| None, MISSING)).0)
-            }
-            _ => Ok(row.title.clone()),
-        }
+        let body = match self.docs.get(&row.id) {
+            Some(doc) => doc.text(),
+            None => self.load_doc(&row.id)?.text(),
+        };
+        Ok(crate::workspace::title_and_excerpt(&with_titles(&body, |_| None, MISSING)).0)
     }
 
     /// Indexes the links of every note stored before links existed, once,
@@ -479,6 +539,38 @@ mod tests {
     }
 
     #[test]
+    fn a_linking_note_that_cannot_be_rewritten_stays_as_it_was() {
+        let (_d, mut w) = ws();
+        let target = note(&mut w, "# Método\n");
+        let src = note(&mut w, &format!("# Plano\nVer [[qn:{target}]] amanhã."));
+        // Its links cannot be written now: the rewrite after the rename
+        // fails half way, after the row and the search entry.
+        w.store
+            .run_sql_for_tests(&format!(
+                "CREATE TEMP TRIGGER fail_links BEFORE INSERT ON note_links \
+                 WHEN NEW.src = '{src}' BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;"
+            ))
+            .unwrap();
+        w.set_note_text(&target, "# Métodos mistos\n").unwrap();
+        // The rename is kept; the linking note keeps its old row, its
+        // search entry and its links, all of one piece.
+        assert_eq!(w.store.note(&target).unwrap().title, "Métodos mistos");
+        assert_eq!(w.store.note(&src).unwrap().excerpt, "Ver Método amanhã.");
+        assert!(w.search("amanhã").unwrap().iter().any(|h| h.note.id == src));
+        assert_eq!(w.store.links_to(&target).unwrap(), vec![src.clone()]);
+        // Its next change writes it whole.
+        w.store
+            .run_sql_for_tests("DROP TRIGGER fail_links")
+            .unwrap();
+        w.set_note_text(&src, &format!("# Plano\nVer [[qn:{target}]] hoje."))
+            .unwrap();
+        assert_eq!(
+            w.store.note(&src).unwrap().excerpt,
+            "Ver Métodos mistos hoje."
+        );
+    }
+
+    #[test]
     fn a_title_is_found_however_it_is_spaced_or_cased() {
         let (_d, mut w) = ws();
         let a = note(&mut w, "# Revisão  Sistemática\n");
@@ -507,6 +599,26 @@ mod tests {
         // A note without links goes by its title as it is.
         let plain = w.store.note(&private).unwrap();
         assert_eq!(w.share_title(&plain).unwrap(), "Diagnóstico reservado");
+    }
+
+    #[test]
+    fn an_invite_reads_the_note_itself_when_its_index_is_gone() {
+        let (_d, mut w) = ws();
+        let private = note(&mut w, "# Diagnóstico reservado\n");
+        let src = note(
+            &mut w,
+            &format!("# Sobre {LINK_OPEN}{private}{LINK_CLOSE}\ntexto"),
+        );
+        // A write that never reached the search text, and a stored title
+        // that still names the linked note: neither is what the invite
+        // reads, from this device's memory or from the disk.
+        w.store.unindex(&src).unwrap();
+        let mut row = w.store.note(&src).unwrap();
+        row.title = "Sobre Diagnóstico reservado".into();
+        w.store.put_note(&row).unwrap();
+        assert_eq!(w.share_title(&row).unwrap(), format!("Sobre {MISSING}"));
+        w.docs.clear();
+        assert_eq!(w.share_title(&row).unwrap(), format!("Sobre {MISSING}"));
     }
 
     #[test]
@@ -641,11 +753,50 @@ mod tests {
                 "# Seção\nComo em \\*importante\\* \\[ver\\], escrito `{link}`.\n```\n{link}\n```\n"
             )
         );
-        // The notes list keeps the title's own characters.
+        // The notes list reads the title's own characters, never markup.
+        let listed = note(&mut w, &format!("# Lista\n{link} e `{link}`\n"));
+        let row = w.store.note(&listed).unwrap();
+        assert_eq!(row.excerpt, format!("*importante* [ver] e {link}"));
+    }
+
+    #[test]
+    fn a_linked_title_that_looks_like_markup_stays_in_the_excerpt() {
+        let (_d, mut w) = ws();
+        // A title opening with a dot would read as a block call, and its
+        // line would leave the excerpt; escaped, it stays as written.
+        let target = note(&mut w, "# .csv\n");
+        let source = note(&mut w, &format!("# Origem\n[[qn:{target}]]\n"));
+        let row = w.store.note(&source).unwrap();
+        assert_eq!(row.title, "Origem");
+        assert_eq!(row.excerpt, ".csv");
+        // A link in the title line reads as the title it points to.
+        let titled = note(&mut w, &format!("# [[qn:{target}]]\n"));
+        assert_eq!(w.store.note(&titled).unwrap().title, ".csv");
+    }
+
+    #[test]
+    fn a_formula_keeps_its_link_and_the_prose_around_it_is_titled() {
+        let title = |_: &str| Some("T".to_owned());
+        let l = format!("{LINK_OPEN}{A}{LINK_CLOSE}");
         assert_eq!(
-            w.titled_links(format!("{link} e `{link}`")),
-            format!("*importante* [ver] e `{link}`")
+            with_titles(&format!("{l} e $ x + {l} $, {l}"), title, "?"),
+            format!("T e $ x + {l} $, T")
         );
+        // Money is no formula, nor is an escaped dollar or an empty one.
+        assert_eq!(
+            with_titles(&format!("custa $5 {l} e $6"), title, "?"),
+            "custa $5 T e $6"
+        );
+        assert_eq!(with_titles(&format!("\\$ {l} $"), title, "?"), "\\$ T $");
+        assert_eq!(with_titles(&format!("$ $ {l}"), title, "?"), "$ $ T");
+        // A formula goes on to the next line of its paragraph, never past
+        // a blank line or into a heading.
+        assert_eq!(
+            with_titles(&format!("a $ x\n{l} $\n\n$ {l}\n# {l} $"), title, "?"),
+            format!("a $ x\n{l} $\n\n$ T\n# T $")
+        );
+        // An escaped backtick opens no code span.
+        assert_eq!(with_titles(&format!("\\` {l} `"), title, "?"), "\\` T `");
     }
 
     #[test]

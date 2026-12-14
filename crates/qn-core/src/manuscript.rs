@@ -956,7 +956,7 @@ impl Workspace {
                 (
                     SectionState::Ready,
                     row.title,
-                    Some(self.titled_links_markup(text)),
+                    Some(self.titled_links(text)),
                 )
             }
             Err(_) => (SectionState::Missing, row.title, None),

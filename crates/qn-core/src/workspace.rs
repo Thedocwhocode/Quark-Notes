@@ -1292,7 +1292,7 @@ impl Workspace {
 
     /// Loads a note's document from the store (its snapshot, then its
     /// updates), failing first if the note is not there. Keeps nothing.
-    fn load_doc(&self, id: &str) -> Result<NoteDoc> {
+    pub(crate) fn load_doc(&self, id: &str) -> Result<NoteDoc> {
         self.store.note(id)?;
         let snapshot = self.store.snapshot(id)?;
         let updates: Vec<Vec<u8>> = self
@@ -1699,16 +1699,18 @@ impl Workspace {
 
     /// Stores note `row` (a note, not a conversation or a memory) with its
     /// search text `index_body`: the word index, its links and the
-    /// fingerprint its passages are checked against.
+    /// fingerprint its passages are checked against. As one step: a write
+    /// that fails half way leaves the note as it was, row and search entry
+    /// alike, never a new row the search cannot find.
     fn store_note_text(&self, row: &NoteRow, index_body: &str) -> Result<()> {
-        self.store.put_note(row)?;
-        self.store.index_text(&row.id, &row.title, index_body)?;
-        self.index_links(&row.id, index_body)?;
-        self.store.set_text_hash(
-            &row.id,
-            &qn_semantic::chunk::text_hash(&row.title, index_body),
-        )?;
-        Ok(())
+        let links = crate::links::link_targets(index_body);
+        let hash = qn_semantic::chunk::text_hash(&row.title, index_body);
+        Ok(self.store.savepoint(|st| {
+            st.put_note(row)?;
+            st.index_text(&row.id, &row.title, index_body)?;
+            st.set_links(&row.id, crate::links::FROM_TEXT, &links)?;
+            st.set_text_hash(&row.id, &hash)
+        })?)
     }
 
     /// Writes again the title and excerpt of each text note that links to

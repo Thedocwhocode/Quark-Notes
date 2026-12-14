@@ -641,6 +641,37 @@ describe("a dashboard note", () => {
   });
 });
 
+describe("a link to another note", () => {
+  it("opens the note where it is now, though its title was read while it was in the trash", async () => {
+    const target = "0b5c6d7e-1111-4222-8333-944455556666";
+    const linked: NoteSummary = { ...note, id: target, title: "Método" };
+    // Read once while it was in the trash; another device restored it since.
+    const noteLinkTitles = vi
+      .fn()
+      .mockResolvedValueOnce([{ ...linked, trashed: true }])
+      .mockResolvedValue([linked]);
+    const trashed = vi.fn(() => Promise.resolve([]));
+    const readNote = vi.fn((id: string) =>
+      Promise.resolve({ note: id === target ? linked : note, body: `# Pauta\nVer [[qn:${target}]]`, version: "v0" }),
+    );
+    const api = fakeApi({
+      ...unlocked,
+      notes: () => Promise.resolve([note, linked]),
+      trashed,
+      readNote,
+      noteLinkTitles,
+      render: () => Promise.resolve({ html: `<p>Ver [[qn:${target}]]</p>`, css: "", diagnostics: [] } as never),
+    });
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("Pauta"));
+    // The link's title in the editor: pressing it opens the note.
+    fireEvent.mouseDown(await screen.findByShadowRole("link", { name: "Método" }));
+    await waitFor(() => expect(readNote).toHaveBeenCalledWith(target));
+    expect(noteLinkTitles).toHaveBeenLastCalledWith([target]);
+    expect(trashed).not.toHaveBeenCalled();
+  });
+});
+
 describe("a code note", () => {
   it("opens in the code editor and is created from the list", async () => {
     const code: NoteSummary = { ...note, id: "c1", title: "Média", kind: "code" };
