@@ -199,23 +199,26 @@ export function readLines(text: string, semicolons = false): string[] {
 /** The details typed in `f` as the vault will keep them, and the list it
  * would refuse (too many items, or one too long), if any. The one-line
  * fields cannot be too long: their fields stop at the vault's limit. A
- * list left as `opened` showed it keeps its items as they were, so a
- * keyword with a semicolon in it (typed on another device) is not split
- * just because another field was saved. */
+ * field left as `opened` showed it keeps its stored value exactly, not
+ * the value tidied: a keyword with a semicolon in it is not split, and a
+ * city stored with spaces around it is not trimmed, so the field does
+ * not count as changed and a newer value from another device survives. */
 export function readThesis(f: ThesisForm, opened?: ThesisDetails): { details: ThesisDetails; problem: ThesisProblem | null } {
-  const shown = opened ? thesisForm(opened) : null;
-  const list = (key: ThesisProblem, semicolons: boolean) =>
-    shown && opened && f[key] === shown[key] ? opened[key] : readLines(f[key], semicolons);
   const details: ThesisDetails = {
     ...f,
-    examiners: list("examiners", false),
-    keywords: list("keywords", true),
-    keywordsEn: list("keywordsEn", true),
+    examiners: readLines(f.examiners),
+    keywords: readLines(f.keywords, true),
+    keywordsEn: readLines(f.keywordsEn, true),
     // The catalogue card keeps its lines; any other control character
     // (a tab, a carriage return) becomes a space.
     ficha: f.ficha.replace(/\r\n?/gu, "\n").replace(/[^\P{Cc}\n]/gu, " ").trimEnd(),
   };
   for (const key of THESIS_LINES) details[key] = oneLine(f[key]);
+  if (opened) {
+    const shown = thesisForm(opened);
+    const kept = details as Record<keyof ThesisDetails, unknown>;
+    for (const key of Object.keys(shown) as (keyof ThesisDetails)[]) if (f[key] === shown[key]) kept[key] = opened[key];
+  }
   const over = (list: string[], most: number, longest: number) => list.length > most || list.some((x) => chars(x) > longest);
   const problem: ThesisProblem | null = over(details.examiners, MAX_EXAMINERS, MAX_THESIS_FIELD)
     ? "examiners"

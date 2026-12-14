@@ -170,6 +170,19 @@ describe("compareRows", () => {
     expect(readThesis({ ...form, keywords: "a;b; c; d" }, opened).details.keywords).toEqual(["a", "b", "c", "d"]);
   });
 
+  it("keeps a one-line field the dialog left alone exactly as stored, so a newer value elsewhere survives", () => {
+    // Stored with spaces around it (another device's app took it as is).
+    const opened = { ...NO_THESIS, author: "Ana", city: " Recife " };
+    const form = { ...thesisForm(opened), author: "Ana Lima" };
+    const { details } = readThesis(form, opened);
+    expect(details).toMatchObject({ author: "Ana Lima", city: " Recife " });
+    // The city was not touched, so a city changed meanwhile is kept.
+    const now = { ...opened, city: "Natal" };
+    expect(mergeThesis(now, details, opened)).toEqual({ ...now, author: "Ana Lima" });
+    // Once the person edits the city, it is tidied as typed.
+    expect(readThesis({ ...form, city: " Olinda " }, opened).details.city).toBe("Olinda");
+  });
+
   it("reads typed lists one item a line, keywords also by semicolons", () => {
     expect(readLines(" a \n\n b\tc \n")).toEqual(["a", "b c"]);
     expect(readLines("sono; memória\nvigília;;", true)).toEqual(["sono", "memória", "vigília"]);
