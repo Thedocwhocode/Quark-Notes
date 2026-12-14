@@ -27,6 +27,7 @@ syncs encrypted like any other edit.
 - **[`rig`](https://github.com/0xPlaygrounds/rig) 0.47** as the orchestrator: agents with typed tools, streaming and more than 20 providers, among them **Ollama** and **llama.cpp** for local models. The optional cloud (Anthropic, with the person's own key) talks to the API directly, through the same HTTP client as the downloads.
 - The agent's tools are Rust functions from the core itself (read a note, insert a passage, create an element on the canvas, search), not free access to the disk.
 - An **MCP** server (`rig-rmcp`, on top of `rmcp`) so that external agents can use the vault, always with the permission of whoever has the vault open.
+- Planned (phase 11): in Settings, turn on the local CLI or cloud MCP for agents, and pick the AI you prefer with your own key (BYOK): Anthropic, OpenAI, Gemini or any OpenAI-compatible endpoint. Everything starts off, and the key is stored encrypted only on the device and sent only to the chosen provider.
 - Noted caution: Rig is still pre-1.0 and breaks its API between versions, so it sits behind a trait of our own.
 - Done in v0.4.0: Rig's llama.cpp provider answers the questions to your notes, behind the `Llm` trait of the `qn-ask` crate. The agent with tools is still to come.
 
