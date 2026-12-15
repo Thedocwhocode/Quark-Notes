@@ -45,11 +45,11 @@
   "model_qwen3_1_7b_q8_0_label": "Minimal",
   "model_qwen3_1_7b_q8_0_note": "Qwen3 1.7B. For computers with little memory. Handles direct questions well.",
   "model_gemma_4_e2b_q4_0_label": "Light",
-  "model_gemma_4_e2b_q4_0_note": "Gemma 4 E2B. For 8 GB of memory: found the right source in all 50 test questions, three times faster than Qwen3 4B.",
+  "model_gemma_4_e2b_q4_0_note": "Gemma 4 E2B. For 8 GB of memory: in the 50-question test it cited the right note, or said there was no answer, every time, three times faster than Qwen3 4B.",
   "model_qwen3_4b_q4_k_m_label": "Qwen3 4B",
   "model_qwen3_4b_q4_k_m_note": "Qwen3 4B. The earlier suggestion for 8 GB; in the test, slower than Light and with one more mistake.",
   "model_gemma_4_e4b_q4_0_label": "Default",
-  "model_gemma_4_e4b_q4_0_note": "Gemma 4 E4B. The default for 16 GB or more: found the right source in all 50 test questions.",
+  "model_gemma_4_e4b_q4_0_note": "Gemma 4 E4B. The default for 16 GB or more: in the 50-question test it cited the right note, or said there was no answer, every time.",
   "model_qwen3_8b_q4_k_m_label": "Full",
   "model_qwen3_8b_q4_k_m_note": "Qwen3 8B. For 16 GB or more: the largest and heaviest on the list."
 }

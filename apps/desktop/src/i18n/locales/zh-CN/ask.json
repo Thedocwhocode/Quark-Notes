@@ -44,11 +44,11 @@
   "model_qwen3_1_7b_q8_0_label": "最小",
   "model_qwen3_1_7b_q8_0_note": "Qwen3 1.7B。适合内存较小的电脑。能很好地回答直接的问题。",
   "model_gemma_4_e2b_q4_0_label": "轻量",
-  "model_gemma_4_e2b_q4_0_note": "Gemma 4 E2B。适合 8 GB 内存：测试中 50 个问题都找对了来源，速度是 Qwen3 4B 的三倍。",
+  "model_gemma_4_e2b_q4_0_note": "Gemma 4 E2B。适合 8 GB 内存：在 50 个问题的测试中，每题都引用了正确的笔记，或说明没有答案，速度是 Qwen3 4B 的三倍。",
   "model_qwen3_4b_q4_k_m_label": "Qwen3 4B",
   "model_qwen3_4b_q4_k_m_note": "Qwen3 4B。此前为 8 GB 推荐的模型；测试中比“轻量”慢，并多错一题。",
   "model_gemma_4_e4b_q4_0_label": "默认",
-  "model_gemma_4_e4b_q4_0_note": "Gemma 4 E4B。16 GB 或更多内存的默认选择：测试中 50 个问题都找对了来源。",
+  "model_gemma_4_e4b_q4_0_note": "Gemma 4 E4B。16 GB 或更多内存的默认选择：在 50 个问题的测试中，每题都引用了正确的笔记，或说明没有答案。",
   "model_qwen3_8b_q4_k_m_label": "完整",
   "model_qwen3_8b_q4_k_m_note": "Qwen3 8B。适合 16 GB 或更多内存：列表中最大、最占资源的模型。"
 }

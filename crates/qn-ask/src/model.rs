@@ -64,7 +64,7 @@ pub const MINIMO: LlmModel = LlmModel {
 pub const GEMMA_E2B: LlmModel = LlmModel {
     id: "gemma-4-e2b-q4_0",
     label: "Leve",
-    note: "Gemma 4 E2B. Para 8 GB de memória: achou a fonte certa nas 50 perguntas do teste, três vezes mais rápido que o Qwen3 4B.",
+    note: "Gemma 4 E2B. Para 8 GB de memória: no teste de 50 perguntas, citou a nota certa ou disse que não havia resposta em todas, três vezes mais rápido que o Qwen3 4B.",
     min_ram: 8 * GIB,
     file: RemoteFile {
         repo: "ggml-org/gemma-4-E2B-it-GGUF",
@@ -92,11 +92,12 @@ pub const LEVE: LlmModel = LlmModel {
 };
 
 /// The default from phase 20 on, for 16 GB or more: in the measurement it
-/// found the right source for every question and was faster than the Qwen3-4B it replaces.
+/// cited the expected note, or said the notes hold no answer, for every
+/// question, and was faster than the Qwen3-4B it replaces.
 pub const GEMMA_E4B: LlmModel = LlmModel {
     id: "gemma-4-e4b-q4_0",
     label: "Padrão",
-    note: "Gemma 4 E4B. O padrão para 16 GB ou mais: achou a fonte certa nas 50 perguntas do teste.",
+    note: "Gemma 4 E4B. O padrão para 16 GB ou mais: no teste de 50 perguntas, citou a nota certa ou disse que não havia resposta em todas.",
     min_ram: 16 * GIB,
     file: RemoteFile {
         repo: "ggml-org/gemma-4-E4B-it-GGUF",
@@ -127,8 +128,8 @@ pub const MODELS: &[LlmModel] = &[MINIMO, GEMMA_E2B, LEVE, GEMMA_E4B, COMPLETO];
 
 /// The one model suggested at each step of memory, from the least to the
 /// most. Chosen by the phase 20 measurement (`.github/workflows/medicao.yml`):
-/// Gemma 4 E2B and E4B both found the right source for all 50 questions (the
-/// expected note cited, or "not found" when the notes hold no answer),
+/// Gemma 4 E2B and E4B both got all 50 questions right (the expected note
+/// cited, or "not found" for the five whose answer is not in the notes),
 /// against 49 for Qwen3-4B, and both were faster. The Qwen3 4B and 8B stay in [`MODELS`]
 /// for whoever prefers them.
 const SUGGESTED: &[LlmModel] = &[MINIMO, GEMMA_E2B, GEMMA_E4B];
