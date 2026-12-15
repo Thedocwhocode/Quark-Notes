@@ -211,12 +211,14 @@ fontes e onde os outros estão na frente: **[comparação completa](docs/COMPARA
 
 ![Fases do plano de maturidade](docs/diagrams/plano-maturidade.png)
 
-O [plano de maturidade](docs/PLANO-DE-MATURIDADE.md) tem vinte fases, cada uma
+O [plano de maturidade](docs/PLANO-DE-MATURIDADE.md) tem vinte e uma fases, cada uma
 entregando algo que funciona sozinho. As próximas trazem a auditoria da
 criptografia, modelos e agentes de IA (com um painel para ligar o acesso de agentes
 externos por MCP e pela CLI), um planejador do dia, ferramentas para mestrado,
 doutorado e artigos (referências na ABNT, revisão de literatura e montagem de tese)
-e, por fim, backlinks com grafo de notas e a publicação de notas na web. O que muda a cada versão fica no
+backlinks com grafo de notas, a publicação de notas na web e, por fim, antes do
+deploy, IA local que também vê e ouve, gravação e resumo de reuniões no aparelho e
+controles de segurança pensados para HIPAA, ISO 27001, SOC 2 e GDPR. O que muda a cada versão fica no
 **[CHANGELOG](CHANGELOG.md)**.
 
 ## Comece em quatro comandos

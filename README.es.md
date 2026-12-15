@@ -213,13 +213,15 @@ fuentes y dónde los otros van por delante: **[comparación completa](docs/COMPA
 
 ![Fases del plan de madurez](docs/diagrams/plano-maturidade.png)
 
-El [plan de madurez](docs/PLANO-DE-MATURIDADE.md) (en portugués) tiene veinte
+El [plan de madurez](docs/PLANO-DE-MATURIDADE.md) (en portugués) tiene veintiuna
 fases, cada una entregando algo que funciona por sí solo. Las próximas traen la
 auditoría de la criptografía, modelos y agentes de IA (con un panel para activar
 el acceso de agentes externos por MCP y por la CLI), un planificador del día,
 herramientas para maestría, doctorado y artículos (referencias en ABNT, revisión
-de literatura y armado de tesis) y, por último, backlinks con un grafo de notas y
-la publicación de notas en la web. Lo que cambia en cada versión está
+de literatura y armado de tesis) backlinks con un grafo de notas, la publicación de notas en la web y, por último,
+antes del despliegue, IA local que también ve y oye, grabación y resumen de reuniones
+en el dispositivo y controles de seguridad pensados para HIPAA, ISO 27001, SOC 2 y
+GDPR. Lo que cambia en cada versión está
 en el **[CHANGELOG](CHANGELOG.es.md)**.
 
 ## Empieza con cuatro comandos

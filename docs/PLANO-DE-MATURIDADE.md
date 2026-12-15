@@ -38,6 +38,7 @@ ser verificado.
 - [Fase 17 · Escrita de tese e artigo](#fase-17--escrita-de-tese-e-artigo)
 - [Fase 18 · Backlinks e grafo](#fase-18--backlinks-e-grafo)
 - [Fase 19 · Publicação na web (avaliação)](#fase-19--publicação-na-web-avaliação)
+- [Fase 20 · IA local multimodal, reuniões e conformidade](#fase-20--ia-local-multimodal-reuniões-e-conformidade)
 - [Requisitos para rodar](#requisitos-para-rodar)
 - [Custo do Sync](#custo-do-sync)
 - [Riscos e decisões em aberto](#riscos-e-decisões-em-aberto)
@@ -83,6 +84,7 @@ segue o mesmo princípio: o áudio é transcrito no próprio aparelho.
 | 17 | Escrita de tese e artigo: modo tese ABNT, capítulos e versões, revisão do orientador, saída em DOCX e PDF | fases 15 e 16; fase 10 para a revisão compartilhada | nenhum |
 | 18 | Backlinks e grafo: links entre notas, referências de volta, grafo local e global, quadro de cartões | nada para os links; fase 11 para filtrar por etiqueta | nenhum |
 | 19 | Publicação na web, primeiro como avaliação: exportar o site de graça e, na versão em nuvem paga, publicar por link | fases 0, 10 e 14; cobrança antes da versão paga | nenhum no aparelho; um serviço separado na nuvem |
+| 20 | Gemma 4 como modelo padrão (trocável), EmbeddingGemma 2 com busca por imagem e áudio, gravação e resumo de reuniões, atalho global de ditado e controles para HIPAA, ISO 27001, SOC 2 Type II e GDPR | fases 2, 3 e 4; fase 14 para ler anexos; fase 10 para o diário de acesso | 16 GB de RAM para o Gemma 4 E4B; o E2B e o Qwen3 continuam para máquinas menores |
 
 As fases 0 a 3 são independentes e podem andar em paralelo. Cada uma entrega algo
 que funciona sozinho: se o trabalho parasse em qualquer fase, o produto já seria
@@ -99,6 +101,8 @@ não depende de nada que falte e pode subir na fila se fizer falta antes. A 19 c
 por uma avaliação: a publicação por link só sai depois da versão em nuvem (fases 0 e
 14) e da cobrança. O painel de agentes de IA não virou fase nova: entrou na fase 11,
 que já trazia o servidor MCP e a CLI.
+A fase 20 entrou em 14/12/2026, depois da 19 e antes do deploy: o deploy só sai depois
+dela, porque os controles de conformidade valem também para o servidor.
 
 ## Arquitetura da IA e da voz locais
 
@@ -2441,6 +2445,168 @@ médio, e a parte de abuso e cobrança é a mais demorada.
 - **Responsabilidade pelo conteúdo:** hospedar páginas públicas traz obrigações que um
   cofre cifrado não tem. Por isso a avaliação vem antes do código.
 
+## Fase 20 · IA local multimodal, reuniões e conformidade
+
+**Objetivo:** trocar o modelo padrão por um que vê e ouve, deixar a busca por sentido
+entender imagem e áudio além de texto, gravar e resumir reuniões sem que nada saia do
+aparelho e preparar o código para as exigências de HIPAA, ISO 27001, SOC 2 Type II e
+GDPR (e LGPD) antes do deploy. Entrou em 14/12/2026, a pedido do autor, depois da fase
+19 e antes do deploy.
+
+> **Analogia.** Até aqui o bibliotecário só lia. Nesta fase ele ganha olhos e ouvidos:
+> passa a reconhecer uma figura e um trecho de áudio e a fichá-los na mesma estante do
+> texto, e ganha uma sala de reunião com uma secretária que anota quem disse o quê. A
+> sala tem regras de hospital: a porta avisa que está gravando, o caderno fica no
+> cofre, cada consulta ao caderno fica registrada e, quando o dono pede, tudo é
+> destruído de verdade. As regras ficam prontas no código, mas quem carimba o diploma
+> de "hospital certificado" é um auditor de fora, não o próprio prédio.
+
+### O ponto de partida
+
+- **Hoje:** busca híbrida com FTS5 e vetores do `multilingual-e5-small` (384
+  dimensões, só texto, no candle); perguntas às notas com Qwen3 1.7B, 4B ou 8B pelo
+  `llama-server`; o Whisper dita e transcreve arquivos, e o áudio é apagado assim que
+  vira texto.
+- **Os modelos novos** (conferidos no Hugging Face em 14/12/2026, todos com licença
+  Apache-2.0, sem termos de acesso e publicados há mais de duas semanas):
+  - **Gemma 4 E4B** (`google/gemma-4-E4B-it`; GGUF oficial em
+    `ggml-org/gemma-4-E4B-it-GGUF`): lê texto, imagem e áudio. O arquivo Q4_0 tem
+    4,6 GB, mais 0,56 GB do projetor multimodal (Q8_0) e 60 MB de um modelo de rascunho
+    para acelerar a geração.
+  - **Gemma 4 E2B** (`google/gemma-4-E2B-it`): a opção leve, com 2,8 GB no Q4_0.
+  - **EmbeddingGemma 2** (`google/embeddinggemma-2`; GGUF em
+    `ggml-org/embeddinggemma-2-GGUF`): 768 dimensões, que podem ser cortadas para 512,
+    256 ou 128 sem treinar de novo; texto, imagem, áudio e vídeo. O modelo de texto tem
+    310 MB (Q8_0) e o projetor das outras modalidades, 555 MB.
+- **O MedGemma ficou de fora**, a pedido do autor: a licença HAI-DEF não é aberta e
+  traria termos próprios para o app inteiro.
+
+### Créditos e inspiração
+
+A parte de reuniões se inspira no [Meetily](https://github.com/Zackriya-Solutions/meetily),
+da Zackriya Solutions (licença MIT), um gravador de reuniões local feito com Tauri e
+Rust; o atalho global de ditado se inspira no
+[OpenWhispr](https://github.com/OpenWhispr/openwhispr) (licença MIT). Usamos as ideias,
+não o código: o desenho é nosso, sobre o `qn-voice` e o cofre que já existem. O crédito
+aos dois entra no README e na página de créditos quando a primeira entrega desta fase
+for publicada, e fica registrado aqui desde já.
+
+### Entregas
+
+1. **Modelo padrão Gemma 4, trocável.** O catálogo do `qn-ask` ganha o Gemma 4 E4B
+   como padrão e o E2B como leve; o Qwen3 continua como opção, e a escolha fica na
+   janela da IA, como hoje. Antes de virar padrão, uma medição no mesmo conjunto de
+   perguntas em português com citações compara o E4B com o Qwen3-4B: acerto das
+   citações, tokens por segundo em CPU e GPU e memória usada. Se o E4B não ganhar em
+   qualidade sem perder demais em velocidade numa máquina de 16 GB, o padrão continua o
+   Qwen3-4B e o E4B fica como opção, com o número publicado. Download com revisão fixa
+   e SHA-256, como os outros modelos.
+2. **EmbeddingGemma 2 para texto.** O modelo de busca passa a ser escolhido entre
+   `multilingual-e5-small` (leve, o atual) e EmbeddingGemma 2 (padrão quando a máquina
+   aguenta). Trocar de modelo reindexa em segundo plano: o índice já guarda qual modelo
+   leu cada nota, e uma nota lida por outro modelo conta como pendente. O primeiro
+   passo é um teste de caminho: rodar o EmbeddingGemma 2 no `llama-server` em modo de
+   embeddings (o sidecar que já existe) ou no candle, com o mesmo resultado numa bateria
+   de frases conhecidas. Sem `unsafe` no nosso código, como hoje.
+3. **Busca multimodal.** Imagens anexadas e do quadro, figuras de PDF e o áudio
+   guardado das reuniões (entrega 5) viram vetores na mesma tabela, ligados ao trecho
+   da nota onde estão. A busca por "gráfico de pressão arterial" acha a figura, e a
+   resposta cita a nota que a contém. Vídeo fica para depois de medir o custo. Arquivos
+   passam pela inspeção da fase 14 antes de serem lidos pelo modelo.
+4. **Atalho global de ditado.** Um atalho do sistema (configurável, desligado de início)
+   abre o ditado de qualquer lugar do computador e cola o texto no app em foco, ou numa
+   nota de entrada se o foco for o próprio Quark Notes. O áudio segue a regra da fase
+   3: fica só na memória e é apagado (`zeroize`) quando vira texto.
+5. **Gravação de reunião.** Microfone e som do sistema gravados juntos, cada um no seu
+   canal, pelo núcleo Rust. Um aviso visível fica na tela o tempo todo, e o primeiro
+   uso explica que gravar outras pessoas exige o consentimento delas; cada reunião
+   pede confirmação antes de capturar o som do sistema. O áudio pode ser descartado ao
+   fim (padrão) ou guardado cifrado no cofre, com prazo para ser apagado sozinho.
+6. **Transcrição ao vivo e quem falou.** O texto aparece enquanto a reunião acontece,
+   em blocos curtos com o Whisper. A separação por falante (diarização) roda no
+   aparelho; os candidatos são avaliados na entrega, com licença conferida e sem modelos
+   com termos de acesso (o `pyannote` comunitário pede cadastro e ficou de fora). Os
+   nomes dos falantes são dados pela pessoa, nunca adivinhados.
+7. **Resumo local numa nota.** Ao fim da reunião, o modelo local escreve uma nota com
+   resumo, decisões e tarefas, cada item com a marca de tempo do trecho de onde saiu, no
+   mesmo espírito das citações da fase 4. As tarefas podem ir para o planejador da fase
+   13 com um clique.
+8. **Controles de segurança e conformidade** (detalhados abaixo).
+9. **Documento de conformidade** (`docs/CONFORMIDADE.md`): uma tabela que liga cada
+   controle do código ao item de cada norma e à evidência que o prova (teste, log de CI,
+   configuração), mais a lista do que só um auditor externo pode fazer.
+
+### Segurança e conformidade
+
+O código não certifica nada; ele deixa os controles prontos e as evidências fáceis de
+juntar. A tabela diz o que entra em cada entrega:
+
+| Controle | O que o código faz | HIPAA | ISO 27001 | SOC 2 | GDPR / LGPD |
+|---|---|---|---|---|---|
+| Cifra em repouso e em trânsito | Cofre SQLCipher, cifra ponta a ponta e TLS (já existem); áudio guardado entra no cofre | 164.312(a)(2)(iv), (e)(1) | A.8.24 | CC6.1, CC6.7 | art. 32 / art. 46 |
+| Registro de acesso | Diário local só de acréscimo, encadeado por resumo (hash), cifrado no cofre: abrir, exportar, compartilhar e apagar notas marcadas como sensíveis | 164.312(b) | A.8.15 | CC7.2 | arts. 5(2) e 32 / art. 46 |
+| Nota sensível | Marca por nota ou pasta: bloqueia IA de nuvem (BYOK) e MCP para ela, pede desbloqueio para abrir e tira do conteúdo exportado sem confirmação | 164.502(b) (mínimo necessário) | A.5.12 | C1.1 | art. 9 / art. 11 |
+| Bloqueio por inatividade | O cofre fecha sozinho depois de um tempo configurável | 164.312(a)(2)(iii) | A.8.1 | CC6.1 | art. 32 / art. 46 |
+| Consentimento de gravação | Aviso fixo, confirmação por reunião e registro do consentimento junto da gravação | não se aplica diretamente | A.5.34 | P2.1 | arts. 6 e 7 / arts. 7 e 8 |
+| Prazo de guarda | Áudio e transcrição com prazo; apagar sobrescreve a chave do arquivo (apagamento criptográfico) | 164.310(d)(2) | A.8.10 | C1.2 | art. 5(1)(e) / art. 16 |
+| Direitos do titular | Exportar tudo (portabilidade) e apagar a conta e os dados no servidor com comprovante | 164.524 (acesso) | A.5.34 | P5.1, P4.3 | arts. 15, 17 e 20 / art. 18 |
+| Gestão de mudanças e de vulnerabilidades | PR com revisão e CI obrigatórios, Semgrep, Trivy, `cargo deny`, fuzzing (já existem) | 164.308(a)(1) | A.8.8, A.8.32 | CC8.1, CC7.1 | art. 25 / art. 46 |
+| Resposta a incidente | O roteiro de incidente que já existe, com prazo de aviso de 72 horas (GDPR) e de 60 dias (HIPAA) escritos nele | 164.308(a)(6), 164.404 | A.5.24 a A.5.28 | CC7.3 a CC7.5 | arts. 33 e 34 / art. 48 |
+
+Os números são os itens das normas para o auditor conferir, e não uma afirmação de que o app já cumpre cada um; a versão de cada norma
+usada (ISO 27001:2022, Critérios de Serviço de Confiança do AICPA de 2017 com a revisão
+de 2022) fica escrita no `docs/CONFORMIDADE.md`.
+
+### O que fica para o auditor externo e para a parte jurídica
+
+- **SOC 2 Type II:** uma firma de auditoria (CPA) observa os controles funcionando
+  durante um período, em geral de 3 a 12 meses, e só então emite o relatório. O código
+  ajuda com as evidências, mas o período tem de correr com o serviço em produção.
+- **ISO 27001:** exige um sistema de gestão (políticas, análise de risco, declaração de
+  aplicabilidade, auditoria interna e análise pela direção) e a certificação por um
+  organismo acreditado.
+- **HIPAA:** não há certificado oficial. Precisa de análise de risco escrita, políticas,
+  treinamento e acordos de associado (BAA) com cada fornecedor que tocar em dado de
+  saúde na versão em nuvem, inclusive a hospedagem. Sem BAA da hospedagem, a versão em
+  nuvem não pode receber dado de saúde de cliente coberto pela lei.
+- **GDPR e LGPD:** registro das operações de tratamento, avaliação de impacto (DPIA)
+  para o tratamento de dados de saúde e de voz, encarregado de dados (DPO) e, para
+  clientes na Europa, avaliar a necessidade de um representante lá. Isso é trabalho
+  jurídico, não de código.
+- **O app local** ajuda o usuário a cumprir as regras dele, mas quem trata o dado é ele;
+  o papel do projeto muda quando a versão em nuvem guardar dados de terceiros.
+
+### Dependências
+
+Cada peça nova (captura do som do sistema em cada plataforma, atalho global, o modelo
+de diarização e o que rodar o EmbeddingGemma 2 se não for o `llama-server`) entra só com
+aprovação do autor, licença conferida e versão com mais de duas semanas de publicada.
+
+**Pronto quando:** o padrão escolhido pela medição responde com citações certas no
+conjunto de teste; uma busca acha uma figura por descrição; uma reunião de 30 minutos
+com duas pessoas vira uma nota com resumo, decisões e tarefas marcadas no tempo, sem
+internet e sem áudio fora do cofre; o teste que procura texto em claro no disco e no
+Sync não acha nada da reunião; o diário de acesso mostra cada abertura de nota sensível
+e detecta uma linha alterada; apagar a conta deixa o servidor sem nenhum dado dela; e o
+`docs/CONFORMIDADE.md` liga cada controle a uma evidência.
+
+**Custo estimado:** os modelos e a busca multimodal são médios; reunião com diarização
+e som do sistema é a parte maior, porque cada sistema operacional captura o som de um
+jeito; os controles de conformidade são médios e o documento é pequeno.
+
+### Riscos
+
+- **Peso do modelo:** o E4B ocupa perto do dobro do Qwen3-4B no disco. Por isso a
+  medição decide o padrão, e o perfil leve continua existindo.
+- **Gravar outras pessoas:** as leis variam (em alguns lugares todos precisam
+  concordar). O app avisa e registra o consentimento, mas não pode garantir que a pessoa
+  pediu; o aviso diz isso com todas as letras.
+- **Diarização em português:** precisa ser medida com gravações reais antes de virar
+  padrão; um falante trocado num resumo de reunião engana mais do que nenhum nome.
+- **Promessa de conformidade:** o app não pode se dizer "compatível com HIPAA" ou
+  "certificado" antes das auditorias. A página de segurança fala em controles prontos,
+  não em selo.
+
 ## Requisitos para rodar
 
 O app se adapta à máquina, como um carro que liga o modo econômico sozinho: na
@@ -2454,6 +2620,9 @@ trocado depois.
 | Voz | Whisper `small` (fase 3) | 4 GB de RAM | 8 GB de RAM ou GPU | ~0,2 GB |
 | Leve · Qwen3-4B | Perguntas, resumos, tradução (fases 4 a 6) | 8 GB de RAM, só CPU | GPU com 6 GB de VRAM ou Apple M1+ com 16 GB | ~2,5 GB |
 | Completo · Qwen3-8B | Respostas melhores e ferramentas (fase 7) | 16 GB de RAM, só CPU | GPU com 8 GB de VRAM ou Apple M com 24 GB | ~5 GB |
+| Gemma 4 E2B (fase 20) | Perguntas e resumos, lendo também imagem e áudio | 8 GB de RAM, só CPU | GPU com 6 GB de VRAM ou Apple M com 16 GB | ~3,4 GB |
+| Gemma 4 E4B (fase 20) | Padrão proposto, se vencer a medição | 16 GB de RAM, só CPU | GPU com 8 GB de VRAM ou Apple M com 16 GB | ~5,2 GB |
+| Busca multimodal · EmbeddingGemma 2 (fase 20) | Busca por sentido em texto, imagem e áudio | 8 GB de RAM | 16 GB de RAM ou GPU | ~0,9 GB + índice |
 
 Tamanhos com quantização Q4_K_M e contexto de 4 mil tokens: o 4B ocupa perto de 3 GB
 de memória e o 8B perto de 5,5 GB. Na tabela do whisper.cpp, o modelo `small` sem
@@ -2494,8 +2663,9 @@ a 3 KB. Quem tem 10 mil notas divididas em cerca de 5 trechos guarda 50 mil veto
 - **llama.cpp** (`llama-server`): um binário por plataforma, entregue como sidecar.
 - **Modelos** (GGUF, ggml e ONNX): baixados sob demanda do Hugging Face, com
   verificação SHA-256, para o instalador continuar pequeno. Licenças: Qwen3 Apache 2.0,
-  multilingual-e5 MIT, Whisper MIT; modelos com licença própria (como o EmbeddingGemma)
-  só entram depois de revisão.
+  multilingual-e5 MIT, Whisper MIT; Gemma 4 e EmbeddingGemma 2 Apache 2.0 (fase 20).
+  Modelos com licença própria (como o primeiro EmbeddingGemma e o MedGemma) só entram
+  depois de revisão.
 
 ## Custo do Sync
 
@@ -2578,6 +2748,10 @@ máquina do usuário.
 - **Publicação na web (fase 19):** é a única saída de texto em claro por escolha sua, e
   traz obrigações legais de quem hospeda conteúdo público. Fica numa avaliação antes
   de qualquer código, e a parte hospedada só na versão paga.
+- **IA multimodal e reuniões (fase 20):** o Gemma 4 E4B pesa perto do dobro do
+  Qwen3-4B, gravar outras pessoas exige consentimento delas, e a conformidade com
+  HIPAA, ISO 27001, SOC 2 Type II e GDPR só se declara depois de auditoria externa. A
+  fase prepara os controles e as evidências; a medição decide o modelo padrão.
 - **Licença:** abrir o projeto exige decidir a licença do app. Até lá, ele continua
   proprietário e só o motor `engine/` é GPL-3.0.
 
@@ -2620,3 +2794,12 @@ máquina do usuário.
   de cada fase): Logseq em github.com/logseq/logseq (AGPL-3.0); Heptabase em
   heptabase.com (proprietário), só como referência de funções; páginas publicadas com
   senha do Notesnook em help.notesnook.com, só como referência de funções.
+- Fase 20 (escrita em 15/12/2026): cartões e lista de arquivos no Hugging Face de
+  `google/gemma-4-E4B-it`, `google/gemma-4-E2B-it`, `google/embeddinggemma-2` e dos GGUF
+  em `ggml-org` (licenças e tamanhos lidos em 14 e 15/12/2026); Meetily em
+  github.com/Zackriya-Solutions/meetily e OpenWhispr em github.com/OpenWhispr/openwhispr
+  (MIT), só como referência de funções. Os itens das normas na tabela de controles
+  (HIPAA, 45 CFR Parte 164; ISO/IEC 27001:2022, Anexo A; Critérios de Serviço de
+  Confiança do AICPA; GDPR, Regulamento (UE) 2016/679; LGPD, Lei 13.709/2018) ainda
+  não foram conferidos no texto oficial de cada norma; a conferência faz parte do PR da
+  entrega 9.
