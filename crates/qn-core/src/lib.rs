@@ -52,6 +52,8 @@ mod sync;
 mod table;
 mod tasks;
 mod thesis;
+#[cfg(test)]
+mod trabalho;
 mod workspace;
 mod zotero;
 
