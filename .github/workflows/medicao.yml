@@ -20,6 +20,11 @@ name: medicao
 # every PR runs. A GPU cannot be measured here (the runners have none); the
 # plan's GPU numbers come from a person's machine.
 #
+# The job "embeddings" is phase 20, deliverable 2a: the path test for
+# EmbeddingGemma 2 in the same llama-server, in embedding mode
+# (scripts/medir-embeddings.py says what it checks). Unlike the models
+# above, that one fails the run when the path is wrong.
+#
 # Runs by hand (Actions > medicao > Run workflow) and on a PR that touches
 # the models, the evaluation, the choice of passages the model reads
 # (crates/qn-core/src/ask.rs) or this measurement.
@@ -34,6 +39,8 @@ on:
       - crates/qn-ask/tests/avaliacao/**
       - scripts/medir-modelo.sh
       - scripts/stage-llama.sh
+      - scripts/medir-embeddings.py
+      - crates/qn-semantic/tests/frases/**
       - .github/workflows/medicao.yml
 
 permissions:
@@ -166,4 +173,67 @@ jobs:
             echo "| Arquivo | Commit | Acertos | Média por pergunta | Carga | Velocidade (CPU) |"
             echo "|---|---|---|---|---|---|"
             echo "| \`$FILE\` | \`$QN_REV\` | $right | $mean s | $load s | $speed |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  embeddings:
+    name: embeddings (embeddinggemma-2)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Pinned llama.cpp
+        id: llama
+        run: echo "commit=$(grep -oP 'LLAMA_COMMIT="\K[^"]+' scripts/stage-llama.sh)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: apps/desktop/src-tauri/binaries/llama-server-*
+          key: llama-server-${{ steps.llama.outputs.commit }}-cpu-${{ hashFiles('scripts/stage-llama.sh') }}
+      - name: llama-server
+        run: |
+          if ! ls apps/desktop/src-tauri/binaries/llama-server-* >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y ninja-build
+            ./scripts/stage-llama.sh
+          fi
+          exe=$(ls "$PWD"/apps/desktop/src-tauri/binaries/llama-server-*)
+          "$exe" --version 2>&1 | head -3
+          echo "QN_LLAMA_SERVER=$exe" >> "$GITHUB_ENV"
+      - name: Model files
+        env:
+          REPO: ggml-org/embeddinggemma-2-GGUF
+        run: |
+          # Not pinned yet: this is the test that decides whether the app
+          # takes it. The commit, its date and each file's SHA-256 are
+          # printed, and that is what the app will pin.
+          rev=$(curl -fsS --retry 3 "https://huggingface.co/api/models/$REPO" | jq -r '.sha')
+          [[ "$rev" =~ ^[0-9a-f]{40}$ ]] || { echo "commit inesperado: $rev" >&2; exit 1; }
+          curl -fsS --retry 3 "https://huggingface.co/api/models/$REPO/revision/$rev" \
+            | jq -r '"repositório \(.id), commit \(.sha), de \(.lastModified), licença \(.cardData.license // "?")"'
+          dir="$RUNNER_TEMP/modelo"
+          mkdir -p "$dir"
+          for f in embeddinggemma-2-Q8_0.gguf embeddinggemma-2-BF16.gguf; do
+            curl -fsSL --retry 3 -o "$dir/$f" "https://huggingface.co/$REPO/resolve/$rev/$f"
+            (cd "$dir" && sha256sum "$f" && wc -c "$f")
+          done
+          echo "QN_EMBED_MODEL=$dir/embeddinggemma-2-Q8_0.gguf" >> "$GITHUB_ENV"
+          echo "QN_EMBED_REFERENCE=$dir/embeddinggemma-2-BF16.gguf" >> "$GITHUB_ENV"
+          echo "QN_REV=$rev" >> "$GITHUB_ENV"
+      - name: Path test with no network
+        run: |
+          # The script's own checks may fail the run; its lines are the
+          # measurement either way, so the summary step still runs.
+          sudo unshare --net env PATH="$PATH" \
+            sh -c 'ip link set lo up && exec python3 -I "$0" "$1" "$2" "$3"' \
+            scripts/medir-embeddings.py "$QN_LLAMA_SERVER" "$QN_EMBED_MODEL" "$QN_EMBED_REFERENCE" \
+            2>&1 | tee embeddings.txt
+      - name: Summary
+        if: always()
+        run: |
+          [ -f embeddings.txt ] || exit 0
+          {
+            echo "### embeddinggemma-2 (commit \`${QN_REV:-?}\`)"
+            echo
+            echo '```'
+            cat embeddings.txt
+            echo '```'
           } >> "$GITHUB_STEP_SUMMARY"

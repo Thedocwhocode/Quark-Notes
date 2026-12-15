@@ -1,0 +1,33 @@
+{
+  "documentos": [
+    {"id": "hipertensao", "titulo": "Hipertensão arterial", "texto": "A hipertensão arterial é diagnosticada quando a média das medidas em consultório fica em 140 por 90 mmHg ou mais. O tratamento começa com menos sal na comida, atividade física e, se preciso, remédios como os inibidores da ECA."},
+    {"id": "diabetes", "titulo": "Diabetes tipo 2", "texto": "No diabetes tipo 2 o corpo resiste à insulina. A glicemia de jejum acima de 126 mg/dL em dois exames fecha o diagnóstico, e a metformina costuma ser o primeiro remédio, junto com dieta e exercício."},
+    {"id": "bolo", "titulo": "Bolo de cenoura", "texto": "Bata três cenouras, quatro ovos e uma xícara de óleo no liquidificador. Misture com duas xícaras de farinha, uma de açúcar e uma colher de fermento. Asse por quarenta minutos em forno médio e cubra com calda de chocolate."},
+    {"id": "pao", "titulo": "Pão de fermentação natural", "texto": "O levain precisa ser alimentado na véspera. A massa descansa por doze horas na geladeira, ganha dobras a cada meia hora no início e vai ao forno bem quente dentro de uma panela de ferro tampada."},
+    {"id": "luz", "titulo": "Conta de energia", "texto": "A conta de energia de outubro veio com bandeira vermelha. O consumo subiu por causa do ar-condicionado; desligar o aparelho na madrugada e limpar o filtro deve baixar o valor do mês que vem."},
+    {"id": "imposto", "titulo": "Declaração do imposto de renda", "texto": "Juntar os informes de rendimentos do banco e do empregador, os recibos do dentista e a nota da escola das crianças. O prazo da Receita Federal termina no fim de maio, e a restituição sai em lotes."},
+    {"id": "abnt", "titulo": "Citação direta pela ABNT", "texto": "Na citação direta com mais de três linhas, o trecho fica em bloco recuado a quatro centímetros da margem, com letra menor e sem aspas, seguido do sobrenome do autor, do ano e da página."},
+    {"id": "prisma", "titulo": "Fluxograma PRISMA", "texto": "Na revisão sistemática, o fluxograma mostra quantos estudos foram encontrados nas bases, quantos duplicados saíram, quantos foram excluídos pelo título e resumo e quantos entraram depois da leitura completa."},
+    {"id": "oleo", "titulo": "Revisão do carro", "texto": "Trocar o óleo do motor a cada dez mil quilômetros, junto com o filtro. Na mesma visita à oficina, conferir as pastilhas de freio e a calibragem dos pneus."},
+    {"id": "fotossintese", "titulo": "Fotossíntese", "texto": "As plantas usam a luz do sol, a água e o gás carbônico para produzir glicose nos cloroplastos, liberando oxigênio. A clorofila absorve sobretudo a luz azul e a vermelha."},
+    {"id": "corrida", "titulo": "Treino para os 10 km", "texto": "Três corridas por semana: um treino leve de quarenta minutos, um de tiros curtos na pista e um longão no domingo, aumentando um quilômetro a cada semana até a prova."},
+    {"id": "viagem", "titulo": "Viagem a Lisboa", "texto": "O voo sai de Guarulhos na sexta à noite. O hotel fica no Chiado, perto do elétrico 28. Reservar a visita ao Mosteiro dos Jerónimos e levar um adaptador de tomada."}
+  ],
+  "perguntas": [
+    {"lingua": "pt", "texto": "Qual o valor de pressão que define pressão alta?", "documento": "hipertensao"},
+    {"lingua": "pt", "texto": "Que exame de açúcar no sangue confirma a doença?", "documento": "diabetes"},
+    {"lingua": "pt", "texto": "Quanto tempo a massa do doce laranja fica no forno?", "documento": "bolo"},
+    {"lingua": "pt", "texto": "Como deixar a massa crescer devagar durante a noite?", "documento": "pao"},
+    {"lingua": "pt", "texto": "Por que a fatura de eletricidade ficou mais cara?", "documento": "luz"},
+    {"lingua": "pt", "texto": "Até quando posso mandar os papéis para o Leão?", "documento": "imposto"},
+    {"lingua": "pt", "texto": "Como formatar um trecho longo copiado de um livro na tese?", "documento": "abnt"},
+    {"lingua": "pt", "texto": "Onde mostro quantos artigos descartei na triagem?", "documento": "prisma"},
+    {"lingua": "pt", "texto": "De quanto em quanto tempo faço a manutenção do motor?", "documento": "oleo"},
+    {"lingua": "en", "texto": "How do plants turn sunlight into sugar?", "documento": "fotossintese"},
+    {"lingua": "en", "texto": "What is my weekly running plan before the race?", "documento": "corrida"},
+    {"lingua": "es", "texto": "¿Dónde está el hotel en el viaje a Portugal?", "documento": "viagem"},
+    {"lingua": "es", "texto": "¿Qué medicamento se usa primero para la diabetes?", "documento": "diabetes"},
+    {"lingua": "zh", "texto": "高血压的诊断标准是多少？", "documento": "hipertensao"},
+    {"lingua": "zh", "texto": "汽车多久换一次机油？", "documento": "oleo"}
+  ]
+}
