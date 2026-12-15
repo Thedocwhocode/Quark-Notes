@@ -109,6 +109,9 @@ pub struct SearchHit {
     /// The note's image that matched by meaning, when the snippet is its
     /// name (phase 20, deliverable 3c): the list shows its thumbnail.
     pub image: Option<String>,
+    /// What matched by meaning is a figure printed on `page` of the note's
+    /// PDF, whose name is the snippet (phase 20, deliverable 3d).
+    pub figure: bool,
 }
 
 /// An unlocked vault. Dropping it wipes the keys from memory.
@@ -181,6 +184,9 @@ pub struct Workspace {
     /// Image vectors kept in memory after the first search that reads
     /// images (phase 20, deliverable 3c).
     pub(crate) image_vectors: Option<crate::image_search::ImageCache>,
+    /// Figure vectors of the PDFs kept in memory after the first search
+    /// that reads images (phase 20, deliverable 3d).
+    pub(crate) figure_vectors: Option<crate::figure_search::FigureCache>,
     /// A key arrived outside the sync session (an accepted invite): the
     /// next poll follows parked notes again, since one may wait on it.
     pub(crate) unpark_wanted: bool,
@@ -405,6 +411,7 @@ impl Workspace {
             fail_trash_mirror: 0,
             vectors: None,
             image_vectors: None,
+            figure_vectors: None,
             unpark_wanted: false,
             reread_wanted: Default::default(),
             scrub_failed: Default::default(),
@@ -1232,6 +1239,7 @@ impl Workspace {
                     meaning: false,
                     page: None,
                     image: None,
+                    figure: false,
                 });
             }
         }

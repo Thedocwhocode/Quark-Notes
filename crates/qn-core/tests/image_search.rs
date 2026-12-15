@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{fresh, index_notes, note};
+use common::{fresh, index_notes, note, search, search_without_pictures, trash_drops_the_note};
 use qn_core::*;
 use qn_semantic::{Embedder, HashEmbedder};
 
@@ -41,12 +41,6 @@ fn index(ws: &mut Workspace, e: &HashEmbedder) {
     }
 }
 
-/// The search bar with the stand-in reading images.
-fn search(ws: &mut Workspace, e: &HashEmbedder, q: &str) -> Vec<SearchHit> {
-    let v = e.embed_query(q).unwrap();
-    ws.search_hybrid(q, Some(QueryVector::of(e, &v))).unwrap()
-}
-
 #[test]
 fn a_note_is_found_by_its_picture_with_the_pictures_name_and_id() {
     let (_d, mut ws) = fresh();
@@ -69,11 +63,7 @@ fn a_note_is_found_by_its_picture_with_the_pictures_name_and_id() {
     assert!(hits.iter().all(|h| h.note.id != other));
 
     // Without the image id the same vector finds no picture.
-    let v = e.embed_query("vermelho").unwrap();
-    let plain = HashEmbedder::default();
-    let text_only = ws
-        .search_hybrid("vermelho", Some(QueryVector::of(&plain, &v)))
-        .unwrap();
+    let text_only = search_without_pictures(&mut ws, &e, "vermelho");
     assert!(text_only.iter().all(|h| h.image.is_none()));
 }
 
@@ -101,12 +91,7 @@ fn a_picture_in_the_trash_or_erased_is_no_longer_found() {
     // Another red: the very same picture would be kept once for the vault.
     attach(&mut ws, &gone, "b.png", [230, 30, 25]);
     index(&mut ws, &e);
-    assert_eq!(search(&mut ws, &e, "vermelho").len(), 2);
-
-    ws.trash_note(&gone).unwrap();
-    let hits = search(&mut ws, &e, "vermelho");
-    assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].note.id, kept);
+    trash_drops_the_note(&mut ws, &e, &kept, &gone);
     let model = e.image_model_id().unwrap();
     assert_eq!(ws.image_semantic_progress(model).unwrap(), (1, 1));
 

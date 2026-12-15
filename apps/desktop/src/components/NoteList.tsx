@@ -79,6 +79,8 @@ export interface NoteListProps {
   pdfPages?: Record<string, number>;
   /** The note's image the search matched by meaning (attachment id); its snippet is the image's name. */
   images?: Record<string, string>;
+  /** Notes whose match is a figure on the PDF page in `pdfPages`, read as a picture. */
+  figures?: Record<string, boolean>;
   /** Each note's cover, drawn; a note without one shows none. */
   covers?: Record<string, CoverRendered>;
   selectedId: string | null;
@@ -102,7 +104,7 @@ export interface NoteListProps {
  * dates, each note's menu (pin, move, share, trash or restore) and the buttons for a new
  * note or canvas. */
 export function NoteList(props: NoteListProps) {
-  const { title, notes, snippets, byMeaning, pdfPages, images, covers, selectedId, folders, inTrash, canCreate, onSelect, onCreate, library, onLibrary } = props;
+  const { title, notes, snippets, byMeaning, pdfPages, images, figures, covers, selectedId, folders, inTrash, canCreate, onSelect, onCreate, library, onLibrary } = props;
   const { t, locale } = useT();
   const [menu, setMenu] = useState<{ el: HTMLElement; note: NoteSummary } | null>(null);
   const [moveMenu, setMoveMenu] = useState<{ el: HTMLElement; note: NoteSummary } | null>(null);
@@ -176,7 +178,9 @@ export function NoteList(props: NoteListProps) {
                   )}
                   {pdfPages?.[n.id] && (
                     <span style={{ color: "var(--md-sys-color-primary)", fontWeight: 600, marginRight: 6 }}>
-                      {t("notes:in_pdf_page", { page: pdfPages[n.id] })}
+                      {figures?.[n.id]
+                        ? t("notes:in_pdf_figure", { page: pdfPages[n.id] })
+                        : t("notes:in_pdf_page", { page: pdfPages[n.id] })}
                     </span>
                   )}
                   {images?.[n.id] && (

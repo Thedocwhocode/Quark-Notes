@@ -57,8 +57,12 @@ use std::time::{Duration, Instant};
 
 use qn_cite::{DoiSource, PdfDetails};
 use serde_json::{Value, json};
+use zeroize::Zeroizing;
 
+mod pagina;
 mod tipo;
+
+pub use pagina::PagePicture;
 #[cfg(target_os = "linux")]
 mod tranca;
 
@@ -107,6 +111,9 @@ const TYPESET_CPU_SECS: u32 = 120;
 const TYPESET_WALL: Duration = Duration::from_secs(180);
 /// The most font files one request may carry.
 const MAX_FONTS: u32 = 256;
+/// The largest side a page may be drawn at: the picture checker downstream
+/// takes nothing larger.
+pub const MAX_DRAW_SIDE: u32 = 4096;
 
 /// The reader the free functions use, once the app has named one.
 static INSTALLED: OnceLock<Reader> = OnceLock::new();
@@ -122,6 +129,10 @@ enum Op {
     Pages = 3,
     /// [`typeset`]: Typst source and fonts in, PDF out.
     Typeset = 4,
+    /// [`try_figure_pages`]: which of the first pages have a figure.
+    Figures = 5,
+    /// [`try_draw_page`]: one page drawn as a picture.
+    Draw = 6,
 }
 
 impl Op {
@@ -132,6 +143,8 @@ impl Op {
             2 => Some(Op::Texts),
             3 => Some(Op::Pages),
             4 => Some(Op::Typeset),
+            5 => Some(Op::Figures),
+            6 => Some(Op::Draw),
             _ => None,
         }
     }
@@ -265,6 +278,35 @@ impl Reader {
             .saturating_add(16 * 1024 * 1024)
             .min(MAX_COPY_REPLY);
         self.ask(Op::Pages, bytes, pages, 0, cap)?
+            .map(|mut copy| std::mem::take(&mut *copy))
+    }
+
+    /// [`try_figure_pages`] in a reader: the pages, among the first
+    /// `scan`, that have a figure, at most `most` of them; `None` for a
+    /// failed reader, apart from a file with no figures (an empty list).
+    pub fn try_figure_pages(&self, bytes: &[u8], scan: u32, most: u32) -> Option<Vec<u32>> {
+        // A page number takes at most ten digits and a comma.
+        let cap = u64::from(most).saturating_mul(11).saturating_add(16);
+        self.ask(Op::Figures, bytes, scan, most as usize, cap)
+            .and_then(|payload| figures_from_json(&payload?, scan, most))
+    }
+
+    /// [`try_draw_page`] in a reader: page `number` with its longest side
+    /// at most `side` pixels; `None` for a failed reader (or a reply that
+    /// does not hold together), `Some(None)` for a page that could not be
+    /// drawn.
+    pub fn try_draw_page(
+        &self,
+        bytes: &[u8],
+        number: u32,
+        side: u32,
+    ) -> Option<Option<PagePicture>> {
+        let side = side.min(MAX_DRAW_SIDE);
+        let cap = u64::from(side) * u64::from(side) * 3 + 8;
+        match self.ask(Op::Draw, bytes, number, side as usize, cap)? {
+            Some(payload) => picture_from_reply(payload, side).map(Some),
+            None => Some(None),
+        }
     }
 
     /// [`typeset`] in a typesetter, under the typesetting limits (or the
@@ -275,17 +317,19 @@ impl Reader {
             Some(_) => self.clone(),
             None => self.clone().with_limits(Limits::for_typesetting(job.len())),
         };
-        let payload = reader
+        let mut payload = reader
             .ask(Op::Typeset, &job, 0, 0, MAX_TYPESET_REPLY)
             .flatten()
             .ok_or(TypesetError::Failed)?;
-        decode_typeset_reply(payload)
+        decode_typeset_reply(std::mem::take(&mut *payload))
     }
 
     /// Starts a reader, hands it the request and `bytes`, and gives back
     /// its reply: `None` if anything failed, `Some(None)` if the reader
     /// had nothing to give, `Some(Some(payload))` otherwise. A reply over
-    /// `cap` bytes counts as a failure.
+    /// `cap` bytes counts as a failure. The reply is read into memory that
+    /// is wiped when it is dropped (a drawn page is the person's own
+    /// document); a caller that keeps a plain copy takes it out.
     fn ask(
         &self,
         op: Op,
@@ -293,7 +337,7 @@ impl Reader {
         pages: u32,
         max_chars: usize,
         cap: u64,
-    ) -> Option<Option<Vec<u8>>> {
+    ) -> Option<Option<Zeroizing<Vec<u8>>>> {
         if bytes.len() as u64 > MAX_INPUT {
             return None;
         }
@@ -314,11 +358,7 @@ impl Reader {
                     .and_then(|()| stdin.write_all(bytes));
             });
             let reading = scope.spawn(move || {
-                let mut reply = Vec::new();
-                let read = stdout
-                    .take(cap.saturating_add(REPLY_HEADER_LEN as u64 + 1))
-                    .read_to_end(&mut reply);
-                read.ok().map(|_| reply)
+                read_wiped(stdout, cap.saturating_add(REPLY_HEADER_LEN as u64 + 1)).ok()
             });
             let status = wait_or_kill(&mut child, limits.wall);
             (status, reading.join().ok().flatten())
@@ -326,7 +366,7 @@ impl Reader {
         if !status? {
             return None;
         }
-        parse_reply(&reply?, cap)
+        parse_reply(reply?, cap)
     }
 
     /// Starts the program as a reader: an empty environment (but for what
@@ -413,9 +453,36 @@ fn request_header(op: Op, pages: u32, max_chars: usize, limits: &Limits, len: us
     header
 }
 
+/// Reads `from` to its end, at most `limit` bytes, into memory that is
+/// wiped when dropped. When the buffer must grow, the bigger one is a new
+/// wiped buffer and the old one is wiped as it goes, so no piece of what
+/// was read is left behind in freed memory (as `read_to_end` would leave).
+fn read_wiped(from: impl Read, limit: u64) -> std::io::Result<Zeroizing<Vec<u8>>> {
+    const CHUNK: usize = 64 * 1024;
+    let mut from = from.take(limit);
+    let mut read = Zeroizing::new(Vec::with_capacity(CHUNK));
+    let mut chunk = Zeroizing::new(vec![0u8; CHUNK]);
+    loop {
+        let n = match from.read(&mut chunk) {
+            Ok(0) => return Ok(read),
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        if read.len() + n > read.capacity() {
+            let room = read.capacity().saturating_mul(2).max(read.len() + n);
+            let mut bigger = Zeroizing::new(Vec::with_capacity(room));
+            bigger.extend_from_slice(&read);
+            read = bigger;
+        }
+        read.extend_from_slice(&chunk[..n]);
+    }
+}
+
 /// A reader's reply, checked: its magic, a known status, a payload of
-/// exactly the length it says and at most `cap` bytes.
-fn parse_reply(reply: &[u8], cap: u64) -> Option<Option<Vec<u8>>> {
+/// exactly the length it says and at most `cap` bytes. The payload is the
+/// reply itself with the header taken off, in the same wiped memory.
+fn parse_reply(mut reply: Zeroizing<Vec<u8>>, cap: u64) -> Option<Option<Zeroizing<Vec<u8>>>> {
     let (header, payload) = reply.split_at_checked(REPLY_HEADER_LEN)?;
     if &header[..4] != REPLY_MAGIC {
         return None;
@@ -424,9 +491,13 @@ fn parse_reply(reply: &[u8], cap: u64) -> Option<Option<Vec<u8>>> {
     if len > cap || len != payload.len() as u64 {
         return None;
     }
-    match header[4] {
-        0 if payload.is_empty() => Some(None),
-        1 => Some(Some(payload.to_vec())),
+    let (status, empty) = (header[4], payload.is_empty());
+    match status {
+        0 if empty => Some(None),
+        1 => {
+            reply.drain(..REPLY_HEADER_LEN);
+            Some(Some(reply))
+        }
         _ => None,
     }
 }
@@ -505,6 +576,56 @@ fn texts_from_json(payload: &[u8], pages: u32, max_chars: usize) -> Option<Vec<(
     Some(texts)
 }
 
+/// The figure pages as a reply: a JSON array of page numbers.
+fn figures_to_json(pages: &[u32]) -> Vec<u8> {
+    json!(pages).to_string().into_bytes()
+}
+
+/// The figure pages back from a reply, checked: page numbers from 1 up to
+/// `scan`, rising, at most `most` of them; `None` for anything else.
+fn figures_from_json(payload: &[u8], scan: u32, most: u32) -> Option<Vec<u32>> {
+    let pages: Vec<u32> = serde_json::from_slice(payload).ok()?;
+    let rising = pages.windows(2).all(|pair| pair[0] < pair[1]);
+    let in_range = pages.iter().all(|&page| (1..=scan).contains(&page));
+    (rising && in_range && pages.len() <= most as usize).then_some(pages)
+}
+
+/// A drawn page as a reply: width and height (little-endian `u32`s), then
+/// the RGB pixels.
+fn picture_to_reply(picture: &PagePicture) -> Vec<u8> {
+    let mut reply = Vec::with_capacity(8 + picture.rgb.len());
+    reply.extend_from_slice(&picture.width.to_le_bytes());
+    reply.extend_from_slice(&picture.height.to_le_bytes());
+    reply.extend_from_slice(&picture.rgb);
+    reply
+}
+
+/// A drawn page back from a reply, checked: both sides from 1 to `side`
+/// and exactly three bytes for each pixel; `None` for anything else. The
+/// pixels stay in the reply's wiped memory, with the sides taken off.
+fn picture_from_reply(mut payload: Zeroizing<Vec<u8>>, side: u32) -> Option<PagePicture> {
+    let (width, rest) = payload.split_first_chunk::<4>()?;
+    let (height, rgb) = rest.split_first_chunk::<4>()?;
+    let (width, height) = (u32::from_le_bytes(*width), u32::from_le_bytes(*height));
+    // The sides are checked before anything is worked out from them, and
+    // the size is worked out without overflowing whatever they are.
+    if !((1..=side).contains(&width) && (1..=side).contains(&height)) {
+        return None;
+    }
+    let size = u64::from(width)
+        .checked_mul(u64::from(height))?
+        .checked_mul(3)?;
+    if usize::try_from(size).ok()? != rgb.len() {
+        return None;
+    }
+    payload.drain(..8);
+    Some(PagePicture {
+        width,
+        height,
+        rgb: payload,
+    })
+}
+
 /// Becomes the reader when the program was started with [`HELPER_FLAG`]:
 /// answers one request on stdin and exits. Returns at once otherwise.
 /// Call it first thing in `main`, before anything opens a window, a file
@@ -572,7 +693,17 @@ fn serve() -> i32 {
         return 3;
     }
     let max_chars = usize::try_from(max_chars).unwrap_or(usize::MAX);
+    // For the two page operations "max characters" carries the other
+    // number: the most figure pages, or the side to draw at.
+    let other = u32::try_from(max_chars).unwrap_or(u32::MAX);
     let payload = match op {
+        Op::Figures => Some(figures_to_json(&pagina::figure_pages(
+            std::mem::take(&mut bytes),
+            pages,
+            other,
+        ))),
+        Op::Draw => pagina::draw_page(std::mem::take(&mut bytes), pages, other.min(MAX_DRAW_SIDE))
+            .map(|picture| picture_to_reply(&picture)),
         Op::Typeset => Some(typeset_reply(&bytes)),
         Op::Details => Some(details_to_json(&qn_cite::read_pdf(&bytes))),
         Op::Texts => Some(texts_to_json(&qn_cite::first_pages_texts(
@@ -716,6 +847,32 @@ pub fn first_pages_pdf(bytes: &[u8], pages: u32) -> Option<Vec<u8>> {
     }
 }
 
+/// The pages, among the first `scan`, that have a figure (a large picture,
+/// or many lines and shapes), at most `most` of them, in a reader once
+/// [`use_helper`] named one; `None` when that reader failed.
+pub fn try_figure_pages(bytes: &[u8], scan: u32, most: u32) -> Option<Vec<u32>> {
+    match INSTALLED.get() {
+        Some(reader) => reader.try_figure_pages(bytes, scan, most),
+        None => Some(pagina::figure_pages(bytes.to_vec(), scan, most)),
+    }
+}
+
+/// Page `number` (from 1) drawn on white with its longest side at most
+/// `side` pixels (and at most [`MAX_DRAW_SIDE`]), in a reader once
+/// [`use_helper`] named one; `None` when that reader failed, `Some(None)`
+/// when the page could not be drawn (a page the file does not have, or
+/// one the drawing gives up on).
+pub fn try_draw_page(bytes: &[u8], number: u32, side: u32) -> Option<Option<PagePicture>> {
+    match INSTALLED.get() {
+        Some(reader) => reader.try_draw_page(bytes, number, side),
+        None => Some(pagina::draw_page(
+            bytes.to_vec(),
+            number,
+            side.min(MAX_DRAW_SIDE),
+        )),
+    }
+}
+
 /// [`qn_cite::clean_pdf`], in a reader once [`use_helper`] named one.
 pub fn clean_pdf(bytes: &[u8]) -> Option<Vec<u8>> {
     first_pages_pdf(bytes, u32::MAX)
@@ -817,29 +974,97 @@ mod tests {
     use super::*;
 
     #[test]
+    fn figure_pages_come_back_only_rising_and_within_what_was_asked() {
+        assert_eq!(figures_to_json(&[2, 5]), b"[2,5]");
+        assert_eq!(figures_from_json(b"[2,5]", 5, 2), Some(vec![2, 5]));
+        assert_eq!(figures_from_json(b"[]", 5, 2), Some(vec![]));
+        for bad in [
+            &b"[5,2]"[..],
+            b"[2,2]",
+            b"[0]",
+            b"[6]",
+            b"[1,2,3]",
+            b"{}",
+            b"[-1]",
+        ] {
+            assert_eq!(
+                figures_from_json(bad, 5, 2),
+                None,
+                "{}",
+                String::from_utf8_lossy(bad)
+            );
+        }
+    }
+
+    #[test]
+    fn a_drawn_page_comes_back_only_whole_and_within_the_side() {
+        let picture = PagePicture {
+            width: 2,
+            height: 1,
+            rgb: Zeroizing::new(vec![1, 2, 3, 4, 5, 6]),
+        };
+        let reply = picture_to_reply(&picture);
+        let back = |bytes: &[u8], side| picture_from_reply(Zeroizing::new(bytes.to_vec()), side);
+        assert_eq!(back(&reply, 2), Some(picture.clone()));
+        // Too wide for the side asked, a pixel short, a byte too many.
+        assert_eq!(back(&reply, 1), None);
+        assert_eq!(back(&reply[..reply.len() - 1], 2), None);
+        let mut long = reply.clone();
+        long.push(0);
+        assert_eq!(back(&long, 2), None);
+        // No sides at all, or a side of 0.
+        assert_eq!(back(&reply[..7], 2), None);
+        let mut empty = PagePicture {
+            width: 0,
+            ..picture
+        };
+        empty.rgb.clear();
+        assert_eq!(back(&picture_to_reply(&empty), 2), None);
+        // Sides as large as they come are refused without overflowing,
+        // even against a side that would let them through.
+        let mut huge = u32::MAX.to_le_bytes().to_vec();
+        huge.extend_from_slice(&u32::MAX.to_le_bytes());
+        huge.extend_from_slice(&[0; 6]);
+        assert_eq!(back(&huge, 2), None);
+        assert_eq!(back(&huge, u32::MAX), None);
+    }
+
+    #[test]
+    fn a_reply_is_read_whole_however_it_grows() {
+        // Past several chunks, so the buffer grows more than once.
+        let sent: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        let read = read_wiped(&sent[..], u64::MAX).expect("read");
+        assert_eq!(*read, sent);
+        // Never more than the limit.
+        let read = read_wiped(&sent[..], 70_000).expect("read");
+        assert_eq!(*read, sent[..70_000]);
+        assert!(read_wiped(&[][..], 10).expect("read").is_empty());
+    }
+
+    #[test]
     fn a_reply_must_say_exactly_how_long_it_is_and_stay_under_the_cap() {
         let reply = |status: u8, len: u64, payload: &[u8]| {
             let mut r = REPLY_MAGIC.to_vec();
             r.push(status);
             r.extend_from_slice(&len.to_le_bytes());
             r.extend_from_slice(payload);
-            r
+            Zeroizing::new(r)
         };
         assert_eq!(
-            parse_reply(&reply(1, 3, b"abc"), 10),
-            Some(Some(b"abc".to_vec()))
+            parse_reply(reply(1, 3, b"abc"), 10),
+            Some(Some(Zeroizing::new(b"abc".to_vec())))
         );
-        assert_eq!(parse_reply(&reply(0, 0, b""), 10), Some(None));
+        assert_eq!(parse_reply(reply(0, 0, b""), 10), Some(None));
         // Says less, says more, over the cap, unknown status, nothing at all.
-        assert_eq!(parse_reply(&reply(1, 2, b"abc"), 10), None);
-        assert_eq!(parse_reply(&reply(1, 4, b"abc"), 10), None);
-        assert_eq!(parse_reply(&reply(1, 3, b"abc"), 2), None);
-        assert_eq!(parse_reply(&reply(7, 3, b"abc"), 10), None);
-        assert_eq!(parse_reply(&reply(0, 3, b"abc"), 10), None);
-        assert_eq!(parse_reply(b"QNR1", 10), None);
+        assert_eq!(parse_reply(reply(1, 2, b"abc"), 10), None);
+        assert_eq!(parse_reply(reply(1, 4, b"abc"), 10), None);
+        assert_eq!(parse_reply(reply(1, 3, b"abc"), 2), None);
+        assert_eq!(parse_reply(reply(7, 3, b"abc"), 10), None);
+        assert_eq!(parse_reply(reply(0, 3, b"abc"), 10), None);
+        assert_eq!(parse_reply(Zeroizing::new(b"QNR1".to_vec()), 10), None);
         let mut wrong = reply(1, 3, b"abc");
         wrong[0] = b'X';
-        assert_eq!(parse_reply(&wrong, 10), None);
+        assert_eq!(parse_reply(wrong, 10), None);
     }
 
     #[test]

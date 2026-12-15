@@ -37,5 +37,8 @@
   "ready_images_one": "{{count}} imagen leída.",
   "ready_images_other": "{{count}} imágenes leídas.",
   "images_set_aside_one": "{{count}} imagen no se pudo leer ahora; se intentará de nuevo cuando la app se abra.",
-  "images_set_aside_other": "{{count}} imágenes no se pudieron leer ahora; se intentará de nuevo cuando la app se abra."
+  "images_set_aside_other": "{{count}} imágenes no se pudieron leer ahora; se intentará de nuevo cuando la app se abra.",
+  "figures_read": "Figuras de los PDF: {{done}} de {{total}} PDF leídos.",
+  "figures_set_aside_one": "No se pudieron leer ahora las figuras de {{count}} PDF; se intentará de nuevo cuando la app se abra.",
+  "figures_set_aside_other": "No se pudieron leer ahora las figuras de {{count}} PDF; se intentará de nuevo cuando la app se abra."
 }

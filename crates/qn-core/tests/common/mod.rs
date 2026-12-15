@@ -56,6 +56,19 @@ pub fn stretch(ws: &mut Workspace, id: &str, what: &str) -> (usize, usize) {
 
 /// A PDF whose page n prints `pages[n - 1]`, one line each.
 pub fn pdf(pages: &[&str]) -> Vec<u8> {
+    let pages: Vec<TestPage> = pages.iter().map(|text| TestPage::Text(text)).collect();
+    pdf_of(&pages)
+}
+
+/// A page of a test PDF: one line of text, or a picture of one colour
+/// over the whole page (a figure, for the search by meaning).
+pub enum TestPage<'a> {
+    Text(&'a str),
+    Picture([u8; 3]),
+}
+
+/// A PDF of A4 `pages`, written with lopdf.
+pub fn pdf_of(pages: &[TestPage]) -> Vec<u8> {
     let mut doc = Document::with_version("1.5");
     let pages_id = doc.new_object_id();
     let helvetica =
@@ -63,22 +76,45 @@ pub fn pdf(pages: &[&str]) -> Vec<u8> {
     let font_id = doc.add_object(helvetica);
     let kids: Vec<Object> = pages
         .iter()
-        .map(|text| {
-            let line = [
-                ("BT", vec![]),
-                ("Tf", vec!["F1".into(), 12.into()]),
-                ("Td", vec![72.into(), 720.into()]),
-                ("Tj", vec![Object::string_literal(*text)]),
-                ("ET", vec![]),
-            ];
-            let operations: Vec<Operation> = line.into_iter().map(|(op, args)| Operation::new(op, args)).collect();
+        .map(|page| {
+            let mut page_dict = dictionary! {};
+            let ops: Vec<(&str, Vec<Object>)> = match page {
+                TestPage::Text(text) => vec![
+                    ("BT", vec![]),
+                    ("Tf", vec!["F1".into(), 12.into()]),
+                    ("Td", vec![72.into(), 720.into()]),
+                    ("Tj", vec![Object::string_literal(*text)]),
+                    ("ET", vec![]),
+                ],
+                TestPage::Picture(rgb) => {
+                    let image = dictionary! {
+                        "Type" => "XObject", "Subtype" => "Image", "Width" => 2, "Height" => 2,
+                        "ColorSpace" => "DeviceRGB", "BitsPerComponent" => 8,
+                    };
+                    let image = doc.add_object(Stream::new(image, rgb.repeat(4)));
+                    let xobjects = dictionary! { "Im1" => image };
+                    page_dict.set("Resources", dictionary! { "XObject" => xobjects });
+                    let full: Vec<Object> = [595, 0, 0, 842, 0, 0].map(Object::from).into();
+                    vec![
+                        ("q", vec![]),
+                        ("cm", full),
+                        ("Do", vec!["Im1".into()]),
+                        ("Q", vec![]),
+                    ]
+                }
+            };
+            let operations: Vec<Operation> = ops
+                .into_iter()
+                .map(|(op, args)| Operation::new(op, args))
+                .collect();
             let encoded = Content { operations }.encode().unwrap();
             let contents = doc.add_object(Stream::new(dictionary! {}, encoded));
             let media_box: Vec<Object> = vec![0.into(), 0.into(), 595.into(), 842.into()];
-            doc.add_object(dictionary! {
-                "Type" => "Page", "Parent" => pages_id, "Contents" => contents, "MediaBox" => media_box,
-            })
-            .into()
+            page_dict.set("Type", "Page");
+            page_dict.set("Parent", pages_id);
+            page_dict.set("Contents", contents);
+            page_dict.set("MediaBox", media_box);
+            doc.add_object(page_dict).into()
         })
         .collect();
     let count = kids.len() as i64;
@@ -100,4 +136,41 @@ pub fn index_notes(ws: &mut Workspace, e: &dyn qn_semantic::Embedder) {
         let v = e.embed_passages(&job.chunks).unwrap();
         ws.semantic_save(e.model_id(), &job, v).unwrap();
     }
+}
+
+/// The search bar with `e` reading images: the query's vector carries the
+/// image model, so pictures and figures compete with the passages.
+pub fn search(ws: &mut Workspace, e: &qn_semantic::HashEmbedder, q: &str) -> Vec<SearchHit> {
+    use qn_semantic::Embedder;
+    let v = e.embed_query(q).unwrap();
+    ws.search_hybrid(q, Some(QueryVector::of(e, &v))).unwrap()
+}
+
+/// The same query's vector from `e`, but with no image model named: what
+/// the search finds when pictures and figures are not read.
+pub fn search_without_pictures(
+    ws: &mut Workspace,
+    e: &qn_semantic::HashEmbedder,
+    q: &str,
+) -> Vec<SearchHit> {
+    use qn_semantic::Embedder;
+    let v = e.embed_query(q).unwrap();
+    let plain = qn_semantic::HashEmbedder::default();
+    ws.search_hybrid(q, Some(QueryVector::of(&plain, &v)))
+        .unwrap()
+}
+
+/// Both `kept` and `gone` are found for "vermelho"; once `gone` goes to the
+/// trash, only `kept` is.
+pub fn trash_drops_the_note(
+    ws: &mut Workspace,
+    e: &qn_semantic::HashEmbedder,
+    kept: &str,
+    gone: &str,
+) {
+    assert_eq!(search(ws, e, "vermelho").len(), 2);
+    ws.trash_note(gone).unwrap();
+    let hits = search(ws, e, "vermelho");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].note.id, kept);
 }

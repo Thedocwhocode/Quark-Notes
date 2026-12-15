@@ -11,6 +11,12 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.10.11: search finds the figures inside PDFs
+
+- **Search finds the figures inside PDFs.** With the image reader on in the "Search by meaning" window, the app also looks at the pages of attached PDFs that have figures (photos, charts, diagrams) and finds them by meaning. Searching for "survival curve" finds the article whose chart shows that curve, even if the text uses other words. In the results, the note shows "in a figure of the PDF, p. 4" and the PDF's name. Like leafing through a journal by its illustrations alone, marking each one's page.
+- **Done with the same care as the text.** Pages are drawn in the same separate, locked-down reader that already reads the PDFs' text, so a file built to attack it never reaches the rest of the app. Up to 24 pages with figures from the first 60 of each PDF are read, one PDF at a time and only after the notes, the images and the PDFs' text. Everything stays on your computer and inside the encrypted vault; nothing changes in Sync.
+- **The window shows the progress.** "Search by meaning" counts how many PDFs had their figures read and how many wait for the next time the app opens.
+
 ### v0.10.10: search finds notes by their images
 
 - **Search finds notes by their images.** With EmbeddingGemma 2, the "Search by meaning" window gains an **Images in notes** section. Once you download the image reader (555 MB, about 0.6 GB more memory), searching for "bar chart" finds the note with that chart attached, even if the note's text never mentions it. In the results, the note shows the image's thumbnail, its name and "in the image". Like a librarian who, besides reading the titles, looks at the figures in the books.

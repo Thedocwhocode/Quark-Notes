@@ -37,5 +37,8 @@
   "ready_images_one": "{{count}} imagem lida.",
   "ready_images_other": "{{count}} imagens lidas.",
   "images_set_aside_one": "{{count}} imagem não pôde ser lida agora; tento de novo quando o app abrir.",
-  "images_set_aside_other": "{{count}} imagens não puderam ser lidas agora; tento de novo quando o app abrir."
+  "images_set_aside_other": "{{count}} imagens não puderam ser lidas agora; tento de novo quando o app abrir.",
+  "figures_read": "Figuras dos PDFs: {{done}} de {{total}} PDFs lidos.",
+  "figures_set_aside_one": "{{count}} PDF não teve as figuras lidas agora; tento de novo quando o app abrir.",
+  "figures_set_aside_other": "{{count}} PDFs não tiveram as figuras lidas agora; tento de novo quando o app abrir."
 }

@@ -6193,6 +6193,7 @@ dependencies = [
 name = "qn-leitor"
 version = "0.1.0"
 dependencies = [
+ "hayro",
  "landlock",
  "libc",
  "nix",
@@ -6203,6 +6204,7 @@ dependencies = [
  "typst",
  "typst-layout",
  "typst-pdf",
+ "zeroize",
 ]
 
 [[package]]

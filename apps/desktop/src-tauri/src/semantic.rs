@@ -80,6 +80,9 @@ const BATCH: u32 = 16;
 const PDF_BATCH: u32 = 1;
 /// Images read per batch: each takes seconds on a slow computer.
 const IMAGE_BATCH: u32 = 2;
+/// PDFs whose figures are read per batch: one, since a PDF can have up
+/// to [`qn_core::MAX_FIGURE_PAGES`] of them.
+const FIGURE_BATCH: u32 = 1;
 /// Notes the library's search inside the PDFs brings by meaning.
 const PDF_HITS: usize = 50;
 
@@ -126,6 +129,9 @@ pub struct SemanticState {
     /// the next start like the PDFs above, so one picture the server
     /// refuses does not hold up the PDFs behind it.
     image_unread: HashSet<String>,
+    /// PDFs whose figures the reader or the model failed on since the app
+    /// started (deliverable 3d), left out until the next start likewise.
+    figure_unread: HashSet<String>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -169,6 +175,11 @@ pub struct ImageStatus {
     /// Images the model failed on, set aside until the next start: they
     /// count in `total` but are not being read now.
     pub set_aside: u64,
+    /// PDFs whose figures were read for the model loaded, PDFs to read,
+    /// and PDFs set aside until the next start (deliverable 3d).
+    pub pdf_indexed: u64,
+    pub pdf_total: u64,
+    pub pdf_set_aside: u64,
 }
 
 /// What the "Busca por sentido" dialog shows.
@@ -547,18 +558,25 @@ impl Backend {
     }
 
     /// Indexes one batch of notes, or, once every note is done, a few
-    /// images, or, once those are done too, one PDF. Returns how many it
-    /// looked at; 0 means nothing to do (or semantic search is off, or the
-    /// vault is locked). The notes come first: they are what the person
-    /// writes and searches most; a picture takes seconds, a PDF minutes.
+    /// images, or, once those are done too, one PDF's text, and last one
+    /// PDF's figures. Returns how many it looked at; 0 means nothing to do
+    /// (or semantic search is off, or the vault is locked). The notes come
+    /// first: they are what the person writes and searches most; a picture
+    /// takes seconds, a PDF minutes, and its figures more minutes still.
     pub fn index_step(&self) -> CmdResult<usize> {
-        match self.index_notes_step()? {
-            0 => match self.index_images_step()? {
-                0 => self.index_pdfs_step(),
-                n => Ok(n),
-            },
-            n => Ok(n),
+        let steps: [fn(&Self) -> CmdResult<usize>; 4] = [
+            Self::index_notes_step,
+            Self::index_images_step,
+            Self::index_pdfs_step,
+            Self::index_figures_step,
+        ];
+        for step in steps {
+            let n = step(self)?;
+            if n > 0 {
+                return Ok(n);
+            }
         }
+        Ok(0)
     }
 
     /// Makes the vectors of the next batch of notes. The vault is let go while the model
@@ -596,16 +614,11 @@ impl Backend {
     /// the next start and the failure is reported, so the PDFs behind it
     /// are not held up.
     fn index_images_step(&self) -> CmdResult<usize> {
-        let Some(e) = self.embedder() else {
-            return Ok(0);
-        };
-        let Some(model) = e.image_model_id().map(str::to_owned) else {
-            return Ok(0);
-        };
-        let unread = self.semantic_state().image_unread.clone();
-        let Some(ids) = self.next_to_read(&unread, IMAGE_BATCH, |ws, n| {
-            ws.image_semantic_pending(&model, n)
-        })?
+        let Some((e, model, ids)) = self.pictures_to_read(
+            |st| &st.image_unread,
+            IMAGE_BATCH,
+            qn_core::Workspace::image_semantic_pending,
+        )?
         else {
             return Ok(0);
         };
@@ -616,20 +629,13 @@ impl Backend {
             // The vault is not held here: this is the slow part.
             let vector = match bytes {
                 None => None,
-                Some(b) => match e.embed_images(std::slice::from_ref(&*b)) {
-                    Ok(mut v) => v.pop(),
-                    Err(_) if !self.still_in_use(&e) => return Ok(0),
-                    Err(err) => {
-                        // A model that still reads a word failed on this
-                        // picture alone, which waits for the next start; one
-                        // that does not is down, and every picture waits
-                        // for it instead of being set aside one by one.
-                        if e.embed_query("imagem").is_ok() {
-                            self.semantic_state().image_unread.insert(id.clone());
-                        }
-                        return Err(model_failed(err));
+                Some(b) => {
+                    let set_aside = |st: &mut SemanticState| st.image_unread.insert(id.clone());
+                    match self.embed_picture(&e, &b, set_aside)? {
+                        Some(vector) => vector,
+                        None => return Ok(0),
                     }
-                },
+                }
             };
             let mut guard = self.lock_ws();
             let Some(ws) = guard.as_mut() else {
@@ -639,6 +645,102 @@ impl Backend {
                 .map_err(user_error)?;
         }
         Ok(ids.len())
+    }
+
+    /// The vector of one picture for the indexing steps: `Some(vector)`
+    /// (`Some(None)` when the model gave none), or `None` when the model
+    /// was cut off on purpose while it worked, so the step stops quietly.
+    /// A model that fails on the picture but still reads a word failed on
+    /// it alone: `set_aside` puts the file aside until the next start and
+    /// the failure is reported. One that does not read a word is down, and
+    /// every file waits for it instead of being set aside one by one.
+    fn embed_picture(
+        &self,
+        e: &Arc<dyn Embedder>,
+        png: &Zeroizing<Vec<u8>>,
+        set_aside: impl FnOnce(&mut SemanticState) -> bool,
+    ) -> CmdResult<Option<Option<Vec<f32>>>> {
+        // Lent as it is, not copied: a copy would outlive the call
+        // without being wiped.
+        match e.embed_images(std::slice::from_ref(&**png)) {
+            Ok(mut v) => Ok(Some(v.pop())),
+            Err(_) if !self.still_in_use(e) => Ok(None),
+            Err(err) => {
+                if e.embed_query("imagem").is_ok() {
+                    set_aside(&mut self.semantic_state());
+                }
+                Err(model_failed(err))
+            }
+        }
+    }
+
+    /// Draws and reads the figures of the next PDF, when the model reads
+    /// images (deliverable 3d). The vault is held only to take the file
+    /// out and to store the vectors. A file that no longer opens is done
+    /// with no figures; one the reader or the model failed on is left out
+    /// until the next start, as the PDFs' text and the images are.
+    fn index_figures_step(&self) -> CmdResult<usize> {
+        let Some((e, model, ids)) = self.pictures_to_read(
+            |st| &st.figure_unread,
+            FIGURE_BATCH,
+            qn_core::Workspace::pdf_semantic_pending,
+        )?
+        else {
+            return Ok(0);
+        };
+        for id in &ids {
+            let Some(bytes) = self.file_to_read(id)? else {
+                return Ok(0);
+            };
+            // The vault is not held here: drawing and reading are slow.
+            let pictures = match bytes {
+                None => Vec::new(),
+                Some(b) => match qn_core::pdf_figure_pictures(&b) {
+                    Some(pictures) => pictures,
+                    None => {
+                        self.semantic_state().figure_unread.insert(id.clone());
+                        continue;
+                    }
+                },
+            };
+            let mut pages = Vec::with_capacity(pictures.len());
+            for (page, png) in &pictures {
+                let set_aside = |st: &mut SemanticState| st.figure_unread.insert(id.clone());
+                match self.embed_picture(&e, png, set_aside)? {
+                    Some(Some(vector)) => pages.push((*page, vector)),
+                    Some(None) => {}
+                    None => return Ok(0),
+                }
+            }
+            let mut guard = self.lock_ws();
+            let Some(ws) = guard.as_mut() else {
+                return Ok(0);
+            };
+            ws.figure_semantic_save(&model, id, pages)
+                .map_err(user_error)?;
+        }
+        Ok(ids.len())
+    }
+
+    /// What a picture step reads next: the embedder, its image model and
+    /// the next `batch` files that `pending` lists for that model, leaving
+    /// out the ones `unread` keeps aside. `None` when the model reads no
+    /// pictures, the search is off or the vault is locked.
+    fn pictures_to_read(
+        &self,
+        unread: impl FnOnce(&SemanticState) -> &HashSet<String>,
+        batch: u32,
+        pending: impl FnOnce(&qn_core::Workspace, &str, u32) -> qn_core::Result<Vec<String>>,
+    ) -> CmdResult<Option<PictureBatch>> {
+        let Some(e) = self.embedder() else {
+            return Ok(None);
+        };
+        let Some(model) = e.image_model_id().map(str::to_owned) else {
+            return Ok(None);
+        };
+        let unread = unread(&self.semantic_state()).clone();
+        let ids = self.next_to_read(&unread, batch, |ws, n| pending(ws, &model, n))?;
+        Ok(ids.map(|ids| (e, model, ids)))
     }
 
     /// The next `batch` files that `pending` lists for the indexer, leaving
@@ -775,8 +877,14 @@ impl Backend {
             .collect();
         let e = self.embedder();
         let reads_images = e.as_ref().is_some_and(|e| e.image_model_id().is_some());
-        let unread: Vec<String> = self.semantic_state().image_unread.iter().cloned().collect();
-        let ((indexed, total), (pdf_indexed, pdf_total), (image_indexed, image_total, set_aside)) = {
+        let (unread, figure_unread): (Vec<String>, Vec<String>) = {
+            let st = self.semantic_state();
+            (
+                st.image_unread.iter().cloned().collect(),
+                st.figure_unread.iter().cloned().collect(),
+            )
+        };
+        let ((indexed, total), (pdf_indexed, pdf_total), pictures) = {
             let guard = self.lock_ws();
             match (guard.as_ref(), &e) {
                 (Some(ws), Some(e)) => (
@@ -784,20 +892,12 @@ impl Backend {
                     ws.pdf_semantic_progress(e.model_id()).map_err(user_error)?,
                     match e.image_model_id() {
                         Some(m) => {
-                            let (done, all) = ws.image_semantic_progress(m).map_err(user_error)?;
-                            // Only the set-aside images that still wait count:
-                            // one sent to the trash or erased meanwhile does
-                            // not stand in for another that is being read.
-                            let ids: Vec<&str> = unread.iter().map(String::as_str).collect();
-                            let aside = ws
-                                .image_semantic_pending_among(m, &ids)
-                                .map_err(user_error)?;
-                            (done, all, aside)
+                            picture_progress(ws, m, &unread, &figure_unread).map_err(user_error)?
                         }
-                        None => (0, 0, 0),
+                        None => PictureProgress::default(),
                     },
                 ),
-                _ => ((0, 0), (0, 0), (0, 0, 0)),
+                _ => ((0, 0), (0, 0), PictureProgress::default()),
             }
         };
         let images_installed =
@@ -828,9 +928,12 @@ impl Backend {
                 ready: st.enabled() && reads_images,
                 download_bytes: EMBEDDING_GEMMA_2_IMAGES.bytes(),
                 downloading: st.images_downloading,
-                indexed: image_indexed,
-                total: image_total,
-                set_aside,
+                indexed: pictures.images.0,
+                total: pictures.images.1,
+                set_aside: pictures.images.2,
+                pdf_indexed: pictures.figures.0,
+                pdf_total: pictures.figures.1,
+                pdf_set_aside: pictures.figures.2,
             },
             error: st.error.clone(),
         })
@@ -1107,7 +1210,49 @@ fn gone(removed: std::io::Result<()>) -> CmdResult<()> {
     }
 }
 
-/// The error the indexer keeps when the model fails on a text.
+/// How far the image model has read, for the dialog: (read, to read, set
+/// aside) for the images and for the PDFs' figures.
+#[derive(Default)]
+struct PictureProgress {
+    images: (u64, u64, u64),
+    figures: (u64, u64, u64),
+}
+
+/// What a picture step reads next: the embedder, its image model's id
+/// and the files to read.
+type PictureBatch = (Arc<dyn Embedder>, String, Vec<String>);
+
+/// [`PictureProgress`] for image model `model`, with `images` and `pdfs`
+/// the files set aside since the start. Only the set-aside files that
+/// still wait count: one sent to the trash or erased meanwhile does not
+/// stand in for another that is being read.
+fn picture_progress(
+    ws: &qn_core::Workspace,
+    model: &str,
+    images: &[String],
+    pdfs: &[String],
+) -> qn_core::Result<PictureProgress> {
+    // The set-aside ids as the store's queries take them.
+    fn ids(set: &[String]) -> Vec<&str> {
+        set.iter().map(String::as_str).collect()
+    }
+    let (image_done, image_all) = ws.image_semantic_progress(model)?;
+    let (pdf_done, pdf_all) = ws.pdf_semantic_progress(model)?;
+    Ok(PictureProgress {
+        images: (
+            image_done,
+            image_all,
+            ws.image_semantic_pending_among(model, &ids(images))?,
+        ),
+        figures: (
+            pdf_done,
+            pdf_all,
+            ws.pdf_semantic_pending_among(model, &ids(pdfs))?,
+        ),
+    })
+}
+
+/// The error the indexer keeps when the model fails on a text or a picture.
 fn model_failed(detail: impl std::fmt::Display) -> Msg {
     Msg::new("semantic_model_failed").with("detail", detail)
 }

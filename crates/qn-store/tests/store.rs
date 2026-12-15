@@ -1002,6 +1002,55 @@ fn an_image_is_pending_until_its_vector_is_saved_and_goes_with_its_note() {
 }
 
 #[test]
+fn a_pdf_s_figures_are_pending_apart_from_its_text_and_go_with_its_note() {
+    // One PDF, read for its text by one model and for its figures by the
+    // image model: each reading keeps its own mark.
+    let mut s = mem_with_file(&[b"x"]);
+    assert_eq!(s.file_semantic_progress(PDF, "m+img").unwrap(), (0, 1));
+    assert!(
+        s.save_figure_vectors("a1", "m+img", &[(2, vec![1, 2]), (5, vec![3, 4])])
+            .unwrap()
+    );
+    assert_eq!(s.file_semantic_progress(PDF, "m+img").unwrap(), (1, 1));
+    assert_eq!(s.file_semantic_progress(PDF, "m").unwrap(), (0, 1));
+    let mut vectors = s.figure_vectors("m+img").unwrap();
+    vectors.sort();
+    assert_eq!(
+        vectors,
+        vec![
+            ("a1".to_string(), 2, vec![1, 2]),
+            ("a1".to_string(), 5, vec![3, 4])
+        ]
+    );
+    // Saving again replaces every page; a PDF with no figure keeps none
+    // and is still done; another model starts over.
+    assert!(
+        s.save_figure_vectors("a1", "m+img", &[(3, vec![9])])
+            .unwrap()
+    );
+    assert_eq!(
+        s.figure_vectors("m+img").unwrap(),
+        vec![("a1".to_string(), 3, vec![9])]
+    );
+    assert!(s.save_figure_vectors("a1", "m+img", &[]).unwrap());
+    assert!(s.figure_vectors("m+img").unwrap().is_empty());
+    assert_eq!(s.file_semantic_progress(PDF, "m+img").unwrap(), (1, 1));
+    assert!(s.figure_vectors("outro").unwrap().is_empty());
+    // A PDF erased meanwhile is not saved.
+    assert!(
+        !s.save_figure_vectors("gone", "m+img", &[(1, vec![1])])
+            .unwrap()
+    );
+
+    assert!(
+        s.save_figure_vectors("a1", "m+img", &[(1, vec![1])])
+            .unwrap()
+    );
+    s.purge_note("n1").unwrap();
+    assert!(s.figure_vectors("m+img").unwrap().is_empty());
+}
+
+#[test]
 fn erasing_a_pdf_or_its_note_leaves_none_of_its_words_behind() {
     let mut s = mem();
     s.put_note(&note("n1", None, 1)).unwrap();

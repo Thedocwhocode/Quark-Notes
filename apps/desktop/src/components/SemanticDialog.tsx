@@ -311,6 +311,17 @@ function ImageSection({
               {t("semantic:images_set_aside", { count: images.set_aside })}
             </p>
           )}
+          {/* The figures in the PDFs' pages are read last, one PDF at a time. */}
+          {images.ready && images.pdf_total > 0 && (
+            <p className="qn-text" style={{ fontSize: 14 }}>
+              {t("semantic:figures_read", { done: images.pdf_indexed, total: images.pdf_total })}
+            </p>
+          )}
+          {images.ready && images.pdf_set_aside > 0 && (
+            <p className="qn-text qn-muted" style={{ fontSize: 14 }}>
+              {t("semantic:figures_set_aside", { count: images.pdf_set_aside })}
+            </p>
+          )}
           <div>
             <Button tone="error" onClick={() => act(api.semanticImagesRemove())} disabled={busy}>
               {t("semantic:images_delete")}

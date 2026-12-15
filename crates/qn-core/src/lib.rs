@@ -19,6 +19,7 @@ mod doc;
 mod edits;
 mod error;
 mod fences;
+mod figure_search;
 pub mod folder_style;
 mod graph;
 mod grobid;
@@ -82,6 +83,7 @@ pub use dashboard::{
 };
 pub use doc::{NoteDoc, TextEdit};
 pub use error::{CoreError, LeftNote, Result};
+pub use figure_search::{FIGURE_SCAN_PAGES, FIGURE_SIDE, MAX_FIGURE_PAGES, pdf_figure_pictures};
 pub use graph::{
     Graph, GraphFilter, GraphNode, GraphParts, MAX_GRAPH_NOTES, MAX_NOTE_GRAPH, MAX_STEPS,
 };

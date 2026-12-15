@@ -60,12 +60,13 @@ impl<'a> QueryVector<'a> {
     }
 }
 
-/// What made a note score by meaning: one of its passages, or one of its
-/// images (by id).
+/// What made a note score by meaning: one of its passages, one of its
+/// images (by id), or a figure printed on a page of one of its PDFs.
 #[derive(Clone, Debug, PartialEq)]
 enum Source {
     Passage(u32),
     Image(String),
+    Figure(String, u32),
 }
 
 /// Notes taken from the meaning ranking before fusion.
@@ -198,7 +199,8 @@ impl Workspace {
     /// it this is the plain word search. A note's images count as its
     /// passages do (phase 20, deliverable 3c): the path test put the right
     /// picture among the first three for 15 of 16 questions on one list
-    /// with the notes, so a picture and a passage share the ranking.
+    /// with the notes, so a picture and a passage share the ranking. The
+    /// figures of the notes' PDFs join it the same way (deliverable 3d).
     pub fn search_hybrid(
         &mut self,
         query: &str,
@@ -209,9 +211,12 @@ impl Workspace {
         };
         let words = self.store.search(query, 50)?;
         let pdf_hits = self.search_pdfs(query, Some(qv), PDF_HITS)?;
-        let pictures = match qv.images {
-            Some(images) => self.image_meaning(images, qv.vector)?,
-            None => HashMap::new(),
+        let (pictures, figures) = match qv.images {
+            Some(images) => (
+                self.image_meaning(images, qv.vector)?,
+                self.figure_meaning(images, qv.vector)?,
+            ),
+            None => (HashMap::new(), HashMap::new()),
         };
         self.load_vectors(qv.model)?;
         let cache = self.vectors.as_ref().expect("loaded above");
@@ -232,13 +237,20 @@ impl Workspace {
                     .map(|(seq, score)| (id.as_str(), (Source::Passage(seq), score)))
             })
             .collect();
-        for (note, (image, score)) in &pictures {
-            // The picture wins its note when it is closer than every passage.
+        // A picture or a figure wins its note when it is closer than every
+        // passage (and the picture before it).
+        let seen = pictures
+            .iter()
+            .map(|(note, (image, score))| (note, Source::Image(image.clone()), *score));
+        let printed = figures
+            .iter()
+            .map(|(note, ((pdf, page), score))| (note, Source::Figure(pdf.clone(), *page), *score));
+        for (note, source, score) in seen.chain(printed) {
             if per_note
                 .get(note.as_str())
-                .is_none_or(|best| *score > best.1)
+                .is_none_or(|best| score > best.1)
             {
-                per_note.insert(note.as_str(), (Source::Image(image.clone()), *score));
+                per_note.insert(note.as_str(), (source, score));
             }
         }
         let mut ranked: Vec<(&str, Source, f32)> = per_note
@@ -274,6 +286,7 @@ impl Workspace {
             // or picture first, since it is what the person put there).
             let pdf = pdf_hits.iter().find(|h| h.note_id == id);
             let in_note = best.iter().find(|b| b.0 == id).map(|b| &b.1);
+            let mut figure = false;
             let (snippet, meaning, page, image) = match (snippets.get(id.as_str()), pdf, in_note) {
                 (Some(s), _, _) => ((*s).to_owned(), false, None, None),
                 (None, Some(h), _) if !h.meaning => (h.snippet.clone(), false, Some(h.page), None),
@@ -287,12 +300,12 @@ impl Workspace {
                 (None, _, Some(Source::Image(image))) => {
                     // The picture's own name stands for it in the list,
                     // beside its thumbnail.
-                    let name = self
-                        .store
-                        .attachment(image)
-                        .map(|a| a.name)
-                        .unwrap_or_default();
-                    (excerpt_of(&name), true, None, Some(image.clone()))
+                    (self.file_name(image), true, None, Some(image.clone()))
+                }
+                (None, _, Some(Source::Figure(pdf, page))) => {
+                    // The PDF's name and the page stand for the figure.
+                    figure = true;
+                    (self.file_name(pdf), true, Some(*page), None)
                 }
                 (None, Some(h), None) => (h.snippet.clone(), true, Some(h.page), None),
                 (None, None, None) => continue,
@@ -303,9 +316,24 @@ impl Workspace {
                 meaning,
                 page,
                 image,
+                figure,
             });
         }
         Ok(out)
+    }
+}
+
+impl Workspace {
+    /// The name of attached file `id`, as the results list shows it (empty
+    /// for a file erased meanwhile).
+    fn file_name(&self, id: &str) -> String {
+        excerpt_of(
+            &self
+                .store
+                .attachment(id)
+                .map(|a| a.name)
+                .unwrap_or_default(),
+        )
     }
 }
 

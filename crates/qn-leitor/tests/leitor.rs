@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use qn_leitor::{Limits, Reader, TypesetError};
+use qn_leitor::{Limits, Reader, TypesetError, try_draw_page, try_figure_pages};
 
 /// The reader program cargo built for these tests.
 fn reader() -> Reader {
@@ -45,6 +45,12 @@ fn padded_article(text: &str, pad: usize) -> Vec<u8> {
             "x".repeat(pad)
         ),
     ];
+    pdf_of(&bodies)
+}
+
+/// A PDF of the objects `bodies` (object 1 the catalog), with its
+/// cross-reference table.
+fn pdf_of(bodies: &[String]) -> Vec<u8> {
     let mut out = b"%PDF-1.5\n".to_vec();
     let mut offsets = Vec::new();
     for (i, body) in bodies.iter().enumerate() {
@@ -217,4 +223,49 @@ fn the_typesetter_reports_what_typst_refuses_and_fails_without_crashing_the_app(
     assert!(!broken.regular_font);
     let echo = Reader::new(PathBuf::from("/bin/echo"));
     assert_eq!(echo.typeset("Olá", &[]), Err(TypesetError::Failed));
+}
+
+/// Two A4 pages: one of text, one with a chart of forty bars.
+fn article_with_a_chart() -> Vec<u8> {
+    let text = "BT /F1 12 Tf 72 720 Td (Metodos) Tj ET".to_string();
+    let chart = (0..40)
+        .map(|i| format!("{} 100 8 {} re f", 72 + 12 * i, 20 + 5 * i))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let page = |content: usize| {
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents {content} 0 R \
+             /Resources << /Font << /F1 7 0 R >> >> >>"
+        )
+    };
+    let stream = |body: &str| format!("<< /Length {} >>\nstream\n{body}\nendstream", body.len());
+    pdf_of(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>".to_string(),
+        page(5),
+        page(6),
+        stream(&text),
+        stream(&chart),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+    ])
+}
+
+#[test]
+fn the_locked_reader_finds_and_draws_the_pages_with_figures() {
+    let file = article_with_a_chart();
+    let r = reader();
+    // The same answers as in process (no reader installed in this test).
+    assert_eq!(r.try_figure_pages(&file, 10, 10), Some(vec![2]));
+    assert_eq!(try_figure_pages(&file, 10, 10), Some(vec![2]));
+    let drawn = r
+        .try_draw_page(&file, 2, 256)
+        .flatten()
+        .expect("drawn in the child");
+    assert_eq!(Some(Some(drawn.clone())), try_draw_page(&file, 2, 256));
+    // A4 is 595 by 842 points: the height takes the 256 pixels.
+    assert_eq!((drawn.width, drawn.height), (180, 256));
+    assert!(drawn.rgb.as_chunks::<3>().0.contains(&[0, 0, 0]));
+    // A page the file does not have, and a file that is no PDF.
+    assert_eq!(r.try_draw_page(&file, 3, 256), Some(None));
+    assert_eq!(r.try_figure_pages(b"not a pdf", 10, 10), Some(Vec::new()));
 }

@@ -106,19 +106,33 @@ impl Workspace {
         // device) leaves its vector behind; it goes now.
         let kept: HashSet<&str> = images.iter().map(|i| i.0.as_str()).collect();
         cache.by_image.retain(|id, _| kept.contains(id.as_str()));
-        let mut best: HashMap<String, (String, f32)> = HashMap::new();
+        let mut best = HashMap::new();
         for (image, note, trashed) in &images {
             let Some(v) = cache.by_image.get(image).filter(|_| !*trashed) else {
                 continue;
             };
-            let score = knn::dot(vector, v);
-            let entry = best
-                .entry(note.clone())
-                .or_insert_with(|| (image.clone(), score));
-            if score > entry.1 || (score == entry.1 && *image < entry.0) {
-                *entry = (image.clone(), score);
-            }
+            keep_best(&mut best, note, image.clone(), knn::dot(vector, v));
         }
         Ok(best)
+    }
+}
+
+/// Keeps in `best`, for `note`, whichever of what it holds and `source`
+/// scores higher, the smaller source on a tie, so the same vault always
+/// shows the same picture or figure for a note.
+pub(crate) fn keep_best<K: Ord>(
+    best: &mut HashMap<String, (K, f32)>,
+    note: &str,
+    source: K,
+    score: f32,
+) {
+    match best.get_mut(note) {
+        Some(entry) if score > entry.1 || (score == entry.1 && source < entry.0) => {
+            *entry = (source, score);
+        }
+        Some(_) => {}
+        None => {
+            best.insert(note.to_owned(), (source, score));
+        }
     }
 }

@@ -2692,6 +2692,26 @@ for publicada, e fica registrado aqui desde já.
    vale a mais parecida com a pergunta, dentro da mesma janela de notas próximas, e a
    nota achada pela imagem mostra a miniatura, o nome da imagem e "na imagem" na lista.
    "Pergunte às notas" ainda não lê imagens.
+   *Parte 3d, páginas de PDF lidas como imagens (v0.10.11):* com o leitor de imagens
+   ligado, o indexador lê por último, um PDF por vez, as figuras das páginas dos PDFs.
+   Tudo roda no `qn-leitor`, o processo separado e travado que já lê o texto dos PDFs:
+   ele folheia as primeiras 60 páginas (`FIGURE_SCAN_PAGES`) e marca como página com
+   figura a que tem uma imagem cobrindo ao menos 3% da página ou ao menos 30 traços
+   desenhados (um gráfico vetorial); fica com até 24 delas (`MAX_FIGURE_PAGES`) e
+   desenha cada uma com o lado maior de 1024 pixels (`FIGURE_SIDE`), sobre fundo
+   branco, sem anotações. O desenho usa o `hayro` 0.7.1 (Apache-2.0 ou MIT, sem
+   `unsafe`), que já vinha no `Cargo.lock` pelo Typst: nenhuma dependência nova. As
+   fontes que o PDF não traz saem das que o app já carrega (Libertinus e DejaVu Sans
+   Mono). A resposta do leitor é conferida antes de ser usada (páginas em ordem,
+   dentro do que foi pedido; desenho do tamanho anunciado), cada página vira PNG pelo
+   `qn_imagem` e vai ao modelo como as imagens da parte 3c, em base64 e apagada da
+   memória depois. Os vetores ficam na tabela `pdf_figure_vectors` do cofre (migração
+   20), um por página, modelo e PDF, e somem com o anexo; um PDF lido de novo troca os
+   vetores antigos. Na busca, a figura compete com as passagens e as imagens da sua
+   nota, e a nota achada assim mostra "numa figura do PDF, p. N" e o nome do PDF. A
+   janela "Busca por sentido" conta os PDFs com as figuras lidas e os que ficaram de
+   lado até a próxima abertura. Um leitor que falha deixa o PDF de lado sem travar o
+   resto. "Pergunte às notas" ainda não lê as figuras.
 4. **Atalho global de ditado.** Um atalho do sistema (configurável, desligado de início)
    abre o ditado de qualquer lugar do computador e cola o texto no app em foco, ou numa
    nota de entrada se o foco for o próprio Quark Notes. O áudio segue a regra da fase
