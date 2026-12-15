@@ -835,8 +835,22 @@ fn parse_response(all: &[u8]) -> std::io::Result<(u16, Vec<u8>)> {
     Ok((code, body))
 }
 
+/// A pretend llama-server for tests: `script` written as a runnable file
+/// in `dir`, beside an empty model file, so a start runs the script.
+#[cfg(all(test, unix))]
+pub(crate) fn fake_server(dir: &Path, script: &str) -> ServerConfig {
+    use std::os::unix::fs::PermissionsExt;
+    let exe = dir.join("srv");
+    let model = dir.join("m.gguf");
+    std::fs::write(&exe, script).unwrap();
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(&model, b"").unwrap();
+    ServerConfig::new(exe, model, 1)
+}
+
 #[cfg(all(test, unix))]
 mod tests {
+    use super::fake_server;
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::UnixListener;
 
@@ -1055,15 +1069,6 @@ mod tests {
         );
         assert!(!dir.exists(), "the private folder goes with it");
         s.stop();
-    }
-
-    fn fake_server(dir: &Path, script: &str) -> ServerConfig {
-        let exe = dir.join("srv");
-        let model = dir.join("m.gguf");
-        std::fs::write(&exe, script).unwrap();
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-        std::fs::write(&model, b"").unwrap();
-        ServerConfig::new(exe, model, 1)
     }
 
     #[test]

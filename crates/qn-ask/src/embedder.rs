@@ -82,6 +82,10 @@ struct Slot {
     server: Option<Arc<LlamaServer>>,
     /// Raised by every release: a start begun before it is thrown away.
     releases: u64,
+    /// Set once the server in the slot has loaded its model and answered
+    /// its health check, cleared by a release: a server still loading is
+    /// already in the slot (so a lock can kill it) but not yet ready.
+    ready: bool,
 }
 
 /// An [`Embedder`] backed by llama-server in embedding mode.
@@ -173,19 +177,27 @@ impl LlamaEmbedder {
             }
         };
         let still_wanted = || (self.gate)() && guard(&self.slot).releases == releases;
-        LlamaServer::start_with(&self.cfg, still_wanted, |spawn| {
+        let s = LlamaServer::start_with(&self.cfg, still_wanted, |spawn| {
             let mut slot = guard(&self.slot);
             if slot.releases != releases || !(self.gate)() {
                 return Err(AskError::Cancelled);
             }
             let s = Arc::new(spawn()?);
             slot.server = Some(Arc::clone(&s));
+            slot.ready = false;
             Ok(s)
         })
         .map_err(|e| match e {
             AskError::Cancelled => model_err(STOPPED),
             other => model_err(other),
-        })
+        })?;
+        // Ready only if no release came while the model loaded: a released
+        // start is no longer the one in the slot.
+        let mut slot = guard(&self.slot);
+        if slot.releases == releases && slot.server.as_ref().is_some_and(|k| Arc::ptr_eq(k, &s)) {
+            slot.ready = true;
+        }
+        Ok(s)
     }
 
     /// The vectors of `inputs` (prefixes already on), in their order,
@@ -279,11 +291,12 @@ impl Embedder for LlamaEmbedder {
         GEMMA_RELATED_FLOOR
     }
 
-    /// Ready when its server runs and the gate is open: only then does a
-    /// query's vector come without first loading the model.
+    /// Ready when the gate is open and its server has finished loading the
+    /// model and still runs: only then does a query's vector come without
+    /// waiting for the load (a server still loading does not count).
     fn is_ready(&self) -> bool {
         let slot = guard(&self.slot);
-        (self.gate)() && slot.server.as_ref().is_some_and(|s| s.is_running())
+        (self.gate)() && slot.ready && slot.server.as_ref().is_some_and(|s| s.is_running())
     }
 
     /// Starts the server for the searches, unless a warm-up is already
@@ -302,6 +315,7 @@ impl Embedder for LlamaEmbedder {
     fn release(&self) {
         let mut slot = guard(&self.slot);
         slot.releases += 1;
+        slot.ready = false;
         if let Some(s) = slot.server.take() {
             s.stop();
         }
@@ -376,5 +390,37 @@ mod tests {
             !e.warming.load(Ordering::SeqCst),
             "a failed warm-up lets the next one try"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_server_still_loading_is_not_ready() {
+        let dir = tempfile::tempdir().unwrap();
+        // Never answers its health check: a model that is still loading.
+        let cfg = crate::sidecar::fake_server(dir.path(), "#!/bin/sh\nexec sleep 30\n");
+        let e = Arc::new(LlamaEmbedder::new(cfg, "teste", 2, Arc::new(|| true)));
+        let warming = {
+            let e = Arc::clone(&e);
+            std::thread::spawn(move || e.warm_up())
+        };
+        let t = std::time::Instant::now();
+        while guard(&e.slot).server.is_none() {
+            assert!(
+                t.elapsed() < std::time::Duration::from_secs(10),
+                "never spawned"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        // The process runs and sits in the slot, but the model is not in.
+        assert!(guard(&e.slot).server.as_ref().unwrap().is_running());
+        for _ in 0..3 {
+            assert!(!e.is_ready(), "a search must not wait for this load");
+        }
+        e.release();
+        assert!(
+            warming.join().unwrap().is_err(),
+            "the released load is thrown away"
+        );
+        assert!(!e.is_ready());
     }
 }
