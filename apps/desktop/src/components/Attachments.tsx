@@ -21,7 +21,7 @@ import { MAX_PDF_BYTES, PDF_ACCEPT, pdfOutcome } from "./PdfDialog";
 import { IMAGE_ACCEPT, ImageUnreadable, MAX_IMAGE_INPUT_BYTES, toPng } from "../lib/image";
 
 /** The type the vault gives every image it keeps. */
-export const PNG_MIME = "image/png";
+const PNG_MIME = "image/png";
 
 /** What a button that attaches a file needs to know about its kind. */
 type FileKind = {
