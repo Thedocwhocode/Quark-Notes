@@ -288,8 +288,10 @@ fn read_chunk(bytes: &[u8]) -> Result<([u8; 4], &[u8], &[u8])> {
 ///
 /// Aceita só 8 bits por canal, cor com ou sem transparência e sem
 /// entrelaçar. Os blocos auxiliares (perfil de cor, texto, data, local)
-/// são pulados, a paleta sugerida também; os dados precisam vir juntos,
-/// o fim precisa ser o último bloco e nada pode vir depois dele.
+/// são pulados, a paleta sugerida também; a transparência por cor-chave
+/// (`tRNS`) é recusada, porque mudaria os pixels. Os dados precisam vir
+/// juntos, o fim precisa ser o último bloco, vazio, e nada pode vir
+/// depois dele.
 pub fn decode(bytes: &[u8]) -> Result<Image> {
     if bytes.len() > MAX_FILE_BYTES {
         return Err(ImageError::TooLarge);
@@ -317,6 +319,10 @@ pub fn decode(bytes: &[u8]) -> Result<Image> {
                 data.extend_from_slice(body);
                 started = true;
             }
+            // O fim não leva dados: um corpo nele seria um esconderijo.
+            b"IEND" if !body.is_empty() => {
+                return Err(ImageError::Damaged("bloco de fim com dados"));
+            }
             b"IEND" => {
                 ended = true;
                 break;
@@ -324,6 +330,10 @@ pub fn decode(bytes: &[u8]) -> Result<Image> {
             b"IHDR" => return Err(ImageError::Damaged("dois cabeçalhos")),
             // Paleta sugerida para quem não mostra cores: não muda os pixels.
             b"PLTE" => closed |= started,
+            // Transparência por cor-chave muda os pixels: descartá-la
+            // mostraria uma cor onde o autor quis um furo. O app sempre
+            // grava RGBA, então um arquivo com ela é recusado.
+            b"tRNS" => return Err(ImageError::Unsupported("transparência por cor-chave")),
             // Bloco auxiliar (primeira letra minúscula): pulado.
             _ if kind[0].is_ascii_lowercase() => closed |= started,
             _ => return Err(ImageError::Unsupported("bloco essencial desconhecido")),

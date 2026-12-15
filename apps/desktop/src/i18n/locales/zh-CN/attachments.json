@@ -13,7 +13,7 @@
   "doi_printed": "PDF 正文中出现了 DOI {{doi}}。它可能属于被引用的文章，因此没有写入文献信息：如果它属于本文，请手动添加。",
   "already_same_file": "这个文件已在保险库中，位于“{{title}}”。",
   "already_same_article": "这篇文章已在保险库中，位于“{{title}}”，是另一个文件。没有重复保存。",
-  "already_in_trash": "该笔记在回收站中：恢复它即可查看 PDF，或清空回收站后重新保存。",
+  "already_in_trash": "该笔记在回收站中：恢复它即可查看该文件，或清空回收站后重新保存。",
   "left_note": "PDF 未能保存（{{cause}}），为它创建的笔记“{{title}}”也未能移入回收站。请打开它并手动删除。",
   "attach": "附加 PDF",
   "attach_image": "附加图片",

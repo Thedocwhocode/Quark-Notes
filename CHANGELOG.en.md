@@ -15,7 +15,8 @@ Back to the [README](README.en.md).
 
 - **Images attached to notes.** Text notes gain an **Attach image** button, next to "Attach PDF". It takes photos and figures in PNG, JPEG, WebP, GIF, BMP, AVIF and HEIC (HEIC where your system can open it). The attachment list shows a thumbnail of each image, and "Save a copy" writes a `.png` file to your Downloads folder. This is the first step towards search finding figures by meaning, which comes in the next part.
 - **The image goes into the vault clean.** Like a photocopy, the app never keeps the file as it came: it draws the image again and keeps only the pixels, in a plain PNG. Where the photo was taken (GPS), the date, the camera model and anything hidden inside the file are left out. That way a file crafted to attack image readers never reaches your vault or your other devices, and you do not share by accident where you were when you took the photo. Images whose longer side is over 2048 pixels are scaled down, keeping their shape and the photo's orientation.
-- **The same care in Sync.** An image arriving from another device is read with the same rules before it is kept; if it is not a real image, it stays out.
+- **The same care in Sync.** An image arriving from another device is kept only if it already comes clean, the way the app itself writes it; if it carries metadata or is not a real image, it stays out.
+- **An image beside the PDF no longer gets in the way of the article record.** Filling the record, the summary and the extraction matrix always read the note's PDF, even if an image was attached before it; a note with only an image does not offer those buttons.
 
 ### v0.10.8: semantic search with EmbeddingGemma 2
 

@@ -13,7 +13,7 @@
   "doi_printed": "El texto del PDF muestra el DOI {{doi}}. Puede ser de un artículo citado, por eso no se puso en la ficha: si es de este artículo, agréguelo.",
   "already_same_file": "Este archivo ya está en el cofre, en “{{title}}”.",
   "already_same_article": "Este artículo ya está en el cofre, en “{{title}}”, con otro archivo. No se guardó nada nuevo.",
-  "already_in_trash": "Esa nota está en la papelera: restáurala para ver el PDF, o vacía la papelera para guardarlo de nuevo.",
+  "already_in_trash": "Esa nota está en la papelera: restáurala para ver el archivo, o vacía la papelera para guardarlo de nuevo.",
   "left_note": "El PDF no se guardó ({{cause}}), y la nota «{{title}}», creada para él, no pudo ir a la papelera. Ábrala y bórrela a mano.",
   "attach": "Adjuntar PDF",
   "attach_image": "Adjuntar imagen",

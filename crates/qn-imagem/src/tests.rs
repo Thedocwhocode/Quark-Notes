@@ -215,6 +215,14 @@ fn malformed_files_are_refused() {
     assert!(unsupported(decode(&with_block(*b"ABCD"))));
     assert!(damaged(decode(&with_block(*b"abcd"))));
     assert!(damaged(decode(&with_block(*b"a1cD"))));
+    // Transparência por cor-chave mudaria os pixels: recusada.
+    assert!(unsupported(decode(&with_block(*b"tRNS"))));
+    // Um fim com dados escondidos dentro dele.
+    assert!(damaged(decode(&png(&[
+        (*b"IHDR", ihdr(2, 2, 2, 0)),
+        data(),
+        (*b"IEND", b"<script>".to_vec()),
+    ]))));
 
     // Tipos que o app não guarda.
     for color in [0, 3, 4] {
@@ -331,6 +339,9 @@ proptest! {
         let image = Image::new(w, h, alpha, pixels).unwrap();
         let bytes = encode(&image).unwrap();
         prop_assert_eq!(decode(&bytes).unwrap(), image);
+        // O que o app escreve já está na forma limpa: outro aparelho que
+        // confere se a cópia recebida é igual à reescrita sempre a aceita.
+        prop_assert_eq!(sanitize(&bytes).unwrap(), bytes);
     }
 
     /// Trocar bytes de um PNG válido nunca derruba a leitura, e o que ela

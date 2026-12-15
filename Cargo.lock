@@ -6354,6 +6354,7 @@ dependencies = [
  "qn-core",
  "qn-crypto",
  "qn-engine-client",
+ "qn-imagem",
  "qn-leitor",
  "qn-ooxml",
  "qn-qr",

@@ -29,10 +29,10 @@
     {"texto": "a table with rows and columns", "midia": "tabela", "lingua": "en"}
   ],
   "notas_da_figura": [
-    {"midia": "linha_pressao", "titulo": "Diário de pressão da D. Ana", "texto": "Medi a pressão de manhã e à noite por duas semanas depois do ajuste da losartana. A sistólica caiu de 152 para 128 e a diastólica de 96 para 82; a figura mostra as duas curvas dia a dia."},
-    {"midia": "barras", "titulo": "Atendimentos por mês no ambulatório", "texto": "De janeiro a junho atendemos 210, 185, 240, 198, 260 e 225 pacientes. A figura compara os seis meses lado a lado; fevereiro caiu por causa do carnaval."},
-    {"midia": "pizza", "titulo": "Orçamento do projeto de pesquisa", "texto": "O orçamento se divide em quatro partes: 40% para bolsas, 25% para reagentes, 20% para equipamentos e 15% para viagens a congressos, como mostra a figura."},
-    {"midia": "dispersao", "titulo": "Idade e rigidez arterial", "texto": "Nos 60 voluntários, a velocidade de onda de pulso cresce com a idade, com correlação de 0,71. Cada voluntário é um ponto na figura e a reta é o ajuste linear."},
+    {"midia": "linha_pressao", "titulo": "Diário de pressão da D. Ana", "texto": "Medi a pressão uma vez por dia durante duas semanas depois do ajuste da losartana. A sistólica oscilou entre 135 e 160 e a diastólica entre 84 e 101, sem queda clara; a figura mostra as duas curvas dia a dia."},
+    {"midia": "barras", "titulo": "Atendimentos por mês no ambulatório", "texto": "De janeiro a junho atendemos 120, 210, 160, 300, 90 e 250 pacientes. A figura compara os seis meses lado a lado; abril foi o mais cheio e maio caiu por causa da reforma da sala."},
+    {"midia": "pizza", "titulo": "Orçamento do projeto de pesquisa", "texto": "O orçamento se divide em quatro partes: 35% para bolsas, 25% para reagentes, 25% para equipamentos e 15% para viagens a congressos, como mostra a figura."},
+    {"midia": "dispersao", "titulo": "Idade e rigidez arterial", "texto": "Nos 70 voluntários, a velocidade de onda de pulso cresce com a idade, com correlação de 0,94. Cada voluntário é um ponto na figura, espalhado em torno da tendência de alta."},
     {"midia": "por_do_sol", "titulo": "Férias em Ubatuba", "texto": "Fim de tarde na praia do Itaguá: o sol se pôs às 18h40 e o céu ficou laranja e roxo sobre a água. Guardei a foto para a capa do álbum."},
     {"midia": "xadrez", "titulo": "Clube de xadrez da escola", "texto": "As aulas de sexta ensinam aberturas e finais básicos. A figura mostra o tabuleiro vazio que uso para explicar as casas e a notação."},
     {"midia": "coracao", "titulo": "Cartão do Dia dos Namorados", "texto": "Ideia para o cartão: um coração grande no centro, fundo rosa e uma frase curta por dentro. Imprimir em papel de 180 gramas."},

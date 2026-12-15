@@ -64,6 +64,8 @@ qn-store = { path = "../../../crates/qn-store", features = ["test-faults"] }
 tempfile.workspace = true
 # To make the PDFs the reference tests read.
 lopdf.workspace = true
+# To make the PNGs attached beside them.
+qn-imagem = { path = "../../../crates/qn-imagem" }
 
 [lints]
 workspace = true

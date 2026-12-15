@@ -15,7 +15,8 @@ Volver al [README](README.es.md).
 
 - **Imágenes adjuntas a las notas.** Las notas de texto ganan el botón **Adjuntar imagen**, junto a "Adjuntar PDF". Acepta fotos y figuras en PNG, JPEG, WebP, GIF, BMP, AVIF y HEIC (este último donde el sistema sabe abrirlo). La lista de adjuntos muestra una miniatura de cada imagen, y "Guardar copia" graba un archivo `.png` en la carpeta Descargas. Es el primer paso para que la búsqueda encuentre figuras por su significado, que llega en la próxima parte.
 - **La imagen entra limpia en la bóveda.** Como una fotocopia, la app nunca guarda el archivo tal como llegó: vuelve a dibujar la imagen y guarda solo los píxeles, en un PNG simple. El lugar donde se tomó la foto (GPS), la fecha, el modelo de la cámara y cualquier cosa escondida dentro del archivo quedan fuera. Así, un archivo preparado para atacar los lectores de imágenes no llega a la bóveda ni a tus otros dispositivos, y no compartes sin querer dónde estabas al tomar la foto. Las imágenes cuyo lado mayor supera 2048 píxeles se reducen, manteniendo su proporción y la orientación de la foto.
-- **El mismo cuidado en Sync.** Una imagen que llega de otro dispositivo se lee con las mismas reglas antes de guardarse; si no es una imagen de verdad, queda fuera.
+- **El mismo cuidado en Sync.** Una imagen que llega de otro dispositivo solo se guarda si ya viene limpia, tal como la graba la propia app; si trae metadatos o no es una imagen de verdad, queda fuera.
+- **Una imagen junto al PDF ya no estorba la ficha del artículo.** El llenado de la ficha, el resumen y la matriz de extracción siempre leen el PDF de la nota, aunque se haya adjuntado una imagen antes; una nota con solo una imagen no ofrece esos botones.
 
 ### v0.10.8: búsqueda semántica con EmbeddingGemma 2
 

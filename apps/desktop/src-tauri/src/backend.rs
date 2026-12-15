@@ -1772,10 +1772,13 @@ fn sanitized(name: &str) -> String {
 /// at the end go too, as Windows would drop them.
 fn without_runnable<'a>(stem: &'a str, ext: &str) -> &'a str {
     let mut stem = without_ending(stem, ext).trim_end_matches(['.', ' ']);
-    while let Some((before, ext)) = stem.rsplit_once('.') {
-        if !RUNNABLE.contains(&ext.to_ascii_lowercase().as_str()) {
+    while let Some((before, suffix)) = stem.rsplit_once('.') {
+        if !RUNNABLE.contains(&suffix.to_ascii_lowercase().as_str()) {
             break;
         }
+        // The file's own ending (".pdf" or ".png") may sit before the
+        // program one, as in "artigo.pdf.exe"; the program ending itself
+        // must not be cut again from the stem, or "xcom.com" loses its "com".
         stem = without_ending(before, ext).trim_end_matches(['.', ' ']);
     }
     stem
@@ -2244,6 +2247,8 @@ mod tests {
             ("a.ex?e.pdf", "a.pdf"),
             ("a.exe .pdf", "a.pdf"),
             ("setup.MSIX.pdf", "setup.pdf"),
+            // Only the program ending goes: the letters before it stay.
+            ("xcom.com.pdf", "xcom.pdf"),
             ("Silva et al. 2021.pdf", "Silva et al. 2021.pdf"),
         ] {
             let own = tempfile::tempdir().unwrap();
@@ -2267,6 +2272,7 @@ mod tests {
             ("Raio-X.PNG", "Raio-X (2).png"),
             ("foto.exe", "foto.png"),
             ("foto.png.scr", "foto (2).png"),
+            ("xcom.com.png", "xcom.png"),
             ("???", "imagem.png"),
             ("..png", "imagem (2).png"),
         ] {

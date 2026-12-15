@@ -2651,19 +2651,22 @@ for publicada, e fica registrado aqui desde já.
    o arquivo como veio: a janela desenha a imagem de novo (JPEG, WebP, HEIC, GIF ou
    PNG, virada como a foto manda e com o maior lado em até 2048 pixels) e manda só um
    PNG; o núcleo lê esse PNG com regras estritas (`crates/qn-imagem`: 8 bits, RGB ou
-   RGBA, sem entrelaçamento, até 4096 pixels de lado, blocos com CRC conferido, a
-   descompressão parando no tamanho exato que a imagem pede) e escreve outro PNG só
+   RGBA, sem entrelaçamento nem transparência por cor-chave, até 4096 pixels de lado,
+   blocos com CRC conferido, fim vazio, a descompressão parando no tamanho exato que a
+   imagem pede) e escreve outro PNG só
    com os pixels. Metadados, o lugar onde a foto foi tirada (EXIF e GPS) e dados
    escondidos depois da imagem ficam de fora, o que também atende ao princípio de
-   minimização de dados da LGPD e do GDPR. A mesma leitura vale para uma imagem que
-   chega de outro aparelho pelo Sync: um arquivo listado como imagem que não se lê
-   como PNG não é guardado. A lista de anexos mostra a miniatura, lida do cofre e
+   minimização de dados da LGPD e do GDPR. Uma imagem que chega de outro aparelho pelo
+   Sync só é guardada se já estiver nessa forma limpa (escrevê-la de novo dá os mesmos
+   bytes), e a cópia levada numa troca de chave é limpa de novo antes de ser guardada.
+   A ficha do artigo, o resumo e a matriz leem sempre o primeiro PDF da nota, nunca uma
+   imagem anexada antes dele. A lista de anexos mostra a miniatura, lida do cofre e
    mostrada só da memória (um endereço `blob:` que some quando a miniatura sai da
    tela); "Salvar cópia" grava um `.png` em Downloads, sem a opção do original, já
    que o cofre só guarda a cópia limpa. O leitor de PNG usa o `flate2`, que já vinha
    no projeto por outras bibliotecas: nenhuma dependência nova. O fuzzing ganhou o
    alvo `imagens` (docs/FUZZING.md). A medida ganhou uma linha que só informa: numa
-   lista única com as 8 imagens, as 8 notas que falam de cada figura e as 15 notas da
+   lista única com as 8 imagens, as 8 notas que falam de cada figura e as 12 notas da
    bateria, em quantas perguntas a imagem certa fica entre as 3 primeiras e em
    quantas a nota da figura fica acima dela. Regra para a parte 3c: imagens e notas
    dividem uma lista só se a imagem certa ficar entre as 3 primeiras em pelo menos

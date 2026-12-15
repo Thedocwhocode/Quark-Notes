@@ -19,6 +19,20 @@ fn pdf(lines: &[&str]) -> Vec<u8> {
     pages_pdf(&[lines])
 }
 
+/// Has `llm` read the record of note `id` from its PDF: what came of it,
+/// and what the model was asked.
+fn read_with(
+    b: &Arc<Backend>,
+    id: &str,
+    llm: ScriptedLlm,
+) -> (quark_notes_desktop::ask::ReferenceFilled, String) {
+    let seen = Arc::clone(&llm.seen);
+    b.use_llm(Arc::new(llm));
+    let out = b.reference_read_as(id, None).unwrap();
+    let (_, user) = seen.lock().unwrap().clone().unwrap();
+    (out, user)
+}
+
 const PAGE: &[&str] = &[
     "Statins after stroke: a randomised trial",
     "Maria Silva and Joao Costa",
@@ -47,10 +61,7 @@ fn the_model_fills_the_empty_fields_with_what_the_pages_print() {
             "journal": "Journal of Vascular Tests", "year": 2021,
             "doi": "10.5555/statins.2021", "study_type": "intervention"}"#,
     );
-    let seen = Arc::clone(&llm.seen);
-    b.use_llm(Arc::new(llm));
-
-    let out = b.reference_read_as(&id, None).unwrap();
+    let (out, user) = read_with(&b, &id, llm);
     assert_eq!(out.set, ["title", "authors", "journal", "year", "study"]);
     assert_eq!(out.dropped, ["authors"]);
     // The DOI the pages print may be a cited article's: offered, not written.
@@ -66,7 +77,6 @@ fn the_model_fills_the_empty_fields_with_what_the_pages_print() {
     assert_eq!(b.reference_get(&id).unwrap().as_ref(), Some(r));
 
     // The model read the pages' own words.
-    let (_, user) = seen.lock().unwrap().clone().unwrap();
     assert!(user.contains("Journal of Vascular Tests 2021"), "{user}");
     // The note's text, still the one written from the record, follows it.
     let body = b.read_note(&id).unwrap().body;
@@ -284,6 +294,37 @@ fn a_doi_that_does_not_read_as_one_still_counts_as_missing() {
     assert!(out.set.is_empty());
     assert_eq!(out.reference.doi, "pending");
     assert_eq!(out.doi_to_check.as_deref(), Some("10.5555/statins.2021"));
+}
+
+/// An image attached before the PDF is passed over: the record is read
+/// from the PDF, and a note with only an image has no PDF to read.
+#[test]
+fn an_image_beside_the_pdf_is_never_read_as_the_pdf() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    b.import_references(
+        None,
+        r#"[{"id": "costa2021", "type": "article-journal",
+             "title": "Statins after stroke: a randomised trial"}]"#,
+    )
+    .unwrap();
+    let id = b.notes(None).unwrap()[0].id.clone();
+    let image = qn_imagem::Image::new(2, 2, false, vec![9; 12]).unwrap();
+    let png = qn_imagem::encode(&image).unwrap();
+    b.attach_image(&id, "figura.png", &png).unwrap();
+    b.use_llm(Arc::new(ScriptedLlm::new("{}")));
+    let err = b.reference_read_as(&id, None).unwrap_err();
+    assert_eq!(err.code, "reference_no_pdf");
+
+    b.attach_pdf(&id, "statins_trial.pdf", &pdf(PAGE)).unwrap();
+    let llm = ScriptedLlm::new(
+        r#"{"title": null, "authors": null, "journal": "Journal of Vascular Tests",
+            "year": 2021, "doi": null, "study_type": null}"#,
+    );
+    let (out, user) = read_with(&b, &id, llm);
+    assert_eq!(out.set, ["journal", "year"]);
+    // The model was shown the PDF's pages, not the image.
+    assert!(user.contains("Journal of Vascular Tests"), "{user}");
 }
 
 fn registry_record() -> qn_cite::Reference {

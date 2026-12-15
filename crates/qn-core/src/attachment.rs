@@ -286,7 +286,8 @@ impl Workspace {
     /// the vault already has the very same image.
     pub fn attach_image(&mut self, note_id: &str, name: &str, bytes: &[u8]) -> Result<PdfAdded> {
         self.require_attachable(note_id)?;
-        let clean = clean_image(bytes)?;
+        // The pixels are the person's: wiped from memory once kept.
+        let clean = zeroize::Zeroizing::new(clean_image(bytes)?);
         let sha = file_fingerprint(&clean);
         if let Some(found) = self.already_kept(&sha, None)? {
             return Ok(found);
@@ -310,12 +311,16 @@ impl Workspace {
     /// An image (told by its first bytes: the carry keeps no type) is read
     /// the same strict way and kept as it was, with no DOI.
     pub(crate) fn attach_carried(&mut self, note_id: &str, name: &str, bytes: &[u8]) -> Result<()> {
-        let image = bytes.starts_with(&qn_imagem::SIGNATURE);
-        if image {
-            check_image(bytes)?;
-        } else {
-            check_pdf(bytes)?;
-        }
+        // An image is read strictly and written again here too, so a carried
+        // copy never keeps a block the window's copy would have lost.
+        let cleaned = match bytes.starts_with(&qn_imagem::SIGNATURE) {
+            true => Some(zeroize::Zeroizing::new(clean_image(bytes)?)),
+            false => {
+                check_pdf(bytes)?;
+                None
+            }
+        };
+        let bytes = cleaned.as_deref().map_or(bytes, Vec::as_slice);
         self.require_attachable(note_id)?;
         let sha = file_fingerprint(bytes);
         if let Some(found) = self.store.attachment_by_sha256(&sha)? {
@@ -326,8 +331,8 @@ impl Workspace {
             // could get.
             return self.list_left_out(&found);
         }
-        if image {
-            self.keep(note_id, name, bytes, sha, None, PNG_MIME)?;
+        if cleaned.is_some() {
+            self.keep(note_id, &png_name(name), bytes, sha, None, PNG_MIME)?;
             return Ok(());
         }
         let details = self.read_details(bytes)?;
@@ -823,10 +828,16 @@ fn check_pdf(bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Refuses a file over the size limit or one that is not an image the app
-/// keeps (see [`qn_imagem::decode`]).
-fn check_image(bytes: &[u8]) -> Result<()> {
-    qn_imagem::decode(bytes).map(drop).map_err(image_error)
+/// Refuses an image another device listed unless it is already in the
+/// clean form this app writes ([`qn_imagem::sanitize`] gives it back byte
+/// for byte): one with metadata or hidden blocks was never cleaned, so it
+/// is not kept.
+fn check_clean_image(bytes: &[u8]) -> Result<()> {
+    let clean = zeroize::Zeroizing::new(clean_image(bytes)?);
+    if clean.as_slice() != bytes {
+        return Err(AttachmentError::Damaged.into());
+    }
+    Ok(())
 }
 
 /// The image read strictly and written again, or why it was refused.
@@ -845,18 +856,19 @@ fn image_error(e: qn_imagem::ImageError) -> CoreError {
 }
 
 /// Checks a file another device listed against the type the manifest
-/// gives it: a PDF, or an image read the strict way. Any other type is
+/// gives it: a PDF, or an image already in the clean form. Any other type is
 /// refused, so a device that writes something else never gets it kept here.
 fn check_listed(mime: &str, bytes: &[u8]) -> Result<()> {
     match mime {
         PDF_MIME => check_pdf(bytes),
-        PNG_MIME => check_image(bytes),
+        PNG_MIME => check_clean_image(bytes),
         _ => Err(AttachmentError::Damaged.into()),
     }
 }
 
 /// The name an image is kept under: the name it came with, its ending
-/// changed to ".png", since that is what is kept.
+/// changed to ".png", since that is what is kept. The stem is cut first so
+/// the ending always fits within [`MAX_NAME`].
 fn png_name(name: &str) -> String {
     let base = clean_name_or(name, "imagem.png");
     let stem = match base.rsplit_once('.') {
@@ -865,6 +877,7 @@ fn png_name(name: &str) -> String {
         Some(_) => "imagem",
         None => base.as_str(),
     };
+    let stem: String = stem.chars().take(MAX_NAME - ".png".len()).collect();
     format!("{}.png", stem.trim_end())
 }
 
@@ -2420,6 +2433,10 @@ pub(crate) mod tests {
         assert_eq!(png_name("v1.2 final.webp"), "v1.2 final.png");
         assert_eq!(png_name("../\u{202E}"), "imagem.png");
         assert_eq!(png_name(".webp"), "imagem.png");
+        // A long name keeps its ending: the stem is cut, not the ".png".
+        let long = png_name(&format!("{}.jpeg", "x".repeat(500)));
+        assert_eq!(long.chars().count(), MAX_NAME);
+        assert!(long.ends_with("x.png"));
     }
 
     #[test]
@@ -2496,6 +2513,17 @@ pub(crate) mod tests {
         assert_eq!(s.take_changes().errors.len(), 1);
         assert!(w.store.attachment(&bad.id).is_err());
 
+        // Nor is a real image that was never cleaned: its metadata blocks
+        // would reach this device untouched.
+        let raw = photo(7);
+        let sha = file_fingerprint(&raw);
+        let dirty = w.keep(&n.id, "d.png", &raw, sha, None, PNG_MIME).unwrap();
+        let items = send_back(&mut w, &dirty.id);
+        let (mut s, doc) = follow(&mut w, &dirty.id);
+        deliver(&mut w, &mut s, doc, items);
+        assert_eq!(s.take_changes().errors.len(), 1);
+        assert!(w.store.attachment(&dirty.id).is_err());
+
         // Nor is a PDF listed under another type.
         let other = pdf("Other", None, "o");
         let sha = file_fingerprint(&other);
@@ -2515,13 +2543,19 @@ pub(crate) mod tests {
         let mut w = ws(d.path());
         let n = w.create_note(None, NoteKind::Doc).unwrap();
         let clean = qn_imagem::sanitize(&photo(9)).unwrap();
-        w.attach_carried(&n.id, "a.png", &clean).unwrap();
+        // A copy that still has its metadata is cleaned before it is kept.
+        w.attach_carried(&n.id, "a.jpeg", &photo(9)).unwrap();
         let list = w.attachments(&n.id).unwrap();
         assert_eq!(list.len(), 1);
         assert_eq!(
-            (list[0].mime.as_str(), list[0].doi.as_deref()),
-            (PNG_MIME, None)
+            (
+                list[0].mime.as_str(),
+                list[0].doi.as_deref(),
+                list[0].name.as_str()
+            ),
+            (PNG_MIME, None, "a.png")
         );
+        assert_eq!(w.attachment_file(&list[0].id).unwrap().1, clean);
         // A damaged one is refused like a damaged PDF, and nothing is kept.
         let err = w
             .attach_carried(&n.id, "b.png", &clean[..clean.len() - 3])
