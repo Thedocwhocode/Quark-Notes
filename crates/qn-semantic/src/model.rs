@@ -58,6 +58,25 @@ pub const E5_SMALL: ModelSpec = ModelSpec {
     ],
 };
 
+/// EmbeddingGemma 2 (Google, Apache-2.0) in llama.cpp's GGUF format,
+/// quantized to 8 bits: 768 dimensions, text in more than a hundred
+/// languages. It runs in the same llama-server as "Pergunte às notas", in
+/// embedding mode; candle has no code for it. The path test of phase 20
+/// (deliverable 2a) found every question of its battery in four languages
+/// and the 8-bit vectors at 0.9997 of the full-precision ones.
+pub const EMBEDDING_GEMMA_2: ModelSpec = ModelSpec {
+    id: "embeddinggemma-2-q8_0@6ea3e3a309d1",
+    repo: "ggml-org/embeddinggemma-2-GGUF",
+    revision: "6ea3e3a309d12a4779cfda98b8c19800d2d5da71",
+    license: "Apache-2.0",
+    dim: 768,
+    files: &[ModelFile {
+        name: "embeddinggemma-2-Q8_0.gguf",
+        sha256: "2188ac1deca4b77dffefd603c2776a9d76d9d74ec01841392982ebb840b09135",
+        bytes: 309855456,
+    }],
+};
+
 impl ModelSpec {
     /// Where one of the model's files is downloaded from: its repository at a fixed
     /// revision on Hugging Face.

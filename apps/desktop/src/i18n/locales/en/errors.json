@@ -74,6 +74,8 @@
   "voice_model_load_failed": "Couldn't load the voice model: {{detail}}",
   "semantic_settings_save_failed": "Couldn't save the search by meaning setting: {{detail}}",
   "semantic_model_load_failed": "Couldn't load the model: {{detail}}",
+  "semantic_model_unavailable": "This model doesn't run on this computer.",
+  "semantic_model_not_installed": "This model hasn't been downloaded yet.",
   "semantic_model_failed": "The search by meaning model failed: {{detail}}",
   "semantic_model_delete_failed": "Couldn't delete the model: {{detail}}",
   "share_role_unknown": "Unknown role: {{role}}. Use viewer or editor.",

@@ -115,6 +115,7 @@ import type {
   PdfHit,
   SaveOutcome,
   SearchHit,
+  SemanticModel,
   SemanticStatus,
   VoiceEvent,
   VoiceLanguage,
@@ -346,7 +347,8 @@ export const api = {
       ctx,
     }),
   semanticStatus: () => invoke<SemanticStatus>("semantic_status"),
-  semanticDownload: () => invoke<void>("semantic_download"),
+  semanticDownload: (model?: SemanticModel) => invoke<void>("semantic_download", { model: model ?? null }),
+  semanticChoose: (model: SemanticModel) => invoke<void>("semantic_choose", { model }),
   semanticEnable: (on: boolean) => invoke<void>("semantic_enable", { on }),
   semanticRemove: () => invoke<void>("semantic_remove"),
 

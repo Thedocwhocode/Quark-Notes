@@ -286,6 +286,78 @@ const MIGRATIONS: &[&str] = &[
         other TEXT NOT NULL,
         PRIMARY KEY (note, other)
     )",
+    // 18: passages and their state kept per model (phase 20, deliverable
+    // 2b). With two models to choose from, indexing a note with one no
+    // longer throws away what the other made, so switching back finds its
+    // vectors waiting. `note_fingerprints` keeps each note's current text
+    // fingerprint; `note_indexed` says, for each model, from which text its
+    // passages were made; `note_passages` and `pdf_passages` have the model
+    // in their key. The PDF passages keep their row numbers, and their word
+    // index is made again over the new table. Built as new tables, without
+    // ALTER TABLE: each ALTER makes SQLite read the whole schema again,
+    // which tripled the time to create a vault.
+    "CREATE TABLE note_fingerprints (
+        note_id TEXT PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE,
+        text_hash TEXT NOT NULL
+    );
+    INSERT INTO note_fingerprints (note_id, text_hash)
+        SELECT note_id, text_hash FROM note_semantic;
+    CREATE TABLE note_indexed (
+        note_id TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+        model TEXT NOT NULL,
+        indexed_hash TEXT NOT NULL,
+        PRIMARY KEY (note_id, model)
+    );
+    INSERT INTO note_indexed (note_id, model, indexed_hash)
+        SELECT note_id, model, indexed_hash FROM note_semantic
+        WHERE model IS NOT NULL AND indexed_hash IS NOT NULL;
+    DROP TABLE note_semantic;
+    CREATE TABLE note_passages (
+        note_id TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+        model TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        vec BLOB NOT NULL,
+        PRIMARY KEY (note_id, model, seq)
+    );
+    INSERT INTO note_passages (note_id, model, seq, text, vec)
+        SELECT note_id, model, seq, text, vec FROM note_chunks;
+    DROP TABLE note_chunks;
+    CREATE TABLE attachment_indexed (
+        attachment_id TEXT NOT NULL REFERENCES attachments(id) ON DELETE CASCADE,
+        model TEXT NOT NULL,
+        PRIMARY KEY (attachment_id, model)
+    );
+    INSERT INTO attachment_indexed (attachment_id, model)
+        SELECT attachment_id, model FROM attachment_semantic;
+    DROP TABLE attachment_semantic;
+    DROP TRIGGER attachment_chunks_in;
+    DROP TRIGGER attachment_chunks_out;
+    DROP TABLE attachment_fts;
+    CREATE TABLE pdf_passages (
+        id INTEGER PRIMARY KEY,
+        attachment_id TEXT NOT NULL REFERENCES attachments(id) ON DELETE CASCADE,
+        model TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        page INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        vec BLOB NOT NULL,
+        UNIQUE (attachment_id, model, seq)
+    );
+    INSERT INTO pdf_passages (id, attachment_id, model, seq, page, text, vec)
+        SELECT id, attachment_id, model, seq, page, text, vec FROM attachment_chunks;
+    DROP TABLE attachment_chunks;
+    CREATE VIRTUAL TABLE pdf_fts USING fts5(
+        text, content = 'pdf_passages', content_rowid = 'id',
+        tokenize = 'unicode61 remove_diacritics 2'
+    );
+    INSERT INTO pdf_fts (pdf_fts) VALUES ('rebuild');
+    CREATE TRIGGER pdf_passages_in AFTER INSERT ON pdf_passages BEGIN
+        INSERT INTO pdf_fts (rowid, text) VALUES (new.id, new.text);
+    END;
+    CREATE TRIGGER pdf_passages_out AFTER DELETE ON pdf_passages BEGIN
+        INSERT INTO pdf_fts (pdf_fts, rowid, text) VALUES ('delete', old.id, old.text);
+    END",
 ];
 
 /// Runs the migrations this database has not had yet, each with its version bump in one

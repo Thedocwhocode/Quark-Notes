@@ -2576,11 +2576,36 @@ for publicada, e fica registrado aqui desde já.
    texto sozinho ou num lote (o índice lê as notas em lote e a pergunta sozinha); o
    Q8_0 igual ao BF16, a precisão completa; e, numa bateria de 12 notas e 15 perguntas
    em português, inglês, espanhol e chinês (`crates/qn-semantic/tests/frases`), cada
-   pergunta achando a sua nota em primeiro. As perguntas não repetem as palavras das
-   notas, então só acerta quem lê o sentido. Também mostra, sem barrar, a bateria com
+   pergunta achando a sua nota em primeiro. Várias perguntas usam palavras diferentes
+   das da nota (e algumas repetem uma, como "motor" ou "diabetes"). As em inglês e
+   em chinês não dividem palavras com as notas e só acertam lendo o sentido; as duas
+   em espanhol repetem uma ("hotel", "diabetes"), então sozinhas não provam isso.
+   Também mostra, sem barrar, a bateria com
    os vetores cortados em 256 e 128 dimensões, o tempo de carga, a velocidade e a
    memória. **Parte 2b:** com o caminho provado, o modelo entra no `qn-semantic` com
    revisão e SHA-256 fixos e a troca reindexa em segundo plano.
+   *Parte 2a, o resultado (15/12/2026, PR 146):* 15/15 nas quatro línguas em 768, 256
+   e 128 dimensões; Q8_0 e BF16 com semelhança mínima de 0,9997; 0,44 GiB de memória;
+   4,7 textos por segundo em 4 núcleos. *Parte 2b, feita (v0.10.8):* o
+   `LlamaEmbedder` (`crates/qn-ask/src/embedder.rs`) serve o EmbeddingGemma 2 pelo
+   mesmo `llama-server` da fase 20, agora em modo `--embeddings`, com as mesmas
+   travas (socket Unix, chave pela entrada padrão, ambiente vazio, conferência de quem
+   atende). O servidor sobe quando a preparação das notas ou uma busca precisa dele
+   pela primeira vez, e cai quando o cofre tranca, a busca é desligada ou outro modelo
+   é escolhido; um portão lido sob a mesma trava (cofre aberto, busca ligada e aquele
+   carregamento do modelo ainda o vigente) impede que ele suba de novo depois disso. O
+   diálogo da busca semântica passa a oferecer os dois modelos: "Padrão"
+   (EmbeddingGemma 2, onde o `llama-server` roda) e "Compatível" (e5-small, que roda
+   em qualquer lugar). Quem já tinha o e5 baixado continua com ele até escolher; a
+   troca reindexa em segundo plano, e como cada modelo guarda as suas passagens no
+   cofre (migração 18), voltar a um modelo aproveita o que ele já tinha. Enquanto o
+   novo carrega, a busca é por palavras. A janela
+   de notas próximas e o piso de notas relacionadas do Gemma saem do teste com o
+   modelo real no workflow `medicao` (`crates/qn-ask/tests/embeddings_real.rs`):
+   buscando "hipertensão", a nota com "pressão alta" fica 0,030 abaixo da melhor e a
+   receita de bolo 0,230 abaixo, então a janela é 0,05; duas notas sobre
+   insuficiência cardíaca marcam 0,973 entre si e o maior par de assuntos diferentes
+   da bateria 0,716, então o piso é 0,8, como o do e5.
 3. **Busca multimodal.** Imagens anexadas e do quadro, figuras de PDF e o áudio
    guardado das reuniões (entrega 5) viram vetores na mesma tabela, ligados ao trecho
    da nota onde estão. A busca por "gráfico de pressão arterial" acha a figura, e a

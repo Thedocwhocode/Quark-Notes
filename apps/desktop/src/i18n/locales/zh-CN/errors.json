@@ -72,6 +72,8 @@
   "voice_model_load_failed": "无法加载语音模型：{{detail}}",
   "semantic_settings_save_failed": "无法保存语义搜索设置：{{detail}}",
   "semantic_model_load_failed": "无法加载模型：{{detail}}",
+  "semantic_model_unavailable": "此模型无法在这台电脑上运行。",
+  "semantic_model_not_installed": "此模型尚未下载。",
   "semantic_model_failed": "语义搜索模型出错：{{detail}}",
   "semantic_model_delete_failed": "无法删除模型：{{detail}}",
   "share_role_unknown": "未知角色：{{role}}。请使用只读或可编辑。",

@@ -1182,8 +1182,23 @@ export interface PdfHit {
   meaning: boolean;
 }
 
+/** The models search by meaning can use (phase 20, deliverable 2b). */
+export type SemanticModel = "gemma" | "e5";
+
+/** One model as the "Busca por sentido" dialog lists it. */
+interface SemanticModelChoice {
+  model: SemanticModel;
+  installed: boolean;
+  /** EmbeddingGemma 2 needs the bundled llama-server; e5 runs anywhere. */
+  runs_here: boolean;
+  download_bytes: number;
+}
+
 /** The "Busca por sentido" settings, as Rust reports them. */
 export interface SemanticStatus {
+  /** The model chosen; `installed` and `download_bytes` are its. */
+  model: SemanticModel;
+  models: SemanticModelChoice[];
   installed: boolean;
   enabled: boolean;
   ready: boolean;

@@ -288,6 +288,10 @@ pub struct Backend {
     /// last page number handed out (see `locale.rs`).
     pub(crate) locale_seq: Mutex<(u64, u64)>,
     pub(crate) locale_epoch: std::sync::atomic::AtomicU64,
+    /// The vault is open. The semantic search's model server may start
+    /// only while it is (see `semantic.rs`); read without taking the
+    /// vault's lock, which the lock already holds when it closes this.
+    pub(crate) vault_open: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Backend {
@@ -307,6 +311,7 @@ impl Backend {
             notices: Mutex::new(Default::default()),
             locale_seq: Mutex::new((0, 0)),
             locale_epoch: std::sync::atomic::AtomicU64::new(0),
+            vault_open: Arc::default(),
         }
     }
 
@@ -372,14 +377,14 @@ impl Backend {
         std::fs::create_dir_all(&self.dir).map_err(|e| user_error(e.into()))?;
         let (ws, phrase) = Workspace::create(&self.dir, password, self.kdf).map_err(user_error)?;
         let words = Words::of(phrase.words());
-        *self.lock_ws() = Some(ws);
+        self.open_vault(ws);
         Ok(words)
     }
 
     /// Opens the vault with its password and starts sync if the vault has it on.
     pub fn unlock(self: &Arc<Self>, password: &str) -> CmdResult<()> {
         let ws = Workspace::unlock(&self.dir, password).map_err(user_error)?;
-        *self.lock_ws() = Some(ws);
+        self.open_vault(ws);
         self.start_sync_if_enabled();
         Ok(())
     }
@@ -389,9 +394,18 @@ impl Backend {
     pub fn recover(self: &Arc<Self>, phrase: &str, new_password: &str) -> CmdResult<()> {
         let ws =
             Workspace::recover(&self.dir, phrase, new_password, self.kdf).map_err(user_error)?;
-        *self.lock_ws() = Some(ws);
+        self.open_vault(ws);
         self.start_sync_if_enabled();
         Ok(())
+    }
+
+    /// Keeps `ws` as the open vault, and lets the semantic search's model
+    /// server start again.
+    pub(crate) fn open_vault(&self, ws: Workspace) {
+        let mut guard = self.lock_ws();
+        *guard = Some(ws);
+        self.vault_open
+            .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Stops sync and drops the workspace, which wipes its keys from memory.
@@ -403,6 +417,12 @@ impl Backend {
         // too, so it either finished reading before this (and is cut off
         // now) or finds the vault closed.
         self.ask_end_session();
+        // The same for the semantic search's model server: closed first,
+        // so a start already past its check is recorded and killed here,
+        // and one not yet past it is refused.
+        self.vault_open
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        self.semantic_release();
         *ws = None;
     }
 

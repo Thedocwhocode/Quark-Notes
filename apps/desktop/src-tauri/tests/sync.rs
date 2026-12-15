@@ -180,6 +180,10 @@ async fn a_second_computer_links_and_follows_edits() {
     let b = pc();
     link_when_up(&b, &url, &words.join(" ")).await;
     assert_eq!(b.b.status(), "unlocked");
+    // Linked counts as open for the semantic search's model server, as
+    // unlocking does (finding 3 of PR 147): with search on, it may start.
+    b.b.use_embedder(Arc::new(qn_semantic::HashEmbedder::default()));
+    assert!((b.b.gemma_gate(b.b.load_generation()))());
     until("B online", || b.state() == "online").await;
     until("the note on B", || b.has(&n.id, "escrito no A")).await;
 

@@ -65,7 +65,11 @@ MODELS = {
     # terms); the GGUF files are ggml-org's conversion of google/gemma-4-*-it.
     "ggml-org/gemma-4-E2B-it-GGUF": ("Apache-2.0", "Pergunte às notas, tradução e assistente (Leve, Gemma 4 E2B)"),
     "ggml-org/gemma-4-E4B-it-GGUF": ("Apache-2.0", "Pergunte às notas, tradução e assistente (Padrão, Gemma 4 E4B)"),
-    "intfloat/multilingual-e5-small": ("MIT", "Busca semântica"),
+    # Read on the card at the pinned commit (license: apache-2.0), and
+    # printed by the medicao workflow; ggml-org's conversion of
+    # google/embeddinggemma-2.
+    "ggml-org/embeddinggemma-2-GGUF": ("Apache-2.0", "Busca semântica (Padrão, EmbeddingGemma 2)"),
+    "intfloat/multilingual-e5-small": ("MIT", "Busca semântica (Compatível, e5-small)"),
     "ggerganov/whisper.cpp": ("MIT", "Ditado e transcrição (Whisper)"),
     "ggml-org/whisper-vad": ("MIT", "Detecção de voz antes da transcrição (Silero)"),
 }

@@ -30,10 +30,11 @@ commit fixado, e conferido pelo SHA-256 antes de ser usado.
 | `Qwen/Qwen3-4B-GGUF` | Apache-2.0 | Pergunte às notas, tradução e assistente (Qwen3 4B, opcional) |
 | `Qwen/Qwen3-8B-GGUF` | Apache-2.0 | Pergunte às notas, tradução e assistente (Completo) |
 | `ggerganov/whisper.cpp` | MIT | Ditado e transcrição (Whisper) |
+| `ggml-org/embeddinggemma-2-GGUF` | Apache-2.0 | Busca semântica (Padrão, EmbeddingGemma 2) |
 | `ggml-org/gemma-4-E2B-it-GGUF` | Apache-2.0 | Pergunte às notas, tradução e assistente (Leve, Gemma 4 E2B) |
 | `ggml-org/gemma-4-E4B-it-GGUF` | Apache-2.0 | Pergunte às notas, tradução e assistente (Padrão, Gemma 4 E4B) |
 | `ggml-org/whisper-vad` | MIT | Detecção de voz antes da transcrição (Silero) |
-| `intfloat/multilingual-e5-small` | MIT | Busca semântica |
+| `intfloat/multilingual-e5-small` | MIT | Busca semântica (Compatível, e5-small) |
 
 ## Programas compilados no instalador
 
