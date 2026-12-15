@@ -165,4 +165,26 @@ fn main() {
             phrase.words().join(" ").into_bytes(),
         ],
     );
+    write("imagens", &images());
+}
+
+/// Small PNGs as the window sends them, with and without transparency,
+/// and one carrying the extra blocks a photo brings (a comment and a
+/// place), which the vault drops.
+fn images() -> Vec<Vec<u8>> {
+    let plain = |w: u32, h: u32, alpha: bool| {
+        let n = (w * h) as usize * if alpha { 4 } else { 3 };
+        let pixels = (0..n).map(|i| (i * 37 % 251) as u8).collect();
+        let image = qn_imagem::Image::new(w, h, alpha, pixels).expect("image");
+        qn_imagem::encode(&image).expect("png")
+    };
+    let rgb = plain(3, 2, false);
+    let rgba = plain(5, 4, true);
+    // The signature and the header block take the first 33 bytes.
+    let (head, rest) = rgba.split_at(33);
+    let mut photo = head.to_vec();
+    qn_imagem::chunk(&mut photo, *b"tEXt", b"Comment\0nota");
+    qn_imagem::chunk(&mut photo, *b"eXIf", b"MM\0*");
+    photo.extend_from_slice(rest);
+    vec![rgb, rgba, photo, plain(17, 9, false)]
 }

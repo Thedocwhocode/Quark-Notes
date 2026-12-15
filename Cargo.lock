@@ -6109,6 +6109,7 @@ dependencies = [
  "qn-cite",
  "qn-crypto",
  "qn-disco",
+ "qn-imagem",
  "qn-leitor",
  "qn-ooxml",
  "qn-planner",
@@ -6177,6 +6178,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "qn-imagem"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "proptest",
+ "thiserror 2.0.21",
+ "zeroize",
+]
+
+[[package]]
 name = "qn-leitor"
 version = "0.1.0"
 dependencies = [
@@ -6211,6 +6222,7 @@ dependencies = [
 name = "qn-qr"
 version = "0.1.0"
 dependencies = [
+ "qn-imagem",
  "qn-ooxml",
  "qrcodegen",
  "thiserror 2.0.21",
@@ -6343,6 +6355,7 @@ dependencies = [
  "qn-core",
  "qn-crypto",
  "qn-engine-client",
+ "qn-imagem",
  "qn-leitor",
  "qn-ooxml",
  "qn-qr",

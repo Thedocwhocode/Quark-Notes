@@ -1,0 +1,23 @@
+[package]
+name = "qn-imagem"
+description = "Quark Notes image check: a PNG read strictly and written again, so only plain pixels reach the vault and the model (phase 20, deliverable 3b)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Descompressão e compressão zlib do PNG. Já vinha no app pelo lopdf (a
+# mesma versão e o mesmo motor em Rust puro, miniz_oxide); aqui passa a ser
+# usado direto, sem trazer nada novo.
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
+thiserror.workspace = true
+# Apaga da memória os pixels e os buffers de trabalho ao sair de cena
+# (já usado no resto do app; nada novo entra).
+zeroize.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

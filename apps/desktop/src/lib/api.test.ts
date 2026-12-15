@@ -78,5 +78,10 @@ describe("PDF upload", () => {
     expect(invoke).toHaveBeenLastCalledWith("pdf_add", bytes, {
       headers: { "x-nome": "a.pdf", "x-nota": "n1" },
     });
+    const png = new Uint8Array([137, 80, 78, 71]);
+    await api.attachImage("n1", "praia ç.jpg", png);
+    expect(invoke).toHaveBeenLastCalledWith("image_attach", png, {
+      headers: { "x-nome": "praia%20%C3%A7.jpg", "x-nota": "n1" },
+    });
   });
 });

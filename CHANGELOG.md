@@ -9,6 +9,32 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.10.9] - 2026-12-15
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Imagens anexadas às notas.** A nota de texto ganha o botão **Anexar imagem**, ao lado de "Anexar PDF". Aceita fotos e figuras em PNG, JPEG, WebP, GIF, BMP, AVIF e HEIC (este último onde o sistema sabe abrir). A lista de anexos mostra uma miniatura de cada imagem, e "Salvar cópia" grava um arquivo `.png` na pasta Downloads. É o primeiro passo para a busca achar figuras pelo sentido, que vem na próxima parte.
+- **A imagem entra no cofre limpa.** Como numa fotocópia, o app nunca guarda o arquivo do jeito que veio: desenha a imagem de novo e guarda só os pixels, num PNG simples. O lugar onde a foto foi tirada (GPS), a data, o modelo da câmera e qualquer coisa escondida dentro do arquivo ficam de fora. Assim um arquivo preparado para atacar o leitor de imagens não chega ao cofre nem aos seus outros aparelhos, e você não compartilha sem querer onde estava quando tirou a foto. Imagens com o lado maior que 2048 pixels são reduzidas, mantendo a proporção e a orientação da foto.
+- **O mesmo cuidado no Sync.** Uma imagem que chega de outro aparelho só é guardada se já vier limpa, do jeito que o próprio app grava; se trouxer metadados ou não for uma imagem de verdade, fica de fora.
+- **Uma imagem ao lado do PDF não atrapalha a ficha do artigo.** O preenchimento da ficha, o resumo e a matriz de extração sempre leem o PDF da nota, mesmo que uma imagem tenha sido anexada antes dele; uma nota só com imagem não oferece esses botões.
+
+### Adicionado
+
+- `crates/qn-imagem`: leitor e gravador de PNG com regras estritas. `decode` aceita só 8 bits, RGB ou RGBA, sem entrelaçamento e sem transparência por cor-chave (`tRNS`, que mudaria os pixels se fosse descartada), até 4096 pixels de lado (`MAX_SIDE`), até 80 MiB (`MAX_FILE_BYTES`) e 4096 blocos (`MAX_CHUNKS`); confere o CRC de cada bloco, para a descompressão no tamanho exato que a imagem pede e recusa dados depois do fim ou dentro do bloco de fim. `encode` grava um PNG só com `IHDR`, `IDAT` e `IEND`; `sanitize` faz as duas coisas, então metadados (`tEXt`, `eXIf`, `iTXt`) e bytes escondidos não passam. Usa o `flate2` (backend `rust_backend`, miniz_oxide), que já estava no `Cargo.lock` por outras bibliotecas: nenhuma dependência nova. Testes de propriedade (`proptest`): ler o que se gravou devolve a mesma imagem, o que se gravou já está na forma limpa e limpar duas vezes não muda nada. Os pixels (`Image`, apagados no `Drop`), os dados comprimidos e as linhas de trabalho ficam em buffers `Zeroizing`, reservados no tamanho certo para não crescerem (`deflate_bound`), e somem da memória no fim, com ou sem erro; só a janela interna de 32 KiB do `flate2` fica fora desse alcance. Testes novos: o pior caso de compressão cabe em `deflate_bound` e a soma do zlib no fim do fluxo é conferida.
+- `crates/qn-core/src/attachment.rs`: `PNG_MIME`, `Workspace::attach_image` (só em nota de texto; a mesma imagem duas vezes é recusada como já guardada), erro `NotImage` e o nome do anexo sempre terminando em `.png` (`png_name`, que corta o nome antes para o final caber em `MAX_NAME`); a cópia limpa fica em `Zeroizing`. Uma imagem que chega de outro aparelho pelo Sync só é guardada se `sanitize` a devolver byte a byte igual (`check_clean_image`; `check_listed` confere cada arquivo pelo tipo que a lista declara, e um tipo que não seja PDF ou PNG é recusado); a cópia levada numa troca de chave passa por `sanitize` antes da impressão digital e de ser guardada. Testes: `an_image_is_kept_as_a_plain_png_named_after_its_file`, `the_same_image_is_kept_once_and_what_is_not_one_is_refused`, `an_image_that_comes_in_pieces_is_read_before_it_is_kept` e `a_carried_image_is_kept_as_an_image`.
+- `apps/desktop/src-tauri/src/lib.rs`: comando `image_attach`, que lê o corpo e os cabeçalhos pelo mesmo `upload` do `pdf_add`. `apps/desktop/src-tauri/src/backend.rs`: `save_attachment` com o final certo para cada tipo (`ending_for`, `PDF_FILE`, `PNG_FILE`); uma imagem salva sempre termina em `.png`, mesmo com um nome como `foto.png.scr` (teste `a_saved_image_always_ends_in_png`); `without_runnable` corta só a terminação de programa, então `xcom.com.pdf` vira `xcom.pdf`, e não `x.pdf`. `apps/desktop/src-tauri/src/ask.rs`: `first_pdf` escolhe o primeiro anexo PDF, e não o primeiro anexo, para a ficha, o resumo e a matriz (teste `an_image_beside_the_pdf_is_never_read_as_the_pdf`); `ReferencePanel` só mostra os botões de leitura com um PDF na lista. A mensagem de nota na lixeira fala em arquivo, e não em PDF. Novo erro `attachment_not_image`.
+- `apps/desktop/src/lib/image.ts`: `toPng` desenha a imagem com `createImageBitmap` (`imageOrientation: "from-image"`), reduz o lado maior a até 2048 pixels (`fitSize`) e converte para PNG num `OffscreenCanvas`, ou num `canvas` onde ele não existe; o bitmap é fechado mesmo quando o desenho falha.
+- `apps/desktop/src/components/Attachments.tsx`: `AttachImageButton` (o botão de PDF e o de imagem dividem `AttachFileButton`) e `ImageThumb`, que mostra a miniatura por um endereço `blob:` revogado quando ela sai da tela. Frases novas nos quatro idiomas.
+- `fuzz/fuzz_targets/imagens.rs`: alvo de fuzzing do leitor de PNG, que confere que a cópia limpa tem só os blocos `IHDR`, `IDAT` e `IEND`, com sementes geradas por `fuzz/semear` (docs/FUZZING.md).
+- `scripts/medir-embeddings.py` e `crates/qn-semantic/tests/frases/midia.json`: 8 notas que falam de cada figura e uma linha que só informa, sobre uma lista única com imagens e notas. A regra que ela vai decidir na parte 3c está no plano.
+
+### Mudado
+
+- `AttachmentInfo` leva o `mime` até a janela; a lista de anexos passou a se chamar "Arquivos anexados".
+- docs/PLANO-DE-MATURIDADE.md: fase 20, entrega 3 dividida em 3b (imagens anexadas), 3c (vetores das imagens) e 3d (páginas de PDF como imagens).
+
 ## [v0.10.8] - 2026-12-15
 
 ### Em linguagem simples

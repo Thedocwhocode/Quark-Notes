@@ -11,6 +11,13 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.10.9: images attached to notes
+
+- **Images attached to notes.** Text notes gain an **Attach image** button, next to "Attach PDF". It takes photos and figures in PNG, JPEG, WebP, GIF, BMP, AVIF and HEIC (HEIC where your system can open it). The attachment list shows a thumbnail of each image, and "Save a copy" writes a `.png` file to your Downloads folder. This is the first step towards search finding figures by meaning, which comes in the next part.
+- **The image goes into the vault clean.** Like a photocopy, the app never keeps the file as it came: it draws the image again and keeps only the pixels, in a plain PNG. Where the photo was taken (GPS), the date, the camera model and anything hidden inside the file are left out. That way a file crafted to attack image readers never reaches your vault or your other devices, and you do not share by accident where you were when you took the photo. Images whose longer side is over 2048 pixels are scaled down, keeping their shape and the photo's orientation.
+- **The same care in Sync.** An image arriving from another device is kept only if it already comes clean, the way the app itself writes it; if it carries metadata or is not a real image, it stays out.
+- **An image beside the PDF no longer gets in the way of the article record.** Filling the record, the summary and the extraction matrix always read the note's PDF, even if an image was attached before it; a note with only an image does not offer those buttons.
+
 ### v0.10.8: semantic search with EmbeddingGemma 2
 
 - **Search by meaning with EmbeddingGemma 2.** Semantic search (finding a note by what it means, not by its exact words) gains a second model, Google's EmbeddingGemma 2, under the Apache-2.0 licence. In a test with 12 notes and 15 questions in Portuguese, English, Spanish and Chinese, it put the right note first on all 15. In the semantic search dialog it is the **default**, and the e5-small model you already had becomes the **compatible** option. EmbeddingGemma 2 runs on the same engine as "Ask your notes", so it is offered only where that engine runs (Linux and macOS, with a supported processor); Windows keeps e5-small. The file is 310 MB and uses about half a gigabyte of memory while it works. It is like swapping a thesaurus for a translator who knows four languages: a question in English finds a note in Portuguese.

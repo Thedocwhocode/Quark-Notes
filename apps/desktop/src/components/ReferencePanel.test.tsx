@@ -38,7 +38,7 @@ const whole: ReferenceView = {
   publisher: "",
 };
 
-const pdf: AttachmentInfo = { id: "a1", note_id: "n1", name: "statins_trial.pdf", size: 1000, doi: null, created_at: 0 };
+const pdf: AttachmentInfo = { id: "a1", note_id: "n1", name: "statins_trial.pdf", size: 1000, mime: "application/pdf", doi: null, created_at: 0 };
 
 function panel(
   extra: Partial<Api>,
@@ -149,13 +149,18 @@ describe("article record panel", () => {
   });
 
   it("offers no filling without a PDF, on a note to read only, or with every field there", async () => {
-    for (const opts of [{ pdfs: [] }, { readOnly: true }, { record: whole }]) {
+    // An image alone is no PDF to read.
+    const image: AttachmentInfo = { ...pdf, id: "a2", name: "figura.png", mime: "image/png" };
+    for (const opts of [{ pdfs: [] }, { pdfs: [image] }, { readOnly: true }, { record: whole }]) {
       const { view, api } = panel({}, opts);
       await waitFor(() => expect(api.referenceGet).toHaveBeenCalled());
       expect(await screen.findByShadowText(t("reference:title"))).toBeTruthy();
       expect(screen.queryByShadowRole("button", { name: t("reference:fill") })).toBeNull();
       view.unmount();
     }
+    // A PDF beside the image is still read.
+    panel({}, { pdfs: [image, pdf] });
+    expect(await fillButton()).toBeTruthy();
   });
 
   it("holds the button while no model can answer", async () => {

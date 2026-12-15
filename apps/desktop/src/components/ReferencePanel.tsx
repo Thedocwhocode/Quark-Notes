@@ -200,7 +200,8 @@ export function ReferencePanel({
       ([r, list]) => {
         if (!current()) return;
         setRecord(r);
-        setHasPdf(list.length > 0);
+        // Only a PDF can be read for the record; an image beside it does not count.
+        setHasPdf(list.some((a) => a.mime === "application/pdf"));
       },
       () => {
         // A note that cannot be read shows no record; the editor says why.

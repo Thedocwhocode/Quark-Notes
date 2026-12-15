@@ -538,7 +538,10 @@ fn record_and_pdf(
     id: &str,
 ) -> CmdResult<(qn_cite::Reference, qn_core::AttachmentInfo)> {
     writable_tool_target(ws, id)?;
-    Ok((reference_of(ws, id)?, first_pdf(ws, id)?))
+    Ok((
+        reference_of(ws, id)?,
+        first_pdf(ws, id, Msg::new("reference_no_pdf"))?,
+    ))
 }
 
 /// Whether note `id` can take what a tool brings back: not in the trash
@@ -561,13 +564,18 @@ fn reference_of(ws: &mut qn_core::Workspace, id: &str) -> CmdResult<qn_cite::Ref
         .ok_or_else(|| Msg::new("reference_none"))
 }
 
-/// The first PDF attached to note `id`, or `reference_no_pdf`.
-fn first_pdf(ws: &qn_core::Workspace, id: &str) -> CmdResult<qn_core::AttachmentInfo> {
+/// The first PDF attached to note `id`, or the refusal `missing`. Images
+/// attached to the same note are passed over: the PDF tools cannot read them.
+fn first_pdf(
+    ws: &qn_core::Workspace,
+    id: &str,
+    missing: Msg,
+) -> CmdResult<qn_core::AttachmentInfo> {
     ws.attachments(id)
         .map_err(user_error)?
         .into_iter()
-        .next()
-        .ok_or_else(|| Msg::new("reference_no_pdf"))
+        .find(|a| a.mime == qn_core::PDF_MIME)
+        .ok_or(missing)
 }
 
 impl Backend {
@@ -2295,7 +2303,7 @@ impl Backend {
                 return Err(Msg::new("grobid_server_changed"));
             }
             let record = reference_of(ws, id)?;
-            let pdf = first_pdf(ws, id)?;
+            let pdf = first_pdf(ws, id, Msg::new("reference_no_pdf"))?;
             let record = ReferenceView::of(&record);
             if record.has_header() {
                 return Ok(ReferenceFilled {
@@ -2655,12 +2663,7 @@ impl Backend {
             if r.article.missing {
                 return Err(Msg::new("matrix_article_missing"));
             }
-            let pdf = ws
-                .attachments(&r.note)
-                .map_err(user_error)?
-                .into_iter()
-                .next()
-                .ok_or_else(|| Msg::new("matrix_no_pdf"))?;
+            let pdf = first_pdf(ws, &r.note, Msg::new("matrix_no_pdf"))?;
             (variables, pdf)
         };
         let (cancelled, session) = self.admit_job(Job::Filling, tag)?;

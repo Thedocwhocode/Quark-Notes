@@ -272,6 +272,10 @@ export const api = {
   /** Attaches a PDF to a note. */
   attachPdf: (noteId: string, name: string, bytes: Uint8Array) =>
     invoke<PdfAdded>("pdf_add", bytes, { headers: pdfHeaders(name, { "x-nota": noteId }) }),
+  /** Attaches an image, already drawn again as a PNG by the window
+   *  (phase 20, deliverable 3b); the vault reads and writes it once more. */
+  attachImage: (noteId: string, name: string, png: Uint8Array) =>
+    invoke<PdfAdded>("image_attach", png, { headers: pdfHeaders(name, { "x-nota": noteId }) }),
   attachments: (noteId: string) => invoke<AttachmentInfo[]>("attachments_list", { noteId }),
   /** The note's PDFs still on their way from another device. */
   incomingAttachments: (noteId: string) =>
@@ -286,8 +290,8 @@ export const api = {
   saveAttachment: (id: string, original: boolean, scan: boolean, allowSend: boolean) =>
     invoke<SaveOutcome>("attachment_save", { id, original, scan, allowSend }),
   removeAttachment: (id: string) => invoke<void>("attachment_remove", { id }),
-  /** The clean copy of a PDF for the reader, as bytes kept in memory only
-   *  (phase 16, deliverable 1). */
+  /** The clean copy of a PDF for the reader, or of an image for its
+   *  thumbnail, as bytes kept in memory only (phase 16, deliverable 1). */
   attachmentView: (id: string) => invoke<ArrayBuffer>("attachment_view", { id }),
   /** The marks on a PDF, by page and from the top of each page down. */
   pdfHighlights: (attachment: string) => invoke<Highlight[]>("pdf_highlights", { attachment }),

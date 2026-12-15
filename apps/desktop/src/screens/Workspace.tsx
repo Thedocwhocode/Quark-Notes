@@ -22,6 +22,7 @@ import type {
   IncomingShare,
   NoteKind,
   NoteSummary,
+  PdfAdded,
   SyncInfo,
   SyncUsage,
 } from "../lib/types";
@@ -40,7 +41,7 @@ import { SiteDialog } from "../components/SiteDialog";
 import { ReferencesDialog } from "../components/ReferencesDialog";
 import type { LeftNote } from "../components/LeftNotes";
 import { PdfDialog } from "../components/PdfDialog";
-import { AttachPdfButton, AttachmentsBar } from "../components/Attachments";
+import { AttachImageButton, AttachPdfButton, AttachmentsBar } from "../components/Attachments";
 import { CoverButton } from "../components/CoverDialog";
 import { COVERS_PER_CALL, coverContext } from "../lib/cover";
 import { ReferencePanel } from "../components/ReferencePanel";
@@ -359,6 +360,17 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
     })();
   }, [api, notes, folders, coversVersion, t, place.kind]);
   const coversChanged = useCallback(() => setCoversVersion((v) => v + 1), []);
+  // What "Anexar PDF" and "Anexar imagem" share: the note, whether it can
+  // change, and what the screen does once the vault has the file.
+  const attachProps = (noteId: string) => ({
+    noteId,
+    disabled: !!readOnly[noteId],
+    onDone: (r: PdfAdded, text: string) => {
+      setAttached((m) => bumped(m, [r.note.id]));
+      setNotice(text);
+    },
+    onError: setError,
+  });
   // A note opened from anywhere (made, shared, picked) is shown, not
   // hidden behind the table.
   useEffect(() => {
@@ -769,15 +781,8 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         attach={
           <>
             <CoverButton noteId={n.id} readOnly={!!readOnly[n.id]} onChanged={coversChanged} />
-            <AttachPdfButton
-              noteId={n.id}
-              disabled={!!readOnly[n.id]}
-              onDone={(r, text) => {
-                setAttached((m) => bumped(m, [r.note.id]));
-                setNotice(text);
-              }}
-              onError={setError}
-            />
+            <AttachPdfButton {...attachProps(n.id)} />
+            <AttachImageButton {...attachProps(n.id)} />
           </>
         }
       />

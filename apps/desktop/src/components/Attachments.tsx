@@ -1,5 +1,6 @@
-// The PDFs kept with a note: a button beside the note's tools attaches one,
-// and a row above the text lists them, each with "Salvar cópia" (an opened
+// The files kept with a note, PDFs and images (phase 20, deliverable 3b):
+// buttons beside the note's tools attach one, and a row above the text lists
+// them, an image with its thumbnail, each with "Salvar cópia" (an opened
 // copy in the Downloads folder: clean by default, without scripts, actions,
 // forms, links or embedded files, or the original if asked for with a
 // warning, and first shown to the computer's own antivirus when there is
@@ -8,7 +9,7 @@
 // device attached that is still on its way shows in the same row with how
 // much of it came, or that its upload was not finished (protocol 13).
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Button, Checkbox, Dialog, IconButton, Icon, Tooltip } from "../ui";
+import { Button, Checkbox, Dialog, IconButton, Icon, Tooltip, type IconName } from "../ui";
 import { useApi } from "../lib/context";
 import { useAlive } from "../lib/alive";
 import { errorText } from "../lib/api";
@@ -17,21 +18,91 @@ import type { AntivirusInfo, AttachmentInfo, IncomingAttachment, PdfAdded, SaveO
 import { sizeText } from "../lib/size";
 import { ConfirmDialog } from "./NameDialog";
 import { MAX_PDF_BYTES, PDF_ACCEPT, pdfOutcome } from "./PdfDialog";
+import { IMAGE_ACCEPT, ImageUnreadable, MAX_IMAGE_INPUT_BYTES, toPng } from "../lib/image";
 
-/** "Anexar PDF", beside the note's other tools. */
-export function AttachPdfButton({
-  noteId,
-  disabled,
-  onDone,
-  onError,
-}: {
+/** The type the vault gives every image it keeps. */
+const PNG_MIME = "image/png";
+
+/** What a button that attaches a file needs to know about its kind. */
+type FileKind = {
+  accept: string;
+  icon: IconName;
+  /** The label, and the one while the file is being kept. */
+  label: string;
+  busyLabel: string;
+  /** The largest file picked, in bytes. */
+  maxBytes: number;
+  testId: string;
+  /** The bytes that go to the vault for the picked file. */
+  read: (f: File) => Promise<Uint8Array>;
+  /** Sends them to the vault under the file's name. */
+  send: (name: string, bytes: Uint8Array) => Promise<PdfAdded>;
+  /** Says what happened, in words. */
+  outcome: (r: PdfAdded) => string;
+};
+
+/** The props shared by "Anexar PDF" and "Anexar imagem". */
+type AttachProps = {
   noteId: string;
   disabled?: boolean;
   /** Says what happened, in words, once the vault has the file. */
   onDone: (r: PdfAdded, text: string) => void;
   onError: (text: string) => void;
-}) {
+};
+
+/** "Anexar PDF", beside the note's other tools. */
+export function AttachPdfButton(props: AttachProps) {
   const api = useApi();
+  const { t } = useT();
+  return (
+    <AttachFileButton
+      {...props}
+      kind={{
+        accept: PDF_ACCEPT,
+        icon: "attach_file",
+        label: t("attachments:attach"),
+        busyLabel: t("attachments:adding"),
+        maxBytes: MAX_PDF_BYTES,
+        testId: "anexar-pdf",
+        read: async (f) => new Uint8Array(await f.arrayBuffer()),
+        send: (name, bytes) => api.attachPdf(props.noteId, name, bytes),
+        outcome: (r) => pdfOutcome(r, t),
+      }}
+    />
+  );
+}
+
+/** "Anexar imagem": the picture is drawn again as a PNG in the window
+ *  before it goes to the vault (see `lib/image.ts`). */
+export function AttachImageButton(props: AttachProps) {
+  const api = useApi();
+  const { t } = useT();
+  return (
+    <AttachFileButton
+      {...props}
+      kind={{
+        accept: IMAGE_ACCEPT,
+        icon: "add_photo_alternate",
+        label: t("attachments:attach_image"),
+        busyLabel: t("attachments:adding_image"),
+        maxBytes: MAX_IMAGE_INPUT_BYTES,
+        testId: "anexar-imagem",
+        read: toPng,
+        send: (name, png) => api.attachImage(props.noteId, name, png),
+        outcome: (r) => imageOutcome(r, t),
+      }}
+    />
+  );
+}
+
+/** What happened to an image sent to the vault, in words. */
+export function imageOutcome(r: PdfAdded, t: I18n["t"]): string {
+  if (r.outcome === "already_kept") return pdfOutcome(r, t);
+  return t("attachments:image_kept", { title: r.note.title.trim() || t("notes:untitled") });
+}
+
+/** A button that picks one file of `kind` and attaches it to the note. */
+function AttachFileButton({ disabled, onDone, onError, kind }: Omit<AttachProps, "noteId"> & { kind: FileKind }) {
   const { t } = useT();
   const file = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
@@ -44,29 +115,30 @@ export function AttachPdfButton({
     if (!f) return;
     setBusy(true);
     try {
-      if (f.size > MAX_PDF_BYTES) {
-        onError(t("errors:attachment_too_large", { megabytes: MAX_PDF_BYTES / (1024 * 1024) }));
+      if (f.size > kind.maxBytes) {
+        onError(t("errors:attachment_too_large", { megabytes: kind.maxBytes / (1024 * 1024) }));
         return;
       }
-      const bytes = new Uint8Array(await f.arrayBuffer());
+      const bytes = await kind.read(f);
       if (!alive.current) return;
-      const r = await api.attachPdf(noteId, f.name, bytes);
-      if (alive.current) onDone(r, pdfOutcome(r, t));
+      const r = await kind.send(f.name, bytes);
+      if (alive.current) onDone(r, kind.outcome(r));
     } catch (e) {
-      if (alive.current) onError(errorText(e));
+      if (!alive.current) return;
+      onError(e instanceof ImageUnreadable ? t("errors:attachment_not_image") : errorText(e));
     } finally {
       if (alive.current) setBusy(false);
       if (file.current) file.current.value = "";
     }
   }
-  const label = busy ? t("attachments:adding") : t("attachments:attach");
+  const label = busy ? kind.busyLabel : kind.label;
   return (
     <>
       <Tooltip title={label}>
         <IconButton
           size="small"
           label={label}
-          icon="attach_file"
+          icon={kind.icon}
           disabled={disabled || busy}
           onClick={() => file.current?.click()}
           style={{ flexShrink: 0 }}
@@ -75,9 +147,9 @@ export function AttachPdfButton({
       <input
         ref={file}
         type="file"
-        accept={PDF_ACCEPT}
+        accept={kind.accept}
         hidden
-        data-testid="anexar-pdf"
+        data-testid={kind.testId}
         onChange={(e) => void attach(e.target.files?.[0])}
       />
     </>
@@ -87,7 +159,7 @@ export function AttachPdfButton({
 /** A copy the antivirus held back, with what "save anyway" needs. */
 type Held = { a: AttachmentInfo; original: boolean; outcome: SaveOutcome };
 
-/** The note's PDFs, or nothing when it has none. */
+/** The note's files, or nothing when it has none. */
 export function AttachmentsBar({
   noteId,
   version,
@@ -97,7 +169,7 @@ export function AttachmentsBar({
   onRead,
 }: {
   noteId: string;
-  /** Bumped when a PDF was attached, so the list is read again. */
+  /** Bumped when a file was attached, so the list is read again. */
   version: number;
   readOnly?: boolean;
   onNotice: (text: string) => void;
@@ -248,14 +320,14 @@ export function AttachmentsBar({
             key={a.id}
             style={{ display: "flex", alignItems: "center", gap: 4, padding: "2px 4px 2px 8px", borderRadius: 8, background: "var(--md-sys-color-surface-container)", minWidth: 0, maxWidth: "100%" }}
           >
-            <Icon name="picture_as_pdf" size={18} />
+            {a.mime === PNG_MIME ? <ImageThumb attachment={a} /> : <Icon name="picture_as_pdf" size={18} />}
             <span className="qn-text" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 260 }} title={a.name}>
               {a.name}
             </span>
             <span className="qn-text" style={{ fontSize: 12, color: "var(--md-sys-color-on-surface-variant)", whiteSpace: "nowrap" }}>
               {sizeText(a.size, locale)}
             </span>
-            {onRead && (
+            {onRead && a.mime !== PNG_MIME && (
               <Tooltip title={t("attachments:read")}>
                 <IconButton size="small" icon="visibility" label={t("attachments:read_label", { name: a.name })} onClick={() => onRead(a)} />
               </Tooltip>
@@ -289,6 +361,7 @@ export function AttachmentsBar({
       <SaveCopyDialog
         open={!!saving && saving.note_id === noteId}
         name={saving?.name ?? ""}
+        image={saving?.mime === PNG_MIME}
         onClose={() => setSaving(null)}
         onConfirm={async (original, scan, allowSend) => {
           const a = saving;
@@ -310,7 +383,7 @@ export function AttachmentsBar({
       />
       <ConfirmDialog
         open={!!removing && removing.note_id === noteId}
-        title={t("attachments:remove_title")}
+        title={removing?.mime === PNG_MIME ? t("attachments:remove_image_title") : t("attachments:remove_title")}
         body={t("attachments:remove_body", { name: removing?.name ?? "" })}
         confirm={t("attachments:remove")}
         onClose={() => setRemoving(null)}
@@ -369,6 +442,48 @@ export function heldText(outcome: SaveOutcome, name: string, t: I18n["t"]): stri
   }
 }
 
+/** The longest side of an image's thumbnail in the list, in CSS pixels. */
+const THUMB_SIDE = 40;
+
+/**
+ * An image's thumbnail, read from the vault as its clean copy and shown from
+ * memory: the bytes become a `blob:` address that lives only while the
+ * thumbnail is on screen, never a file on disk. Until it is read (or when
+ * it cannot be) an image icon stands in its place.
+ */
+function ImageThumb({ attachment }: { attachment: AttachmentInfo }) {
+  const api = useApi();
+  const { t } = useT();
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let current = true;
+    let made: string | null = null;
+    api.attachmentView(attachment.id).then(
+      (bytes) => {
+        if (!current) return;
+        made = URL.createObjectURL(new Blob([bytes], { type: PNG_MIME }));
+        setUrl(made);
+      },
+      // A thumbnail that cannot be read leaves the icon: the file is still
+      // listed, and saving a copy says what went wrong.
+      () => undefined,
+    );
+    return () => {
+      current = false;
+      if (made) URL.revokeObjectURL(made);
+      setUrl(null);
+    };
+  }, [api, attachment.id]);
+  if (!url) return <Icon name="image" size={18} />;
+  return (
+    <img
+      src={url}
+      alt={t("attachments:image_alt", { name: attachment.name })}
+      style={{ width: THUMB_SIDE, height: THUMB_SIDE, objectFit: "cover", borderRadius: 4, flexShrink: 0 }}
+    />
+  );
+}
+
 /** A PDF on its way from another device: how much of it came, or that the
  * device sending it stopped before it finished (it comes only if that device
  * sends it again). Nothing to save or remove until it is here. */
@@ -417,11 +532,15 @@ function IncomingRow({ file }: { file: IncomingAttachment }) {
 function SaveCopyDialog({
   open,
   name,
+  image,
   onClose,
   onConfirm,
 }: {
   open: boolean;
   name: string;
+  /** An image: the vault keeps only its clean copy, so there is no
+   *  original to offer. */
+  image?: boolean;
   onClose: () => void;
   onConfirm: (original: boolean, scan: boolean, allowSend: boolean) => void;
 }) {
@@ -484,8 +603,14 @@ function SaveCopyDialog({
       }
     >
       <p style={{ marginTop: 0 }}>{t("attachments:save_body", { name })}</p>
-      <p>{original ? t("attachments:save_original_hint") : t("attachments:save_clean_hint")}</p>
-      <Checkbox checked={original} onChange={setOriginal} label={t("attachments:save_original")} />
+      {image ? (
+        <p>{t("attachments:save_image_hint")}</p>
+      ) : (
+        <>
+          <p>{original ? t("attachments:save_original_hint") : t("attachments:save_clean_hint")}</p>
+          <Checkbox checked={original} onChange={setOriginal} label={t("attachments:save_original")} />
+        </>
+      )}
       {looking && <p role="status">{t("attachments:scan_looking")}</p>}
       {unknown && <p role="alert">{t("attachments:scan_info_failed")}</p>}
       {antivirus && (

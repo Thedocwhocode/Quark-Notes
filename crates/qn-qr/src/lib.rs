@@ -15,6 +15,7 @@
 
 use std::fmt::Write as _;
 
+use qn_imagem::chunk;
 use qrcodegen::{QrCode, QrCodeEcc};
 
 /// Margem branca em volta do desenho, em módulos. Quatro é o mínimo que a
@@ -207,19 +208,6 @@ impl Qr {
         chunk(&mut out, *b"IEND", &[]);
         out
     }
-}
-
-/// Acrescenta a `out` um bloco do PNG: tamanho, tipo, dados e o CRC-32 do
-/// tipo com os dados.
-fn chunk(out: &mut Vec<u8>, kind: [u8; 4], data: &[u8]) {
-    // Um bloco do PNG tem no máximo 2³¹−1 bytes; os nossos ficam abaixo de 1 MB.
-    let len = u32::try_from(data.len()).unwrap_or(u32::MAX);
-    out.extend_from_slice(&len.to_be_bytes());
-    let start = out.len();
-    out.extend_from_slice(&kind);
-    out.extend_from_slice(data);
-    let crc = qn_ooxml::crc32(&out[start..]);
-    out.extend_from_slice(&crc.to_be_bytes());
 }
 
 /// `data` no formato zlib com blocos "guardados" do deflate (sem

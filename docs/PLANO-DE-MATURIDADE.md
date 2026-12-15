@@ -2640,6 +2640,37 @@ for publicada, e fica registrado aqui desde já.
    de decidir se dividem uma lista. Os sons sintetizados acertaram 1 de 3: um tom puro
    e um ruído não dizem muito sobre um modelo treinado com fala e sons do mundo, e a
    medida de verdade fica para a gravação das reuniões.
+   *A divisão do resto da entrega 3:* o app ainda não guardava imagens (os anexos eram só
+   PDFs, e o quadro não tem figuras), então a busca de imagens precisava primeiro de
+   imagens no cofre. Fica em três partes: 3b, imagens anexadas a uma nota e a nova
+   medida com notas da mesma figura; 3c, os vetores das imagens (o projetor baixado
+   como o modelo, o índice e a busca que cita a nota); 3d, as páginas de PDF lidas
+   como imagens, para achar figuras dos artigos.
+   *Parte 3b, imagens anexadas (v0.10.9):* a nota de texto ganha o botão "Anexar
+   imagem", ao lado de "Anexar PDF". Como numa fotocópia, o que entra no cofre nunca é
+   o arquivo como veio: a janela desenha a imagem de novo (JPEG, WebP, HEIC, GIF ou
+   PNG, virada como a foto manda e com o maior lado em até 2048 pixels) e manda só um
+   PNG; o núcleo lê esse PNG com regras estritas (`crates/qn-imagem`: 8 bits, RGB ou
+   RGBA, sem entrelaçamento nem transparência por cor-chave, até 4096 pixels de lado,
+   blocos com CRC conferido, fim vazio, a descompressão parando no tamanho exato que a
+   imagem pede) e escreve outro PNG só
+   com os pixels. Metadados, o lugar onde a foto foi tirada (EXIF e GPS) e dados
+   escondidos depois da imagem ficam de fora, o que também atende ao princípio de
+   minimização de dados da LGPD e do GDPR. Uma imagem que chega de outro aparelho pelo
+   Sync só é guardada se já estiver nessa forma limpa (escrevê-la de novo dá os mesmos
+   bytes), e a cópia levada numa troca de chave é limpa de novo antes de ser guardada.
+   A ficha do artigo, o resumo e a matriz leem sempre o primeiro PDF da nota, nunca uma
+   imagem anexada antes dele. A lista de anexos mostra a miniatura, lida do cofre e
+   mostrada só da memória (um endereço `blob:` que some quando a miniatura sai da
+   tela); "Salvar cópia" grava um `.png` em Downloads, sem a opção do original, já
+   que o cofre só guarda a cópia limpa. O leitor de PNG usa o `flate2`, que já vinha
+   no projeto por outras bibliotecas: nenhuma dependência nova. O fuzzing ganhou o
+   alvo `imagens` (docs/FUZZING.md). A medida ganhou uma linha que só informa: numa
+   lista única com as 8 imagens, as 8 notas que falam de cada figura e as 12 notas da
+   bateria, em quantas perguntas a imagem certa fica entre as 3 primeiras e em
+   quantas a nota da figura fica acima dela. Regra para a parte 3c: imagens e notas
+   dividem uma lista só se a imagem certa ficar entre as 3 primeiras em pelo menos
+   14 das 16 perguntas; senão, a busca mostra as figuras numa faixa própria.
 4. **Atalho global de ditado.** Um atalho do sistema (configurável, desligado de início)
    abre o ditado de qualquer lugar do computador e cola o texto no app em foco, ou numa
    nota de entrada se o foco for o próprio Quark Notes. O áudio segue a regra da fase
