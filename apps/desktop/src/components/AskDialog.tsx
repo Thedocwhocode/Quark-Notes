@@ -91,7 +91,7 @@ function ModelRow({
   const downloading = status.downloading?.[0] === model.id ? status.downloading : null;
   const busy = !!status.downloading || status.asking;
   const recommended = status.recommended === model.id;
-  const tight = status.ram > 0 && status.ram < model.min_ram;
+  const tight = status.ram > 0 && !model.fits;
   return (
     <ModelFrame label={label} inUse={inUse}>
       <div style={{ display: "flex", flexDirection: "row", gap: 8, alignItems: "center" }}>

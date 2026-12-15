@@ -88,7 +88,7 @@ without stepping on each other.
 
 ## An AI that never leaves your computer
 
-All the AI is optional and runs on this computer (llama.cpp with Qwen3, Whisper
+All the AI is optional and runs on this computer (llama.cpp with Gemma 4 or Qwen3, Whisper
 and a model for search by meaning). The models are downloaded once and checked by
 SHA-256. The cloud only comes in if you turn it on, with your own key.
 
@@ -268,3 +268,9 @@ app uses the engine only as a separate process, sharing no code with it. The
 original Quarkdown is by [iamgio/quarkdown](https://github.com/iamgio/quarkdown);
 `qd-engine` is an independent rewrite in Rust. The license of each dependency and
 of each downloaded model is in [`docs/LICENCAS.md`](docs/LICENCAS.md).
+
+The meeting recorder and the global dictation shortcut on the way are inspired by
+[Meetily](https://github.com/Zackriya-Solutions/meetily), by Zackriya Solutions,
+and [OpenWhispr](https://github.com/OpenWhispr/openwhispr), both under the MIT
+license. We use the ideas, not the code, and the credit is also in
+[`docs/LICENCAS.md`](docs/LICENCAS.md).

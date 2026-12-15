@@ -100,7 +100,7 @@ dois workspaces Rust e do frontend. O arquivo é gerado por
 
 Hoje tudo no app é permissivo, com uma exceção marcada: 19 crates em MPL-2.0
 (copyleft por arquivo; o principal é o `symphonia`, que lê os arquivos de áudio).
-Os modelos são Apache-2.0 (Qwen3) e MIT (multilingual-e5-small, Whisper e Silero).
+Os modelos são Apache-2.0 (Gemma 4 e Qwen3) e MIT (multilingual-e5-small, Whisper e Silero).
 
 ## 7. Decisão sobre a licença do app
 

@@ -75,7 +75,7 @@ _本文译自 v0.9.17 版葡萄牙语 README。如有出入，以葡萄牙语版
 
 ## 不离开你电脑的 AI
 
-所有 AI 功能都是可选的，并在本机运行（llama.cpp 加 Qwen3、Whisper，以及一个语义搜索模型）。模型只下载一次，并用 SHA-256 校验。只有你主动开启，并使用你自己的密钥，才会用到云端。
+所有 AI 功能都是可选的，并在本机运行（llama.cpp 加 Gemma 4 或 Qwen3、Whisper，以及一个语义搜索模型）。模型只下载一次，并用 SHA-256 校验。只有你主动开启，并使用你自己的密钥，才会用到云端。
 
 - **向笔记提问。** 回答附带引用，点击即可打开来源笔记。
 - **按语义搜索。** 搜“高血压”能找到写着“血压偏高”的笔记。
@@ -230,3 +230,5 @@ pnpm --filter @quark/desktop tauri dev
 ## 许可证
 
 整个仓库为专有软件，**但** `engine/` 文件夹除外：它是一个独立程序，采用 GPL-3.0-only 许可（见 [`engine/LICENSE`](engine/LICENSE)）。应用只把引擎作为独立进程使用，不与其共享任何代码。原版 Quarkdown 出自 [iamgio/quarkdown](https://github.com/iamgio/quarkdown)；`qd-engine` 是用 Rust 独立重写的版本。每个依赖和每个下载模型的许可证见 [`docs/LICENCAS.md`](docs/LICENCAS.md)。
+
+即将推出的会议录制和全局听写快捷键，灵感来自 Zackriya Solutions 的 [Meetily](https://github.com/Zackriya-Solutions/meetily) 和 [OpenWhispr](https://github.com/OpenWhispr/openwhispr)，两者均采用 MIT 许可证。我们借鉴的是思路，而不是代码，致谢也列在 [`docs/LICENCAS.md`](docs/LICENCAS.md) 中。

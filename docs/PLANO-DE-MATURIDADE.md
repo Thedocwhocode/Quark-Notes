@@ -2537,6 +2537,25 @@ for publicada, e fica registrado aqui desde já.
    (os executores não têm); esse número vem de uma máquina do autor. **Parte 1b:** com
    os números na mão, entram no catálogo o E4B e o E2B, com revisão e SHA-256 fixos, e o
    padrão segue a regra acima, com a tabela publicada aqui.
+   *Feito na v0.10.7 (parte 1b, 15/12/2026):* a medição rodou de novo depois da
+   v0.10.6, que corrigiu a busca por palavras das perguntas (as perguntas 6 e 7 erravam
+   nos três modelos por causa dela). No executor do GitHub (4 núcleos, 16 GB, só CPU),
+   50 perguntas sem rede:
+
+   | Modelo | Acertos | Média por pergunta | Carga | Leitura | Escrita | Memória do servidor |
+   |---|---|---|---|---|---|---|
+   | Gemma 4 E4B (Q4_0, 4,6 GB) | 50 de 50 | 16,0 s | 4 s | 37,9 tok/s | 8,6 tok/s | 6,79 GiB |
+   | Qwen3-4B (Q4_K_M, 2,5 GB) | 49 de 50 | 19,5 s | 4 s | 30,7 tok/s | 5,2 tok/s | 5,23 GiB |
+   | Gemma 4 E2B (Q4_0, 2,8 GB) | 50 de 50 | 6,0 s | 2 s | 134,3 tok/s | 12,7 tok/s | 3,90 GiB |
+
+   O E4B não perdeu em qualidade e foi mais rápido que o Qwen3-4B; pela regra acima,
+   virou o padrão para 16 GB. O E2B acertou tanto quanto e foi três vezes mais rápido
+   que o Qwen3-4B com menos memória, e por isso passou a ser a sugestão para 8 GB. O
+   Qwen3-4B e o Qwen3-8B continuam no catálogo, escolhidos à mão; quem já usa um deles
+   continua com ele. A sugestão sai de uma lista à parte (`SUGGESTED` em
+   `crates/qn-ask/src/model.rs`): Qwen3 1.7B abaixo de 8 GB, E2B de 8 a 16 GB, E4B de
+   16 GB em diante. Com 50 perguntas a diferença de qualidade é de uma resposta só; o
+   que pesou foi não perder em nenhum número. A GPU fica para uma máquina do autor.
 2. **EmbeddingGemma 2 para texto.** O modelo de busca passa a ser escolhido entre
    `multilingual-e5-small` (leve, o atual) e EmbeddingGemma 2 (padrão quando a máquina
    aguenta). Trocar de modelo reindexa em segundo plano: o índice já guarda qual modelo
@@ -2654,10 +2673,10 @@ trocado depois.
 | Base | Notas, cofre, Sync | 2 núcleos, 4 GB de RAM | 8 GB de RAM | ~150 MB |
 | Busca | Busca semântica (fase 2) | 4 GB de RAM | 8 GB de RAM | ~0,3 GB + índice |
 | Voz | Whisper `small` (fase 3) | 4 GB de RAM | 8 GB de RAM ou GPU | ~0,2 GB |
-| Leve · Qwen3-4B | Perguntas, resumos, tradução (fases 4 a 6) | 8 GB de RAM, só CPU | GPU com 6 GB de VRAM ou Apple M1+ com 16 GB | ~2,5 GB |
+| Qwen3-4B (opcional desde a fase 20) | Perguntas, resumos, tradução (fases 4 a 6) | 8 GB de RAM, só CPU | GPU com 6 GB de VRAM ou Apple M1+ com 16 GB | ~2,5 GB |
 | Completo · Qwen3-8B | Respostas melhores e ferramentas (fase 7) | 16 GB de RAM, só CPU | GPU com 8 GB de VRAM ou Apple M com 24 GB | ~5 GB |
-| Gemma 4 E2B (fase 20) | Perguntas e resumos, lendo também imagem e áudio | 8 GB de RAM, só CPU | GPU com 6 GB de VRAM ou Apple M com 16 GB | ~3,4 GB |
-| Gemma 4 E4B (fase 20) | Padrão proposto, se vencer a medição | 16 GB de RAM, só CPU | GPU com 8 GB de VRAM ou Apple M com 16 GB | ~5,2 GB |
+| Leve · Gemma 4 E2B (fase 20) | A sugestão para 8 GB: perguntas e resumos, depois também imagem e áudio | 8 GB de RAM, só CPU | GPU com 6 GB de VRAM ou Apple M com 16 GB | ~2,8 GB (~3,4 GB com o projetor) |
+| Padrão · Gemma 4 E4B (fase 20) | O padrão para 16 GB, escolhido pela medição | 16 GB de RAM, só CPU | GPU com 8 GB de VRAM ou Apple M com 16 GB | ~4,6 GB (~5,2 GB com o projetor) |
 | Busca multimodal · EmbeddingGemma 2 (fase 20) | Busca por sentido em texto, imagem e áudio | 8 GB de RAM | 16 GB de RAM ou GPU | ~0,9 GB + índice |
 
 Tamanhos com quantização Q4_K_M e contexto de 4 mil tokens: o 4B ocupa perto de 3 GB

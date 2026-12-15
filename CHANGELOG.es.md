@@ -11,6 +11,13 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.10.7: Gemma 4 pasa a ser el modelo de "Pregunta a tus notas"
+
+- **"Pregunta a tus notas" ahora sugiere Gemma 4.** Antes de cambiar, medimos lado a lado Qwen3-4B (el sugerido hasta ahora) y Gemma 4 E4B y E2B, en la misma computadora de 16 GB y con las mismas 50 preguntas con citas. E4B acertó las 50 y respondió en 16 segundos por pregunta, en promedio; Qwen3-4B acertó 49, en 19,5 segundos. E2B también acertó las 50, en 6 segundos, con menos memoria. Por eso la app ahora sugiere **Gemma 4 E4B ("Predeterminado")** en computadoras de 16 GB o más y **Gemma 4 E2B ("Ligero")** en las de 8 GB. Es como cambiar de conductor solo después de una prueba en la misma ruta: el nuevo llegó antes y no se equivocó de camino.
+- **Nada cambia solo para quien ya usa un modelo.** Los Qwen3 siguen en la lista, cada uno con su nombre a la vista; quien ya descargó Qwen3 4B u 8B sigue con él hasta elegir otro en la ventana de la IA.
+- **Una computadora de 16 GB cuenta como 16 GB.** El sistema siempre muestra un poco menos de memoria que la vendida (parte queda para el firmware y la tarjeta gráfica integrada), y una laptop de 16 GB que mostraba 15,5 recibía la sugerencia para 8 GB y un aviso de "puede ir lenta". Ahora se tolera una diferencia de hasta un octavo.
+- **Créditos a Meetily y OpenWhispr.** La grabación de reuniones y el atajo global de dictado que llegan en esta fase se inspiran en estos dos proyectos (licencia MIT). Usamos las ideas, no el código; el crédito está en el README y en `docs/LICENCAS.md`.
+
 ### v0.10.6: las preguntas vuelven a encontrar sus notas por las palabras
 
 - **"Pregunta a tus notas" encontraba menos notas por las palabras de la pregunta.** Para elegir las notas que responden una pregunta, el app busca de dos maneras: por el sentido y por las palabras. La búsqueda por palabras exigía que la nota tuviera todas las palabras de la pregunta, como hace la barra de búsqueda; una pregunta entera casi nunca lo cumple. "¿Cuántos huevos lleva la masa del pastel?" trae palabras que la receta no usa, así que la receta no aparecía por ese camino, solo cuando la búsqueda por sentido la hallaba. Ahora basta que la nota tenga algunas de las palabras de tres letras o más, y salen primero las que tienen más (y las más raras). La barra de búsqueda sigue exigiendo todas. Es el bibliotecario que antes solo entregaba el libro si tenía cada palabra que dijiste; ahora trae los libros que tienen "huevos" y "pastel" y pone encima el que tiene las dos.

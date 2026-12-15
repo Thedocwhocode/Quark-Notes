@@ -27,9 +27,11 @@ commit fixado, e conferido pelo SHA-256 antes de ser usado.
 | Repositório no Hugging Face | Licença | Para quê |
 |---|---|---|
 | `Qwen/Qwen3-1.7B-GGUF` | Apache-2.0 | Pergunte às notas, tradução e assistente (Mínimo) |
-| `Qwen/Qwen3-4B-GGUF` | Apache-2.0 | Pergunte às notas, tradução e assistente (Leve) |
+| `Qwen/Qwen3-4B-GGUF` | Apache-2.0 | Pergunte às notas, tradução e assistente (Qwen3 4B, opcional) |
 | `Qwen/Qwen3-8B-GGUF` | Apache-2.0 | Pergunte às notas, tradução e assistente (Completo) |
 | `ggerganov/whisper.cpp` | MIT | Ditado e transcrição (Whisper) |
+| `ggml-org/gemma-4-E2B-it-GGUF` | Apache-2.0 | Pergunte às notas, tradução e assistente (Leve, Gemma 4 E2B) |
+| `ggml-org/gemma-4-E4B-it-GGUF` | Apache-2.0 | Pergunte às notas, tradução e assistente (Padrão, Gemma 4 E4B) |
 | `ggml-org/whisper-vad` | MIT | Detecção de voz antes da transcrição (Silero) |
 | `intfloat/multilingual-e5-small` | MIT | Busca semântica |
 
@@ -37,10 +39,19 @@ commit fixado, e conferido pelo SHA-256 antes de ser usado.
 
 | Programa | Licença | Papel |
 |---|---|---|
-| llama.cpp (llama-server) | MIT | Roda os modelos Qwen; compilado por scripts/stage-llama.sh num commit fixado |
+| llama.cpp (llama-server) | MIT | Roda os modelos Qwen e Gemma; compilado por scripts/stage-llama.sh num commit fixado |
 | whisper.cpp | MIT | Transcrição; compilado pelo crate whisper-rs-sys |
 | SQLCipher | BSD-3-Clause | Cofre cifrado; compilado pelo crate libsqlite3-sys |
 | OpenSSL | Apache-2.0 | Primitivas do SQLCipher; compilado pelo crate openssl-src |
+
+## Ideias de outros projetos
+
+Nenhum código destes projetos entra no app; usamos as ideias, com o crédito.
+
+| Projeto | Licença | O que inspirou |
+|---|---|---|
+| [Meetily](https://github.com/Zackriya-Solutions/meetily), da Zackriya Solutions | MIT | Gravação, transcrição e resumo de reuniões no próprio computador |
+| [OpenWhispr](https://github.com/OpenWhispr/openwhispr) | MIT | Atalho global de ditado, que escreve em qualquer app |
 
 ## Dependências
 

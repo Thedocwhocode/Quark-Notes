@@ -1232,6 +1232,9 @@ export interface AskModel {
   bytes: number;
   /** Memory the model needs to answer at a usable speed. */
   min_ram: number;
+  /** This computer's memory is enough for it. Rust decides, allowing for
+   * the part of the memory a computer keeps for itself. */
+  fits: boolean;
   installed: boolean;
 }
 

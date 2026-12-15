@@ -26,7 +26,11 @@ fn the_answer_streams_and_cites_the_note_it_came_from() {
 
     // Nothing chosen and no stand-in: the dialog offers the models.
     let st = b.ask_status().unwrap();
-    assert_eq!(st.models.len(), 3);
+    assert_eq!(
+        st.models.len(),
+        5,
+        "Qwen3 1.7B, Gemma 4 E2B, Qwen3 4B, Gemma 4 E4B, Qwen3 8B"
+    );
     assert!(st.models.iter().all(|m| !m.installed));
     assert!(st.chosen.is_none() && !st.ready);
     assert!(st.models.iter().any(|m| m.id == st.recommended));

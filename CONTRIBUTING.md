@@ -43,7 +43,7 @@ dependências no push):
 
 O app tem três modelos locais, cada um num crate: a busca semântica
 (`qn-semantic`, multilingual-e5-small), a voz (`qn-voice`, Whisper) e o
-**Pergunte às notas** com tradução, assistente e quadro (`qn-ask`, Qwen3 pelo
+**Pergunte às notas** com tradução, assistente e quadro (`qn-ask`, Gemma 4 ou Qwen3 pelo
 llama-server). Nenhum vem no repositório nem no instalador: o app baixa cada um
 de um commit fixado e confere o SHA-256 antes de usar. As licenças estão em
 [`docs/LICENCAS.md`](docs/LICENCAS.md).

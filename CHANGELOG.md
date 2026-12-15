@@ -9,6 +9,29 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.10.7] - 2026-12-15
+
+### Em linguagem simples
+
+#### Mudado
+
+- **O modelo de "Pergunte às notas" agora é o Gemma 4.** Antes de trocar, medimos lado a lado, no mesmo computador de 16 GB e nas mesmas 50 perguntas com citação, o Qwen3-4B (o sugerido até aqui) e os Gemma 4 E4B e E2B. O E4B acertou as 50 e respondeu em 16 segundos por pergunta, em média; o Qwen3-4B acertou 49, em 19,5 segundos. O E2B também acertou as 50, em 6 segundos, usando menos memória. Por isso o app passa a sugerir o **Gemma 4 E4B ("Padrão")** em computadores de 16 GB ou mais e o **Gemma 4 E2B ("Leve")** nos de 8 GB. É como trocar de motorista só depois de um test drive no mesmo trajeto: o novo chegou antes e não errou o caminho.
+- **Nada muda sozinho para quem já usa um modelo.** Os Qwen3 continuam na lista, com o nome de cada um à vista; quem já baixou o Qwen3 4B ou o 8B segue com ele até escolher outro na janela da IA.
+- **Um computador de 16 GB conta como 16 GB.** O sistema sempre mostra um pouco menos memória do que a vendida (parte fica com o firmware e com a placa de vídeo integrada), e um notebook de 16 GB que mostrava 15,5 recebia a sugestão para 8 GB e um aviso de "deve ficar lento". Agora uma diferença de até um oitavo é tolerada.
+
+#### Adicionado
+
+- **Créditos ao Meetily e ao OpenWhispr.** A gravação de reuniões e o atalho global de ditado que vêm nesta fase se inspiram nesses dois projetos (licença MIT). Usamos as ideias, não o código; o crédito está no README e em `docs/LICENCAS.md`.
+
+### Mudado
+
+- `crates/qn-ask/src/model.rs`: `GEMMA_E2B` (`ggml-org/gemma-4-E2B-it-GGUF`, Q4_0, 8 GiB) e `GEMMA_E4B` (`ggml-org/gemma-4-E4B-it-GGUF`, Q4_0, 16 GiB), com commit (de 12/11/2026) e SHA-256 fixados a partir do workflow `medicao`. `MODELS` passa a ter cinco modelos, em ordem de memória; a sugestão sai de `SUGGESTED` (Qwen3 1.7B, E2B, E4B). `LlmModel::fits` aceita até um oitavo a menos que `min_ram`, e `recommend` usa ele. Testes: `ids_are_unique_and_models_grow_with_memory` e `the_suggestion_follows_the_memory` (com 7,5, 14 e 15,5 GiB, e os Qwen3 4B e 8B nunca sugeridos).
+- `apps/desktop/src-tauri/src/ask.rs`: `AskModelInfo.fits`; `AskDialog` avisa "deve ficar lento" por ele, não comparando a memória por conta própria.
+- `.github/workflows/medicao.yml`: os dois Gemma conferidos contra o commit e o SHA-256 fixados (`pinned`).
+- `apps/desktop/src/i18n/locales/*/ask.json`: rótulos e notas dos cinco modelos nos quatro idiomas, cada nota começando pelo nome do modelo.
+- `scripts/licencas.py`: os dois repositórios do Gemma 4 com a licença revisada (Apache-2.0) e a seção "Ideias de outros projetos"; `docs/LICENCAS.md` gerado de novo.
+- `docs/PLANO-DE-MATURIDADE.md`: a tabela da medição na parte 1b da entrega 1 da fase 20.
+
 ## [v0.10.6] - 2026-12-15
 
 ### Em linguagem simples

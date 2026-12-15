@@ -86,7 +86,7 @@ sem pisar uma na outra.
 
 ## Uma IA que não sai do seu computador
 
-Toda a IA é opcional e roda neste computador (llama.cpp com Qwen3, Whisper e um
+Toda a IA é opcional e roda neste computador (llama.cpp com Gemma 4 ou Qwen3, Whisper e um
 modelo de busca por sentido). Os modelos são baixados uma vez e conferidos por
 SHA-256. A nuvem só entra se você ligar, com a sua própria chave.
 
@@ -264,3 +264,9 @@ motor apenas como processo separado, sem compartilhar código com ele. O Quarkdo
 original é de [iamgio/quarkdown](https://github.com/iamgio/quarkdown); o
 `qd-engine` é uma reescrita independente em Rust. A licença de cada dependência e
 de cada modelo baixado está em [`docs/LICENCAS.md`](docs/LICENCAS.md).
+
+A gravação de reuniões e o atalho global de ditado que estão chegando se inspiram
+no [Meetily](https://github.com/Zackriya-Solutions/meetily), da Zackriya Solutions,
+e no [OpenWhispr](https://github.com/OpenWhispr/openwhispr), ambos sob a licença MIT.
+Usamos as ideias, não o código, e o crédito fica também em
+[`docs/LICENCAS.md`](docs/LICENCAS.md).
