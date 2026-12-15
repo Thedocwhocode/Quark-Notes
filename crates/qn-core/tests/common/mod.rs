@@ -38,6 +38,22 @@ pub fn note(ws: &mut Workspace, text: &str) -> String {
     n.id
 }
 
+/// A new document note in `folder` (the top when `None`) holding `text`,
+/// set whole as a sync or an import would; returns its id.
+pub fn note_in(ws: &mut Workspace, folder: Option<&str>, text: &str) -> String {
+    let n = ws.create_note(folder, NoteKind::Doc).unwrap();
+    ws.set_note_text(&n.id, text).unwrap();
+    n.id
+}
+
+/// Where the first `what` of note `id`'s text stands, in UTF-16 offsets.
+pub fn stretch(ws: &mut Workspace, id: &str, what: &str) -> (usize, usize) {
+    let body = ws.read_note(id).unwrap().body;
+    let start = body.find(what).unwrap();
+    let from = body[..start].encode_utf16().count();
+    (from, from + what.encode_utf16().count())
+}
+
 /// A PDF whose page n prints `pages[n - 1]`, one line each.
 pub fn pdf(pages: &[&str]) -> Vec<u8> {
     let mut doc = Document::with_version("1.5");

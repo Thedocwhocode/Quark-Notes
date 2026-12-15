@@ -1,0 +1,18 @@
+{
+  "title": "Exportar como site",
+  "body": "As notas de texto de \"{{folder}}\" que você marcar viram páginas de um site, numa pasta nova em Downloads. Só o texto das notas sai: comentários, sugestões, versões antigas, anexos e o nome da pasta ficam no cofre. Um link para uma nota que não foi marcada vira \"uma nota não publicada\".",
+  "warning": "A cópia sai do cofre sem cifra. Depois de publicada, não dá para recolher: apagar a pasta não tira do ar uma cópia que você hospedou.",
+  "all": "Selecionar todas",
+  "notes": "Notas",
+  "loading": "Carregando as notas…",
+  "no_notes": "Esta pasta não tem notas de texto.",
+  "export_one": "Exportar {{count}} nota",
+  "export_other": "Exportar {{count}} notas",
+  "exporting": "Exportando…",
+  "close": "Fechar",
+  "saved": "Site salvo em {{path}}. Abra o index.html no navegador.",
+  "unpublished": "uma nota não publicada",
+  "untitled": "Sem título",
+  "index_title": "Páginas",
+  "home": "Início"
+}

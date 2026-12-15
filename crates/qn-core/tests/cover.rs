@@ -4,14 +4,8 @@
 
 mod common;
 
-use common::{FAST, PW, fresh};
+use common::{FAST, PW, fresh, note_in as note};
 use qn_core::*;
-
-fn note(ws: &mut Workspace, folder: Option<&str>, text: &str) -> String {
-    let n = ws.create_note(folder, NoteKind::Doc).unwrap();
-    ws.set_note_text(&n.id, text).unwrap();
-    n.id
-}
 
 const BIB: &str = r#"@article{silva2024,
   title = {Metformina e .box {mortalidade} cardiovascular},

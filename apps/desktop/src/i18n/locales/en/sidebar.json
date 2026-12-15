@@ -23,6 +23,7 @@
   "delete_folder": "Delete folder",
   "import_references": "Import references…",
   "export_references": "Export references…",
+  "export_site": "Export as a website…",
   "folder_style": "Icon and color…",
   "add_pdf": "Add PDF…",
   "rotate_keys": "Change the master key",

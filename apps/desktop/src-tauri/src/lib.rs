@@ -13,6 +13,7 @@ pub mod msg;
 pub mod notices;
 pub mod retraction;
 pub mod semantic;
+pub mod site;
 pub mod sync;
 pub mod tasks;
 pub mod voice;
@@ -318,6 +319,32 @@ async fn references_save(
     blocking(&b, move |b| {
         let text = b.export_references(folder.as_deref(), &format)?;
         backend::save_export(&dir, &name, &text).map(|p| p.display().to_string())
+    })
+    .await
+}
+
+/// "Exportar como site" (phase 19, deliverable 2): the text notes `ids`
+/// rendered as pages, with links between them rewritten and links to any
+/// other note turned into `unpublished`. The window cleans and builds them.
+#[tauri::command]
+async fn site_pages(
+    b: B<'_>,
+    ids: Vec<String>,
+    unpublished: String,
+    untitled: String,
+) -> CmdResult<Vec<site::SitePage>> {
+    blocking(&b, move |b| b.site_pages(&ids, &unpublished, &untitled)).await
+}
+/// Saves the finished site to a new folder in Downloads and says where.
+#[tauri::command]
+async fn site_save(
+    app: tauri::AppHandle,
+    b: B<'_>,
+    files: Vec<site::SiteFile>,
+) -> CmdResult<String> {
+    let dir = downloads(&app)?;
+    blocking(&b, move |_| {
+        site::save_site(&dir, &files).map(|p| p.display().to_string())
     })
     .await
 }
@@ -1847,6 +1874,8 @@ pub fn run() {
             note_edit,
             references_import,
             references_export,
+            site_pages,
+            site_save,
             references_check,
             references_save,
             qr_svg,

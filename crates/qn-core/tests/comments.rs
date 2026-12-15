@@ -6,7 +6,7 @@
 
 mod common;
 
-use common::{fresh, note};
+use common::{fresh, note, stretch};
 use qn_core::*;
 
 /// The version of note `id`'s text now, as the editor would show it.
@@ -31,14 +31,6 @@ fn words(ws: &mut Workspace, id: &str, t: &CommentThread) -> String {
     let body = ws.read_note(id).unwrap().body;
     let utf16: Vec<u16> = body.encode_utf16().collect();
     String::from_utf16(&utf16[t.from..t.to]).unwrap()
-}
-
-/// Where the first `what` of note `id`'s text stands, in UTF-16 offsets.
-fn stretch(ws: &mut Workspace, id: &str, what: &str) -> (usize, usize) {
-    let body = ws.read_note(id).unwrap().body;
-    let start = body.find(what).unwrap();
-    let from = body[..start].encode_utf16().count();
-    (from, from + what.encode_utf16().count())
 }
 
 /// Opens thread `cid` on the first `what` of note `id`'s text.

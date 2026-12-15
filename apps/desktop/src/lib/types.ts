@@ -693,6 +693,21 @@ export type CommentOp =
   /** Takes a suggestion out of the list (its author while it is open). */
   | { op: "dismiss"; id: string };
 
+/** One page of an exported site, as the engine rendered it (phase 19,
+ * deliverable 2): `file` is `<name>.html`, of `a`-`z`, `0`-`9` and `-`. */
+export interface SitePage {
+  file: string;
+  title: string;
+  html: string;
+  css: string;
+}
+
+/** One finished file of an exported site, for Rust to write. */
+export interface SiteFile {
+  name: string;
+  text: string;
+}
+
 export interface NoteSummary {
   id: string;
   folder_id: string | null;

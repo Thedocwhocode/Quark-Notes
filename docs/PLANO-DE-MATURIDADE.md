@@ -2423,6 +2423,21 @@ escolha sua. Daí saem três regras:
    depois da entrega 2, armazenamento e tráfego na VPS da fase 0, e o processo do serviço
    num protótipo antes da entrega 3, que só começa com esses números.
 2. **Exportar o site**, gratuito, no aparelho.
+   *Feito na v0.10.5 (parte 2a):* no menu de uma pasta, "Exportar como site…" lista as
+   notas de texto dela, nenhuma marcada, com o aviso de que a cópia sai sem cifra e de
+   que apagar a pasta não tira do ar uma cópia hospedada. As marcadas viram uma pasta
+   nova em Downloads (`site-quark-notes`), com `index.html`, `estilo.css` e uma página
+   por nota. Só o texto da nota sai (`Workspace::site_sources`); um link para outra nota
+   exportada vira link para a página dela, e um link para qualquer outra nota vira "uma
+   nota não publicada", sem id nem título. A janela limpa o HTML duas vezes (DOMPurify),
+   escreve a matemática em MathML, troca imagens pela descrição e põe em cada página uma
+   política de conteúdo sem scripts, formulários nem conexões; o Rust recusa nome de
+   arquivo fora do padrão e qualquer `<script`. Teste das frases plantadas em pasta,
+   comentário, sugestão, versão antiga, anexo e nota privada ligada
+   (`crates/qn-core/tests/site.rs`). **Parte 2b**, quando o cofre aceitar imagens: copiar
+   imagens e os desenhos (Mermaid, quadro) como arquivos da pasta, com a lista fechada
+   de tipos e a limpeza de metadados JPEG/PNG do `qn_leitor`. A etapa 1 do custo (tamanho
+   das páginas) se mede agora com um conjunto de notas de verdade; as com imagens, na 2b.
 3. **Publicar por link**, na versão em nuvem paga, só depois das fases 0 e 14, da
    cobrança e da medição do protótipo do serviço na VPS (a última etapa do custo).
 
