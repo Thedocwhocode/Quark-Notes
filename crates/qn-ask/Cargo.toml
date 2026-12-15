@@ -28,6 +28,8 @@ consulta = ["dep:ureq"]
 [dependencies]
 qn-core.workspace = true
 qn-cite = { path = "../qn-cite" }
+# The Embedder trait, for EmbeddingGemma 2 served by llama-server.
+qn-semantic = { path = "../qn-semantic" }
 sha2.workspace = true
 thiserror.workspace = true
 serde.workspace = true
@@ -52,7 +54,6 @@ nix = { version = "0.32", default-features = false, features = ["socket", "proce
 
 [dev-dependencies]
 tempfile.workspace = true
-qn-semantic = { path = "../qn-semantic" }
 qn-crypto = { workspace = true, features = ["insecure-test-params"] }
 
 [lints]

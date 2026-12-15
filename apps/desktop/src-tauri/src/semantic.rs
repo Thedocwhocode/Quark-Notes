@@ -5,22 +5,67 @@
 //! The indexer is a librarian filing cards between visitors: it takes a
 //! small batch of notes from the vault, lets go of it while the model
 //! works, and takes it again only to store the vectors.
+//!
+//! Two models can do the work (phase 20, deliverable 2b): EmbeddingGemma 2,
+//! the default where the computer runs the bundled llama-server, and
+//! multilingual-e5-small, which runs inside the app on any computer. Each
+//! vector is stored with its model's name, so switching models re-indexes
+//! in the background and switching back finds the old vectors waiting.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use qn_ask::embedder::LlamaEmbedder;
+use qn_ask::hardware;
+use qn_ask::sidecar::ServerConfig;
 use qn_core::{PdfHit, QueryVector, Related, SearchHit};
-use qn_semantic::model::{E5_SMALL, ModelSpec};
+use qn_semantic::model::{E5_SMALL, EMBEDDING_GEMMA_2, ModelSpec};
 use qn_semantic::{E5Embedder, Embedder};
 use serde::{Deserialize, Serialize};
 
 use crate::backend::{Backend, CmdResult, user_error};
 use crate::msg::Msg;
 
-/// The model the app downloads.
-pub const MODEL: ModelSpec = E5_SMALL;
+/// The models semantic search can use.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SemanticModel {
+    /// EmbeddingGemma 2 in the bundled llama-server: the default.
+    #[default]
+    Gemma,
+    /// multilingual-e5-small inside the app: for computers the server does
+    /// not run on, and for vaults indexed before phase 20.
+    E5,
+}
+
+impl SemanticModel {
+    /// Both, in the order the window lists them.
+    pub const ALL: [Self; 2] = [Self::Gemma, Self::E5];
+
+    /// Its files: where they come from and what they must hash to.
+    pub fn spec(self) -> ModelSpec {
+        match self {
+            Self::Gemma => EMBEDDING_GEMMA_2,
+            Self::E5 => E5_SMALL,
+        }
+    }
+
+    /// Whether it can run on this computer: e5 always; EmbeddingGemma 2
+    /// where the bundled llama-server is present and the processor runs
+    /// it, outside Windows (the server has no private channel there yet).
+    pub fn runs_here(self) -> bool {
+        match self {
+            Self::E5 => true,
+            Self::Gemma => {
+                cfg!(unix) && crate::ask::llama_server_path().is_some() && hardware::cpu_supported()
+            }
+        }
+    }
+}
+
 const SETTINGS_FILE: &str = "busca-semantica.json";
 /// Notes taken from the vault per batch.
 const BATCH: u32 = 16;
@@ -33,13 +78,16 @@ const PDF_HITS: usize = 50;
 pub struct SemanticState {
     pub(crate) models_dir: Option<PathBuf>,
     enabled: bool,
+    /// The model chosen; the one loaded, when one is.
+    model: SemanticModel,
     embedder: Option<Arc<dyn Embedder>>,
     loading: bool,
     downloading: Option<(u64, u64)>,
     error: Option<Msg>,
     worker: bool,
-    /// Bumped when the model is removed, so a load that finishes after
-    /// the removal is thrown away instead of bringing the model back.
+    /// Bumped when the model is removed or another is chosen, so a load
+    /// that finishes after that is thrown away instead of bringing the old
+    /// model back.
     generation: u64,
     /// PDFs the isolated reader failed on since the app started. They keep
     /// the passages they had and are left out until the next start, so a
@@ -50,11 +98,26 @@ pub struct SemanticState {
 #[derive(Default, Serialize, Deserialize)]
 struct Settings {
     enabled: bool,
+    /// Missing in files written before phase 20: see [`Backend::saved_model`].
+    #[serde(default)]
+    model: Option<SemanticModel>,
+}
+
+/// One model as the dialog lists it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ModelChoice {
+    pub model: SemanticModel,
+    pub installed: bool,
+    pub runs_here: bool,
+    pub download_bytes: u64,
 }
 
 /// What the "Busca por sentido" dialog shows.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct SemanticStatus {
+    /// The model chosen, and both models with what the dialog needs.
+    pub model: SemanticModel,
+    pub models: Vec<ModelChoice>,
     pub installed: bool,
     pub enabled: bool,
     /// The model is loaded and answering.
@@ -94,15 +157,27 @@ impl Backend {
             .unwrap_or_else(|| self.dir().join(".modelos"))
     }
 
-    /// The semantic model's own folder, named after its repository.
-    fn model_dir(&self) -> PathBuf {
-        self.models_root().join(MODEL.repo.replace('/', "--"))
+    /// A semantic model's own folder, named after its repository.
+    fn model_dir(&self, model: SemanticModel) -> PathBuf {
+        self.models_root()
+            .join(model.spec().repo.replace('/', "--"))
     }
 
-    /// Writes whether semantic search is on, beside the models.
-    fn save_settings(&self, enabled: bool) -> CmdResult<()> {
+    /// The model chosen and whether semantic search is on.
+    fn choice(&self) -> (SemanticModel, bool) {
+        let st = self.semantic_state();
+        (st.model, st.enabled)
+    }
+
+    /// Writes whether semantic search is on, and with which model, beside the models.
+    fn save_settings(&self) -> CmdResult<()> {
         let root = self.models_root();
-        let bytes = serde_json::to_vec(&Settings { enabled }).map_err(Msg::internal)?;
+        let (model, enabled) = self.choice();
+        let settings = Settings {
+            enabled,
+            model: Some(model),
+        };
+        let bytes = serde_json::to_vec(&settings).map_err(Msg::internal)?;
         std::fs::create_dir_all(&root)
             .and_then(|()| std::fs::write(root.join(SETTINGS_FILE), bytes))
             .map_err(|e| Msg::new("semantic_settings_save_failed").with("detail", e))
@@ -129,12 +204,38 @@ impl Backend {
         st.embedder = Some(e);
     }
 
+    /// The model a saved setting means. A file from before phase 20 names
+    /// none: a vault already using e5 keeps it (its vectors are e5's), and
+    /// a new one starts with EmbeddingGemma 2 where it runs.
+    fn saved_model(&self, settings: &Settings) -> SemanticModel {
+        let wanted = settings.model.unwrap_or_else(|| {
+            if SemanticModel::E5
+                .spec()
+                .is_installed(&self.model_dir(SemanticModel::E5))
+            {
+                SemanticModel::E5
+            } else {
+                SemanticModel::Gemma
+            }
+        });
+        if wanted.runs_here() {
+            wanted
+        } else {
+            SemanticModel::E5
+        }
+    }
+
     /// Reads the saved setting and, if semantic search is on, loads the
     /// model and starts the indexer. Called once when the app starts.
     pub fn start_semantic(self: &Arc<Self>) {
-        let enabled = Self::read_settings(&self.models_root()).enabled;
-        self.semantic_state().enabled = enabled;
-        if enabled && MODEL.is_installed(&self.model_dir()) {
+        let settings = Self::read_settings(&self.models_root());
+        let model = self.saved_model(&settings);
+        {
+            let mut st = self.semantic_state();
+            st.enabled = settings.enabled;
+            st.model = model;
+        }
+        if settings.enabled && model.spec().is_installed(&self.model_dir(model)) {
             self.load_model();
         }
         self.start_worker();
@@ -167,24 +268,72 @@ impl Backend {
             .expect("start the indexer thread");
     }
 
-    /// Loads the semantic model on a thread of its own, unless it is loaded or loading.
+    /// Loads the chosen semantic model on a thread of its own, unless it is loaded or loading.
     fn load_model(self: &Arc<Self>) {
-        let generation = {
+        let (generation, model) = {
             let mut st = self.semantic_state();
             if st.loading || st.embedder.is_some() {
                 return;
             }
             st.loading = true;
             st.error = None;
-            st.generation
+            (st.generation, st.model)
         };
         let b = Arc::clone(self);
         std::thread::spawn(move || {
-            let loaded = E5Embedder::load(&MODEL, &b.model_dir())
-                .map(|e| Arc::new(e) as Arc<dyn Embedder>)
+            let loaded = b
+                .open_model(model)
                 .map_err(|e| Msg::new("semantic_model_load_failed").with("detail", e));
             b.finish_load(generation, loaded);
         });
+    }
+
+    /// The embedder for `model`. e5 loads its weights into the app now;
+    /// EmbeddingGemma 2 checks its file against the pinned SHA-256 (as
+    /// "Pergunte às notas" does before every start) and starts its server
+    /// only when the first text needs a vector, and only while the vault
+    /// is open.
+    fn open_model(&self, model: SemanticModel) -> Result<Arc<dyn Embedder>, String> {
+        let spec = model.spec();
+        let dir = self.model_dir(model);
+        match model {
+            SemanticModel::E5 => E5Embedder::load(&spec, &dir)
+                .map(|e| Arc::new(e) as Arc<dyn Embedder>)
+                .map_err(|e| e.to_string()),
+            SemanticModel::Gemma => {
+                spec.verify(&dir).map_err(|e| e.to_string())?;
+                let exe = crate::ask::llama_server_path()
+                    .ok_or_else(|| "o servidor de modelo não está no app".to_string())?;
+                // Half the cores: the indexer works in the background and
+                // must leave room for the person and for "Pergunte às notas".
+                let threads = (hardware::threads(&hardware::measure()) / 2).max(1);
+                let file = dir.join(spec.files[0].name);
+                let cfg = ServerConfig::for_embeddings(exe, file, threads);
+                let open = Arc::clone(&self.vault_open);
+                let gate = Arc::new(move || open.load(Ordering::SeqCst));
+                Ok(Arc::new(LlamaEmbedder::new(cfg, spec.id, spec.dim, gate)))
+            }
+        }
+    }
+
+    /// Stops the model's server, if it has one, with the passages it
+    /// still holds: the vault locked. The model stays loaded and starts
+    /// its server again when the vault opens and a text needs a vector.
+    pub(crate) fn semantic_release(&self) {
+        let e = self.semantic_state().embedder.clone();
+        if let Some(e) = e {
+            e.release();
+        }
+    }
+
+    /// Drops the loaded model (a removal or another choice): a load under
+    /// way is thrown away when it ends, and the old model's server stops.
+    fn drop_model(st: &mut SemanticState) {
+        st.generation += 1;
+        st.loading = false;
+        if let Some(e) = st.embedder.take() {
+            e.release();
+        }
     }
 
     /// Which removal the current load belongs to (see `finish_load`).
@@ -359,10 +508,18 @@ impl Backend {
         })
     }
 
-    /// Where semantic search stands: the model on disk, on, ready, loading or
-    /// downloading, and how many notes and PDFs are indexed for it.
+    /// Where semantic search stands: the model chosen and the ones on disk, on, ready,
+    /// loading or downloading, and how many notes and PDFs are indexed for it.
     pub fn semantic_status(&self) -> CmdResult<SemanticStatus> {
-        let installed = MODEL.is_installed(&self.model_dir());
+        let models: Vec<ModelChoice> = SemanticModel::ALL
+            .iter()
+            .map(|&m| ModelChoice {
+                model: m,
+                installed: m.spec().is_installed(&self.model_dir(m)),
+                runs_here: m.runs_here(),
+                download_bytes: m.spec().bytes(),
+            })
+            .collect();
         let ((indexed, total), (pdf_indexed, pdf_total)) = {
             let model = self.embedder().map(|e| e.model_id().to_owned());
             let guard = self.lock_ws();
@@ -375,8 +532,16 @@ impl Backend {
             }
         };
         let st = self.semantic_state();
+        let chosen = models
+            .iter()
+            .find(|c| c.model == st.model)
+            .cloned()
+            .ok_or_else(|| Msg::internal("modelo fora da lista"))?;
         Ok(SemanticStatus {
-            installed,
+            model: st.model,
+            installed: chosen.installed,
+            download_bytes: chosen.download_bytes,
+            models,
             enabled: st.enabled,
             ready: st.enabled && st.embedder.is_some(),
             loading: st.loading,
@@ -385,26 +550,31 @@ impl Backend {
             total,
             pdf_indexed,
             pdf_total,
-            download_bytes: MODEL.bytes(),
             error: st.error.clone(),
         })
     }
 
-    /// Downloads the model in the background, checks every file against
-    /// its pinned SHA-256, then turns semantic search on.
-    pub fn semantic_download(self: &Arc<Self>) -> CmdResult<()> {
+    /// Downloads `model` (the chosen one when none is named) in the
+    /// background, checks every file against its pinned SHA-256, then
+    /// turns semantic search on with it.
+    pub fn semantic_download(self: &Arc<Self>, model: Option<SemanticModel>) -> CmdResult<()> {
+        let model = model.unwrap_or_else(|| self.choice().0);
+        if !model.runs_here() {
+            return Err(Msg::new("semantic_model_unavailable"));
+        }
+        let spec = model.spec();
         {
             let mut st = self.semantic_state();
             if st.downloading.is_some() {
                 return Ok(());
             }
-            st.downloading = Some((0, MODEL.bytes()));
+            st.downloading = Some((0, spec.bytes()));
             st.error = None;
         }
         let b = Arc::clone(self);
         std::thread::spawn(move || {
-            let dir = b.model_dir();
-            let result = qn_semantic::model::download(&MODEL, &dir, |done, total| {
+            let dir = b.model_dir(model);
+            let result = qn_semantic::model::download(&spec, &dir, |done, total| {
                 b.semantic_state().downloading = Some((done, total));
             });
             let ok = {
@@ -412,6 +582,10 @@ impl Backend {
                 st.downloading = None;
                 match result {
                     Ok(()) => {
+                        if st.model != model {
+                            Self::drop_model(&mut st);
+                            st.model = model;
+                        }
                         st.enabled = true;
                         true
                     }
@@ -422,7 +596,7 @@ impl Backend {
                 }
             };
             if ok {
-                if let Err(e) = b.save_settings(true) {
+                if let Err(e) = b.save_settings() {
                     b.semantic_state().error = Some(e);
                 }
                 b.load_model();
@@ -432,36 +606,73 @@ impl Backend {
         Ok(())
     }
 
-    /// Switches semantic search on or off; on, with the model on disk, loads it and
-    /// starts the indexer. The switch holds for the session even if it cannot be saved.
-    pub fn semantic_enable(self: &Arc<Self>, on: bool) -> CmdResult<()> {
-        // The switch works for this session even if the preference
-        // cannot be written; the error says it will not survive a restart.
-        self.semantic_state().enabled = on;
-        let saved = self.save_settings(on);
-        if on && MODEL.is_installed(&self.model_dir()) {
+    /// Switches to `model`, which must be on disk: the old one is let go,
+    /// the new one loads, and the notes it has no vectors for are indexed
+    /// in the background (those it indexed before are found as they were).
+    pub fn semantic_choose(self: &Arc<Self>, model: SemanticModel) -> CmdResult<()> {
+        if !model.runs_here() {
+            return Err(Msg::new("semantic_model_unavailable"));
+        }
+        if !model.spec().is_installed(&self.model_dir(model)) {
+            return Err(Msg::new("semantic_model_not_installed"));
+        }
+        let enabled = {
+            let mut st = self.semantic_state();
+            if st.model != model {
+                Self::drop_model(&mut st);
+                st.model = model;
+                st.error = None;
+            }
+            st.enabled
+        };
+        let saved = self.save_settings();
+        if enabled {
             self.load_model();
             self.start_worker();
         }
         saved
     }
 
-    /// Turns semantic search off and deletes the model files. The vectors
-    /// stay in the vault, so turning it back on with the same model does
-    /// not index everything again.
+    /// Switches semantic search on or off; on, with the model on disk, loads it and
+    /// starts the indexer. The switch holds for the session even if it cannot be saved.
+    pub fn semantic_enable(self: &Arc<Self>, on: bool) -> CmdResult<()> {
+        // The switch works for this session even if the preference
+        // cannot be written; the error says it will not survive a restart.
+        let model = {
+            let mut st = self.semantic_state();
+            st.enabled = on;
+            st.model
+        };
+        if !on {
+            // Off: the server, if the model has one, need not keep running.
+            self.semantic_release();
+        }
+        let saved = self.save_settings();
+        if on && model.spec().is_installed(&self.model_dir(model)) {
+            self.load_model();
+            self.start_worker();
+        }
+        saved
+    }
+
+    /// Turns semantic search off and deletes the files of both models. The
+    /// vectors stay in the vault, so turning it back on with the same
+    /// model does not index everything again.
     pub fn semantic_remove(&self) -> CmdResult<()> {
         {
             let mut st = self.semantic_state();
             st.enabled = false;
-            st.embedder = None;
-            st.generation += 1;
+            Self::drop_model(&mut st);
         }
-        let saved = self.save_settings(false);
-        match std::fs::remove_dir_all(self.model_dir()) {
-            Ok(()) => saved,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => saved,
-            Err(e) => Err(Msg::new("semantic_model_delete_failed").with("detail", e)),
+        let saved = self.save_settings();
+        for m in SemanticModel::ALL {
+            match std::fs::remove_dir_all(self.model_dir(m)) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(Msg::new("semantic_model_delete_failed").with("detail", e)),
+            }
         }
+        saved
     }
 }
 

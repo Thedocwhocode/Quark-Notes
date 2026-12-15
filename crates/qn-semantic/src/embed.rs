@@ -34,6 +34,12 @@ pub trait Embedder: Send + Sync {
     fn related_floor(&self) -> f32 {
         0.8
     }
+
+    /// Lets go of whatever holds text between uses, such as a server
+    /// process with the last passages in its memory; the next call starts
+    /// it again. Called when the vault locks. A model that lives inside
+    /// the app has nothing of its own to let go of.
+    fn release(&self) {}
 }
 
 /// A deterministic stand-in for tests: it hashes words and their

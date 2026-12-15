@@ -2,12 +2,17 @@
 // words typed. The model runs on this computer; it is downloaded once,
 // checked against pinned checksums, and the vectors it makes are stored
 // inside the encrypted vault. Nothing leaves the computer.
+//
+// Two models can do it (phase 20, deliverable 2b): EmbeddingGemma 2, the
+// default where the app's local server runs, and e5-small, which runs
+// inside the app anywhere. Picking one already on disk switches at once;
+// picking one that is not shows its size and the download button.
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Button, Dialog, Progress, Switch } from "../ui";
+import { Alert, Button, Dialog, Progress, Segmented, Switch } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import { getLocale, useT, showMessage } from "../i18n";
-import type { SemanticStatus } from "../lib/types";
+import type { SemanticModel, SemanticStatus } from "../lib/types";
 
 /** A byte count as whole megabytes (of 1,000,000 bytes), written for `locale`. */
 export function megabytes(bytes: number, locale: string = getLocale()): string {
@@ -24,6 +29,9 @@ export function SemanticDialog({ open, onClose }: { open: boolean; onClose: () =
   // read clears as soon as one works.
   const [actionError, setActionError] = useState<string | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
+  // A model picked that is not on disk yet: shown until it is downloaded
+  // (the backend then chooses it) or another is picked.
+  const [picked, setPicked] = useState<SemanticModel | null>(null);
 
   const refresh = useCallback(() => {
     api.semanticStatus().then(
@@ -53,6 +61,22 @@ export function SemanticDialog({ open, onClose }: { open: boolean; onClose: () =
 
   const s = status;
   const downloading = s?.downloading;
+  const shown = picked && picked !== s?.model ? picked : s?.model;
+  const shownChoice = s?.models?.find((m) => m.model === shown);
+  // The download button and its size are for the model shown.
+  const shownInstalled = shownChoice ? shownChoice.installed : !!s?.installed;
+  const shownBytes = shownChoice ? shownChoice.download_bytes : (s?.download_bytes ?? 0);
+  const switching = !!s && shown !== s.model;
+
+  const pick = (m: SemanticModel) => {
+    const choice = s?.models?.find((c) => c.model === m);
+    if (choice?.installed) {
+      setPicked(null);
+      act(api.semanticChoose(m));
+    } else {
+      setPicked(m);
+    }
+  };
   const indexing = s?.ready && s.total > 0 && s.indexed < s.total;
   // The PDFs are read after the notes, one at a time.
   const pdfTotal = s?.pdf_total ?? 0;
@@ -73,8 +97,8 @@ export function SemanticDialog({ open, onClose }: { open: boolean; onClose: () =
             </Button>
           )}
           <Button onClick={onClose}>{t("semantic:close")}</Button>
-          {s && !s.installed && (
-            <Button variant="filled" onClick={() => act(api.semanticDownload())} disabled={!!downloading}>
+          {s && !shownInstalled && (
+            <Button variant="filled" onClick={() => act(api.semanticDownload(shown))} disabled={!!downloading}>
               {downloading ? t("semantic:downloading_button") : t("semantic:download_model")}
             </Button>
           )}
@@ -85,9 +109,36 @@ export function SemanticDialog({ open, onClose }: { open: boolean; onClose: () =
           <p className="qn-text qn-muted" style={{ fontSize: 14 }}>
             {t("semantic:intro")}
           </p>
-          {s && !s.installed && !downloading && (
+          {s?.models && s.models.length > 1 && shown && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <Segmented<SemanticModel>
+                aria-label={t("semantic:model_label")}
+                value={shown}
+                onChange={pick}
+                options={s.models.map((m) => ({
+                  value: m.model,
+                  text: t(`semantic:model_${m.model}`),
+                  disabled: !m.runs_here || !!downloading,
+                  title: m.runs_here ? undefined : t("semantic:gemma_unavailable"),
+                }))}
+              />
+              <p className="qn-text qn-muted" style={{ fontSize: 14 }}>
+                {t(`semantic:about_${shown}`, {
+                  size: megabytes(shownBytes, locale),
+                })}
+              </p>
+              {s.models.some((m) => m.model === "gemma" && !m.runs_here) && (
+                <p className="qn-text qn-muted" style={{ fontSize: 14 }}>
+                  {t("semantic:gemma_unavailable")}
+                </p>
+              )}
+            </div>
+          )}
+          {s && !shownInstalled && !downloading && (
             <p className="qn-text" style={{ fontSize: 14 }}>
-              {t("semantic:needs_download", { size: megabytes(s.download_bytes, locale) })}
+              {switching
+                ? t("semantic:switch_needs_download", { size: megabytes(shownBytes, locale) })
+                : t("semantic:needs_download", { size: megabytes(shownBytes, locale) })}
             </p>
           )}
           {downloading && (

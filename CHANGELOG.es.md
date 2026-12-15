@@ -11,6 +11,12 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.10.8: búsqueda semántica con EmbeddingGemma 2
+
+- **Búsqueda por significado con EmbeddingGemma 2.** La búsqueda semántica (encontrar una nota por lo que quiere decir, no por sus palabras exactas) gana un segundo modelo, EmbeddingGemma 2, de Google, con licencia Apache-2.0. En una prueba con 12 notas y 15 preguntas en portugués, inglés, español y chino, escritas sin repetir las palabras de las notas, puso la nota correcta en primer lugar en las 15. En el diálogo de búsqueda semántica es el **predeterminado**, y el e5-small que ya existía queda como la opción **compatible**. EmbeddingGemma 2 usa el mismo motor que "Pregunta a tus notas", así que solo se ofrece donde ese motor funciona (Linux y macOS, con un procesador compatible); en Windows sigue e5-small. El archivo pesa 310 MB y usa cerca de medio giga de memoria mientras trabaja. Es cambiar un diccionario de sinónimos por un traductor que sabe cuatro idiomas: una pregunta en inglés encuentra una nota en portugués.
+- **Nada cambia solo para quien ya usa la búsqueda semántica.** Quien ya descargó e5-small sigue con él hasta elegir EmbeddingGemma 2. Al cambiar, la app vuelve a indexar las notas en segundo plano, porque cada modelo guarda sus propios vectores; la búsqueda anterior sigue funcionando hasta que la nueva esté lista.
+- **El modelo sale de la memoria cuando se bloquea la bóveda.** El motor de EmbeddingGemma 2 arranca con la primera búsqueda y se apaga cuando bloqueas la bóveda; una búsqueda que empezaba justo en ese momento se cancela, y el motor no vuelve a arrancar hasta que la bóveda se abra.
+
 ### v0.10.7: Gemma 4 pasa a ser el modelo de "Pregunta a tus notas"
 
 - **"Pregunta a tus notas" ahora sugiere Gemma 4.** Antes de cambiar, medimos lado a lado Qwen3-4B (el sugerido hasta ahora) y Gemma 4 E4B y E2B, en la misma computadora de 16 GB y con las mismas 50 preguntas. La prueba comprueba la fuente: cuenta como acierto citar la nota correcta o, cuando la respuesta no está en las notas, decir que no la encontró. E4B acertó las 50 y respondió en 16 segundos por pregunta, en promedio; Qwen3-4B acertó 49, en 19,5 segundos. E2B también acertó las 50, en 6 segundos, con menos memoria. Por eso la app ahora sugiere **Gemma 4 E4B ("Predeterminado")** en computadoras de 16 GB o más y **Gemma 4 E2B ("Ligero")** en las de 8 GB. Es como cambiar de conductor solo después de una prueba en la misma ruta: el nuevo llegó antes y no se equivocó de camino.

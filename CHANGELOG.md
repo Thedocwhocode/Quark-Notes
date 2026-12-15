@@ -9,6 +9,31 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.10.8] - 2026-12-15
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Busca por sentido com o EmbeddingGemma 2.** A busca semântica (achar a nota pelo que ela quer dizer, não pelas palavras exatas) ganha um segundo modelo, o EmbeddingGemma 2, do Google, com licença Apache-2.0. Num teste com 12 notas e 15 perguntas em português, inglês, espanhol e chinês, escritas sem repetir as palavras das notas, ele pôs a nota certa em primeiro nas 15. No diálogo da busca semântica ele vem como o **padrão**, e o e5-small, que já existia, fica como a opção **compatível**. O EmbeddingGemma 2 roda pelo mesmo motor que responde "Pergunte às notas", por isso só aparece como opção onde esse motor roda (Linux e macOS, com um processador suportado); no Windows segue o e5-small. O arquivo tem 310 MB e usa cerca de meio giga de memória enquanto trabalha. É trocar o dicionário de sinônimos por um tradutor que entende quatro línguas: a pergunta em inglês acha a nota em português.
+- **Nada muda sozinho para quem já usa a busca semântica.** Quem já baixou o e5-small continua com ele até escolher o EmbeddingGemma 2. Ao trocar, o app reindexa as notas em segundo plano, porque cada modelo guarda os seus próprios vetores; a busca antiga continua funcionando até a nova ficar pronta.
+- **O modelo sai da memória quando o cofre tranca.** O motor do EmbeddingGemma 2 só liga na primeira busca e desliga quando você tranca o cofre; se uma busca estava começando bem nessa hora, ela é cancelada, e o motor não liga de novo até o cofre abrir.
+
+### Adicionado
+
+- `crates/qn-ask/src/embedder.rs`: `LlamaEmbedder`, que implementa `qn_semantic::Embedder` falando com o `llama-server` em `/v1/embeddings`. Sobe o servidor na primeira chamada; `release()` o derruba, e um contador de liberações descarta uma subida que estava em curso. O portão (`Gate`) é lido sob a trava do servidor, para que nada suba depois do trancamento. Lotes de 8 textos, prazo de 120 s, resposta de até 4 MiB; cada texto é cortado em `MAX_INPUT_BYTES` (2048 − 8 bytes, já que um token tem pelo menos um byte) numa fronteira de caractere. Os vetores voltam na ordem pedida e normalizados; uma resposta com vetor faltando, repetido, fora da faixa ou de outra dimensão é recusada inteira. Prefixos do modelo: `task: search result | query: ` e `title: none | text: `. Testes de unidade para os prefixos, a ordem, as respostas erradas, a mensagem curta do servidor e o portão fechado.
+- `crates/qn-ask/src/sidecar.rs`: `ServerConfig::for_embeddings` e `EMBED_CTX` (2048); no modo embeddings o servidor recebe `--embeddings --batch-size 2048 --ubatch-size 2048` em vez de `--reasoning off`. `LlamaServer::post_json` envia um corpo JSON pelo mesmo socket; `request` e ela dividem `exchange`, com a conferência de quem atende antes de qualquer escrita e limites de tamanho e prazo por chamada.
+- `crates/qn-semantic/src/model.rs`: `EMBEDDING_GEMMA_2` (`ggml-org/embeddinggemma-2-GGUF`, Q8_0, 768 dimensões) com revisão e SHA-256 fixados a partir do workflow `medicao`. `crates/qn-semantic/src/embed.rs`: `Embedder::release`, que por padrão não faz nada.
+- `crates/qn-ask/tests/embeddings_real.rs` (ignorados fora do CI): a bateria das quatro línguas, a janela de notas próximas, o piso de notas relacionadas e o desligar e religar do servidor, cada um imprimindo as notas antes de conferir. `.github/workflows/medicao.yml` roda esses testes com o modelo baixado na revisão fixada e conferido pelo SHA-256.
+- `apps/desktop/src-tauri/src/semantic.rs`: `SemanticModel` (`gemma`, padrão, e `e5`), `ModelChoice` e o modelo escolhido gravado em `busca-semantica.json`. Um arquivo sem modelo mantém o e5 se ele estiver baixado. Novo comando `semantic_choose`; `semantic_download` recebe o modelo. Erros novos: `semantic_model_unavailable` e `semantic_model_not_installed`. Testes: `the_dialog_lists_both_models_and_one_not_on_disk_cannot_be_chosen` e `locking_the_vault_lets_the_model_go_and_it_works_again_after_unlocking`.
+- `apps/desktop/src/components/SemanticDialog.tsx`: escolha entre Padrão e Compatível, com o tamanho de cada um; trocar para um modelo que não está no disco pede o download antes.
+
+### Mudado
+
+- `apps/desktop/src-tauri/src/backend.rs`: `vault_open`, ligado ao abrir, criar ou recuperar o cofre e desligado ao trancar, que também libera o modelo da busca semântica.
+- `scripts/licencas.py` e `docs/LICENCAS.md`: o repositório do EmbeddingGemma 2 (Apache-2.0).
+- `docs/PLANO-DE-MATURIDADE.md`: o resultado da parte 2a e o que a parte 2b fez, na entrega 2 da fase 20.
+
 ## [v0.10.7] - 2026-12-15
 
 ### Em linguagem simples

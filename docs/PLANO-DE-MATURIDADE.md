@@ -2581,6 +2581,20 @@ for publicada, e fica registrado aqui desde já.
    os vetores cortados em 256 e 128 dimensões, o tempo de carga, a velocidade e a
    memória. **Parte 2b:** com o caminho provado, o modelo entra no `qn-semantic` com
    revisão e SHA-256 fixos e a troca reindexa em segundo plano.
+   *Parte 2a, o resultado (15/12/2026, PR 146):* 15/15 nas quatro línguas em 768, 256
+   e 128 dimensões; Q8_0 e BF16 com semelhança mínima de 0,9997; 0,44 GiB de memória;
+   4,7 textos por segundo em 4 núcleos. *Parte 2b, feita (v0.10.8):* o
+   `LlamaEmbedder` (`crates/qn-ask/src/embedder.rs`) serve o EmbeddingGemma 2 pelo
+   mesmo `llama-server` da fase 20, agora em modo `--embeddings`, com as mesmas
+   travas (socket Unix, chave pela entrada padrão, ambiente vazio, conferência de quem
+   atende). O servidor só sobe na primeira busca e cai quando o cofre tranca; um
+   portão lido sob a mesma trava impede que ele suba depois do trancamento. O
+   diálogo da busca semântica passa a oferecer os dois modelos: "Padrão"
+   (EmbeddingGemma 2, onde o `llama-server` roda) e "Compatível" (e5-small, que roda
+   em qualquer lugar). Quem já tinha o e5 baixado continua com ele até escolher; como
+   os vetores são guardados por modelo, a troca reindexa em segundo plano. A janela
+   de notas próximas e o piso de notas relacionadas do Gemma saem do teste com o
+   modelo real no workflow `medicao` (`crates/qn-ask/tests/embeddings_real.rs`).
 3. **Busca multimodal.** Imagens anexadas e do quadro, figuras de PDF e o áudio
    guardado das reuniões (entrega 5) viram vetores na mesma tabela, ligados ao trecho
    da nota onde estão. A busca por "gráfico de pressão arterial" acha a figura, e a

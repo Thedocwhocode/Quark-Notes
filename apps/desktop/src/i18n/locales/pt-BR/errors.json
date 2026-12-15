@@ -74,6 +74,8 @@
   "voice_model_load_failed": "Não consegui carregar o modelo de voz: {{detail}}",
   "semantic_settings_save_failed": "Não consegui guardar a preferência da busca por sentido: {{detail}}",
   "semantic_model_load_failed": "Não consegui carregar o modelo: {{detail}}",
+  "semantic_model_unavailable": "Este modelo não roda neste computador.",
+  "semantic_model_not_installed": "Este modelo ainda não foi baixado.",
   "semantic_model_failed": "O modelo da busca por sentido falhou: {{detail}}",
   "semantic_model_delete_failed": "Não consegui apagar o modelo: {{detail}}",
   "share_role_unknown": "Papel desconhecido: {{role}}. Use leitor ou editor.",

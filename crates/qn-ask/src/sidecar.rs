@@ -67,6 +67,9 @@ pub struct ServerConfig {
     pub threads: usize,
     /// How long to wait for the model to load.
     pub load_timeout: Duration,
+    /// Started to turn text into vectors (an embedding model such as
+    /// EmbeddingGemma 2) instead of to write answers.
+    pub embeddings: bool,
 }
 
 impl ServerConfig {
@@ -78,9 +81,30 @@ impl ServerConfig {
             ctx: 8192,
             threads,
             load_timeout: Duration::from_secs(180),
+            embeddings: false,
+        }
+    }
+
+    /// A config for an embedding model: a context of [`EMBED_CTX`] tokens,
+    /// read in one piece, and a minute to load (the file is a few hundred
+    /// megabytes, not gigabytes).
+    pub fn for_embeddings(exe: PathBuf, model: PathBuf, threads: usize) -> Self {
+        Self {
+            exe,
+            model,
+            ctx: EMBED_CTX,
+            threads,
+            load_timeout: Duration::from_secs(60),
+            embeddings: true,
         }
     }
 }
+
+/// The longest text, in tokens, the embedding server reads. An embedding
+/// model reads its whole text at once (each token looks at all the
+/// others), so the server's physical batch must hold a whole text: both
+/// are set to this. The app's passages are about 120 words, far below it.
+pub const EMBED_CTX: u32 = 2048;
 
 /// Lines of the server's own log kept for error messages.
 const LOG_LINES: usize = 40;
@@ -272,9 +296,20 @@ impl LlamaServer {
             // The answer is the pipeline's, not a chat app's.
             .arg("--no-webui")
             // Never reach for the network, even to fetch a model.
-            .arg("--offline")
+            .arg("--offline");
+        if cfg.embeddings {
+            // Vectors instead of answers, each text read in one batch:
+            // the flags the path test of phase 20 (deliverable 2a,
+            // scripts/medir-embeddings.py) measured.
+            let ctx = cfg.ctx.to_string();
+            cmd.arg("--embeddings")
+                .args(["--batch-size", &ctx])
+                .args(["--ubatch-size", &ctx]);
+        } else {
             // Thinking out loud costs seconds and adds nothing to a cited answer.
-            .args(["--reasoning", "off"])
+            cmd.args(["--reasoning", "off"]);
+        }
+        cmd
             // The token comes down a pipe, read once at start: a pipe
             // leaves nothing behind for other programs to read, where the
             // environment stays readable in the system's process table
@@ -445,6 +480,39 @@ impl LlamaServer {
         &self.token
     }
 
+    /// `POST path` with a JSON body, the token and the peer check
+    /// included, its answer read whole within `max_bytes` and `deadline`:
+    /// the status code and the body.
+    pub fn post_json(
+        &self,
+        path: &str,
+        body: &[u8],
+        max_bytes: usize,
+        deadline: Duration,
+    ) -> std::io::Result<(u16, Vec<u8>)> {
+        #[cfg(unix)]
+        {
+            let check = self.peer_check();
+            let limits = Limits {
+                max_bytes,
+                deadline,
+            };
+            let a = exchange(
+                &self.socket,
+                &format!("POST {path}"),
+                Some(body),
+                Some((&self.token, &check)),
+                limits,
+            )?;
+            Ok((a.code, a.body))
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (path, body, max_bytes, deadline);
+            Err(std::io::Error::other("sem canal privado neste sistema"))
+        }
+    }
+
     /// The last lines the server logged, for an error message.
     pub fn log_tail(&self) -> String {
         let l = self
@@ -540,9 +608,38 @@ fn request(
     path: &str,
     token: Option<(&str, &PeerCheck)>,
 ) -> std::io::Result<Answer> {
+    exchange(socket, &format!("GET {path}"), None, token, SMALL)
+}
+
+/// How much one exchange may read, and for how long.
+#[cfg(unix)]
+#[derive(Clone, Copy)]
+struct Limits {
+    max_bytes: usize,
+    deadline: Duration,
+}
+
+/// The health check and the name check: small answers, quickly.
+#[cfg(unix)]
+const SMALL: Limits = Limits {
+    max_bytes: MAX_RESPONSE,
+    deadline: RESPONSE_DEADLINE,
+};
+
+/// One request (`head` is the method and path) with an optional JSON
+/// body, its answer read whole within `limits`. The peer check, when a
+/// token is given, comes before a single byte is written.
+#[cfg(unix)]
+fn exchange(
+    socket: &Path,
+    head: &str,
+    body: Option<&[u8]>,
+    token: Option<(&str, &PeerCheck)>,
+    limits: Limits,
+) -> std::io::Result<Answer> {
     let mut s = UnixStream::connect(socket)?;
     let peer = peer_pid(&s);
-    let mut req = Zeroizing::new(format!("GET {path} HTTP/1.0\r\nHost: localhost\r\n"));
+    let mut req = Zeroizing::new(format!("{head} HTTP/1.0\r\nHost: localhost\r\n"));
     if let Some((t, check)) = token {
         if !check.is_ours(peer) {
             return Err(std::io::Error::new(
@@ -552,26 +649,34 @@ fn request(
         }
         let _ = writeln!(req, "Authorization: Bearer {t}\r");
     }
+    if let Some(b) = body {
+        let _ = writeln!(req, "Content-Type: application/json\r");
+        let _ = writeln!(req, "Content-Length: {}\r", b.len());
+    }
     req.push_str("\r\n");
-    s.set_write_timeout(Some(RESPONSE_DEADLINE))?;
-    s.write_all(req.as_bytes())?;
     let start = Instant::now();
+    let left = || limits.deadline.saturating_sub(start.elapsed());
+    s.set_write_timeout(Some(limits.deadline))?;
+    s.write_all(req.as_bytes())?;
+    if let Some(b) = body {
+        s.write_all(b)?;
+    }
     let mut all = Vec::new();
     let mut buf = [0u8; 4096];
     loop {
-        let left = RESPONSE_DEADLINE.saturating_sub(start.elapsed());
-        if left.is_zero() {
+        let wait = left();
+        if wait.is_zero() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::TimedOut,
                 "resposta lenta demais",
             ));
         }
-        s.set_read_timeout(Some(left))?;
+        s.set_read_timeout(Some(wait))?;
         let n = s.read(&mut buf)?;
         if n == 0 {
             break;
         }
-        if all.len() + n > MAX_RESPONSE {
+        if all.len() + n > limits.max_bytes {
             return Err(std::io::Error::other("resposta grande demais"));
         }
         all.extend_from_slice(&buf[..n]);

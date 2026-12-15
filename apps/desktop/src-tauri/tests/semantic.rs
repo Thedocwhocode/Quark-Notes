@@ -190,3 +190,83 @@ fn notes_alike_are_suggested_once_the_model_reads_them_and_can_be_set_aside() {
             .is_empty()
     );
 }
+
+#[test]
+fn the_dialog_lists_both_models_and_one_not_on_disk_cannot_be_chosen() {
+    use quark_notes_desktop::semantic::SemanticModel;
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let st = b.semantic_status().unwrap();
+    let listed: Vec<SemanticModel> = st.models.iter().map(|m| m.model).collect();
+    assert_eq!(listed, [SemanticModel::Gemma, SemanticModel::E5]);
+    assert!(
+        st.models
+            .iter()
+            .all(|m| !m.installed && m.download_bytes > 0)
+    );
+    // e5 runs inside the app, so it runs on every computer.
+    assert!(
+        st.models
+            .iter()
+            .any(|m| m.model == SemanticModel::E5 && m.runs_here)
+    );
+    let err = b.semantic_choose(SemanticModel::E5).unwrap_err();
+    assert_eq!(err.code, "semantic_model_not_installed");
+
+    // The choice is written with the switch, so it survives a restart.
+    b.semantic_enable(true).unwrap();
+    let saved = std::fs::read_to_string(tmp.path().join(".modelos/busca-semantica.json")).unwrap();
+    assert!(saved.contains("\"model\""), "{saved}");
+}
+
+/// The hashing stand-in, counting how many times it was let go.
+struct Counting {
+    inner: HashEmbedder,
+    released: std::sync::atomic::AtomicUsize,
+}
+
+impl qn_semantic::Embedder for Counting {
+    fn model_id(&self) -> &str {
+        self.inner.model_id()
+    }
+    fn dim(&self) -> usize {
+        self.inner.dim()
+    }
+    fn embed_passages(&self, texts: &[String]) -> qn_semantic::Result<Vec<Vec<f32>>> {
+        self.inner.embed_passages(texts)
+    }
+    fn embed_query(&self, query: &str) -> qn_semantic::Result<Vec<f32>> {
+        self.inner.embed_query(query)
+    }
+    fn release(&self) {
+        self.released
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn locking_the_vault_lets_the_model_go_and_it_works_again_after_unlocking() {
+    use std::sync::atomic::Ordering;
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let n = b.create_note(None, "doc").unwrap();
+    b.set_note_text(&n.id, "Consulta\nVoltar ao cardiologista")
+        .unwrap();
+    let e = Arc::new(Counting {
+        inner: HashEmbedder::default(),
+        released: Default::default(),
+    });
+    b.use_embedder(e.clone());
+    b.lock();
+    assert_eq!(
+        e.released.load(Ordering::SeqCst),
+        1,
+        "its server stops with the lock"
+    );
+    b.unlock(PW).unwrap();
+    while b.index_step().unwrap() > 0 {}
+    assert_eq!(b.search("cardiologia").unwrap()[0].note.id, n.id);
+    // Switching off lets it go too.
+    b.semantic_enable(false).unwrap();
+    assert_eq!(e.released.load(Ordering::SeqCst), 2);
+}

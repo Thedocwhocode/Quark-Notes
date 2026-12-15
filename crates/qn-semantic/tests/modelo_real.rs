@@ -10,6 +10,9 @@ use qn_semantic::model::E5_SMALL;
 use qn_semantic::{E5Embedder, Embedder};
 use std::path::PathBuf;
 
+#[path = "frases/janela.rs"]
+mod janela;
+
 fn embedder() -> E5Embedder {
     let dir = PathBuf::from(std::env::var("QN_MODELO_DIR").expect("set QN_MODELO_DIR"));
     E5_SMALL
@@ -56,27 +59,5 @@ fn works_across_languages_and_gives_unit_vectors() {
 #[test]
 #[ignore = "needs the model files"]
 fn the_score_window_keeps_synonyms_beside_exact_matches_and_drops_noise() {
-    let e = embedder();
-    let notes: Vec<String> = [
-        "Hipertensão arterial: resumo do capítulo",
-        "Consulta com o cardiologista: pressão alta, voltar em três meses",
-        "Receita de bolo de cenoura com cobertura de chocolate",
-    ]
-    .iter()
-    .map(std::string::ToString::to_string)
-    .collect();
-    let v = e.embed_passages(&notes).unwrap();
-    let q = e.embed_query("hipertensão").unwrap();
-    let s: Vec<f32> = v.iter().map(|p| dot(&q, p)).collect();
-    eprintln!("scores: {s:?}");
-    let best = s.iter().copied().fold(f32::MIN, f32::max);
-    let w = e.score_window();
-    assert!(
-        s[1] >= best - w,
-        "synonym note fell outside the window: {s:?}"
-    );
-    assert!(
-        s[2] < best - w,
-        "unrelated note stayed inside the window: {s:?}"
-    );
+    janela::the_window_keeps_the_synonym_and_drops_the_recipe(&embedder());
 }

@@ -11,6 +11,12 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.10.8: semantic search with EmbeddingGemma 2
+
+- **Search by meaning with EmbeddingGemma 2.** Semantic search (finding a note by what it means, not by its exact words) gains a second model, Google's EmbeddingGemma 2, under the Apache-2.0 licence. In a test with 12 notes and 15 questions in Portuguese, English, Spanish and Chinese, written without repeating the notes' words, it put the right note first on all 15. In the semantic search dialog it is the **default**, and the e5-small model you already had becomes the **compatible** option. EmbeddingGemma 2 runs on the same engine as "Ask your notes", so it is offered only where that engine runs (Linux and macOS, with a supported processor); Windows keeps e5-small. The file is 310 MB and uses about half a gigabyte of memory while it works. It is like swapping a thesaurus for a translator who knows four languages: a question in English finds a note in Portuguese.
+- **Nothing changes by itself for anyone already using semantic search.** If you downloaded e5-small, you keep it until you pick EmbeddingGemma 2. When you switch, the app re-indexes your notes in the background, because each model keeps its own vectors; the old search keeps working until the new one is ready.
+- **The model leaves memory when the vault locks.** EmbeddingGemma 2's engine starts on the first search and stops when you lock the vault; a search that was just starting at that moment is cancelled, and the engine does not start again until the vault opens.
+
 ### v0.10.7: Gemma 4 becomes the model for "Ask your notes"
 
 - **"Ask your notes" now suggests Gemma 4.** Before switching, we measured Qwen3-4B (the suggestion until now) and Gemma 4 E4B and E2B side by side, on the same 16 GB computer and the same 50 questions. The test checks the source: an answer counts when it cites the right note or, when the notes hold no answer, says it found nothing. E4B got all 50 right and answered in 16 seconds per question on average; Qwen3-4B got 49, in 19.5 seconds. E2B also got all 50, in 6 seconds, with less memory. So the app now suggests **Gemma 4 E4B ("Default")** on computers with 16 GB or more and **Gemma 4 E2B ("Light")** on those with 8 GB. It is like changing drivers only after a test drive on the same route: the new one arrived first and did not take a wrong turn.

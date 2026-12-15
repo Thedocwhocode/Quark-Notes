@@ -7,6 +7,8 @@ import type { SemanticStatus } from "../lib/types";
 import { SemanticDialog, megabytes } from "./SemanticDialog";
 
 const base: SemanticStatus = {
+  model: "e5",
+  models: [],
   installed: false,
   enabled: false,
   ready: false,
@@ -88,6 +90,37 @@ describe("semantic search dialog", () => {
     fireEvent.click(button);
     await waitFor(() => expect(semanticDownload).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByShadowText(/rede caiu/)).toBeNull());
+  });
+
+  const both = (gemma: { installed: boolean; runs_here: boolean }): SemanticStatus["models"] => [
+    { model: "gemma", download_bytes: 310_000_000, ...gemma },
+    { model: "e5", installed: true, runs_here: true, download_bytes: 471_000_000 },
+  ];
+
+  it("switches at once to a model already on disk", async () => {
+    const semanticChoose = vi.fn().mockResolvedValue(undefined);
+    show({ ...base, installed: true, models: both({ installed: true, runs_here: true }) }, { semanticChoose });
+    await screen.findByShadowText(/Compatível: roda dentro do app/);
+    fireEvent.click(await screen.findByShadowRole("button", { name: "EmbeddingGemma 2" }));
+    await waitFor(() => expect(semanticChoose).toHaveBeenCalledWith("gemma"));
+  });
+
+  it("offers the download of a model picked that is not on disk, and keeps the old one until then", async () => {
+    const semanticDownload = vi.fn().mockResolvedValue(undefined);
+    const semanticChoose = vi.fn();
+    show({ ...base, installed: true, enabled: true, models: both({ installed: false, runs_here: true }) }, { semanticDownload, semanticChoose });
+    fireEvent.click(await screen.findByShadowRole("button", { name: "EmbeddingGemma 2" }));
+    await screen.findByShadowText(/Este modelo ainda não está no computador \(310 MB\)/);
+    expect(semanticChoose).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Baixar modelo" }));
+    await waitFor(() => expect(semanticDownload).toHaveBeenCalledWith("gemma"));
+  });
+
+  it("says why EmbeddingGemma 2 cannot be picked where the local server does not run", async () => {
+    show({ ...base, installed: true, models: both({ installed: false, runs_here: false }) });
+    const gemma = await screen.findByShadowRole("button", { name: "EmbeddingGemma 2" });
+    expect(gemma.hasAttribute("disabled")).toBe(true);
+    expect(screen.getAllByShadowText(/precisa do servidor local do app/).length).toBeGreaterThan(0);
   });
 
   it("formats sizes in megabytes", () => {

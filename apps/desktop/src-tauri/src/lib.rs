@@ -29,7 +29,7 @@ use qn_core::{
     Referrers, Related, SearchHit, TextEdit,
 };
 use qn_engine_client::{EngineClient, FunctionInfo, Rendered};
-use semantic::SemanticStatus;
+use semantic::{SemanticModel, SemanticStatus};
 use sync::{IncomingShareDto, MemberDto, SyncInfo};
 use tauri::{Emitter, Manager, State};
 use voice::VoiceStatus;
@@ -690,11 +690,17 @@ async fn pdf_search(b: B<'_>, query: String) -> CmdResult<Vec<PdfHit>> {
 async fn semantic_status(b: B<'_>) -> CmdResult<SemanticStatus> {
     blocking(&b, |b| b.semantic_status()).await
 }
-/// Starts downloading the semantic search model in the background; it is checked
-/// against its pinned SHA-256 and then switched on.
+/// Starts downloading a semantic search model (the chosen one when none is named) in
+/// the background; it is checked against its pinned SHA-256, then chosen and switched on.
 #[tauri::command]
-async fn semantic_download(b: B<'_>) -> CmdResult<()> {
-    blocking(&b, backend::Backend::semantic_download).await
+async fn semantic_download(b: B<'_>, model: Option<SemanticModel>) -> CmdResult<()> {
+    blocking(&b, move |b| b.semantic_download(model)).await
+}
+/// Switches semantic search to another model already on disk; the notes it has no
+/// vectors for are indexed in the background.
+#[tauri::command]
+async fn semantic_choose(b: B<'_>, model: SemanticModel) -> CmdResult<()> {
+    blocking(&b, move |b| b.semantic_choose(model)).await
 }
 /// Switches semantic search on or off; on, with the model on disk, also loads it and
 /// starts the indexer. The switch holds for this session even if it cannot be saved.
@@ -1897,6 +1903,7 @@ pub fn run() {
             cover_preview,
             semantic_status,
             semantic_download,
+            semantic_choose,
             semantic_enable,
             semantic_remove,
             ask_status,
