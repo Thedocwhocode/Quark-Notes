@@ -2,7 +2,7 @@
 //!
 //! A PDF is indexed like a note, in three steps that never hold the vault
 //! while the slow part runs: [`Workspace::pdf_semantic_pending`] and
-//! [`Workspace::pdf_for_index`] take the next file out (milliseconds,
+//! [`Workspace::attachment_for_index`] take the next file out (milliseconds,
 //! under the lock), [`pdf_passages`] reads its text and the model makes the
 //! vectors with no lock held, and [`Workspace::pdf_semantic_save`] stores
 //! them. A PDF never changes, so it is read once for each model.
@@ -16,9 +16,10 @@ use std::collections::{HashMap, HashSet};
 
 use qn_semantic::{chunk, fusion, knn};
 use serde::Serialize;
+use zeroize::Zeroizing;
 
 use crate::semantic::{QueryVector, excerpt_of};
-use crate::{CoreError, Result, Workspace};
+use crate::{CoreError, PDF_MIME, Result, Workspace};
 
 /// The most pages of one PDF that are read for the index. A long article
 /// with its supplements has far fewer; a book is cut short here.
@@ -56,16 +57,17 @@ pub fn pdf_passages(bytes: &[u8]) -> Option<Vec<(u32, String)>> {
 impl Workspace {
     /// Up to `limit` PDFs whose passages for `model` are still to be made.
     pub fn pdf_semantic_pending(&self, model: &str, limit: u32) -> Result<Vec<String>> {
-        Ok(self.store.pdf_semantic_pending(model, limit)?)
+        Ok(self.store.file_semantic_pending(PDF_MIME, model, limit)?)
     }
 
-    /// A PDF to index, opened. `None` when it can no longer be found or
-    /// will not open (a damaged file): it is then saved with no passages,
-    /// so the indexer goes on to the next one instead of trying this one
-    /// for ever.
-    pub fn pdf_for_index(&self, id: &str) -> Result<Option<Vec<u8>>> {
+    /// A PDF (or, since phase 20, an image) to index, opened. `None` when
+    /// it can no longer be found or will not open (a damaged file): it is
+    /// then saved with nothing to search, so the indexer goes on to the
+    /// next one instead of trying this one for ever. The opened file is
+    /// wiped from memory when the indexer lets it go.
+    pub fn attachment_for_index(&self, id: &str) -> Result<Option<Zeroizing<Vec<u8>>>> {
         match self.attachment_file(id) {
-            Ok((_, bytes)) => Ok(Some(bytes)),
+            Ok((_, bytes)) => Ok(Some(Zeroizing::new(bytes))),
             Err(
                 CoreError::Attachment(crate::AttachmentError::Damaged)
                 | CoreError::Crypto(_)
@@ -107,7 +109,7 @@ impl Workspace {
 
     /// (PDFs indexed for `model`, PDFs to index), trash excluded.
     pub fn pdf_semantic_progress(&self, model: &str) -> Result<(u64, u64)> {
-        Ok(self.store.pdf_semantic_progress(model)?)
+        Ok(self.store.file_semantic_progress(PDF_MIME, model)?)
     }
 
     /// The best passage of each note's PDFs for `query`, best note first:
@@ -162,7 +164,7 @@ impl Workspace {
     /// with its best passage. Like the notes' own meaning search, only the
     /// notes within the model's window of the best one count.
     fn pdf_meaning_hits(&mut self, qv: QueryVector<'_>, limit: usize) -> Result<Vec<PdfHit>> {
-        let pdfs = self.store.pdfs()?;
+        let pdfs = self.store.files_of(PDF_MIME)?;
         self.load_vectors(qv.model)?;
         let cache = self.vectors.as_mut().expect("loaded above");
         // A file erased since the vectors were read (here or by another

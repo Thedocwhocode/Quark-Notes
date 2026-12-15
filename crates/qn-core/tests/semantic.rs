@@ -30,11 +30,7 @@ fn index_all(ws: &mut Workspace, e: &dyn Embedder) -> Duration {
 
 fn search(ws: &mut Workspace, e: &dyn Embedder, q: &str) -> Vec<SearchHit> {
     let v = e.embed_query(q).unwrap();
-    let qv = QueryVector {
-        model: e.model_id(),
-        vector: &v,
-        window: e.score_window(),
-    };
+    let qv = QueryVector::of(e, &v);
     ws.search_hybrid(q, Some(qv)).unwrap()
 }
 

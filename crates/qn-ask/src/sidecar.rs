@@ -70,6 +70,9 @@ pub struct ServerConfig {
     /// Started to turn text into vectors (an embedding model such as
     /// EmbeddingGemma 2) instead of to write answers.
     pub embeddings: bool,
+    /// The projector that reads images into the embedding model's space
+    /// (phase 20, deliverable 3c), when the person turned images on.
+    pub mmproj: Option<PathBuf>,
 }
 
 impl ServerConfig {
@@ -82,6 +85,7 @@ impl ServerConfig {
             threads,
             load_timeout: Duration::from_secs(180),
             embeddings: false,
+            mmproj: None,
         }
     }
 
@@ -96,7 +100,15 @@ impl ServerConfig {
             threads,
             load_timeout: Duration::from_secs(60),
             embeddings: true,
+            mmproj: None,
         }
+    }
+
+    /// The same config, with the projector that lets the server read
+    /// images too (it loads alongside the model, about 0.6 GB more).
+    pub fn with_mmproj(mut self, mmproj: PathBuf) -> Self {
+        self.mmproj = Some(mmproj);
+        self
     }
 }
 
@@ -305,6 +317,11 @@ impl LlamaServer {
             cmd.arg("--embeddings")
                 .args(["--batch-size", &ctx])
                 .args(["--ubatch-size", &ctx]);
+            // Images go through the projector into the same space as the
+            // text (deliverable 3c); the path test ran with these flags.
+            if let Some(mmproj) = &cfg.mmproj {
+                cmd.arg("--mmproj").arg(mmproj);
+            }
         } else {
             // Thinking out loud costs seconds and adds nothing to a cited answer.
             cmd.args(["--reasoning", "off"]);
@@ -1141,6 +1158,35 @@ mod tests {
         // The folder was closed while it lived, and is gone after the stop.
         let folder = Path::new(host).parent().unwrap();
         assert!(!folder.exists(), "a pasta privada deveria ter sumido");
+    }
+
+    /// Phase 20, deliverable 3c: an embedding server with images on gets
+    /// the projector beside the model, and one without gets none.
+    #[test]
+    fn the_projector_is_passed_only_when_images_are_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("visto");
+        let script = format!(
+            "#!/bin/sh\ncat > /dev/null\nfor a in \"$@\"; do echo \"$a\"; done > '{o}.tmp'\nmv '{o}.tmp' '{o}.args'\nexec sleep 30\n",
+            o = out.display()
+        );
+        let base = fake_server(dir.path(), &script);
+        let args_file = out.with_extension("args");
+        let args_of = |cfg: ServerConfig| -> Vec<String> {
+            let _ = std::fs::remove_file(&args_file);
+            let seen = args_file.clone();
+            let r = LlamaServer::start(&cfg, move || !seen.exists());
+            assert!(matches!(r, Err(AskError::Cancelled)), "{r:?}");
+            let args = std::fs::read_to_string(&args_file).unwrap();
+            args.lines().map(str::to_owned).collect()
+        };
+        let text = ServerConfig::for_embeddings(base.exe.clone(), base.model, 1);
+        assert!(!args_of(text.clone()).iter().any(|a| a == "--mmproj"));
+        let proj = dir.path().join("mmproj.gguf");
+        let args = args_of(text.with_mmproj(proj.clone()));
+        let at = args.iter().position(|a| a == "--mmproj").unwrap();
+        assert_eq!(args[at + 1], proj.display().to_string());
+        assert!(args.iter().any(|a| a == "--embeddings"));
     }
 
     #[test]

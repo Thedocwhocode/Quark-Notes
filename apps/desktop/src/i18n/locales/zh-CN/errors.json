@@ -76,6 +76,8 @@
   "semantic_model_not_installed": "此模型尚未下载。",
   "semantic_model_failed": "语义搜索模型出错：{{detail}}",
   "semantic_model_delete_failed": "无法删除模型：{{detail}}",
+  "semantic_images_not_installed": "尚未下载图片读取器。",
+  "semantic_images_load_failed": "图片读取器未通过校验，已停用；搜索仅使用文字继续：{{detail}}",
   "share_role_unknown": "未知角色：{{role}}。请使用只读或可编辑。",
   "sync_unreachable": "无法连接同步服务器（{{detail}}）。",
   "sync_connection_dropped": "与同步服务器的连接已断开。",

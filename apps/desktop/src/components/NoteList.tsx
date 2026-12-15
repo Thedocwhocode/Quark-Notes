@@ -3,6 +3,7 @@ import { Divider, Icon, IconButton, List, ListItem, Menu, MenuItem, Tooltip } fr
 import type { CoverRendered, Folder, NoteKind, NoteSummary } from "../lib/types";
 import type { IconName } from "../ui/icons";
 import { CoverThumb } from "./CoverThumb";
+import { ImageThumb } from "./ImageThumb";
 import { getLocale, useT, type Locale } from "../i18n";
 import { startNoteDrag } from "../lib/noteDrag";
 
@@ -76,6 +77,8 @@ export interface NoteListProps {
   byMeaning?: Record<string, boolean>;
   /** The page of the note's PDF its snippet comes from, when it comes from a PDF. */
   pdfPages?: Record<string, number>;
+  /** The note's image the search matched by meaning (attachment id); its snippet is the image's name. */
+  images?: Record<string, string>;
   /** Each note's cover, drawn; a note without one shows none. */
   covers?: Record<string, CoverRendered>;
   selectedId: string | null;
@@ -99,7 +102,7 @@ export interface NoteListProps {
  * dates, each note's menu (pin, move, share, trash or restore) and the buttons for a new
  * note or canvas. */
 export function NoteList(props: NoteListProps) {
-  const { title, notes, snippets, byMeaning, pdfPages, covers, selectedId, folders, inTrash, canCreate, onSelect, onCreate, library, onLibrary } = props;
+  const { title, notes, snippets, byMeaning, pdfPages, images, covers, selectedId, folders, inTrash, canCreate, onSelect, onCreate, library, onLibrary } = props;
   const { t, locale } = useT();
   const [menu, setMenu] = useState<{ el: HTMLElement; note: NoteSummary } | null>(null);
   const [moveMenu, setMoveMenu] = useState<{ el: HTMLElement; note: NoteSummary } | null>(null);
@@ -151,6 +154,7 @@ export function NoteList(props: NoteListProps) {
           >
             <div style={{ display: "flex", gap: 10, minWidth: 0 }}>
               {covers?.[n.id] && <CoverThumb cover={covers[n.id]} width={38} />}
+              {images?.[n.id] && <ImageThumb id={images[n.id]} name={snippets?.[n.id] ?? ""} side={38} />}
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
                   {n.kind !== "doc" && (
@@ -173,6 +177,11 @@ export function NoteList(props: NoteListProps) {
                   {pdfPages?.[n.id] && (
                     <span style={{ color: "var(--md-sys-color-primary)", fontWeight: 600, marginRight: 6 }}>
                       {t("notes:in_pdf_page", { page: pdfPages[n.id] })}
+                    </span>
+                  )}
+                  {images?.[n.id] && (
+                    <span style={{ color: "var(--md-sys-color-primary)", fontWeight: 600, marginRight: 6 }}>
+                      {t("notes:in_image")}
                     </span>
                   )}
                   {snippets?.[n.id] ? <Snippet text={snippets[n.id]} /> : n.excerpt}

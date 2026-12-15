@@ -24,5 +24,18 @@
   "indexing_pdfs": "Leyendo los PDF: {{done}} de {{total}}. Puedes seguir usando la app.",
   "indexing_pdfs_label": "PDF leídos",
   "ready_pdfs_one": "{{count}} PDF leído.",
-  "ready_pdfs_other": "{{count}} PDF leídos."
+  "ready_pdfs_other": "{{count}} PDF leídos.",
+  "images_title": "Imágenes de las notas",
+  "images_intro": "EmbeddingGemma 2 también puede leer las imágenes adjuntas: \"gráfico de barras\" encuentra la nota con el gráfico. Necesita un lector de imágenes de {{size}} y usa unos 0,6 GB más de memoria.",
+  "images_download": "Descargar lector de imágenes",
+  "images_downloading": "Descargando el lector de imágenes: {{done}} de {{total}}",
+  "images_download_label": "Descarga del lector de imágenes",
+  "images_use": "Leer también las imágenes",
+  "images_delete": "Borrar lector de imágenes",
+  "indexing_images": "Leyendo las imágenes: {{done}} de {{total}}. Puedes seguir usando la app.",
+  "indexing_images_label": "Imágenes leídas",
+  "ready_images_one": "{{count}} imagen leída.",
+  "ready_images_other": "{{count}} imágenes leídas.",
+  "images_set_aside_one": "{{count}} imagen no se pudo leer ahora; se intentará de nuevo cuando la app se abra.",
+  "images_set_aside_other": "{{count}} imágenes no se pudieron leer ahora; se intentará de nuevo cuando la app se abra."
 }

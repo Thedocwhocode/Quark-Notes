@@ -1,7 +1,7 @@
 //! Turning text into vectors.
 
-use crate::Result;
 use crate::knn::normalize;
+use crate::{Result, SemanticError};
 use unicode_normalization::UnicodeNormalization;
 
 /// Something that maps text to vectors of a fixed length, normalized to
@@ -54,23 +54,86 @@ pub trait Embedder: Send + Sync {
     fn warm_up(&self) -> Result<()> {
         Ok(())
     }
+
+    /// The id image vectors are stored under, when this model also reads
+    /// images (phase 20, deliverable 3c); `None` for a model of text only.
+    /// It differs from [`Embedder::model_id`] so the images are indexed
+    /// again when only the image encoder changes.
+    fn image_model_id(&self) -> Option<&str> {
+        None
+    }
+
+    /// One vector for each image (a PNG the app wrote), in the same order
+    /// and in the same space as [`Embedder::embed_query`], so a question
+    /// in words finds a picture. A model of text only refuses.
+    fn embed_images(&self, _images: &[Vec<u8>]) -> Result<Vec<Vec<f32>>> {
+        Err(SemanticError::Model("este modelo não lê imagens".into()))
+    }
 }
 
 /// A deterministic stand-in for tests: it hashes words and their
 /// three-letter pieces into a vector. It knows no synonyms, but it does
 /// match "cardiologia" with "cardiologista", which the word index does not,
 /// and it needs no model files.
+///
+/// With [`HashEmbedder::with_images`] it also reads images, as the name of
+/// their average colour ("vermelho", "azul"…): a red picture is found by
+/// the word "vermelho", which is all a test of the search needs.
 #[derive(Clone, Debug)]
 pub struct HashEmbedder {
     dim: usize,
+    images: bool,
 }
+
+/// The colours the stand-in names an image by, with their RGB values.
+const COLOURS: [(&str, [i32; 3]); 6] = [
+    ("vermelho", [255, 0, 0]),
+    ("verde", [0, 255, 0]),
+    ("azul", [0, 0, 255]),
+    ("amarelo", [255, 255, 0]),
+    ("preto", [0, 0, 0]),
+    ("branco", [255, 255, 255]),
+];
 
 impl HashEmbedder {
     pub const ID: &'static str = "teste-hash-v1";
+    /// The id its image vectors are stored under.
+    pub const IMAGE_ID: &'static str = "teste-hash-v1+cor";
 
     /// A hashing embedder whose vectors have `dim` numbers (at least 8).
     pub fn new(dim: usize) -> Self {
-        Self { dim: dim.max(8) }
+        Self {
+            dim: dim.max(8),
+            images: false,
+        }
+    }
+
+    /// The same embedder, reading images by their colour too.
+    pub fn with_images(mut self) -> Self {
+        self.images = true;
+        self
+    }
+
+    /// The name of the colour nearest the image's average, or why the
+    /// image could not be read.
+    fn colour_of(png: &[u8]) -> Result<&'static str> {
+        let image = qn_imagem::decode(png).map_err(|e| SemanticError::Model(e.to_string()))?;
+        let channels = if image.has_alpha() { 4 } else { 3 };
+        let mut sum = [0u64; 3];
+        let mut n = 0u64;
+        for px in image.pixels().chunks_exact(channels) {
+            for (s, &c) in sum.iter_mut().zip(px) {
+                *s += u64::from(c);
+            }
+            n += 1;
+        }
+        let avg = sum.map(|s| (s / n.max(1)) as i32);
+        let distance =
+            |c: &[i32; 3]| -> i32 { c.iter().zip(avg).map(|(a, b)| (a - b).pow(2)).sum() };
+        Ok(COLOURS
+            .iter()
+            .min_by_key(|(_, c)| distance(c))
+            .map_or("preto", |(name, _)| name))
     }
 
     /// The text's vector: each word and each three-letter piece of it (accents off,
@@ -142,6 +205,21 @@ impl Embedder for HashEmbedder {
     fn related_floor(&self) -> f32 {
         0.25
     }
+
+    fn image_model_id(&self) -> Option<&str> {
+        self.images.then_some(Self::IMAGE_ID)
+    }
+
+    /// Each image as the vector of its colour's name.
+    fn embed_images(&self, images: &[Vec<u8>]) -> Result<Vec<Vec<f32>>> {
+        if !self.images {
+            return Err(SemanticError::Model("este modelo não lê imagens".into()));
+        }
+        images
+            .iter()
+            .map(|png| Self::colour_of(png).map(|name| self.vector(name)))
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -155,6 +233,28 @@ mod tests {
         let a = e.embed_query("Pressão arterial").unwrap();
         assert_eq!(a, e.embed_query("pressao ARTERIAL").unwrap());
         assert!((dot(&a, &a) - 1.0).abs() < 1e-5);
+    }
+
+    /// A 4×4 PNG of one colour, as the app writes it.
+    fn png(rgb: [u8; 3]) -> Vec<u8> {
+        qn_imagem::encode(&qn_imagem::Image::filled(4, 4, rgb).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn images_are_read_by_their_colour_only_when_asked() {
+        let plain = HashEmbedder::default();
+        assert_eq!(plain.image_model_id(), None);
+        assert!(plain.embed_images(&[png([250, 10, 10])]).is_err());
+
+        let e = HashEmbedder::default().with_images();
+        assert_eq!(e.image_model_id(), Some(HashEmbedder::IMAGE_ID));
+        let v = e
+            .embed_images(&[png([250, 10, 10]), png([0, 0, 200])])
+            .unwrap();
+        let red = e.embed_query("vermelho").unwrap();
+        assert!(dot(&red, &v[0]) > 0.99, "a red picture is the word red");
+        assert!(dot(&red, &v[0]) > dot(&red, &v[1]));
+        assert!(e.embed_images(&[b"nada".to_vec()]).is_err());
     }
 
     #[test]

@@ -1439,11 +1439,10 @@ impl Backend {
             if self.ask_state().session != session {
                 return Err(ended());
             }
-            let meaning = e.as_ref().zip(qv.as_ref()).map(|(e, v)| QueryVector {
-                model: e.model_id(),
-                vector: v,
-                window: e.score_window(),
-            });
+            let meaning = e
+                .as_ref()
+                .zip(qv.as_ref())
+                .map(|(e, v)| QueryVector::of(e.as_ref(), v));
             let now = ws.ask_passages(question, meaning).map_err(user_error)?;
             // A follow-up ("e o exame?") names little by itself: the
             // previous question, read with it, finds the notes it is about.

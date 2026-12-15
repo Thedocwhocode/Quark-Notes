@@ -17,11 +17,14 @@ import { useT, type I18n } from "../i18n";
 import type { AntivirusInfo, AttachmentInfo, IncomingAttachment, PdfAdded, SaveOutcome } from "../lib/types";
 import { sizeText } from "../lib/size";
 import { ConfirmDialog } from "./NameDialog";
+import { ImageThumb } from "./ImageThumb";
 import { MAX_PDF_BYTES, PDF_ACCEPT, pdfOutcome } from "./PdfDialog";
 import { IMAGE_ACCEPT, ImageUnreadable, MAX_IMAGE_INPUT_BYTES, toPng } from "../lib/image";
 
 /** The type the vault gives every image it keeps. */
 const PNG_MIME = "image/png";
+/** The longest side of an image's thumbnail in the list, in CSS pixels. */
+const THUMB_SIDE = 40;
 
 /** What a button that attaches a file needs to know about its kind. */
 type FileKind = {
@@ -320,7 +323,7 @@ export function AttachmentsBar({
             key={a.id}
             style={{ display: "flex", alignItems: "center", gap: 4, padding: "2px 4px 2px 8px", borderRadius: 8, background: "var(--md-sys-color-surface-container)", minWidth: 0, maxWidth: "100%" }}
           >
-            {a.mime === PNG_MIME ? <ImageThumb attachment={a} /> : <Icon name="picture_as_pdf" size={18} />}
+            {a.mime === PNG_MIME ? <ImageThumb id={a.id} name={a.name} side={THUMB_SIDE} /> : <Icon name="picture_as_pdf" size={18} />}
             <span className="qn-text" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 260 }} title={a.name}>
               {a.name}
             </span>
@@ -440,48 +443,6 @@ export function heldText(outcome: SaveOutcome, name: string, t: I18n["t"]): stri
     case "saved":
       return "";
   }
-}
-
-/** The longest side of an image's thumbnail in the list, in CSS pixels. */
-const THUMB_SIDE = 40;
-
-/**
- * An image's thumbnail, read from the vault as its clean copy and shown from
- * memory: the bytes become a `blob:` address that lives only while the
- * thumbnail is on screen, never a file on disk. Until it is read (or when
- * it cannot be) an image icon stands in its place.
- */
-function ImageThumb({ attachment }: { attachment: AttachmentInfo }) {
-  const api = useApi();
-  const { t } = useT();
-  const [url, setUrl] = useState<string | null>(null);
-  useEffect(() => {
-    let current = true;
-    let made: string | null = null;
-    api.attachmentView(attachment.id).then(
-      (bytes) => {
-        if (!current) return;
-        made = URL.createObjectURL(new Blob([bytes], { type: PNG_MIME }));
-        setUrl(made);
-      },
-      // A thumbnail that cannot be read leaves the icon: the file is still
-      // listed, and saving a copy says what went wrong.
-      () => undefined,
-    );
-    return () => {
-      current = false;
-      if (made) URL.revokeObjectURL(made);
-      setUrl(null);
-    };
-  }, [api, attachment.id]);
-  if (!url) return <Icon name="image" size={18} />;
-  return (
-    <img
-      src={url}
-      alt={t("attachments:image_alt", { name: attachment.name })}
-      style={{ width: THUMB_SIDE, height: THUMB_SIDE, objectFit: "cover", borderRadius: 4, flexShrink: 0 }}
-    />
-  );
 }
 
 /** A PDF on its way from another device: how much of it came, or that the

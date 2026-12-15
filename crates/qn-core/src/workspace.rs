@@ -106,6 +106,9 @@ pub struct SearchHit {
     /// The page of the note's PDF the snippet comes from, when it comes
     /// from a PDF and not from the note's own text.
     pub page: Option<u32>,
+    /// The note's image that matched by meaning, when the snippet is its
+    /// name (phase 20, deliverable 3c): the list shows its thumbnail.
+    pub image: Option<String>,
 }
 
 /// An unlocked vault. Dropping it wipes the keys from memory.
@@ -175,6 +178,9 @@ pub struct Workspace {
     pub(crate) fail_trash_mirror: u8,
     /// Passage vectors kept in memory after the first semantic search.
     pub(crate) vectors: Option<crate::semantic::VectorCache>,
+    /// Image vectors kept in memory after the first search that reads
+    /// images (phase 20, deliverable 3c).
+    pub(crate) image_vectors: Option<crate::image_search::ImageCache>,
     /// A key arrived outside the sync session (an accepted invite): the
     /// next poll follows parked notes again, since one may wait on it.
     pub(crate) unpark_wanted: bool,
@@ -398,6 +404,7 @@ impl Workspace {
             #[cfg(test)]
             fail_trash_mirror: 0,
             vectors: None,
+            image_vectors: None,
             unpark_wanted: false,
             reread_wanted: Default::default(),
             scrub_failed: Default::default(),
@@ -1224,6 +1231,7 @@ impl Workspace {
                     snippet,
                     meaning: false,
                     page: None,
+                    image: None,
                 });
             }
         }

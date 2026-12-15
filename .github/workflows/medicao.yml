@@ -215,12 +215,15 @@ jobs:
           # (EMBEDDING_GEMMA_2 in crates/qn-semantic/src/model.rs); the
           # 16-bit file, the reference the 8-bit one is compared with, is
           # taken from the same commit and only printed.
-          spec=$(sed -n '/pub const EMBEDDING_GEMMA_2/,/^};/p' crates/qn-semantic/src/model.rs)
+          # The colon keeps EMBEDDING_GEMMA_2_IMAGES (the projector) out.
+          spec=$(sed -n '/pub const EMBEDDING_GEMMA_2:/,/^};/p' crates/qn-semantic/src/model.rs)
           repo=$(grep -oP 'repo: "\K[^"]+' <<<"$spec")
           rev=$(grep -oP 'revision: "\K[^"]+' <<<"$spec")
           file=$(grep -oP 'name: "\K[^"]+' <<<"$spec")
           sha=$(grep -oP 'sha256: "\K[^"]+' <<<"$spec")
           [[ "$rev" =~ ^[0-9a-f]{40}$ ]] || { echo "commit inesperado: $rev" >&2; exit 1; }
+          [[ "$file" =~ ^[A-Za-z0-9._-]+\.gguf$ ]] || { echo "arquivo inesperado: $file" >&2; exit 1; }
+          [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo "SHA-256 inesperado: $sha" >&2; exit 1; }
           curl -fsS --retry 3 "https://huggingface.co/api/models/$repo/revision/$rev" \
             | jq -r '"repositório \(.id), commit \(.sha), de \(.lastModified), licença \(.cardData.license // "?")"'
           dir="$RUNNER_TEMP/modelo/${repo//\//--}"

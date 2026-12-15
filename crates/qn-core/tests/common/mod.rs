@@ -92,3 +92,12 @@ pub fn pdf(pages: &[&str]) -> Vec<u8> {
     doc.save_to(&mut bytes).unwrap();
     bytes
 }
+
+/// Makes the vectors of every note waiting for model `e`, as the
+/// indexer does, in one go.
+pub fn index_notes(ws: &mut Workspace, e: &dyn qn_semantic::Embedder) {
+    for job in ws.semantic_jobs(e.model_id(), 64).unwrap() {
+        let v = e.embed_passages(&job.chunks).unwrap();
+        ws.semantic_save(e.model_id(), &job, v).unwrap();
+    }
+}

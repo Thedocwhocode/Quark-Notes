@@ -4,6 +4,8 @@ import { screen } from "shadow-dom-testing-library";
 import { NoteList, formatWhen } from "./NoteList";
 import { NOTE_DRAG_TYPE, carriesNote, droppedNote } from "../lib/noteDrag";
 import { listProps, listedNote } from "../test/noteList";
+import { ApiContext } from "../lib/context";
+import type { Api } from "../lib/api";
 
 describe("formatWhen", () => {
   afterEach(() => vi.restoreAllMocks());
@@ -62,5 +64,29 @@ describe("dragging a note out of the list", () => {
     expect(carriesNote(plain)).toBe(false);
     expect(droppedNote(plain)).toBeNull();
     expect(carriesNote({ dataTransfer: null })).toBe(false);
+  });
+});
+
+describe("a note found by one of its images", () => {
+  it("shows the image's thumbnail and says the match is in the image", async () => {
+    const attachmentView = vi.fn().mockResolvedValue(new Uint8Array([137, 80, 78, 71]));
+    const created = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:miniatura");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    render(
+      <ApiContext.Provider value={{ attachmentView } as unknown as Api}>
+        <NoteList
+          {...listProps([listedNote("n1", "Artigo")], {
+            snippets: { n1: "grafico.png" },
+            byMeaning: { n1: true },
+            images: { n1: "img-1" },
+          })}
+        />
+      </ApiContext.Provider>,
+    );
+    expect(screen.getByShadowText("na imagem")).toBeTruthy();
+    const img = await screen.findByShadowRole("img", { name: /grafico\.png/ });
+    expect(img.getAttribute("src")).toBe("blob:miniatura");
+    expect(attachmentView).toHaveBeenCalledWith("img-1");
+    created.mockRestore();
   });
 });

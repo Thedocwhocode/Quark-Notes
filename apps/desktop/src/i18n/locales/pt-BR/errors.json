@@ -78,6 +78,8 @@
   "semantic_model_not_installed": "Este modelo ainda não foi baixado.",
   "semantic_model_failed": "O modelo da busca por sentido falhou: {{detail}}",
   "semantic_model_delete_failed": "Não consegui apagar o modelo: {{detail}}",
+  "semantic_images_not_installed": "O leitor de imagens ainda não foi baixado.",
+  "semantic_images_load_failed": "O leitor de imagens não passou na conferência e ficou de fora; a busca segue só com o texto: {{detail}}",
   "share_role_unknown": "Papel desconhecido: {{role}}. Use leitor ou editor.",
   "sync_unreachable": "Não consegui falar com o servidor de sincronização ({{detail}}).",
   "sync_connection_dropped": "A conexão com o servidor de sincronização caiu.",

@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 
-use qn_semantic::{chunk, fusion, knn};
+use qn_semantic::{Embedder, chunk, fusion, knn};
 
 use crate::{CoreError, Result, SearchHit, Workspace};
 
@@ -41,6 +41,31 @@ pub struct QueryVector<'a> {
     /// much of the best one, so a query that matches one note well does not
     /// drag in ten that match it barely (the embedder's `score_window`).
     pub window: f32,
+    /// The id the notes' images were indexed under, when the model reads
+    /// images (phase 20, deliverable 3c): the same vector then finds a
+    /// note by its pictures too.
+    pub images: Option<&'a str>,
+}
+
+impl<'a> QueryVector<'a> {
+    /// The query's `vector`, made by `e`, with that model's window and its
+    /// image id when it reads images.
+    pub fn of(e: &'a dyn Embedder, vector: &'a [f32]) -> Self {
+        Self {
+            model: e.model_id(),
+            vector,
+            window: e.score_window(),
+            images: e.image_model_id(),
+        }
+    }
+}
+
+/// What made a note score by meaning: one of its passages, or one of its
+/// images (by id).
+#[derive(Clone, Debug, PartialEq)]
+enum Source {
+    Passage(u32),
+    Image(String),
 }
 
 /// Notes taken from the meaning ranking before fusion.
@@ -170,56 +195,63 @@ impl Workspace {
     /// Search by words and, when `meaning` gives a model and the query's
     /// vector, by meaning too; the rankings are fused, with a third one for
     /// the passages of the notes' PDFs (by words and by meaning). Without
-    /// it this is the plain word search.
+    /// it this is the plain word search. A note's images count as its
+    /// passages do (phase 20, deliverable 3c): the path test put the right
+    /// picture among the first three for 15 of 16 questions on one list
+    /// with the notes, so a picture and a passage share the ranking.
     pub fn search_hybrid(
         &mut self,
         query: &str,
         meaning: Option<QueryVector<'_>>,
     ) -> Result<Vec<SearchHit>> {
-        let Some(QueryVector {
-            model,
-            vector: qv,
-            window,
-        }) = meaning
-        else {
+        let Some(qv) = meaning else {
             return self.search(query);
         };
         let words = self.store.search(query, 50)?;
-        let pdf_hits = self.search_pdfs(
-            query,
-            Some(QueryVector {
-                model,
-                vector: qv,
-                window,
-            }),
-            PDF_HITS,
-        )?;
-        self.load_vectors(model)?;
+        let pdf_hits = self.search_pdfs(query, Some(qv), PDF_HITS)?;
+        let pictures = match qv.images {
+            Some(images) => self.image_meaning(images, qv.vector)?,
+            None => HashMap::new(),
+        };
+        self.load_vectors(qv.model)?;
         let cache = self.vectors.as_ref().expect("loaded above");
 
-        // Best passage per note, trash left out before ranking, so a
-        // trashed note or a long note never pushes another note out.
+        // Best passage or picture per note, trash left out before ranking,
+        // so a trashed note or a long note never pushes another note out.
         let trashed: std::collections::HashSet<String> =
             self.store.trashed()?.into_iter().map(|r| r.id).collect();
-        let mut per_note: Vec<(&str, u32, f32)> = cache
+        let mut per_note: HashMap<&str, (Source, f32)> = cache
             .by_note
             .iter()
             .filter(|(id, _)| !trashed.contains(id.as_str()))
             .filter_map(|(id, passages)| {
                 passages
                     .iter()
-                    .map(|(seq, v)| (*seq, knn::dot(qv, v)))
+                    .map(|(seq, v)| (*seq, knn::dot(qv.vector, v)))
                     .max_by(|a, b| a.1.total_cmp(&b.1))
-                    .map(|(seq, score)| (id.as_str(), seq, score))
+                    .map(|(seq, score)| (id.as_str(), (Source::Passage(seq), score)))
             })
             .collect();
-        per_note.sort_by(|a, b| b.2.total_cmp(&a.2).then_with(|| a.0.cmp(b.0)));
-        let top = per_note.first().map_or(0.0, |b| b.2);
-        let best: Vec<(String, u32, f32)> = per_note
+        for (note, (image, score)) in &pictures {
+            // The picture wins its note when it is closer than every passage.
+            if per_note
+                .get(note.as_str())
+                .is_none_or(|best| *score > best.1)
+            {
+                per_note.insert(note.as_str(), (Source::Image(image.clone()), *score));
+            }
+        }
+        let mut ranked: Vec<(&str, Source, f32)> = per_note
             .into_iter()
-            .take_while(|b| b.2 > 0.0 && b.2 >= top - window)
+            .map(|(id, (source, score))| (id, source, score))
+            .collect();
+        ranked.sort_by(|a, b| b.2.total_cmp(&a.2).then_with(|| a.0.cmp(b.0)));
+        let top = ranked.first().map_or(0.0, |b| b.2);
+        let best: Vec<(String, Source)> = ranked
+            .into_iter()
+            .take_while(|b| b.2 > 0.0 && b.2 >= top - qv.window)
             .take(MEANING_HITS)
-            .map(|(id, seq, score)| (id.to_owned(), seq, score))
+            .map(|(id, source, _)| (id.to_owned(), source))
             .collect();
 
         let word_ids: Vec<String> = words.iter().map(|w| w.0.clone()).collect();
@@ -239,17 +271,30 @@ impl Workspace {
             }
             // What to show, in order: the note's own words, then its PDF's
             // words, then whichever matched by meaning (the note's own text
-            // first, since it is what the person wrote).
+            // or picture first, since it is what the person put there).
             let pdf = pdf_hits.iter().find(|h| h.note_id == id);
-            let in_note = best.iter().find(|b| b.0 == id);
-            let (snippet, meaning, page) = match (snippets.get(id.as_str()), pdf, in_note) {
-                (Some(s), _, _) => ((*s).to_owned(), false, None),
-                (None, Some(h), _) if !h.meaning => (h.snippet.clone(), false, Some(h.page)),
-                (None, _, Some(b)) => {
-                    let text = self.store.chunk_text(&id, model, b.1)?.unwrap_or_default();
-                    (excerpt(&text), true, None)
+            let in_note = best.iter().find(|b| b.0 == id).map(|b| &b.1);
+            let (snippet, meaning, page, image) = match (snippets.get(id.as_str()), pdf, in_note) {
+                (Some(s), _, _) => ((*s).to_owned(), false, None, None),
+                (None, Some(h), _) if !h.meaning => (h.snippet.clone(), false, Some(h.page), None),
+                (None, _, Some(Source::Passage(seq))) => {
+                    let text = self
+                        .store
+                        .chunk_text(&id, qv.model, *seq)?
+                        .unwrap_or_default();
+                    (excerpt(&text), true, None, None)
                 }
-                (None, Some(h), None) => (h.snippet.clone(), true, Some(h.page)),
+                (None, _, Some(Source::Image(image))) => {
+                    // The picture's own name stands for it in the list,
+                    // beside its thumbnail.
+                    let name = self
+                        .store
+                        .attachment(image)
+                        .map(|a| a.name)
+                        .unwrap_or_default();
+                    (excerpt_of(&name), true, None, Some(image.clone()))
+                }
+                (None, Some(h), None) => (h.snippet.clone(), true, Some(h.page), None),
                 (None, None, None) => continue,
             };
             out.push(SearchHit {
@@ -257,6 +302,7 @@ impl Workspace {
                 snippet,
                 meaning,
                 page,
+                image,
             });
         }
         Ok(out)
@@ -329,6 +375,7 @@ mod tests {
             model,
             vector: &q,
             window: e.score_window(),
+            images: None,
         };
         ws.search_hybrid(query, Some(qv)).unwrap();
     }

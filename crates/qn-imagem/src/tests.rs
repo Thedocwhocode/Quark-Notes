@@ -53,6 +53,23 @@ fn small(raw: &[u8]) -> Vec<u8> {
 }
 
 #[test]
+fn a_filled_image_is_one_colour_and_keeps_to_the_ceiling() {
+    let image = Image::filled(3, 2, [1, 2, 3]).unwrap();
+    assert_eq!(
+        (image.width(), image.height(), image.has_alpha()),
+        (3, 2, false)
+    );
+    assert_eq!(
+        decode(&encode(&image).unwrap()).unwrap().pixels(),
+        [1, 2, 3].repeat(6)
+    );
+    assert!(Image::filled(MAX_SIDE + 1, 1, [0, 0, 0]).is_none());
+    // Refused before any pixel is set aside, however large the sides.
+    assert!(Image::filled(u32::MAX, u32::MAX, [0, 0, 0]).is_none());
+    assert!(Image::filled(0, 4, [0, 0, 0]).is_none());
+}
+
+#[test]
 fn round_trip_keeps_the_pixels() {
     for (w, h, alpha) in [(1, 1, false), (3, 5, true), (17, 2, false), (64, 33, true)] {
         let image = gradient(w, h, alpha);

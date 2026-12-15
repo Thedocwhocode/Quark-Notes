@@ -11,6 +11,12 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.10.10: la búsqueda encuentra notas por sus imágenes
+
+- **La búsqueda encuentra notas por sus imágenes.** Con EmbeddingGemma 2, la ventana "Búsqueda por significado" gana la sección **Imágenes de las notas**. Tras descargar el lector de imágenes (555 MB, unos 0,6 GB más de memoria), buscar "gráfico de barras" encuentra la nota que tiene ese gráfico adjunto, aunque su texto no lo mencione. En los resultados, la nota muestra la miniatura de la imagen, su nombre y "en la imagen". Como un bibliotecario que, además de leer los títulos, mira las figuras de los libros.
+- **Todo queda en tu computadora.** El lector funciona en el mismo servidor local que el modelo de texto y recibe solo la copia limpia de la imagen, nunca una dirección de internet. Lo que genera queda dentro de la bóveda cifrada y desaparece cuando se borra la imagen. Nada cambia en Sync.
+- **Se enciende y se apaga.** Puedes desactivar la lectura de imágenes o borrar el lector sin perder el modelo de texto. Un lector que no pasa la verificación queda fuera, y la búsqueda sigue solo con el texto, con un aviso en la ventana.
+
 ### v0.10.9: imágenes adjuntas a las notas
 
 - **Imágenes adjuntas a las notas.** Las notas de texto ganan el botón **Adjuntar imagen**, junto a "Adjuntar PDF". Acepta fotos y figuras en PNG, JPEG, WebP, GIF, BMP, AVIF y HEIC (este último donde el sistema sabe abrirlo). La lista de adjuntos muestra una miniatura de cada imagen, y "Guardar copia" graba un archivo `.png` en la carpeta Descargas. Es el primer paso para que la búsqueda encuentre figuras por su significado, que llega en la próxima parte.

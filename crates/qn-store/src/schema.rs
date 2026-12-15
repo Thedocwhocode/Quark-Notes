@@ -358,6 +358,16 @@ const MIGRATIONS: &[&str] = &[
     CREATE TRIGGER pdf_passages_out AFTER DELETE ON pdf_passages BEGIN
         INSERT INTO pdf_fts (pdf_fts, rowid, text) VALUES ('delete', old.id, old.text);
     END",
+    // 19: the images' vectors for the search by meaning (phase 20,
+    // deliverable 3c), one per image and model, gone with the image. An
+    // image is marked done in `attachment_indexed` as a PDF is; a picture
+    // that would not read is done with no row here.
+    "CREATE TABLE image_vectors (
+        attachment_id TEXT NOT NULL REFERENCES attachments(id) ON DELETE CASCADE,
+        model TEXT NOT NULL,
+        vec BLOB NOT NULL,
+        PRIMARY KEY (attachment_id, model)
+    )",
 ];
 
 /// Runs the migrations this database has not had yet, each with its version bump in one

@@ -123,6 +123,22 @@ impl Image {
             })
     }
 
+    /// Uma imagem toda de uma cor, sem transparência: a amostra que os
+    /// testes da busca por imagens desenham, ou `None` se um lado passar
+    /// do teto.
+    pub fn filled(width: u32, height: u32, rgb: [u8; 3]) -> Option<Self> {
+        // Os lados são conferidos antes de reservar os pixels: um lado
+        // enorme não pode pedir memória que não cabe.
+        let header = Header {
+            width,
+            height,
+            channels: 3,
+        };
+        header.check().ok()?;
+        let count = width as usize * height as usize;
+        Self::new(width, height, false, rgb.repeat(count))
+    }
+
     /// Largura em pixels.
     pub fn width(&self) -> u32 {
         self.width

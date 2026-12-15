@@ -116,6 +116,8 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   const [byMeaning, setByMeaning] = useState<Record<string, boolean>>({});
   // The page of the note's PDF a search snippet comes from.
   const [pdfPages, setPdfPages] = useState<Record<string, number>>({});
+  // The note's image a search matched by meaning (attachment id).
+  const [imageHits, setImageHits] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState<string | null>(null);
   // The library view: a table of the place's articles in place of the
   // editor. It is for a folder, the notes outside folders or all notes,
@@ -273,6 +275,11 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
                 hits.flatMap((h) => (h.page ? [[h.note.id, h.page]] : [])),
               ),
             );
+            setImageHits(
+              Object.fromEntries(
+                hits.flatMap((h) => (h.image ? [[h.note.id, h.image]] : [])),
+              ),
+            );
           });
         }
         const list =
@@ -287,6 +294,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           setSnippets({});
           setByMeaning({});
           setPdfPages({});
+          setImageHits({});
           setNotes(list);
           listedRef.current = list;
         });
@@ -911,6 +919,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         snippets={snippets}
         byMeaning={byMeaning}
         pdfPages={pdfPages}
+        images={imageHits}
         selectedId={selected}
         folders={folders}
         inTrash={place.kind === "trash"}

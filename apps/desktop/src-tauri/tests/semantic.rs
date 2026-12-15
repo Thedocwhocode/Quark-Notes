@@ -517,3 +517,149 @@ fn deleting_the_model_keeps_the_other_one_on_disk() {
         assert_eq!(dir(m).exists(), m != chosen, "{m:?}");
     }
 }
+
+#[test]
+fn the_images_are_read_after_the_notes_and_before_the_pdfs_and_found_by_meaning() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let n = b.create_note(None, "doc").unwrap();
+    b.set_note_text(&n.id, "Figuras\nanexos da aula").unwrap();
+    let pdf = pages_pdf(&["Resumo do ensaio"]);
+    b.attach_pdf(&n.id, "artigo.pdf", &pdf).unwrap();
+    b.attach_image(
+        &n.id,
+        "grafico.png",
+        &qn_imagem::encode(&qn_imagem::Image::filled(2, 2, [240, 20, 20]).unwrap()).unwrap(),
+    )
+    .unwrap();
+    let red = b
+        .attachments(&n.id)
+        .unwrap()
+        .into_iter()
+        .find(|a| a.mime == "image/png")
+        .unwrap();
+
+    // A model that does not read images leaves them out.
+    b.use_embedder(Arc::new(HashEmbedder::default()));
+    let st = b.semantic_status().unwrap();
+    assert!(!st.images.ready);
+    assert_eq!((st.images.indexed, st.images.total), (0, 0));
+    while b.index_step().unwrap() > 0 {}
+    assert!(b.search("vermelho").unwrap().is_empty());
+
+    // One that reads them: the note was done, so the image comes next and
+    // then nothing waits (the PDF was read already).
+    b.use_embedder(Arc::new(HashEmbedder::default().with_images()));
+    let st = b.semantic_status().unwrap();
+    assert!(st.images.ready);
+    assert_eq!((st.images.indexed, st.images.total), (0, 1));
+    assert_eq!(b.index_step().unwrap(), 1);
+    let st = b.semantic_status().unwrap();
+    assert_eq!((st.images.indexed, st.images.total), (1, 1));
+    assert_eq!(b.index_step().unwrap(), 0);
+
+    let hits = b.search("vermelho").unwrap();
+    assert_eq!(hits[0].note.id, n.id);
+    assert_eq!(hits[0].image.as_deref(), Some(red.id.as_str()));
+    assert_eq!(hits[0].snippet, "grafico.png");
+    assert!(hits[0].meaning);
+}
+
+#[test]
+fn the_image_reader_cannot_be_turned_on_before_it_is_downloaded() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let st = b.semantic_status().unwrap();
+    assert!(!st.images.installed && !st.images.enabled);
+    assert!(st.images.download_bytes > 500_000_000);
+    let e = b.semantic_images_enable(true).unwrap_err();
+    assert_eq!(e.code, "semantic_images_not_installed");
+    assert!(!b.semantic_status().unwrap().images.enabled);
+    // Off, with nothing on disk, is quiet; so is deleting what is not there.
+    b.semantic_images_enable(false).unwrap();
+    b.semantic_images_remove().unwrap();
+}
+
+/// Refuses every picture; reads text like the hashing stand-in, or
+/// nothing at all when `.1` is false (a model that is down).
+struct BlindToPictures(HashEmbedder, bool);
+
+impl qn_semantic::Embedder for BlindToPictures {
+    fn model_id(&self) -> &str {
+        self.0.model_id()
+    }
+    fn dim(&self) -> usize {
+        self.0.dim()
+    }
+    fn embed_passages(&self, texts: &[String]) -> qn_semantic::Result<Vec<Vec<f32>>> {
+        self.0.embed_passages(texts)
+    }
+    fn embed_query(&self, query: &str) -> qn_semantic::Result<Vec<f32>> {
+        if !self.1 {
+            return Err(qn_semantic::SemanticError::Model("fora do ar".into()));
+        }
+        self.0.embed_query(query)
+    }
+    fn image_model_id(&self) -> Option<&str> {
+        Some("cego")
+    }
+    fn embed_images(&self, _: &[Vec<u8>]) -> qn_semantic::Result<Vec<Vec<f32>>> {
+        Err(qn_semantic::SemanticError::Model("recusou a imagem".into()))
+    }
+}
+
+#[test]
+fn a_picture_the_model_fails_on_is_set_aside_and_the_pdfs_go_on() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let n = b.create_note(None, "doc").unwrap();
+    b.set_note_text(&n.id, "Artigo\nnotas").unwrap();
+    b.attach_image(
+        &n.id,
+        "foto.png",
+        &qn_imagem::encode(&qn_imagem::Image::filled(2, 2, [10, 200, 10]).unwrap()).unwrap(),
+    )
+    .unwrap();
+    let pdf = pages_pdf(&["O lactato serico caiu"]);
+    b.attach_pdf(&n.id, "artigo.pdf", &pdf).unwrap();
+
+    // A model that is down: the picture is not set aside, it waits for
+    // the model like the rest (the note and the PDF were read by words).
+    b.use_embedder(Arc::new(BlindToPictures(HashEmbedder::default(), false)));
+    assert_eq!(b.index_step().unwrap(), 1, "the note");
+    assert!(b.index_step().is_err());
+    assert!(b.index_step().is_err(), "the same picture again");
+    assert_eq!(b.semantic_status().unwrap().images.set_aside, 0);
+
+    b.use_embedder(Arc::new(BlindToPictures(HashEmbedder::default(), true)));
+    let e = b.index_step().unwrap_err();
+    assert_eq!(e.code, "semantic_model_failed");
+    // The picture waits for the next start; the PDF is read meanwhile.
+    while b.index_step().unwrap() > 0 {}
+    let st = b.semantic_status().unwrap();
+    assert_eq!(
+        (
+            st.pdf_indexed,
+            st.images.indexed,
+            st.images.total,
+            st.images.set_aside
+        ),
+        (1, 0, 1, 1)
+    );
+
+    // Its note goes to the trash and another picture arrives: that one is
+    // being read, not set aside, so the dialog shows its stage.
+    let other = b.create_note(None, "doc").unwrap();
+    b.attach_image(
+        &other.id,
+        "nova.png",
+        &qn_imagem::encode(&qn_imagem::Image::filled(2, 2, [10, 10, 200]).unwrap()).unwrap(),
+    )
+    .unwrap();
+    b.trash_note(&n.id).unwrap();
+    let st = b.semantic_status().unwrap();
+    assert_eq!(
+        (st.images.indexed, st.images.total, st.images.set_aside),
+        (0, 1, 0)
+    );
+}

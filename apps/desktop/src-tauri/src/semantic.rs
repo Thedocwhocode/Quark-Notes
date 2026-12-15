@@ -12,6 +12,11 @@
 //! model keeps its own vectors in the vault, so switching models re-indexes
 //! in the background and switching back finds the old vectors waiting
 //! (except for notes edited since, which that model reads again).
+//!
+//! EmbeddingGemma 2 can also read the notes' images (phase 20,
+//! deliverable 3c), once the person downloads its projector and turns
+//! images on: the same server then starts with it, and the indexer reads
+//! each picture once after the notes and before the PDFs.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -23,9 +28,10 @@ use qn_ask::embedder::{Gate, LlamaEmbedder};
 use qn_ask::hardware;
 use qn_ask::sidecar::ServerConfig;
 use qn_core::{PdfHit, QueryVector, Related, SearchHit};
-use qn_semantic::model::{E5_SMALL, EMBEDDING_GEMMA_2, ModelSpec};
+use qn_semantic::model::{E5_SMALL, EMBEDDING_GEMMA_2, EMBEDDING_GEMMA_2_IMAGES, ModelSpec};
 use qn_semantic::{E5Embedder, Embedder};
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 use crate::backend::{Backend, CmdResult, user_error};
 use crate::msg::Msg;
@@ -72,6 +78,8 @@ const SETTINGS_FILE: &str = "busca-semantica.json";
 const BATCH: u32 = 16;
 /// PDFs read per batch: one, since a PDF can have hundreds of passages.
 const PDF_BATCH: u32 = 1;
+/// Images read per batch: each takes seconds on a slow computer.
+const IMAGE_BATCH: u32 = 2;
 /// Notes the library's search inside the PDFs brings by meaning.
 const PDF_HITS: usize = 50;
 
@@ -110,6 +118,14 @@ pub struct SemanticState {
     /// the passages they had and are left out until the next start, so a
     /// file that always kills the reader does not hold up the others.
     pdf_unread: HashSet<String>,
+    /// Whether the person wants EmbeddingGemma 2 to read the images too.
+    images: bool,
+    /// (bytes done, bytes total) while the image projector downloads.
+    images_downloading: Option<(u64, u64)>,
+    /// Images the model failed on since the app started, left out until
+    /// the next start like the PDFs above, so one picture the server
+    /// refuses does not hold up the PDFs behind it.
+    image_unread: HashSet<String>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -118,6 +134,10 @@ struct Settings {
     /// Missing in files written before phase 20: see [`Backend::saved_model`].
     #[serde(default)]
     model: Option<SemanticModel>,
+    /// Whether EmbeddingGemma 2 reads the images too (deliverable 3c);
+    /// off in files written before it.
+    #[serde(default)]
+    images: bool,
 }
 
 /// One model as the dialog lists it.
@@ -127,6 +147,28 @@ pub struct ModelChoice {
     pub installed: bool,
     pub runs_here: bool,
     pub download_bytes: u64,
+}
+
+/// The images in the search by meaning, as the dialog shows them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ImageStatus {
+    /// EmbeddingGemma 2 runs here, so its projector can too.
+    pub available: bool,
+    /// The projector is on disk.
+    pub installed: bool,
+    /// The person turned images on.
+    pub enabled: bool,
+    /// The model loaded reads images now.
+    pub ready: bool,
+    pub download_bytes: u64,
+    /// (bytes done, bytes total) while the projector downloads.
+    pub downloading: Option<(u64, u64)>,
+    /// Images read for the model loaded, and images to read.
+    pub indexed: u64,
+    pub total: u64,
+    /// Images the model failed on, set aside until the next start: they
+    /// count in `total` but are not being read now.
+    pub set_aside: u64,
 }
 
 /// What the "Busca por sentido" dialog shows.
@@ -148,6 +190,7 @@ pub struct SemanticStatus {
     pub pdf_indexed: u64,
     pub pdf_total: u64,
     pub download_bytes: u64,
+    pub images: ImageStatus,
     pub error: Option<Msg>,
 }
 
@@ -204,13 +247,15 @@ impl Backend {
         (st.model, st.enabled())
     }
 
-    /// Writes whether semantic search is on, and with which model, beside the models.
+    /// Writes whether semantic search is on, with which model and whether
+    /// it reads images, beside the models.
     fn save_settings(&self) -> CmdResult<()> {
         let root = self.models_root();
         let (model, enabled) = self.choice();
         let settings = Settings {
             enabled,
             model: Some(model),
+            images: self.semantic_state().images,
         };
         let bytes = serde_json::to_vec(&settings).map_err(Msg::internal)?;
         std::fs::create_dir_all(&root)
@@ -269,6 +314,7 @@ impl Backend {
             let mut st = self.semantic_state();
             st.set_enabled(settings.enabled);
             st.model = model;
+            st.images = settings.images;
         }
         if settings.enabled && model.spec().is_installed(&self.model_dir(model)) {
             self.load_model();
@@ -362,7 +408,32 @@ impl Backend {
                 let file = dir.join(spec.files[0].name);
                 let cfg = ServerConfig::for_embeddings(exe, file, threads);
                 let gate = self.gemma_gate(generation);
-                Ok(Arc::new(LlamaEmbedder::new(cfg, spec.id, spec.dim, gate)))
+                Ok(match self.projector(&dir) {
+                    Some(proj) => Arc::new(
+                        LlamaEmbedder::new(cfg.with_mmproj(proj), spec.id, spec.dim, gate)
+                            .with_images(EMBEDDING_GEMMA_2_IMAGES.id),
+                    ),
+                    None => Arc::new(LlamaEmbedder::new(cfg, spec.id, spec.dim, gate)),
+                })
+            }
+        }
+    }
+
+    /// The image projector in `dir`, when the person turned images on and
+    /// it is there and matches its pinned SHA-256. A projector that fails
+    /// the check is left out and said in the dialog: the text search goes
+    /// on without the pictures instead of stopping for them.
+    fn projector(&self, dir: &Path) -> Option<PathBuf> {
+        let spec = EMBEDDING_GEMMA_2_IMAGES;
+        if !self.semantic_state().images || !spec.is_installed(dir) {
+            return None;
+        }
+        match spec.verify(dir) {
+            Ok(()) => Some(dir.join(spec.files[0].name)),
+            Err(e) => {
+                self.semantic_state().error =
+                    Some(Msg::new("semantic_images_load_failed").with("detail", e));
+                None
             }
         }
     }
@@ -475,13 +546,17 @@ impl Backend {
         }
     }
 
-    /// Indexes one batch of notes, or, once every note is done, one PDF.
-    /// Returns how many it looked at; 0 means nothing to do (or semantic
-    /// search is off, or the vault is locked). The notes come first: they
-    /// are what the person writes and searches most.
+    /// Indexes one batch of notes, or, once every note is done, a few
+    /// images, or, once those are done too, one PDF. Returns how many it
+    /// looked at; 0 means nothing to do (or semantic search is off, or the
+    /// vault is locked). The notes come first: they are what the person
+    /// writes and searches most; a picture takes seconds, a PDF minutes.
     pub fn index_step(&self) -> CmdResult<usize> {
         match self.index_notes_step()? {
-            0 => self.index_pdfs_step(),
+            0 => match self.index_images_step()? {
+                0 => self.index_pdfs_step(),
+                n => Ok(n),
+            },
             n => Ok(n),
         }
     }
@@ -514,6 +589,93 @@ impl Backend {
         Ok(jobs.len())
     }
 
+    /// Makes the vectors of the next images, when the model reads them.
+    /// The vault is held only to take a picture out and to store its
+    /// vector. A picture that no longer opens is done with no vector; one
+    /// the model failed on (while it still reads text) is left out until
+    /// the next start and the failure is reported, so the PDFs behind it
+    /// are not held up.
+    fn index_images_step(&self) -> CmdResult<usize> {
+        let Some(e) = self.embedder() else {
+            return Ok(0);
+        };
+        let Some(model) = e.image_model_id().map(str::to_owned) else {
+            return Ok(0);
+        };
+        let unread = self.semantic_state().image_unread.clone();
+        let Some(ids) = self.next_to_read(&unread, IMAGE_BATCH, |ws, n| {
+            ws.image_semantic_pending(&model, n)
+        })?
+        else {
+            return Ok(0);
+        };
+        for id in &ids {
+            let Some(bytes) = self.file_to_read(id)? else {
+                return Ok(0);
+            };
+            // The vault is not held here: this is the slow part.
+            let vector = match bytes {
+                None => None,
+                Some(b) => match e.embed_images(std::slice::from_ref(&*b)) {
+                    Ok(mut v) => v.pop(),
+                    Err(_) if !self.still_in_use(&e) => return Ok(0),
+                    Err(err) => {
+                        // A model that still reads a word failed on this
+                        // picture alone, which waits for the next start; one
+                        // that does not is down, and every picture waits
+                        // for it instead of being set aside one by one.
+                        if e.embed_query("imagem").is_ok() {
+                            self.semantic_state().image_unread.insert(id.clone());
+                        }
+                        return Err(model_failed(err));
+                    }
+                },
+            };
+            let mut guard = self.lock_ws();
+            let Some(ws) = guard.as_mut() else {
+                return Ok(0);
+            };
+            ws.image_semantic_save(&model, id, vector)
+                .map_err(user_error)?;
+        }
+        Ok(ids.len())
+    }
+
+    /// The next `batch` files that `pending` lists for the indexer, leaving
+    /// out the ones in `unread` (those the model or the reader failed on
+    /// since the app started); `None` when the vault is locked. More are
+    /// asked for than the batch so that the failed ones do not fill it.
+    fn next_to_read(
+        &self,
+        unread: &HashSet<String>,
+        batch: u32,
+        pending: impl FnOnce(&qn_core::Workspace, u32) -> qn_core::Result<Vec<String>>,
+    ) -> CmdResult<Option<Vec<String>>> {
+        let guard = self.lock_ws();
+        let Some(ws) = guard.as_ref() else {
+            return Ok(None);
+        };
+        let wanted = batch.saturating_add(u32::try_from(unread.len()).unwrap_or(u32::MAX));
+        let ids = pending(ws, wanted).map_err(user_error)?;
+        Ok(Some(
+            ids.into_iter()
+                .filter(|id| !unread.contains(id))
+                .take(batch as usize)
+                .collect(),
+        ))
+    }
+
+    /// File `id` taken out of the vault for the indexer: `None` when the
+    /// vault is locked, `Some(None)` when the file no longer opens. The
+    /// vault is let go before the slow part starts.
+    fn file_to_read(&self, id: &str) -> CmdResult<Option<Option<Zeroizing<Vec<u8>>>>> {
+        let guard = self.lock_ws();
+        let Some(ws) = guard.as_ref() else {
+            return Ok(None);
+        };
+        ws.attachment_for_index(id).map(Some).map_err(user_error)
+    }
+
     /// Reads, cuts and indexes the next PDFs. The vault is held only to
     /// take a file out and to store its vectors; reading the text and
     /// making the vectors run with it let go.
@@ -522,26 +684,15 @@ impl Backend {
             return Ok(0);
         };
         let unread = self.semantic_state().pdf_unread.clone();
-        let ids: Vec<String> = {
-            let guard = self.lock_ws();
-            let Some(ws) = guard.as_ref() else {
-                return Ok(0);
-            };
-            let wanted = PDF_BATCH.saturating_add(u32::try_from(unread.len()).unwrap_or(u32::MAX));
-            ws.pdf_semantic_pending(e.model_id(), wanted)
-                .map_err(user_error)?
-                .into_iter()
-                .filter(|id| !unread.contains(id))
-                .take(PDF_BATCH as usize)
-                .collect()
+        let Some(ids) = self.next_to_read(&unread, PDF_BATCH, |ws, n| {
+            ws.pdf_semantic_pending(e.model_id(), n)
+        })?
+        else {
+            return Ok(0);
         };
         for id in &ids {
-            let bytes = {
-                let guard = self.lock_ws();
-                let Some(ws) = guard.as_ref() else {
-                    return Ok(0);
-                };
-                ws.pdf_for_index(id).map_err(user_error)?
+            let Some(bytes) = self.file_to_read(id)? else {
+                return Ok(0);
             };
             // A file that no longer opens is saved with no passages; one the
             // reader failed on keeps what it had and waits for the next start.
@@ -575,14 +726,10 @@ impl Backend {
         let e = self.embedder();
         let qv = query_vector(e.as_ref(), query);
         self.with(|ws| {
-            let meaning = match (&e, &qv) {
-                (Some(e), Some(v)) => Some(QueryVector {
-                    model: e.model_id(),
-                    vector: v,
-                    window: e.score_window(),
-                }),
-                _ => None,
-            };
+            let meaning = e
+                .as_ref()
+                .zip(qv.as_deref())
+                .map(|(e, v)| QueryVector::of(e.as_ref(), v));
             ws.search_pdfs(query, meaning, PDF_HITS)
         })
     }
@@ -603,19 +750,13 @@ impl Backend {
         self.with(|ws| ws.dismiss_related(id, other))
     }
 
-    /// The search bar: words, and meaning too when the model is ready.
+    /// The search bar: words, and meaning too when the model is ready
+    /// (the notes' images included, when the model reads them).
     pub fn search(&self, query: &str) -> CmdResult<Vec<SearchHit>> {
         let e = self.embedder();
         let qv = query_vector(e.as_ref(), query);
         self.with(|ws| match (&e, &qv) {
-            (Some(e), Some(v)) => ws.search_hybrid(
-                query,
-                Some(QueryVector {
-                    model: e.model_id(),
-                    vector: v,
-                    window: e.score_window(),
-                }),
-            ),
+            (Some(e), Some(v)) => ws.search_hybrid(query, Some(QueryVector::of(e.as_ref(), v))),
             _ => ws.search(query),
         })
     }
@@ -632,17 +773,35 @@ impl Backend {
                 download_bytes: m.spec().bytes(),
             })
             .collect();
-        let ((indexed, total), (pdf_indexed, pdf_total)) = {
-            let model = self.embedder().map(|e| e.model_id().to_owned());
+        let e = self.embedder();
+        let reads_images = e.as_ref().is_some_and(|e| e.image_model_id().is_some());
+        let unread: Vec<String> = self.semantic_state().image_unread.iter().cloned().collect();
+        let ((indexed, total), (pdf_indexed, pdf_total), (image_indexed, image_total, set_aside)) = {
             let guard = self.lock_ws();
-            match (guard.as_ref(), model) {
-                (Some(ws), Some(m)) => (
-                    ws.semantic_progress(&m).map_err(user_error)?,
-                    ws.pdf_semantic_progress(&m).map_err(user_error)?,
+            match (guard.as_ref(), &e) {
+                (Some(ws), Some(e)) => (
+                    ws.semantic_progress(e.model_id()).map_err(user_error)?,
+                    ws.pdf_semantic_progress(e.model_id()).map_err(user_error)?,
+                    match e.image_model_id() {
+                        Some(m) => {
+                            let (done, all) = ws.image_semantic_progress(m).map_err(user_error)?;
+                            // Only the set-aside images that still wait count:
+                            // one sent to the trash or erased meanwhile does
+                            // not stand in for another that is being read.
+                            let ids: Vec<&str> = unread.iter().map(String::as_str).collect();
+                            let aside = ws
+                                .image_semantic_pending_among(m, &ids)
+                                .map_err(user_error)?;
+                            (done, all, aside)
+                        }
+                        None => (0, 0, 0),
+                    },
                 ),
-                _ => ((0, 0), (0, 0)),
+                _ => ((0, 0), (0, 0), (0, 0, 0)),
             }
         };
+        let images_installed =
+            EMBEDDING_GEMMA_2_IMAGES.is_installed(&self.model_dir(SemanticModel::Gemma));
         let st = self.semantic_state();
         let chosen = models
             .iter()
@@ -662,6 +821,17 @@ impl Backend {
             total,
             pdf_indexed,
             pdf_total,
+            images: ImageStatus {
+                available: SemanticModel::Gemma.runs_here(),
+                installed: images_installed,
+                enabled: st.images,
+                ready: st.enabled() && reads_images,
+                download_bytes: EMBEDDING_GEMMA_2_IMAGES.bytes(),
+                downloading: st.images_downloading,
+                indexed: image_indexed,
+                total: image_total,
+                set_aside,
+            },
             error: st.error.clone(),
         })
     }
@@ -793,22 +963,114 @@ impl Backend {
     }
 
     /// Turns semantic search off and deletes the files of the chosen
-    /// model, the one the dialog shows; the other model, if it is on disk
-    /// too, stays there. The vectors stay in the vault, so turning it back
-    /// on with the same model does not index everything again.
+    /// model, the one the dialog shows (with EmbeddingGemma 2, its image
+    /// projector too, which lives in its folder); the other model, if it
+    /// is on disk too, stays there. The vectors stay in the vault, so
+    /// turning it back on with the same model does not index everything
+    /// again.
     pub fn semantic_remove(&self) -> CmdResult<()> {
         let model = {
             let mut st = self.semantic_state();
             st.set_enabled(false);
             Self::drop_model(&mut st);
+            if st.model == SemanticModel::Gemma {
+                st.images = false;
+            }
             st.model
         };
         let saved = self.save_settings();
-        match std::fs::remove_dir_all(self.model_dir(model)) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(Msg::new("semantic_model_delete_failed").with("detail", e)),
+        gone(std::fs::remove_dir_all(self.model_dir(model)))?;
+        saved
+    }
+}
+
+impl Backend {
+    /// Lets go of the model loaded and loads it again, when search is on:
+    /// how turning images on or off takes effect, since the projector is
+    /// given to the server when it starts. The old server stops before
+    /// this returns and can never start again (see `drop_model`).
+    fn reload_model(self: &Arc<Self>) {
+        let enabled = {
+            let mut st = self.semantic_state();
+            Self::drop_model(&mut st);
+            st.error = None;
+            st.enabled()
+        };
+        if enabled {
+            self.load_model();
+            self.start_worker();
         }
+    }
+
+    /// Turns the reading of images on or off. On needs the projector on
+    /// disk; with EmbeddingGemma 2 loaded, its server starts again with or
+    /// without it. The vectors stay in the vault either way.
+    pub fn semantic_images_enable(self: &Arc<Self>, on: bool) -> CmdResult<()> {
+        if on && !EMBEDDING_GEMMA_2_IMAGES.is_installed(&self.model_dir(SemanticModel::Gemma)) {
+            return Err(Msg::new("semantic_images_not_installed"));
+        }
+        let reload = {
+            let mut st = self.semantic_state();
+            let changed = st.images != on;
+            st.images = on;
+            // Saved "on" with the projector missing at the start loads a
+            // model that reads text only; once the projector is back, that
+            // model starts again with it even though the choice is the same.
+            let blind = on
+                && st
+                    .embedder
+                    .as_ref()
+                    .is_some_and(|e| e.image_model_id().is_none());
+            (changed || blind) && st.model == SemanticModel::Gemma
+        };
+        let saved = self.save_settings();
+        if reload {
+            self.reload_model();
+        }
+        saved
+    }
+
+    /// Downloads EmbeddingGemma 2's image projector in the background,
+    /// checks it against its pinned SHA-256, then turns images on.
+    pub fn semantic_images_download(self: &Arc<Self>) -> CmdResult<()> {
+        if !SemanticModel::Gemma.runs_here() {
+            return Err(Msg::new("semantic_model_unavailable"));
+        }
+        let spec = EMBEDDING_GEMMA_2_IMAGES;
+        {
+            let mut st = self.semantic_state();
+            if st.images_downloading.is_some() {
+                return Ok(());
+            }
+            st.images_downloading = Some((0, spec.bytes()));
+            st.error = None;
+        }
+        let b = Arc::clone(self);
+        std::thread::spawn(move || {
+            let dir = b.model_dir(SemanticModel::Gemma);
+            let result = qn_semantic::model::download(&spec, &dir, |done, total| {
+                b.semantic_state().images_downloading = Some((done, total));
+            });
+            b.semantic_state().images_downloading = None;
+            let turned_on = match result {
+                Ok(()) => b.semantic_images_enable(true),
+                Err(e) => Err(Msg::new("download_failed").because(download_cause(e))),
+            };
+            if let Err(e) = turned_on {
+                b.semantic_state().error = Some(e);
+            }
+        });
+        Ok(())
+    }
+
+    /// Turns images off and deletes the projector; EmbeddingGemma 2 itself
+    /// stays. The images' vectors stay in the vault for a later return.
+    pub fn semantic_images_remove(self: &Arc<Self>) -> CmdResult<()> {
+        let saved = self.semantic_images_enable(false);
+        let file = self
+            .model_dir(SemanticModel::Gemma)
+            .join(EMBEDDING_GEMMA_2_IMAGES.files[0].name);
+        gone(std::fs::remove_file(file))?;
         saved
     }
 }
@@ -833,6 +1095,16 @@ fn query_vector(e: Option<&Arc<dyn Embedder>>, query: &str) -> Option<Vec<f32>> 
         return None;
     }
     e.embed_query(query).ok()
+}
+
+/// A model's file or folder deleted, or already gone; any other failure
+/// is said in the dialog's words.
+fn gone(removed: std::io::Result<()>) -> CmdResult<()> {
+    match removed {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(Msg::new("semantic_model_delete_failed").with("detail", e)),
+    }
 }
 
 /// The error the indexer keeps when the model fails on a text.
