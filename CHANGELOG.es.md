@@ -14,6 +14,8 @@ Volver al [README](README.es.md).
 ### v0.10.6: las preguntas vuelven a encontrar sus notas por las palabras
 
 - **"Pregunta a tus notas" encontraba menos notas por las palabras de la pregunta.** Para elegir las notas que responden una pregunta, el app busca de dos maneras: por el sentido y por las palabras. La búsqueda por palabras exigía que la nota tuviera todas las palabras de la pregunta, como hace la barra de búsqueda; una pregunta entera casi nunca lo cumple. "¿Cuántos huevos lleva la masa del pastel?" trae palabras que la receta no usa, así que la receta no aparecía por ese camino, solo cuando la búsqueda por sentido la hallaba. Ahora basta que la nota tenga algunas de las palabras de tres letras o más, y salen primero las que tienen más (y las más raras). La barra de búsqueda sigue exigiendo todas. Es el bibliotecario que antes solo entregaba el libro si tenía cada palabra que dijiste; ahora trae los libros que tienen "huevos" y "pastel" y pone encima el que tiene las dos.
+- **El fragmento correcto también sin acento.** Una pregunta con "cafe" ya encontraba la nota con "café" (el índice lee las palabras sin acento), pero al elegir el fragmento de esa nota para el modelo el app comparaba con acento y podía enviar cualquier fragmento. Ahora el elegido es el que tiene la palabra, con o sin acento.
+- **La barra de búsqueda pone primero la nota cuyo título tiene la palabra.** El título debía pesar cuatro veces el cuerpo en el orden de los resultados, pero los pesos estaban en la columna equivocada y el título pesaba lo mismo que el cuerpo. Ahora, buscando "cardiología", la nota llamada "Cardiología" sale antes que una que solo repite la palabra en el texto.
 
 ### v0.10.5: exportar notas como sitio web
 

@@ -13,6 +13,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use qn_planner::plain;
 use qn_semantic::{chunk, fusion, knn};
 use serde::Serialize;
 
@@ -40,20 +41,21 @@ pub struct Passage {
     pub text: String,
 }
 
-/// The query's words worth matching: lower case, three letters or more.
+/// The query's words worth matching: lower case and without accents, as
+/// the word index reads them ("cafe" finds "café"), three letters or more.
 fn terms(query: &str) -> Vec<String> {
     let mut seen = HashSet::new();
-    query
+    plain(query)
         .split(|c: char| !c.is_alphanumeric())
-        .map(str::to_lowercase)
-        .filter(|w| w.chars().count() >= 3 && seen.insert(w.clone()))
+        .filter(|w| w.chars().count() >= 3 && seen.insert(w.to_string()))
+        .map(str::to_owned)
         .collect()
 }
 
-/// How many of `terms` the passage contains.
+/// How many of `terms` the passage contains, accents aside as in [`terms`].
 fn overlap(passage: &str, terms: &[String]) -> usize {
-    let lower = passage.to_lowercase();
-    terms.iter().filter(|t| lower.contains(t.as_str())).count()
+    let folded = plain(passage);
+    terms.iter().filter(|t| folded.contains(t.as_str())).count()
 }
 
 /// The map key of one passage: note id and passage number, joined by a

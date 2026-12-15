@@ -113,6 +113,42 @@ fn a_question_finds_its_note_by_words_it_does_not_all_share() {
 }
 
 #[test]
+fn the_passage_is_picked_by_the_question_words_accents_aside() {
+    // "cafe" without the accent finds the note through the index, which
+    // reads words without accents; the passage taken must be the one with
+    // "café", not the first one.
+    let (_d, mut ws) = fresh();
+    let filler: Vec<String> = (0..400).map(|i| format!("palavra{i}")).collect();
+    let text = format!(
+        "Registro\n{} O café aberto fica na esquina. {}",
+        filler[..150].join(" "),
+        filler[150..].join(" ")
+    );
+    let id = note(&mut ws, &text);
+    let p = ws.ask_passages("onde tomo cafe", None).unwrap();
+    assert_eq!(p.len(), 1, "{p:?}");
+    assert_eq!(p[0].note_id, id);
+    assert!(p[0].text.contains("café aberto"), "{p:?}");
+}
+
+#[test]
+fn a_title_with_the_word_ranks_above_a_body_that_repeats_it() {
+    // The title weighs four times the body in the word ranking.
+    let (_d, mut ws) = fresh();
+    let body = note(
+        &mut ws,
+        "Plantão de sexta\nCardiologia cedo, cardiologia à tarde e cardiologia à noite, com outras anotações do plantão.",
+    );
+    let titled = note(
+        &mut ws,
+        "Cardiologia\nAnotações gerais do plantão de sexta, com outras coisas da semana e da equipe toda.",
+    );
+    let hits = ws.search("cardiologia").unwrap();
+    let order: Vec<&str> = hits.iter().map(|h| h.note.id.as_str()).collect();
+    assert_eq!(order, [titled.as_str(), body.as_str()]);
+}
+
+#[test]
 fn nothing_relevant_gives_no_passages() {
     let (_d, mut ws) = fresh();
     note(&mut ws, "Bolo\nReceita de bolo");

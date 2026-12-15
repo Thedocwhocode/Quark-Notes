@@ -38,6 +38,7 @@ pub use pomodoro::{Clock, FocusRecord, Phase, PomodoroError};
 pub use quick::{Issue, QuickTask};
 pub use reminder::Reminder;
 pub use repeat::{Every, Repeat};
+pub use words::plain;
 
 /// Idioma de quem escreve. Decide só duas coisas: a ordem do dia e do mês
 /// numa data com barras (31/12 em português, espanhol e chinês; 12/31 em

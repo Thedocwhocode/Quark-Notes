@@ -2390,6 +2390,8 @@ impl Store {
 
     /// One FTS5 expression over titles and bodies, best first by bm25 (the
     /// title weighs four times the body), notes outside the trash only.
+    /// bm25 takes one weight per column in the table's order, `note_id`
+    /// (not indexed, so its weight is never used) first.
     fn search_fts(&self, fts: &str, limit: u32) -> Result<Vec<(String, String)>> {
         if fts.is_empty() {
             return Ok(Vec::new());
@@ -2400,7 +2402,7 @@ impl Store {
              WHERE notes_fts MATCH ?1 AND n.trashed_at IS NULL AND n.kind IN ",
             note_kinds!(),
             "
-             ORDER BY bm25(notes_fts, 4.0, 1.0) LIMIT ?2"
+             ORDER BY bm25(notes_fts, 0.0, 4.0, 1.0) LIMIT ?2"
         ))?;
         let rows = st.query_map(params![fts, limit], |r| Ok((r.get(0)?, marked(r.get(1)?))))?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
@@ -2774,7 +2776,14 @@ fn fts_terms(query: &str) -> impl Iterator<Item = (usize, String)> + '_ {
         })
         .filter(|parts| !parts.is_empty())
         .map(|parts| {
-            let letters = parts.iter().map(|p| p.chars().count()).sum();
+            // Letters and digits only: an accent typed as its own mark
+            // ("pe\u{301}") stays in the term but is not a letter, so "pé"
+            // counts two either way.
+            let letters = parts
+                .iter()
+                .flat_map(|p| p.chars())
+                .filter(|c| c.is_alphanumeric())
+                .count();
             let term = match parts.as_slice() {
                 [one] => format!("\"{one}\"*"),
                 _ => format!("(\"{}\"* OR \"{}\"*)", parts.join(" "), parts.concat()),
@@ -2855,6 +2864,11 @@ mod tests {
             r#""Quantos"* OR "ovos"* OR "vão"* OR "massa"* OR "bolo"*"#
         );
         assert_eq!(fts_any("e o a de"), "");
+        // "pé" two letters whether its accent is one character or two.
+        assert_eq!(fts_any("pé"), "");
+        assert_eq!(fts_any("pe\u{301}"), "");
+        assert_eq!(fts_any("café"), r#""café"*"#);
+        assert_eq!(fts_any("cafe\u{301}"), "\"cafe\u{301}\"*");
         assert_eq!(
             fts_any("IL-6 no sangue"),
             r#"("IL 6"* OR "IL6"*) OR "sangue"*"#

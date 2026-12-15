@@ -14,6 +14,8 @@ Back to the [README](README.en.md).
 ### v0.10.6: questions find their notes by words again
 
 - **"Ask your notes" found fewer notes by the question's words.** To pick the notes that answer a question, the app looks two ways: by meaning and by words. The word lookup required a note to hold every word of the question, as the search bar does; a whole question almost never does. "How many eggs go in the cake batter?" has words the recipe never uses, so the recipe did not come up that way, only when the meaning lookup found it. Now a note needs only some of the words of three letters or more, and the notes with more of them (and rarer ones) come first. The search bar still needs every word. It is the librarian who used to hand over a book only if it had every word you said; now they bring the books with "eggs" and "cake" and put the one with both on top.
+- **The right passage without accents too.** A question with "cafe" already found the note with "café" (the index reads words without accents), but when picking that note's passage for the model the app compared with accents and could send any passage of it. Now the passage picked is the one with the word, accent or not.
+- **The search bar puts first the note whose title has the word.** The title was meant to weigh four times the body in the order of results, but the weights sat on the wrong column and the title weighed the same as the body. Now, searching "cardiology", the note called "Cardiology" comes before one that only repeats the word inside the text.
 
 ### v0.10.5: export notes as a website
 
