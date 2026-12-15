@@ -1,0 +1,165 @@
+name: medicao
+
+# Phase 20, deliverable 1 (docs/PLANO-DE-MATURIDADE.md): before Gemma 4 E4B
+# can become the default model of "Pergunte às notas", it is measured
+# against Qwen3-4B (the default for 8 GB today) and Gemma 4 E2B (the light
+# option) on the same 50 questions in Portuguese over the same 25 notes, on
+# the same runner: 4 CPU cores and 16 GB, the "16 GB machine" of the plan.
+#
+# For each model it writes into the run's summary: how many answers cite
+# the right note, the average time per question, how long the model takes
+# to load, how fast the server reads the prompt and writes the answer, and
+# the most memory the server held. It also prints the commit, date and
+# SHA-256 of each file, which is where the values pinned in
+# crates/qn-ask/src/model.rs come from.
+#
+# It measures and does not judge: a model below 80% still gets its line in
+# the summary. The bar of 80% stays in the "perguntas" job of ci.yml, which
+# every PR runs. A GPU cannot be measured here (the runners have none); the
+# plan's GPU numbers come from a person's machine.
+#
+# Runs by hand (Actions > medicao > Run workflow) and on a PR that touches
+# the models, the evaluation or this measurement.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - crates/qn-ask/src/model.rs
+      - crates/qn-ask/src/sidecar.rs
+      - crates/qn-ask/tests/avaliacao.rs
+      - crates/qn-ask/tests/avaliacao/**
+      - scripts/medir-modelo.sh
+      - scripts/stage-llama.sh
+      - .github/workflows/medicao.yml
+
+permissions:
+  contents: read
+
+# GitHub's "bash" runs with -e and -o pipefail, so a failure inside a pipe
+# (the measurement piped into tee) fails the step.
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: medicao-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  medir:
+    name: medir (${{ matrix.id }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # pinned: the constant in model.rs whose revision and SHA-256 the
+          # file must match; empty for a model the app does not offer yet,
+          # which is fetched at the repository's current commit.
+          - id: qwen3-4b
+            repo: Qwen/Qwen3-4B-GGUF
+            file: Qwen3-4B-Q4_K_M.gguf
+            pinned: LEVE
+          - id: gemma4-e4b
+            repo: ggml-org/gemma-4-E4B-it-GGUF
+            file: gemma-4-E4B-it-Q4_0.gguf
+            pinned: ""
+          - id: gemma4-e2b
+            repo: ggml-org/gemma-4-E2B-it-GGUF
+            file: gemma-4-E2B-it-Q4_0.gguf
+            pinned: ""
+    steps:
+      - name: Room on the runner's disk
+        # SDKs the runner ships and this job never uses: the model files
+        # and the release build need the room.
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ggml-portable
+      - name: Pinned llama.cpp
+        id: llama
+        run: echo "commit=$(grep -oP 'LLAMA_COMMIT="\K[^"]+' scripts/stage-llama.sh)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: apps/desktop/src-tauri/binaries/llama-server-*
+          key: llama-server-${{ steps.llama.outputs.commit }}-cpu-${{ hashFiles('scripts/stage-llama.sh') }}
+      - name: llama-server
+        run: |
+          if ! ls apps/desktop/src-tauri/binaries/llama-server-* >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y ninja-build
+            ./scripts/stage-llama.sh
+          fi
+          exe=$(ls "$PWD"/apps/desktop/src-tauri/binaries/llama-server-*)
+          "$exe" --version 2>&1 | head -3
+          echo "QN_LLAMA_SERVER=$exe" >> "$GITHUB_ENV"
+      - name: Model file
+        env:
+          REPO: ${{ matrix.repo }}
+          FILE: ${{ matrix.file }}
+          PINNED: ${{ matrix.pinned }}
+        run: |
+          if [ -n "$PINNED" ]; then
+            rev=$(grep -A10 "pub const $PINNED" crates/qn-ask/src/model.rs | grep -oP 'revision: "\K[^"]+')
+            sha=$(grep -A10 "pub const $PINNED" crates/qn-ask/src/model.rs | grep -oP 'sha256: "\K[^"]+')
+          else
+            rev=$(curl -fsS --retry 3 "https://huggingface.co/api/models/$REPO" | jq -r '.sha')
+            sha=""
+          fi
+          # A commit is 40 hex digits; anything else from the API stops here
+          # before it reaches a URL or the environment.
+          [[ "$rev" =~ ^[0-9a-f]{40}$ ]] || { echo "commit inesperado: $rev" >&2; exit 1; }
+          # The commit's date, for the rule that a new piece is at least two
+          # weeks old before the app pins it.
+          curl -fsS --retry 3 "https://huggingface.co/api/models/$REPO/revision/$rev" \
+            | jq -r '"repositório \(.id), commit \(.sha), de \(.lastModified), licença \(.cardData.license // "?")"'
+          dir="$RUNNER_TEMP/modelo"
+          mkdir -p "$dir"
+          curl -fsSL --retry 3 -o "$dir/$FILE" "https://huggingface.co/$REPO/resolve/$rev/$FILE"
+          (cd "$dir" && sha256sum "$FILE" && wc -c "$FILE")
+          if [ -n "$sha" ]; then
+            echo "$sha  $dir/$FILE" | sha256sum -c -
+          fi
+          echo "QN_ASK_MODEL=$dir/$FILE" >> "$GITHUB_ENV"
+          echo "QN_REV=$rev" >> "$GITHUB_ENV"
+      - name: Load time, speed and memory
+        run: |
+          ./scripts/medir-modelo.sh "$QN_LLAMA_SERVER" "$QN_ASK_MODEL" | tee medida.txt
+      - name: 50 questions with no network
+        run: |
+          exe=$(cargo test --locked --release -p qn-ask --features llm --test avaliacao --no-run --message-format=json \
+            | jq -r 'select(.reason == "compiler-artifact" and .target.name == "avaliacao" and .executable != null) | .executable')
+          # The test's own bar may fail here: the line it prints before
+          # failing is the measurement, so the exit code is kept apart.
+          set +e
+          sudo unshare --net env QN_AVALIACAO=1 QN_SEM_REDE=1 \
+            QN_LLAMA_SERVER="$QN_LLAMA_SERVER" QN_ASK_MODEL="$QN_ASK_MODEL" \
+            sh -c 'ip link set lo up && exec "$0" --nocapture --test-threads=1' "$exe" 2>&1 | tee avaliacao.txt
+          echo "saída da avaliação: ${PIPESTATUS[0]}"
+          set -e
+          # No "acertos" line means the run never got to the end (the model
+          # did not load, or an answer broke): that is a failure to measure.
+          grep -q '^acertos:' avaliacao.txt
+      - name: Summary
+        env:
+          ID: ${{ matrix.id }}
+          FILE: ${{ matrix.file }}
+        run: |
+          right=$(grep -m1 '^acertos:' avaliacao.txt | sed 's/^acertos: //')
+          # Each question's line ends with "(<seconds> s)".
+          mean=$(grep -oP '^ *\d+\. \S+ .* citou .*\(\K[0-9.]+(?= s\)$)' avaliacao.txt \
+            | awk '{ s += $1; n += 1 } END { if (n) printf "%.1f", s / n; else print "?" }')
+          load=$(grep -m1 '^carga:' medida.txt | sed 's/^carga: //')
+          speed=$(grep -m1 '^velocidade:' medida.txt | sed 's/^velocidade: //')
+          {
+            echo "### $ID"
+            echo
+            echo "| Arquivo | Commit | Acertos | Média por pergunta | Carga | Velocidade (CPU) |"
+            echo "|---|---|---|---|---|---|"
+            echo "| \`$FILE\` | \`$QN_REV\` | $right | $mean s | $load s | $speed |"
+          } >> "$GITHUB_STEP_SUMMARY"
