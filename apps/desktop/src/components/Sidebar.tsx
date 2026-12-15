@@ -46,6 +46,8 @@ export interface SidebarProps {
   /** "Adicionar PDF": an article's PDF on a reference note in the folder. */
   onAddPdf?: (f: Folder) => void;
   onExportReferences?: (f: Folder) => void;
+  /** "Exportar como site": chosen text notes as a static site (phase 19). */
+  onExportSite?: (f: Folder) => void;
   onLock: () => void;
   onChangePassword?: () => void;
   /** Changes the master key, the identity and the 24 words. */
@@ -84,7 +86,7 @@ function SyncIcon({ info }: { info: SyncInfo | null | undefined }) {
 
 /** The left column: search, all notes and the trash, the folder tree with each
  * folder's menu, and the menus for sync, the assistant's tools and the vault's security. */
-export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, onDeleteFolder, onFolderStyle, onImportReferences, onExportReferences, onAddPdf, onLock, onChangePassword, onRotateKeys, onSemantic, onAsk, onVoice, sync, inboxCount = 0, onSync, onInbox, pomodoro = null }: SidebarProps) {
+export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, onDeleteFolder, onFolderStyle, onImportReferences, onExportReferences, onExportSite, onAddPdf, onLock, onChangePassword, onRotateKeys, onSemantic, onAsk, onVoice, sync, inboxCount = 0, onSync, onInbox, pomodoro = null }: SidebarProps) {
   const { t, locale } = useT();
   const tree = useMemo(() => buildTree(folders, locale), [folders, locale]);
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -305,6 +307,16 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
             }}
           >
             {t("sidebar:export_references")}
+          </MenuItem>
+        )}
+        {onExportSite && (
+          <MenuItem
+            onClick={() => {
+              if (menu) onExportSite(menu.folder);
+              setMenu(null);
+            }}
+          >
+            {t("sidebar:export_site")}
           </MenuItem>
         )}
         <MenuItem

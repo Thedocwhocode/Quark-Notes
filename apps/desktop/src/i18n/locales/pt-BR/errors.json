@@ -189,5 +189,6 @@
   "version_no_sync_room": "Com esta versão o manuscrito passaria de {{megabytes}} MB, grande demais para sincronizar. Apague alguma versão para guardar outra.",
   "version_empty": "O manuscrito não tem texto para guardar numa versão.",
   "thesis_failed": "O PDF não pôde ser montado: o compositor parou sem resposta. Tente de novo; se continuar, exporte em Markdown.",
-  "thesis_refused": "O PDF não pôde ser montado: {{detail}}"
+  "thesis_refused": "O PDF não pôde ser montado: {{detail}}",
+  "site_page_error": "A nota “{{title}}” tem um erro e não virou página; o site não foi salvo. Corrija a nota e exporte de novo: {{detail}}"
 }

@@ -1641,33 +1641,52 @@ fn save_export_with(
     } else {
         stem.to_string()
     };
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    // The copy leaves the vault in clear: readable by this user only.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let (path, mut f) = first_free(
+        dir,
+        &stem,
+        &ext,
+        |path| options.open(path),
+        "too many files with this name",
+    )?;
+    if let Err(e) = write(&mut f).and_then(|()| f.sync_all()) {
+        drop(f);
+        let _ = std::fs::remove_file(&path);
+        return Err(Msg::new("export_save_failed").with("detail", e));
+    }
+    Ok(path)
+}
+
+/// The first of `stem` + `ext`, `stem (2)` + `ext`, ... (up to 999) in
+/// `dir` that `create` makes there, with what it made. `create` must fail
+/// with `AlreadyExists` on a name taken, never replace it; any other
+/// failure stops the search. `taken` is the detail when all 999 are taken.
+pub(crate) fn first_free<T>(
+    dir: &Path,
+    stem: &str,
+    ext: &str,
+    mut create: impl FnMut(&Path) -> std::io::Result<T>,
+    taken: &str,
+) -> CmdResult<(PathBuf, T)> {
     for n in 1..=999u32 {
-        let file = if n == 1 {
+        let name = if n == 1 {
             format!("{stem}{ext}")
         } else {
             format!("{stem} ({n}){ext}")
         };
-        let path = dir.join(file);
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        // The copy leaves the vault in clear: readable by this user only.
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        match options.open(&path) {
-            Ok(mut f) => {
-                if let Err(e) = write(&mut f).and_then(|()| f.sync_all()) {
-                    drop(f);
-                    let _ = std::fs::remove_file(&path);
-                    return Err(Msg::new("export_save_failed").with("detail", e));
-                }
-                return Ok(path);
-            }
+        let path = dir.join(name);
+        match create(&path) {
+            Ok(made) => return Ok((path, made)),
             // Taken: the next name is tried at the top of the loop.
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(Msg::new("export_save_failed").with("detail", e)),
         }
     }
-    Err(Msg::new("export_save_failed").with("detail", "too many files with this name"))
+    Err(Msg::new("export_save_failed").with("detail", taken))
 }
 
 /// `name` without folder marks, characters Windows refuses, control
@@ -1773,7 +1792,7 @@ const RUNNABLE: &[&str] = &[
 
 /// Whether Windows takes the name for a device (CON, NUL, COM1 and so on),
 /// whatever follows its first dot and in any case.
-fn windows_device(stem: &str) -> bool {
+pub(crate) fn windows_device(stem: &str) -> bool {
     let base = stem.split('.').next().unwrap_or("").trim_end_matches(' ');
     let upper = base.to_ascii_uppercase();
     if matches!(

@@ -6,6 +6,8 @@ import { listen } from "@tauri-apps/api/event";
 import { isAppMessage, messageText } from "../i18n";
 import { vaultLocks } from "./session";
 import type {
+  SiteFile,
+  SitePage,
   Highlight,
   HighlightMade,
   HighlightRect,
@@ -244,6 +246,13 @@ export const api = {
   /** Saves the export in the Downloads folder; resolves to the file's path. */
   saveReferences: (folder: string | null, format: ReferenceFormat, name: string) =>
     invoke<string>("references_save", { folder, format, name }),
+  /** "Exportar como site" (phase 19, deliverable 2): the text notes `ids`
+   *  rendered as pages, links between them rewritten and links to any other
+   *  note read as `unpublished`; the window cleans and builds them. */
+  sitePages: (ids: string[], unpublished: string, untitled: string) =>
+    invoke<SitePage[]>("site_pages", { ids, unpublished, untitled }),
+  /** Saves the finished site in a new folder in Downloads; resolves to the folder's path. */
+  saveSite: (files: SiteFile[]) => invoke<string>("site_save", { files }),
   /** The QR code of a text as SVG, made on the device (phase 13,
    *  deliverable 6). Nothing is stored or sent anywhere. */
   qrSvg: (text: string, level: QrLevel) => invoke<string>("qr_svg", { text, level }),

@@ -5,7 +5,8 @@ como mostrar uma nota a quem não usa o Quark Notes sem enfraquecer a promessa d
 servidor de sincronização não lê nada. Este documento compara as três opções do plano,
 diz o que cada uma muda no [modelo de ameaças](MODELO-DE-AMEACAS.md#publicação-na-web-fase-19),
 mostra como o custo vai ser medido e termina com a recomendação. Escrito a partir do
-código da v0.10.4 (dezembro de 2026); nenhuma das três opções existe ainda no app.
+código da v0.10.4 (dezembro de 2026). A opção 1 chegou na v0.10.5 (entrega 2, parte 2a:
+só texto; imagens na parte 2b, quando o cofre aceitar imagens).
 
 > **Analogia.** O cofre é a sua casa; a página publicada é uma carta que você manda
 > pelo correio. Quem recebe a carta lê tudo o que está nela, e isso é o objetivo. O

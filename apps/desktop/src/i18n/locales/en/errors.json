@@ -189,5 +189,6 @@
   "version_no_sync_room": "With this version the manuscript would pass {{megabytes}} MB, too large to sync. Delete a version to keep another.",
   "version_empty": "The manuscript has no text to keep in a version.",
   "thesis_failed": "The PDF could not be made: the typesetter stopped without an answer. Try again; if it keeps happening, export as Markdown.",
-  "thesis_refused": "The PDF could not be made: {{detail}}"
+  "thesis_refused": "The PDF could not be made: {{detail}}",
+  "site_page_error": "The note “{{title}}” has an error and did not become a page; the site was not saved. Fix the note and export again: {{detail}}"
 }

@@ -9,6 +9,30 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.10.5] - 2026-12-15
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Exportar notas como site.** No menu de uma pasta, "Exportar como site…" mostra as notas de texto dela, nenhuma marcada: você marca uma a uma as que quer publicar. O app gera uma pasta nova em Downloads, `site-quark-notes`, com uma página por nota e uma página inicial que lista todas; é só abrir o `index.html` no navegador, sem internet, ou subir a pasta para onde quiser (GitHub Pages, Cloudflare Pages, a sua VPS). Só o texto das notas sai: comentários, sugestões, versões antigas, anexos e o nome da pasta ficam no cofre. Um link para outra nota marcada vira link para a página dela; um link para uma nota que você não marcou vira "uma nota não publicada", sem o título dela. As páginas não têm nenhum script, a matemática aparece pelo próprio navegador e nada é buscado na internet. É copiar cartas de um diário para o jornal: cada carta copiada à mão, sozinha; onde ela cita outra que também vai ao jornal, a cópia diz "ver página 3"; onde cita uma que não vai, diz só "outra carta". As anotações da margem ficam no diário.
+- **Nenhuma página sai pela metade.** Antes de exportar, o app termina de salvar o que você acabou de digitar nas notas marcadas. Uma alteração que o cofre recusou e você ainda não conferiu para a exportação, e uma nota que o motor não consegue ler inteira (uma função que ele não conhece, por exemplo) também, dizendo qual nota é. Dá para fechar a janela no meio da exportação: nada é salvo depois disso.
+
+#### Limites conhecidos
+
+- A cópia sai do cofre sem cifra e, depois de hospedada, não dá para recolher: apagar a pasta não tira do ar a cópia que está na internet. O aviso aparece na janela.
+- Imagens ainda não entram (o cofre ainda não guarda imagens nas notas); uma imagem vira a descrição dela entre colchetes. Desenhos (Mermaid, quadro) também ficam para quando as imagens chegarem.
+- Um link escrito dentro de um trecho de código ou de uma fórmula fica como foi escrito, como na prévia.
+- Até 500 notas por site.
+
+### Adicionado
+
+- `crates/qn-core/src/site.rs` (novo): `Workspace::site_sources(ids, unpublished, untitled)` devolve, para cada nota de texto fora da lixeira (até `MAX_SITE_NOTES` = 500, ids repetidos contam uma vez), `SiteSource { file, title, source }`. Lê o texto pelo mesmo caminho do editor (`read_note`, que antes tira a cópia dupla de uma sugestão aceita em dois aparelhos ao mesmo tempo); reescreve `[[qn:id]]` com `links::with_titles`: nota exportada vira `[título](arquivo.html)`, qualquer outra vira o texto fixo (escapado com `escape_markup`). O título da página é lido com todo link como o texto fixo, para nenhum título carregar o de outra nota. `page_file` faz o nome do arquivo sem acento, em minúsculas, com `-`, até 60 caracteres, `-2`, `-3` quando repete, e reserva `index`, `estilo` e os nomes que o Windows guarda para aparelhos (`con`, `nul`, `com1`…, que viram `con-2`).
+- Desktop: `src-tauri/src/site.rs` (novo): `Backend::site_pages` renderiza cada página com o motor e para com `site_page_error` (título da nota e o erro) se o motor apontar um erro; `save_site` confere os arquivos (nome `[a-z0-9][a-z0-9-]*\.(html|css)` fora dos nomes de aparelho do Windows, sem repetir, com `index.html`, até 256 MiB, nenhum `<script` em qualquer caixa) antes de escrever qualquer coisa, cria uma pasta nova (`site-quark-notes`, `… (2)`, só para este usuário, 0700) e escreve cada arquivo com `create_new` (0600); se uma escrita falha, apaga só o que escreveu, inclusive o arquivo meio escrito. Comandos `site_pages` e `site_save`; `api.sitePages` e `api.saveSite`.
+- `apps/desktop/src/site/build.ts` (novo): `buildSite` monta `index.html`, `estilo.css` (os estilos da prévia com as cores escritas, claro e escuro) e cada página com a política `default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'`, `referrer` desligado e link de volta para o início. `cleanBody` passa o HTML pelo `sanitize` da prévia num documento inerte, escreve a matemática em MathML (KaTeX, sem a anotação com a fonte), troca imagem pela descrição e caixa de tarefa por ☑/☐, mantém só links para páginas do site, âncoras, `http(s)` e `mailto` (os da web com `rel="noopener noreferrer"`), e faz uma segunda passada do DOMPurify sem `style`, sem `data-*`, sem mídia, formulário, quadro ou SVG.
+- `components/SiteDialog.tsx` (novo): espera `noteSaves.settle` de cada nota marcada, para se alguma tem alteração recusada (sem limpar a marca), e Fechar/Esc funcionam durante a exportação (uma exportação de janela fechada não salva nada); item "Exportar como site…" no menu da pasta (`Sidebar.tsx`, `Workspace.tsx`) e frases nos quatro idiomas (`site.json`, `sidebar.json`).
+- Testes: `crates/qn-core/tests/site.rs` planta frases no nome da pasta, num comentário, numa sugestão, numa versão antiga do texto, no nome e no conteúdo de um PDF anexado e numa nota privada ligada, e confere que nenhuma aparece (nem o id da nota privada, nem `qn:`); `src-tauri/tests/site.rs` faz o mesmo com o motor de verdade; testes de unidade de `save_site` (nada é sobrescrito, nada é escrito quando um arquivo é recusado, permissões) e do montador (`build.test.ts`, `SiteDialog.test.tsx`).
+
 ## [v0.10.4] - 2026-12-14
 
 ### Em linguagem simples

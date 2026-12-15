@@ -1,0 +1,20 @@
+{
+  "title": "Export as a website",
+  "body": "The text notes of \"{{folder}}\" you tick become the pages of a website, in a new folder in Downloads. Only the notes' text leaves: comments, suggestions, earlier versions, attachments and the folder's name stay in the vault. A link to a note you did not tick reads \"an unpublished note\".",
+  "warning": "The copy leaves the vault without encryption. Once published it cannot be recalled: deleting the folder does not take down a copy you put online.",
+  "all": "Select all",
+  "notes": "Notes",
+  "loading": "Loading the notes…",
+  "no_notes": "This folder has no text notes.",
+  "export_one": "Export {{count}} note",
+  "export_other": "Export {{count}} notes",
+  "exporting": "Exporting…",
+  "close": "Close",
+  "saved": "Website saved in {{path}}. Open index.html in your browser.",
+  "unpublished": "an unpublished note",
+  "untitled": "Untitled",
+  "index_title": "Pages",
+  "home": "Home",
+  "refused_block_one": "A change in a chosen note was not saved. Open the note, check it and close the notice about it before exporting.",
+  "refused_block_other": "Changes in {{count}} chosen notes were not saved. Open the notes, check them and close the notices about them before exporting."
+}

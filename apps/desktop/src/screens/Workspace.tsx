@@ -36,6 +36,7 @@ import { GraphView } from "../graph/GraphView";
 import { ReviewView } from "../components/ReviewView";
 import { usePomodoro } from "../lib/pomodoro";
 import { NameDialog, ConfirmDialog } from "../components/NameDialog";
+import { SiteDialog } from "../components/SiteDialog";
 import { ReferencesDialog } from "../components/ReferencesDialog";
 import type { LeftNote } from "../components/LeftNotes";
 import { PdfDialog } from "../components/PdfDialog";
@@ -136,6 +137,8 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   const stamp = useStamp(selected, place);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [references, setReferences] = useState<{ mode: "import" | "export"; folder: Folder } | null>(null);
+  // The folder whose notes "Exportar como site" offers; the dialog is open while set.
+  const [siteFolder, setSiteFolder] = useState<Folder | null>(null);
   // The notes failed imports could not trash, by folder. They outlive the
   // dialog, so after opening one the person can come back for the others;
   // a note leaves the list once it is moved to the trash.
@@ -858,6 +861,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onFolderStyle={setStyling}
         onImportReferences={(folder) => setReferences({ mode: "import", folder })}
         onExportReferences={(folder) => setReferences({ mode: "export", folder })}
+        onExportSite={setSiteFolder}
         onAddPdf={setAddingPdf}
         onLock={lock}
         onChangePassword={() => setPasswordOpen(true)}
@@ -1051,6 +1055,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onClose={() => setStyling(null)}
         onSaved={(f) => setFolders((list) => list.map((x) => (x.id === f.id ? f : x)))}
       />
+      <SiteDialog folder={siteFolder} onClose={() => setSiteFolder(null)} />
       <ReferencesDialog
         mode={references?.mode ?? "import"}
         folder={references?.folder ?? null}
