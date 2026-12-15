@@ -181,8 +181,10 @@ elas chegam em momentos diferentes, então a medição é feita em três etapas,
 quando o que ela mede existir, e este documento ganha os números a cada etapa:
 
 - **Depois da entrega 2** (exportar o site), no aparelho: o passo 1.
-- **Na fase 0**, com a VPS de pé: os passos 2 e 3, servindo as pastas exportadas como
-  arquivos estáticos na própria VPS, com o armazenamento e a CDN escolhidos lá.
+- **Quando a entrega 2 estiver pronta e a VPS da fase 0 estiver de pé**, o que vier por
+  último: os passos 2 e 3, servindo as pastas exportadas como arquivos estáticos na
+  própria VPS, com o armazenamento e a CDN escolhidos lá. Se a fase 0 terminar antes da
+  entrega 2, estes passos esperam a entrega 2; se a entrega 2 vier antes, esperam a VPS.
 - **Antes da entrega 3**, com um protótipo do serviço de publicação na VPS: os passos 4 e
   5. A entrega 3 só começa com esses números na mão.
 
@@ -246,6 +248,6 @@ texto oficial antes de qualquer decisão):
 ## O que fica em aberto
 
 - **Os números do custo**, medidos nas três etapas da seção de custo: depois da
-  entrega 2, na fase 0 e antes da entrega 3.
+  entrega 2; com a entrega 2 pronta e a VPS da fase 0 de pé; e antes da entrega 3.
 - **A revisão jurídica** da seção anterior, antes de abrir a opção 2.
 - **A escolha do armazenamento de objetos e da CDN**, na fase 0.

@@ -2429,7 +2429,8 @@ escolha sua. Daí saem três regras:
 **Pronto quando (avaliação):** o documento está no repositório com a recomendação e o
 método de medição do custo, e as linhas novas do modelo de ameaças (vitrine, página com
 senha, abuso) estão escritas. Os números do custo entram no documento em três etapas
-(depois da entrega 2, na fase 0 e antes da entrega 3), porque nenhuma das peças a medir
+(depois da entrega 2; com a entrega 2 pronta e a VPS da fase 0 de pé, o que vier por
+último; e antes da entrega 3), porque nenhuma das peças a medir
 existia quando a avaliação foi escrita. **Pronto quando (construção):** um site exportado abre sem
 internet com os links entre notas funcionando; uma página publicada com senha não pode
 ser lida a partir do que o servidor guarda (teste igual ao da fase 10), abre no Quark
