@@ -16,6 +16,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4.13"
 # Argon2 no mínimo só para montar a chave de teste uma vez; nunca no app.
 qn-crypto = { path = "../crates/qn-crypto", features = ["insecure-test-params"] }
+qn-imagem = { path = "../crates/qn-imagem" }
 qn-sync-proto = { path = "../crates/qn-sync-proto" }
 serde = "1"
 serde_json = "1.0.154"
@@ -48,6 +49,13 @@ bench = false
 [[bin]]
 name = "json_de_fora"
 path = "fuzz_targets/json_de_fora.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "imagens"
+path = "fuzz_targets/imagens.rs"
 test = false
 doc = false
 bench = false

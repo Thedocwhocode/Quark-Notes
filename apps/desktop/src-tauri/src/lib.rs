@@ -388,12 +388,20 @@ async fn qr_save(
     .map_err(Msg::internal)?
 }
 
-/// Adds a PDF. The file comes as the raw body, not as JSON, so a large
-/// article does not cross as a list of numbers. `x-nota` names the note to
-/// attach it to; without it, `x-pasta` (or none) is the folder where a new
-/// reference note is made. Names come URI-encoded, since headers are ASCII.
-#[tauri::command]
-async fn pdf_add(b: B<'_>, request: tauri::ipc::Request<'_>) -> CmdResult<qn_core::PdfAdded> {
+/// A file sent as the raw body, not as JSON, so a large one does not cross
+/// as a list of numbers, with its headers: `x-nota` (the note), `x-pasta`
+/// (the folder) and `x-nome` (the file's name). Names come URI-encoded,
+/// since headers are ASCII.
+struct Upload {
+    bytes: Vec<u8>,
+    note: Option<String>,
+    folder: Option<String>,
+    name: String,
+}
+
+/// Reads an [`Upload`] from `request`, or the error the window shows when
+/// the body is not raw bytes or a header is not readable.
+fn upload(request: &tauri::ipc::Request<'_>) -> CmdResult<Upload> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
         return Err(Msg::new("attachment_not_bytes"));
     };
@@ -405,15 +413,34 @@ async fn pdf_add(b: B<'_>, request: tauri::ipc::Request<'_>) -> CmdResult<qn_cor
                 .map(tauri::http::HeaderValue::as_bytes),
         )
     };
-    let note = header("x-nota")?;
-    let folder = header("x-pasta")?;
-    let name = header("x-nome")?.unwrap_or_default();
-    let bytes = bytes.clone();
-    blocking(&b, move |b| match note {
-        Some(note) => b.attach_pdf(&note, &name, &bytes),
-        None => b.add_pdf(folder.as_deref(), &name, &bytes),
+    Ok(Upload {
+        bytes: bytes.clone(),
+        note: header("x-nota")?,
+        folder: header("x-pasta")?,
+        name: header("x-nome")?.unwrap_or_default(),
+    })
+}
+
+/// Adds a PDF (see [`upload`]). With `x-nota` it is attached to that note;
+/// without it, `x-pasta` (or none) is the folder where a new reference
+/// note is made.
+#[tauri::command]
+async fn pdf_add(b: B<'_>, request: tauri::ipc::Request<'_>) -> CmdResult<qn_core::PdfAdded> {
+    let up = upload(&request)?;
+    blocking(&b, move |b| match up.note {
+        Some(note) => b.attach_pdf(&note, &up.name, &up.bytes),
+        None => b.add_pdf(up.folder.as_deref(), &up.name, &up.bytes),
     })
     .await
+}
+/// Attaches an image to the note named by `x-nota` (see [`upload`]); the
+/// window has already turned it into a PNG, which the vault reads and
+/// writes again before keeping (phase 20, deliverable 3b).
+#[tauri::command]
+async fn image_attach(b: B<'_>, request: tauri::ipc::Request<'_>) -> CmdResult<qn_core::PdfAdded> {
+    let up = upload(&request)?;
+    let note = up.note.ok_or_else(|| Msg::new("attachment_wrong_note"))?;
+    blocking(&b, move |b| b.attach_image(&note, &up.name, &up.bytes)).await
 }
 /// The attachments of note `note_id`, oldest first.
 #[tauri::command]
@@ -490,7 +517,8 @@ async fn attachment_save(
                 return Ok(stop);
             }
         }
-        let path = backend::save_pdf(&dir, &info.name, &bytes)?;
+        let path =
+            backend::save_attachment(&dir, &info.name, backend::ending_for(&info.mime), &bytes)?;
         Ok(backend::SaveOutcome::Saved {
             path: path.display().to_string(),
         })
@@ -1982,6 +2010,7 @@ pub fn run() {
             voice_remove,
             voice_transcribe_audio,
             pdf_add,
+            image_attach,
             attachments_list,
             attachments_incoming,
             antivirus_info,

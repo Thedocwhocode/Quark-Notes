@@ -136,6 +136,7 @@
   "attachment_not_bytes": "The PDF has to arrive as bytes.",
   "attachment_too_large": "The PDF is over {{megabytes}} MB.",
   "attachment_not_pdf": "This file is not a PDF.",
+  "attachment_not_image": "This file is not an image the app can read.",
   "attachment_wrong_note": "Only text notes take a PDF.",
   "attachment_in_trash": "The note is in the trash. Restore it before attaching.",
   "attachment_damaged": "The kept PDF does not match the original and was not opened. Remove it and attach it again.",

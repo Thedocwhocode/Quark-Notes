@@ -5,7 +5,15 @@ import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
 import type { AntivirusInfo, AttachmentInfo, IncomingAttachment, SaveOutcome } from "../lib/types";
 import { t } from "../i18n";
-import { AttachPdfButton, AttachmentsBar, heldText, incomingNews } from "./Attachments";
+import { AttachImageButton, AttachPdfButton, AttachmentsBar, heldText, imageOutcome, incomingNews } from "./Attachments";
+import { ImageUnreadable, MAX_IMAGE_INPUT_BYTES, toPng } from "../lib/image";
+
+// The window's redrawing of a picture needs a real canvas; here it is
+// stood in for, test by test.
+vi.mock("../lib/image", async (original) => ({
+  ...(await original<typeof import("../lib/image")>()),
+  toPng: vi.fn(),
+}));
 import { sizeText } from "../lib/size";
 import { MAX_PDF_BYTES } from "./PdfDialog";
 
@@ -25,6 +33,7 @@ const att = (id: string, note_id = "n1"): AttachmentInfo => ({
   note_id,
   name: `${id}.pdf`,
   size: 3 * 1024 * 1024,
+  mime: "application/pdf",
   doi: null,
   created_at: 0,
 });
@@ -577,6 +586,121 @@ describe("attach button", () => {
     pick(MAX_PDF_BYTES + 1);
     await waitFor(() => expect(onError).toHaveBeenCalledWith(t("errors:attachment_too_large", { megabytes: 100 })));
     expect(attachPdf).not.toHaveBeenCalled();
+  });
+});
+
+/** An image the vault keeps, as the list gives it. */
+const picture = (id: string): AttachmentInfo => ({ ...att(id), name: `${id}.png`, mime: "image/png", size: 2048 });
+
+describe("images in the bar", () => {
+  const realCreate = URL.createObjectURL;
+  const realRevoke = URL.revokeObjectURL;
+  afterEach(() => {
+    URL.createObjectURL = realCreate;
+    URL.revokeObjectURL = realRevoke;
+  });
+
+  it("shows an image's thumbnail from memory, frees it when gone, and offers no reader", async () => {
+    URL.createObjectURL = vi.fn(() => "blob:thumb-1");
+    URL.revokeObjectURL = vi.fn();
+    const attachmentView = vi.fn().mockResolvedValue(new Uint8Array([137, 80, 78, 71]).buffer);
+    const onRead = vi.fn();
+    const { view } = bar({ attachments: vi.fn().mockResolvedValue([picture("a1"), att("a2")]), attachmentView }, { onRead });
+    const img = (await screen.findByShadowRole("img", { name: t("attachments:image_alt", { name: "a1.png" }) })) as HTMLImageElement;
+    expect(img.getAttribute("src")).toBe("blob:thumb-1");
+    expect(attachmentView).toHaveBeenCalledWith("a1");
+    // Only the PDF is read in the app; the image is not a document.
+    expect(screen.queryByShadowRole("button", { name: t("attachments:read_label", { name: "a1.png" }) })).toBeNull();
+    expect(await screen.findByShadowRole("button", { name: t("attachments:read_label", { name: "a2.pdf" }) })).toBeTruthy();
+    view.unmount();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:thumb-1");
+  });
+
+  it("keeps the icon when a thumbnail cannot be read, and saves an image with no original to offer", async () => {
+    URL.createObjectURL = vi.fn(() => "blob:never");
+    const saveAttachment = vi.fn().mockResolvedValue(saved("/home/a/Downloads/a1.png"));
+    bar({
+      attachments: vi.fn().mockResolvedValue([picture("a1")]),
+      attachmentView: vi.fn().mockRejectedValue(new Error("no")),
+      saveAttachment,
+    });
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("attachments:save_copy_label", { name: "a1.png" }) }));
+    expect(await screen.findByShadowText(t("attachments:save_image_hint"))).toBeTruthy();
+    expect(screen.queryByShadowText(t("attachments:save_original"))).toBeNull();
+    await confirmSave();
+    await waitFor(() => expect(saveAttachment).toHaveBeenCalledWith("a1", false, false, false));
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+    expect(screen.queryByShadowRole("img")).toBeNull();
+  });
+
+  it("asks to remove the image, not a PDF", async () => {
+    URL.createObjectURL = vi.fn(() => "blob:x");
+    URL.revokeObjectURL = vi.fn();
+    bar({ attachments: vi.fn().mockResolvedValue([picture("a1")]), attachmentView: vi.fn().mockResolvedValue(new ArrayBuffer(4)) });
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("attachments:remove_label", { name: "a1.png" }) }));
+    expect(await screen.findByShadowText(t("attachments:remove_image_title"))).toBeTruthy();
+  });
+});
+
+describe("attach image button", () => {
+  function button(extra: Partial<Api>) {
+    const onDone = vi.fn();
+    const onError = vi.fn();
+    render(
+      <ApiContext.Provider value={extra as unknown as Api}>
+        <AttachImageButton noteId="n1" onDone={onDone} onError={onError} />
+      </ApiContext.Provider>,
+    );
+    return { onDone, onError };
+  }
+  const pick = (size?: number) => {
+    const file = new File([new Uint8Array([255, 216, 255])], "praia.jpg", { type: "image/jpeg" });
+    if (size !== undefined) Object.defineProperty(file, "size", { value: size });
+    fireEvent.change(screen.getByTestId("anexar-imagem"), { target: { files: [file] } });
+    return file;
+  };
+  const kept = {
+    outcome: "kept",
+    note: { id: "n1", folder_id: null, kind: "doc", title: "Nota", excerpt: "", pinned: false, created_at: 0, updated_at: 0, trashed: false },
+    attachment: picture("a1"),
+    new_note: false,
+    doi_from: null,
+    printed_doi: null,
+  } as const;
+
+  it("sends the picture drawn again as a PNG, never the file as it came", async () => {
+    const png = new Uint8Array([137, 80, 78, 71]);
+    vi.mocked(toPng).mockResolvedValueOnce(png);
+    const attachImage = vi.fn().mockResolvedValue(kept);
+    const { onDone } = button({ attachImage });
+    const file = pick();
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith(kept, t("attachments:image_kept", { title: "Nota" })));
+    expect(toPng).toHaveBeenCalledWith(file);
+    expect(attachImage).toHaveBeenCalledWith("n1", "praia.jpg", png);
+  });
+
+  it("says the file is not an image the app can read when the system cannot draw it", async () => {
+    vi.mocked(toPng).mockRejectedValueOnce(new ImageUnreadable());
+    const attachImage = vi.fn();
+    const { onError } = button({ attachImage });
+    pick();
+    await waitFor(() => expect(onError).toHaveBeenCalledWith(t("errors:attachment_not_image")));
+    expect(attachImage).not.toHaveBeenCalled();
+  });
+
+  it("refuses a picture over the limit without drawing it", async () => {
+    vi.mocked(toPng).mockClear();
+    const attachImage = vi.fn();
+    const { onError } = button({ attachImage });
+    pick(MAX_IMAGE_INPUT_BYTES + 1);
+    await waitFor(() => expect(onError).toHaveBeenCalledWith(t("errors:attachment_too_large", { megabytes: 50 })));
+    expect(toPng).not.toHaveBeenCalled();
+    expect(attachImage).not.toHaveBeenCalled();
+  });
+
+  it("says an image already kept is already there", () => {
+    const already = { outcome: "already_kept", note: kept.note, attachment: picture("a1"), same_file: true } as const;
+    expect(imageOutcome(already as never, t)).toBe(t("attachments:already_same_file", { title: "Nota" }));
   });
 });
 

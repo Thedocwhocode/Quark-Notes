@@ -172,6 +172,7 @@ fn attachment_error(e: AttachmentError) -> Msg {
         AttachmentError::TooLarge => Msg::new("attachment_too_large")
             .number("megabytes", (MAX_ATTACHMENT_BYTES / (1024 * 1024)) as u64),
         AttachmentError::NotPdf => Msg::new("attachment_not_pdf"),
+        AttachmentError::NotImage => Msg::new("attachment_not_image"),
         AttachmentError::WrongNote => Msg::new("attachment_wrong_note"),
         AttachmentError::InTrash => Msg::new("attachment_in_trash"),
         AttachmentError::Damaged => Msg::new("attachment_damaged"),
@@ -609,6 +610,13 @@ impl Backend {
     /// same article.
     pub fn attach_pdf(&self, note_id: &str, name: &str, bytes: &[u8]) -> CmdResult<PdfAdded> {
         self.change(|ws| ws.attach_pdf(note_id, name, bytes))
+    }
+
+    /// Attaches an image to note `note_id`: the vault keeps it only as a
+    /// plain PNG read and written again, so nothing hidden in the file
+    /// (metadata, a place, extra data) comes in with it.
+    pub fn attach_image(&self, note_id: &str, name: &str, bytes: &[u8]) -> CmdResult<PdfAdded> {
+        self.change(|ws| ws.attach_image(note_id, name, bytes))
     }
 
     /// A note's attachments, oldest first.
@@ -1161,34 +1169,66 @@ pub fn save_export(dir: &Path, name: &str, text: &str) -> CmdResult<PathBuf> {
     })
 }
 
-/// Saves a copy of an attached PDF, opened, under a name not taken in `dir`.
-/// The name always ends in ".pdf" (in lowercase, so two copies of one
-/// article clash alike on every system), so a file named to look like a
-/// program cannot be left in the Downloads folder.
-pub fn save_pdf(dir: &Path, name: &str, bytes: &[u8]) -> CmdResult<PathBuf> {
+/// What a saved attachment's name ends in, and the name it takes when
+/// nothing usable is left of its own. Like a label on a jar: the contents
+/// decide the label, never the name someone wrote on the lid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ending {
+    /// The ending, dot included, in lowercase.
+    ext: &'static str,
+    /// The whole name used when the given one has nothing to keep.
+    fallback: &'static str,
+}
+
+/// A kept PDF article.
+pub const PDF_FILE: Ending = Ending {
+    ext: ".pdf",
+    fallback: "artigo.pdf",
+};
+/// A kept image, always a plain PNG (phase 20, deliverable 3b).
+pub const PNG_FILE: Ending = Ending {
+    ext: ".png",
+    fallback: "imagem.png",
+};
+
+/// The ending for a kept file of type `mime`; anything but an image is a PDF,
+/// the only other kind the vault keeps.
+pub fn ending_for(mime: &str) -> Ending {
+    if mime == qn_core::PNG_MIME {
+        PNG_FILE
+    } else {
+        PDF_FILE
+    }
+}
+
+/// Saves a copy of an attached file, opened, under a name not taken in `dir`.
+/// The name always ends in the kind's own ending (in lowercase, so two
+/// copies of one article clash alike on every system), so a file named to
+/// look like a program cannot be left in the Downloads folder.
+pub fn save_attachment(dir: &Path, name: &str, kind: Ending, bytes: &[u8]) -> CmdResult<PathBuf> {
     use std::io::Write;
     // The ending is judged on the name as it will be written, after the
     // same cleaning `save_export_with` does: "a.ex?e.pdf" and "a.exe .pdf"
     // would otherwise only turn into "a.exe" there, past the check.
-    // The final ".pdf" goes before the cleaning, which would otherwise
+    // The final ending goes before the cleaning, which would otherwise
     // turn "..pdf" into the name "pdf" by trimming its leading dots.
-    let cleaned = sanitized(without_pdf(name));
-    let stem = without_runnable(&cleaned);
+    let cleaned = sanitized(without_ending(name, kind.ext));
+    let stem = without_runnable(&cleaned, kind.ext);
     // The cut to `MAX_STEM` could end the name right after a program's
     // ending, so the endings are dropped again on what the cut leaves.
     let mut cut = stem.len().min(MAX_STEM);
     while !stem.is_char_boundary(cut) {
         cut -= 1;
     }
-    let stem = without_runnable(&stem[..cut]);
+    let stem = without_runnable(&stem[..cut], kind.ext);
     // A name with nothing but marks and dots would be cleaned down to the
-    // extension alone; it takes the PDF fallback instead.
+    // extension alone; it takes the kind's fallback instead.
     let name = if !stem.chars().any(char::is_alphanumeric) {
-        "artigo.pdf".to_string()
+        kind.fallback.to_string()
     } else {
-        format!("{stem}.pdf")
+        format!("{stem}{}", kind.ext)
     };
-    save_export_with(dir, &name, "artigo.pdf", |f| f.write_all(bytes))
+    save_export_with(dir, &name, kind.fallback, |f| f.write_all(bytes))
 }
 
 /// The QR code of `text` at the correction level the window names ("low",
@@ -1634,7 +1674,7 @@ pub fn header_text(raw: Option<&[u8]>) -> CmdResult<Option<String>> {
 /// leaving room for " (999)" and the extension.
 const MAX_STEM: usize = 150;
 
-/// The shared body of [`save_export`] and [`save_pdf`]: cleans `name` (or takes
+/// The shared body of [`save_export`] and [`save_attachment`]: cleans `name` (or takes
 /// `fallback`), adds " (2)" and so on until a name is free, and writes with `write` into a
 /// file only this user can read. A write that fails leaves no file.
 fn save_export_with(
@@ -1725,26 +1765,26 @@ fn sanitized(name: &str) -> String {
         .to_string()
 }
 
-/// `stem` without a final ".pdf" and every program ending behind it
+/// `stem` without a final `ext` (".pdf" or ".png") and every program ending behind it
 /// (phase 14 deliverable 5): with the extension hidden, "leia-me.exe.pdf"
 /// would show as "leia-me.exe". "artigo.pdf.exe" comes out as "artigo",
 /// and "a.exe.scr.pdf" cannot leave "a.exe" behind. Spaces and dots left
 /// at the end go too, as Windows would drop them.
-fn without_runnable(stem: &str) -> &str {
-    let mut stem = without_pdf(stem).trim_end_matches(['.', ' ']);
+fn without_runnable<'a>(stem: &'a str, ext: &str) -> &'a str {
+    let mut stem = without_ending(stem, ext).trim_end_matches(['.', ' ']);
     while let Some((before, ext)) = stem.rsplit_once('.') {
         if !RUNNABLE.contains(&ext.to_ascii_lowercase().as_str()) {
             break;
         }
-        stem = without_pdf(before).trim_end_matches(['.', ' ']);
+        stem = without_ending(before, ext).trim_end_matches(['.', ' ']);
     }
     stem
 }
 
-/// `name` without a final ".pdf" in any case.
-fn without_pdf(name: &str) -> &str {
-    match name.len().checked_sub(4) {
-        Some(at) if name.is_char_boundary(at) && name[at..].eq_ignore_ascii_case(".pdf") => {
+/// `name` without a final `ext` (like ".pdf") in any case.
+fn without_ending<'a>(name: &'a str, ext: &str) -> &'a str {
+    match name.len().checked_sub(ext.len()) {
+        Some(at) if name.is_char_boundary(at) && name[at..].eq_ignore_ascii_case(ext) => {
             &name[..at]
         }
         _ => name,
@@ -1752,7 +1792,7 @@ fn without_pdf(name: &str) -> &str {
 }
 
 /// Endings of files a system runs or opens as a program when clicked; one
-/// at the end of a saved PDF's name is dropped (see [`save_pdf`]).
+/// at the end of a saved attachment's name is dropped (see [`save_attachment`]).
 const RUNNABLE: &[&str] = &[
     "exe",
     "com",
@@ -1873,9 +1913,9 @@ pub fn engine_path() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::{
-        Antivirus, MAX_FONT_DEPTH, MAX_FONT_FILE, SaveOutcome, check_copy, header_text, qr_code,
-        read_font_file, save_export, save_export_with, save_matrix, save_pdf, save_qr, stop_for,
-        thesis_fonts, user_error,
+        Antivirus, MAX_FONT_DEPTH, MAX_FONT_FILE, PDF_FILE, PNG_FILE, SaveOutcome, check_copy,
+        ending_for, header_text, qr_code, read_font_file, save_attachment, save_export,
+        save_export_with, save_matrix, save_qr, stop_for, thesis_fonts, user_error,
     };
     use qn_core::{AttachmentError, CoreError, LeftNote};
     use std::path::Path;
@@ -2104,7 +2144,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         for p in [
-            save_pdf(dir.path(), "Laudo.pdf", b"%PDF-1").unwrap(),
+            save_attachment(dir.path(), "Laudo.pdf", PDF_FILE, b"%PDF-1").unwrap(),
             save_export(dir.path(), "Artigos.bib", "@article{a}").unwrap(),
             save_qr(dir.path(), &qr_code("x", "low").unwrap(), "png").unwrap(),
         ] {
@@ -2187,13 +2227,13 @@ mod tests {
     #[test]
     fn a_saved_pdf_always_ends_in_pdf_and_never_overwrites() {
         let dir = tempfile::tempdir().unwrap();
-        let a = save_pdf(dir.path(), "Artigo.pdf", b"%PDF-1").unwrap();
-        let b = save_pdf(dir.path(), "Artigo.PDF", b"%PDF-2").unwrap();
+        let a = save_attachment(dir.path(), "Artigo.pdf", PDF_FILE, b"%PDF-1").unwrap();
+        let b = save_attachment(dir.path(), "Artigo.PDF", PDF_FILE, b"%PDF-2").unwrap();
         assert_eq!(a.file_name().unwrap(), "Artigo.pdf");
         assert_eq!(b.file_name().unwrap(), "Artigo (2).pdf");
         assert_eq!(std::fs::read(&b).unwrap(), b"%PDF-2");
         // A name made to pass for a program still lands as a PDF.
-        let c = save_pdf(dir.path(), "leia-me.exe", b"%PDF-3").unwrap();
+        let c = save_attachment(dir.path(), "leia-me.exe", PDF_FILE, b"%PDF-3").unwrap();
         assert_eq!(c.file_name().unwrap(), "leia-me.pdf");
         // A double ending, a program's ending in capitals and one behind
         // ".pdf" are cut; an ordinary dot in the name stays.
@@ -2207,16 +2247,35 @@ mod tests {
             ("Silva et al. 2021.pdf", "Silva et al. 2021.pdf"),
         ] {
             let own = tempfile::tempdir().unwrap();
-            let p = save_pdf(own.path(), given, b"%PDF-7").unwrap();
+            let p = save_attachment(own.path(), given, PDF_FILE, b"%PDF-7").unwrap();
             assert_eq!(p.file_name().unwrap(), saved, "{given}");
         }
         // Nothing usable in the name: the PDF fallback, not the references one.
-        let d = save_pdf(dir.path(), "???", b"%PDF-4").unwrap();
+        let d = save_attachment(dir.path(), "???", PDF_FILE, b"%PDF-4").unwrap();
         assert_eq!(d.file_name().unwrap(), "artigo.pdf");
-        let e = save_pdf(dir.path(), "../../fora.pdf", b"%PDF-5").unwrap();
+        let e = save_attachment(dir.path(), "../../fora.pdf", PDF_FILE, b"%PDF-5").unwrap();
         assert_eq!(e.parent().unwrap(), dir.path());
-        let f = save_pdf(dir.path(), "..pdf", b"%PDF-6").unwrap();
+        let f = save_attachment(dir.path(), "..pdf", PDF_FILE, b"%PDF-6").unwrap();
         assert_eq!(f.file_name().unwrap(), "artigo (2).pdf");
+    }
+
+    #[test]
+    fn a_saved_image_always_ends_in_png() {
+        let dir = tempfile::tempdir().unwrap();
+        for (given, saved) in [
+            ("Raio-X.png", "Raio-X.png"),
+            ("Raio-X.PNG", "Raio-X (2).png"),
+            ("foto.exe", "foto.png"),
+            ("foto.png.scr", "foto (2).png"),
+            ("???", "imagem.png"),
+            ("..png", "imagem (2).png"),
+        ] {
+            let p = save_attachment(dir.path(), given, PNG_FILE, b"\x89PNG").unwrap();
+            assert_eq!(p.file_name().unwrap(), saved, "{given}");
+        }
+        assert_eq!(ending_for(qn_core::PNG_MIME), PNG_FILE);
+        assert_eq!(ending_for(qn_core::PDF_MIME), PDF_FILE);
+        assert_eq!(ending_for("text/html"), PDF_FILE);
     }
 
     #[test]
@@ -2226,6 +2285,7 @@ mod tests {
         assert_eq!(m.number_param("megabytes"), Some(100));
         for (e, code) in [
             (AttachmentError::NotPdf, "attachment_not_pdf"),
+            (AttachmentError::NotImage, "attachment_not_image"),
             (AttachmentError::WrongNote, "attachment_wrong_note"),
             (AttachmentError::InTrash, "attachment_in_trash"),
             (AttachmentError::Damaged, "attachment_damaged"),

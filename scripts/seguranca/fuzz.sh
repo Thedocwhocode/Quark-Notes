@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Fuzzing guiado por cobertura (cargo-fuzz e libFuzzer) nos leitores de
 # dados que chegam de fora: quadros do Sync, blobs selados, edições
-# assinadas e o JSON de convites, trocas de chave e cabeçalho do cofre.
+# assinadas, o JSON de convites, trocas de chave e cabeçalho do cofre, e as
+# imagens anexadas a uma nota.
 # Complementa os testes de propriedade: estes geram entradas às cegas; o
 # libFuzzer vê quais ramos do código cada entrada abriu e insiste nelas.
 #

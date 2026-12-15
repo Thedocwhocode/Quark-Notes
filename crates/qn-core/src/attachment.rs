@@ -1,5 +1,6 @@
 //! An article's PDF, kept inside the vault as an attachment of the note
-//! that holds its reference.
+//! that holds its reference, and, since phase 20 deliverable 3b, an image
+//! attached to a note.
 //!
 //! Each file has a key of its own, wrapped by the Master Key, and is kept
 //! as sealed pieces (see `qn_crypto::AssetKey`), so it can later be shared
@@ -15,6 +16,13 @@
 //! or time takes down only that reader. Adding a PDF to a folder puts it on the reference
 //! the vault already has for that article, or makes one from those
 //! details.
+//!
+//! An image comes from the window already turned into a PNG by the
+//! browser's own decoder, and is read here strictly down to its pixels and
+//! written again from scratch (`qn_imagem::sanitize`): only the pixels are
+//! kept, never the metadata (the place a photo was taken, the camera) or
+//! anything hidden in the file. A file another device lists is read the
+//! same strict way before it is kept here.
 
 use qn_cite::{DoiSource, normalize_doi};
 use qn_crypto::{
@@ -36,6 +44,11 @@ enum Unkept {
     Kept(PdfAdded),
     New(String, qn_cite::PdfDetails, Option<String>),
 }
+
+/// The type of an attached PDF.
+pub const PDF_MIME: &str = "application/pdf";
+/// The type of an attached image: always a PNG the app wrote itself.
+pub const PNG_MIME: &str = "image/png";
 
 /// The largest file kept as an attachment.
 pub const MAX_ATTACHMENT_BYTES: usize = 100 * 1024 * 1024;
@@ -78,6 +91,10 @@ pub enum AttachmentError {
     TooLarge,
     #[error("the file is not a PDF")]
     NotPdf,
+    /// Not an image the app keeps: the window sends a PNG of 8 bits per
+    /// channel, and anything else (or a damaged one) is refused.
+    #[error("the image could not be read")]
+    NotImage,
     /// Only text notes hold a reference and its PDF; a board, a
     /// conversation or a memory does not.
     #[error("this kind of note does not take attachments")]
@@ -104,6 +121,9 @@ pub struct AttachmentInfo {
     pub id: String,
     pub note_id: String,
     pub name: String,
+    /// [`PDF_MIME`] or [`PNG_MIME`]: the window offers the PDF reader for
+    /// the first and shows a picture of the second.
+    pub mime: String,
     pub size: u64,
     pub doi: Option<String>,
     pub created_at: i64,
@@ -115,6 +135,7 @@ impl From<AttachmentRow> for AttachmentInfo {
             id: r.id,
             note_id: r.note_id,
             name: r.name,
+            mime: r.mime,
             size: r.size,
             doi: r.doi,
             created_at: r.created_at,
@@ -140,7 +161,8 @@ pub struct IncomingAttachment {
     pub created_at: i64,
 }
 
-/// What adding a PDF did.
+/// What adding a PDF, or an image, did. An image never makes a note, has
+/// no DOI and is only ever kept already as the same file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum PdfAdded {
@@ -201,7 +223,7 @@ impl Workspace {
                         && self.is_writable(id).unwrap_or(false)
                 })
         {
-            let attachment = self.keep(&id, name, bytes, sha, doi)?;
+            let attachment = self.keep(&id, name, bytes, sha, doi, PDF_MIME)?;
             return Ok(PdfAdded::Kept {
                 note: self.store.note(&id)?.into(),
                 attachment,
@@ -217,7 +239,7 @@ impl Workspace {
                 .insert(crate::TITLE_FROM_FILE.into(), serde_json::Value::Bool(true));
         }
         let note = self.add_reference(folder_id, r)?;
-        match self.keep(&note.id, name, bytes, sha, doi) {
+        match self.keep(&note.id, name, bytes, sha, doi, PDF_MIME) {
             Ok(attachment) => Ok(PdfAdded::Kept {
                 note: self.store.note(&note.id)?.into(),
                 attachment,
@@ -246,7 +268,7 @@ impl Workspace {
             Unkept::New(sha, details, doi) => (sha, details, doi),
             Unkept::Kept(found) => return Ok(found),
         };
-        let attachment = self.keep(note_id, name, bytes, sha, doi)?;
+        let attachment = self.keep(note_id, name, bytes, sha, doi, PDF_MIME)?;
         Ok(PdfAdded::Kept {
             note: self.store.note(note_id)?.into(),
             attachment,
@@ -256,13 +278,44 @@ impl Workspace {
         })
     }
 
+    /// Attaches an image to the note `note_id` (phase 20, deliverable 3b).
+    /// `bytes` is the PNG the window made from the picture with the
+    /// browser's decoder; it is read strictly down to its pixels and
+    /// written again ([`qn_imagem::sanitize`]), and only that new file is
+    /// kept, under the same name ending in ".png". Nothing new is kept when
+    /// the vault already has the very same image.
+    pub fn attach_image(&mut self, note_id: &str, name: &str, bytes: &[u8]) -> Result<PdfAdded> {
+        self.require_attachable(note_id)?;
+        let clean = clean_image(bytes)?;
+        let sha = file_fingerprint(&clean);
+        if let Some(found) = self.already_kept(&sha, None)? {
+            return Ok(found);
+        }
+        let attachment = self.keep(note_id, &png_name(name), &clean, sha, None, PNG_MIME)?;
+        Ok(PdfAdded::Kept {
+            note: self.store.note(note_id)?.into(),
+            attachment,
+            new_note: false,
+            doi_from: None,
+            printed_doi: None,
+        })
+    }
+
     /// Puts back a PDF brought from before a change of keys. Unlike
     /// [`Workspace::attach_pdf`], only these very bytes count as kept: two
     /// different files of the same article were both kept by the person
     /// (one on each device), and a match by DOI would throw out the only
     /// copy of one of them.
+    ///
+    /// An image (told by its first bytes: the carry keeps no type) is read
+    /// the same strict way and kept as it was, with no DOI.
     pub(crate) fn attach_carried(&mut self, note_id: &str, name: &str, bytes: &[u8]) -> Result<()> {
-        check_pdf(bytes)?;
+        let image = bytes.starts_with(&qn_imagem::SIGNATURE);
+        if image {
+            check_image(bytes)?;
+        } else {
+            check_pdf(bytes)?;
+        }
         self.require_attachable(note_id)?;
         let sha = file_fingerprint(bytes);
         if let Some(found) = self.store.attachment_by_sha256(&sha)? {
@@ -273,9 +326,13 @@ impl Workspace {
             // could get.
             return self.list_left_out(&found);
         }
+        if image {
+            self.keep(note_id, name, bytes, sha, None, PNG_MIME)?;
+            return Ok(());
+        }
         let details = self.read_details(bytes)?;
         let doi = normalize_doi(&details.reference.doi);
-        self.keep(note_id, name, bytes, sha, doi)?;
+        self.keep(note_id, name, bytes, sha, doi, PDF_MIME)?;
         Ok(())
     }
 
@@ -383,6 +440,10 @@ impl Workspace {
     ///
     /// > Analogy: a package handed over with its leaflets, stickers and
     /// > hidden pockets taken out, keeping only the pages to read.
+    ///
+    /// An image was cleaned when it was kept; its clean copy is it read and
+    /// written again all the same, so a file kept by an older version, or
+    /// by a device that skipped the check, still leaves the vault plain.
     pub fn attachment_copy(&self, id: &str, clean: bool) -> Result<(AttachmentInfo, Vec<u8>)> {
         let (info, bytes) = self.attachment_file(id)?;
         if !clean {
@@ -390,7 +451,11 @@ impl Workspace {
         }
         // The opened original is wiped once the copy is made, or refused.
         let bytes = zeroize::Zeroizing::new(bytes);
-        let copy = qn_leitor::clean_pdf(&bytes).ok_or(AttachmentError::CannotClean)?;
+        let copy = if info.mime == PNG_MIME {
+            qn_imagem::sanitize(&bytes).map_err(|_| AttachmentError::CannotClean)?
+        } else {
+            qn_leitor::clean_pdf(&bytes).ok_or(AttachmentError::CannotClean)?
+        };
         Ok((info, copy))
     }
 
@@ -603,7 +668,7 @@ impl Workspace {
         let sha256 = file_fingerprint(&bytes);
         if bytes.len() as u64 != entry.size
             || self.mk.asset_index().fingerprint(&sha256) != entry.fingerprint
-            || check_pdf(&bytes).is_err()
+            || check_listed(&entry.mime, &bytes).is_err()
         {
             return damaged(self);
         }
@@ -621,7 +686,8 @@ impl Workspace {
             id: entry.id.clone(),
             note_id: entry.note.clone(),
             name: clean_name(&entry.name),
-            mime: "application/pdf".into(),
+            // Only the two types `check_listed` lets through come here.
+            mime: entry.mime.clone(),
             size: entry.size,
             sha256,
             doi: entry.doi.as_deref().and_then(normalize_doi),
@@ -714,6 +780,7 @@ impl Workspace {
         bytes: &[u8],
         sha256: String,
         doi: Option<String>,
+        mime: &str,
     ) -> Result<AttachmentInfo> {
         let id = new_id();
         let key = AssetKey::generate()?;
@@ -723,7 +790,7 @@ impl Workspace {
             id,
             note_id: note_id.to_string(),
             name: clean_name(name),
-            mime: "application/pdf".into(),
+            mime: mime.into(),
             size: bytes.len() as u64,
             sha256,
             doi,
@@ -756,6 +823,51 @@ fn check_pdf(bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Refuses a file over the size limit or one that is not an image the app
+/// keeps (see [`qn_imagem::decode`]).
+fn check_image(bytes: &[u8]) -> Result<()> {
+    qn_imagem::decode(bytes).map(drop).map_err(image_error)
+}
+
+/// The image read strictly and written again, or why it was refused.
+fn clean_image(bytes: &[u8]) -> Result<Vec<u8>> {
+    qn_imagem::sanitize(bytes).map_err(image_error)
+}
+
+/// What the window is told when an image is refused: too large, or not an
+/// image the app keeps (the reason inside stays in the log of the test
+/// that finds it; the person needs only to know to send another picture).
+fn image_error(e: qn_imagem::ImageError) -> CoreError {
+    match e {
+        qn_imagem::ImageError::TooLarge => AttachmentError::TooLarge.into(),
+        _ => AttachmentError::NotImage.into(),
+    }
+}
+
+/// Checks a file another device listed against the type the manifest
+/// gives it: a PDF, or an image read the strict way. Any other type is
+/// refused, so a device that writes something else never gets it kept here.
+fn check_listed(mime: &str, bytes: &[u8]) -> Result<()> {
+    match mime {
+        PDF_MIME => check_pdf(bytes),
+        PNG_MIME => check_image(bytes),
+        _ => Err(AttachmentError::Damaged.into()),
+    }
+}
+
+/// The name an image is kept under: the name it came with, its ending
+/// changed to ".png", since that is what is kept.
+fn png_name(name: &str) -> String {
+    let base = clean_name_or(name, "imagem.png");
+    let stem = match base.rsplit_once('.') {
+        Some((stem, _)) if !stem.trim().is_empty() => stem,
+        // Only an ending, like ".webp": the image gets the plain name.
+        Some(_) => "imagem",
+        None => base.as_str(),
+    };
+    format!("{}.png", stem.trim_end())
+}
+
 /// The name stored for where a DOI was found.
 fn doi_source_name(s: DoiSource) -> &'static str {
     match s {
@@ -767,6 +879,11 @@ fn doi_source_name(s: DoiSource) -> &'static str {
 /// marks that turn the text's direction or a name too long to show;
 /// "artigo.pdf" when nothing is left.
 fn clean_name(name: &str) -> String {
+    clean_name_or(name, "artigo.pdf")
+}
+
+/// [`clean_name`], with `fallback` for a name that cleans down to nothing.
+fn clean_name_or(name: &str, fallback: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
     let clean: String = base
         .chars()
@@ -775,7 +892,7 @@ fn clean_name(name: &str) -> String {
         .collect();
     let clean = clean.trim();
     if clean.is_empty() || clean == "." || clean == ".." {
-        "artigo.pdf".into()
+        fallback.into()
     } else {
         clean.to_string()
     }
@@ -2257,5 +2374,162 @@ pub(crate) mod tests {
         assert_eq!(rows[0].note.id, note.id);
         assert_eq!(rows[0].pdfs, 2);
         assert_eq!(rows[0].reference.title, "Insulin");
+    }
+
+    /// A photo as the window would send it: a PNG with a comment and the
+    /// place it was taken in blocks of their own, which the vault drops.
+    fn photo(shade: u8) -> Vec<u8> {
+        let pixels: Vec<u8> = (0..6u8 * 4 * 4).map(|i| i.wrapping_mul(shade)).collect();
+        let image = qn_imagem::Image::new(6, 4, true, pixels).unwrap();
+        let plain = qn_imagem::encode(&image).unwrap();
+        // The signature and the header block (8 + 25 bytes) come first.
+        let (head, rest) = plain.split_at(33);
+        let mut out = head.to_vec();
+        qn_imagem::chunk(&mut out, *b"tEXt", b"Comment\0segredo");
+        qn_imagem::chunk(&mut out, *b"eXIf", b"MM\0*Ubatuba -23.43 -45.08");
+        out.extend_from_slice(rest);
+        out
+    }
+
+    #[test]
+    fn an_image_is_kept_as_a_plain_png_named_after_its_file() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let n = w.create_note(None, NoteKind::Doc).unwrap();
+        let sent = photo(3);
+        let (note, att, new_note) = kept(w.attach_image(&n.id, "praia.jpeg", &sent).unwrap());
+        assert_eq!(note.id, n.id);
+        assert!(!new_note);
+        assert_eq!(att.name, "praia.png");
+        assert_eq!(att.mime, PNG_MIME);
+        assert_eq!(att.doi, None);
+        let (info, back) = w.attachment_file(&att.id).unwrap();
+        assert_eq!(info, att);
+        assert_eq!(back, qn_imagem::sanitize(&sent).unwrap());
+        assert!(!contains(&back, b"segredo") && !contains(&back, b"Ubatuba"));
+        assert_eq!(
+            qn_imagem::decode(&back).unwrap(),
+            qn_imagem::decode(&sent).unwrap()
+        );
+        // Its clean copy is the same plain file; the original copy too,
+        // since nothing else was ever kept.
+        assert_eq!(w.attachment_copy(&att.id, true).unwrap().1, back);
+        assert_eq!(w.attachment_copy(&att.id, false).unwrap().1, back);
+        // Names: no ending, a dotted name, or nothing left after cleaning.
+        assert_eq!(png_name("captura"), "captura.png");
+        assert_eq!(png_name("v1.2 final.webp"), "v1.2 final.png");
+        assert_eq!(png_name("../\u{202E}"), "imagem.png");
+        assert_eq!(png_name(".webp"), "imagem.png");
+    }
+
+    #[test]
+    fn the_same_image_is_kept_once_and_what_is_not_one_is_refused() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let a = w.create_note(None, NoteKind::Doc).unwrap();
+        let b = w.create_note(None, NoteKind::Doc).unwrap();
+        let (_, first, _) = kept(w.attach_image(&a.id, "a.png", &photo(3)).unwrap());
+        // The same pixels with other metadata are the same kept file.
+        let mut again = photo(3);
+        qn_imagem::chunk(&mut again, *b"zzZz", b"");
+        let found = w.attach_image(&b.id, "b.png", &photo(3)).unwrap();
+        assert!(matches!(
+            found,
+            PdfAdded::AlreadyKept { ref attachment, same_file: true, .. } if attachment.id == first.id
+        ));
+        assert_eq!(count(&w, &b.id), 0);
+        for bad in [&b"\xFF\xD8\xFF\xE0 a jpeg"[..], b"%PDF-1.4", &again] {
+            let err = w.attach_image(&b.id, "x.png", bad).unwrap_err();
+            assert!(
+                matches!(err, CoreError::Attachment(AttachmentError::NotImage)),
+                "{err:?}"
+            );
+        }
+        // A header asking for a side over the limit is too large.
+        let mut huge = qn_imagem::SIGNATURE.to_vec();
+        let mut header = (qn_imagem::MAX_SIDE + 1).to_be_bytes().to_vec();
+        header.extend_from_slice(&1u32.to_be_bytes());
+        header.extend_from_slice(&[8, 2, 0, 0, 0]);
+        qn_imagem::chunk(&mut huge, *b"IHDR", &header);
+        let err = w.attach_image(&b.id, "x.png", &huge).unwrap_err();
+        assert!(matches!(
+            err,
+            CoreError::Attachment(AttachmentError::TooLarge)
+        ));
+        // Only a text note outside the trash takes one.
+        let board = w.create_note(None, NoteKind::Canvas).unwrap();
+        let err = w.attach_image(&board.id, "x.png", &photo(5)).unwrap_err();
+        assert!(matches!(
+            err,
+            CoreError::Attachment(AttachmentError::WrongNote)
+        ));
+        assert_eq!(count(&w, &b.id), 0);
+    }
+
+    #[test]
+    fn an_image_that_comes_in_pieces_is_read_before_it_is_kept() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let n = w.create_note(None, NoteKind::Doc).unwrap();
+        let (_, att, _) = kept(w.attach_image(&n.id, "a.png", &photo(7)).unwrap());
+        let (_, bytes) = w.attachment_file(&att.id).unwrap();
+        let items = send_back(&mut w, &att.id);
+        let (mut s, doc) = follow(&mut w, &att.id);
+        deliver(&mut w, &mut s, doc, items);
+        let changes = s.take_changes();
+        assert!(changes.errors.is_empty(), "{:?}", changes.errors);
+        let (info, back) = w.attachment_file(&att.id).unwrap();
+        assert_eq!((info.mime.as_str(), back), (PNG_MIME, bytes));
+
+        // A file listed as an image that is not one is never kept: a
+        // device that skipped the check cannot get it past this one.
+        let fake = qn_imagem::SIGNATURE
+            .iter()
+            .copied()
+            .chain(*b"not a png at all")
+            .collect::<Vec<u8>>();
+        let sha = file_fingerprint(&fake);
+        let bad = w.keep(&n.id, "b.png", &fake, sha, None, PNG_MIME).unwrap();
+        let items = send_back(&mut w, &bad.id);
+        let (mut s, doc) = follow(&mut w, &bad.id);
+        deliver(&mut w, &mut s, doc, items);
+        assert_eq!(s.take_changes().errors.len(), 1);
+        assert!(w.store.attachment(&bad.id).is_err());
+
+        // Nor is a PDF listed under another type.
+        let other = pdf("Other", None, "o");
+        let sha = file_fingerprint(&other);
+        let odd = w
+            .keep(&n.id, "c.pdf", &other, sha, None, "text/html")
+            .unwrap();
+        let items = send_back(&mut w, &odd.id);
+        let (mut s, doc) = follow(&mut w, &odd.id);
+        deliver(&mut w, &mut s, doc, items);
+        assert_eq!(s.take_changes().errors.len(), 1);
+        assert!(w.store.attachment(&odd.id).is_err());
+    }
+
+    #[test]
+    fn a_carried_image_is_kept_as_an_image() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let n = w.create_note(None, NoteKind::Doc).unwrap();
+        let clean = qn_imagem::sanitize(&photo(9)).unwrap();
+        w.attach_carried(&n.id, "a.png", &clean).unwrap();
+        let list = w.attachments(&n.id).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(
+            (list[0].mime.as_str(), list[0].doi.as_deref()),
+            (PNG_MIME, None)
+        );
+        // A damaged one is refused like a damaged PDF, and nothing is kept.
+        let err = w
+            .attach_carried(&n.id, "b.png", &clean[..clean.len() - 3])
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            CoreError::Attachment(AttachmentError::NotImage)
+        ));
+        assert_eq!(count(&w, &n.id), 1);
     }
 }

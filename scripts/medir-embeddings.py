@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import base64
 import io
+import itertools
 import json
 import math
 import os
@@ -310,7 +311,7 @@ def draw_linha_pressao(c: Canvas) -> None:
     low = [86, 90, 84, 95, 92, 88, 97, 93, 89, 99, 94, 90, 101, 95]
     for series, color in ((high, RED), (low, BLUE)):
         pts = [(80 + i * 24, SIDE - 50 - (v - 60) * 3) for i, v in enumerate(series)]
-        for a, b in zip(pts, pts[1:]):
+        for a, b in itertools.pairwise(pts):
             c.line(a, b, 4, color)
         for p in pts:
             c.disc(p[0], p[1], 5, color)
@@ -462,6 +463,31 @@ def media_ranking(qs, ms, ids, questions, dim: int) -> tuple[int, float]:
     return right, statistics.mean(margins)
 
 
+# One shared list of images and notes (deliverable 3b), as the app would
+# show a search: for each question, where its image lands among every image
+# and note, and whether the note that talks about the same figure comes
+# above it. Only reports; the plan picks one list or two from these lines.
+def shared_list_line(qs, images, ids, questions, related, others) -> str:
+    pool = images + related + others
+    top3 = first = above = 0
+    diffs = []
+    for q, item in zip(qs, questions):
+        want = ids.index(item["midia"])
+        scores = [cos(q, v) for v in pool]
+        rank = 1 + sum(s > scores[want] for s in scores)
+        top3 += rank <= 3
+        first += rank == 1
+        note = scores[len(images) + want]
+        above += note > scores[want]
+        diffs.append(note - scores[want])
+    n = len(qs)
+    return (
+        f"lista unica: imagem certa entre as 3 primeiras em {top3}/{n}, em primeiro em {first}/{n}; "
+        f"nota da figura acima da imagem em {above}/{n}, nota menos imagem {statistics.mean(diffs):+.3f} "
+        f"(de {min(diffs):+.3f} a {max(diffs):+.3f}) (só informa)"
+    )
+
+
 # The multimodal part: images and sounds through the projector. Returns
 # whether a check that proves the path failed.
 def media_checks(exe: str, model: str, reference: str, mmproj: str, mmproj_ref: str, threads: int) -> bool:
@@ -497,6 +523,11 @@ def media_checks(exe: str, model: str, reference: str, mmproj: str, mmproj_ref: 
             f"distancia entre modos: melhor imagem menos melhor nota {statistics.mean(gaps):+.3f} "
             f"(de {min(gaps):+.3f} a {max(gaps):+.3f})"
         )
+        # The notes about each figure, in the order of the images.
+        by_id = {n["midia"]: n for n in midia["notas_da_figura"]}
+        related, _ = srv.embed([DOCUMENT.format(by_id[i]["titulo"], by_id[i]["texto"]) for i in ids])
+        failed |= not well_formed(related, len(ids))
+        print(shared_list_line(qs, alone, ids, midia["perguntas"], related, ns))
         print(f"midia velocidade: {rate:.2f} imagens/s, memoria {srv.peak_gib():.2f} GiB, threads {threads}")
         sound_ids = [s["id"] for s in midia["sons"]]
         sounds = [srv.embed([sound_input(sound(i))])[0][0] for i in sound_ids]

@@ -802,6 +802,8 @@ export interface AttachmentInfo {
   name: string;
   /** Its size in bytes. */
   size: number;
+  /** What it is: "application/pdf" or, for an image, "image/png". */
+  mime: string;
   doi: string | null;
   created_at: number;
 }

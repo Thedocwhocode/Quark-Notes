@@ -38,7 +38,7 @@ const whole: ReferenceView = {
   publisher: "",
 };
 
-const pdf: AttachmentInfo = { id: "a1", note_id: "n1", name: "statins_trial.pdf", size: 1000, doi: null, created_at: 0 };
+const pdf: AttachmentInfo = { id: "a1", note_id: "n1", name: "statins_trial.pdf", size: 1000, mime: "application/pdf", doi: null, created_at: 0 };
 
 function panel(
   extra: Partial<Api>,

@@ -26,6 +26,7 @@ const attachment: AttachmentInfo = {
   note_id: "n1",
   name: "estatinas.pdf",
   size: 2048,
+  mime: "application/pdf",
   doi: "10.5555/stat",
   created_at: 0,
 };

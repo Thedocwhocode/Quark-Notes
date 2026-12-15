@@ -1,5 +1,5 @@
 {
-  "sobre": "Bateria da busca multimodal (fase 20, entrega 3a). As imagens e os sons são desenhados e sintetizados por scripts/medir-embeddings.py a partir do id, sem arquivo baixado; cada pergunta deve achar a sua imagem ou o seu som em primeiro.",
+  "sobre": "Bateria da busca multimodal (fase 20, entrega 3a). As imagens e os sons são desenhados e sintetizados por scripts/medir-embeddings.py a partir do id, sem arquivo baixado; cada pergunta deve achar a sua imagem ou o seu som em primeiro. As notas_da_figura (entrega 3b) são notas de texto que falam da mesma figura, para medir se uma lista única de notas e imagens ainda põe a imagem certa no alto.",
   "imagens": [
     {"id": "linha_pressao", "descricao": "gráfico de linhas: eixos, grade, uma linha vermelha e uma azul que sobem e descem ao longo de 14 pontos"},
     {"id": "barras", "descricao": "gráfico de barras: seis barras azuis de alturas diferentes sobre um eixo"},
@@ -27,6 +27,16 @@
     {"texto": "a red heart shape", "midia": "coracao", "lingua": "en"},
     {"texto": "uma tabela com linhas e colunas", "midia": "tabela", "lingua": "pt"},
     {"texto": "a table with rows and columns", "midia": "tabela", "lingua": "en"}
+  ],
+  "notas_da_figura": [
+    {"midia": "linha_pressao", "titulo": "Diário de pressão da D. Ana", "texto": "Medi a pressão de manhã e à noite por duas semanas depois do ajuste da losartana. A sistólica caiu de 152 para 128 e a diastólica de 96 para 82; a figura mostra as duas curvas dia a dia."},
+    {"midia": "barras", "titulo": "Atendimentos por mês no ambulatório", "texto": "De janeiro a junho atendemos 210, 185, 240, 198, 260 e 225 pacientes. A figura compara os seis meses lado a lado; fevereiro caiu por causa do carnaval."},
+    {"midia": "pizza", "titulo": "Orçamento do projeto de pesquisa", "texto": "O orçamento se divide em quatro partes: 40% para bolsas, 25% para reagentes, 20% para equipamentos e 15% para viagens a congressos, como mostra a figura."},
+    {"midia": "dispersao", "titulo": "Idade e rigidez arterial", "texto": "Nos 60 voluntários, a velocidade de onda de pulso cresce com a idade, com correlação de 0,71. Cada voluntário é um ponto na figura e a reta é o ajuste linear."},
+    {"midia": "por_do_sol", "titulo": "Férias em Ubatuba", "texto": "Fim de tarde na praia do Itaguá: o sol se pôs às 18h40 e o céu ficou laranja e roxo sobre a água. Guardei a foto para a capa do álbum."},
+    {"midia": "xadrez", "titulo": "Clube de xadrez da escola", "texto": "As aulas de sexta ensinam aberturas e finais básicos. A figura mostra o tabuleiro vazio que uso para explicar as casas e a notação."},
+    {"midia": "coracao", "titulo": "Cartão do Dia dos Namorados", "texto": "Ideia para o cartão: um coração grande no centro, fundo rosa e uma frase curta por dentro. Imprimir em papel de 180 gramas."},
+    {"midia": "tabela", "titulo": "Doses de antibióticos por peso", "texto": "Resumo das doses de amoxicilina, cefalexina e azitromicina por faixa de peso, com uma coluna para o intervalo entre as doses. A primeira linha traz os títulos das colunas."}
   ],
   "sons": [
     {"id": "bipe", "descricao": "três segundos de um tom puro de 1000 Hz"},

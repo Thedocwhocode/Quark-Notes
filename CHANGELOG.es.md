@@ -11,6 +11,12 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.10.9: imágenes adjuntas a las notas
+
+- **Imágenes adjuntas a las notas.** Las notas de texto ganan el botón **Adjuntar imagen**, junto a "Adjuntar PDF". Acepta fotos y figuras en PNG, JPEG, WebP, GIF, BMP, AVIF y HEIC (este último donde el sistema sabe abrirlo). La lista de adjuntos muestra una miniatura de cada imagen, y "Guardar copia" graba un archivo `.png` en la carpeta Descargas. Es el primer paso para que la búsqueda encuentre figuras por su significado, que llega en la próxima parte.
+- **La imagen entra limpia en la bóveda.** Como una fotocopia, la app nunca guarda el archivo tal como llegó: vuelve a dibujar la imagen y guarda solo los píxeles, en un PNG simple. El lugar donde se tomó la foto (GPS), la fecha, el modelo de la cámara y cualquier cosa escondida dentro del archivo quedan fuera. Así, un archivo preparado para atacar los lectores de imágenes no llega a la bóveda ni a tus otros dispositivos, y no compartes sin querer dónde estabas al tomar la foto. Las imágenes cuyo lado mayor supera 2048 píxeles se reducen, manteniendo su proporción y la orientación de la foto.
+- **El mismo cuidado en Sync.** Una imagen que llega de otro dispositivo se lee con las mismas reglas antes de guardarse; si no es una imagen de verdad, queda fuera.
+
 ### v0.10.8: búsqueda semántica con EmbeddingGemma 2
 
 - **Búsqueda por significado con EmbeddingGemma 2.** La búsqueda semántica (encontrar una nota por lo que quiere decir, no por sus palabras exactas) gana un segundo modelo, EmbeddingGemma 2, de Google, con licencia Apache-2.0. En una prueba con 12 notas y 15 preguntas en portugués, inglés, español y chino, puso la nota correcta en primer lugar en las 15. En el diálogo de búsqueda semántica es el **predeterminado**, y el e5-small que ya existía queda como la opción **compatible**. EmbeddingGemma 2 usa el mismo motor que "Pregunta a tus notas", así que solo se ofrece donde ese motor funciona (Linux y macOS, con un procesador compatible); en Windows sigue e5-small. El archivo pesa 310 MB y usa cerca de medio giga de memoria mientras trabaja. Es cambiar un diccionario de sinónimos por un traductor que sabe cuatro idiomas: una pregunta en inglés encuentra una nota en portugués.

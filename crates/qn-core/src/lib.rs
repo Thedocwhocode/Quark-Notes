@@ -57,7 +57,8 @@ mod zotero;
 
 pub use ask::{MAX_PASSAGES, Passage};
 pub use attachment::{
-    AttachmentError, AttachmentInfo, IncomingAttachment, MAX_ATTACHMENT_BYTES, PdfAdded,
+    AttachmentError, AttachmentInfo, IncomingAttachment, MAX_ATTACHMENT_BYTES, PDF_MIME, PNG_MIME,
+    PdfAdded,
 };
 pub use backlinks::{MAX_REFERRERS, MAX_SNIPPETS, Referrer, Referrers, Snippet};
 pub use citeid::{CiteId, CitedReference};
