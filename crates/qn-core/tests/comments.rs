@@ -507,8 +507,13 @@ fn two_devices_accepting_at_once_leave_the_words_written_once() {
         .unwrap();
     decide(&mut ws, &id, accept, "s1").unwrap();
     ws.import_update(&id, &up).unwrap();
-    // Opening the note takes the second copy back, once.
+    // Exporting the note as a page, before anyone opened it, already reads
+    // the words once; and so does opening it, every time.
     let once = "A média foi de 7,2 ± 1,1 😀.";
+    let page = ws
+        .site_sources(std::slice::from_ref(&id), "x", "y")
+        .unwrap();
+    assert_eq!(page[0].source, once);
     assert_eq!(ws.read_note(&id).unwrap().body, once);
     assert_eq!(ws.read_note(&id).unwrap().body, once);
     let s = &read(&mut ws, &id).suggestions[0];

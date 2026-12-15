@@ -85,7 +85,11 @@ impl Workspace {
                     "só notas de texto fora da lixeira viram páginas".into(),
                 ));
             }
-            let body = self.doc(id)?.text();
+            // The same read the editor makes, which first sets the note
+            // right where it may (a suggestion accepted on two devices at
+            // once keeps one copy of its words), so the page shows the
+            // text the person sees.
+            let body = self.read_note(id)?.body;
             let title = title_and_excerpt(&with_titles(&body, |_| None, &missing)).0;
             let title = if title.trim().is_empty() {
                 untitled.to_owned()
@@ -131,11 +135,25 @@ fn page_file(title: &str, taken: &mut HashSet<String>) -> String {
     };
     let mut name = stem.to_owned();
     let mut n = 2;
-    while !taken.insert(name.clone()) {
+    // A name Windows keeps for a device ("con.html" opens the console
+    // there) is passed over like a name already taken: "con-2.html".
+    while windows_device(&name) || !taken.insert(name.clone()) {
         name = format!("{stem}-{n}");
         n += 1;
     }
     format!("{name}.html")
+}
+
+/// Whether Windows takes the page name `stem` (made of `a`-`z`, `0`-`9`
+/// and `-` only) for a device: CON, PRN, AUX, NUL, COM0-9 or LPT0-9.
+fn windows_device(stem: &str) -> bool {
+    if matches!(stem, "con" | "prn" | "aux" | "nul") {
+        return true;
+    }
+    let rest = stem
+        .strip_prefix("com")
+        .or_else(|| stem.strip_prefix("lpt"));
+    rest.is_some_and(|d| d.len() == 1 && d.as_bytes()[0].is_ascii_digit())
 }
 
 #[cfg(test)]
@@ -160,5 +178,17 @@ mod tests {
         let long = page_file(&"palavra ".repeat(30), &mut taken);
         assert!(long.len() <= MAX_PAGE_STEM + ".html".len());
         assert!(!long.contains("-.html"));
+    }
+
+    #[test]
+    fn a_name_windows_keeps_for_a_device_is_passed_over() {
+        let mut taken = HashSet::new();
+        assert_eq!(page_file("CON", &mut taken), "con-2.html");
+        assert_eq!(page_file("Nul", &mut taken), "nul-2.html");
+        assert_eq!(page_file("COM1", &mut taken), "com1-2.html");
+        assert_eq!(page_file("lpt9", &mut taken), "lpt9-2.html");
+        // Not a device: a longer name, or COM with two digits.
+        assert_eq!(page_file("Console", &mut taken), "console.html");
+        assert_eq!(page_file("COM10", &mut taken), "com10.html");
     }
 }

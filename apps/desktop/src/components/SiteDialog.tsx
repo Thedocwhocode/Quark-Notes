@@ -15,6 +15,7 @@ import { errorText } from "../lib/api";
 import { useT } from "../i18n";
 import type { Folder, NoteSummary } from "../lib/types";
 import { buildSite } from "../site/build";
+import { noteSaves } from "../lib/noteSaves";
 
 /** "Exportar como site" for `folder`; open while `folder` is set. */
 export function SiteDialog({ folder, onClose }: { folder: Folder | null; onClose: () => void }) {
@@ -59,8 +60,19 @@ export function SiteDialog({ folder, onClose }: { folder: Folder | null; onClose
     });
   }
 
-  // Rust renders the pages, the window cleans and builds them, Rust writes
-  // the folder; a failure at any step is shown, and nothing half made stays.
+  // Closes the dialog, also mid-export: an export still on its way is
+  // dropped (see `exportSite`), so closing never waits on the engine.
+  function close() {
+    opening.current++;
+    onClose();
+  }
+
+  // Every change already typed in the chosen notes is stored first, so the
+  // pages hold it; a change the vault refused and the person has not yet
+  // discarded stops the export (only the person clears that mark). Then
+  // Rust renders the pages, the window cleans and builds them, and Rust
+  // writes the folder; a failure at any step is shown, nothing half made
+  // stays, and an export whose dialog was closed meanwhile saves nothing.
   async function exportSite() {
     if (!notes || chosen.size === 0) return;
     const mine = opening.current;
@@ -69,29 +81,40 @@ export function SiteDialog({ folder, onClose }: { folder: Folder | null; onClose
     setBusy(true);
     setError(null);
     setSaved(null);
+    await Promise.all(ids.map((id) => noteSaves.settle(id)));
+    if (mine !== opening.current) return;
+    const refused = ids.filter((id) => noteSaves.refused(id)).length;
+    if (refused > 0) {
+      setBusy(false);
+      setError(t("site:refused_block", { count: refused }));
+      return;
+    }
     const outcome = await api
       .sitePages(ids, t("site:unpublished"), t("site:untitled"))
-      .then((pages) => api.saveSite(buildSite(pages, { lang: locale, index: t("site:index_title"), home: t("site:home") })))
+      .then((pages) => {
+        if (mine !== opening.current) return null;
+        return api.saveSite(buildSite(pages, { lang: locale, index: t("site:index_title"), home: t("site:home") }));
+      })
       .then(
         (path) => ({ path }),
         (e: unknown) => ({ error: errorText(e) }),
       );
     if (mine !== opening.current) return;
     setBusy(false);
-    if ("path" in outcome) setSaved(outcome.path);
-    else setError(outcome.error);
+    if ("error" in outcome) setError(outcome.error);
+    else if (outcome.path !== null) setSaved(outcome.path);
   }
 
   const all = notes !== null && notes.length > 0 && chosen.size === notes.length;
   return (
     <Dialog
       open={open}
-      onClose={busy ? undefined : onClose}
+      onClose={close}
       title={t("site:title")}
       size="sm"
       actions={
         <>
-          <Button variant="text" onClick={onClose} disabled={busy}>
+          <Button variant="text" onClick={close}>
             {t("site:close")}
           </Button>
           <Button variant="filled" onClick={() => void exportSite()} disabled={busy || chosen.size === 0}>

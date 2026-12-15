@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::CmdResult;
-use crate::backend::{Backend, first_free};
+use crate::backend::{Backend, first_free, windows_device};
 use crate::msg::Msg;
 
 /// Most files one site has: a page and a style sheet for each note, the
@@ -56,7 +56,8 @@ pub struct SiteFile {
 impl Backend {
     /// The pages of a site made of the text notes `ids`, rendered by the
     /// engine. `unpublished` is what a link to a note left out reads as,
-    /// `untitled` the title of a note with none.
+    /// `untitled` the title of a note with none. A note the engine reads
+    /// with an error stops the export, named in the message.
     pub fn site_pages(
         &self,
         ids: &[String],
@@ -68,6 +69,14 @@ impl Backend {
             .into_iter()
             .map(|s| {
                 let rendered = self.render(s.source, None)?;
+                // A page the engine could not read in full (a call it does
+                // not know, a text over its size limit) is not published
+                // half drawn: the export stops and names the note.
+                if let Some(error) = rendered.diagnostics.iter().find(|d| d.severity == "error") {
+                    return Err(Msg::new("site_page_error")
+                        .with("title", &s.title)
+                        .with("detail", &error.message));
+                }
                 Ok(SitePage {
                     file: s.file,
                     title: s.title,
@@ -134,8 +143,8 @@ fn check_site(files: &[SiteFile]) -> CmdResult<()> {
 }
 
 /// Whether `name` is one the site's builder makes: a stem of `a`-`z`,
-/// `0`-`9` and `-` that starts with a letter or digit, and the ending
-/// `.html` or `.css`.
+/// `0`-`9` and `-` that starts with a letter or digit and is not a name
+/// Windows keeps for a device, and the ending `.html` or `.css`.
 fn site_name(name: &str) -> bool {
     let Some((stem, ext)) = name.rsplit_once('.') else {
         return false;
@@ -149,6 +158,7 @@ fn site_name(name: &str) -> bool {
         && stem
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !windows_device(stem)
 }
 
 /// Whether `text` holds a `<script` tag, in any case.
@@ -228,6 +238,8 @@ mod tests {
             "../a.html",
             "sub/a.html",
             "a b.html",
+            "con.html",
+            "com1.css",
             "a.html.exe",
             "ação.html",
             &format!("{}.html", "a".repeat(MAX_SITE_NAME)),

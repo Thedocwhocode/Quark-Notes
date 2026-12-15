@@ -3,24 +3,29 @@ import { screen } from "shadow-dom-testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Api } from "../lib/api";
 import { ApiContext } from "../lib/context";
-import type { NoteSummary, SiteFile } from "../lib/types";
+import { noteSaves } from "../lib/noteSaves";
+import type { NoteSummary, SiteFile, SitePage } from "../lib/types";
 import { t } from "../i18n";
 import { articles as folder, madeNote as note } from "../test/references";
 import { SiteDialog } from "./SiteDialog";
 
-/** The dialog open on the "Artigos" folder, with `extra` as the app's calls. */
-function show(extra: Partial<Api>) {
+/** The dialog open on the "Artigos" folder, with `extra` as the app's
+ * calls and `onClose` as what closing it does. */
+function show(extra: Partial<Api>, onClose: () => void = () => {}) {
   const api = extra as unknown as Api;
   render(
     <ApiContext.Provider value={api}>
-      <SiteDialog folder={folder} onClose={() => {}} />
+      <SiteDialog folder={folder} onClose={onClose} />
     </ApiContext.Provider>,
   );
 }
 
 const canvas: NoteSummary = { ...note("quadro"), kind: "canvas" };
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  noteSaves.reset();
+});
 
 describe("site dialog", () => {
   it("offers only the folder's text notes, none ticked, with the warning", async () => {
@@ -65,5 +70,37 @@ describe("site dialog", () => {
     await waitFor(() => expect(sitePages).toHaveBeenCalledWith(["a", "b"], t("site:unpublished"), t("site:untitled")));
     // The failure joins the warning that is always shown.
     await waitFor(() => expect(screen.getAllByShadowRole("alert")).toHaveLength(2));
+  });
+
+  it("stops when a chosen note has a refused change the person has not discarded", async () => {
+    const notes = vi.fn().mockResolvedValue([note("a"), note("b")]);
+    const sitePages = vi.fn();
+    noteSaves.refuse("b");
+    show({ notes, sitePages });
+    fireEvent.click(await screen.findByShadowRole("checkbox", { name: t("site:all") }));
+    fireEvent.click(screen.getByShadowRole("button", { name: t("site:export", { count: 2 }) }));
+    expect(await screen.findByShadowText(t("site:refused_block", { count: 1 }))).toBeTruthy();
+    expect(sitePages).not.toHaveBeenCalled();
+    // Only the person clears the mark.
+    expect(noteSaves.refused("b")).toBe(true);
+  });
+
+  it("closes mid-export, and the export then saves nothing", async () => {
+    const notes = vi.fn().mockResolvedValue([note("a")]);
+    let finish: (pages: SitePage[]) => void = () => {};
+    const sitePages = vi.fn().mockReturnValue(new Promise<SitePage[]>((done) => (finish = done)));
+    const saveSite = vi.fn();
+    const onClose = vi.fn();
+    show({ notes, sitePages, saveSite }, onClose);
+    fireEvent.click(await screen.findByShadowRole("checkbox", { name: "a" }));
+    fireEvent.click(screen.getByShadowRole("button", { name: t("site:export", { count: 1 }) }));
+    await waitFor(() => expect(sitePages).toHaveBeenCalled());
+    const close = screen.getByShadowRole("button", { name: t("site:close") }) as HTMLButtonElement;
+    expect(close.disabled).toBe(false);
+    fireEvent.click(close);
+    expect(onClose).toHaveBeenCalled();
+    finish([{ file: "a.html", title: "A", html: "<p>a</p>", css: "" }]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(saveSite).not.toHaveBeenCalled();
   });
 });

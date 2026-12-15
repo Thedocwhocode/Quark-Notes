@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { DOC_CSS } from "../preview/docStyles";
 import { SITE_CSP, buildSite, cleanBody, escapeHtml } from "./build";
 
 const labels = { lang: "pt-BR", index: "Páginas <do site>", home: "Início" };
@@ -95,6 +96,11 @@ describe("buildSite", () => {
     // A page with no styles of its own links to none.
     expect(byName.get("pagina-c.html")).not.toContain("pagina-c.css");
     for (const f of files) expect(f.text).not.toMatch(/url\s*\(|@import/i);
+  });
+
+  it("puts the narrow-screen margins after the note styles, so they win", () => {
+    const css = byName.get("estilo.css")!;
+    expect(css.indexOf("@media (max-width: 600px)")).toBeGreaterThan(css.indexOf(DOC_CSS) + DOC_CSS.length - 1);
   });
 });
 

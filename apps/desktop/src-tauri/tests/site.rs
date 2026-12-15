@@ -71,3 +71,18 @@ fn a_note_that_is_not_text_is_refused() {
     assert!(b.site_pages(&[canvas.id], "x", "y").is_err());
     assert!(b.site_pages(&[], "x", "y").is_err());
 }
+
+#[test]
+fn a_note_the_engine_reads_with_an_error_stops_the_export() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let good = b.create_note(None, "doc").unwrap();
+    b.set_note_text(&good.id, "Página boa\nTexto.").unwrap();
+    let bad = b.create_note(None, "doc").unwrap();
+    b.set_note_text(&bad.id, "Página com erro\n\n.funcaoquenaoexiste {x}")
+        .unwrap();
+    let e = b.site_pages(&[good.id, bad.id], "x", "y").unwrap_err();
+    assert_eq!(e.code, "site_page_error");
+    let shown = format!("{e:?}");
+    assert!(shown.contains("Página com erro"), "{shown}");
+}

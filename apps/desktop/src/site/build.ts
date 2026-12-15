@@ -177,8 +177,9 @@ const SITE_CSS = `:root {
 body { margin: 0; background: var(--qn-paper); color: var(--qn-ink); font-family: var(--qn-serif); }
 .site-nav { max-width: 720px; margin: 0 auto; padding: 16px 40px 0; font-family: var(--qn-sans); font-size: 14px; }
 .site-index { max-width: 720px; margin: 0 auto; padding: 32px 40px; line-height: 1.65; }
-@media (max-width: 600px) { .qd-doc, .site-index, .site-nav { padding-left: 16px; padding-right: 16px; } }
-${DOC_CSS}`;
+${DOC_CSS}
+/* After the note styles, whose .qd-doc padding would otherwise win. */
+@media (max-width: 600px) { .qd-doc, .site-index, .site-nav { padding-left: 16px; padding-right: 16px; } }`;
 
 /** The files of a site made of `pages`, with the list of pages first. */
 export function buildSite(pages: SitePage[], labels: SiteLabels): SiteFile[] {

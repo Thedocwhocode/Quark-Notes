@@ -13,5 +13,6 @@
   "unpublished": "一篇未发布的笔记",
   "untitled": "无标题",
   "index_title": "页面",
-  "home": "首页"
+  "home": "首页",
+  "refused_block_other": "{{count}} 篇所选笔记中的修改没有保存。请先打开笔记核对，并关闭相关提示后再导出。"
 }

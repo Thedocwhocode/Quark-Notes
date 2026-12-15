@@ -14,5 +14,7 @@
   "unpublished": "an unpublished note",
   "untitled": "Untitled",
   "index_title": "Pages",
-  "home": "Home"
+  "home": "Home",
+  "refused_block_one": "A change in a chosen note was not saved. Open the note, check it and close the notice about it before exporting.",
+  "refused_block_other": "Changes in {{count}} chosen notes were not saved. Open the notes, check them and close the notices about them before exporting."
 }

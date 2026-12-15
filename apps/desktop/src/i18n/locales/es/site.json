@@ -14,5 +14,7 @@
   "unpublished": "una nota no publicada",
   "untitled": "Sin título",
   "index_title": "Páginas",
-  "home": "Inicio"
+  "home": "Inicio",
+  "refused_block_one": "Un cambio en una nota elegida no se guardó. Abra la nota, revísela y cierre el aviso sobre ella antes de exportar.",
+  "refused_block_other": "Cambios en {{count}} notas elegidas no se guardaron. Abra las notas, revíselas y cierre los avisos sobre ellas antes de exportar."
 }

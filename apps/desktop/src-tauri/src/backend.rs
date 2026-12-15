@@ -1792,7 +1792,7 @@ const RUNNABLE: &[&str] = &[
 
 /// Whether Windows takes the name for a device (CON, NUL, COM1 and so on),
 /// whatever follows its first dot and in any case.
-fn windows_device(stem: &str) -> bool {
+pub(crate) fn windows_device(stem: &str) -> bool {
     let base = stem.split('.').next().unwrap_or("").trim_end_matches(' ');
     let upper = base.to_ascii_uppercase();
     if matches!(
