@@ -197,6 +197,16 @@ def cos(a: list[float], b: list[float]) -> float:
     return sum(x * y for x, y in zip(a, b))
 
 
+# The model's native size: every vector, text or medium, must have it.
+NATIVE = 768
+
+
+# Whether the server gave one vector per input and each has NATIVE
+# coordinates; a short answer would let zip() skip inputs unchecked.
+def well_formed(vectors: list[list[float]], inputs: int) -> bool:
+    return len(vectors) == inputs and all(len(v) == NATIVE for v in vectors)
+
+
 # How many questions find their note first with vectors cut to `dim`, per
 # language, and the mean margin of the right note over the best wrong one.
 def ranking(qs: list[list[float]], ds: list[list[float]], frases: dict, dim: int) -> tuple[int, dict, float]:
@@ -469,31 +479,34 @@ def media_checks(exe: str, model: str, reference: str, mmproj: str, mmproj_ref: 
         alone = [srv.embed([m])[0][0] for m in images]
         rate = len(images) / (time.monotonic() - start)
         print(f"midia dimensao: {len(alone[0])}")
-        failed |= len(alone[0]) != 768
         batched, _ = srv.embed(images)
+        failed |= not (well_formed(alone, len(images)) and well_formed(batched, len(images)))
         same = min(cos(a, b) for a, b in zip(alone, batched))
         print(f"midia lote: menor semelhança entre sozinha e em lote {same:.4f}")
         failed |= same < SAME_IN_BATCH
         qs = [srv.embed([q])[0][0] for q in questions]
-        for dim in (768, 256, 128):
+        failed |= not well_formed(qs, len(questions))
+        for dim in (NATIVE, 256, 128):
             right, margin = media_ranking(qs, alone, ids, midia["perguntas"], dim)
             print(f"imagens {dim}: {right}/{len(qs)}, folga média {margin:.3f}")
-            failed |= dim == 768 and right != len(qs)
+            failed |= dim == NATIVE and right != len(qs)
         ns, _ = srv.embed(notes)
-        gaps = [max(cos(q, n) for n in ns) - max(cos(q, m) for m in alone) for q in qs]
+        # Positive: the question's best image beats its best (unrelated) note.
+        gaps = [max(cos(q, m) for m in alone) - max(cos(q, n) for n in ns) for q in qs]
         print(
-            f"distancia entre modos: a melhor nota fica {statistics.mean(gaps):+.3f} acima da melhor imagem "
+            f"distancia entre modos: melhor imagem menos melhor nota {statistics.mean(gaps):+.3f} "
             f"(de {min(gaps):+.3f} a {max(gaps):+.3f})"
         )
         print(f"midia velocidade: {rate:.2f} imagens/s, memoria {srv.peak_gib():.2f} GiB, threads {threads}")
         sound_ids = [s["id"] for s in midia["sons"]]
         sounds = [srv.embed([sound_input(sound(i))])[0][0] for i in sound_ids]
         sqs = [srv.embed([QUERY.format(q["texto"])])[0][0] for q in midia["perguntas_sons"]]
-        right, margin = media_ranking(sqs, sounds, sound_ids, midia["perguntas_sons"], 768)
-        print(f"sons 768: {right}/{len(sqs)}, folga média {margin:.3f} (só informa)")
+        right, margin = media_ranking(sqs, sounds, sound_ids, midia["perguntas_sons"], NATIVE)
+        print(f"sons {NATIVE}: {right}/{len(sqs)}, folga média {margin:.3f} (só informa)")
 
     with Server(exe, reference, threads, ("--mmproj", mmproj_ref)) as ref:
         full = [ref.embed([m])[0][0] for m in images]
+    failed |= not well_formed(full, len(images))
     near = min(cos(a, b) for a, b in zip(alone, full))
     print(f"midia referencia: menor semelhança com a precisão completa {near:.4f}")
     failed |= near < SAME_AS_REFERENCE
@@ -518,8 +531,8 @@ def main() -> int:
         alone = [srv.embed([t])[0][0] for t in texts]
         dim = len(alone[0])
         print(f"dimensao: {dim}")
-        failed |= dim != 768
         batched, _ = srv.embed(documents)
+        failed |= not (well_formed(alone, len(texts)) and well_formed(batched, len(documents)))
         same = min(cos(a, b) for a, b in zip(alone[len(questions) :], batched))
         print(f"lote: menor semelhança entre sozinho e em lote {same:.4f}")
         failed |= same < SAME_IN_BATCH
@@ -545,6 +558,7 @@ def main() -> int:
 
     with Server(exe, reference, threads) as ref:
         full = [ref.embed([t])[0][0] for t in texts]
+    failed |= not well_formed(full, len(texts))
     near = min(cos(a, b) for a, b in zip(alone, full))
     print(f"referencia: menor semelhança com a precisão completa {near:.4f}")
     failed |= near < SAME_AS_REFERENCE

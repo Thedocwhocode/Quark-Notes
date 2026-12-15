@@ -2630,6 +2630,16 @@ for publicada, e fica registrado aqui desde já.
    reuniões (entrega 5). Para a parte 3b, uma regra de segurança já fica escrita: o
    servidor aceita endereços de imagem na internet, e o app só lhe manda o arquivo
    em base64, nunca um endereço.
+   *Parte 3a, o resultado (15/12/2026, PR 148):* 16/16 em 768, 256 e 128 dimensões,
+   com folga média de 0,096 em 768; Q8_0 e BF16 com semelhança mínima de 0,9998; 1,05
+   GiB de memória com o projetor (0,44 GiB sem ele); 0,54 imagem por segundo em 4
+   núcleos, perto de 2 s por imagem. Para cada pergunta, a melhor imagem ficou em média
+   0,143 acima da melhor nota da bateria de texto (de -0,013 a 0,245), mas essas notas
+   tratam de outros assuntos, então isso só mostra que imagens e textos não vivem em
+   faixas separadas; a parte 3b mede de novo com notas que falam da mesma figura antes
+   de decidir se dividem uma lista. Os sons sintetizados acertaram 1 de 3: um tom puro
+   e um ruído não dizem muito sobre um modelo treinado com fala e sons do mundo, e a
+   medida de verdade fica para a gravação das reuniões.
 4. **Atalho global de ditado.** Um atalho do sistema (configurável, desligado de início)
    abre o ditado de qualquer lugar do computador e cola o texto no app em foco, ou numa
    nota de entrada se o foco for o próprio Quark Notes. O áudio segue a regra da fase
