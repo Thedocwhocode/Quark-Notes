@@ -9,24 +9,42 @@
 
 use std::time::{Duration, Instant};
 
+/// Qual relógio uma medição usou: o de processador desta linha de
+/// execução ou, onde ele não existe, o de parede.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Clock {
+    /// Tempo de processador, de `/proc/thread-self/schedstat`.
+    Processor,
+    /// Relógio de parede, quando o de processador não responde.
+    Wall,
+}
+
 /// Roda `f` e devolve o resultado com o tempo de processador que esta
 /// linha de execução gastou nele. No Linux (onde o gate roda) ele vem de
 /// `/proc/thread-self/schedstat`, em nanossegundos; onde esse arquivo não
 /// existe (macOS, Windows, núcleo sem estatística de agendamento), o
 /// relógio de parede, que é mais estrito.
 pub(crate) fn work_time<T>(f: impl FnOnce() -> T) -> (T, Duration) {
+    let (out, spent, _) = measure(f);
+    (out, spent)
+}
+
+/// O mesmo que `work_time`, mas diz também qual relógio foi escolhido no
+/// começo da medição, para quem precisa saber como ler o número sem
+/// perguntar ao relógio de novo (a resposta pode mudar no meio).
+pub(crate) fn measure<T>(f: impl FnOnce() -> T) -> (T, Duration, Clock) {
     match on_cpu() {
         Some(before) => {
             let out = f();
             // O arquivo que respondeu antes responde de novo; se não
             // responder, o teste falha em vez de medir errado.
             let after = on_cpu().expect("o relógio de processador sumiu");
-            (out, after.saturating_sub(before))
+            (out, after.saturating_sub(before), Clock::Processor)
         }
         None => {
             let started = Instant::now();
             let out = f();
-            (out, started.elapsed())
+            (out, started.elapsed(), Clock::Wall)
         }
     }
 }
@@ -66,10 +84,13 @@ mod tests {
     #[test]
     fn waiting_does_not_count_as_work() {
         // Dormir não gasta processador: um relógio de parede contaria os
-        // 200 ms, o de trabalho quase nada.
-        let ((), slept) = work_time(|| std::thread::sleep(Duration::from_millis(200)));
-        if on_cpu().is_some() {
-            assert!(slept < Duration::from_millis(100), "{slept:?}");
+        // 200 ms, o de trabalho quase nada. O limite só vale quando esta
+        // medição usou o relógio de processador; no de parede, os 200 ms
+        // aparecem inteiros, como deve ser.
+        let ((), slept, clock) = measure(|| std::thread::sleep(Duration::from_millis(200)));
+        match clock {
+            Clock::Processor => assert!(slept < Duration::from_millis(100), "{slept:?}"),
+            Clock::Wall => assert!(slept >= Duration::from_millis(200), "{slept:?}"),
         }
         // Trabalho de verdade aparece.
         let (sum, busy) = work_time(|| {
