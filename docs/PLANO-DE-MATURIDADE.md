@@ -2611,6 +2611,25 @@ for publicada, e fica registrado aqui desde já.
    da nota onde estão. A busca por "gráfico de pressão arterial" acha a figura, e a
    resposta cita a nota que a contém. Vídeo fica para depois de medir o custo. Arquivos
    passam pela inspeção da fase 14 antes de serem lidos pelo modelo.
+   *Parte 3a, o teste de caminho (15/12/2026):* o mesmo `llama-server` fixado lê
+   imagens e som quando recebe o projetor do modelo (`--mmproj`), o arquivo com os
+   codificadores de visão e de áudio que fica no mesmo commit do
+   `ggml-org/embeddinggemma-2-GGUF` (Q8_0, cerca de 555 MB; BF16 como referência). O
+   job `embeddings` do workflow `medicao` passa os dois ao
+   `scripts/medir-embeddings.py`, que desenha oito imagens (gráficos de linhas, de
+   barras, de pizza e de dispersão, um pôr do sol, um tabuleiro de xadrez, um coração
+   e uma tabela) e sintetiza três sons, sem baixar nada além do modelo
+   (`crates/qn-semantic/tests/frases/midia.json`). Barra o caminho se uma imagem não
+   der um vetor de 768 dimensões, se o vetor de uma imagem sozinha e num lote
+   diferir, se o Q8_0 diferir do BF16, ou se alguma das 16 perguntas (português e
+   inglês, como "gráfico de linhas da pressão arterial ao longo dos dias") não achar a
+   sua imagem em primeiro. Mostra, sem barrar, os cortes em 256 e 128, quanto a
+   melhor nota de texto fica acima da melhor imagem para a mesma pergunta (o que diz
+   se imagens e notas podem dividir uma só lista ordenada ou precisam de listas
+   separadas), a velocidade, a memória e os três sons. A fala gravada entra com as
+   reuniões (entrega 5). Para a parte 3b, uma regra de segurança já fica escrita: o
+   servidor aceita endereços de imagem na internet, e o app só lhe manda o arquivo
+   em base64, nunca um endereço.
 4. **Atalho global de ditado.** Um atalho do sistema (configurável, desligado de início)
    abre o ditado de qualquer lugar do computador e cola o texto no app em foco, ou numa
    nota de entrada se o foco for o próprio Quark Notes. O áudio segue a regra da fase

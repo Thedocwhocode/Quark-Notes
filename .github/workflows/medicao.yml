@@ -27,6 +27,10 @@ name: medicao
 # 2b it also runs the app's own embedder (crates/qn-ask/src/embedder.rs)
 # with the file pinned in crates/qn-semantic/src/model.rs: the battery,
 # and the score window and related floor the app uses for this model.
+# Deliverable 3a adds the model's projector (its vision and audio
+# encoders): the same script then checks that images and sounds drawn on
+# the runner give vectors in the same space and that each question of
+# crates/qn-semantic/tests/frases/midia.json finds its image first.
 #
 # Runs by hand (Actions > medicao > Run workflow) and on a PR that touches
 # the models, the evaluation, the choice of passages the model reads
@@ -222,7 +226,11 @@ jobs:
           dir="$RUNNER_TEMP/modelo/${repo//\//--}"
           mkdir -p "$dir"
           reference=embeddinggemma-2-BF16.gguf
-          for f in "$file" "$reference"; do
+          # The vision and audio encoders (the projector) for the multimodal
+          # path test of deliverable 3a, 8-bit and 16-bit, from the same commit.
+          mmproj=mmproj-embeddinggemma-2-Q8_0.gguf
+          mmproj_ref=mmproj-embeddinggemma-2-BF16.gguf
+          for f in "$file" "$reference" "$mmproj" "$mmproj_ref"; do
             curl -fsSL --retry 3 -o "$dir/$f" "https://huggingface.co/$repo/resolve/$rev/$f"
             (cd "$dir" && sha256sum "$f" && wc -c "$f")
           done
@@ -230,14 +238,17 @@ jobs:
           echo "QN_EMBED_DIR=$dir" >> "$GITHUB_ENV"
           echo "QN_EMBED_MODEL=$dir/$file" >> "$GITHUB_ENV"
           echo "QN_EMBED_REFERENCE=$dir/$reference" >> "$GITHUB_ENV"
+          echo "QN_EMBED_MMPROJ=$dir/$mmproj" >> "$GITHUB_ENV"
+          echo "QN_EMBED_MMPROJ_REFERENCE=$dir/$mmproj_ref" >> "$GITHUB_ENV"
           echo "QN_REV=$rev" >> "$GITHUB_ENV"
       - name: Path test with no network
         run: |
           # The script's own checks may fail the run; its lines are the
           # measurement either way, so the summary step still runs.
           sudo unshare --net env PATH="$PATH" \
-            sh -c 'ip link set lo up && exec python3 -I "$0" "$1" "$2" "$3"' \
+            sh -c 'ip link set lo up && exec python3 -I "$0" "$1" "$2" "$3" "$4" "$5"' \
             scripts/medir-embeddings.py "$QN_LLAMA_SERVER" "$QN_EMBED_MODEL" "$QN_EMBED_REFERENCE" \
+            "$QN_EMBED_MMPROJ" "$QN_EMBED_MMPROJ_REFERENCE" \
             2>&1 | tee embeddings.txt
       - name: The app's embedder with the real model
         run: |

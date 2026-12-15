@@ -1,0 +1,41 @@
+{
+  "sobre": "Bateria da busca multimodal (fase 20, entrega 3a). As imagens e os sons são desenhados e sintetizados por scripts/medir-embeddings.py a partir do id, sem arquivo baixado; cada pergunta deve achar a sua imagem ou o seu som em primeiro.",
+  "imagens": [
+    {"id": "linha_pressao", "descricao": "gráfico de linhas: eixos, grade, uma linha vermelha e uma azul que sobem e descem ao longo de 14 pontos"},
+    {"id": "barras", "descricao": "gráfico de barras: seis barras azuis de alturas diferentes sobre um eixo"},
+    {"id": "pizza", "descricao": "gráfico de pizza: um círculo dividido em quatro fatias de cores diferentes"},
+    {"id": "dispersao", "descricao": "gráfico de dispersão: pontos pretos espalhados em torno de uma reta que sobe"},
+    {"id": "por_do_sol", "descricao": "pôr do sol: céu de laranja a roxo, meio sol amarelo no horizonte e mar azul-escuro"},
+    {"id": "xadrez", "descricao": "tabuleiro de xadrez: oito por oito casas pretas e brancas"},
+    {"id": "coracao", "descricao": "um coração vermelho sobre fundo rosa claro"},
+    {"id": "tabela", "descricao": "tabela: grade com linha de cabeçalho cinza e linhas alternadas"}
+  ],
+  "perguntas": [
+    {"texto": "gráfico de linhas da pressão arterial ao longo dos dias", "midia": "linha_pressao", "lingua": "pt"},
+    {"texto": "line chart of blood pressure over time", "midia": "linha_pressao", "lingua": "en"},
+    {"texto": "gráfico de barras", "midia": "barras", "lingua": "pt"},
+    {"texto": "bar chart comparing values", "midia": "barras", "lingua": "en"},
+    {"texto": "gráfico de pizza com fatias coloridas", "midia": "pizza", "lingua": "pt"},
+    {"texto": "pie chart", "midia": "pizza", "lingua": "en"},
+    {"texto": "gráfico de dispersão com pontos", "midia": "dispersao", "lingua": "pt"},
+    {"texto": "scatter plot", "midia": "dispersao", "lingua": "en"},
+    {"texto": "pôr do sol sobre o mar", "midia": "por_do_sol", "lingua": "pt"},
+    {"texto": "sunset over the ocean", "midia": "por_do_sol", "lingua": "en"},
+    {"texto": "tabuleiro de xadrez", "midia": "xadrez", "lingua": "pt"},
+    {"texto": "chessboard pattern", "midia": "xadrez", "lingua": "en"},
+    {"texto": "um coração vermelho", "midia": "coracao", "lingua": "pt"},
+    {"texto": "a red heart shape", "midia": "coracao", "lingua": "en"},
+    {"texto": "uma tabela com linhas e colunas", "midia": "tabela", "lingua": "pt"},
+    {"texto": "a table with rows and columns", "midia": "tabela", "lingua": "en"}
+  ],
+  "sons": [
+    {"id": "bipe", "descricao": "três segundos de um tom puro de 1000 Hz"},
+    {"id": "sirene", "descricao": "três segundos de um tom que sobe e desce entre 600 e 1200 Hz, duas vezes por segundo"},
+    {"id": "ruido", "descricao": "três segundos de ruído branco"}
+  ],
+  "perguntas_sons": [
+    {"texto": "um bipe agudo e contínuo", "midia": "bipe", "lingua": "pt"},
+    {"texto": "som de sirene de ambulância", "midia": "sirene", "lingua": "pt"},
+    {"texto": "chiado de ruído branco", "midia": "ruido", "lingua": "pt"}
+  ]
+}
