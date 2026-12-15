@@ -4,7 +4,7 @@ Voltar ao [README](../README.md)
 
 
 O caminho completo até o app ficar maduro para ser aberto está no
-[plano de maturidade](PLANO-DE-MATURIDADE.md), em vinte fases (de 0 a 19) que entregam,
+[plano de maturidade](PLANO-DE-MATURIDADE.md), em vinte e uma fases (de 0 a 20) que entregam,
 cada uma, algo que funciona sozinho. Uma delas, a fase 9, traz a aba **Científico**: uma
 biblioteca de artigos em que a IA local preenche metadados e um resumo estruturado
 (PICOT ou outro roteiro adequado), com pastas personalizadas por ícones e cores e
@@ -60,5 +60,6 @@ O ditado e a transcrição de áudio locais já estão no app desde a v0.3.1. Fa
 | Anexos cifrados e anotação de PDF | Leitura científica | Chave por arquivo, como as notas |
 | Flashcards com repetição espaçada | Estudo (por exemplo, medicina) | Cartões gerados a partir das notas |
 | Publicação na web | Mostrar uma nota a quem não usa o app | Exporta HTML do motor e publica por link (fase 19, avaliação primeiro) |
+| Reuniões e IA que vê e ouve | Gravar, transcrever e resumir reuniões e buscar figuras e áudio | Gemma 4 e EmbeddingGemma 2 locais, Whisper com separação por falante e controles para HIPAA, ISO 27001, SOC 2 e GDPR (fase 20, inspirada no Meetily) |
 | App mobile e web clipper | Capturar no celular e no navegador | Tauri 2 já suporta mobile |
 | Espelho em Markdown e PDF paginado | Não prender ninguém num formato fechado | Exportação pelo motor |

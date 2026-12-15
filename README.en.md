@@ -214,13 +214,15 @@ sources and where the others are ahead: **[full comparison](docs/COMPARACAO.en.m
 
 ![Maturity plan phases](docs/diagrams/plano-maturidade.png)
 
-The [maturity plan](docs/PLANO-DE-MATURIDADE.md) (in Portuguese) has twenty
+The [maturity plan](docs/PLANO-DE-MATURIDADE.md) (in Portuguese) has twenty-one
 phases, each delivering something that works on its own. The next ones bring an
 audit of the cryptography, AI models and agents (with a panel to turn on access
 for outside agents through MCP and the CLI), a day planner, tools for master's
 degrees, PhDs and papers (ABNT references, literature reviews and thesis
-assembly) and, finally, backlinks with a note graph and publishing notes on the
-web. What changes in each version is in the
+assembly) backlinks with a note graph, publishing notes on the web and, last, before
+the deploy, local AI that also sees and hears, meeting recording and summaries on
+the device, and security controls designed with HIPAA, ISO 27001, SOC 2 and GDPR
+in mind. What changes in each version is in the
 **[CHANGELOG](CHANGELOG.en.md)**.
 
 ## Start in four commands
