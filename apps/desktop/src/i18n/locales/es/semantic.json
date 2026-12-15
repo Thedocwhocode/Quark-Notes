@@ -35,5 +35,7 @@
   "indexing_images": "Leyendo las imágenes: {{done}} de {{total}}. Puedes seguir usando la app.",
   "indexing_images_label": "Imágenes leídas",
   "ready_images_one": "{{count}} imagen leída.",
-  "ready_images_other": "{{count}} imágenes leídas."
+  "ready_images_other": "{{count}} imágenes leídas.",
+  "images_set_aside_one": "{{count}} imagen no se pudo leer ahora; se intentará de nuevo cuando la app se abra.",
+  "images_set_aside_other": "{{count}} imágenes no se pudieron leer ahora; se intentará de nuevo cuando la app se abra."
 }

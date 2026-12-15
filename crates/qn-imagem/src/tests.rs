@@ -64,6 +64,9 @@ fn a_filled_image_is_one_colour_and_keeps_to_the_ceiling() {
         [1, 2, 3].repeat(6)
     );
     assert!(Image::filled(MAX_SIDE + 1, 1, [0, 0, 0]).is_none());
+    // Refused before any pixel is set aside, however large the sides.
+    assert!(Image::filled(u32::MAX, u32::MAX, [0, 0, 0]).is_none());
+    assert!(Image::filled(0, 4, [0, 0, 0]).is_none());
 }
 
 #[test]

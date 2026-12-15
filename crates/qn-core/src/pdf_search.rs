@@ -16,6 +16,7 @@ use std::collections::{HashMap, HashSet};
 
 use qn_semantic::{chunk, fusion, knn};
 use serde::Serialize;
+use zeroize::Zeroizing;
 
 use crate::semantic::{QueryVector, excerpt_of};
 use crate::{CoreError, PDF_MIME, Result, Workspace};
@@ -62,10 +63,11 @@ impl Workspace {
     /// A PDF (or, since phase 20, an image) to index, opened. `None` when
     /// it can no longer be found or will not open (a damaged file): it is
     /// then saved with nothing to search, so the indexer goes on to the
-    /// next one instead of trying this one for ever.
-    pub fn attachment_for_index(&self, id: &str) -> Result<Option<Vec<u8>>> {
+    /// next one instead of trying this one for ever. The opened file is
+    /// wiped from memory when the indexer lets it go.
+    pub fn attachment_for_index(&self, id: &str) -> Result<Option<Zeroizing<Vec<u8>>>> {
         match self.attachment_file(id) {
-            Ok((_, bytes)) => Ok(Some(bytes)),
+            Ok((_, bytes)) => Ok(Some(Zeroizing::new(bytes))),
             Err(
                 CoreError::Attachment(crate::AttachmentError::Damaged)
                 | CoreError::Crypto(_)

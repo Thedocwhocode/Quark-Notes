@@ -34,7 +34,7 @@ fn index(ws: &mut Workspace, e: &HashEmbedder) {
             let vector = ws
                 .attachment_for_index(&id)
                 .unwrap()
-                .and_then(|b| e.embed_images(&[b]).ok())
+                .and_then(|b| e.embed_images(std::slice::from_ref(&*b)).ok())
                 .and_then(|mut v| v.pop());
             assert!(ws.image_semantic_save(model, &id, vector).unwrap());
         }

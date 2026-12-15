@@ -175,6 +175,7 @@ describe("semantic search dialog", () => {
       downloading: null,
       indexed: 0,
       total: 0,
+      set_aside: 0,
       ...images,
     },
   });
@@ -220,6 +221,13 @@ describe("semantic search dialog", () => {
     show({ ...gemma({ installed: true, enabled: true, ready: true, indexed: 0, total: 3 }), indexed: 2 });
     await screen.findByShadowText(/Preparando as notas: 2 de 5/);
     expect(screen.queryByShadowText(/Lendo as imagens/)).toBeNull();
+  });
+
+  it("lets the PDFs be read while an image the model failed on waits for the next start", async () => {
+    show({ ...gemma({ installed: true, enabled: true, ready: true, indexed: 2, total: 3, set_aside: 1 }), pdf_indexed: 1, pdf_total: 3 });
+    await screen.findByShadowText(/Lendo os PDFs: 1 de 3/);
+    expect(screen.queryByShadowText(/Lendo as imagens/)).toBeNull();
+    await screen.findByShadowText("1 imagem não pôde ser lida agora; tento de novo quando o app abrir.");
   });
 
   it("formats sizes in megabytes", () => {

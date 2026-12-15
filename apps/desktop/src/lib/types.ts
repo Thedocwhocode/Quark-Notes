@@ -1233,6 +1233,8 @@ export interface SemanticImages {
   downloading: [number, number] | null;
   indexed: number;
   total: number;
+  /** Images the model failed on, set aside until the next start: counted in total, not read now. */
+  set_aside: number;
 }
 
 export interface VoiceModel {

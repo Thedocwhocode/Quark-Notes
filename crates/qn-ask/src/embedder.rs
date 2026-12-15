@@ -251,8 +251,7 @@ impl LlamaEmbedder {
         let mut out = Vec::with_capacity(inputs.len());
         for batch in inputs.chunks(batch) {
             let server = self.server()?;
-            let body =
-                Zeroizing::new(serde_json::to_vec(&Request { input: batch }).map_err(model_err)?);
+            let body = request_body(batch)?;
             let (code, answer) = server
                 .post_json("/v1/embeddings", &body, MAX_ANSWER, DEADLINE)
                 .map_err(model_err)?;
@@ -294,6 +293,35 @@ impl LlamaEmbedder {
                 Ok(v)
             })
             .collect()
+    }
+}
+
+/// The body of one request, written straight into memory that is wiped
+/// on drop. Its length is counted first, so the buffer is reserved whole
+/// and never grows: a growing buffer would leave copies of the text or
+/// the pictures behind, in memory nobody wipes.
+fn request_body<T: Serialize>(input: &[T]) -> Result<Zeroizing<Vec<u8>>, SemanticError> {
+    let request = Request { input };
+    let mut count = Count(0);
+    serde_json::to_writer(&mut count, &request).map_err(model_err)?;
+    let mut body = Zeroizing::new(Vec::with_capacity(count.0));
+    serde_json::to_writer(&mut *body, &request).map_err(model_err)?;
+    Ok(body)
+}
+
+/// A writer that only counts the bytes it is given.
+struct Count(usize);
+
+impl std::io::Write for Count {
+    /// Counts the bytes and keeps none of them.
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 += bytes.len();
+        Ok(bytes.len())
+    }
+
+    /// Nothing is held, so there is nothing to flush.
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 
@@ -473,7 +501,10 @@ mod tests {
                 image_url: ImageUrl { url: &url },
             }],
         }];
-        let body = serde_json::to_value(Request { input: &input }).unwrap();
+        let raw = request_body(&input).unwrap();
+        // Reserved whole beforehand: the buffer never grew and left copies.
+        assert_eq!(raw.len(), raw.capacity());
+        let body: serde_json::Value = serde_json::from_slice(&raw).unwrap();
         assert_eq!(body["input"][0]["content"][0]["type"], "image_url");
         assert_eq!(
             body["input"][0]["content"][0]["image_url"]["url"],

@@ -32,5 +32,6 @@
   "images_delete": "删除图片读取器",
   "indexing_images": "正在读取图片：{{done}} / {{total}}。可以继续使用应用。",
   "indexing_images_label": "已读取的图片",
-  "ready_images_other": "已读取 {{count}} 张图片。"
+  "ready_images_other": "已读取 {{count}} 张图片。",
+  "images_set_aside_other": "{{count}} 张图片暂时无法读取，应用下次打开时会再试。"
 }

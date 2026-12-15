@@ -122,7 +122,9 @@ export function SemanticDialog({ open, onClose }: { open: boolean; onClose: () =
   const indexing = s?.ready && s.total > 0 && s.indexed < s.total;
   // The images are read after the notes, and the PDFs after both, one at a time.
   const images = s?.images;
-  const readingImages = !!s?.ready && !indexing && !!images?.ready && images.indexed < images.total;
+  // Images set aside until the next start are not being read, so they never hold the PDFs back.
+  const readingImages =
+    !!s?.ready && !indexing && !!images?.ready && images.indexed + images.set_aside < images.total;
   const pdfTotal = s?.pdf_total ?? 0;
   const pdfDone = s?.pdf_indexed ?? 0;
   const readingPdfs = s?.ready && !indexing && !readingImages && pdfTotal > 0 && pdfDone < pdfTotal;
@@ -302,6 +304,11 @@ function ImageSection({
           {images.ready && !reading && images.total > 0 && (
             <p className="qn-text" style={{ fontSize: 14 }}>
               {t("semantic:ready_images", { count: images.indexed })}
+            </p>
+          )}
+          {images.ready && images.set_aside > 0 && (
+            <p className="qn-text qn-muted" style={{ fontSize: 14 }}>
+              {t("semantic:images_set_aside", { count: images.set_aside })}
             </p>
           )}
           <div>

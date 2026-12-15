@@ -31,6 +31,7 @@ use qn_core::{PdfHit, QueryVector, Related, SearchHit};
 use qn_semantic::model::{E5_SMALL, EMBEDDING_GEMMA_2, EMBEDDING_GEMMA_2_IMAGES, ModelSpec};
 use qn_semantic::{E5Embedder, Embedder};
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 use crate::backend::{Backend, CmdResult, user_error};
 use crate::msg::Msg;
@@ -165,6 +166,9 @@ pub struct ImageStatus {
     /// Images read for the model loaded, and images to read.
     pub indexed: u64,
     pub total: u64,
+    /// Images the model failed on, set aside until the next start: they
+    /// count in `total` but are not being read now.
+    pub set_aside: u64,
 }
 
 /// What the "Busca por sentido" dialog shows.
@@ -612,7 +616,7 @@ impl Backend {
             // The vault is not held here: this is the slow part.
             let vector = match bytes {
                 None => None,
-                Some(b) => match e.embed_images(&[b]) {
+                Some(b) => match e.embed_images(std::slice::from_ref(&*b)) {
                     Ok(mut v) => v.pop(),
                     Err(_) if !self.still_in_use(&e) => return Ok(0),
                     Err(err) => {
@@ -664,7 +668,7 @@ impl Backend {
     /// File `id` taken out of the vault for the indexer: `None` when the
     /// vault is locked, `Some(None)` when the file no longer opens. The
     /// vault is let go before the slow part starts.
-    fn file_to_read(&self, id: &str) -> CmdResult<Option<Option<Vec<u8>>>> {
+    fn file_to_read(&self, id: &str) -> CmdResult<Option<Option<Zeroizing<Vec<u8>>>>> {
         let guard = self.lock_ws();
         let Some(ws) = guard.as_ref() else {
             return Ok(None);
@@ -815,6 +819,11 @@ impl Backend {
                 downloading: st.images_downloading,
                 indexed: image_indexed,
                 total: image_total,
+                set_aside: if reads_images {
+                    (st.image_unread.len() as u64).min(image_total.saturating_sub(image_indexed))
+                } else {
+                    0
+                },
             },
             error: st.error.clone(),
         })
@@ -997,7 +1006,15 @@ impl Backend {
             let mut st = self.semantic_state();
             let changed = st.images != on;
             st.images = on;
-            changed && st.model == SemanticModel::Gemma
+            // Saved "on" with the projector missing at the start loads a
+            // model that reads text only; once the projector is back, that
+            // model starts again with it even though the choice is the same.
+            let blind = on
+                && st
+                    .embedder
+                    .as_ref()
+                    .is_some_and(|e| e.image_model_id().is_none());
+            (changed || blind) && st.model == SemanticModel::Gemma
         };
         let saved = self.save_settings();
         if reload {

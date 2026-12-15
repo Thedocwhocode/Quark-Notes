@@ -127,7 +127,15 @@ impl Image {
     /// testes da busca por imagens desenham, ou `None` se um lado passar
     /// do teto.
     pub fn filled(width: u32, height: u32, rgb: [u8; 3]) -> Option<Self> {
-        let count = usize::try_from(u64::from(width) * u64::from(height)).ok()?;
+        // Os lados são conferidos antes de reservar os pixels: um lado
+        // enorme não pode pedir memória que não cabe.
+        let header = Header {
+            width,
+            height,
+            channels: 3,
+        };
+        header.check().ok()?;
+        let count = width as usize * height as usize;
         Self::new(width, height, false, rgb.repeat(count))
     }
 

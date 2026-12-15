@@ -629,6 +629,7 @@ fn a_picture_the_model_fails_on_is_set_aside_and_the_pdfs_go_on() {
     assert_eq!(b.index_step().unwrap(), 1, "the note");
     assert!(b.index_step().is_err());
     assert!(b.index_step().is_err(), "the same picture again");
+    assert_eq!(b.semantic_status().unwrap().images.set_aside, 0);
 
     b.use_embedder(Arc::new(BlindToPictures(HashEmbedder::default(), true)));
     let e = b.index_step().unwrap_err();
@@ -637,7 +638,12 @@ fn a_picture_the_model_fails_on_is_set_aside_and_the_pdfs_go_on() {
     while b.index_step().unwrap() > 0 {}
     let st = b.semantic_status().unwrap();
     assert_eq!(
-        (st.pdf_indexed, st.images.indexed, st.images.total),
-        (1, 0, 1)
+        (
+            st.pdf_indexed,
+            st.images.indexed,
+            st.images.total,
+            st.images.set_aside
+        ),
+        (1, 0, 1, 1)
     );
 }
