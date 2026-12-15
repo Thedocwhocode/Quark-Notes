@@ -59,12 +59,14 @@ pub fn pdf_figure_pictures(bytes: &[u8]) -> Option<Vec<(u32, Zeroizing<Vec<u8>>)
     let pages = qn_leitor::try_figure_pages(bytes, FIGURE_SCAN_PAGES, MAX_FIGURE_PAGES)?;
     let mut pictures = Vec::with_capacity(pages.len());
     for page in pages {
-        let Some(drawn) = qn_leitor::try_draw_page(bytes, page, FIGURE_SIDE)? else {
+        let Some(mut drawn) = qn_leitor::try_draw_page(bytes, page, FIGURE_SIDE)? else {
             continue;
         };
         // The pixels go through the same checked writer as a picture the
-        // person attaches, and the image wipes them when it is dropped.
-        let png = qn_imagem::Image::new(drawn.width, drawn.height, false, drawn.rgb)
+        // person attaches, and the image wipes them when it is dropped; they
+        // move into it, not copied.
+        let pixels = std::mem::take(&mut *drawn.rgb);
+        let png = qn_imagem::Image::new(drawn.width, drawn.height, false, pixels)
             .and_then(|image| qn_imagem::encode(&image).ok());
         if let Some(png) = png {
             pictures.push((page, Zeroizing::new(png)));

@@ -24,6 +24,10 @@ rayon = "1.12.0"
 # (typst-svg o usa para pôr imagens PDF na tese), na mesma versão e sem os
 # recursos padrão: nenhuma dependência nova. Apache-2.0 OR MIT, sem unsafe.
 hayro = { version = "=0.7.1", default-features = false }
+# Os pixels de uma página desenhada mostram o documento da pessoa: ficam em
+# memória que se apaga ao sair (já é dependência do workspace, via qn-core e
+# qn-imagem; nada novo no Cargo.lock).
+zeroize.workspace = true
 
 [dev-dependencies]
 # Os testes comparam o leitor isolado com a leitura no próprio processo.

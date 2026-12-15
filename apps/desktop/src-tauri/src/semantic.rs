@@ -657,10 +657,12 @@ impl Backend {
     fn embed_picture(
         &self,
         e: &Arc<dyn Embedder>,
-        png: &[u8],
+        png: &Zeroizing<Vec<u8>>,
         set_aside: impl FnOnce(&mut SemanticState) -> bool,
     ) -> CmdResult<Option<Option<Vec<f32>>>> {
-        match e.embed_images(&[png.to_vec()]) {
+        // Lent as it is, not copied: a copy would outlive the call
+        // without being wiped.
+        match e.embed_images(std::slice::from_ref(&**png)) {
             Ok(mut v) => Ok(Some(v.pop())),
             Err(_) if !self.still_in_use(e) => Ok(None),
             Err(err) => {

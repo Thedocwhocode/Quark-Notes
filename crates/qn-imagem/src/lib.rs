@@ -108,19 +108,24 @@ impl Drop for Image {
 impl Image {
     /// Uma imagem com estes pixels, ou `None` se o tamanho não bater com
     /// a largura, a altura e os canais, ou se um lado passar do teto.
-    pub fn new(width: u32, height: u32, alpha: bool, pixels: Vec<u8>) -> Option<Self> {
+    pub fn new(width: u32, height: u32, alpha: bool, mut pixels: Vec<u8>) -> Option<Self> {
         let header = Header {
             width,
             height,
             channels: if alpha { 4 } else { 3 },
         };
-        (header.check().is_ok() && pixels.len() == header.stride() * header.height as usize)
-            .then_some(Self {
+        if header.check().is_ok() && pixels.len() == header.stride() * header.height as usize {
+            Some(Self {
                 width,
                 height,
                 alpha,
                 pixels,
             })
+        } else {
+            // Refused pixels are wiped too, as the image would wipe them.
+            pixels.zeroize();
+            None
+        }
     }
 
     /// Uma imagem toda de uma cor, sem transparência: a amostra que os

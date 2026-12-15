@@ -39,6 +39,7 @@ use hayro::hayro_interpret::{
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::vello_cpu::kurbo::{Affine, BezPath, Rect};
 use hayro::{RenderCache, RenderSettings};
+use zeroize::Zeroizing;
 
 /// A picture that covers at least this share of the page is a figure
 /// (a photo, a scanned chart); smaller ones are logos and icons.
@@ -60,11 +61,13 @@ const SERIF: [&[u8]; 4] = [
 const MONO: &[u8] = include_bytes!("../fontes/DejaVuSansMono.ttf");
 
 /// A page drawn: its size in pixels and its RGB pixels, row after row.
+/// The pixels show the person's own document, so they are wiped when the
+/// picture is dropped.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PagePicture {
     pub width: u32,
     pub height: u32,
-    pub rgb: Vec<u8>,
+    pub rgb: Zeroizing<Vec<u8>>,
 }
 
 /// The numbers (from 1) of the pages, among the first `scan`, that have a
@@ -157,7 +160,8 @@ fn draw(bytes: Vec<u8>, number: u32, side: u32) -> Option<PagePicture> {
     // transparency (there should be none, the page starts white) shows the
     // white through, as on paper.
     let rgba = pixmap.data_as_u8_slice();
-    let mut rgb = Vec::with_capacity(rgba.len() / 4 * 3);
+    // Sized up front, so it never grows and leaves an unwiped copy behind.
+    let mut rgb = Zeroizing::new(Vec::with_capacity(rgba.len() / 4 * 3));
     for px in rgba.as_chunks::<4>().0 {
         let white = 255 - px[3];
         rgb.extend_from_slice(&[
@@ -237,10 +241,12 @@ impl<'a> Device<'a> for Counter {
         _: &GlyphDrawMode,
     ) {
     }
-    fn draw_image(&mut self, _: Image<'a, '_>, transform: Affine) {
-        // A picture is the unit square under `transform`: its area is the
-        // determinant's size.
-        let area = transform.determinant().abs();
+    fn draw_image(&mut self, image: Image<'a, '_>, transform: Affine) {
+        // `transform` takes the picture's pixels to the page, so one pixel
+        // covers the determinant's size and the picture that times its
+        // pixel count.
+        let pixels = f64::from(image.width()) * f64::from(image.height());
+        let area = transform.determinant().abs() * pixels;
         if area.is_finite() && area > self.largest_picture {
             self.largest_picture = area;
         }
@@ -329,6 +335,27 @@ pub(crate) mod tests {
         // Only the first pages are looked at, and only so many are kept.
         assert_eq!(figure_pages(pdf.clone(), 3, 10), vec![2]);
         assert_eq!(figure_pages(pdf, 10, 1), vec![2]);
+    }
+
+    /// A gray picture of `pixels` by `pixels` drawn over `points` by
+    /// `points` of the page.
+    fn gray_picture(pixels: u32, points: u32) -> String {
+        let data = "@".repeat(usize::try_from(pixels * pixels).expect("fits"));
+        format!(
+            "q {points} 0 0 {points} 150 250 cm BI /W {pixels} /H {pixels} /CS /G /BPC 8 ID \
+             {data} EI Q"
+        )
+    }
+
+    #[test]
+    fn a_picture_is_measured_on_the_page_whatever_its_pixel_count() {
+        // A photo of ordinary resolution: 100 by 100 pixels over 150 by
+        // 150 points, near 5% of the page.
+        let photo = gray_picture(100, 150);
+        // A sharp logo: 400 by 400 pixels squeezed into 20 by 20 points.
+        let logo = gray_picture(400, 20);
+        let pdf = pdf_with_pages(&[&logo, &photo]);
+        assert_eq!(figure_pages(pdf, 10, 10), vec![2]);
     }
 
     #[test]

@@ -57,6 +57,7 @@ use std::time::{Duration, Instant};
 
 use qn_cite::{DoiSource, PdfDetails};
 use serde_json::{Value, json};
+use zeroize::Zeroizing;
 
 mod pagina;
 mod tipo;
@@ -277,6 +278,7 @@ impl Reader {
             .saturating_add(16 * 1024 * 1024)
             .min(MAX_COPY_REPLY);
         self.ask(Op::Pages, bytes, pages, 0, cap)?
+            .map(|mut copy| std::mem::take(&mut *copy))
     }
 
     /// [`try_figure_pages`] in a reader: the pages, among the first
@@ -302,7 +304,7 @@ impl Reader {
         let side = side.min(MAX_DRAW_SIDE);
         let cap = u64::from(side) * u64::from(side) * 3 + 8;
         match self.ask(Op::Draw, bytes, number, side as usize, cap)? {
-            Some(payload) => picture_from_reply(&payload, side).map(Some),
+            Some(payload) => picture_from_reply(payload, side).map(Some),
             None => Some(None),
         }
     }
@@ -315,17 +317,19 @@ impl Reader {
             Some(_) => self.clone(),
             None => self.clone().with_limits(Limits::for_typesetting(job.len())),
         };
-        let payload = reader
+        let mut payload = reader
             .ask(Op::Typeset, &job, 0, 0, MAX_TYPESET_REPLY)
             .flatten()
             .ok_or(TypesetError::Failed)?;
-        decode_typeset_reply(payload)
+        decode_typeset_reply(std::mem::take(&mut *payload))
     }
 
     /// Starts a reader, hands it the request and `bytes`, and gives back
     /// its reply: `None` if anything failed, `Some(None)` if the reader
     /// had nothing to give, `Some(Some(payload))` otherwise. A reply over
-    /// `cap` bytes counts as a failure.
+    /// `cap` bytes counts as a failure. The reply is read into memory that
+    /// is wiped when it is dropped (a drawn page is the person's own
+    /// document); a caller that keeps a plain copy takes it out.
     fn ask(
         &self,
         op: Op,
@@ -333,7 +337,7 @@ impl Reader {
         pages: u32,
         max_chars: usize,
         cap: u64,
-    ) -> Option<Option<Vec<u8>>> {
+    ) -> Option<Option<Zeroizing<Vec<u8>>>> {
         if bytes.len() as u64 > MAX_INPUT {
             return None;
         }
@@ -354,11 +358,7 @@ impl Reader {
                     .and_then(|()| stdin.write_all(bytes));
             });
             let reading = scope.spawn(move || {
-                let mut reply = Vec::new();
-                let read = stdout
-                    .take(cap.saturating_add(REPLY_HEADER_LEN as u64 + 1))
-                    .read_to_end(&mut reply);
-                read.ok().map(|_| reply)
+                read_wiped(stdout, cap.saturating_add(REPLY_HEADER_LEN as u64 + 1)).ok()
             });
             let status = wait_or_kill(&mut child, limits.wall);
             (status, reading.join().ok().flatten())
@@ -366,7 +366,7 @@ impl Reader {
         if !status? {
             return None;
         }
-        parse_reply(&reply?, cap)
+        parse_reply(reply?, cap)
     }
 
     /// Starts the program as a reader: an empty environment (but for what
@@ -453,9 +453,36 @@ fn request_header(op: Op, pages: u32, max_chars: usize, limits: &Limits, len: us
     header
 }
 
+/// Reads `from` to its end, at most `limit` bytes, into memory that is
+/// wiped when dropped. When the buffer must grow, the bigger one is a new
+/// wiped buffer and the old one is wiped as it goes, so no piece of what
+/// was read is left behind in freed memory (as `read_to_end` would leave).
+fn read_wiped(from: impl Read, limit: u64) -> std::io::Result<Zeroizing<Vec<u8>>> {
+    const CHUNK: usize = 64 * 1024;
+    let mut from = from.take(limit);
+    let mut read = Zeroizing::new(Vec::with_capacity(CHUNK));
+    let mut chunk = Zeroizing::new(vec![0u8; CHUNK]);
+    loop {
+        let n = match from.read(&mut chunk) {
+            Ok(0) => return Ok(read),
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        if read.len() + n > read.capacity() {
+            let room = read.capacity().saturating_mul(2).max(read.len() + n);
+            let mut bigger = Zeroizing::new(Vec::with_capacity(room));
+            bigger.extend_from_slice(&read);
+            read = bigger;
+        }
+        read.extend_from_slice(&chunk[..n]);
+    }
+}
+
 /// A reader's reply, checked: its magic, a known status, a payload of
-/// exactly the length it says and at most `cap` bytes.
-fn parse_reply(reply: &[u8], cap: u64) -> Option<Option<Vec<u8>>> {
+/// exactly the length it says and at most `cap` bytes. The payload is the
+/// reply itself with the header taken off, in the same wiped memory.
+fn parse_reply(mut reply: Zeroizing<Vec<u8>>, cap: u64) -> Option<Option<Zeroizing<Vec<u8>>>> {
     let (header, payload) = reply.split_at_checked(REPLY_HEADER_LEN)?;
     if &header[..4] != REPLY_MAGIC {
         return None;
@@ -464,9 +491,13 @@ fn parse_reply(reply: &[u8], cap: u64) -> Option<Option<Vec<u8>>> {
     if len > cap || len != payload.len() as u64 {
         return None;
     }
-    match header[4] {
-        0 if payload.is_empty() => Some(None),
-        1 => Some(Some(payload.to_vec())),
+    let (status, empty) = (header[4], payload.is_empty());
+    match status {
+        0 if empty => Some(None),
+        1 => {
+            reply.drain(..REPLY_HEADER_LEN);
+            Some(Some(reply))
+        }
         _ => None,
     }
 }
@@ -570,17 +601,28 @@ fn picture_to_reply(picture: &PagePicture) -> Vec<u8> {
 }
 
 /// A drawn page back from a reply, checked: both sides from 1 to `side`
-/// and exactly three bytes for each pixel; `None` for anything else.
-fn picture_from_reply(payload: &[u8], side: u32) -> Option<PagePicture> {
+/// and exactly three bytes for each pixel; `None` for anything else. The
+/// pixels stay in the reply's wiped memory, with the sides taken off.
+fn picture_from_reply(mut payload: Zeroizing<Vec<u8>>, side: u32) -> Option<PagePicture> {
     let (width, rest) = payload.split_first_chunk::<4>()?;
     let (height, rgb) = rest.split_first_chunk::<4>()?;
     let (width, height) = (u32::from_le_bytes(*width), u32::from_le_bytes(*height));
-    let sides_fit = (1..=side).contains(&width) && (1..=side).contains(&height);
-    let size = usize::try_from(u64::from(width) * u64::from(height) * 3).ok()?;
-    (sides_fit && rgb.len() == size).then(|| PagePicture {
+    // The sides are checked before anything is worked out from them, and
+    // the size is worked out without overflowing whatever they are.
+    if !((1..=side).contains(&width) && (1..=side).contains(&height)) {
+        return None;
+    }
+    let size = u64::from(width)
+        .checked_mul(u64::from(height))?
+        .checked_mul(3)?;
+    if usize::try_from(size).ok()? != rgb.len() {
+        return None;
+    }
+    payload.drain(..8);
+    Some(PagePicture {
         width,
         height,
-        rgb: rgb.to_vec(),
+        rgb: payload,
     })
 }
 
@@ -959,24 +1001,44 @@ mod tests {
         let picture = PagePicture {
             width: 2,
             height: 1,
-            rgb: vec![1, 2, 3, 4, 5, 6],
+            rgb: Zeroizing::new(vec![1, 2, 3, 4, 5, 6]),
         };
         let reply = picture_to_reply(&picture);
-        assert_eq!(picture_from_reply(&reply, 2), Some(picture.clone()));
+        let back = |bytes: &[u8], side| picture_from_reply(Zeroizing::new(bytes.to_vec()), side);
+        assert_eq!(back(&reply, 2), Some(picture.clone()));
         // Too wide for the side asked, a pixel short, a byte too many.
-        assert_eq!(picture_from_reply(&reply, 1), None);
-        assert_eq!(picture_from_reply(&reply[..reply.len() - 1], 2), None);
+        assert_eq!(back(&reply, 1), None);
+        assert_eq!(back(&reply[..reply.len() - 1], 2), None);
         let mut long = reply.clone();
         long.push(0);
-        assert_eq!(picture_from_reply(&long, 2), None);
+        assert_eq!(back(&long, 2), None);
         // No sides at all, or a side of 0.
-        assert_eq!(picture_from_reply(&reply[..7], 2), None);
+        assert_eq!(back(&reply[..7], 2), None);
         let mut empty = PagePicture {
             width: 0,
             ..picture
         };
         empty.rgb.clear();
-        assert_eq!(picture_from_reply(&picture_to_reply(&empty), 2), None);
+        assert_eq!(back(&picture_to_reply(&empty), 2), None);
+        // Sides as large as they come are refused without overflowing,
+        // even against a side that would let them through.
+        let mut huge = u32::MAX.to_le_bytes().to_vec();
+        huge.extend_from_slice(&u32::MAX.to_le_bytes());
+        huge.extend_from_slice(&[0; 6]);
+        assert_eq!(back(&huge, 2), None);
+        assert_eq!(back(&huge, u32::MAX), None);
+    }
+
+    #[test]
+    fn a_reply_is_read_whole_however_it_grows() {
+        // Past several chunks, so the buffer grows more than once.
+        let sent: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        let read = read_wiped(&sent[..], u64::MAX).expect("read");
+        assert_eq!(*read, sent);
+        // Never more than the limit.
+        let read = read_wiped(&sent[..], 70_000).expect("read");
+        assert_eq!(*read, sent[..70_000]);
+        assert!(read_wiped(&[][..], 10).expect("read").is_empty());
     }
 
     #[test]
@@ -986,23 +1048,23 @@ mod tests {
             r.push(status);
             r.extend_from_slice(&len.to_le_bytes());
             r.extend_from_slice(payload);
-            r
+            Zeroizing::new(r)
         };
         assert_eq!(
-            parse_reply(&reply(1, 3, b"abc"), 10),
-            Some(Some(b"abc".to_vec()))
+            parse_reply(reply(1, 3, b"abc"), 10),
+            Some(Some(Zeroizing::new(b"abc".to_vec())))
         );
-        assert_eq!(parse_reply(&reply(0, 0, b""), 10), Some(None));
+        assert_eq!(parse_reply(reply(0, 0, b""), 10), Some(None));
         // Says less, says more, over the cap, unknown status, nothing at all.
-        assert_eq!(parse_reply(&reply(1, 2, b"abc"), 10), None);
-        assert_eq!(parse_reply(&reply(1, 4, b"abc"), 10), None);
-        assert_eq!(parse_reply(&reply(1, 3, b"abc"), 2), None);
-        assert_eq!(parse_reply(&reply(7, 3, b"abc"), 10), None);
-        assert_eq!(parse_reply(&reply(0, 3, b"abc"), 10), None);
-        assert_eq!(parse_reply(b"QNR1", 10), None);
+        assert_eq!(parse_reply(reply(1, 2, b"abc"), 10), None);
+        assert_eq!(parse_reply(reply(1, 4, b"abc"), 10), None);
+        assert_eq!(parse_reply(reply(1, 3, b"abc"), 2), None);
+        assert_eq!(parse_reply(reply(7, 3, b"abc"), 10), None);
+        assert_eq!(parse_reply(reply(0, 3, b"abc"), 10), None);
+        assert_eq!(parse_reply(Zeroizing::new(b"QNR1".to_vec()), 10), None);
         let mut wrong = reply(1, 3, b"abc");
         wrong[0] = b'X';
-        assert_eq!(parse_reply(&wrong, 10), None);
+        assert_eq!(parse_reply(wrong, 10), None);
     }
 
     #[test]

@@ -6204,6 +6204,7 @@ dependencies = [
  "typst",
  "typst-layout",
  "typst-pdf",
+ "zeroize",
 ]
 
 [[package]]

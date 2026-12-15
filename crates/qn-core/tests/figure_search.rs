@@ -36,16 +36,21 @@ fn index(ws: &mut Workspace, e: &HashEmbedder) {
             return;
         }
         for id in ids {
-            let pictures = ws
+            // Every PDF here opens, and every figure drawn gets its one
+            // vector: a file that will not open, or a picture the model
+            // refuses, fails the test instead of passing for a page with
+            // no figure.
+            let bytes = ws
                 .attachment_for_index(&id)
                 .unwrap()
-                .map(|b| pdf_figure_pictures(&b).expect("read in process"))
-                .unwrap_or_default();
+                .expect("the PDF opens");
+            let pictures = pdf_figure_pictures(&bytes).expect("read in process");
             let pages = pictures
                 .into_iter()
-                .filter_map(|(page, png)| {
-                    let v = e.embed_images(&[png.to_vec()]).ok()?.pop()?;
-                    Some((page, v))
+                .map(|(page, png)| {
+                    let mut vectors = e.embed_images(std::slice::from_ref(&*png)).unwrap();
+                    assert_eq!(vectors.len(), 1, "one vector for page {page}");
+                    (page, vectors.pop().expect("checked above"))
                 })
                 .collect();
             assert!(ws.figure_semantic_save(model, &id, pages).unwrap());
