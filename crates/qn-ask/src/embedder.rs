@@ -50,13 +50,21 @@ const SPECIAL_TOKENS: usize = 8;
 const MAX_INPUT_BYTES: usize = EMBED_CTX as usize - SPECIAL_TOKENS;
 
 /// How far below the best match a note may score and still count as found
-/// by meaning, for this model (see [`Embedder::score_window`]). Measured
-/// in CI on the battery of crates/qn-semantic/tests/frases, see
-/// crates/qn-ask/tests/embeddings_real.rs.
-pub const GEMMA_WINDOW: f32 = 0.08;
+/// by meaning, for this model (see [`Embedder::score_window`]). Measured in
+/// CI (crates/qn-ask/tests/embeddings_real.rs, 15/12/2026): searching
+/// "hipertensão", the note that says "pressão alta" scores 0.030 under the
+/// best and a cake recipe 0.230 under it; on the four-language battery the
+/// closest wrong note sits 0.003 to 0.15 under the right one, and a window
+/// of 0.08 let 16 wrong notes in over 15 questions. 0.05 keeps the synonym
+/// with room to spare and lets fewer of those in.
+pub const GEMMA_WINDOW: f32 = 0.05;
 /// The least two passages must score to count as about the same thing,
-/// for this model (see [`Embedder::related_floor`]); measured the same way.
-pub const GEMMA_RELATED_FLOOR: f32 = 0.6;
+/// for this model (see [`Embedder::related_floor`]). Measured the same way:
+/// two notes on heart failure and diuretics score 0.973, while the highest
+/// pair on different subjects in the battery scores 0.716 (and notes that
+/// only share a field, such as hypertension and diabetes, 0.67 to 0.76).
+/// 0.8 sits between them, as e5's does.
+pub const GEMMA_RELATED_FLOOR: f32 = 0.8;
 
 /// Who may start the server: the app says no while the vault is locked,
 /// so a passage taken out just before the lock never reaches a server

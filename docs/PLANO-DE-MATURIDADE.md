@@ -2594,7 +2594,11 @@ for publicada, e fica registrado aqui desde já.
    em qualquer lugar). Quem já tinha o e5 baixado continua com ele até escolher; como
    os vetores são guardados por modelo, a troca reindexa em segundo plano. A janela
    de notas próximas e o piso de notas relacionadas do Gemma saem do teste com o
-   modelo real no workflow `medicao` (`crates/qn-ask/tests/embeddings_real.rs`).
+   modelo real no workflow `medicao` (`crates/qn-ask/tests/embeddings_real.rs`):
+   buscando "hipertensão", a nota com "pressão alta" fica 0,030 abaixo da melhor e a
+   receita de bolo 0,230 abaixo, então a janela é 0,05; duas notas sobre
+   insuficiência cardíaca marcam 0,973 entre si e o maior par de assuntos diferentes
+   da bateria 0,716, então o piso é 0,8, como o do e5.
 3. **Busca multimodal.** Imagens anexadas e do quadro, figuras de PDF e o áudio
    guardado das reuniões (entrega 5) viram vetores na mesma tabela, ligados ao trecho
    da nota onde estão. A busca por "gráfico de pressão arterial" acha a figura, e a
