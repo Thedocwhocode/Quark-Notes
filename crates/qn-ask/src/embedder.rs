@@ -71,6 +71,10 @@ pub const GEMMA_RELATED_FLOOR: f32 = 0.8;
 /// started after it.
 pub type Gate = Arc<dyn Fn() -> bool + Send + Sync>;
 
+/// Why an embedding was refused when the gate closed.
+const STOPPED: &str =
+    "o servidor do modelo foi parado (cofre trancado, busca desligada ou outro modelo escolhido)";
+
 /// The server, when one is running, and how many times it was let go.
 #[derive(Default)]
 struct Slot {
@@ -149,10 +153,15 @@ impl LlamaEmbedder {
     /// The running server, started now if there is none. The start is
     /// recorded in the slot before the model loads, so a release during
     /// the load kills it there; a start the gate refuses creates nothing.
+    /// A closed gate refuses a running server too, so no text reaches it
+    /// between the gate closing and the release that stops it.
     fn server(&self) -> Result<Arc<LlamaServer>, SemanticError> {
         let _one = guard(&self.starting);
         let releases = {
             let slot = guard(&self.slot);
+            if !(self.gate)() {
+                return Err(model_err(STOPPED));
+            }
             match &slot.server {
                 Some(s) if s.is_running() => return Ok(Arc::clone(s)),
                 _ => slot.releases,
@@ -169,7 +178,7 @@ impl LlamaEmbedder {
             Ok(s)
         })
         .map_err(|e| match e {
-            AskError::Cancelled => model_err("o cofre foi trancado"),
+            AskError::Cancelled => model_err(STOPPED),
             other => model_err(other),
         })
     }

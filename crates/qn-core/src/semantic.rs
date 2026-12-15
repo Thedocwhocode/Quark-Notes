@@ -234,7 +234,7 @@ impl Workspace {
                 (Some(s), _, _) => ((*s).to_owned(), false, None),
                 (None, Some(h), _) if !h.meaning => (h.snippet.clone(), false, Some(h.page)),
                 (None, _, Some(b)) => {
-                    let text = self.store.chunk_text(&id, b.1)?.unwrap_or_default();
+                    let text = self.store.chunk_text(&id, model, b.1)?.unwrap_or_default();
                     (excerpt(&text), true, None)
                 }
                 (None, Some(h), None) => (h.snippet.clone(), true, Some(h.page)),

@@ -16,6 +16,17 @@ fn backend(dir: &std::path::Path) -> Arc<Backend> {
     b
 }
 
+/// A vault open in a new folder with one note about a cardiology visit:
+/// (the folder, which must outlive the backend, the backend, the note's id).
+fn vault_with_a_note() -> (tempfile::TempDir, Arc<Backend>, String) {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let n = b.create_note(None, "doc").unwrap();
+    b.set_note_text(&n.id, "Consulta\nVoltar ao cardiologista")
+        .unwrap();
+    (tmp, b, n.id)
+}
+
 #[test]
 fn indexing_runs_in_batches_and_the_search_bar_uses_meaning() {
     let tmp = tempfile::tempdir().unwrap();
@@ -247,11 +258,7 @@ impl qn_semantic::Embedder for Counting {
 #[test]
 fn locking_the_vault_lets_the_model_go_and_it_works_again_after_unlocking() {
     use std::sync::atomic::Ordering;
-    let tmp = tempfile::tempdir().unwrap();
-    let b = backend(tmp.path());
-    let n = b.create_note(None, "doc").unwrap();
-    b.set_note_text(&n.id, "Consulta\nVoltar ao cardiologista")
-        .unwrap();
+    let (_tmp, b, n) = vault_with_a_note();
     let e = Arc::new(Counting {
         inner: HashEmbedder::default(),
         released: Default::default(),
@@ -265,8 +272,90 @@ fn locking_the_vault_lets_the_model_go_and_it_works_again_after_unlocking() {
     );
     b.unlock(PW).unwrap();
     while b.index_step().unwrap() > 0 {}
-    assert_eq!(b.search("cardiologia").unwrap()[0].note.id, n.id);
+    assert_eq!(b.search("cardiologia").unwrap()[0].note.id, n);
     // Switching off lets it go too.
     b.semantic_enable(false).unwrap();
     assert_eq!(e.released.load(Ordering::SeqCst), 2);
+}
+
+/// An embedder that fails on every text, and can turn search off (as the
+/// window would) while it works.
+struct Failing {
+    backend: std::sync::OnceLock<Arc<Backend>>,
+}
+
+impl qn_semantic::Embedder for Failing {
+    fn model_id(&self) -> &str {
+        "falha"
+    }
+    fn dim(&self) -> usize {
+        2
+    }
+    fn embed_passages(&self, _: &[String]) -> qn_semantic::Result<Vec<Vec<f32>>> {
+        if let Some(b) = self.backend.get() {
+            b.semantic_enable(false).unwrap();
+        }
+        Err(qn_semantic::SemanticError::Model("parado".into()))
+    }
+    fn embed_query(&self, _: &str) -> qn_semantic::Result<Vec<f32>> {
+        Err(qn_semantic::SemanticError::Model("parado".into()))
+    }
+}
+
+/// Finding 2 of PR 147: a model cut off on purpose (search turned off, the
+/// vault locked, another model chosen) is no failure; a real failure shows
+/// until the model works again.
+#[test]
+fn a_model_cut_off_on_purpose_is_no_failure_and_a_real_one_clears_when_it_works() {
+    let (_tmp, b, _) = vault_with_a_note();
+
+    b.use_embedder(Arc::new(Failing {
+        backend: Default::default(),
+    }));
+    b.index_round();
+    let st = b.semantic_status().unwrap();
+    assert_eq!(st.error.map(|e| e.code), Some("semantic_model_failed"));
+
+    // The model works again: the failure goes with its first good step.
+    b.use_embedder(Arc::new(HashEmbedder::default()));
+    b.index_round();
+    assert_eq!(b.semantic_status().unwrap().error, None);
+
+    // Turned off while it worked: the step just stops, with no error.
+    let cut = Arc::new(Failing {
+        backend: Default::default(),
+    });
+    let _ = cut.backend.set(Arc::clone(&b));
+    b.use_embedder(cut);
+    let other = b.create_note(None, "doc").unwrap();
+    b.set_note_text(&other.id, "Bolo\nReceita de bolo").unwrap();
+    assert_eq!(b.index_step().unwrap(), 0);
+    assert_eq!(b.semantic_status().unwrap().error, None);
+}
+
+/// Finding 1 of PR 147: an EmbeddingGemma 2 server may start only for the
+/// live loading of the model, with search on and the vault open. Turning
+/// search off or locking closes it until undone; removing the model or
+/// choosing another closes it for good.
+#[test]
+fn a_retired_or_switched_off_model_server_can_never_start_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let gate = b.gemma_gate(b.load_generation());
+    assert!(!gate(), "off until search is on");
+    b.use_embedder(Arc::new(HashEmbedder::default()));
+    assert!(gate());
+    b.semantic_enable(false).unwrap();
+    assert!(!gate());
+    b.semantic_enable(true).unwrap();
+    assert!(gate(), "on again, the same loading may start");
+    b.lock();
+    assert!(!gate());
+    b.unlock(PW).unwrap();
+    assert!(gate());
+
+    b.semantic_remove().unwrap();
+    b.semantic_enable(true).unwrap();
+    assert!(!gate(), "the loading removed never starts again");
+    assert!((b.gemma_gate(b.load_generation()))());
 }

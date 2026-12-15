@@ -401,7 +401,7 @@ impl Backend {
 
     /// Keeps `ws` as the open vault, and lets the semantic search's model
     /// server start again.
-    fn open_vault(&self, ws: Workspace) {
+    pub(crate) fn open_vault(&self, ws: Workspace) {
         let mut guard = self.lock_ws();
         *guard = Some(ws);
         self.vault_open

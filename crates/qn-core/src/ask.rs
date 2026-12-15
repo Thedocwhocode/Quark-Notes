@@ -175,7 +175,7 @@ impl Workspace {
             for (id, seq) in picked {
                 let k = key(&id, seq);
                 if !texts.contains_key(&k)
-                    && let Some(text) = self.store.chunk_text(&id, seq)?
+                    && let Some(text) = self.store.chunk_text(&id, model, seq)?
                 {
                     texts.insert(k.clone(), (id, seq, text));
                 }

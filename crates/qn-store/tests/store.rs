@@ -502,7 +502,7 @@ fn semantic_vectors_follow_the_text_and_never_save_stale_work() {
         vec![("a".into(), 0, vec![0, 0, 128, 63])]
     );
     assert_eq!(
-        s.chunk_text("a", 0).unwrap().as_deref(),
+        s.chunk_text("a", "m", 0).unwrap().as_deref(),
         Some("Consulta\npressão alta")
     );
 
@@ -522,6 +522,102 @@ fn semantic_vectors_follow_the_text_and_never_save_stale_work() {
     assert_eq!(s.semantic_progress("m").unwrap(), (1, 1));
     s.purge_note("a").unwrap();
     assert!(s.chunk_vectors("m").unwrap().is_empty());
+}
+
+/// Finding 5 of PR 147: each model keeps what it made, so switching back
+/// re-embeds nothing; a note edited since loses the other models' old
+/// passages, so the words deleted do not stay behind.
+#[test]
+fn each_model_keeps_its_vectors_and_an_edit_drops_the_old_text_everywhere() {
+    let mut s = mem();
+    s.put_note(&note("a", None, 1)).unwrap();
+    s.index_text("a", "Consulta", "pressão alta").unwrap();
+    s.set_text_hash("a", "h1").unwrap();
+    let vecs = |text: &str| vec![(text.to_string(), vec![0u8, 0, 128, 63])];
+
+    assert!(s.save_chunks("a", "e5", "h1", &vecs("antes")).unwrap());
+    assert!(s.save_chunks("a", "gemma", "h1", &vecs("antes")).unwrap());
+    // Back to e5: nothing to do, its vectors and passage are there.
+    assert!(s.semantic_pending("e5", 10).unwrap().is_empty());
+    assert!(s.semantic_current("a", "e5").unwrap());
+    assert_eq!(s.semantic_progress("e5").unwrap(), (1, 1));
+    assert_eq!(s.chunk_vectors("e5").unwrap().len(), 1);
+    assert_eq!(
+        s.chunk_text("a", "e5", 0).unwrap().as_deref(),
+        Some("antes")
+    );
+
+    // Edited and read again by gemma: e5's passage of the old text goes.
+    s.set_text_hash("a", "h2").unwrap();
+    assert_eq!(s.semantic_stale("e5").unwrap(), vec!["a".to_string()]);
+    assert!(s.save_chunks("a", "gemma", "h2", &vecs("depois")).unwrap());
+    assert!(s.chunk_vectors("e5").unwrap().is_empty());
+    assert_eq!(s.chunk_text("a", "e5", 0).unwrap(), None);
+    assert_eq!(
+        s.chunk_text("a", "gemma", 0).unwrap().as_deref(),
+        Some("depois")
+    );
+    assert_eq!(s.semantic_pending("e5", 10).unwrap().len(), 1);
+    assert_eq!(s.semantic_progress("gemma").unwrap(), (1, 1));
+
+    // Taken out of the index: nothing of either model is left.
+    assert!(s.save_chunks("a", "e5", "h2", &vecs("depois")).unwrap());
+    s.unindex("a").unwrap();
+    assert!(s.chunk_vectors("e5").unwrap().is_empty());
+    assert!(s.chunk_vectors("gemma").unwrap().is_empty());
+}
+
+/// Migration 18 keeps what each vault had: a note's passages and state
+/// under the model that made them, a PDF's passages with their row numbers
+/// (so their words are still found), and the word index's triggers.
+#[test]
+fn a_vault_from_before_keeps_its_passages_under_their_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v12-sem.db");
+    let key = Key32::random().unwrap();
+    // Version 12 as recorded (`fixtures/cofre-v12.sql`), with rows in its
+    // own columns: one note indexed by e5, one never read, and a PDF.
+    run_raw(
+        &path,
+        &key,
+        &(include_str!("fixtures/cofre-v12.sql").to_owned()
+            + "PRAGMA user_version = 12;
+         INSERT INTO notes (id, created_at, updated_at) VALUES ('n1', 1, 1), ('n2', 1, 1);
+         INSERT INTO note_semantic (note_id, text_hash, model, indexed_hash)
+             VALUES ('n1', 'h1', 'e5', 'h1'), ('n2', 'g1', NULL, NULL);
+         INSERT INTO note_chunks (note_id, seq, model, text, vec)
+             VALUES ('n1', 0, 'e5', 'pressão alta', x'0000803f');
+         INSERT INTO attachments (id, note_id, name, mime, size, sha256, key, created_at)
+             VALUES ('a1', 'n1', 'a.pdf', 'application/pdf', 1, 'h1', x'00', 1);
+         INSERT INTO attachment_semantic (attachment_id, model) VALUES ('a1', 'e5');
+         INSERT INTO attachment_chunks (id, attachment_id, seq, page, model, text, vec)
+             VALUES (7, 'a1', 0, 2, 'e5', 'O lactato subiu', x'0000803f');"),
+    );
+    let mut s = Store::open(&path, &key).unwrap();
+    assert_eq!(s.semantic_progress("e5").unwrap(), (1, 2));
+    assert_eq!(
+        s.semantic_pending("e5", 10).unwrap(),
+        vec![("n2".to_string(), "g1".to_string())]
+    );
+    assert_eq!(
+        s.chunk_text("n1", "e5", 0).unwrap().as_deref(),
+        Some("pressão alta")
+    );
+    assert!(s.pdf_semantic_pending("e5", 8).unwrap().is_empty());
+    assert_eq!(s.pdf_semantic_progress("gemma").unwrap(), (0, 1));
+    assert_eq!(
+        s.pdf_chunk("a1", "e5", 0).unwrap(),
+        Some((2, "O lactato subiu".into()))
+    );
+    assert_eq!(s.pdf_word_hits("lactato", 10).unwrap().len(), 1);
+    // The triggers came back: a second model's passages are found by
+    // their words too, and erasing the file leaves no words behind.
+    let more = vec![(2, "O lactato subiu".to_string(), vec![0u8; 4])];
+    assert!(s.save_pdf_chunks("a1", "gemma", &more).unwrap());
+    assert_eq!(s.pdf_chunk_vectors("e5").unwrap().len(), 1);
+    assert_eq!(s.pdf_word_rows().unwrap(), 2);
+    s.delete_attachment("a1").unwrap();
+    assert_eq!(s.pdf_word_rows().unwrap(), 0);
 }
 
 #[test]
@@ -779,7 +875,7 @@ fn a_pdf_is_pending_until_indexed_and_its_words_are_found_with_their_page() {
     // Accents do not matter, and a word is matched as a prefix.
     assert_eq!(s.pdf_word_hits("serico lact", 10).unwrap().len(), 1);
     assert_eq!(
-        s.pdf_chunk("a1", 1).unwrap(),
+        s.pdf_chunk("a1", "m", 1).unwrap(),
         Some((3, "O lactato sérico subiu na sepse".into()))
     );
     assert_eq!(s.pdf_chunk_vectors("m").unwrap().len(), 2);

@@ -1,5 +1,20 @@
 use rusqlite::Connection;
 
+/// The two triggers that keep the word index over the PDF passages in
+/// step with `attachment_chunks` (migrations 9 and 18, which rebuilds the
+/// table). One text for both, so the rebuilt table's triggers are exactly
+/// the ones the first migration made.
+macro_rules! attachment_fts_triggers {
+    () => {
+        "CREATE TRIGGER attachment_chunks_in AFTER INSERT ON attachment_chunks BEGIN
+        INSERT INTO attachment_fts (rowid, text) VALUES (new.id, new.text);
+    END;
+    CREATE TRIGGER attachment_chunks_out AFTER DELETE ON attachment_chunks BEGIN
+        INSERT INTO attachment_fts (attachment_fts, rowid, text) VALUES ('delete', old.id, old.text);
+    END"
+    };
+}
+
 /// Ordered migrations. Never edit one that shipped; append a new one.
 const MIGRATIONS: &[&str] = &[
     // 1: initial schema
@@ -155,7 +170,8 @@ const MIGRATIONS: &[&str] = &[
     // keep it in step, also when a passage goes because its file or note
     // was erased (the cascade fires them). `id` is declared so that a
     // VACUUM cannot renumber the rows the word index points at.
-    "CREATE TABLE attachment_semantic (
+    concat!(
+        "CREATE TABLE attachment_semantic (
         attachment_id TEXT PRIMARY KEY REFERENCES attachments(id) ON DELETE CASCADE,
         model TEXT NOT NULL
     );
@@ -173,12 +189,10 @@ const MIGRATIONS: &[&str] = &[
         text, content = 'attachment_chunks', content_rowid = 'id',
         tokenize = 'unicode61 remove_diacritics 2'
     );
-    CREATE TRIGGER attachment_chunks_in AFTER INSERT ON attachment_chunks BEGIN
-        INSERT INTO attachment_fts (rowid, text) VALUES (new.id, new.text);
-    END;
-    CREATE TRIGGER attachment_chunks_out AFTER DELETE ON attachment_chunks BEGIN
-        INSERT INTO attachment_fts (attachment_fts, rowid, text) VALUES ('delete', old.id, old.text);
-    END;",
+    ",
+        attachment_fts_triggers!(),
+        ";"
+    ),
     // 10: which key version each member got first (`since`), so a key
     // change made on another of the owner's devices that leaves out
     // someone listed here before that key takes them off this list too.
@@ -286,6 +300,65 @@ const MIGRATIONS: &[&str] = &[
         other TEXT NOT NULL,
         PRIMARY KEY (note, other)
     )",
+    // 18: passages and their state kept per model (phase 20, deliverable
+    // 2b). With two models to choose from, indexing a note with one no
+    // longer throws away what the other made, so switching back finds its
+    // vectors waiting. `note_semantic` keeps only the note's current
+    // fingerprint; `note_indexed` says, for each model, from which text its
+    // passages were made. `attachment_chunks` is rebuilt with the model in
+    // its key and the same row numbers, so the word index over the PDF
+    // passages stays in step (its triggers go and come back around it).
+    concat!(
+        "CREATE TABLE note_indexed (
+        note_id TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+        model TEXT NOT NULL,
+        indexed_hash TEXT NOT NULL,
+        PRIMARY KEY (note_id, model)
+    );
+    INSERT INTO note_indexed (note_id, model, indexed_hash)
+        SELECT note_id, model, indexed_hash FROM note_semantic
+        WHERE model IS NOT NULL AND indexed_hash IS NOT NULL;
+    ALTER TABLE note_semantic DROP COLUMN model;
+    ALTER TABLE note_semantic DROP COLUMN indexed_hash;
+    CREATE TABLE note_chunks_new (
+        note_id TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+        model TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        vec BLOB NOT NULL,
+        PRIMARY KEY (note_id, model, seq)
+    );
+    INSERT INTO note_chunks_new (note_id, model, seq, text, vec)
+        SELECT note_id, model, seq, text, vec FROM note_chunks;
+    DROP TABLE note_chunks;
+    ALTER TABLE note_chunks_new RENAME TO note_chunks;
+    CREATE TABLE attachment_indexed (
+        attachment_id TEXT NOT NULL REFERENCES attachments(id) ON DELETE CASCADE,
+        model TEXT NOT NULL,
+        PRIMARY KEY (attachment_id, model)
+    );
+    INSERT INTO attachment_indexed (attachment_id, model)
+        SELECT attachment_id, model FROM attachment_semantic;
+    DROP TABLE attachment_semantic;
+    DROP TRIGGER attachment_chunks_in;
+    DROP TRIGGER attachment_chunks_out;
+    CREATE TABLE attachment_chunks_new (
+        id INTEGER PRIMARY KEY,
+        attachment_id TEXT NOT NULL REFERENCES attachments(id) ON DELETE CASCADE,
+        model TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        page INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        vec BLOB NOT NULL,
+        UNIQUE (attachment_id, model, seq)
+    );
+    INSERT INTO attachment_chunks_new (id, attachment_id, model, seq, page, text, vec)
+        SELECT id, attachment_id, model, seq, page, text, vec FROM attachment_chunks;
+    DROP TABLE attachment_chunks;
+    ALTER TABLE attachment_chunks_new RENAME TO attachment_chunks;
+    ",
+        attachment_fts_triggers!()
+    ),
 ];
 
 /// Runs the migrations this database has not had yet, each with its version bump in one

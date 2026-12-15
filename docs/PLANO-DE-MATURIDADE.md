@@ -2576,8 +2576,9 @@ for publicada, e fica registrado aqui desde já.
    texto sozinho ou num lote (o índice lê as notas em lote e a pergunta sozinha); o
    Q8_0 igual ao BF16, a precisão completa; e, numa bateria de 12 notas e 15 perguntas
    em português, inglês, espanhol e chinês (`crates/qn-semantic/tests/frases`), cada
-   pergunta achando a sua nota em primeiro. As perguntas não repetem as palavras das
-   notas, então só acerta quem lê o sentido. Também mostra, sem barrar, a bateria com
+   pergunta achando a sua nota em primeiro. Várias perguntas usam palavras diferentes
+   das da nota (e algumas repetem uma, como "motor" ou "diabetes"), e as de outra
+   língua só acertam lendo o sentido. Também mostra, sem barrar, a bateria com
    os vetores cortados em 256 e 128 dimensões, o tempo de carga, a velocidade e a
    memória. **Parte 2b:** com o caminho provado, o modelo entra no `qn-semantic` com
    revisão e SHA-256 fixos e a troca reindexa em segundo plano.
@@ -2587,12 +2588,16 @@ for publicada, e fica registrado aqui desde já.
    `LlamaEmbedder` (`crates/qn-ask/src/embedder.rs`) serve o EmbeddingGemma 2 pelo
    mesmo `llama-server` da fase 20, agora em modo `--embeddings`, com as mesmas
    travas (socket Unix, chave pela entrada padrão, ambiente vazio, conferência de quem
-   atende). O servidor só sobe na primeira busca e cai quando o cofre tranca; um
-   portão lido sob a mesma trava impede que ele suba depois do trancamento. O
+   atende). O servidor sobe quando a preparação das notas ou uma busca precisa dele
+   pela primeira vez, e cai quando o cofre tranca, a busca é desligada ou outro modelo
+   é escolhido; um portão lido sob a mesma trava (cofre aberto, busca ligada e aquele
+   carregamento do modelo ainda o vigente) impede que ele suba de novo depois disso. O
    diálogo da busca semântica passa a oferecer os dois modelos: "Padrão"
    (EmbeddingGemma 2, onde o `llama-server` roda) e "Compatível" (e5-small, que roda
-   em qualquer lugar). Quem já tinha o e5 baixado continua com ele até escolher; como
-   os vetores são guardados por modelo, a troca reindexa em segundo plano. A janela
+   em qualquer lugar). Quem já tinha o e5 baixado continua com ele até escolher; a
+   troca reindexa em segundo plano, e como cada modelo guarda as suas passagens no
+   cofre (migração 18), voltar a um modelo aproveita o que ele já tinha. Enquanto o
+   novo carrega, a busca é por palavras. A janela
    de notas próximas e o piso de notas relacionadas do Gemma saem do teste com o
    modelo real no workflow `medicao` (`crates/qn-ask/tests/embeddings_real.rs`):
    buscando "hipertensão", a nota com "pressão alta" fica 0,030 abaixo da melhor e a

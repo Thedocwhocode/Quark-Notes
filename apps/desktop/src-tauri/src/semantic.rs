@@ -9,16 +9,17 @@
 //! Two models can do the work (phase 20, deliverable 2b): EmbeddingGemma 2,
 //! the default where the computer runs the bundled llama-server, and
 //! multilingual-e5-small, which runs inside the app on any computer. Each
-//! vector is stored with its model's name, so switching models re-indexes
-//! in the background and switching back finds the old vectors waiting.
+//! model keeps its own vectors in the vault, so switching models re-indexes
+//! in the background and switching back finds the old vectors waiting
+//! (except for notes edited since, which that model reads again).
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
-use qn_ask::embedder::LlamaEmbedder;
+use qn_ask::embedder::{Gate, LlamaEmbedder};
 use qn_ask::hardware;
 use qn_ask::sidecar::ServerConfig;
 use qn_core::{PdfHit, QueryVector, Related, SearchHit};
@@ -74,10 +75,25 @@ const PDF_BATCH: u32 = 1;
 /// Notes the library's search inside the PDFs brings by meaning.
 const PDF_HITS: usize = 50;
 
+/// Whether semantic search is on, and which loading of the model is the
+/// live one. Kept in atomics because an EmbeddingGemma 2 server reads
+/// them before it starts, under its own lock, while the vault's and this
+/// state's locks may be held by whoever is turning it off (see
+/// [`Backend::gemma_gate`]). Like a building's badge: switching the model
+/// or turning search off cancels the old badge before the guard (the
+/// server) is sent home, so it cannot let itself back in.
+#[derive(Default)]
+struct Activation {
+    enabled: AtomicBool,
+    /// Bumped when the model is removed or another is chosen, so a load
+    /// that finishes after that is thrown away instead of bringing the old
+    /// model back, and the old model's server never starts again.
+    generation: AtomicU64,
+}
+
 #[derive(Default)]
 pub struct SemanticState {
     pub(crate) models_dir: Option<PathBuf>,
-    enabled: bool,
     /// The model chosen; the one loaded, when one is.
     model: SemanticModel,
     embedder: Option<Arc<dyn Embedder>>,
@@ -85,10 +101,7 @@ pub struct SemanticState {
     downloading: Option<(u64, u64)>,
     error: Option<Msg>,
     worker: bool,
-    /// Bumped when the model is removed or another is chosen, so a load
-    /// that finishes after that is thrown away instead of bringing the old
-    /// model back.
-    generation: u64,
+    activation: Arc<Activation>,
     /// PDFs the isolated reader failed on since the app started. They keep
     /// the passages they had and are left out until the next start, so a
     /// file that always kills the reader does not hold up the others.
@@ -134,6 +147,24 @@ pub struct SemanticStatus {
     pub error: Option<Msg>,
 }
 
+impl SemanticState {
+    /// Whether semantic search is on.
+    fn enabled(&self) -> bool {
+        self.activation.enabled.load(Ordering::SeqCst)
+    }
+
+    /// Turns semantic search on or off. Off takes effect for a server
+    /// about to start before this returns.
+    fn set_enabled(&self, on: bool) {
+        self.activation.enabled.store(on, Ordering::SeqCst);
+    }
+
+    /// The current loading of the model (see [`Activation::generation`]).
+    fn generation(&self) -> u64 {
+        self.activation.generation.load(Ordering::SeqCst)
+    }
+}
+
 impl Backend {
     /// The semantic search state, behind its lock; a panic elsewhere never poisons it.
     fn semantic_state(&self) -> std::sync::MutexGuard<'_, SemanticState> {
@@ -166,7 +197,7 @@ impl Backend {
     /// The model chosen and whether semantic search is on.
     fn choice(&self) -> (SemanticModel, bool) {
         let st = self.semantic_state();
-        (st.model, st.enabled)
+        (st.model, st.enabled())
     }
 
     /// Writes whether semantic search is on, and with which model, beside the models.
@@ -194,13 +225,13 @@ impl Backend {
     /// The model, when semantic search is on and loaded.
     pub(crate) fn embedder(&self) -> Option<Arc<dyn Embedder>> {
         let st = self.semantic_state();
-        st.enabled.then(|| st.embedder.clone()).flatten()
+        st.enabled().then(|| st.embedder.clone()).flatten()
     }
 
     /// For tests: an embedder that needs no files.
     pub fn use_embedder(&self, e: Arc<dyn Embedder>) {
         let mut st = self.semantic_state();
-        st.enabled = true;
+        st.set_enabled(true);
         st.embedder = Some(e);
     }
 
@@ -232,7 +263,7 @@ impl Backend {
         let model = self.saved_model(&settings);
         {
             let mut st = self.semantic_state();
-            st.enabled = settings.enabled;
+            st.set_enabled(settings.enabled);
             st.model = model;
         }
         if settings.enabled && model.spec().is_installed(&self.model_dir(model)) {
@@ -255,17 +286,36 @@ impl Backend {
             .name("indexador".into())
             .spawn(move || {
                 loop {
-                    match b.index_step() {
-                        Ok(0) => std::thread::sleep(Duration::from_secs(2)),
-                        Ok(_) => std::thread::sleep(Duration::from_millis(5)),
-                        Err(e) => {
-                            b.semantic_state().error = Some(e);
-                            std::thread::sleep(Duration::from_secs(10));
-                        }
-                    }
+                    std::thread::sleep(b.index_round());
                 }
             })
             .expect("start the indexer thread");
+    }
+
+    /// One round of the indexer: one step, with its error kept for the
+    /// window. Returns how long to wait before the next: little when there
+    /// is more to do, longer when there is nothing or the model failed.
+    #[doc(hidden)]
+    pub fn index_round(&self) -> Duration {
+        match self.index_step() {
+            Ok(0) => Duration::from_secs(2),
+            Ok(_) => {
+                // The model works again: a failure it had is over.
+                let mut st = self.semantic_state();
+                if st
+                    .error
+                    .as_ref()
+                    .is_some_and(|e| e.code == "semantic_model_failed")
+                {
+                    st.error = None;
+                }
+                Duration::from_millis(5)
+            }
+            Err(e) => {
+                self.semantic_state().error = Some(e);
+                Duration::from_secs(10)
+            }
+        }
     }
 
     /// Loads the chosen semantic model on a thread of its own, unless it is loaded or loading.
@@ -277,12 +327,12 @@ impl Backend {
             }
             st.loading = true;
             st.error = None;
-            (st.generation, st.model)
+            (st.generation(), st.model)
         };
         let b = Arc::clone(self);
         std::thread::spawn(move || {
             let loaded = b
-                .open_model(model)
+                .open_model(model, generation)
                 .map_err(|e| Msg::new("semantic_model_load_failed").with("detail", e));
             b.finish_load(generation, loaded);
         });
@@ -291,9 +341,13 @@ impl Backend {
     /// The embedder for `model`. e5 loads its weights into the app now;
     /// EmbeddingGemma 2 checks its file against the pinned SHA-256 (as
     /// "Pergunte às notas" does before every start) and starts its server
-    /// only when the first text needs a vector, and only while the vault
-    /// is open.
-    fn open_model(&self, model: SemanticModel) -> Result<Arc<dyn Embedder>, String> {
+    /// only when a text first needs a vector (the indexer's or a search's),
+    /// and only while `generation` is the live loading (see `gemma_gate`).
+    fn open_model(
+        &self,
+        model: SemanticModel,
+        generation: u64,
+    ) -> Result<Arc<dyn Embedder>, String> {
         let spec = model.spec();
         let dir = self.model_dir(model);
         match model {
@@ -309,16 +363,63 @@ impl Backend {
                 let threads = (hardware::threads(&hardware::measure()) / 2).max(1);
                 let file = dir.join(spec.files[0].name);
                 let cfg = ServerConfig::for_embeddings(exe, file, threads);
-                let open = Arc::clone(&self.vault_open);
-                let gate = Arc::new(move || open.load(Ordering::SeqCst));
+                let gate = self.gemma_gate(generation);
                 Ok(Arc::new(LlamaEmbedder::new(cfg, spec.id, spec.dim, gate)))
             }
         }
     }
 
+    /// What an EmbeddingGemma 2 server of loading `generation` asks before
+    /// it starts: the vault is open, semantic search is on, and that
+    /// loading is still the live one. Read under the server's own lock
+    /// from atomics only, never from the vault's or this state's lock
+    /// (whoever turns it off may hold them, and waits for that lock).
+    /// Every way to turn it off flips its atomic first and only then stops
+    /// the server, so a start already past the check is recorded and
+    /// killed, and one not yet past it is refused: a model swapped out, or
+    /// search turned off, can never start its server again.
+    #[doc(hidden)]
+    pub fn gemma_gate(&self, generation: u64) -> Gate {
+        let open = Arc::clone(&self.vault_open);
+        let activation = Arc::clone(&self.semantic_state().activation);
+        Arc::new(move || {
+            open.load(Ordering::SeqCst)
+                && activation.enabled.load(Ordering::SeqCst)
+                && activation.generation.load(Ordering::SeqCst) == generation
+        })
+    }
+
+    /// Whether `e` is still the model in use, on, with the vault open. An
+    /// embedding of `e` that fails when it is not was cut off on purpose
+    /// (the vault locked, search turned off or another model chosen) and
+    /// is no failure of the model.
+    fn still_in_use(&self, e: &Arc<dyn Embedder>) -> bool {
+        let st = self.semantic_state();
+        self.vault_open.load(Ordering::SeqCst)
+            && st.enabled()
+            && st.embedder.as_ref().is_some_and(|cur| Arc::ptr_eq(cur, e))
+    }
+
+    /// The vectors of `texts` for the indexing steps. `None` means the
+    /// model was cut off on purpose while it worked (see `still_in_use`):
+    /// the step stops quietly, like a librarian told to close the shelf
+    /// mid-card, who files nothing and reports no fault.
+    fn embed_for_index(
+        &self,
+        e: &Arc<dyn Embedder>,
+        texts: &[String],
+    ) -> CmdResult<Option<Vec<Vec<f32>>>> {
+        match e.embed_passages(texts) {
+            Ok(v) => Ok(Some(v)),
+            Err(_) if !self.still_in_use(e) => Ok(None),
+            Err(err) => Err(model_failed(err)),
+        }
+    }
+
     /// Stops the model's server, if it has one, with the passages it
-    /// still holds: the vault locked. The model stays loaded and starts
-    /// its server again when the vault opens and a text needs a vector.
+    /// still holds: the vault locked or search went off. The model stays
+    /// loaded and starts its server again when the vault is open, search
+    /// is on and a text needs a vector.
     pub(crate) fn semantic_release(&self) {
         let e = self.semantic_state().embedder.clone();
         if let Some(e) = e {
@@ -327,9 +428,10 @@ impl Backend {
     }
 
     /// Drops the loaded model (a removal or another choice): a load under
-    /// way is thrown away when it ends, and the old model's server stops.
+    /// way is thrown away when it ends, and the old model's server stops
+    /// and can never start again (its loading is no longer the live one).
     fn drop_model(st: &mut SemanticState) {
-        st.generation += 1;
+        st.activation.generation.fetch_add(1, Ordering::SeqCst);
         st.loading = false;
         if let Some(e) = st.embedder.take() {
             e.release();
@@ -339,7 +441,7 @@ impl Backend {
     /// Which removal the current load belongs to (see `finish_load`).
     #[doc(hidden)]
     pub fn load_generation(&self) -> u64 {
-        self.semantic_state().generation
+        self.semantic_state().generation()
     }
 
     /// Publishes a finished load, unless the model was removed while it
@@ -348,7 +450,7 @@ impl Backend {
     pub fn finish_load(&self, generation: u64, loaded: Result<Arc<dyn Embedder>, Msg>) {
         let mut st = self.semantic_state();
         st.loading = false;
-        if st.generation != generation {
+        if st.generation() != generation {
             return;
         }
         match loaded {
@@ -383,9 +485,9 @@ impl Backend {
         };
         for job in &jobs {
             // The vault is not held here: this is the slow part.
-            let vectors = e
-                .embed_passages(&job.chunks)
-                .map_err(|err| Msg::new("semantic_model_failed").with("detail", err))?;
+            let Some(vectors) = self.embed_for_index(&e, &job.chunks)? else {
+                return Ok(0);
+            };
             let mut guard = self.lock_ws();
             let Some(ws) = guard.as_mut() else {
                 return Ok(0);
@@ -438,9 +540,9 @@ impl Backend {
                 },
             };
             let texts: Vec<String> = passages.iter().map(|p| p.1.clone()).collect();
-            let vectors = e
-                .embed_passages(&texts)
-                .map_err(|err| Msg::new("semantic_model_failed").with("detail", err))?;
+            let Some(vectors) = self.embed_for_index(&e, &texts)? else {
+                return Ok(0);
+            };
             let mut guard = self.lock_ws();
             let Some(ws) = guard.as_mut() else {
                 return Ok(0);
@@ -542,8 +644,8 @@ impl Backend {
             installed: chosen.installed,
             download_bytes: chosen.download_bytes,
             models,
-            enabled: st.enabled,
-            ready: st.enabled && st.embedder.is_some(),
+            enabled: st.enabled(),
+            ready: st.enabled() && st.embedder.is_some(),
             loading: st.loading,
             downloading: st.downloading,
             indexed,
@@ -586,7 +688,7 @@ impl Backend {
                             Self::drop_model(&mut st);
                             st.model = model;
                         }
-                        st.enabled = true;
+                        st.set_enabled(true);
                         true
                     }
                     Err(e) => {
@@ -606,9 +708,11 @@ impl Backend {
         Ok(())
     }
 
-    /// Switches to `model`, which must be on disk: the old one is let go,
-    /// the new one loads, and the notes it has no vectors for are indexed
-    /// in the background (those it indexed before are found as they were).
+    /// Switches to `model`, which must be on disk: the old one is let go
+    /// (its server stopped before this returns), the new one loads, and
+    /// the notes it has no current vectors for are indexed in the
+    /// background. Those it indexed before, and not edited since, are found
+    /// as they were. Until it loads, the search bar searches by words.
     pub fn semantic_choose(self: &Arc<Self>, model: SemanticModel) -> CmdResult<()> {
         if !model.runs_here() {
             return Err(Msg::new("semantic_model_unavailable"));
@@ -623,7 +727,7 @@ impl Backend {
                 st.model = model;
                 st.error = None;
             }
-            st.enabled
+            st.enabled()
         };
         let saved = self.save_settings();
         if enabled {
@@ -639,12 +743,13 @@ impl Backend {
         // The switch works for this session even if the preference
         // cannot be written; the error says it will not survive a restart.
         let model = {
-            let mut st = self.semantic_state();
-            st.enabled = on;
+            let st = self.semantic_state();
+            st.set_enabled(on);
             st.model
         };
         if !on {
-            // Off: the server, if the model has one, need not keep running.
+            // Off: the server, if the model has one, stops now, and cannot
+            // start again (the switch above is what its start checks).
             self.semantic_release();
         }
         let saved = self.save_settings();
@@ -661,7 +766,7 @@ impl Backend {
     pub fn semantic_remove(&self) -> CmdResult<()> {
         {
             let mut st = self.semantic_state();
-            st.enabled = false;
+            st.set_enabled(false);
             Self::drop_model(&mut st);
         }
         let saved = self.save_settings();
@@ -674,6 +779,11 @@ impl Backend {
         }
         saved
     }
+}
+
+/// The error the indexer keeps when the model fails on a text.
+fn model_failed(detail: impl std::fmt::Display) -> Msg {
+    Msg::new("semantic_model_failed").with("detail", detail)
 }
 
 /// Why a model download stopped: a file that does not match its pinned

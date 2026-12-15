@@ -1584,28 +1584,31 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Up to `limit` notes, most recently edited first, whose vectors are
-    /// missing, stale, or from another model; each with its fingerprint.
+    /// Up to `limit` notes, most recently edited first, whose vectors for
+    /// `model` are missing or stale; each with its fingerprint. What other
+    /// models made does not count, nor stand in the way.
     pub fn semantic_pending(&self, model: &str, limit: u32) -> Result<Vec<(String, String)>> {
         let mut st = self.conn.prepare(concat!(
             "SELECT s.note_id, s.text_hash FROM note_semantic s JOIN notes n ON n.id = s.note_id
+             LEFT JOIN note_indexed i ON i.note_id = s.note_id AND i.model = ?1
              WHERE n.trashed_at IS NULL AND n.kind IN ",
             note_kinds!(),
             "
-               AND (s.indexed_hash IS NULL OR s.model IS NOT ?1 OR s.indexed_hash <> s.text_hash)
+               AND (i.indexed_hash IS NULL OR i.indexed_hash <> s.text_hash)
              ORDER BY n.updated_at DESC LIMIT ?2"
         ))?;
         let rows = st.query_map(params![model, limit], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Notes whose stored passages no longer match their text (edited
-    /// since, or indexed by another model): their passages must not be
-    /// read as if they were current.
+    /// Notes whose passages for `model` no longer match their text (edited
+    /// since, or not indexed by it yet): their passages must not be read
+    /// as if they were current.
     pub fn semantic_stale(&self, model: &str) -> Result<Vec<String>> {
         let mut st = self.conn.prepare(
-            "SELECT note_id FROM note_semantic
-             WHERE indexed_hash IS NULL OR model IS NOT ?1 OR indexed_hash <> text_hash",
+            "SELECT s.note_id FROM note_semantic s
+             LEFT JOIN note_indexed i ON i.note_id = s.note_id AND i.model = ?1
+             WHERE i.indexed_hash IS NULL OR i.indexed_hash <> s.text_hash",
         )?;
         let rows = st.query_map([model], |r| r.get(0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -1618,8 +1621,9 @@ impl Store {
     /// was edited since, or was read by another model.
     pub fn semantic_current(&self, id: &str, model: &str) -> Result<bool> {
         Ok(self.conn.query_row(
-            "SELECT NOT EXISTS (SELECT 1 FROM note_semantic WHERE note_id = ?1
-               AND (indexed_hash IS NULL OR model IS NOT ?2 OR indexed_hash <> text_hash))",
+            "SELECT NOT EXISTS (SELECT 1 FROM note_semantic s
+               LEFT JOIN note_indexed i ON i.note_id = s.note_id AND i.model = ?2
+               WHERE s.note_id = ?1 AND (i.indexed_hash IS NULL OR i.indexed_hash <> s.text_hash))",
             params![id, model],
             |r| r.get(0),
         )?)
@@ -1641,9 +1645,12 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Replaces a note's passages and vectors, but only if its text still
-    /// has the fingerprint they were made from. Returns false (and changes
-    /// nothing) when the note was edited meanwhile; it stays pending.
+    /// Replaces a note's passages and vectors for `model`, but only if its
+    /// text still has the fingerprint they were made from. Returns false
+    /// (and changes nothing) when the note was edited meanwhile; it stays
+    /// pending. Other models keep what they made from this same text, so
+    /// switching back finds it; what they made from an older text goes, so
+    /// words the person deleted do not stay behind in a model not in use.
     pub fn save_chunks(
         &mut self,
         note_id: &str,
@@ -1652,16 +1659,28 @@ impl Store {
         chunks: &[(String, Vec<u8>)],
     ) -> Result<bool> {
         self.transaction(|db| {
-            let updated = db.conn.execute(
-                "UPDATE note_semantic SET model = ?2, indexed_hash = ?3
-                 WHERE note_id = ?1 AND text_hash = ?3",
-                params![note_id, model, text_hash],
+            let current: bool = db.conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM note_semantic WHERE note_id = ?1 AND text_hash = ?2)",
+                params![note_id, text_hash],
+                |r| r.get(0),
             )?;
-            if updated == 0 {
+            if !current {
                 return Ok(false);
             }
-            db.conn
-                .execute("DELETE FROM note_chunks WHERE note_id = ?1", [note_id])?;
+            db.conn.execute(
+                "DELETE FROM note_chunks WHERE note_id = ?1 AND (model = ?2 OR model IN
+                   (SELECT model FROM note_indexed WHERE note_id = ?1 AND indexed_hash <> ?3))",
+                params![note_id, model, text_hash],
+            )?;
+            db.conn.execute(
+                "DELETE FROM note_indexed WHERE note_id = ?1 AND indexed_hash <> ?2",
+                params![note_id, text_hash],
+            )?;
+            db.conn.execute(
+                "INSERT INTO note_indexed (note_id, model, indexed_hash) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (note_id, model) DO UPDATE SET indexed_hash = excluded.indexed_hash",
+                params![note_id, model, text_hash],
+            )?;
             let mut st = db.conn.prepare(
                 "INSERT INTO note_chunks (note_id, seq, model, text, vec) VALUES (?1, ?2, ?3, ?4, ?5)",
             )?;
@@ -1682,13 +1701,13 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// The text of passage `seq` of a note, if it was indexed.
-    pub fn chunk_text(&self, note_id: &str, seq: u32) -> Result<Option<String>> {
+    /// The text of passage `seq` of a note as `model` cut it, if it was indexed.
+    pub fn chunk_text(&self, note_id: &str, model: &str, seq: u32) -> Result<Option<String>> {
         Ok(self
             .conn
             .query_row(
-                "SELECT text FROM note_chunks WHERE note_id = ?1 AND seq = ?2",
-                params![note_id, seq],
+                "SELECT text FROM note_chunks WHERE note_id = ?1 AND model = ?2 AND seq = ?3",
+                params![note_id, model, seq],
                 |r| r.get(0),
             )
             .optional()?)
@@ -1697,8 +1716,10 @@ impl Store {
     /// (notes indexed by `model` and up to date, notes that should be).
     pub fn semantic_progress(&self, model: &str) -> Result<(u64, u64)> {
         Ok(self.conn.query_row(
-            "SELECT COALESCE(SUM(s.model IS ?1 AND s.indexed_hash = s.text_hash), 0), COUNT(*)
-             FROM note_semantic s JOIN notes n ON n.id = s.note_id WHERE n.trashed_at IS NULL",
+            "SELECT COALESCE(SUM(i.indexed_hash IS s.text_hash), 0), COUNT(*)
+             FROM note_semantic s JOIN notes n ON n.id = s.note_id
+             LEFT JOIN note_indexed i ON i.note_id = s.note_id AND i.model = ?1
+             WHERE n.trashed_at IS NULL",
             [model],
             |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64)),
         )?)
@@ -2368,6 +2389,8 @@ impl Store {
             .execute("DELETE FROM note_chunks WHERE note_id = ?1", [note_id])?;
         self.conn
             .execute("DELETE FROM note_semantic WHERE note_id = ?1", [note_id])?;
+        self.conn
+            .execute("DELETE FROM note_indexed WHERE note_id = ?1", [note_id])?;
         // Nor do they link anywhere.
         self.conn
             .execute("DELETE FROM note_links WHERE src = ?1", [note_id])?;
@@ -2433,24 +2456,25 @@ impl Store {
 
     // ------------------------------------------------------- inside the PDFs
 
-    /// Up to `limit` PDFs, newest first, on notes outside the trash, whose
-    /// passages are missing or were made by another model.
+    /// Up to `limit` PDFs, newest first, on notes outside the trash, that
+    /// `model` has not read yet.
     pub fn pdf_semantic_pending(&self, model: &str, limit: u32) -> Result<Vec<String>> {
         let mut st = self.conn.prepare(concat!(
             "SELECT a.id FROM attachments a JOIN notes n ON n.id = a.note_id
-             LEFT JOIN attachment_semantic s ON s.attachment_id = a.id
+             LEFT JOIN attachment_indexed s ON s.attachment_id = a.id AND s.model = ?1
              WHERE a.mime = 'application/pdf' AND n.trashed_at IS NULL
                AND n.kind IN ",
             note_kinds!(),
-            " AND (s.model IS NULL OR s.model <> ?1)
+            " AND s.model IS NULL
              ORDER BY a.created_at DESC, a.id LIMIT ?2"
         ))?;
         let rows = st.query_map(params![model, limit], |r| r.get(0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Replaces a PDF's passages (page, text, vector bytes) and marks it
-    /// done for `model`; a PDF with no text gets none and is done too.
+    /// Replaces a PDF's passages for `model` (page, text, vector bytes) and
+    /// marks it done for that model; a PDF with no text gets none and is
+    /// done too. Other models keep theirs: a PDF never changes.
     /// Returns false, changing nothing, when the file was erased meanwhile.
     pub fn save_pdf_chunks(
         &mut self,
@@ -2468,8 +2492,8 @@ impl Store {
                 return Ok(false);
             }
             db.conn.execute(
-                "DELETE FROM attachment_chunks WHERE attachment_id = ?1",
-                [attachment_id],
+                "DELETE FROM attachment_chunks WHERE attachment_id = ?1 AND model = ?2",
+                params![attachment_id, model],
             )?;
             let mut st = db.conn.prepare(
                 "INSERT INTO attachment_chunks (attachment_id, seq, page, model, text, vec)
@@ -2479,8 +2503,7 @@ impl Store {
                 st.execute(params![attachment_id, seq as i64, page, model, text, vec])?;
             }
             db.conn.execute(
-                "INSERT INTO attachment_semantic (attachment_id, model) VALUES (?1, ?2)
-                 ON CONFLICT(attachment_id) DO UPDATE SET model = ?2",
+                "INSERT OR IGNORE INTO attachment_indexed (attachment_id, model) VALUES (?1, ?2)",
                 params![attachment_id, model],
             )?;
             Ok(true)
@@ -2502,13 +2525,19 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// One PDF passage: (its page, its text).
-    pub fn pdf_chunk(&self, attachment_id: &str, seq: u32) -> Result<Option<(u32, String)>> {
+    /// One PDF passage as `model` cut it: (its page, its text).
+    pub fn pdf_chunk(
+        &self,
+        attachment_id: &str,
+        model: &str,
+        seq: u32,
+    ) -> Result<Option<(u32, String)>> {
         Ok(self
             .conn
             .query_row(
-                "SELECT page, text FROM attachment_chunks WHERE attachment_id = ?1 AND seq = ?2",
-                params![attachment_id, seq],
+                "SELECT page, text FROM attachment_chunks
+                 WHERE attachment_id = ?1 AND model = ?2 AND seq = ?3",
+                params![attachment_id, model, seq],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?)
@@ -2572,9 +2601,9 @@ impl Store {
     pub fn pdf_semantic_progress(&self, model: &str) -> Result<(u64, u64)> {
         Ok(self.conn.query_row(
             concat!(
-                "SELECT COALESCE(SUM(s.model IS ?1), 0), COUNT(*)
+                "SELECT COALESCE(SUM(s.model IS NOT NULL), 0), COUNT(*)
              FROM attachments a JOIN notes n ON n.id = a.note_id
-             LEFT JOIN attachment_semantic s ON s.attachment_id = a.id
+             LEFT JOIN attachment_indexed s ON s.attachment_id = a.id AND s.model = ?1
              WHERE a.mime = 'application/pdf' AND n.trashed_at IS NULL
                AND n.kind IN ",
                 note_kinds!()

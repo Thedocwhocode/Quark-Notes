@@ -130,7 +130,10 @@ impl Workspace {
             .collect();
         let mut notes = Vec::with_capacity(picked.len());
         for (other, seq) in picked {
-            let passage = self.store.chunk_text(&other, seq)?.unwrap_or_default();
+            let passage = self
+                .store
+                .chunk_text(&other, model, seq)?
+                .unwrap_or_default();
             notes.push(RelatedNote {
                 note: self.store.note(&other)?.into(),
                 excerpt: excerpt(&passage),

@@ -209,7 +209,7 @@ impl Workspace {
 
         let mut out = Vec::new();
         for (note_id, attachment_id, seq) in best {
-            let Some((page, text)) = self.store.pdf_chunk(&attachment_id, seq)? else {
+            let Some((page, text)) = self.store.pdf_chunk(&attachment_id, qv.model, seq)? else {
                 continue;
             };
             out.push(PdfHit {

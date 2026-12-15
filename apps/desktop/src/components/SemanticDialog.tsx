@@ -150,7 +150,14 @@ export function SemanticDialog({ open, onClose }: { open: boolean; onClose: () =
             </div>
           )}
           {s?.installed && (
-            <Switch checked={s.enabled} onChange={(on) => act(api.semanticEnable(on))} label={t("semantic:use_in_search")} />
+            // Held while a model downloads: the download turns search on
+            // when it ends, and would undo an "off" made meanwhile.
+            <Switch
+              checked={s.enabled}
+              onChange={(on) => act(api.semanticEnable(on))}
+              label={t("semantic:use_in_search")}
+              disabled={!!downloading}
+            />
           )}
           {s?.loading && <p className="qn-text" style={{ fontSize: 14 }}>{t("semantic:loading")}</p>}
           {indexing && (

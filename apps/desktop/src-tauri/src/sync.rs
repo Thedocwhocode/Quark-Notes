@@ -599,7 +599,7 @@ impl Backend {
             // The vault is already here; a sync setting that fails to save
             // leaves sync off rather than losing the new vault.
             let _ = ws.enable_sync(&srv);
-            *me.lock_ws() = Some(ws);
+            me.open_vault(ws);
             Ok(())
         })
         .await

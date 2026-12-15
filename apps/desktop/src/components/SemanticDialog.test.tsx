@@ -51,6 +51,12 @@ describe("semantic search dialog", () => {
     await waitFor(() => expect(semanticEnable).toHaveBeenCalledWith(false));
   });
 
+  it("holds the on/off switch while a model downloads", async () => {
+    show({ ...base, installed: true, enabled: true, ready: true, downloading: [1, 2] });
+    const sw = await screen.findByShadowRole("switch", { name: "Usar na barra de busca" });
+    expect((sw as HTMLInputElement).disabled).toBe(true);
+  });
+
   it("reads the PDFs after the notes and says how many are read", async () => {
     show({ ...base, installed: true, enabled: true, ready: true, indexed: 2, total: 5, pdf_indexed: 0, pdf_total: 3 });
     await screen.findByShadowText(/Preparando as notas: 2 de 5/);
