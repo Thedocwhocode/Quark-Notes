@@ -775,18 +775,29 @@ impl Backend {
             .collect();
         let e = self.embedder();
         let reads_images = e.as_ref().is_some_and(|e| e.image_model_id().is_some());
-        let ((indexed, total), (pdf_indexed, pdf_total), (image_indexed, image_total)) = {
+        let unread: Vec<String> = self.semantic_state().image_unread.iter().cloned().collect();
+        let ((indexed, total), (pdf_indexed, pdf_total), (image_indexed, image_total, set_aside)) = {
             let guard = self.lock_ws();
             match (guard.as_ref(), &e) {
                 (Some(ws), Some(e)) => (
                     ws.semantic_progress(e.model_id()).map_err(user_error)?,
                     ws.pdf_semantic_progress(e.model_id()).map_err(user_error)?,
                     match e.image_model_id() {
-                        Some(m) => ws.image_semantic_progress(m).map_err(user_error)?,
-                        None => (0, 0),
+                        Some(m) => {
+                            let (done, all) = ws.image_semantic_progress(m).map_err(user_error)?;
+                            // Only the set-aside images that still wait count:
+                            // one sent to the trash or erased meanwhile does
+                            // not stand in for another that is being read.
+                            let ids: Vec<&str> = unread.iter().map(String::as_str).collect();
+                            let aside = ws
+                                .image_semantic_pending_among(m, &ids)
+                                .map_err(user_error)?;
+                            (done, all, aside)
+                        }
+                        None => (0, 0, 0),
                     },
                 ),
-                _ => ((0, 0), (0, 0), (0, 0)),
+                _ => ((0, 0), (0, 0), (0, 0, 0)),
             }
         };
         let images_installed =
@@ -819,11 +830,7 @@ impl Backend {
                 downloading: st.images_downloading,
                 indexed: image_indexed,
                 total: image_total,
-                set_aside: if reads_images {
-                    (st.image_unread.len() as u64).min(image_total.saturating_sub(image_indexed))
-                } else {
-                    0
-                },
+                set_aside,
             },
             error: st.error.clone(),
         })

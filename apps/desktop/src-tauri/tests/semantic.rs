@@ -646,4 +646,20 @@ fn a_picture_the_model_fails_on_is_set_aside_and_the_pdfs_go_on() {
         ),
         (1, 0, 1, 1)
     );
+
+    // Its note goes to the trash and another picture arrives: that one is
+    // being read, not set aside, so the dialog shows its stage.
+    let other = b.create_note(None, "doc").unwrap();
+    b.attach_image(
+        &other.id,
+        "nova.png",
+        &qn_imagem::encode(&qn_imagem::Image::filled(2, 2, [10, 10, 200]).unwrap()).unwrap(),
+    )
+    .unwrap();
+    b.trash_note(&n.id).unwrap();
+    let st = b.semantic_status().unwrap();
+    assert_eq!(
+        (st.images.indexed, st.images.total, st.images.set_aside),
+        (0, 1, 0)
+    );
 }

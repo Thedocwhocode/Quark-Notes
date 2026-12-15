@@ -148,3 +148,32 @@ fn a_picture_the_model_refused_is_done_with_no_vector() {
         Some(a.as_str())
     );
 }
+
+#[test]
+fn only_the_set_aside_images_that_still_wait_are_counted() {
+    let (_d, mut ws) = fresh();
+    let e = HashEmbedder::default().with_images();
+    let model = e.image_model_id().unwrap();
+    let a = note(&mut ws, "Viagem\nfotos");
+    let b = note(&mut ws, "Aula\nslides");
+    let red = attach(&mut ws, &a, "a.png", [240, 20, 20]);
+    let blue = attach(&mut ws, &b, "b.png", [10, 10, 230]);
+    let count = |ws: &Workspace| {
+        ws.image_semantic_pending_among(model, &[red.as_str(), blue.as_str(), "sumiu"])
+            .unwrap()
+    };
+    assert_eq!(count(&ws), 2, "an unknown id never counts");
+
+    // One read for this model no longer waits; another model still owes it.
+    assert!(ws.image_semantic_save(model, &red, None).unwrap());
+    assert_eq!(count(&ws), 1);
+    assert_eq!(
+        ws.image_semantic_pending_among("outro", &[red.as_str()])
+            .unwrap(),
+        1
+    );
+
+    // Nor does one whose note went to the trash.
+    ws.trash_note(&b).unwrap();
+    assert_eq!(count(&ws), 0);
+}

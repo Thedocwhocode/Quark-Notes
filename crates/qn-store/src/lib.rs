@@ -2480,6 +2480,33 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// How many of `ids` are attached files of type `mime`, on notes
+    /// outside the trash, that `model` has still to read: the files set
+    /// aside since the start that still wait, so one whose note went to
+    /// the trash no longer counts.
+    pub fn file_semantic_pending_among(
+        &self,
+        mime: &str,
+        model: &str,
+        ids: &[&str],
+    ) -> Result<u64> {
+        let mut st = self.conn.prepare(concat!(
+            "SELECT EXISTS (SELECT 1 FROM attachments a JOIN notes n ON n.id = a.note_id
+             LEFT JOIN attachment_indexed s ON s.attachment_id = a.id AND s.model = ?1
+             WHERE a.id = ?3 AND a.mime = ?2 AND n.trashed_at IS NULL
+               AND n.kind IN ",
+            note_kinds!(),
+            " AND s.model IS NULL)"
+        ))?;
+        let mut count = 0;
+        for id in ids {
+            if st.query_row(params![model, mime, id], |r| r.get::<_, bool>(0))? {
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
+
     /// Whether the vault still keeps attached file `attachment_id`.
     fn attachment_exists(&self, attachment_id: &str) -> Result<bool> {
         Ok(self.conn.query_row(

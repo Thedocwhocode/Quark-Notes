@@ -55,6 +55,14 @@ impl Workspace {
         Ok(saved)
     }
 
+    /// How many of the images `ids` (those set aside since the start)
+    /// still wait for `model`: one erased, read or in the trash is left out.
+    pub fn image_semantic_pending_among(&self, model: &str, ids: &[&str]) -> Result<u64> {
+        Ok(self
+            .store
+            .file_semantic_pending_among(PNG_MIME, model, ids)?)
+    }
+
     /// (images indexed for `model`, images to index), trash excluded.
     pub fn image_semantic_progress(&self, model: &str) -> Result<(u64, u64)> {
         Ok(self.store.file_semantic_progress(PNG_MIME, model)?)
