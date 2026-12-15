@@ -60,7 +60,7 @@ import { ReloadNotice } from "../components/ReloadNotice";
 import { errorText } from "../lib/api";
 import { citeIdSource, citeRange, type CiteAsk } from "./citeById";
 import { CiteIdDialog } from "./CiteIdDialog";
-import { forgetLinkTitles, linkTitleCache, noteLinkSource, noteLinks, redrawLinks } from "./noteLinks";
+import { forgetLinkTitles, linkText, linkTitleCache, noteLinkSource, noteLinks, redrawLinks } from "./noteLinks";
 import { CommentsPanel } from "../comments/CommentsPanel";
 import { commentMarks } from "../comments/marks";
 import { getLocale, useT, type I18n } from "../i18n";
@@ -481,18 +481,29 @@ export function DocEditor({
   // An "Assistente" draft goes in as one edit of the editor's own, after
   // the cursor's line and outside any code block: it reaches the store like
   // typing does, and one Ctrl+Z takes it out again.
-  const insertDraft = useCallback((text: string) => {
+  /** Puts `text` in a paragraph of its own at the cursor; `userEvent`
+   * says where it came from (the assistant's draft, or an accepted link
+   * suggestion). False when no editor is open to take it, or the editor
+   * is locked right now (read only, or being read again after the store
+   * refused an edit): its own read-only state is asked at the moment of
+   * the press, not a value a caller saw earlier. */
+  const insertDraft = useCallback((text: string, userEvent = "input.assistant"): boolean => {
     const view = viewRef.current;
-    if (!view) return;
+    if (!view || view.state.readOnly) return false;
     const { from, insert } = placeBlock(view.state.doc.toString(), view.state.selection.main.head, text);
     view.dispatch({
       changes: { from, insert },
       selection: { anchor: from + insert.trimEnd().length },
       scrollIntoView: true,
-      userEvent: "input.assistant",
+      userEvent,
     });
     view.focus();
+    return true;
   }, []);
+  /** A suggested note accepted at the foot of the note (phase 18,
+   * deliverable 5): its link goes in at the cursor, as if typed, so it is
+   * saved, synced and indexed like any other link. */
+  const insertLink = useCallback((id: string) => insertDraft(linkText(id), "input.link"), [insertDraft]);
 
   /**
    * Runs `then` once what was just typed has reached the store, so a tool
@@ -656,17 +667,21 @@ export function DocEditor({
       )}
       {/* The notes that link here or name this note, at its foot; only once
           the text is in, so a note still opening asks nothing yet. */}
+      {/* Each panel's key names it too: two siblings keyed by the note's id
+          alone made React copy the panel on later updates. */}
       {onOpenNote && loaded && (
         <NoteBacklinks
-          key={noteId}
+          key={`backlinks-${noteId}`}
           noteId={noteId}
-          version={remoteVersion + vaultVersion}
+          version={remoteVersion + vaultVersion + saves}
           title={title ?? ""}
           onOpenNote={onOpenNote}
+          onLink={readOnly ? undefined : insertLink}
+          readText={readText}
         />
       )}
       {onOpenNote && loaded && (
-        <NoteGraph key={noteId} noteId={noteId} version={remoteVersion + vaultVersion + saves} folders={folders} onOpenNote={onOpenNote} />
+        <NoteGraph key={`graph-${noteId}`} noteId={noteId} version={remoteVersion + vaultVersion + saves} folders={folders} onOpenNote={onOpenNote} />
       )}
       {onNoteMade && (
         <ToolsDialog
@@ -674,8 +689,10 @@ export function DocEditor({
           canInsert={!readOnly}
           onClose={() => setAssisting(false)}
           onInsert={(text) => {
+            // Locked meanwhile: the dialog stays, with its draft, so it
+            // can still become a new note.
+            if (!insertDraft(text)) return;
             setAssisting(false);
-            insertDraft(text);
             setNotice(t("tools:inserted"));
           }}
           onNoteMade={(made) => {

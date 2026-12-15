@@ -150,3 +150,43 @@ fn the_pdfs_are_indexed_after_the_notes_and_found_with_their_page() {
     b.lock();
     assert!(b.search_pdfs("lactato").is_err());
 }
+
+#[test]
+fn notes_alike_are_suggested_once_the_model_reads_them_and_can_be_set_aside() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let heart = b.create_note(None, "doc").unwrap();
+    b.set_note_text(
+        &heart.id,
+        "Insuficiência cardíaca\nTratamento da insuficiência cardíaca com diuréticos",
+    )
+    .unwrap();
+    let pills = b.create_note(None, "doc").unwrap();
+    b.set_note_text(
+        &pills.id,
+        "Diuréticos\nDiuréticos no tratamento da insuficiência cardíaca",
+    )
+    .unwrap();
+
+    // Off: nothing to suggest, and the window says so.
+    assert_eq!(b.related_notes(&heart.id).unwrap(), None);
+
+    b.use_embedder(Arc::new(HashEmbedder::default()));
+    let before = b.related_notes(&heart.id).unwrap().unwrap();
+    assert!(!before.indexed, "the model has not read the note yet");
+    while b.index_step().unwrap() > 0 {}
+    let found = b.related_notes(&heart.id).unwrap().unwrap();
+    assert!(found.indexed);
+    assert_eq!(found.notes.len(), 1);
+    assert_eq!(found.notes[0].note.id, pills.id);
+
+    // Set aside here, it is no longer suggested here.
+    b.dismiss_related(&heart.id, &pills.id).unwrap();
+    assert!(
+        b.related_notes(&heart.id)
+            .unwrap()
+            .unwrap()
+            .notes
+            .is_empty()
+    );
+}

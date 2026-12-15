@@ -19,5 +19,14 @@
   "linked_done": "La mención en \"{{title}}\" ya es un enlace.",
   "arrow": "Flecha en el tablero \"{{title}}\"",
   "arrow_open": "Abrir el tablero \"{{title}}\", donde la flecha une las dos notas",
-  "board_untitled": "Tablero sin título"
+  "board_untitled": "Tablero sin título",
+  "related": "Notas parecidas, aún sin enlace",
+  "related_none": "Ninguna nota parecida sin enlace.",
+  "related_off": "La búsqueda por sentido está desactivada, o su modelo aún no está listo (cargando, o con un fallo). Cuando funcione, las notas parecidas a esta aparecen aquí.",
+  "related_pending": "La búsqueda por sentido aún no ha leído esta nota.",
+  "related_link": "Enlazar",
+  "related_link_label": "Enlazar: poner un enlace a \"{{title}}\" en el cursor",
+  "related_linked": "El enlace a \"{{title}}\" entró en el cursor.",
+  "related_dismiss": "Descartar",
+  "related_dismiss_label": "Descartar: no sugerir más \"{{title}}\" para esta nota"
 }

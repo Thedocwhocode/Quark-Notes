@@ -740,6 +740,21 @@ export interface Referrers {
   total: number;
 }
 
+/** A note suggested as a link (phase 18, deliverable 5): the note and the
+ * start of its passage that reads most like the open note. */
+interface RelatedNote {
+  note: NoteSummary;
+  excerpt: string;
+}
+
+/** The notes that read like a note and are not linked with it yet, best
+ * first (five at most). `indexed` is false while semantic search has not
+ * reached the note, so the list cannot be worked out yet. */
+export interface Related {
+  notes: RelatedNote[];
+  indexed: boolean;
+}
+
 /** One dot of the note graph (phase 18): a note, how many notes of this
  * graph it is linked to (the size of its dot) and where it is drawn. */
 export interface GraphNode {

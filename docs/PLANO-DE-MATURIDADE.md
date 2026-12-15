@@ -2301,6 +2301,20 @@ sirva também para organizar conhecimento, como o Logseq e o Heptabase, sem que 
    apagar do quadro valem para elas. *Fica para depois (4c):* um rótulo na seta que diga o
    tipo da ligação ("apoia", "contradiz"), como no Heptabase.
 5. Sugestões de ligação pela busca semântica.
+   *Feito na v0.10.4:* no pé de cada nota de texto, "Notas parecidas, ainda sem link" lista
+   até cinco notas lidas pela busca por sentido que ainda não têm ligação com esta em
+   nenhum sentido, nem por seta (`crates/qn-core/src/related.rs`). Em duas etapas, para não
+   segurar o cofre: o assunto de cada nota (a média dos seus trechos) é comparado com o
+   desta, e num cofre com 20 candidatas ou mais só seguem as que passam da média mais dois
+   desvios padrão (até 50), para que uma nota que se parece um pouco com tudo não apareça
+   sempre; essas são comparadas trecho a trecho, e entra a que tiver um par acima do piso
+   do modelo. A lista só é calculada com o painel aberto. Medido: 0,1 s num cofre de
+   10.000 notas, no build de teste sem otimização. "Ligar" põe `[[qn:id]]` no cursor
+   pelo editor (entra no índice como qualquer link); "Dispensar" grava a recusa na tabela
+   local `link_dismissals` (migração 17), que não vai pela sincronização. O piso do e5
+   (0,8) é uma estimativa a conferir com cofres reais. A revisão achou e corrigiu o painel
+   de referências repetido desde a v0.10.1 (duas `key` iguais no `DocEditor`).
+   **A fase 18 está completa**, com a entrega 4c (rótulo na seta) no backlog.
 
 **Pronto quando:** renomear uma nota mantém todos os links que apontam para ela; o
 painel de backlinks de uma nota com 50 referências abre em menos de 100 ms num cofre de

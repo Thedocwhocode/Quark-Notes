@@ -7,6 +7,7 @@
 
 mod schema;
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use qn_crypto::Key32;
@@ -1610,6 +1611,20 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Whether note `id` has nothing left for `model` to read: its current
+    /// text was indexed by that model (its passages, none for an empty
+    /// note, are up to date), or it never had a text to fingerprint (a
+    /// note created and never written). False while it waits to be read,
+    /// was edited since, or was read by another model.
+    pub fn semantic_current(&self, id: &str, model: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT NOT EXISTS (SELECT 1 FROM note_semantic WHERE note_id = ?1
+               AND (indexed_hash IS NULL OR model IS NOT ?2 OR indexed_hash <> text_hash))",
+            params![id, model],
+            |r| r.get(0),
+        )?)
+    }
+
     /// The indexed (title, body) of each note, in one pass over the index.
     pub fn indexed_texts(&self, ids: &[String]) -> Result<Vec<(String, String, String)>> {
         if ids.is_empty() {
@@ -2269,6 +2284,53 @@ impl Store {
         )?;
         let rows = st.query_map([dst], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The ids of every note outside the trash, of the kinds the note list
+    /// shows (never a chat or a memory): the notes a link suggestion may
+    /// name, read in one query.
+    pub fn live_note_ids(&self) -> Result<HashSet<String>> {
+        let mut st = self.conn.prepare_cached(&format!(
+            "SELECT id FROM notes WHERE trashed_at IS NULL AND {NOTES_ONLY}"
+        ))?;
+        let rows = st.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Every note linked with note `id` either way, by a link written in
+    /// a note or by an arrow on a board outside the trash: the notes a
+    /// link suggestion leaves out, since they are linked already.
+    pub fn linked_either_way(&self, id: &str) -> Result<HashSet<String>> {
+        let mut st = self.conn.prepare_cached(
+            "SELECT dst FROM note_links WHERE src = ?1
+             UNION SELECT src FROM note_links WHERE dst = ?1
+             UNION SELECT l.dst FROM board_links l JOIN notes b ON b.id = l.board
+                 WHERE l.src = ?1 AND b.trashed_at IS NULL
+             UNION SELECT l.src FROM board_links l JOIN notes b ON b.id = l.board
+                 WHERE l.dst = ?1 AND b.trashed_at IS NULL",
+        )?;
+        let rows = st.query_map([id], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The notes set aside as link suggestions for note `id` on this
+    /// device ([`Store::dismiss_suggestion`]).
+    pub fn dismissed_suggestions(&self, id: &str) -> Result<HashSet<String>> {
+        let mut st = self
+            .conn
+            .prepare_cached("SELECT other FROM link_dismissals WHERE note = ?1")?;
+        let rows = st.query_map([id], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Stops suggesting note `other` as a link for note `id` on this
+    /// device; setting the same note aside twice changes nothing.
+    pub fn dismiss_suggestion(&self, id: &str, other: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO link_dismissals (note, other) VALUES (?1, ?2)",
+            [id, other],
+        )?;
+        Ok(())
     }
 
     /// Every link from one note to another, both outside the trash, as

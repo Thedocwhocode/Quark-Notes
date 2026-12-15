@@ -135,12 +135,14 @@ fn ten_thousand_notes_index_without_holding_the_vault() {
     let (_d, mut ws) = fresh();
     let e = HashEmbedder::default();
     let t = Instant::now();
-    for i in 0..10_000 {
-        note(
-            &mut ws,
-            &format!("Nota {i}\nAssunto {} com detalhes {}", i % 97, i * 7),
-        );
-    }
+    let ids: Vec<String> = (0..10_000)
+        .map(|i| {
+            note(
+                &mut ws,
+                &format!("Nota {i}\nAssunto {} com detalhes {}", i % 97, i * 7),
+            )
+        })
+        .collect();
     eprintln!("created 10k notes in {:?}", t.elapsed());
     let t = Instant::now();
     let longest = index_all(&mut ws, &e);
@@ -162,6 +164,15 @@ fn ten_thousand_notes_index_without_holding_the_vault() {
     let t = Instant::now();
     search(&mut ws, &e, "detalhes");
     eprintln!("first search {first:?}, next {:?}", t.elapsed());
+    assert!(t.elapsed() < Duration::from_millis(500));
+    // The link suggestions compare one note with the whole vault while
+    // holding it (phase 18, deliverable 5).
+    let t = Instant::now();
+    let found = ws
+        .related_notes(&ids[42], e.model_id(), e.related_floor())
+        .unwrap();
+    eprintln!("link suggestions in {:?}", t.elapsed());
+    assert!(found.indexed);
     assert!(t.elapsed() < Duration::from_millis(500));
 }
 
@@ -187,4 +198,137 @@ fn long_trashed_notes_never_push_a_live_note_out_of_the_meaning_list() {
     assert_eq!(hits.len(), 1, "only the live note: {hits:?}");
     assert_eq!(hits[0].note.id, live);
     assert!(hits[0].meaning);
+}
+
+/// The ids of the notes suggested as links for `id`.
+fn related(ws: &mut Workspace, e: &dyn Embedder, id: &str) -> Vec<String> {
+    let found = ws
+        .related_notes(id, e.model_id(), e.related_floor())
+        .unwrap();
+    assert!(found.indexed);
+    found.notes.into_iter().map(|r| r.note.id).collect()
+}
+
+#[test]
+fn notes_that_read_alike_are_suggested_until_linked_or_set_aside() {
+    let (_d, mut ws) = fresh();
+    let e = HashEmbedder::default();
+    let text = "Insuficiência cardíaca\nTratamento da insuficiência cardíaca com diuréticos e betabloqueadores";
+    let linked = note(&mut ws, text);
+    let source = note(&mut ws, &format!("{text}\n[[qn:{linked}]]"));
+    let alike = note(
+        &mut ws,
+        "Cardiologia\nInsuficiência cardíaca: diuréticos e betabloqueadores no tratamento",
+    );
+    let cake = note(
+        &mut ws,
+        "Bolo\nReceita de bolo de cenoura com cobertura de chocolate",
+    );
+    let back = note(&mut ws, &format!("{text}\nVer [[qn:{source}]]"));
+    let trashed = note(&mut ws, text);
+
+    // Not indexed yet: the list cannot be worked out, rather than empty.
+    let before = ws
+        .related_notes(&source, e.model_id(), e.related_floor())
+        .unwrap();
+    assert!(!before.indexed && before.notes.is_empty());
+
+    index_all(&mut ws, &e);
+    // Trashed once read: its passages stay, but it is not suggested.
+    ws.trash_note(&trashed).unwrap();
+    // The note that reads alike, but not itself, the unrelated recipe,
+    // the notes already linked either way, nor the one in the trash.
+    let found = ws
+        .related_notes(&source, e.model_id(), e.related_floor())
+        .unwrap();
+    assert_eq!(
+        found
+            .notes
+            .iter()
+            .map(|r| r.note.id.clone())
+            .collect::<Vec<_>>(),
+        vec![alike.clone()]
+    );
+    assert!(
+        found.notes[0].excerpt.contains("diuréticos"),
+        "{:?}",
+        found.notes[0].excerpt
+    );
+    assert!(!related(&mut ws, &e, &source).contains(&cake));
+    assert!(!related(&mut ws, &e, &source).contains(&back));
+
+    // Set aside, it is not suggested again for this note, only for this one.
+    ws.dismiss_related(&source, &alike).unwrap();
+    assert!(related(&mut ws, &e, &source).is_empty());
+    assert!(related(&mut ws, &e, &linked).contains(&alike));
+    // Setting it aside twice changes nothing; a bad id is refused.
+    ws.dismiss_related(&source, &alike).unwrap();
+    assert!(ws.dismiss_related(&source, "nada").is_err());
+    assert!(ws.dismiss_related(&source, &source).is_err());
+}
+
+/// Writes `text` at the start of note `id`.
+fn prepend(ws: &mut Workspace, id: &str, text: &str) {
+    ws.edit_note(
+        id,
+        &[TextEdit {
+            from: 0,
+            to: 0,
+            insert: text.into(),
+        }],
+    )
+    .unwrap();
+}
+
+#[test]
+fn passages_of_an_older_text_are_never_read_as_current() {
+    let (_d, mut ws) = fresh();
+    let e = HashEmbedder::default();
+    let text = "Insuficiência cardíaca\nTratamento da insuficiência cardíaca com diuréticos e betabloqueadores";
+    let source = note(&mut ws, text);
+    let alike = note(&mut ws, text);
+    // A note never written, and one written blank: no passage to read.
+    let unwritten = ws.create_note(None, NoteKind::Doc).unwrap().id;
+    let blank = note(&mut ws, " \n ");
+    index_all(&mut ws, &e);
+    assert_eq!(related(&mut ws, &e, &source), vec![alike.clone()]);
+
+    // Once read, they have nothing to compare: their list is empty, not
+    // waiting.
+    for id in [&unwritten, &blank] {
+        let found = ws
+            .related_notes(id, e.model_id(), e.related_floor())
+            .unwrap();
+        assert!(found.indexed && found.notes.is_empty(), "{id}");
+    }
+
+    // A note edited since it was read is not suggested from its old
+    // passages, until it is read again.
+    prepend(&mut ws, &alike, "Revisado. ");
+    assert!(related(&mut ws, &e, &source).is_empty());
+    index_all(&mut ws, &e);
+    assert_eq!(related(&mut ws, &e, &source), vec![alike.clone()]);
+
+    // The note itself edited since it was read: its list waits.
+    prepend(&mut ws, &source, "Revisado. ");
+    let found = ws
+        .related_notes(&source, e.model_id(), e.related_floor())
+        .unwrap();
+    assert!(!found.indexed && found.notes.is_empty());
+    // Read by another model: waits too.
+    let found = ws
+        .related_notes(&alike, "outro-modelo", e.related_floor())
+        .unwrap();
+    assert!(!found.indexed);
+}
+
+#[test]
+fn only_a_text_note_gets_suggestions() {
+    let (_d, mut ws) = fresh();
+    let e = HashEmbedder::default();
+    let board = ws.create_note(None, NoteKind::Canvas).unwrap();
+    assert!(
+        ws.related_notes(&board.id, e.model_id(), e.related_floor())
+            .is_err()
+    );
 }

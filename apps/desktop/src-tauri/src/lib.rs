@@ -25,7 +25,7 @@ use backend::{Backend, CanvasElement, CmdResult, FolderDto, Secret};
 use msg::Msg;
 use qn_core::{
     Contact, Graph, GraphFilter, KdfParams, NoteContent, NoteSummary, PdfHit, Playground,
-    Referrers, SearchHit, TextEdit,
+    Referrers, Related, SearchHit, TextEdit,
 };
 use qn_engine_client::{EngineClient, FunctionInfo, Rendered};
 use semantic::SemanticStatus;
@@ -197,6 +197,17 @@ async fn note_titled(b: B<'_>, title: String, except: String) -> CmdResult<Optio
 #[tauri::command]
 async fn note_references(b: B<'_>, id: String) -> CmdResult<Referrers> {
     blocking(&b, move |b| b.linked_references(&id)).await
+}
+/// The notes that read like text note `id` and are not linked with it yet
+/// (phase 18, deliverable 5); none while semantic search is off.
+#[tauri::command]
+async fn note_related(b: B<'_>, id: String) -> CmdResult<Option<Related>> {
+    blocking(&b, move |b| b.related_notes(&id)).await
+}
+/// Stops suggesting note `other` as a link for note `id` on this device.
+#[tauri::command]
+async fn note_related_dismiss(b: B<'_>, id: String, other: String) -> CmdResult<()> {
+    blocking(&b, move |b| b.dismiss_related(&id, &other)).await
 }
 /// The text notes that name note `id` by its title without linking to it,
 /// each with up to three passages, for the "turn into a link" buttons.
@@ -1829,6 +1840,8 @@ pub fn run() {
             graph_vault,
             graph_note,
             note_link_mention,
+            note_related,
+            note_related_dismiss,
             note_read,
             note_playground,
             note_edit,

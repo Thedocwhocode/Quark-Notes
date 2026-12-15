@@ -17,5 +17,14 @@
   "linked_done": "“{{title}}”中的提及已转为链接。",
   "arrow": "画板“{{title}}”上的箭头",
   "arrow_open": "打开画板“{{title}}”，箭头在那里连接这两篇笔记",
-  "board_untitled": "无标题画板"
+  "board_untitled": "无标题画板",
+  "related": "相似但尚未链接的笔记",
+  "related_none": "没有尚未链接的相似笔记。",
+  "related_off": "语义搜索未开启，或其模型尚未就绪（仍在加载或加载失败）。就绪后，与此笔记相似的笔记会显示在这里。",
+  "related_pending": "语义搜索尚未读取此笔记。",
+  "related_link": "链接",
+  "related_link_label": "链接：在光标处插入指向“{{title}}”的链接",
+  "related_linked": "指向“{{title}}”的链接已插入光标处。",
+  "related_dismiss": "忽略",
+  "related_dismiss_label": "忽略：不再为此笔记推荐“{{title}}”"
 }

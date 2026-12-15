@@ -9,6 +9,39 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.10.4] - 2026-12-14
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Notas parecidas que ainda não estão ligadas.** No pé de cada nota de texto, abaixo das referências, a nova parte "Notas parecidas, ainda sem link" mostra até cinco notas que falam do mesmo assunto que esta e que ainda não têm link com ela, em nenhum dos dois sentidos (nem por seta no quadro), cada uma com o trecho que mais se parece. "Ligar" põe o link para ela no cursor, num parágrafo próprio, como se você tivesse digitado (Ctrl+Z desfaz); "Dispensar" faz o app parar de sugerir aquela nota para esta. Quem acha as parecidas é a busca por sentido, que já roda no seu computador: nada sai do cofre. Num cofre grande, só aparecem as notas que se destacam de verdade das outras, não as que só se parecem um pouco com tudo. É o bibliotecário que, ao ver o livro que você está lendo, aponta na estante dois ou três outros sobre o mesmo tema que você ainda não citou; você decide se cita ou se diz "esse não".
+
+#### Corrigido
+
+- **O painel de referências podia aparecer repetido.** Desde a v0.10.1, depois de editar uma nota, a parte "Referências a esta nota" às vezes aparecia duas ou três vezes no pé dela. Agora aparece uma só.
+
+#### Limites conhecidos
+
+- É preciso ligar a busca por sentido (Configurações); com ela desligada, a parte diz como ligar. Uma nota que o modelo ainda não leu diz isso em vez de mostrar uma lista vazia.
+- "Dispensar" vale só neste aparelho e não vai pela sincronização.
+- A nota de corte de "parecida" para o modelo multilíngue (0,8) é uma estimativa, a ser conferida com cofres de verdade.
+
+### Adicionado
+
+- `crates/qn-core/src/related.rs` (novo): `Workspace::related_notes(id, model, floor)` devolve `Related { notes, indexed }`, até `MAX_RELATED` = 5, cada uma com o trecho mais parecido (`semantic::excerpt`), em duas etapas para não segurar o cofre num cofre grande: primeiro compara o assunto de cada nota (a média dos trechos, `mean_of`) com o desta; `shortlist` guarda, com 20 candidatas ou mais (`MIN_SPREAD`), só as que passam da média mais duas vezes o desvio padrão (`STANDOUT`), as 50 mais próximas (`SHORTLIST`); só essas são comparadas trecho a trecho (`best_pair`, no máximo 64 trechos da nota, espalhados por ela, `spread_evenly`), e entra a que tiver um par de trechos com nota pelo menos `floor`. Fica de fora a própria nota, as da lixeira (que guardam os vetores), as já ligadas em qualquer sentido e as dispensadas; `Store::live_note_ids` lê numa consulta as notas fora da lixeira. Medido no cofre de 10.000 notas: 0,1 s, no build de teste sem otimização. `Workspace::dismiss_related` recusa a própria nota e ids que não são de nota.
+- `crates/qn-semantic`: `Embedder::related_floor` (padrão 0,8 para o e5; `HashEmbedder` 0,25).
+- `crates/qn-store`: migração 17, tabela local `link_dismissals (note, other)`, que some com a nota; `Store::linked_either_way` (links do texto e setas de quadros fora da lixeira, nos dois sentidos, numa consulta), `Store::dismissed_suggestions` e `Store::dismiss_suggestion`.
+- Desktop: comandos `note_related` (nada quando a busca por sentido está desligada ou sem modelo) e `note_related_dismiss` (`src-tauri/src/semantic.rs`, `lib.rs`); `api.noteRelated` e `api.noteRelatedDismiss`; `NoteBacklinks.tsx` pede a lista só com o painel aberto (fechado, o cofre não é comparado com a nota, e fechar não lê nada de novo) e a mostra com "Ligar" (só numa nota que pode ser editada) e "Dispensar", e uma falha das sugestões nunca esconde as referências; uma sugestão ligada ou dispensada não volta com uma leitura que saiu antes do clique; `DocEditor` põe o link com `insertDraft(linkText(id), "input.link")`, que agora diz se o texto entrou (sem editor aberto, a sugestão fica). Frases nos quatro idiomas (`backlinks.json`).
+
+### Corrigido
+
+- `DocEditor.tsx`: o painel de referências e o grafo da nota eram irmãos com a mesma `key` (o id da nota), e o React copiava o painel em atualizações seguintes. Cada um ganhou a sua (`backlinks-<id>`, `graph-<id>`).
+
+### Testes
+
+- 5 de unidade (o melhor par de trechos, o assunto é a média dos trechos, uma nota longa é lida de ponta a ponta, num cofre pequeno todas são comparadas, num cofre grande só as que se destacam e, com todas iguais, nenhuma), 2 do núcleo com o modelo de teste (sugere a parecida e não a receita, some quando ligada em qualquer sentido, não sugere a da lixeira mesmo com os vetores guardados, mostra o trecho, a dispensa vale só para esta nota, repetir dispensar não falha e ids ruins são recusados; só nota de texto tem sugestões), 1 dos comandos do app (desligada, ainda não lida, sugerida e dispensada), 9 do painel (desligada, não lida, nenhuma, ligar, dispensar, abrir; sem "Ligar" numa nota só de leitura; uma dispensa que falha mantém a nota e diz por quê; um link que não entrou mantém a sugestão; uma leitura atrasada não traz de volta a dispensada; fechar o painel não lê de novo; as referências aparecem mesmo com as sugestões falhando) e 1 de tempo (as sugestões no cofre de 10.000 notas em menos de 0,5 s) e 1 do editor ("Ligar" põe `[[qn:id]]` no cursor como parágrafo próprio, gravado como qualquer edição, e o painel continua um só).
+
 ## [v0.10.3] - 2026-12-14
 
 ### Em linguagem simples

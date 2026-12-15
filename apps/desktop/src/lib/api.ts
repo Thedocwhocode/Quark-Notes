@@ -104,6 +104,7 @@ import type {
   ReferenceFormat,
   NoteSummary,
   Referrers,
+  Related,
   Graph,
   Rendered,
   CommentOp,
@@ -196,6 +197,10 @@ export const api = {
   /** Turns the unlinked mention of `target` starting at `at` (a snippet's `at`) in note `src` into a link. */
   noteLinkMention: (src: string, target: string, at: number) =>
     invoke<NoteSummary>("note_link_mention", { src, target, at }),
+  /** The notes that read like text note `id` and are not linked with it yet; null while semantic search is off. */
+  noteRelated: (id: string) => invoke<Related | null>("note_related", { id }),
+  /** Stops suggesting note `other` as a link for note `id` on this device. */
+  noteRelatedDismiss: (id: string, other: string) => invoke<void>("note_related_dismiss", { id, other }),
   /** The whole-vault graph, laid out: notes in `folder` ("" for none; sub-folders too) of `kinds` (all when empty), edited since `since` (ms). */
   graphVault: (folder: string | null, kinds: NoteKind[], since: number | null) =>
     invoke<Graph>("graph_vault", { folder, kinds, since }),
