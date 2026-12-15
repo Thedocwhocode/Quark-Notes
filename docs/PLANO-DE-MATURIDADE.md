@@ -2416,6 +2416,10 @@ escolha sua. Daí saem três regras:
 
 1. **A avaliação escrita** (`docs/PUBLICACAO-NA-WEB.md`): as três opções, a ameaça de
    cada uma no modelo de ameaças da fase 10, o custo medido e a recomendação.
+   *Escrita em 15/12/2026*, em [PUBLICACAO-NA-WEB.md](PUBLICACAO-NA-WEB.md), com as
+   linhas novas em [MODELO-DE-AMEACAS.md](MODELO-DE-AMEACAS.md#publicação-na-web-fase-19).
+   A recomendação é fazer a opção 1 agora e deixar a 2 para a nuvem paga. Falta o custo
+   medido, que espera a VPS da fase 0; o método da medição já está no documento.
 2. **Exportar o site**, gratuito, no aparelho.
 3. **Publicar por link**, na versão em nuvem paga, só depois das fases 0 e 14 e da
    cobrança.
