@@ -521,7 +521,7 @@ mod tests {
     use super::*;
     use crate::library::tests::ws;
     use crate::links::tests::{many_ids, note, plain_row};
-    use std::time::Instant;
+    use crate::trabalho::work_time;
 
     /// The ids of the notes listed, in order.
     fn ids(found: &Referrers) -> Vec<&str> {
@@ -804,14 +804,12 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        let started = Instant::now();
-        let linked = w.linked_references(&target).unwrap();
-        let took = started.elapsed();
+        // The work is timed, not the wall clock, so a busy CI runner's
+        // queue does not count (crate::trabalho); the bounds stay the same.
+        let (linked, took) = work_time(|| w.linked_references(&target).unwrap());
         assert_eq!(linked.total, 50);
         assert!(took.as_millis() < 100, "backlinks took {took:?}");
-        let started = Instant::now();
-        let mentions = w.unlinked_mentions(&target).unwrap();
-        let took = started.elapsed();
+        let (mentions, took) = work_time(|| w.unlinked_mentions(&target).unwrap());
         assert_eq!(mentions.total, 50);
         assert!(took.as_millis() < 100, "mentions took {took:?}");
     }

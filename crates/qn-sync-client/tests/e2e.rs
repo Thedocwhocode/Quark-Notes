@@ -1248,9 +1248,8 @@ async fn accept_invites(d: &Dev, what: &str, n: usize) {
 
 /// [`accept_invites`] for invites sent by `owners`: if they do not all come,
 /// the failure shows where each owner device's invites stand and every
-/// invite this device received, answered or not. The test with two of the
-/// owner's devices sharing at once fails now and then in CI (Dec 6 and 11)
-/// and never here, so its next failure has to say where an invite stopped.
+/// invite this device received, answered or not, so a failure says where
+/// an invite stopped.
 async fn accept_invites_from(d: &Dev, what: &str, n: usize, owners: &[(&str, &Dev)]) {
     let accepted = std::cell::Cell::new(0);
     d.until_or(
@@ -1342,20 +1341,32 @@ async fn two_devices_of_the_owner_removing_two_people_at_once_leave_both_out() {
     let mut current = "Ata\nv0".to_string();
 
     for round in 1..=2u32 {
-        // Both people are shared from both devices (each device keeps its
-        // own list), and both read the note.
-        for owner in [&desk, &laptop] {
+        // Both people are shared from both devices, and both read the note.
+        // One device after the other: a device with no key card for someone
+        // yet holds its invite until the card comes, and drops it if the
+        // other device has put them on the note meanwhile (they hold its key
+        // already, see `still_wanted`). Shared at once, a person got one
+        // invite or two, as that race went, and the count of two was left
+        // waiting (CI, Dec 6, 11 and 15; here 1 run in 40 on a busy
+        // machine). The laptop shares once it lists both people from the
+        // desk's shares (finding 15): to people already on the note, its
+        // invite goes out at once, card or not, so each device sends one.
+        for (owner, name) in [(&desk, "desk"), (&laptop, "laptop")] {
+            if name == "laptop" {
+                laptop
+                    .until("the laptop lists both people", |d| listed(d, &note) == 2)
+                    .await;
+            }
             for code in [&bia_code, &carol_code] {
                 owner.client().share(&note, code).await.unwrap();
             }
-        }
-        for (who, name) in [(&bia, "bia"), (&carol, "carol")] {
-            // One invite from each of the owner's devices.
-            accept_invites_from(who, name, 2, &[("desk", &desk), ("laptop", &laptop)]).await;
-            who.reads("reads the note", &note, &current).await;
-        }
-        for owner in [&desk, &laptop] {
+            for (who, person) in [(&bia, "bia"), (&carol, "carol")] {
+                accept_invites_from(who, person, 1, &[(name, owner)]).await;
+            }
             owner.delivered("the shares delivered").await;
+        }
+        for who in [&bia, &carol] {
+            who.reads("reads the note", &note, &current).await;
         }
 
         // The desk takes Carol off while the laptop takes Bia off. Round 1

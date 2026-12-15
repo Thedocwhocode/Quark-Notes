@@ -258,7 +258,7 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
+    use crate::trabalho::work_time;
 
     use super::*;
     use crate::library::tests::ws;
@@ -482,15 +482,16 @@ mod tests {
                 .map(|k| ids[(i * k + 13) % ids.len()].clone())
                 .collect()
         });
-        // The fastest of three reads is the one timed: CI runs hundreds of
-        // tests at once on a few cores, and a single read there can wait its
-        // turn for longer than it works (one took 1.06 s against 0.15 s
-        // alone). The bound stays the same; only the waiting is left out.
+        // The work is timed, not the wall clock: CI runs hundreds of tests
+        // at once on a few cores, and a read there can wait its turn for
+        // far longer than it works (1.7 s against 0.15 s alone, even as the
+        // fastest of three). The bound stays the same; only the waiting is
+        // left out (crate::trabalho). The fastest of three reads still
+        // leaves out a cold cache.
         let mut took = std::time::Duration::MAX;
         for _ in 0..3 {
-            let started = Instant::now();
-            let parts = w.vault_graph(&GraphFilter::default()).unwrap();
-            took = took.min(started.elapsed());
+            let (parts, work) = work_time(|| w.vault_graph(&GraphFilter::default()).unwrap());
+            took = took.min(work);
             assert_eq!(parts.rows.len(), 10_000);
             assert!(parts.edges.len() > 20_000);
         }
