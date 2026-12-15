@@ -7,7 +7,7 @@
 // default where the app's local server runs, and e5-small, which runs
 // inside the app anywhere. Picking one already on disk switches at once;
 // picking one that is not shows its size and the download button.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Button, Dialog, Progress, Segmented, Switch } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
@@ -32,12 +32,32 @@ export function SemanticDialog({ open, onClose }: { open: boolean; onClose: () =
   // A model picked that is not on disk yet: shown until it is downloaded
   // (the backend then chooses it) or another is picked.
   const [picked, setPicked] = useState<SemanticModel | null>(null);
+  // From the press of "Baixar" until a status read after the download
+  // began: the switch is held from the press itself, not a second later
+  // when the next status shows the download (an "off" made in between
+  // would be undone when the download ends).
+  const [downloadAsked, setDownloadAsked] = useState(false);
+  // Status reads are numbered: an answer older than one already shown is
+  // dropped, so a slow read from before a press cannot undo what a newer
+  // one showed. `asked` is the last read sent before the download began
+  // (Infinity while the command is still on its way): only a later read
+  // lets go of the hold.
+  const requests = useRef(0);
+  const shownRead = useRef(0);
+  const asked = useRef<number | null>(null);
 
   const refresh = useCallback(() => {
+    const n = ++requests.current;
     api.semanticStatus().then(
       (st) => {
+        if (n < shownRead.current) return;
+        shownRead.current = n;
         setStatus(st);
         setStatusError(null);
+        if (asked.current !== null && n > asked.current) {
+          asked.current = null;
+          setDownloadAsked(false);
+        }
       },
       (e) => setStatusError(errorText(e)),
     );
@@ -61,6 +81,8 @@ export function SemanticDialog({ open, onClose }: { open: boolean; onClose: () =
 
   const s = status;
   const downloading = s?.downloading;
+  // A download under way, or asked for and not yet shown by a status.
+  const busy = !!downloading || downloadAsked;
   const shown = picked && picked !== s?.model ? picked : s?.model;
   const shownChoice = s?.models?.find((m) => m.model === shown);
   // The download button and its size are for the model shown.
@@ -77,6 +99,22 @@ export function SemanticDialog({ open, onClose }: { open: boolean; onClose: () =
       setPicked(m);
     }
   };
+  const download = () => {
+    setDownloadAsked(true);
+    asked.current = Infinity;
+    act(
+      api.semanticDownload(shown).then(
+        () => {
+          asked.current = requests.current;
+        },
+        (e: unknown) => {
+          asked.current = null;
+          setDownloadAsked(false);
+          throw e;
+        },
+      ),
+    );
+  };
   const indexing = s?.ready && s.total > 0 && s.indexed < s.total;
   // The PDFs are read after the notes, one at a time.
   const pdfTotal = s?.pdf_total ?? 0;
@@ -91,14 +129,16 @@ export function SemanticDialog({ open, onClose }: { open: boolean; onClose: () =
       title={t("semantic:title")}
       actions={
         <>
-          {s?.installed && (
-            <Button tone="error" onClick={() => act(api.semanticRemove())} disabled={!!downloading}>
+          {/* Deletes the chosen model, the one shown: hidden while another,
+              not on disk yet, is picked, so it never reads as deleting that one. */}
+          {s?.installed && !switching && (
+            <Button tone="error" onClick={() => act(api.semanticRemove())} disabled={busy}>
               {t("semantic:delete_model")}
             </Button>
           )}
           <Button onClick={onClose}>{t("semantic:close")}</Button>
           {s && !shownInstalled && (
-            <Button variant="filled" onClick={() => act(api.semanticDownload(shown))} disabled={!!downloading}>
+            <Button variant="filled" onClick={download} disabled={busy}>
               {downloading ? t("semantic:downloading_button") : t("semantic:download_model")}
             </Button>
           )}
@@ -118,7 +158,7 @@ export function SemanticDialog({ open, onClose }: { open: boolean; onClose: () =
                 options={s.models.map((m) => ({
                   value: m.model,
                   text: t(`semantic:model_${m.model}`),
-                  disabled: !m.runs_here || !!downloading,
+                  disabled: !m.runs_here || busy,
                   title: m.runs_here ? undefined : t("semantic:gemma_unavailable"),
                 }))}
               />
@@ -150,13 +190,14 @@ export function SemanticDialog({ open, onClose }: { open: boolean; onClose: () =
             </div>
           )}
           {s?.installed && (
-            // Held while a model downloads: the download turns search on
-            // when it ends, and would undo an "off" made meanwhile.
+            // Held while a model downloads, from the press on: the download
+            // turns search on when it ends (the backend, too, keeps an "off"
+            // made meanwhile).
             <Switch
               checked={s.enabled}
               onChange={(on) => act(api.semanticEnable(on))}
               label={t("semantic:use_in_search")}
-              disabled={!!downloading}
+              disabled={busy}
             />
           )}
           {s?.loading && <p className="qn-text" style={{ fontSize: 14 }}>{t("semantic:loading")}</p>}

@@ -230,6 +230,23 @@ fn the_dialog_lists_both_models_and_one_not_on_disk_cannot_be_chosen() {
     assert!(saved.contains("\"model\""), "{saved}");
 }
 
+/// The parts of `Embedder` that every stand-in below hands straight to its
+/// hashing `inner` model (name, size and passage vectors), written once so
+/// each stand-in only spells out what it changes.
+macro_rules! pass_to_inner {
+    () => {
+        fn model_id(&self) -> &str {
+            self.inner.model_id()
+        }
+        fn dim(&self) -> usize {
+            self.inner.dim()
+        }
+        fn embed_passages(&self, texts: &[String]) -> qn_semantic::Result<Vec<Vec<f32>>> {
+            self.inner.embed_passages(texts)
+        }
+    };
+}
+
 /// The hashing stand-in, counting how many times it was let go.
 struct Counting {
     inner: HashEmbedder,
@@ -237,15 +254,7 @@ struct Counting {
 }
 
 impl qn_semantic::Embedder for Counting {
-    fn model_id(&self) -> &str {
-        self.inner.model_id()
-    }
-    fn dim(&self) -> usize {
-        self.inner.dim()
-    }
-    fn embed_passages(&self, texts: &[String]) -> qn_semantic::Result<Vec<Vec<f32>>> {
-        self.inner.embed_passages(texts)
-    }
+    pass_to_inner!();
     fn embed_query(&self, query: &str) -> qn_semantic::Result<Vec<f32>> {
         self.inner.embed_query(query)
     }
@@ -358,4 +367,153 @@ fn a_retired_or_switched_off_model_server_can_never_start_again() {
     b.semantic_enable(true).unwrap();
     assert!(!gate(), "the loading removed never starts again");
     assert!((b.gemma_gate(b.load_generation()))());
+}
+
+/// A model that is not ready until warmed up, like EmbeddingGemma 2's
+/// server right after the vault opens: it counts the queries it embeds
+/// and the warm-ups asked of it, and a warm-up makes it ready only once
+/// the test allows (so the test sees the searches made during the load).
+struct Cold {
+    inner: HashEmbedder,
+    ready: std::sync::atomic::AtomicBool,
+    may_warm: std::sync::atomic::AtomicBool,
+    warm_ups: std::sync::atomic::AtomicUsize,
+    queries: std::sync::atomic::AtomicUsize,
+}
+
+impl qn_semantic::Embedder for Cold {
+    pass_to_inner!();
+    fn embed_query(&self, query: &str) -> qn_semantic::Result<Vec<f32>> {
+        self.queries
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.inner.embed_query(query)
+    }
+    fn is_ready(&self) -> bool {
+        self.ready.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    fn warm_up(&self) -> qn_semantic::Result<()> {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.warm_ups.fetch_add(1, SeqCst);
+        if self.may_warm.load(SeqCst) {
+            self.ready.store(true, SeqCst);
+        }
+        Ok(())
+    }
+}
+
+/// Finding of PR 147: while the model warms up, both searches answer by
+/// words at once and ask for no query vector; once it is ready, the
+/// search by meaning comes back.
+#[test]
+fn the_searches_go_by_words_while_the_model_warms_up() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let (_tmp, b, id) = vault_with_a_note();
+    b.use_embedder(Arc::new(HashEmbedder::default()));
+    while b.index_step().unwrap() > 0 {}
+    let cold = Arc::new(Cold {
+        inner: HashEmbedder::default(),
+        ready: false.into(),
+        may_warm: false.into(),
+        warm_ups: 0.into(),
+        queries: 0.into(),
+    });
+    b.use_embedder(cold.clone());
+    // Waits, up to a deadline, until the warm-ups asked reach `n`.
+    let warm_ups_reach = |n: usize| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while cold.warm_ups.load(SeqCst) < n {
+            assert!(std::time::Instant::now() < deadline, "no warm-up was asked");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+
+    let hits = b.search("cardiologista").unwrap();
+    assert_eq!(hits[0].note.id, id);
+    assert!(!hits[0].meaning, "by words while the model loads");
+    b.search_pdfs("cardiologista").unwrap();
+    warm_ups_reach(2);
+    assert_eq!(
+        cold.queries.load(SeqCst),
+        0,
+        "no search waited on the model"
+    );
+
+    cold.may_warm.store(true, SeqCst);
+    b.search("cardiologista").unwrap();
+    warm_ups_reach(3);
+    assert!(cold.ready.load(SeqCst));
+    let hits = b.search("cardiologia").unwrap();
+    assert_eq!(hits[0].note.id, id);
+    assert!(hits[0].meaning, "by meaning once it is ready");
+}
+
+/// Finding of PR 147: a load of a model no longer chosen that ends after
+/// the new model's load began leaves the new load marked as under way.
+#[test]
+fn a_stale_load_leaves_the_current_load_marked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let (old, _) = b.begin_load().unwrap();
+    b.semantic_remove().unwrap();
+    let (current, _) = b.begin_load().unwrap();
+    assert!(b.begin_load().is_none(), "one load at a time");
+
+    b.finish_load(old, Ok(Arc::new(HashEmbedder::default())));
+    let st = b.semantic_status().unwrap();
+    assert!(st.loading, "the current load is still under way");
+    assert!(b.begin_load().is_none(), "so no second load starts");
+
+    b.finish_load(current, Err(quark_notes_desktop::msg::Msg::new("x")));
+    assert!(!b.semantic_status().unwrap().loading);
+}
+
+/// Finding of PR 147: turning search off while a model downloads holds
+/// when the download ends; with no flip, the download turns it on.
+#[test]
+fn a_download_does_not_undo_a_switch_flipped_meanwhile() {
+    use quark_notes_desktop::semantic::SemanticModel;
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+
+    let turns = b.begin_download(SemanticModel::E5).unwrap();
+    assert!(b.begin_download(SemanticModel::E5).is_none());
+    b.semantic_enable(false).unwrap();
+    assert_eq!(
+        b.finish_download(SemanticModel::E5, turns, Ok(())),
+        Some(false)
+    );
+    let st = b.semantic_status().unwrap();
+    assert!(!st.enabled && st.downloading.is_none());
+    assert_eq!(
+        st.model,
+        SemanticModel::E5,
+        "the model downloaded is chosen"
+    );
+
+    let turns = b.begin_download(SemanticModel::E5).unwrap();
+    assert_eq!(
+        b.finish_download(SemanticModel::E5, turns, Ok(())),
+        Some(true)
+    );
+    assert!(b.semantic_status().unwrap().enabled);
+}
+
+/// Finding of PR 147: "Apagar o modelo" deletes the model the dialog
+/// shows (the chosen one), not the other one on disk too.
+#[test]
+fn deleting_the_model_keeps_the_other_one_on_disk() {
+    use quark_notes_desktop::semantic::SemanticModel;
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(&tmp.path().join("cofre"));
+    let root = tmp.path().join("modelos");
+    b.set_models_dir(&root);
+    let dir = |m: SemanticModel| root.join(m.spec().repo.replace('/', "--"));
+    for m in SemanticModel::ALL {
+        std::fs::create_dir_all(dir(m)).unwrap();
+    }
+    let chosen = b.semantic_status().unwrap().model;
+    b.semantic_remove().unwrap();
+    for m in SemanticModel::ALL {
+        assert_eq!(dir(m).exists(), m != chosen, "{m:?}");
+    }
 }

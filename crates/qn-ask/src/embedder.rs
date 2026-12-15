@@ -19,6 +19,7 @@
 //! one, so each passage goes as "title: none | text: …", the form the
 //! model card gives for a text with no separate title.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -93,6 +94,9 @@ pub struct LlamaEmbedder {
     /// Held while a server is being started, so two indexing steps never
     /// start two servers.
     starting: Mutex<()>,
+    /// Raised while a warm-up runs, so searches typed during the load ask
+    /// for no second one (see [`Embedder::warm_up`]).
+    warming: AtomicBool,
 }
 
 /// The request the server's OpenAI-shaped `/v1/embeddings` takes.
@@ -147,6 +151,7 @@ impl LlamaEmbedder {
             gate,
             slot: Mutex::new(Slot::default()),
             starting: Mutex::new(()),
+            warming: AtomicBool::new(false),
         }
     }
 
@@ -274,6 +279,24 @@ impl Embedder for LlamaEmbedder {
         GEMMA_RELATED_FLOOR
     }
 
+    /// Ready when its server runs and the gate is open: only then does a
+    /// query's vector come without first loading the model.
+    fn is_ready(&self) -> bool {
+        let slot = guard(&self.slot);
+        (self.gate)() && slot.server.as_ref().is_some_and(|s| s.is_running())
+    }
+
+    /// Starts the server for the searches, unless a warm-up is already
+    /// under way; like the indexer's starts, it asks the gate first.
+    fn warm_up(&self) -> qn_semantic::Result<()> {
+        if self.warming.swap(true, Ordering::SeqCst) {
+            return Ok(());
+        }
+        let started = self.server().map(|_| ());
+        self.warming.store(false, Ordering::SeqCst);
+        started
+    }
+
     /// Kills the server, with the passages still in its memory; a start
     /// under way is thrown away when its model finishes loading.
     fn release(&self) {
@@ -347,5 +370,11 @@ mod tests {
         let err = e.embed_query("oi").unwrap_err();
         assert!(err.to_string().contains("trancado"), "{err}");
         assert!(guard(&e.slot).server.is_none());
+        assert!(!e.is_ready(), "no server, no vector without a load");
+        assert!(e.warm_up().is_err(), "the warm-up asks the gate too");
+        assert!(
+            !e.warming.load(Ordering::SeqCst),
+            "a failed warm-up lets the next one try"
+        );
     }
 }

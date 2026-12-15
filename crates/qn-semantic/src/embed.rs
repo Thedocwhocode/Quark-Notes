@@ -40,6 +40,20 @@ pub trait Embedder: Send + Sync {
     /// it again. Called when the vault locks. A model that lives inside
     /// the app has nothing of its own to let go of.
     fn release(&self) {}
+
+    /// Whether a query's vector comes now, with nothing to load first. A
+    /// model whose server still has to start says no, and the search goes
+    /// by words until it is up, so the person never waits on the load.
+    fn is_ready(&self) -> bool {
+        true
+    }
+
+    /// Gets the model ready for queries (starts its server, if it has
+    /// one). Returns at once when it is ready, or when another call is
+    /// already getting it ready.
+    fn warm_up(&self) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// A deterministic stand-in for tests: it hashes words and their

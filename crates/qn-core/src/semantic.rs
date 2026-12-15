@@ -105,15 +105,27 @@ impl Workspace {
         let saved = self
             .store
             .save_chunks(&job.note_id, model, &job.text_hash, &rows)?;
-        if saved && let Some(cache) = self.vectors.as_mut().filter(|c| c.model == model) {
-            if vectors.is_empty() {
-                cache.by_note.remove(&job.note_id);
-            } else {
-                let entry = vectors.into_iter().enumerate().map(|(i, v)| (i as u32, v));
-                cache.by_note.insert(job.note_id.clone(), entry.collect());
-            }
+        if !saved {
+            return Ok(false);
         }
-        Ok(saved)
+        match self.vectors.as_mut() {
+            Some(cache) if cache.model == model => {
+                if vectors.is_empty() {
+                    cache.by_note.remove(&job.note_id);
+                } else {
+                    let entry = vectors.into_iter().enumerate().map(|(i, v)| (i as u32, v));
+                    cache.by_note.insert(job.note_id.clone(), entry.collect());
+                }
+            }
+            // The memory holds another model's vectors, and this save took
+            // out that model's passages of the note if they were made from
+            // an older text: like a card catalogue whose drawer was emptied
+            // behind the librarian's back, it is read again from the vault
+            // at the next search, so no deleted passage keeps scoring.
+            Some(_) => self.vectors = None,
+            None => {}
+        }
+        Ok(true)
     }
 
     /// (notes indexed for `model`, notes to index), trash excluded.
@@ -279,8 +291,13 @@ mod tests {
     use crate::{KdfParams, NoteKind, TextEdit, Workspace};
     use qn_semantic::{Embedder, HashEmbedder};
 
-    #[test]
-    fn purging_a_note_drops_its_cached_vectors() {
+    /// A vault in a new folder with one note of `text`, indexed with the
+    /// hashing stand-in under the name `model`: (the folder, which must
+    /// outlive the vault, the vault, the note's id).
+    fn vault_with_an_indexed_note(
+        text: &str,
+        model: &str,
+    ) -> (tempfile::TempDir, Workspace, String) {
         let dir = tempfile::tempdir().unwrap();
         let (mut ws, _) = Workspace::create(
             dir.path(),
@@ -288,32 +305,70 @@ mod tests {
             KdfParams::insecure_fast(),
         )
         .unwrap();
-        let e = HashEmbedder::default();
         let n = ws.create_note(None, NoteKind::Doc).unwrap();
-        ws.edit_note(
-            &n.id,
-            &[TextEdit {
-                from: 0,
-                to: 0,
-                insert: "Viagem\nPassagens para Lisboa".into(),
-            }],
-        )
-        .unwrap();
-        for job in ws.semantic_jobs(e.model_id(), 8).unwrap() {
+        ws.set_note_text(&n.id, text).unwrap();
+        index(&mut ws, model);
+        (dir, ws, n.id)
+    }
+
+    /// Indexes every pending note with the hashing stand-in under `model`.
+    fn index(ws: &mut Workspace, model: &str) {
+        let e = HashEmbedder::default();
+        for job in ws.semantic_jobs(model, 8).unwrap() {
             let v = e.embed_passages(&job.chunks).unwrap();
-            ws.semantic_save(e.model_id(), &job, v).unwrap();
+            ws.semantic_save(model, &job, v).unwrap();
         }
-        let q = e.embed_query("lisboa").unwrap();
+    }
+
+    /// Searches `query` by meaning with the hashing stand-in under `model`,
+    /// which loads that model's vectors into memory.
+    fn search_by_meaning(ws: &mut Workspace, model: &str, query: &str) {
+        let e = HashEmbedder::default();
+        let q = e.embed_query(query).unwrap();
         let qv = super::QueryVector {
-            model: e.model_id(),
+            model,
             vector: &q,
             window: e.score_window(),
         };
-        ws.search_hybrid("lisboa", Some(qv)).unwrap();
-        assert!(ws.vectors.as_ref().unwrap().by_note.contains_key(&n.id));
+        ws.search_hybrid(query, Some(qv)).unwrap();
+    }
 
-        ws.trash_note(&n.id).unwrap();
-        ws.purge_note(&n.id).unwrap();
-        assert!(!ws.vectors.as_ref().unwrap().by_note.contains_key(&n.id));
+    #[test]
+    fn purging_a_note_drops_its_cached_vectors() {
+        let model = HashEmbedder::ID;
+        let (_dir, mut ws, id) = vault_with_an_indexed_note("Viagem\nPassagens para Lisboa", model);
+        search_by_meaning(&mut ws, model, "lisboa");
+        assert!(ws.vectors.as_ref().unwrap().by_note.contains_key(&id));
+
+        ws.trash_note(&id).unwrap();
+        ws.purge_note(&id).unwrap();
+        assert!(!ws.vectors.as_ref().unwrap().by_note.contains_key(&id));
+    }
+
+    /// Finding of PR 147: a note edited and then indexed by another model
+    /// loses the old model's passages in the vault; the old model's
+    /// vectors in memory must go too, or a deleted passage keeps scoring.
+    #[test]
+    fn a_save_by_another_model_lets_go_of_the_vectors_it_deleted() {
+        let (_dir, mut ws, id) = vault_with_an_indexed_note("Viagem\nPassagens para Lisboa", "a");
+        search_by_meaning(&mut ws, "a", "lisboa");
+        assert!(ws.vectors.as_ref().unwrap().by_note.contains_key(&id));
+
+        ws.edit_note(
+            &id,
+            &[TextEdit {
+                from: 0,
+                to: 0,
+                insert: "Bolo\n".into(),
+            }],
+        )
+        .unwrap();
+        index(&mut ws, "b");
+        assert!(ws.vectors.is_none(), "read again at the next search");
+        search_by_meaning(&mut ws, "a", "lisboa");
+        assert!(
+            !ws.vectors.as_ref().unwrap().by_note.contains_key(&id),
+            "model a's passages of the old text are gone from the vault"
+        );
     }
 }

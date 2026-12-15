@@ -122,6 +122,34 @@ describe("semantic search dialog", () => {
     await waitFor(() => expect(semanticDownload).toHaveBeenCalledWith("gemma"));
   });
 
+  it("holds the switch from the press of the download, before any status shows it", async () => {
+    // The command never answers: only the press can have held the switch.
+    const semanticDownload = vi.fn(() => new Promise<void>(() => {}));
+    show({ ...base, installed: true, enabled: true, models: both({ installed: false, runs_here: true }) }, { semanticDownload });
+    fireEvent.click(await screen.findByShadowRole("button", { name: "EmbeddingGemma 2" }));
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Baixar modelo" }));
+    const sw = await screen.findByShadowRole("switch", { name: "Usar na barra de busca" });
+    await waitFor(() => expect((sw as HTMLInputElement).disabled).toBe(true));
+  });
+
+  it("lets go of the switch when the download cannot start", async () => {
+    const semanticDownload = vi.fn().mockRejectedValue(new Error("sem espaço"));
+    show({ ...base, installed: true, enabled: true, models: both({ installed: false, runs_here: true }) }, { semanticDownload });
+    fireEvent.click(await screen.findByShadowRole("button", { name: "EmbeddingGemma 2" }));
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Baixar modelo" }));
+    await screen.findByShadowText(/sem espaço/);
+    const sw = await screen.findByShadowRole("switch", { name: "Usar na barra de busca" });
+    expect((sw as HTMLInputElement).disabled).toBe(false);
+  });
+
+  it("offers to delete only the model shown, never one picked that is not on disk", async () => {
+    show({ ...base, installed: true, enabled: true, models: both({ installed: false, runs_here: true }) });
+    await screen.findByShadowRole("button", { name: "Apagar o modelo" });
+    fireEvent.click(await screen.findByShadowRole("button", { name: "EmbeddingGemma 2" }));
+    await screen.findByShadowText(/Este modelo ainda não está no computador/);
+    expect(screen.queryByShadowRole("button", { name: "Apagar o modelo" })).toBeNull();
+  });
+
   it("says why EmbeddingGemma 2 cannot be picked where the local server does not run", async () => {
     show({ ...base, installed: true, models: both({ installed: false, runs_here: false }) });
     const gemma = await screen.findByShadowRole("button", { name: "EmbeddingGemma 2" });

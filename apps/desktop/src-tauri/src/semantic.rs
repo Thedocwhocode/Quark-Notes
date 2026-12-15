@@ -102,6 +102,10 @@ pub struct SemanticState {
     error: Option<Msg>,
     worker: bool,
     activation: Arc<Activation>,
+    /// How many times the person flipped the switch. A download turns
+    /// search on when it ends only if nobody flipped it meanwhile: the
+    /// person's last word wins over a download they started earlier.
+    switch_turns: u64,
     /// PDFs the isolated reader failed on since the app started. They keep
     /// the passages they had and are left out until the next start, so a
     /// file that always kills the reader does not hold up the others.
@@ -320,14 +324,8 @@ impl Backend {
 
     /// Loads the chosen semantic model on a thread of its own, unless it is loaded or loading.
     fn load_model(self: &Arc<Self>) {
-        let (generation, model) = {
-            let mut st = self.semantic_state();
-            if st.loading || st.embedder.is_some() {
-                return;
-            }
-            st.loading = true;
-            st.error = None;
-            (st.generation(), st.model)
+        let Some((generation, model)) = self.begin_load() else {
+            return;
         };
         let b = Arc::clone(self);
         std::thread::spawn(move || {
@@ -438,21 +436,39 @@ impl Backend {
         }
     }
 
+    /// Marks a load of the chosen model as under way and says which
+    /// loading it is, and of which model; `None` when the model is loaded
+    /// or already loading. Its end goes to `finish_load`.
+    #[doc(hidden)]
+    pub fn begin_load(&self) -> Option<(u64, SemanticModel)> {
+        let mut st = self.semantic_state();
+        if st.loading || st.embedder.is_some() {
+            return None;
+        }
+        st.loading = true;
+        st.error = None;
+        Some((st.generation(), st.model))
+    }
+
     /// Which removal the current load belongs to (see `finish_load`).
     #[doc(hidden)]
     pub fn load_generation(&self) -> u64 {
         self.semantic_state().generation()
     }
 
-    /// Publishes a finished load, unless the model was removed while it
-    /// was loading: then the result is dropped.
+    /// Publishes a finished load, unless the model was removed or
+    /// another chosen while it was loading: then the result is dropped and
+    /// nothing else changes, not even the "loading" mark, which by then
+    /// belongs to the load of the model chosen since. Like a reply to a
+    /// letter already withdrawn: it is filed away, and the letter sent in
+    /// its place is still awaited.
     #[doc(hidden)]
     pub fn finish_load(&self, generation: u64, loaded: Result<Arc<dyn Embedder>, Msg>) {
         let mut st = self.semantic_state();
-        st.loading = false;
         if st.generation() != generation {
             return;
         }
+        st.loading = false;
         match loaded {
             Ok(e) => st.embedder = Some(e),
             Err(e) => st.error = Some(e),
@@ -557,10 +573,7 @@ impl Backend {
     /// note's PDFs, by words, and by meaning too when the model is ready.
     pub fn search_pdfs(&self, query: &str) -> CmdResult<Vec<PdfHit>> {
         let e = self.embedder();
-        let qv = match &e {
-            Some(e) if !query.trim().is_empty() => e.embed_query(query).ok(),
-            _ => None,
-        };
+        let qv = query_vector(e.as_ref(), query);
         self.with(|ws| {
             let meaning = match (&e, &qv) {
                 (Some(e), Some(v)) => Some(QueryVector {
@@ -593,10 +606,7 @@ impl Backend {
     /// The search bar: words, and meaning too when the model is ready.
     pub fn search(&self, query: &str) -> CmdResult<Vec<SearchHit>> {
         let e = self.embedder();
-        let qv = match &e {
-            Some(e) if !query.trim().is_empty() => e.embed_query(query).ok(),
-            _ => None,
-        };
+        let qv = query_vector(e.as_ref(), query);
         self.with(|ws| match (&e, &qv) {
             (Some(e), Some(v)) => ws.search_hybrid(
                 query,
@@ -665,47 +675,68 @@ impl Backend {
             return Err(Msg::new("semantic_model_unavailable"));
         }
         let spec = model.spec();
-        {
-            let mut st = self.semantic_state();
-            if st.downloading.is_some() {
-                return Ok(());
-            }
-            st.downloading = Some((0, spec.bytes()));
-            st.error = None;
-        }
+        let Some(turns) = self.begin_download(model) else {
+            return Ok(());
+        };
         let b = Arc::clone(self);
         std::thread::spawn(move || {
             let dir = b.model_dir(model);
             let result = qn_semantic::model::download(&spec, &dir, |done, total| {
                 b.semantic_state().downloading = Some((done, total));
             });
-            let ok = {
-                let mut st = b.semantic_state();
-                st.downloading = None;
-                match result {
-                    Ok(()) => {
-                        if st.model != model {
-                            Self::drop_model(&mut st);
-                            st.model = model;
-                        }
-                        st.set_enabled(true);
-                        true
-                    }
-                    Err(e) => {
-                        st.error = Some(Msg::new("download_failed").because(download_cause(e)));
-                        false
-                    }
-                }
+            let Some(on) = b.finish_download(model, turns, result) else {
+                return;
             };
-            if ok {
-                if let Err(e) = b.save_settings() {
-                    b.semantic_state().error = Some(e);
-                }
+            if let Err(e) = b.save_settings() {
+                b.semantic_state().error = Some(e);
+            }
+            if on {
                 b.load_model();
                 b.start_worker();
             }
         });
         Ok(())
+    }
+
+    /// Marks a download of `model` as under way and says how many times
+    /// the switch was flipped so far; `None` when one is already running.
+    #[doc(hidden)]
+    pub fn begin_download(&self, model: SemanticModel) -> Option<u64> {
+        let mut st = self.semantic_state();
+        if st.downloading.is_some() {
+            return None;
+        }
+        st.downloading = Some((0, model.spec().bytes()));
+        st.error = None;
+        Some(st.switch_turns)
+    }
+
+    /// Ends a download begun when the switch had been flipped `turns`
+    /// times: a model downloaded becomes the chosen one, and search turns
+    /// on with it unless the person flipped the switch meanwhile (then
+    /// their last word stands). Returns whether search is on, or `None`
+    /// when the download failed (the error is kept for the dialog).
+    #[doc(hidden)]
+    pub fn finish_download(
+        &self,
+        model: SemanticModel,
+        turns: u64,
+        result: qn_semantic::Result<()>,
+    ) -> Option<bool> {
+        let mut st = self.semantic_state();
+        st.downloading = None;
+        if let Err(e) = result {
+            st.error = Some(Msg::new("download_failed").because(download_cause(e)));
+            return None;
+        }
+        if st.model != model {
+            Self::drop_model(&mut st);
+            st.model = model;
+        }
+        if st.switch_turns == turns {
+            st.set_enabled(true);
+        }
+        Some(st.enabled())
     }
 
     /// Switches to `model`, which must be on disk: the old one is let go
@@ -743,7 +774,8 @@ impl Backend {
         // The switch works for this session even if the preference
         // cannot be written; the error says it will not survive a restart.
         let model = {
-            let st = self.semantic_state();
+            let mut st = self.semantic_state();
+            st.switch_turns += 1;
             st.set_enabled(on);
             st.model
         };
@@ -760,25 +792,47 @@ impl Backend {
         saved
     }
 
-    /// Turns semantic search off and deletes the files of both models. The
-    /// vectors stay in the vault, so turning it back on with the same
-    /// model does not index everything again.
+    /// Turns semantic search off and deletes the files of the chosen
+    /// model, the one the dialog shows; the other model, if it is on disk
+    /// too, stays there. The vectors stay in the vault, so turning it back
+    /// on with the same model does not index everything again.
     pub fn semantic_remove(&self) -> CmdResult<()> {
-        {
+        let model = {
             let mut st = self.semantic_state();
             st.set_enabled(false);
             Self::drop_model(&mut st);
-        }
+            st.model
+        };
         let saved = self.save_settings();
-        for m in SemanticModel::ALL {
-            match std::fs::remove_dir_all(self.model_dir(m)) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(Msg::new("semantic_model_delete_failed").with("detail", e)),
-            }
+        match std::fs::remove_dir_all(self.model_dir(model)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(Msg::new("semantic_model_delete_failed").with("detail", e)),
         }
         saved
     }
+}
+
+/// The vector of `query` for the two searches, when the model can make it
+/// now. A model not ready yet (EmbeddingGemma 2's server, when the vault
+/// was just opened and no indexing started it) is warmed up on a thread of
+/// its own, and this search goes by words: the shop opens its counter
+/// while the oven heats, instead of keeping the door shut until it does.
+fn query_vector(e: Option<&Arc<dyn Embedder>>, query: &str) -> Option<Vec<f32>> {
+    let e = e?;
+    if query.trim().is_empty() {
+        return None;
+    }
+    if !e.is_ready() {
+        let e = Arc::clone(e);
+        std::thread::spawn(move || {
+            // A failed start is no failure of this search, which went by
+            // words; the indexer reports the model's failures.
+            let _ = e.warm_up();
+        });
+        return None;
+    }
+    e.embed_query(query).ok()
 }
 
 /// The error the indexer keeps when the model fails on a text.

@@ -2577,8 +2577,10 @@ for publicada, e fica registrado aqui desde já.
    Q8_0 igual ao BF16, a precisão completa; e, numa bateria de 12 notas e 15 perguntas
    em português, inglês, espanhol e chinês (`crates/qn-semantic/tests/frases`), cada
    pergunta achando a sua nota em primeiro. Várias perguntas usam palavras diferentes
-   das da nota (e algumas repetem uma, como "motor" ou "diabetes"), e as de outra
-   língua só acertam lendo o sentido. Também mostra, sem barrar, a bateria com
+   das da nota (e algumas repetem uma, como "motor" ou "diabetes"). As em inglês e
+   em chinês não dividem palavras com as notas e só acertam lendo o sentido; as duas
+   em espanhol repetem uma ("hotel", "diabetes"), então sozinhas não provam isso.
+   Também mostra, sem barrar, a bateria com
    os vetores cortados em 256 e 128 dimensões, o tempo de carga, a velocidade e a
    memória. **Parte 2b:** com o caminho provado, o modelo entra no `qn-semantic` com
    revisão e SHA-256 fixos e a troca reindexa em segundo plano.
