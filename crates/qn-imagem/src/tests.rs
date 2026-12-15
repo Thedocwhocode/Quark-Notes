@@ -278,8 +278,21 @@ fn malformed_files_are_refused() {
     bad_filter[7] = 5;
     assert!(damaged(decode(&small(&bad_filter))));
     // Dados curtos ou longos demais para o cabeçalho.
-    assert!(damaged(decode(&small(&raw[..10]))));
-    assert!(damaged(decode(&small(&[raw.as_slice(), &[0]].concat()))));
+    let size = Err(ImageError::Damaged("os dados não têm o tamanho da imagem"));
+    assert_eq!(decode(&small(&raw[..10])), size);
+    assert_eq!(decode(&small(&[raw.as_slice(), &[0]].concat())), size);
+    // A soma do zlib no fim do fluxo é conferida, mesmo com o tamanho certo.
+    let mut sum_off = zlib(&raw);
+    let last = sum_off.len() - 1;
+    sum_off[last] ^= 1;
+    assert_eq!(
+        decode(&png(&[
+            (*b"IHDR", ihdr(2, 2, 2, 0)),
+            (*b"IDAT", sum_off),
+            end()
+        ])),
+        Err(ImageError::Damaged("compressão inválida"))
+    );
     // Compressão que não é zlib.
     assert!(damaged(decode(&png(&[
         (*b"IHDR", ihdr(2, 2, 2, 0)),
@@ -300,6 +313,29 @@ fn a_compression_bomb_stops_at_the_expected_size() {
     ]);
     assert!(bytes.len() < 200 * 1024);
     assert!(matches!(decode(&bytes), Err(ImageError::Damaged(_))));
+}
+
+#[test]
+fn the_compressed_buffer_never_has_to_grow() {
+    // Ruído não se comprime: é o pior caso do deflate. O tamanho reservado
+    // de antemão (deflate_bound) precisa caber o resultado, para o buffer
+    // não crescer e deixar uma cópia sem apagar.
+    let mut seed = 0x9e37_79b9_u32;
+    let pixels: Vec<u8> = (0..300 * 200 * 4)
+        .map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed as u8
+        })
+        .collect();
+    let image = Image::new(300, 200, true, pixels).unwrap();
+    let raw_len = image.header().raw_len();
+    let bytes = encode(&image).unwrap();
+    // Assinatura, cabeçalho (25), moldura do bloco de dados (12) e fim (12).
+    let data_len = bytes.len() - SIGNATURE.len() - 25 - 12 - 12;
+    assert!(data_len > raw_len, "o ruído não devia comprimir");
+    assert!(data_len <= deflate_bound(raw_len));
 }
 
 #[test]

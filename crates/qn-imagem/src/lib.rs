@@ -23,6 +23,13 @@
 //! Nada aqui usa `unsafe` nem lê além do que o cabeçalho anuncia: o
 //! tamanho máximo da imagem é conferido antes de reservar memória, e a
 //! descompressão para no número exato de bytes esperado.
+//!
+//! A imagem é conteúdo da pessoa: os pixels, os dados comprimidos e as
+//! linhas de trabalho ficam em buffers que se apagam ao sair de cena
+//! ([`Zeroizing`] e o `Drop` de [`Image`]), no caminho bom e no de erro, e
+//! são reservados do tamanho certo para não deixar cópias velhas ao
+//! crescer. A janela interna do descompressor (32 KiB do `flate2`) fica
+//! de fora: é do motor zlib, não deste crate.
 
 use std::io::{Read, Write};
 
@@ -30,6 +37,7 @@ use flate2::Compression;
 use flate2::Crc;
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
+use zeroize::{Zeroize, Zeroizing};
 
 /// Os oito bytes com que todo PNG começa.
 pub const SIGNATURE: [u8; 8] = *b"\x89PNG\r\n\x1a\n";
@@ -87,6 +95,13 @@ impl std::fmt::Debug for Image {
             .field("height", &self.height)
             .field("alpha", &self.alpha)
             .finish_non_exhaustive()
+    }
+}
+
+impl Drop for Image {
+    /// Apaga os pixels da memória quando a imagem sai de cena.
+    fn drop(&mut self) {
+        self.pixels.zeroize();
     }
 }
 
@@ -304,7 +319,9 @@ pub fn decode(bytes: &[u8]) -> Result<Image> {
         _ => return Err(ImageError::Damaged("o primeiro bloco não é o cabeçalho")),
     };
 
-    let mut data = Vec::new();
+    // Os dados juntos nunca passam do arquivo: reservar esse tamanho de
+    // uma vez evita que o buffer cresça e deixe cópias sem apagar.
+    let mut data = Zeroizing::new(Vec::with_capacity(bytes.len()));
     // Se os dados já começaram e outro bloco veio no meio deles.
     let (mut started, mut closed, mut ended) = (false, false, false);
     for (count, chunk) in chunks.by_ref().enumerate() {
@@ -350,28 +367,37 @@ pub fn decode(bytes: &[u8]) -> Result<Image> {
     }
 
     let raw = inflate(&data, header.raw_len())?;
-    let pixels = unfilter(&raw, header)?;
+    let mut pixels = unfilter(&raw, header)?;
     Ok(Image {
         width: header.width,
         height: header.height,
         alpha: header.channels == 4,
-        pixels,
+        // Move o buffer (sem copiar) para a imagem, que o apaga no `Drop`.
+        pixels: std::mem::take(&mut *pixels),
     })
 }
 
 /// Descomprime os dados, exigindo exatamente `expected` bytes: nem menos
 /// (imagem cortada) nem mais (a leitura para no primeiro byte a mais, de
-/// modo que uma "bomba" de compressão nunca enche a memória).
-fn inflate(data: &[u8], expected: usize) -> Result<Vec<u8>> {
-    let mut out = Vec::with_capacity(expected);
-    ZlibDecoder::new(data)
-        .take(expected as u64 + 1)
-        .read_to_end(&mut out)
-        .map_err(|_| ImageError::Damaged("compressão inválida"))?;
-    if out.len() != expected {
-        return Err(ImageError::Damaged("os dados não têm o tamanho da imagem"));
+/// modo que uma "bomba" de compressão nunca enche a memória). O buffer
+/// nasce do tamanho exato e se apaga ao sair de cena.
+fn inflate(data: &[u8], expected: usize) -> Result<Zeroizing<Vec<u8>>> {
+    const SHORT: ImageError = ImageError::Damaged("os dados não têm o tamanho da imagem");
+    const BROKEN: ImageError = ImageError::Damaged("compressão inválida");
+    let mut out = Zeroizing::new(vec![0u8; expected]);
+    let mut z = ZlibDecoder::new(data);
+    z.read_exact(&mut out).map_err(|e| match e.kind() {
+        std::io::ErrorKind::UnexpectedEof => SHORT,
+        _ => BROKEN,
+    })?;
+    // Lê até o fim do fluxo (o que também confere a soma do zlib): um
+    // byte a mais é imagem maior do que o cabeçalho diz.
+    let mut extra = Zeroizing::new([0u8; 1]);
+    match z.read(&mut *extra) {
+        Ok(0) => Ok(out),
+        Ok(_) => Err(SHORT),
+        Err(_) => Err(BROKEN),
     }
-    Ok(out)
 }
 
 /// O preditor de Paeth do PNG: o vizinho (esquerda, cima ou diagonal) mais
@@ -405,10 +431,11 @@ fn neighbours(cur: &[u8], prev: Option<&[u8]>, x: usize, bpp: usize) -> (u8, u8,
 }
 
 /// Desfaz os filtros de cada linha (nenhum, esquerda, cima, média ou
-/// Paeth), devolvendo só os pixels.
-fn unfilter(raw: &[u8], header: Header) -> Result<Vec<u8>> {
+/// Paeth), devolvendo só os pixels (num buffer que se apaga ao sair de
+/// cena, também quando uma linha é recusada no meio).
+fn unfilter(raw: &[u8], header: Header) -> Result<Zeroizing<Vec<u8>>> {
     let (stride, bpp) = (header.stride(), header.channels);
-    let mut out = vec![0u8; stride * header.height as usize];
+    let mut out = Zeroizing::new(vec![0u8; stride * header.height as usize]);
     for (y, line) in raw.chunks_exact(stride + 1).enumerate() {
         let (filter, src) = (line[0], &line[1..]);
         if filter > 4 {
@@ -455,7 +482,9 @@ pub fn chunk(out: &mut Vec<u8>, kind: [u8; 4], data: &[u8]) {
 pub fn encode(image: &Image) -> Result<Vec<u8>> {
     let header = image.header();
     let (stride, bpp) = (header.stride(), header.channels);
-    let mut raw = Vec::with_capacity(header.raw_len());
+    // Do tamanho exato: as linhas filtradas são os pixels de outra forma,
+    // e um buffer que cresce deixaria cópias sem apagar.
+    let mut raw = Zeroizing::new(Vec::with_capacity(header.raw_len()));
     for (y, cur) in image.pixels.chunks_exact(stride).enumerate() {
         let prev = y
             .checked_sub(1)
@@ -466,11 +495,11 @@ pub fn encode(image: &Image) -> Result<Vec<u8>> {
             raw.push(cur[x].wrapping_sub(paeth(a, b, c)));
         }
     }
-    let mut z = ZlibEncoder::new(Vec::with_capacity(raw.len() / 2), Compression::new(6));
+    let mut data = Zeroizing::new(Vec::with_capacity(deflate_bound(raw.len())));
+    let mut z = ZlibEncoder::new(&mut *data, Compression::new(6));
     z.write_all(&raw)
         .map_err(|_| ImageError::Damaged("a compressão falhou"))?;
-    let data = z
-        .finish()
+    z.finish()
         .map_err(|_| ImageError::Damaged("a compressão falhou"))?;
 
     let mut out = Vec::with_capacity(data.len() + 64);
@@ -479,6 +508,14 @@ pub fn encode(image: &Image) -> Result<Vec<u8>> {
     chunk(&mut out, *b"IDAT", &data);
     chunk(&mut out, *b"IEND", &[]);
     Ok(out)
+}
+
+/// O maior tamanho que o deflate pode dar para `n` bytes: mesmo dados que
+/// não se comprimem só ganham cabeçalhos de bloco (5 bytes a cada 64 KiB
+/// guardados como estão) e os 6 bytes do zlib. A folga de 1/16 cobre isso
+/// com sobra, de modo que o buffer comprimido nunca precisa crescer.
+fn deflate_bound(n: usize) -> usize {
+    n + n / 16 + 64
 }
 
 /// Lê o PNG de forma estrita e o escreve de novo do zero: o que sai tem só

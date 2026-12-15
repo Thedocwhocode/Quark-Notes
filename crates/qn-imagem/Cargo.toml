@@ -12,6 +12,9 @@ publish.workspace = true
 # usado direto, sem trazer nada novo.
 flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
 thiserror.workspace = true
+# Apaga da memória os pixels e os buffers de trabalho ao sair de cena
+# (já usado no resto do app; nada novo entra).
+zeroize.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
