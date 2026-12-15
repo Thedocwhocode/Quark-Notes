@@ -19,6 +19,7 @@
   "untitled": "Untitled",
   "by_meaning": "by meaning",
   "in_pdf_page": "in the PDF, p. {{page}}",
+  "in_pdf_figure": "in a figure of the PDF, p. {{page}}",
   "in_image": "in the image",
   "trash_empty": "The trash is empty.",
   "none_here": "No notes here.",

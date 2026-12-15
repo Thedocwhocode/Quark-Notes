@@ -176,6 +176,9 @@ describe("semantic search dialog", () => {
       indexed: 0,
       total: 0,
       set_aside: 0,
+      pdf_indexed: 0,
+      pdf_total: 0,
+      pdf_set_aside: 0,
       ...images,
     },
   });
@@ -228,6 +231,18 @@ describe("semantic search dialog", () => {
     await screen.findByShadowText(/Lendo os PDFs: 1 de 3/);
     expect(screen.queryByShadowText(/Lendo as imagens/)).toBeNull();
     await screen.findByShadowText("1 imagem não pôde ser lida agora; tento de novo quando o app abrir.");
+  });
+
+  it("counts the PDFs whose figures were read and those set aside", async () => {
+    show(gemma({ installed: true, enabled: true, ready: true, indexed: 3, total: 3, pdf_indexed: 1, pdf_total: 3, pdf_set_aside: 1 }));
+    await screen.findByShadowText("Figuras dos PDFs: 1 de 3 PDFs lidos.");
+    await screen.findByShadowText("1 PDF não teve as figuras lidas agora; tento de novo quando o app abrir.");
+  });
+
+  it("says nothing of figures when the notes have no PDF", async () => {
+    show(gemma({ installed: true, enabled: true, ready: true, indexed: 1, total: 1 }));
+    await screen.findByShadowText("1 imagem lida.");
+    expect(screen.queryByShadowText(/Figuras dos PDFs/)).toBeNull();
   });
 
   it("formats sizes in megabytes", () => {

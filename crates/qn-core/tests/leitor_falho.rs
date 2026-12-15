@@ -25,4 +25,6 @@ fn a_failed_reader_keeps_nothing_and_says_so() {
     ));
     assert!(ws.attachments(&id).unwrap().is_empty());
     assert_eq!(pdf_passages(&file), None);
+    // Its figures too: unknown, so the file is set aside, not marked read.
+    assert_eq!(pdf_figure_pictures(&file), None);
 }

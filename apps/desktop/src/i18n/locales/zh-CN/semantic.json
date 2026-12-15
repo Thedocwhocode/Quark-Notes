@@ -33,5 +33,7 @@
   "indexing_images": "正在读取图片：{{done}} / {{total}}。可以继续使用应用。",
   "indexing_images_label": "已读取的图片",
   "ready_images_other": "已读取 {{count}} 张图片。",
-  "images_set_aside_other": "{{count}} 张图片暂时无法读取，应用下次打开时会再试。"
+  "images_set_aside_other": "{{count}} 张图片暂时无法读取，应用下次打开时会再试。",
+  "figures_read": "PDF 中的图：已读取 {{total}} 个 PDF 中的 {{done}} 个。",
+  "figures_set_aside_other": "{{count}} 个 PDF 的图暂时无法读取，应用下次打开时会再试。"
 }

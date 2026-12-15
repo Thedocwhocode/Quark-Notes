@@ -1172,6 +1172,8 @@ export interface SearchHit {
   page?: number | null;
   /** The note's image (attachment id) that matched by meaning; the snippet is then its name. */
   image?: string | null;
+  /** The match is a figure on `page` of the note's PDF, read as a picture; the snippet is the PDF's name. */
+  figure?: boolean;
 }
 
 /** The best passage of a note's PDFs for the library's search. */
@@ -1235,6 +1237,11 @@ export interface SemanticImages {
   total: number;
   /** Images the model failed on, set aside until the next start: counted in total, not read now. */
   set_aside: number;
+  /** PDFs whose pages with figures were read as pictures, out of the notes' PDFs. */
+  pdf_indexed: number;
+  pdf_total: number;
+  /** PDFs the model failed on, set aside until the next start. */
+  pdf_set_aside: number;
 }
 
 export interface VoiceModel {

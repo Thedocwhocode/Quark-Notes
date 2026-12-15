@@ -58,7 +58,10 @@ use std::time::{Duration, Instant};
 use qn_cite::{DoiSource, PdfDetails};
 use serde_json::{Value, json};
 
+mod pagina;
 mod tipo;
+
+pub use pagina::PagePicture;
 #[cfg(target_os = "linux")]
 mod tranca;
 
@@ -107,6 +110,9 @@ const TYPESET_CPU_SECS: u32 = 120;
 const TYPESET_WALL: Duration = Duration::from_secs(180);
 /// The most font files one request may carry.
 const MAX_FONTS: u32 = 256;
+/// The largest side a page may be drawn at: the picture checker downstream
+/// takes nothing larger.
+pub const MAX_DRAW_SIDE: u32 = 4096;
 
 /// The reader the free functions use, once the app has named one.
 static INSTALLED: OnceLock<Reader> = OnceLock::new();
@@ -122,6 +128,10 @@ enum Op {
     Pages = 3,
     /// [`typeset`]: Typst source and fonts in, PDF out.
     Typeset = 4,
+    /// [`try_figure_pages`]: which of the first pages have a figure.
+    Figures = 5,
+    /// [`try_draw_page`]: one page drawn as a picture.
+    Draw = 6,
 }
 
 impl Op {
@@ -132,6 +142,8 @@ impl Op {
             2 => Some(Op::Texts),
             3 => Some(Op::Pages),
             4 => Some(Op::Typeset),
+            5 => Some(Op::Figures),
+            6 => Some(Op::Draw),
             _ => None,
         }
     }
@@ -265,6 +277,34 @@ impl Reader {
             .saturating_add(16 * 1024 * 1024)
             .min(MAX_COPY_REPLY);
         self.ask(Op::Pages, bytes, pages, 0, cap)?
+    }
+
+    /// [`try_figure_pages`] in a reader: the pages, among the first
+    /// `scan`, that have a figure, at most `most` of them; `None` for a
+    /// failed reader, apart from a file with no figures (an empty list).
+    pub fn try_figure_pages(&self, bytes: &[u8], scan: u32, most: u32) -> Option<Vec<u32>> {
+        // A page number takes at most ten digits and a comma.
+        let cap = u64::from(most).saturating_mul(11).saturating_add(16);
+        self.ask(Op::Figures, bytes, scan, most as usize, cap)
+            .and_then(|payload| figures_from_json(&payload?, scan, most))
+    }
+
+    /// [`try_draw_page`] in a reader: page `number` with its longest side
+    /// at most `side` pixels; `None` for a failed reader (or a reply that
+    /// does not hold together), `Some(None)` for a page that could not be
+    /// drawn.
+    pub fn try_draw_page(
+        &self,
+        bytes: &[u8],
+        number: u32,
+        side: u32,
+    ) -> Option<Option<PagePicture>> {
+        let side = side.min(MAX_DRAW_SIDE);
+        let cap = u64::from(side) * u64::from(side) * 3 + 8;
+        match self.ask(Op::Draw, bytes, number, side as usize, cap)? {
+            Some(payload) => picture_from_reply(&payload, side).map(Some),
+            None => Some(None),
+        }
     }
 
     /// [`typeset`] in a typesetter, under the typesetting limits (or the
@@ -505,6 +545,45 @@ fn texts_from_json(payload: &[u8], pages: u32, max_chars: usize) -> Option<Vec<(
     Some(texts)
 }
 
+/// The figure pages as a reply: a JSON array of page numbers.
+fn figures_to_json(pages: &[u32]) -> Vec<u8> {
+    json!(pages).to_string().into_bytes()
+}
+
+/// The figure pages back from a reply, checked: page numbers from 1 up to
+/// `scan`, rising, at most `most` of them; `None` for anything else.
+fn figures_from_json(payload: &[u8], scan: u32, most: u32) -> Option<Vec<u32>> {
+    let pages: Vec<u32> = serde_json::from_slice(payload).ok()?;
+    let rising = pages.windows(2).all(|pair| pair[0] < pair[1]);
+    let in_range = pages.iter().all(|&page| (1..=scan).contains(&page));
+    (rising && in_range && pages.len() <= most as usize).then_some(pages)
+}
+
+/// A drawn page as a reply: width and height (little-endian `u32`s), then
+/// the RGB pixels.
+fn picture_to_reply(picture: &PagePicture) -> Vec<u8> {
+    let mut reply = Vec::with_capacity(8 + picture.rgb.len());
+    reply.extend_from_slice(&picture.width.to_le_bytes());
+    reply.extend_from_slice(&picture.height.to_le_bytes());
+    reply.extend_from_slice(&picture.rgb);
+    reply
+}
+
+/// A drawn page back from a reply, checked: both sides from 1 to `side`
+/// and exactly three bytes for each pixel; `None` for anything else.
+fn picture_from_reply(payload: &[u8], side: u32) -> Option<PagePicture> {
+    let (width, rest) = payload.split_first_chunk::<4>()?;
+    let (height, rgb) = rest.split_first_chunk::<4>()?;
+    let (width, height) = (u32::from_le_bytes(*width), u32::from_le_bytes(*height));
+    let sides_fit = (1..=side).contains(&width) && (1..=side).contains(&height);
+    let size = usize::try_from(u64::from(width) * u64::from(height) * 3).ok()?;
+    (sides_fit && rgb.len() == size).then(|| PagePicture {
+        width,
+        height,
+        rgb: rgb.to_vec(),
+    })
+}
+
 /// Becomes the reader when the program was started with [`HELPER_FLAG`]:
 /// answers one request on stdin and exits. Returns at once otherwise.
 /// Call it first thing in `main`, before anything opens a window, a file
@@ -572,7 +651,17 @@ fn serve() -> i32 {
         return 3;
     }
     let max_chars = usize::try_from(max_chars).unwrap_or(usize::MAX);
+    // For the two page operations "max characters" carries the other
+    // number: the most figure pages, or the side to draw at.
+    let other = u32::try_from(max_chars).unwrap_or(u32::MAX);
     let payload = match op {
+        Op::Figures => Some(figures_to_json(&pagina::figure_pages(
+            std::mem::take(&mut bytes),
+            pages,
+            other,
+        ))),
+        Op::Draw => pagina::draw_page(std::mem::take(&mut bytes), pages, other.min(MAX_DRAW_SIDE))
+            .map(|picture| picture_to_reply(&picture)),
         Op::Typeset => Some(typeset_reply(&bytes)),
         Op::Details => Some(details_to_json(&qn_cite::read_pdf(&bytes))),
         Op::Texts => Some(texts_to_json(&qn_cite::first_pages_texts(
@@ -716,6 +805,32 @@ pub fn first_pages_pdf(bytes: &[u8], pages: u32) -> Option<Vec<u8>> {
     }
 }
 
+/// The pages, among the first `scan`, that have a figure (a large picture,
+/// or many lines and shapes), at most `most` of them, in a reader once
+/// [`use_helper`] named one; `None` when that reader failed.
+pub fn try_figure_pages(bytes: &[u8], scan: u32, most: u32) -> Option<Vec<u32>> {
+    match INSTALLED.get() {
+        Some(reader) => reader.try_figure_pages(bytes, scan, most),
+        None => Some(pagina::figure_pages(bytes.to_vec(), scan, most)),
+    }
+}
+
+/// Page `number` (from 1) drawn on white with its longest side at most
+/// `side` pixels (and at most [`MAX_DRAW_SIDE`]), in a reader once
+/// [`use_helper`] named one; `None` when that reader failed, `Some(None)`
+/// when the page could not be drawn (a page the file does not have, or
+/// one the drawing gives up on).
+pub fn try_draw_page(bytes: &[u8], number: u32, side: u32) -> Option<Option<PagePicture>> {
+    match INSTALLED.get() {
+        Some(reader) => reader.try_draw_page(bytes, number, side),
+        None => Some(pagina::draw_page(
+            bytes.to_vec(),
+            number,
+            side.min(MAX_DRAW_SIDE),
+        )),
+    }
+}
+
 /// [`qn_cite::clean_pdf`], in a reader once [`use_helper`] named one.
 pub fn clean_pdf(bytes: &[u8]) -> Option<Vec<u8>> {
     first_pages_pdf(bytes, u32::MAX)
@@ -815,6 +930,54 @@ fn decode_typeset_reply(payload: Vec<u8>) -> Result<Typeset, TypesetError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn figure_pages_come_back_only_rising_and_within_what_was_asked() {
+        assert_eq!(figures_to_json(&[2, 5]), b"[2,5]");
+        assert_eq!(figures_from_json(b"[2,5]", 5, 2), Some(vec![2, 5]));
+        assert_eq!(figures_from_json(b"[]", 5, 2), Some(vec![]));
+        for bad in [
+            &b"[5,2]"[..],
+            b"[2,2]",
+            b"[0]",
+            b"[6]",
+            b"[1,2,3]",
+            b"{}",
+            b"[-1]",
+        ] {
+            assert_eq!(
+                figures_from_json(bad, 5, 2),
+                None,
+                "{}",
+                String::from_utf8_lossy(bad)
+            );
+        }
+    }
+
+    #[test]
+    fn a_drawn_page_comes_back_only_whole_and_within_the_side() {
+        let picture = PagePicture {
+            width: 2,
+            height: 1,
+            rgb: vec![1, 2, 3, 4, 5, 6],
+        };
+        let reply = picture_to_reply(&picture);
+        assert_eq!(picture_from_reply(&reply, 2), Some(picture.clone()));
+        // Too wide for the side asked, a pixel short, a byte too many.
+        assert_eq!(picture_from_reply(&reply, 1), None);
+        assert_eq!(picture_from_reply(&reply[..reply.len() - 1], 2), None);
+        let mut long = reply.clone();
+        long.push(0);
+        assert_eq!(picture_from_reply(&long, 2), None);
+        // No sides at all, or a side of 0.
+        assert_eq!(picture_from_reply(&reply[..7], 2), None);
+        let mut empty = PagePicture {
+            width: 0,
+            ..picture
+        };
+        empty.rgb.clear();
+        assert_eq!(picture_from_reply(&picture_to_reply(&empty), 2), None);
+    }
 
     #[test]
     fn a_reply_must_say_exactly_how_long_it_is_and_stay_under_the_cap() {

@@ -2697,6 +2697,52 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    // ------------------------------------------- the PDFs' figures, by meaning
+
+    /// Stores the vectors `model` made of the figure pages of PDF
+    /// `attachment_id`, as (page number, vector bytes), in place of any it
+    /// made before, and marks the PDF's figures done for that model, also
+    /// with no pages (a PDF with no figure). Returns false, changing
+    /// nothing, when the PDF was erased meanwhile.
+    pub fn save_figure_vectors(
+        &mut self,
+        attachment_id: &str,
+        model: &str,
+        pages: &[(u32, Vec<u8>)],
+    ) -> Result<bool> {
+        self.transaction(|db| {
+            if !db.attachment_exists(attachment_id)? {
+                return Ok(false);
+            }
+            db.conn.execute(
+                "DELETE FROM pdf_figure_vectors WHERE attachment_id = ?1 AND model = ?2",
+                params![attachment_id, model],
+            )?;
+            let mut insert = db.conn.prepare(
+                "INSERT OR REPLACE INTO pdf_figure_vectors (attachment_id, model, page, vec)
+                 VALUES (?1, ?2, ?3, ?4)",
+            )?;
+            for (page, vec) in pages {
+                insert.execute(params![attachment_id, model, page, vec])?;
+            }
+            db.conn.execute(
+                "INSERT OR IGNORE INTO attachment_indexed (attachment_id, model) VALUES (?1, ?2)",
+                params![attachment_id, model],
+            )?;
+            Ok(true)
+        })
+    }
+
+    /// Every figure vector made by `model`, as (PDF id, page, vector
+    /// bytes). Trashed notes are filtered out by the caller.
+    pub fn figure_vectors(&self, model: &str) -> Result<Vec<(String, u32, Vec<u8>)>> {
+        let mut st = self
+            .conn
+            .prepare("SELECT attachment_id, page, vec FROM pdf_figure_vectors WHERE model = ?1")?;
+        let rows = st.query_map([model], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// How many PDF passages the word index holds, for tests that check an
     /// erased file leaves none of its words behind.
     pub fn pdf_word_rows(&self) -> Result<u64> {

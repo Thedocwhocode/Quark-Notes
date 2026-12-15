@@ -547,15 +547,22 @@ fn the_images_are_read_after_the_notes_and_before_the_pdfs_and_found_by_meaning(
     while b.index_step().unwrap() > 0 {}
     assert!(b.search("vermelho").unwrap().is_empty());
 
-    // One that reads them: the note was done, so the image comes next and
-    // then nothing waits (the PDF was read already).
+    // One that reads them: the note was done, so the image comes next,
+    // then the PDF's figures (its text was read already), then nothing.
     b.use_embedder(Arc::new(HashEmbedder::default().with_images()));
     let st = b.semantic_status().unwrap();
     assert!(st.images.ready);
     assert_eq!((st.images.indexed, st.images.total), (0, 1));
+    assert_eq!((st.images.pdf_indexed, st.images.pdf_total), (0, 1));
     assert_eq!(b.index_step().unwrap(), 1);
     let st = b.semantic_status().unwrap();
     assert_eq!((st.images.indexed, st.images.total), (1, 1));
+    assert_eq!(
+        st.images.pdf_indexed, 0,
+        "the figures come after the images"
+    );
+    assert_eq!(b.index_step().unwrap(), 1);
+    assert_eq!(b.semantic_status().unwrap().images.pdf_indexed, 1);
     assert_eq!(b.index_step().unwrap(), 0);
 
     let hits = b.search("vermelho").unwrap();
@@ -578,6 +585,66 @@ fn the_image_reader_cannot_be_turned_on_before_it_is_downloaded() {
     // Off, with nothing on disk, is quiet; so is deleting what is not there.
     b.semantic_images_enable(false).unwrap();
     b.semantic_images_remove().unwrap();
+}
+
+/// A PDF of a page of text and a page with a red chart over all of it:
+/// forty stripes, as a bar chart draws its bars.
+fn pdf_with_a_chart() -> Vec<u8> {
+    use lopdf::Object;
+    use lopdf::content::Operation;
+    pdf_of(&[false, true], |&chart| {
+        if !chart {
+            return vec![
+                Operation::new("BT", vec![]),
+                Operation::new("Tf", vec!["F1".into(), 12.into()]),
+                Operation::new("Td", vec![72.into(), 720.into()]),
+                Operation::new("Tj", vec![Object::string_literal("Metodos")]),
+                Operation::new("ET", vec![]),
+            ];
+        }
+        let red = Operation::new("rg", vec![1.into(), 0.into(), 0.into()]);
+        let bars = (0..40).flat_map(|i| {
+            let stripe: Vec<Object> = vec![0.into(), (i * 22).into(), 595.into(), 22.into()];
+            [Operation::new("re", stripe), Operation::new("f", vec![])]
+        });
+        std::iter::once(red).chain(bars).collect()
+    })
+}
+
+#[test]
+fn the_figures_of_a_pdf_are_read_last_and_found_with_their_page() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let n = b.create_note(None, "doc").unwrap();
+    b.set_note_text(
+        &n.id,
+        "Clube de revista
+leitura da semana",
+    )
+    .unwrap();
+    b.attach_pdf(&n.id, "sobrevida.pdf", &pdf_with_a_chart())
+        .unwrap();
+    b.use_embedder(Arc::new(HashEmbedder::default().with_images()));
+    assert_eq!(b.index_step().unwrap(), 1, "the note");
+    assert_eq!(b.index_step().unwrap(), 1, "the PDF's text");
+    assert_eq!(b.semantic_status().unwrap().images.pdf_indexed, 0);
+    assert_eq!(b.index_step().unwrap(), 1, "the PDF's figures");
+    assert_eq!(b.index_step().unwrap(), 0);
+    let st = b.semantic_status().unwrap();
+    assert_eq!(
+        (
+            st.images.pdf_indexed,
+            st.images.pdf_total,
+            st.images.pdf_set_aside
+        ),
+        (1, 1, 0)
+    );
+
+    let hits = b.search("vermelho").unwrap();
+    assert_eq!(hits[0].note.id, n.id);
+    assert!(hits[0].figure && hits[0].meaning);
+    assert_eq!(hits[0].page, Some(2));
+    assert_eq!(hits[0].snippet, "sobrevida.pdf");
 }
 
 /// Refuses every picture; reads text like the hashing stand-in, or
@@ -645,6 +712,32 @@ fn a_picture_the_model_fails_on_is_set_aside_and_the_pdfs_go_on() {
             st.images.set_aside
         ),
         (1, 0, 1, 1)
+    );
+
+    // A PDF with a figure: the model fails on it too, so the PDF's
+    // figures wait for the next start while its text is read.
+    b.attach_pdf(&n.id, "grafico.pdf", &pdf_with_a_chart())
+        .unwrap();
+    let mut failed = 0;
+    for _ in 0..10 {
+        match b.index_step() {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(e) => {
+                assert_eq!(e.code, "semantic_model_failed");
+                failed += 1;
+            }
+        }
+    }
+    let st = b.semantic_status().unwrap();
+    assert_eq!(failed, 1, "one failure for the figure, then nothing waits");
+    assert_eq!(
+        (
+            st.pdf_indexed,
+            st.images.pdf_indexed,
+            st.images.pdf_set_aside
+        ),
+        (2, 1, 1)
     );
 
     // Its note goes to the trash and another picture arrives: that one is

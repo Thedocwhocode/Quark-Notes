@@ -90,3 +90,21 @@ describe("a note found by one of its images", () => {
     created.mockRestore();
   });
 });
+
+describe("a note found by a figure in its PDF", () => {
+  it("says the match is a figure on that page, with no thumbnail, and a passage stays a page", () => {
+    render(
+      <NoteList
+        {...listProps([listedNote("n1", "Artigo"), listedNote("n2", "Resumo")], {
+          snippets: { n1: "sobrevida.pdf", n2: "curva de sobrevida" },
+          pdfPages: { n1: 2, n2: 5 },
+          figures: { n1: true },
+        })}
+      />,
+    );
+    expect(screen.getByShadowText("numa figura do PDF, p. 2")).toBeTruthy();
+    expect(screen.getByShadowText("no PDF, p. 5")).toBeTruthy();
+    expect(screen.queryByShadowText("no PDF, p. 2")).toBeNull();
+    expect(screen.queryByShadowRole("img")).toBeNull();
+  });
+});

@@ -107,6 +107,14 @@ impl Workspace {
         Ok(saved)
     }
 
+    /// How many of the PDFs `ids` (those set aside since the start) still
+    /// wait for `model`: one erased, read or in the trash is left out.
+    pub fn pdf_semantic_pending_among(&self, model: &str, ids: &[&str]) -> Result<u64> {
+        Ok(self
+            .store
+            .file_semantic_pending_among(PDF_MIME, model, ids)?)
+    }
+
     /// (PDFs indexed for `model`, PDFs to index), trash excluded.
     pub fn pdf_semantic_progress(&self, model: &str) -> Result<(u64, u64)> {
         Ok(self.store.file_semantic_progress(PDF_MIME, model)?)

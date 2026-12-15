@@ -11,6 +11,12 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.10.11: la búsqueda encuentra las figuras dentro de los PDF
+
+- **La búsqueda encuentra las figuras dentro de los PDF.** Con el lector de imágenes encendido en la ventana "Búsqueda por significado", la app también mira las páginas de los PDF adjuntos que tienen figuras (fotos, gráficos, esquemas) y las encuentra por su significado. Buscar "curva de supervivencia" encuentra el artículo cuyo gráfico muestra esa curva, aunque el texto use otras palabras. En los resultados, la nota muestra "en una figura del PDF, p. 4" y el nombre del PDF. Como hojear una revista solo por sus ilustraciones, marcando la página de cada una.
+- **Con el mismo cuidado que el texto.** Las páginas se dibujan en el mismo lector separado y bloqueado que ya lee el texto de los PDF, así que un archivo preparado para atacar no llega al resto de la app. Se leen hasta 24 páginas con figuras de las 60 primeras de cada PDF, un PDF a la vez y solo después de las notas, las imágenes y el texto de los PDF. Todo queda en tu computadora y dentro de la bóveda cifrada; nada cambia en Sync.
+- **La ventana muestra el avance.** "Búsqueda por significado" cuenta cuántos PDF ya tuvieron sus figuras leídas y cuántos quedaron para la próxima vez que se abra la app.
+
 ### v0.10.10: la búsqueda encuentra notas por sus imágenes
 
 - **La búsqueda encuentra notas por sus imágenes.** Con EmbeddingGemma 2, la ventana "Búsqueda por significado" gana la sección **Imágenes de las notas**. Tras descargar el lector de imágenes (555 MB, unos 0,6 GB más de memoria), buscar "gráfico de barras" encuentra la nota que tiene ese gráfico adjunto, aunque su texto no lo mencione. En los resultados, la nota muestra la miniatura de la imagen, su nombre y "en la imagen". Como un bibliotecario que, además de leer los títulos, mira las figuras de los libros.

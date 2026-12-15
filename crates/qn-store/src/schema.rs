@@ -368,6 +368,18 @@ const MIGRATIONS: &[&str] = &[
         vec BLOB NOT NULL,
         PRIMARY KEY (attachment_id, model)
     )",
+    // 20: the vectors of the PDF pages that have a figure (phase 20,
+    // deliverable 3d), one per page and model, gone with the PDF. A PDF
+    // whose figures were read is marked in `attachment_indexed` under the
+    // image model, which is not the text model, so the two readings of one
+    // PDF keep their own marks; a PDF with no figure is done with no row.
+    "CREATE TABLE pdf_figure_vectors (
+        attachment_id TEXT NOT NULL REFERENCES attachments(id) ON DELETE CASCADE,
+        model TEXT NOT NULL,
+        page INTEGER NOT NULL,
+        vec BLOB NOT NULL,
+        PRIMARY KEY (attachment_id, model, page)
+    )",
 ];
 
 /// Runs the migrations this database has not had yet, each with its version bump in one

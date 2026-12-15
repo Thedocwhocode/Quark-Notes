@@ -9,6 +9,24 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.10.11] - 2026-12-15
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **A busca acha as figuras dentro dos PDFs.** Com o leitor de imagens ligado na janela "Busca por sentido", o app também olha as páginas dos PDFs anexados que têm figuras (fotos, gráficos, esquemas) e passa a achá-las pelo sentido. Procurar "curva de sobrevida" acha o artigo cujo gráfico mostra essa curva, mesmo que o texto use outras palavras. Na lista, a nota mostra "numa figura do PDF, p. 4" e o nome do PDF. É como folhear uma revista só pelas ilustrações, marcando a página de cada uma.
+- **Feito com o mesmo cuidado do texto.** As páginas são desenhadas no mesmo leitor separado e travado que já lê o texto dos PDFs, então um arquivo preparado para atacar não chega ao resto do app. São lidas até 24 páginas com figura das 60 primeiras de cada PDF, um PDF por vez e só depois das notas, das imagens e do texto dos PDFs. Tudo fica no computador e dentro do cofre cifrado; nada muda no Sync.
+- **A janela mostra o andamento.** "Busca por sentido" conta quantos PDFs já tiveram as figuras lidas e quantos ficaram para a próxima abertura do app.
+
+### Adicionado
+
+- `crates/qn-leitor/src/pagina.rs`: `figure_pages` acha as páginas com figura (uma imagem que cobre ao menos 3% da página, `PICTURE_SHARE`, ou ao menos 30 traços, `SHAPES`) contando o que a página desenha num `Device` do `hayro`; `draw_page` desenha uma página com o lado maior pedido, sobre branco e sem anotações, e devolve `PagePicture` em RGB. Fontes que faltam vêm das que o app já tem (Libertinus Serif, DejaVu Sans Mono). Ambos ficam dentro de `catch_unwind`. Usa o `hayro` 0.7.1 (Apache-2.0 OR MIT), que já estava no `Cargo.lock` pelo Typst: nenhum pacote novo. `crates/qn-leitor/src/lib.rs`: operações `Figures` e `Draw`, `MAX_DRAW_SIDE`, `try_figure_pages` e `try_draw_page`; a resposta só é aceita com páginas em ordem crescente, dentro do que foi pedido, e com o desenho do tamanho anunciado. Teste `the_locked_reader_finds_and_draws_the_pages_with_figures` roda o leitor travado (seccomp e Landlock no Linux).
+- `crates/qn-store`: migração 20, tabela `pdf_figure_vectors` (um vetor por PDF, modelo e página, apagado com o anexo); `save_figure_vectors` troca de uma vez os vetores do PDF e marca o PDF como lido para o modelo de imagens; `figure_vectors`.
+- `crates/qn-core/src/figure_search.rs`: `pdf_figure_pictures` (até `MAX_FIGURE_PAGES` = 24 das `FIGURE_SCAN_PAGES` = 60 primeiras páginas, com lado `FIGURE_SIDE` = 1024, cada uma regravada como PNG pelo `qn_imagem`, em `Zeroizing`), `figure_semantic_save` e `figure_meaning`. `search_hybrid` deixa a figura competir com as passagens e as imagens da sua nota; `SearchHit.figure` diz que a página achada é uma figura. `keep_best` (em `image_search.rs`) e `file_name` servem às imagens e às figuras. Testes em `crates/qn-core/tests/figure_search.rs`.
+- `apps/desktop/src-tauri/src/semantic.rs`: `index_figures_step`, depois das notas, das imagens e do texto dos PDFs, um PDF por vez; um PDF em que o leitor ou o modelo falha fica de lado até a próxima abertura. `embed_picture` serve às imagens e às figuras. `ImageStatus` ganha `pdf_indexed`, `pdf_total` e `pdf_set_aside`. Teste `the_figures_of_a_pdf_are_read_last_and_found_with_their_page`.
+- `apps/desktop/src`: `NoteList` mostra "numa figura do PDF, p. N" (`figures`), e `SemanticDialog` conta os PDFs com as figuras lidas e os deixados de lado. Frases novas nos quatro idiomas.
+
 ## [v0.10.10] - 2026-12-15
 
 ### Em linguagem simples

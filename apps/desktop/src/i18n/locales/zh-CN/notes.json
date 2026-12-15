@@ -19,6 +19,7 @@
   "untitled": "无标题",
   "by_meaning": "按语义",
   "in_pdf_page": "PDF 第 {{page}} 页",
+  "in_pdf_figure": "PDF 第 {{page}} 页的图",
   "in_image": "图片中",
   "trash_empty": "回收站是空的。",
   "none_here": "这里没有笔记。",
