@@ -25,8 +25,9 @@ pub struct RemoteFile {
     pub bytes: u64,
 }
 
-/// A model the assistant can offer. All are Qwen3 (Apache-2.0) in the
-/// official GGUF repositories of the Qwen team.
+/// A model the assistant can offer. All are Apache-2.0: Qwen3 in the
+/// official GGUF repositories of the Qwen team, Gemma 4 in those of
+/// ggml-org, the llama.cpp team (Google's own repositories hold no GGUF).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct LlmModel {
     pub id: &'static str,
@@ -45,7 +46,7 @@ pub struct LlmModel {
 pub const MINIMO: LlmModel = LlmModel {
     id: "qwen3-1.7b-q8_0",
     label: "Mínimo",
-    note: "Para computadores com pouca memória. Responde bem a perguntas diretas.",
+    note: "Qwen3 1.7B. Para computadores com pouca memória. Responde bem a perguntas diretas.",
     min_ram: 4 * GIB,
     file: RemoteFile {
         repo: "Qwen/Qwen3-1.7B-GGUF",
@@ -56,10 +57,30 @@ pub const MINIMO: LlmModel = LlmModel {
     },
 };
 
+// Pinned on 2026-12-15 from the "medicao" workflow (phase 20, part 1a),
+// which prints the commit, its date and the checksum of each file. Both
+// commits are from 2026-11-12, more than two weeks before they were
+// pinned.
+pub const GEMMA_E2B: LlmModel = LlmModel {
+    id: "gemma-4-e2b-q4_0",
+    label: "Leve",
+    note: "Gemma 4 E2B. Para 8 GB de memória: no teste de 50 perguntas, citou a nota certa ou disse que não havia resposta em todas, três vezes mais rápido que o Qwen3 4B.",
+    min_ram: 8 * GIB,
+    file: RemoteFile {
+        repo: "ggml-org/gemma-4-E2B-it-GGUF",
+        revision: "2a8538c2e2d4687953a86c422c7c623cfd022880",
+        name: "gemma-4-E2B-it-Q4_0.gguf",
+        sha256: "8e30dff3ac4c8434c49a7036fa15564bdbb6044e42bf04550bf1a096ad7e6a52",
+        bytes: 2_841_481_184,
+    },
+};
+
+/// The suggestion for 8 GB until phase 20: it stays on offer for anyone
+/// who already uses it.
 pub const LEVE: LlmModel = LlmModel {
     id: "qwen3-4b-q4_k_m",
-    label: "Leve",
-    note: "O padrão para 8 GB de memória: bom português e citações firmes.",
+    label: "Qwen3 4B",
+    note: "Qwen3 4B. A sugestão anterior para 8 GB; no teste, mais lento que o Leve e com um erro a mais.",
     min_ram: 8 * GIB,
     file: RemoteFile {
         repo: "Qwen/Qwen3-4B-GGUF",
@@ -70,10 +91,27 @@ pub const LEVE: LlmModel = LlmModel {
     },
 };
 
+/// The default from phase 20 on, for 16 GB or more: in the measurement it
+/// cited the expected note, or said the notes hold no answer, for every
+/// question, and was faster than the Qwen3-4B it replaces.
+pub const GEMMA_E4B: LlmModel = LlmModel {
+    id: "gemma-4-e4b-q4_0",
+    label: "Padrão",
+    note: "Gemma 4 E4B. O padrão para 16 GB ou mais: no teste de 50 perguntas, citou a nota certa ou disse que não havia resposta em todas.",
+    min_ram: 16 * GIB,
+    file: RemoteFile {
+        repo: "ggml-org/gemma-4-E4B-it-GGUF",
+        revision: "8903cb408c7df39cde2ed15fac397e6d7be92951",
+        name: "gemma-4-E4B-it-Q4_0.gguf",
+        sha256: "a555b900214b477d8880e7832e0b8925e139b0159640036b09fe472b6f2097f2",
+        bytes: 4_590_807_392,
+    },
+};
+
 pub const COMPLETO: LlmModel = LlmModel {
     id: "qwen3-8b-q4_k_m",
     label: "Completo",
-    note: "Para 16 GB ou mais: junta melhor várias notas numa resposta.",
+    note: "Qwen3 8B. Para 16 GB ou mais: o maior e o mais pesado da lista.",
     min_ram: 16 * GIB,
     file: RemoteFile {
         repo: "Qwen/Qwen3-8B-GGUF",
@@ -84,26 +122,44 @@ pub const COMPLETO: LlmModel = LlmModel {
     },
 };
 
-/// From the smallest to the largest.
-pub const MODELS: &[LlmModel] = &[MINIMO, LEVE, COMPLETO];
+/// Every model on offer, from the least memory to the most; at the same
+/// memory the suggested one comes first.
+pub const MODELS: &[LlmModel] = &[MINIMO, GEMMA_E2B, LEVE, GEMMA_E4B, COMPLETO];
+
+/// The one model suggested at each step of memory, from the least to the
+/// most. Chosen by the phase 20 measurement (`.github/workflows/medicao.yml`):
+/// Gemma 4 E2B and E4B both got all 50 questions right (the expected note
+/// cited, or "not found" for the five whose answer is not in the notes),
+/// against 49 for Qwen3-4B, and both were faster. The Qwen3 4B and 8B stay in [`MODELS`]
+/// for whoever prefers them.
+const SUGGESTED: &[LlmModel] = &[MINIMO, GEMMA_E2B, GEMMA_E4B];
 
 /// The model with this id, if the app offers it.
 pub fn find(id: &str) -> Option<&'static LlmModel> {
     MODELS.iter().find(|m| m.id == id)
 }
 
-/// The largest model this much memory runs comfortably, or the smallest
-/// when even that is tight (the assistant then warns that it will be
-/// slow).
+/// The largest suggested model this much memory runs comfortably, or the
+/// smallest when even that is tight (the assistant then warns that it
+/// will be slow).
 pub fn recommend(ram_bytes: u64) -> &'static LlmModel {
-    MODELS
+    SUGGESTED
         .iter()
         .rev()
-        .find(|m| ram_bytes >= m.min_ram)
-        .unwrap_or(&MODELS[0])
+        .find(|m| m.fits(ram_bytes))
+        .unwrap_or(&SUGGESTED[0])
 }
 
 impl LlmModel {
+    /// Whether a computer with this much memory runs the model at a usable
+    /// speed. A computer sold with 16 GB reports less than 16 GiB (the
+    /// firmware and an integrated graphics chip keep part of it), so up to
+    /// an eighth below [`LlmModel::min_ram`] still counts: a 16 GB laptop
+    /// that shows 14 GiB gets the model made for 16 GB.
+    pub fn fits(&self, ram_bytes: u64) -> bool {
+        ram_bytes >= self.min_ram - self.min_ram / 8
+    }
+
     /// Whether the model's file is in `dir` with its expected size.
     pub fn is_installed(&self, dir: &Path) -> bool {
         self.file.is_installed(dir)
@@ -390,7 +446,10 @@ mod tests {
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), MODELS.len());
-        assert!(MODELS.windows(2).all(|w| w[0].min_ram < w[1].min_ram));
+        assert!(MODELS.windows(2).all(|w| w[0].min_ram <= w[1].min_ram));
+        // One suggestion per step of memory, each one on offer.
+        assert!(SUGGESTED.windows(2).all(|w| w[0].min_ram < w[1].min_ram));
+        assert!(SUGGESTED.iter().all(|s| find(s.id) == Some(s)));
         assert!(find(LEVE.id).is_some() && find("nenhum").is_none());
     }
 
@@ -398,9 +457,21 @@ mod tests {
     fn the_suggestion_follows_the_memory() {
         assert_eq!(recommend(2 * GIB).id, MINIMO.id);
         assert_eq!(recommend(4 * GIB).id, MINIMO.id);
-        assert_eq!(recommend(8 * GIB).id, LEVE.id);
-        assert_eq!(recommend(12 * GIB).id, LEVE.id);
-        assert_eq!(recommend(32 * GIB).id, COMPLETO.id);
+        assert_eq!(recommend(8 * GIB).id, GEMMA_E2B.id);
+        assert_eq!(recommend(12 * GIB).id, GEMMA_E2B.id);
+        assert_eq!(recommend(16 * GIB).id, GEMMA_E4B.id);
+        // What machines sold with 8 and 16 GB report.
+        assert_eq!(recommend(7 * GIB + GIB / 2).id, GEMMA_E2B.id);
+        assert_eq!(recommend(15 * GIB + GIB / 2).id, GEMMA_E4B.id);
+        assert_eq!(recommend(14 * GIB).id, GEMMA_E4B.id);
+        assert_eq!(recommend(14 * GIB - 1).id, GEMMA_E2B.id);
+        assert_eq!(recommend(32 * GIB).id, GEMMA_E4B.id);
+        // The Qwen3 models are chosen by hand, never suggested.
+        assert!(
+            [LEVE.id, COMPLETO.id]
+                .iter()
+                .all(|id| (0..=64).all(|g| recommend(g * GIB).id != *id))
+        );
     }
 
     #[test]

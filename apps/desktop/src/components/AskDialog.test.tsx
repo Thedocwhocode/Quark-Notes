@@ -9,9 +9,9 @@ import { t } from "../i18n";
 
 const GiB = 1024 ** 3;
 const models = [
-  { id: "qwen3-1.7b", label: "Mínimo", note: "Rápido", bytes: 1_834_426_016, min_ram: 4 * GiB, installed: false },
-  { id: "qwen3-4b", label: "Leve", note: "Equilibrado", bytes: 2_497_280_256, min_ram: 8 * GiB, installed: false },
-  { id: "qwen3-8b", label: "Completo", note: "Melhor", bytes: 5_027_783_488, min_ram: 16 * GiB, installed: false },
+  { id: "qwen3-1.7b", label: "Mínimo", note: "Rápido", bytes: 1_834_426_016, min_ram: 4 * GiB, fits: true, installed: false },
+  { id: "qwen3-4b", label: "Leve", note: "Equilibrado", bytes: 2_497_280_256, min_ram: 8 * GiB, fits: true, installed: false },
+  { id: "qwen3-8b", label: "Completo", note: "Melhor", bytes: 5_027_783_488, min_ram: 16 * GiB, fits: false, installed: false },
 ];
 
 const base: AskStatus = {
@@ -101,11 +101,27 @@ describe("ask dialog", () => {
     const row = await screen.findByShadowRole("group", { name: "Leve" });
     expect(within(row).getByShadowText("Recomendado")).toBeTruthy();
     expect(screen.getByShadowText(/Este computador tem 8 GB de memória e 8 processadores/)).toBeTruthy();
-    // The 16 GB model warns on an 8 GB computer.
+    // The 16 GB model warns on an 8 GB computer; the warning follows what
+    // Rust says fits, not a comparison made here.
     within(screen.getByShadowRole("group", { name: "Completo" })).getByShadowText(/deve ficar lento/);
+    expect(within(row).queryByShadowText(/deve ficar lento/)).toBeNull();
     fireEvent.click(within(row).getByShadowRole("button", { name: "Baixar" }));
     await waitFor(() => expect(askDownload).toHaveBeenCalledWith("qwen3-4b"));
     expect(screen.queryByShadowLabelText("Sua pergunta")).toBeNull();
+  });
+
+  it("does not call a model slow when Rust says it fits, though the memory shown is below its minimum", async () => {
+    // A 16 GB laptop shows about 14 GiB. Comparing ram with min_ram here
+    // would warn on the 16 GB model; the backend's fits says it is fine.
+    show({
+      ...base,
+      ram: 14 * GiB,
+      models: models.map((m) => ({ ...m, fits: true })),
+      recommended: "qwen3-8b",
+    });
+    const row = await screen.findByShadowRole("group", { name: "Completo" });
+    expect(within(row).getByShadowText("Recomendado")).toBeTruthy();
+    expect(within(row).queryByShadowText(/deve ficar lento/)).toBeNull();
   });
 
   it("shows the download and lets it be cancelled", async () => {

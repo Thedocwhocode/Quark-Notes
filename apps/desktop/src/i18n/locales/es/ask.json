@@ -43,9 +43,13 @@
   "remembered": "Lo recordaré: {{fact}}",
   "forgotten": "Esta respuesta citaba una nota que borraste, y se olvidó con ella.",
   "model_qwen3_1_7b_q8_0_label": "Mínimo",
-  "model_qwen3_1_7b_q8_0_note": "Para computadoras con poca memoria. Responde bien a preguntas directas.",
-  "model_qwen3_4b_q4_k_m_label": "Ligero",
-  "model_qwen3_4b_q4_k_m_note": "El predeterminado para 8 GB de memoria: buen idioma y citas firmes.",
+  "model_qwen3_1_7b_q8_0_note": "Qwen3 1.7B. Para computadoras con poca memoria. Responde bien a preguntas directas.",
+  "model_gemma_4_e2b_q4_0_label": "Ligero",
+  "model_gemma_4_e2b_q4_0_note": "Gemma 4 E2B. Para 8 GB de memoria: en la prueba de 50 preguntas citó la nota correcta, o dijo que no había respuesta, en todas, tres veces más rápido que el Qwen3 4B.",
+  "model_qwen3_4b_q4_k_m_label": "Qwen3 4B",
+  "model_qwen3_4b_q4_k_m_note": "Qwen3 4B. La sugerencia anterior para 8 GB; en la prueba, más lento que el Ligero y con un error más.",
+  "model_gemma_4_e4b_q4_0_label": "Predeterminado",
+  "model_gemma_4_e4b_q4_0_note": "Gemma 4 E4B. El predeterminado para 16 GB o más: en la prueba de 50 preguntas citó la nota correcta, o dijo que no había respuesta, en todas.",
   "model_qwen3_8b_q4_k_m_label": "Completo",
-  "model_qwen3_8b_q4_k_m_note": "Para 16 GB o más: combina mejor varias notas en una respuesta."
+  "model_qwen3_8b_q4_k_m_note": "Qwen3 8B. Para 16 GB o más: el más grande y pesado de la lista."
 }

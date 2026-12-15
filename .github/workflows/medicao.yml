@@ -1,10 +1,12 @@
 name: medicao
 
-# Phase 20, deliverable 1 (docs/PLANO-DE-MATURIDADE.md): before Gemma 4 E4B
-# can become the default model of "Pergunte às notas", it is measured
-# against Qwen3-4B (the default for 8 GB today) and Gemma 4 E2B (the light
-# option) on the same 50 questions in Portuguese over the same 25 notes, on
-# the same runner: 4 CPU cores and 16 GB, the "16 GB machine" of the plan.
+# Phase 20, deliverable 1 (docs/PLANO-DE-MATURIDADE.md): Gemma 4 E4B became
+# the default model of "Pergunte às notas" (and Gemma 4 E2B the suggestion
+# for 8 GB) after this measurement against Qwen3-4B, the suggestion for 8 GB
+# until then, on the same 50 questions in Portuguese over the same 25
+# notes, on the same runner: 4 CPU cores and 16 GB, the "16 GB machine" of
+# the plan. It stays to measure them again whenever a model, the passages
+# or the server change.
 #
 # For each model it writes into the run's summary: how many answers cite
 # the right note, the average time per question, how long the model takes
@@ -66,11 +68,11 @@ jobs:
           - id: gemma4-e4b
             repo: ggml-org/gemma-4-E4B-it-GGUF
             file: gemma-4-E4B-it-Q4_0.gguf
-            pinned: ""
+            pinned: GEMMA_E4B
           - id: gemma4-e2b
             repo: ggml-org/gemma-4-E2B-it-GGUF
             file: gemma-4-E2B-it-Q4_0.gguf
-            pinned: ""
+            pinned: GEMMA_E2B
     steps:
       - name: Room on the runner's disk
         # SDKs the runner ships and this job never uses: the model files

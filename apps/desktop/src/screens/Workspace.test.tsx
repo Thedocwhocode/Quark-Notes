@@ -457,7 +457,7 @@ describe("the library view in the workspace", () => {
       askStatus: () =>
         Promise.resolve({
           ...ready,
-          models: [{ id: "qwen3-4b", label: "Leve", note: "", bytes: 1, min_ram: 0, installed: true }],
+          models: [{ id: "qwen3-4b", label: "Leve", note: "", bytes: 1, min_ram: 0, fits: true, installed: true }],
         } as AskStatus),
       askPrepare: () => Promise.resolve(),
       askConversations: () => Promise.resolve([]),

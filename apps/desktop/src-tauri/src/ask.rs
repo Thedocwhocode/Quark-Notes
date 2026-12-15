@@ -346,6 +346,8 @@ pub struct AskModelInfo {
     pub note: &'static str,
     pub bytes: u64,
     pub min_ram: u64,
+    /// This computer's memory is enough for it (see `LlmModel::fits`).
+    pub fits: bool,
     pub installed: bool,
 }
 
@@ -884,6 +886,7 @@ impl Backend {
                     note: m.note,
                     bytes: m.file.bytes,
                     min_ram: m.min_ram,
+                    fits: m.fits(machine.ram),
                     installed: m.is_installed(&dir),
                 })
                 .collect(),

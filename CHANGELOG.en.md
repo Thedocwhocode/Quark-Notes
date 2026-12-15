@@ -11,6 +11,13 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.10.7: Gemma 4 becomes the model for "Ask your notes"
+
+- **"Ask your notes" now suggests Gemma 4.** Before switching, we measured Qwen3-4B (the suggestion until now) and Gemma 4 E4B and E2B side by side, on the same 16 GB computer and the same 50 questions. The test checks the source: an answer counts when it cites the right note or, when the notes hold no answer, says it found nothing. E4B got all 50 right and answered in 16 seconds per question on average; Qwen3-4B got 49, in 19.5 seconds. E2B also got all 50, in 6 seconds, with less memory. So the app now suggests **Gemma 4 E4B ("Default")** on computers with 16 GB or more and **Gemma 4 E2B ("Light")** on those with 8 GB. It is like changing drivers only after a test drive on the same route: the new one arrived first and did not take a wrong turn.
+- **Nothing changes by itself for anyone already using a model.** The Qwen3 models stay on the list, each with its name in view; whoever downloaded Qwen3 4B or 8B keeps it until choosing another in the AI window.
+- **A 16 GB computer counts as 16 GB.** The system always shows a little less memory than was sold (the firmware and an integrated graphics chip keep part), and a 16 GB laptop showing 15.5 got the 8 GB suggestion and a "may be slow" warning. Now a difference of up to an eighth is allowed: the 8 GB suggestion applies from 7 GiB shown, the 16 GB one from 14 GiB.
+- **Credit to Meetily and OpenWhispr.** The meeting recorder and the global dictation shortcut coming in this phase are inspired by these two projects (MIT license). We use the ideas, not the code; the credit is in the README and in `docs/LICENCAS.md`.
+
 ### v0.10.6: questions find their notes by words again
 
 - **"Ask your notes" found fewer notes by the question's words.** To pick the notes that answer a question, the app looks two ways: by meaning and by words. The word lookup required a note to hold every word of the question, as the search bar does; a whole question almost never does. "How many eggs go in the cake batter?" has words the recipe never uses, so the recipe did not come up that way, only when the meaning lookup found it. Now a note needs only some of the words of three letters or more, and the notes with more of them (and rarer ones) come first. The search bar still needs every word. It is the librarian who used to hand over a book only if it had every word you said; now they bring the books with "eggs" and "cake" and put the one with both on top.
