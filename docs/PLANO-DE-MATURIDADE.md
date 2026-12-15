@@ -2525,6 +2525,18 @@ for publicada, e fica registrado aqui desde já.
    qualidade sem perder demais em velocidade numa máquina de 16 GB, o padrão continua o
    Qwen3-4B e o E4B fica como opção, com o número publicado. Download com revisão fixa
    e SHA-256, como os outros modelos.
+   *Parte 1a, a medição (15/12/2026):* o workflow `medicao`
+   (`.github/workflows/medicao.yml`) roda, lado a lado, o Qwen3-4B, o Gemma 4 E4B e o
+   Gemma 4 E2B no mesmo executor do GitHub (4 núcleos e 16 GB, a "máquina de 16 GB"
+   acima): as 50 perguntas da avaliação sem rede, o tempo médio por pergunta e, com
+   `scripts/medir-modelo.sh`, o tempo de carga, a velocidade de leitura e de escrita
+   (128 tokens, mediana de três rodadas, com as mesmas opções que o app dá ao
+   servidor) e o pico de memória do servidor. Imprime também o commit, a data e o
+   SHA-256 de cada arquivo, de onde sai o que for fixado no `model.rs`. Ele mede e não
+   barra: a barra de 80% continua no job `perguntas`. A GPU não dá para medir no CI
+   (os executores não têm); esse número vem de uma máquina do autor. **Parte 1b:** com
+   os números na mão, entram no catálogo o E4B e o E2B, com revisão e SHA-256 fixos, e o
+   padrão segue a regra acima, com a tabela publicada aqui.
 2. **EmbeddingGemma 2 para texto.** O modelo de busca passa a ser escolhido entre
    `multilingual-e5-small` (leve, o atual) e EmbeddingGemma 2 (padrão quando a máquina
    aguenta). Trocar de modelo reindexa em segundo plano: o índice já guarda qual modelo
