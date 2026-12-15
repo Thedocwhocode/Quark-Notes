@@ -91,6 +91,28 @@ fn trash_is_never_read_and_one_note_cannot_fill_every_slot() {
 }
 
 #[test]
+fn a_question_finds_its_note_by_words_it_does_not_all_share() {
+    // A question is a sentence: "quantos" and "massa" are in no note, yet
+    // the recipe holds "ovos" and "bolo" and must come first by words
+    // alone, ahead of the shopping list that holds only "ovos".
+    let (_d, mut ws) = fresh();
+    let cake = note(
+        &mut ws,
+        "Receita de bolo de cenoura\nBater 3 cenouras e 4 ovos.",
+    );
+    let list = note(&mut ws, "Lista do mercado\nArroz, feijão e ovos.");
+    note(&mut ws, "Viagem\nVoo para Lisboa às 9h.");
+    let p = ws
+        .ask_passages("Quantos ovos vão na massa do bolo?", None)
+        .unwrap();
+    assert_eq!(p[0].note_id, cake, "{p:?}");
+    assert!(p.iter().any(|x| x.note_id == list));
+    assert_eq!(p.len(), 2, "the trip shares no word: {p:?}");
+    // Words of one or two letters alone match nothing.
+    assert!(ws.ask_passages("e o a de", None).unwrap().is_empty());
+}
+
+#[test]
 fn nothing_relevant_gives_no_passages() {
     let (_d, mut ws) = fresh();
     note(&mut ws, "Bolo\nReceita de bolo");

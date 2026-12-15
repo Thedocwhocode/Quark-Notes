@@ -95,11 +95,12 @@ impl Workspace {
         // Passage text by key, filled by whichever ranking found it first.
         let mut texts: HashMap<String, (String, u32, String)> = HashMap::new();
 
-        // By words: the notes FTS5 ranks best, each with the passage that
-        // holds the most of the question's words.
+        // By words: the notes FTS5 ranks best for any of the question's
+        // words (a whole question rarely shares every word with its note),
+        // each with the passage that holds the most of them.
         let words: Vec<String> = self
             .store
-            .search(question, CANDIDATES as u32)?
+            .search_question(question, CANDIDATES as u32)?
             .into_iter()
             .map(|(id, _)| id)
             .filter(|id| !trashed.contains(id))
