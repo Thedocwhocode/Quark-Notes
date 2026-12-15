@@ -157,6 +157,71 @@ describe("semantic search dialog", () => {
     expect(screen.getAllByShadowText(/precisa do servidor local do app/).length).toBeGreaterThan(0);
   });
 
+  // EmbeddingGemma 2 loaded and every note ready; `images` fills in its image reader.
+  const gemma = (images: Partial<NonNullable<SemanticStatus["images"]>>): SemanticStatus => ({
+    ...base,
+    model: "gemma",
+    installed: true,
+    enabled: true,
+    ready: true,
+    indexed: 5,
+    total: 5,
+    images: {
+      available: true,
+      installed: false,
+      enabled: false,
+      ready: false,
+      download_bytes: 554_821_056,
+      downloading: null,
+      indexed: 0,
+      total: 0,
+      ...images,
+    },
+  });
+
+  it("offers EmbeddingGemma 2's image reader with its size, and only there", async () => {
+    const semanticImagesDownload = vi.fn().mockResolvedValue(undefined);
+    show(gemma({}), { semanticImagesDownload });
+    await screen.findByShadowText(/leitor de imagens de 555 MB/);
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Baixar leitor de imagens" }));
+    await waitFor(() => expect(semanticImagesDownload).toHaveBeenCalled());
+  });
+
+  it("says nothing of images with e5-small", async () => {
+    show({ ...gemma({}), model: "e5" });
+    await screen.findByShadowText("Pronto: 5 notas preparadas.");
+    expect(screen.queryByShadowText("Imagens das notas")).toBeNull();
+  });
+
+  it("shows the image reader's download", async () => {
+    show(gemma({ downloading: [100_000_000, 554_821_056] }));
+    await screen.findByShadowText("Baixando o leitor de imagens: 100 MB de 555 MB");
+    expect(screen.queryByShadowRole("button", { name: "Baixar leitor de imagens" })).toBeNull();
+  });
+
+  it("turns images off and deletes the reader", async () => {
+    const semanticImages = vi.fn().mockResolvedValue(undefined);
+    const semanticImagesRemove = vi.fn().mockResolvedValue(undefined);
+    show(gemma({ installed: true, enabled: true, ready: true, indexed: 4, total: 4 }), { semanticImages, semanticImagesRemove });
+    await screen.findByShadowText("4 imagens lidas.");
+    fireEvent.click(await screen.findByShadowRole("switch", { name: "Ler também as imagens" }));
+    await waitFor(() => expect(semanticImages).toHaveBeenCalledWith(false));
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Apagar leitor de imagens" }));
+    await waitFor(() => expect(semanticImagesRemove).toHaveBeenCalled());
+  });
+
+  it("reads the images after the notes and before the PDFs", async () => {
+    show({ ...gemma({ installed: true, enabled: true, ready: true, indexed: 1, total: 3 }), pdf_indexed: 0, pdf_total: 2 });
+    await screen.findByShadowText(/Lendo as imagens: 1 de 3/);
+    expect(screen.queryByShadowText(/Lendo os PDFs/)).toBeNull();
+  });
+
+  it("waits for the notes before reading the images", async () => {
+    show({ ...gemma({ installed: true, enabled: true, ready: true, indexed: 0, total: 3 }), indexed: 2 });
+    await screen.findByShadowText(/Preparando as notas: 2 de 5/);
+    expect(screen.queryByShadowText(/Lendo as imagens/)).toBeNull();
+  });
+
   it("formats sizes in megabytes", () => {
     expect(megabytes(1_500_000)).toBe("2 MB");
   });

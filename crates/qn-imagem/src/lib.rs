@@ -123,6 +123,14 @@ impl Image {
             })
     }
 
+    /// Uma imagem toda de uma cor, sem transparência: a amostra que os
+    /// testes da busca por imagens desenham, ou `None` se um lado passar
+    /// do teto.
+    pub fn filled(width: u32, height: u32, rgb: [u8; 3]) -> Option<Self> {
+        let count = usize::try_from(u64::from(width) * u64::from(height)).ok()?;
+        Self::new(width, height, false, rgb.repeat(count))
+    }
+
     /// Largura em pixels.
     pub fn width(&self) -> u32 {
         self.width

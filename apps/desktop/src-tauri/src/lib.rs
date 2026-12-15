@@ -741,6 +741,22 @@ async fn semantic_enable(b: B<'_>, on: bool) -> CmdResult<()> {
 async fn semantic_remove(b: B<'_>) -> CmdResult<()> {
     blocking(&b, |b| b.semantic_remove()).await
 }
+/// Downloads EmbeddingGemma 2's image projector in the background; it is checked against
+/// its pinned SHA-256, then the search by meaning starts reading the notes' images.
+#[tauri::command]
+async fn semantic_images_download(b: B<'_>) -> CmdResult<()> {
+    blocking(&b, backend::Backend::semantic_images_download).await
+}
+/// Turns the reading of images on or off; on needs the projector on disk.
+#[tauri::command]
+async fn semantic_images(b: B<'_>, on: bool) -> CmdResult<()> {
+    blocking(&b, move |b| b.semantic_images_enable(on)).await
+}
+/// Turns images off and deletes the projector; the images' vectors stay in the vault.
+#[tauri::command]
+async fn semantic_images_remove(b: B<'_>) -> CmdResult<()> {
+    blocking(&b, backend::Backend::semantic_images_remove).await
+}
 /// Where "Pergunte às notas" stands: the local models and which is on disk or chosen,
 /// the machine's memory and processors, and whether a model is ready or downloading.
 #[tauri::command]
@@ -1934,6 +1950,9 @@ pub fn run() {
             semantic_choose,
             semantic_enable,
             semantic_remove,
+            semantic_images_download,
+            semantic_images,
+            semantic_images_remove,
             ask_status,
             cloud_status,
             cloud_set_key,

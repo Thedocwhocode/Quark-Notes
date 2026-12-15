@@ -25,6 +25,7 @@ mod grobid;
 mod guard;
 mod highlight;
 mod history;
+mod image_search;
 mod keyed;
 mod library;
 mod links;

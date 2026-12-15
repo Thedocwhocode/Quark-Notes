@@ -9,6 +9,29 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.10.10] - 2026-12-15
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **A busca acha notas pelas imagens.** Com o EmbeddingGemma 2, a janela "Busca por sentido" ganha a seção **Imagens das notas**. Depois de baixar o leitor de imagens (555 MB, cerca de 0,6 GB a mais de memória), procurar "gráfico de barras" acha a nota que tem esse gráfico anexado, mesmo que o texto da nota não fale nele. Na lista de resultados, a nota mostra a miniatura da imagem, o nome dela e "na imagem". É como um bibliotecário que, além de ler os títulos, olha as figuras dos livros.
+- **Tudo fica no computador.** O leitor roda no mesmo servidor local do modelo de texto e recebe só a cópia limpa da imagem, nunca um endereço na internet. O que ele gera fica dentro do cofre cifrado e some quando a imagem é apagada. Nada muda no Sync.
+- **Liga e desliga.** Dá para desligar a leitura das imagens ou apagar o leitor sem perder o modelo de texto. Um leitor que não passa na conferência fica de fora, e a busca segue só com o texto, com um aviso na janela.
+
+### Adicionado
+
+- `crates/qn-semantic/src/model.rs`: `EMBEDDING_GEMMA_2_IMAGES`, o projetor `mmproj-embeddinggemma-2-Q8_0.gguf` (554.821.056 bytes, SHA-256 fixado) do mesmo commit do `ggml-org/embeddinggemma-2-GGUF`, com id próprio. `crates/qn-semantic/src/embed.rs`: `Embedder::image_model_id` e `Embedder::embed_images` (padrão: não lê imagens); `HashEmbedder::with_images` lê a cor média da imagem como a palavra da cor, para os testes.
+- `crates/qn-ask/src/sidecar.rs`: `ServerConfig::with_mmproj`, que passa `--mmproj` só ao servidor de vetores (teste `the_projector_is_passed_only_when_images_are_on`). `crates/qn-ask/src/embedder.rs`: `LlamaEmbedder::with_images` e `embed_images`, uma imagem por pedido; a imagem passa de novo por `qn_imagem::sanitize` e vai como endereço `data:image/png;base64,` sem prefixo, num corpo `Zeroizing`; sem o projetor, recusa (testes `an_image_goes_cleaned_as_a_data_address_with_no_prefix` e `images_are_refused_without_the_projector`). Usa o `base64` do workspace: nenhuma dependência externa nova.
+- `crates/qn-store`: migração 19, tabela `image_vectors` (um vetor por imagem e modelo, apagado com o anexo); `save_image_vector`, `image_vectors`; `file_semantic_pending`, `file_semantic_progress` e `files_of` recebem o tipo do arquivo (antes só PDF).
+- `crates/qn-core/src/image_search.rs`: `image_semantic_pending`, `image_semantic_save` (uma imagem que o modelo não leu fica feita sem vetor), `image_semantic_progress` e `image_meaning`, que acha a imagem mais parecida de cada nota, fora da lixeira. `QueryVector::of` monta a pergunta a partir do modelo; `search_hybrid` deixa a imagem competir com as passagens da sua nota e `SearchHit.image` diz qual imagem achou a nota. Testes em `crates/qn-core/tests/image_search.rs`.
+- `apps/desktop/src-tauri/src/semantic.rs`: preferência `images`, `ImageStatus` no estado da janela, `index_images_step` (depois das notas e antes dos PDFs; uma imagem em que o modelo falha fica de lado até a próxima abertura), `projector` (confere o SHA-256 a cada carga e avisa com `semantic_images_load_failed`), `semantic_images_download`, `semantic_images_enable` e `semantic_images_remove`, com os comandos do mesmo nome em `lib.rs`. Apagar o EmbeddingGemma 2 desliga as imagens.
+- `apps/desktop/src/components/SemanticDialog.tsx`: seção "Imagens das notas"; `ImageThumb.tsx` sai de `Attachments.tsx` e serve também à lista de resultados (`NoteList`, rótulo "na imagem"). Frases novas nos quatro idiomas.
+
+### Mudado
+
+- `crates/qn-core/src/pdf_search.rs`: `pdf_for_index` passa a se chamar `attachment_for_index`, já que entrega também imagens.
+
 ## [v0.10.9] - 2026-12-15
 
 ### Em linguagem simples

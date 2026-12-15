@@ -355,6 +355,12 @@ export const api = {
   semanticChoose: (model: SemanticModel) => invoke<void>("semantic_choose", { model }),
   semanticEnable: (on: boolean) => invoke<void>("semantic_enable", { on }),
   semanticRemove: () => invoke<void>("semantic_remove"),
+  /** Downloads EmbeddingGemma 2's image reader, then turns images on. */
+  semanticImagesDownload: () => invoke<void>("semantic_images_download"),
+  /** Turns the reading of the notes' images on or off. */
+  semanticImages: (on: boolean) => invoke<void>("semantic_images", { on }),
+  /** Turns images off and deletes the image reader. */
+  semanticImagesRemove: () => invoke<void>("semantic_images_remove"),
 
   askStatus: () => invoke<AskStatus>("ask_status"),
   cloudStatus: () => invoke<CloudStatus>("cloud_status"),

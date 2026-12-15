@@ -1170,6 +1170,8 @@ export interface SearchHit {
   meaning: boolean;
   /** The page of the note's PDF the snippet comes from; null when it comes from the note itself. */
   page?: number | null;
+  /** The note's image (attachment id) that matched by meaning; the snippet is then its name. */
+  image?: string | null;
 }
 
 /** The best passage of a note's PDFs for the library's search. */
@@ -1213,7 +1215,24 @@ export interface SemanticStatus {
   pdf_indexed?: number;
   pdf_total?: number;
   download_bytes: number;
+  /** The notes' images in the search by meaning (EmbeddingGemma 2 only). */
+  images?: SemanticImages;
   error: AppMessage | null;
+}
+
+/** The image reader of EmbeddingGemma 2, as "Busca por sentido" shows it. */
+export interface SemanticImages {
+  /** EmbeddingGemma 2 runs on this computer, so its image reader can too. */
+  available: boolean;
+  installed: boolean;
+  enabled: boolean;
+  /** The model loaded reads images now. */
+  ready: boolean;
+  download_bytes: number;
+  /** [bytes done, bytes total] while the image reader downloads. */
+  downloading: [number, number] | null;
+  indexed: number;
+  total: number;
 }
 
 export interface VoiceModel {

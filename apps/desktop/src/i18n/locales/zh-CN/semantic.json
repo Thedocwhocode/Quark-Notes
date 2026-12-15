@@ -22,5 +22,15 @@
   "ready_other": "就绪：已准备 {{count}} 条笔记。",
   "indexing_pdfs": "正在读取 PDF：{{done}} / {{total}}。你可以继续使用应用。",
   "indexing_pdfs_label": "已读取的 PDF",
-  "ready_pdfs_other": "已读取 {{count}} 个 PDF。"
+  "ready_pdfs_other": "已读取 {{count}} 个 PDF。",
+  "images_title": "笔记中的图片",
+  "images_intro": "EmbeddingGemma 2 也能读取附加的图片：搜索“柱状图”会找到带有该图表的笔记。需要下载 {{size}} 的图片读取器，并多占用约 0.6 GB 内存。",
+  "images_download": "下载图片读取器",
+  "images_downloading": "正在下载图片读取器：{{done}} / {{total}}",
+  "images_download_label": "图片读取器下载",
+  "images_use": "同时读取图片",
+  "images_delete": "删除图片读取器",
+  "indexing_images": "正在读取图片：{{done}} / {{total}}。可以继续使用应用。",
+  "indexing_images_label": "已读取的图片",
+  "ready_images_other": "已读取 {{count}} 张图片。"
 }

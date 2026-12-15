@@ -78,6 +78,8 @@
   "semantic_model_not_installed": "This model hasn't been downloaded yet.",
   "semantic_model_failed": "The search by meaning model failed: {{detail}}",
   "semantic_model_delete_failed": "Couldn't delete the model: {{detail}}",
+  "semantic_images_not_installed": "The image reader hasn't been downloaded yet.",
+  "semantic_images_load_failed": "The image reader failed its check and was left out; search goes on with text only: {{detail}}",
   "share_role_unknown": "Unknown role: {{role}}. Use viewer or editor.",
   "sync_unreachable": "Couldn't reach the sync server ({{detail}}).",
   "sync_connection_dropped": "The connection to the sync server dropped.",

@@ -119,14 +119,7 @@ fn the_answers_cite_the_right_note() {
         let t = Instant::now();
         let v = e.embed_query(&q.q).unwrap();
         let passages = ws
-            .ask_passages(
-                &q.q,
-                Some(QueryVector {
-                    model: e.model_id(),
-                    vector: &v,
-                    window: e.score_window(),
-                }),
-            )
+            .ask_passages(&q.q, Some(QueryVector::of(&e, &v)))
             .unwrap();
         let a = answer(&q.q, passages, &llm, |_| ControlFlow::Continue(()), &|| {
             true

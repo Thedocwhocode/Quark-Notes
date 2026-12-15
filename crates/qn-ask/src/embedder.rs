@@ -23,8 +23,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use qn_semantic::{Embedder, SemanticError, knn::normalize};
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 use crate::AskError;
 use crate::sidecar::{EMBED_CTX, LlamaServer, ServerConfig};
@@ -32,6 +35,10 @@ use crate::sidecar::{EMBED_CTX, LlamaServer, ServerConfig};
 /// Texts sent in one request: enough to keep the server busy, few enough
 /// that one slow request on a slow computer stays under [`DEADLINE`].
 const BATCH: usize = 8;
+/// Images sent in one request: each is hundreds of tokens and a few
+/// seconds of work on four cores, so two keep a request well under
+/// [`DEADLINE`] on a slow computer.
+const IMAGE_BATCH: usize = 2;
 /// Longest wait for one request's vectors.
 const DEADLINE: Duration = Duration::from_secs(120);
 /// Most bytes one answer may have: eight vectors of 768 numbers written
@@ -101,12 +108,36 @@ pub struct LlamaEmbedder {
     /// Raised while a warm-up runs, so searches typed during the load ask
     /// for no second one (see [`Embedder::warm_up`]).
     warming: AtomicBool,
+    /// The id image vectors are stored under, when the server was given
+    /// the projector (see [`LlamaEmbedder::with_images`]).
+    image_id: Option<String>,
 }
 
-/// The request the server's OpenAI-shaped `/v1/embeddings` takes.
+/// The request the server's OpenAI-shaped `/v1/embeddings` takes: texts,
+/// or images as [`ImageInput`]s.
 #[derive(Serialize)]
-struct Request<'a> {
-    input: &'a [String],
+struct Request<'a, T> {
+    input: &'a [T],
+}
+
+/// One image as an embedding input: a single part, the picture itself.
+#[derive(Serialize)]
+struct ImageInput<'a> {
+    content: [ImagePart<'a>; 1],
+}
+
+/// The picture part of an [`ImageInput`], in the shape the server reads.
+#[derive(Serialize)]
+struct ImagePart<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    image_url: ImageUrl<'a>,
+}
+
+/// Where the picture is: always a `data:` address holding it.
+#[derive(Serialize)]
+struct ImageUrl<'a> {
+    url: &'a str,
 }
 
 /// The answer: one vector for each input, with the input's place.
@@ -156,7 +187,16 @@ impl LlamaEmbedder {
             slot: Mutex::new(Slot::default()),
             starting: Mutex::new(()),
             warming: AtomicBool::new(false),
+            image_id: None,
         }
+    }
+
+    /// The same embedder, reading images too under the id `image_id`. The
+    /// config must carry the projector ([`ServerConfig::with_mmproj`]);
+    /// without it the server would refuse every picture.
+    pub fn with_images(mut self, image_id: &str) -> Self {
+        self.image_id = Some(image_id.to_owned());
+        self
     }
 
     /// The running server, started now if there is none. The start is
@@ -200,13 +240,19 @@ impl LlamaEmbedder {
         Ok(s)
     }
 
-    /// The vectors of `inputs` (prefixes already on), in their order,
-    /// each scaled to length 1.
-    fn embed(&self, inputs: &[String]) -> Result<Vec<Vec<f32>>, SemanticError> {
+    /// The vectors of `inputs` (texts with their prefixes on, or images),
+    /// `batch` to a request, in their order, each scaled to length 1. The
+    /// request is wiped from memory once sent, since it holds the text.
+    fn embed<T: Serialize>(
+        &self,
+        inputs: &[T],
+        batch: usize,
+    ) -> Result<Vec<Vec<f32>>, SemanticError> {
         let mut out = Vec::with_capacity(inputs.len());
-        for batch in inputs.chunks(BATCH) {
+        for batch in inputs.chunks(batch) {
             let server = self.server()?;
-            let body = serde_json::to_vec(&Request { input: batch }).map_err(model_err)?;
+            let body =
+                Zeroizing::new(serde_json::to_vec(&Request { input: batch }).map_err(model_err)?);
             let (code, answer) = server
                 .post_json("/v1/embeddings", &body, MAX_ANSWER, DEADLINE)
                 .map_err(model_err)?;
@@ -251,6 +297,17 @@ impl LlamaEmbedder {
     }
 }
 
+/// The image as the `data:` address the server reads: the PNG read
+/// strictly and written again first, so only plain pixels leave the app,
+/// whatever the vault held. A picture that will not read is refused.
+fn image_address(png: &[u8]) -> Result<Zeroizing<String>, SemanticError> {
+    let clean = Zeroizing::new(qn_imagem::sanitize(png).map_err(model_err)?);
+    let mut url = Zeroizing::new(String::with_capacity(22 + clean.len() * 4 / 3 + 4));
+    url.push_str("data:image/png;base64,");
+    STANDARD.encode_string(clean.as_slice(), &mut url);
+    Ok(url)
+}
+
 /// The server's own short reason for an error, at most 200 characters;
 /// never more than that, in case it repeats part of the text it read.
 fn server_message(body: &[u8]) -> String {
@@ -274,11 +331,11 @@ impl Embedder for LlamaEmbedder {
 
     fn embed_passages(&self, texts: &[String]) -> qn_semantic::Result<Vec<Vec<f32>>> {
         let inputs: Vec<String> = texts.iter().map(|t| input(PASSAGE_PREFIX, t)).collect();
-        self.embed(&inputs)
+        self.embed(&inputs, BATCH)
     }
 
     fn embed_query(&self, query: &str) -> qn_semantic::Result<Vec<f32>> {
-        self.embed(&[input(QUERY_PREFIX, query)])?
+        self.embed(&[input(QUERY_PREFIX, query)], BATCH)?
             .pop()
             .ok_or_else(|| model_err("resposta vazia"))
     }
@@ -289,6 +346,32 @@ impl Embedder for LlamaEmbedder {
 
     fn related_floor(&self) -> f32 {
         GEMMA_RELATED_FLOOR
+    }
+
+    fn image_model_id(&self) -> Option<&str> {
+        self.image_id.as_deref()
+    }
+
+    /// The images' vectors, each picture cleaned and sent as a `data:`
+    /// address with no prefix; refused when the projector is not on.
+    fn embed_images(&self, images: &[Vec<u8>]) -> qn_semantic::Result<Vec<Vec<f32>>> {
+        if self.image_id.is_none() || self.cfg.mmproj.is_none() {
+            return Err(model_err("o leitor de imagens não está ligado"));
+        }
+        let urls = images
+            .iter()
+            .map(|png| image_address(png))
+            .collect::<Result<Vec<_>, _>>()?;
+        let inputs: Vec<ImageInput<'_>> = urls
+            .iter()
+            .map(|url| ImageInput {
+                content: [ImagePart {
+                    kind: "image_url",
+                    image_url: ImageUrl { url },
+                }],
+            })
+            .collect();
+        self.embed(&inputs, IMAGE_BATCH)
     }
 
     /// Ready when the gate is open and its server has finished loading the
@@ -367,6 +450,46 @@ mod tests {
         assert!(e.vectors(missing, 2).is_err());
         let outside = br#"{"data":[{"index":5,"embedding":[1,0]}]}"#;
         assert!(e.vectors(outside, 1).is_err());
+    }
+
+    /// A 2×2 PNG of one colour, as the app writes it.
+    fn png() -> Vec<u8> {
+        let image = qn_imagem::Image::filled(2, 2, [200, 10, 10]).unwrap();
+        qn_imagem::encode(&image).unwrap()
+    }
+
+    #[test]
+    fn an_image_goes_cleaned_as_a_data_address_with_no_prefix() {
+        let url = image_address(&png()).unwrap();
+        let b64 = url.strip_prefix("data:image/png;base64,").unwrap();
+        assert_eq!(
+            STANDARD.decode(b64).unwrap(),
+            png(),
+            "already clean, same bytes"
+        );
+        let input = [ImageInput {
+            content: [ImagePart {
+                kind: "image_url",
+                image_url: ImageUrl { url: &url },
+            }],
+        }];
+        let body = serde_json::to_value(Request { input: &input }).unwrap();
+        assert_eq!(body["input"][0]["content"][0]["type"], "image_url");
+        assert_eq!(
+            body["input"][0]["content"][0]["image_url"]["url"],
+            url.as_str()
+        );
+        assert!(image_address(b"not a picture").is_err());
+    }
+
+    #[test]
+    fn images_are_refused_without_the_projector() {
+        let e = embedder(2);
+        assert_eq!(e.image_model_id(), None);
+        let e = e.with_images("teste+img");
+        assert_eq!(e.image_model_id(), Some("teste+img"));
+        let err = e.embed_images(&[png()]).unwrap_err();
+        assert!(err.to_string().contains("imagens"), "{err}");
     }
 
     #[test]

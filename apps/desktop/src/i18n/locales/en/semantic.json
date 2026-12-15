@@ -24,5 +24,16 @@
   "indexing_pdfs": "Reading the PDFs: {{done}} of {{total}}. You can keep using the app.",
   "indexing_pdfs_label": "PDFs read",
   "ready_pdfs_one": "{{count}} PDF read.",
-  "ready_pdfs_other": "{{count}} PDFs read."
+  "ready_pdfs_other": "{{count}} PDFs read.",
+  "images_title": "Images in notes",
+  "images_intro": "EmbeddingGemma 2 can also read attached images: \"bar chart\" finds the note with the chart. It needs a {{size}} image reader and uses about 0.6 GB more memory.",
+  "images_download": "Download image reader",
+  "images_downloading": "Downloading the image reader: {{done}} of {{total}}",
+  "images_download_label": "Image reader download",
+  "images_use": "Read images too",
+  "images_delete": "Delete image reader",
+  "indexing_images": "Reading images: {{done}} of {{total}}. You can keep using the app.",
+  "indexing_images_label": "Images read",
+  "ready_images_one": "{{count}} image read.",
+  "ready_images_other": "{{count}} images read."
 }

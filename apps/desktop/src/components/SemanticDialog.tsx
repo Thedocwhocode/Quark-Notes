@@ -7,12 +7,16 @@
 // default where the app's local server runs, and e5-small, which runs
 // inside the app anywhere. Picking one already on disk switches at once;
 // picking one that is not shows its size and the download button.
+//
+// EmbeddingGemma 2 can also read the notes' images (deliverable 3c), once
+// its image reader is downloaded: the section below the switch offers it,
+// turns it on or off and shows how many images are read.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Button, Dialog, Progress, Segmented, Switch } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import { getLocale, useT, showMessage } from "../i18n";
-import type { SemanticModel, SemanticStatus } from "../lib/types";
+import type { SemanticImages, SemanticModel, SemanticStatus } from "../lib/types";
 
 /** A byte count as whole megabytes (of 1,000,000 bytes), written for `locale`. */
 export function megabytes(bytes: number, locale: string = getLocale()): string {
@@ -116,10 +120,12 @@ export function SemanticDialog({ open, onClose }: { open: boolean; onClose: () =
     );
   };
   const indexing = s?.ready && s.total > 0 && s.indexed < s.total;
-  // The PDFs are read after the notes, one at a time.
+  // The images are read after the notes, and the PDFs after both, one at a time.
+  const images = s?.images;
+  const readingImages = !!s?.ready && !indexing && !!images?.ready && images.indexed < images.total;
   const pdfTotal = s?.pdf_total ?? 0;
   const pdfDone = s?.pdf_indexed ?? 0;
-  const readingPdfs = s?.ready && !indexing && pdfTotal > 0 && pdfDone < pdfTotal;
+  const readingPdfs = s?.ready && !indexing && !readingImages && pdfTotal > 0 && pdfDone < pdfTotal;
 
   return (
     <Dialog
@@ -200,6 +206,9 @@ export function SemanticDialog({ open, onClose }: { open: boolean; onClose: () =
               disabled={busy}
             />
           )}
+          {s?.installed && s.model === "gemma" && !switching && images?.available && (
+            <ImageSection images={images} busy={busy} reading={readingImages} act={act} />
+          )}
           {s?.loading && <p className="qn-text" style={{ fontSize: 14 }}>{t("semantic:loading")}</p>}
           {indexing && (
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
@@ -228,5 +237,80 @@ export function SemanticDialog({ open, onClose }: { open: boolean; onClose: () =
           )}
         </div>
     </Dialog>
+  );
+}
+
+/** The images of the notes, under EmbeddingGemma 2: the image reader's size and download
+ * button before it is here, then the switch, how many images are read and the delete button. */
+function ImageSection({
+  images,
+  busy,
+  reading,
+  act,
+}: {
+  images: SemanticImages;
+  /** A model download is under way: images wait for it. */
+  busy: boolean;
+  /** The images are being read now (the notes are done). */
+  reading: boolean;
+  act: (p: Promise<void>) => void;
+}) {
+  const api = useApi();
+  const { t, locale } = useT();
+  const loading = images.downloading;
+  return (
+    <section aria-label={t("semantic:images_title")} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <h3 className="qn-text" style={{ fontSize: 14, fontWeight: 600, margin: 0 }}>
+        {t("semantic:images_title")}
+      </h3>
+      {!images.installed && !loading && (
+        <>
+          <p className="qn-text qn-muted" style={{ fontSize: 14 }}>
+            {t("semantic:images_intro", { size: megabytes(images.download_bytes, locale) })}
+          </p>
+          <div>
+            <Button variant="tonal" onClick={() => act(api.semanticImagesDownload())} disabled={busy}>
+              {t("semantic:images_download")}
+            </Button>
+          </div>
+        </>
+      )}
+      {loading && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <p className="qn-text" style={{ fontSize: 14 }}>
+            {t("semantic:images_downloading", { done: megabytes(loading[0], locale), total: megabytes(loading[1], locale) })}
+          </p>
+          <Progress aria-label={t("semantic:images_download_label")} value={loading[1] ? loading[0] / loading[1] : 0} />
+        </div>
+      )}
+      {images.installed && (
+        <>
+          <Switch
+            checked={images.enabled}
+            onChange={(on) => act(api.semanticImages(on))}
+            label={t("semantic:images_use")}
+            disabled={busy}
+          />
+          {reading && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <p className="qn-text" style={{ fontSize: 14 }}>
+                {t("semantic:indexing_images", { done: images.indexed, total: images.total })}
+              </p>
+              <Progress aria-label={t("semantic:indexing_images_label")} value={images.indexed / images.total} />
+            </div>
+          )}
+          {images.ready && !reading && images.total > 0 && (
+            <p className="qn-text" style={{ fontSize: 14 }}>
+              {t("semantic:ready_images", { count: images.indexed })}
+            </p>
+          )}
+          <div>
+            <Button tone="error" onClick={() => act(api.semanticImagesRemove())} disabled={busy}>
+              {t("semantic:images_delete")}
+            </Button>
+          </div>
+        </>
+      )}
+    </section>
   );
 }

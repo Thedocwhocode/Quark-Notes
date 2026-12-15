@@ -2671,6 +2671,27 @@ for publicada, e fica registrado aqui desde já.
    quantas a nota da figura fica acima dela. Regra para a parte 3c: imagens e notas
    dividem uma lista só se a imagem certa ficar entre as 3 primeiras em pelo menos
    14 das 16 perguntas; senão, a busca mostra as figuras numa faixa própria.
+   *Parte 3b, o resultado da medida (15/12/2026, PR 149):* a imagem certa ficou entre
+   as 3 primeiras em 15 das 16 perguntas, acima da regra de 14. Imagens e notas
+   dividem uma lista só.
+   *Parte 3c, imagens na busca por sentido (v0.10.10):* a janela "Busca por sentido"
+   ganha, com o EmbeddingGemma 2, a seção "Imagens das notas": o leitor de imagens (o
+   projetor `mmproj-embeddinggemma-2-Q8_0.gguf`, do mesmo commit do modelo de texto,
+   554.821.056 bytes) é baixado à parte, conferido pelo SHA-256 fixado a cada vez que
+   o modelo carrega, e o servidor local passa a começar com `--mmproj`. Desligar as
+   imagens, ou apagar o leitor, reinicia o servidor sem ele; o modelo de texto fica.
+   Um leitor que falha na conferência fica de fora e a busca segue só com o texto,
+   com o aviso na janela. O indexador lê as imagens depois das notas e antes dos PDFs,
+   duas por vez e cada uma sozinha num pedido; o servidor recebe só a cópia limpa da
+   imagem (passada de novo por `qn_imagem::sanitize`) em base64, num endereço `data:`
+   sem prefixo, nunca um endereço na internet, e o pedido é apagado da memória
+   (`Zeroizing`) depois de enviado. Uma imagem em que o modelo falha fica de lado até
+   a próxima abertura do app, para não segurar os PDFs. Os vetores ficam na tabela
+   `image_vectors` do cofre (migração 19), um por imagem e por modelo, e somem com a
+   imagem; nada muda no Sync. Na busca, a imagem compete com as passagens da sua nota:
+   vale a mais parecida com a pergunta, dentro da mesma janela de notas próximas, e a
+   nota achada pela imagem mostra a miniatura, o nome da imagem e "na imagem" na lista.
+   "Pergunte às notas" ainda não lê imagens.
 4. **Atalho global de ditado.** Um atalho do sistema (configurável, desligado de início)
    abre o ditado de qualquer lugar do computador e cola o texto no app em foco, ou numa
    nota de entrada se o foco for o próprio Quark Notes. O áudio segue a regra da fase

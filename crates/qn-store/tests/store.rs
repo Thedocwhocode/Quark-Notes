@@ -1,6 +1,11 @@
 use qn_crypto::Key32;
 use qn_store::*;
 
+/// The type of an attached PDF.
+const PDF: &str = "application/pdf";
+/// The type of an attached image.
+const PNG: &str = "image/png";
+
 fn note(id: &str, folder: Option<&str>, updated: i64) -> NoteRow {
     NoteRow {
         id: id.into(),
@@ -604,8 +609,8 @@ fn a_vault_from_before_keeps_its_passages_under_their_model() {
         s.chunk_text("n1", "e5", 0).unwrap().as_deref(),
         Some("pressão alta")
     );
-    assert!(s.pdf_semantic_pending("e5", 8).unwrap().is_empty());
-    assert_eq!(s.pdf_semantic_progress("gemma").unwrap(), (0, 1));
+    assert!(s.file_semantic_pending(PDF, "e5", 8).unwrap().is_empty());
+    assert_eq!(s.file_semantic_progress(PDF, "gemma").unwrap(), (0, 1));
     assert_eq!(
         s.pdf_chunk("a1", "e5", 0).unwrap(),
         Some((2, "O lactato subiu".into()))
@@ -844,10 +849,10 @@ fn pieces_go_up_once_and_a_received_file_waits_in_the_inbox_until_kept() {
 fn a_pdf_is_pending_until_indexed_and_its_words_are_found_with_their_page() {
     let mut s = mem_with_file(&[b"x"]);
     assert_eq!(
-        s.pdf_semantic_pending("m", 8).unwrap(),
+        s.file_semantic_pending(PDF, "m", 8).unwrap(),
         vec!["a1".to_string()]
     );
-    assert_eq!(s.pdf_semantic_progress("m").unwrap(), (0, 1));
+    assert_eq!(s.file_semantic_progress(PDF, "m").unwrap(), (0, 1));
 
     let chunks = vec![
         (1, "Introdução ao estudo".to_string(), vec![0u8; 4]),
@@ -858,11 +863,11 @@ fn a_pdf_is_pending_until_indexed_and_its_words_are_found_with_their_page() {
         ),
     ];
     assert!(s.save_pdf_chunks("a1", "m", &chunks).unwrap());
-    assert!(s.pdf_semantic_pending("m", 8).unwrap().is_empty());
-    assert_eq!(s.pdf_semantic_progress("m").unwrap(), (1, 1));
+    assert!(s.file_semantic_pending(PDF, "m", 8).unwrap().is_empty());
+    assert_eq!(s.file_semantic_progress(PDF, "m").unwrap(), (1, 1));
     // Another model starts over.
     assert_eq!(
-        s.pdf_semantic_pending("outro", 8).unwrap(),
+        s.file_semantic_pending(PDF, "outro", 8).unwrap(),
         vec!["a1".to_string()]
     );
 
@@ -938,12 +943,62 @@ fn a_pdf_in_the_trash_is_neither_pending_nor_found() {
     s.put_note(&gone).unwrap();
     s.put_attachment(&attachment("a1", "n1", "h1", None, 1), &[b"x".to_vec()])
         .unwrap();
-    assert!(s.pdf_semantic_pending("m", 8).unwrap().is_empty());
-    assert_eq!(s.pdf_semantic_progress("m").unwrap(), (0, 0));
+    assert!(s.file_semantic_pending(PDF, "m", 8).unwrap().is_empty());
+    assert_eq!(s.file_semantic_progress(PDF, "m").unwrap(), (0, 0));
     s.save_pdf_chunks("a1", "m", &[(1, "lactato".into(), vec![0u8; 4])])
         .unwrap();
     assert!(s.pdf_word_hits("lactato", 10).unwrap().is_empty());
-    assert_eq!(s.pdfs().unwrap(), vec![("a1".into(), "n1".into(), true)]);
+    assert_eq!(
+        s.files_of(PDF).unwrap(),
+        vec![("a1".into(), "n1".into(), true)]
+    );
+}
+
+/// Phase 20, deliverable 3c: an image is pending for a model until its
+/// vector is saved (or it is marked done with none), is kept apart from
+/// the PDFs, and its vector goes with it.
+#[test]
+fn an_image_is_pending_until_its_vector_is_saved_and_goes_with_its_note() {
+    let mut s = mem_with_file(&[b"x"]);
+    let mut img = attachment("i1", "n1", "hi1", None, 2);
+    img.mime = PNG.into();
+    s.put_attachment(&img, &[b"y".to_vec()]).unwrap();
+    let mut unreadable = attachment("i2", "n1", "hi2", None, 3);
+    unreadable.mime = PNG.into();
+    s.put_attachment(&unreadable, &[b"z".to_vec()]).unwrap();
+
+    assert_eq!(
+        s.file_semantic_pending(PNG, "m+img", 8).unwrap(),
+        vec!["i2".to_string(), "i1".to_string()],
+        "newest first, and only the images"
+    );
+    assert_eq!(s.file_semantic_progress(PNG, "m+img").unwrap(), (0, 2));
+    assert_eq!(s.file_semantic_progress(PDF, "m+img").unwrap(), (0, 1));
+
+    assert!(
+        s.save_image_vector("i1", "m+img", Some(&[1, 2, 3, 4]))
+            .unwrap()
+    );
+    assert!(s.save_image_vector("i2", "m+img", None).unwrap());
+    assert!(s.file_semantic_pending(PNG, "m+img", 8).unwrap().is_empty());
+    assert_eq!(s.file_semantic_progress(PNG, "m+img").unwrap(), (2, 2));
+    assert_eq!(
+        s.image_vectors("m+img").unwrap(),
+        vec![("i1".to_string(), vec![1, 2, 3, 4])],
+        "a picture that would not read is done with no vector"
+    );
+    // Saving again replaces the vector; another model starts over.
+    assert!(s.save_image_vector("i1", "m+img", Some(&[9])).unwrap());
+    assert_eq!(s.image_vectors("m+img").unwrap()[0].1, vec![9]);
+    assert!(s.image_vectors("outro").unwrap().is_empty());
+    assert_eq!(s.file_semantic_pending(PNG, "outro", 8).unwrap().len(), 2);
+    assert_eq!(s.files_of(PNG).unwrap().len(), 2);
+    // An image erased meanwhile is not saved.
+    assert!(!s.save_image_vector("gone", "m+img", Some(&[1])).unwrap());
+
+    s.purge_note("n1").unwrap();
+    assert!(s.image_vectors("m+img").unwrap().is_empty());
+    assert!(s.files_of(PNG).unwrap().is_empty());
 }
 
 #[test]

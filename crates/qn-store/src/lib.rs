@@ -2458,20 +2458,35 @@ impl Store {
 
     // ------------------------------------------------------- inside the PDFs
 
-    /// Up to `limit` PDFs, newest first, on notes outside the trash, that
+    /// Up to `limit` attached files of type `mime` (the PDFs, or since
+    /// phase 20 the images), newest first, on notes outside the trash, that
     /// `model` has not read yet.
-    pub fn pdf_semantic_pending(&self, model: &str, limit: u32) -> Result<Vec<String>> {
+    pub fn file_semantic_pending(
+        &self,
+        mime: &str,
+        model: &str,
+        limit: u32,
+    ) -> Result<Vec<String>> {
         let mut st = self.conn.prepare(concat!(
             "SELECT a.id FROM attachments a JOIN notes n ON n.id = a.note_id
              LEFT JOIN attachment_indexed s ON s.attachment_id = a.id AND s.model = ?1
-             WHERE a.mime = 'application/pdf' AND n.trashed_at IS NULL
+             WHERE a.mime = ?3 AND n.trashed_at IS NULL
                AND n.kind IN ",
             note_kinds!(),
             " AND s.model IS NULL
              ORDER BY a.created_at DESC, a.id LIMIT ?2"
         ))?;
-        let rows = st.query_map(params![model, limit], |r| r.get(0))?;
+        let rows = st.query_map(params![model, limit, mime], |r| r.get(0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Whether the vault still keeps attached file `attachment_id`.
+    fn attachment_exists(&self, attachment_id: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM attachments WHERE id = ?1)",
+            [attachment_id],
+            |r| r.get(0),
+        )?)
     }
 
     /// Replaces a PDF's passages for `model` (page, text, vector bytes) and
@@ -2485,12 +2500,7 @@ impl Store {
         chunks: &[(u32, String, Vec<u8>)],
     ) -> Result<bool> {
         self.transaction(|db| {
-            let exists: bool = db.conn.query_row(
-                "SELECT EXISTS (SELECT 1 FROM attachments WHERE id = ?1)",
-                [attachment_id],
-                |r| r.get(0),
-            )?;
-            if !exists {
+            if !db.attachment_exists(attachment_id)? {
                 return Ok(false);
             }
             db.conn.execute(
@@ -2545,17 +2555,17 @@ impl Store {
             .optional()?)
     }
 
-    /// Every PDF the vault keeps, as (file id, note id, whether the note
-    /// is in the trash).
-    pub fn pdfs(&self) -> Result<Vec<(String, String, bool)>> {
+    /// Every attached file of type `mime` the vault keeps (the PDFs, or
+    /// the images), as (file id, note id, whether the note is in the trash).
+    pub fn files_of(&self, mime: &str) -> Result<Vec<(String, String, bool)>> {
         let mut st = self.conn.prepare(concat!(
             "SELECT a.id, a.note_id, n.trashed_at IS NOT NULL OR n.kind NOT IN ",
             note_kinds!(),
             "
              FROM attachments a JOIN notes n ON n.id = a.note_id
-             WHERE a.mime = 'application/pdf'"
+             WHERE a.mime = ?1"
         ))?;
-        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        let rows = st.query_map([mime], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -2599,20 +2609,65 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// (PDFs indexed by `model`, PDFs that should be), trash excluded.
-    pub fn pdf_semantic_progress(&self, model: &str) -> Result<(u64, u64)> {
+    /// (files of type `mime` indexed by `model`, files that should be),
+    /// trash excluded.
+    pub fn file_semantic_progress(&self, mime: &str, model: &str) -> Result<(u64, u64)> {
         Ok(self.conn.query_row(
             concat!(
                 "SELECT COALESCE(SUM(s.model IS NOT NULL), 0), COUNT(*)
              FROM attachments a JOIN notes n ON n.id = a.note_id
              LEFT JOIN attachment_indexed s ON s.attachment_id = a.id AND s.model = ?1
-             WHERE a.mime = 'application/pdf' AND n.trashed_at IS NULL
+             WHERE a.mime = ?2 AND n.trashed_at IS NULL
                AND n.kind IN ",
                 note_kinds!()
             ),
-            [model],
+            params![model, mime],
             |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64)),
         )?)
+    }
+
+    // ------------------------------------------------ the images, by meaning
+
+    /// Stores the vector `model` made of image `attachment_id`, or none
+    /// for a picture that would not read, and marks the image done for
+    /// that model either way, so the indexer goes on to the next one.
+    /// Returns false, changing nothing, when the image was erased meanwhile.
+    pub fn save_image_vector(
+        &mut self,
+        attachment_id: &str,
+        model: &str,
+        vec: Option<&[u8]>,
+    ) -> Result<bool> {
+        self.transaction(|db| {
+            if !db.attachment_exists(attachment_id)? {
+                return Ok(false);
+            }
+            db.conn.execute(
+                "DELETE FROM image_vectors WHERE attachment_id = ?1 AND model = ?2",
+                params![attachment_id, model],
+            )?;
+            if let Some(vec) = vec {
+                db.conn.execute(
+                    "INSERT INTO image_vectors (attachment_id, model, vec) VALUES (?1, ?2, ?3)",
+                    params![attachment_id, model, vec],
+                )?;
+            }
+            db.conn.execute(
+                "INSERT OR IGNORE INTO attachment_indexed (attachment_id, model) VALUES (?1, ?2)",
+                params![attachment_id, model],
+            )?;
+            Ok(true)
+        })
+    }
+
+    /// Every image vector made by `model`, as (image id, vector bytes).
+    /// Trashed notes are filtered out by the caller.
+    pub fn image_vectors(&self, model: &str) -> Result<Vec<(String, Vec<u8>)>> {
+        let mut st = self
+            .conn
+            .prepare("SELECT attachment_id, vec FROM image_vectors WHERE model = ?1")?;
+        let rows = st.query_map([model], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// How many PDF passages the word index holds, for tests that check an

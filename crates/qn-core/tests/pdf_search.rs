@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{fresh, note, pdf};
+use common::{fresh, index_notes, note, pdf};
 use qn_core::*;
 use qn_semantic::{Embedder, HashEmbedder};
 
@@ -24,7 +24,7 @@ fn index_pdfs(ws: &mut Workspace, e: &HashEmbedder) {
         }
         for id in ids {
             let passages = ws
-                .pdf_for_index(&id)
+                .attachment_for_index(&id)
                 .unwrap()
                 .map(|b| pdf_passages(&b).expect("read in process"))
                 .unwrap_or_default();
@@ -35,13 +35,6 @@ fn index_pdfs(ws: &mut Workspace, e: &HashEmbedder) {
                     .unwrap()
             );
         }
-    }
-}
-
-fn index_notes(ws: &mut Workspace, e: &HashEmbedder) {
-    for job in ws.semantic_jobs(e.model_id(), 64).unwrap() {
-        let v = e.embed_passages(&job.chunks).unwrap();
-        ws.semantic_save(e.model_id(), &job, v).unwrap();
     }
 }
 
@@ -110,11 +103,7 @@ fn a_pdf_is_found_by_meaning_and_the_search_bar_shows_its_page() {
     let q_text = "cardiologia fibrilar";
     assert!(ws.search_pdfs(q_text, None, 10).unwrap().is_empty());
     let q = e.embed_query(q_text).unwrap();
-    let qv = QueryVector {
-        model: e.model_id(),
-        vector: &q,
-        window: e.score_window(),
-    };
+    let qv = QueryVector::of(&e, &q);
     let hits = ws.search_pdfs(q_text, Some(qv), 10).unwrap();
     assert_eq!(hits[0].note_id, n);
     assert_eq!(hits[0].page, 2);
@@ -123,11 +112,7 @@ fn a_pdf_is_found_by_meaning_and_the_search_bar_shows_its_page() {
     // A word only the PDF holds brings the note to the search bar, with
     // the PDF's passage and its page.
     let q = e.embed_query("cardiologistas").unwrap();
-    let qv = QueryVector {
-        model: e.model_id(),
-        vector: &q,
-        window: e.score_window(),
-    };
+    let qv = QueryVector::of(&e, &q);
     let found = ws.search_hybrid("cardiologistas", Some(qv)).unwrap();
     let hit = found.iter().find(|h| h.note.id == n).expect("the note");
     assert_eq!(hit.page, Some(2));
@@ -137,11 +122,7 @@ fn a_pdf_is_found_by_meaning_and_the_search_bar_shows_its_page() {
 
     // The note's own words come first, with no page.
     let q = e.embed_query("casa").unwrap();
-    let qv = QueryVector {
-        model: e.model_id(),
-        vector: &q,
-        window: e.score_window(),
-    };
+    let qv = QueryVector::of(&e, &q);
     let found = ws.search_hybrid("casa", Some(qv)).unwrap();
     let hit = found.iter().find(|h| h.note.id == n).expect("the note");
     assert_eq!(hit.page, None);
@@ -155,11 +136,7 @@ fn a_pdf_in_the_trash_or_removed_is_not_found_and_comes_back_with_its_note() {
     let a = attach(&mut ws, &n, &pdf(&[PAGE_2]));
     index_pdfs(&mut ws, &e);
     let q = e.embed_query("lactato").unwrap();
-    let qv = || QueryVector {
-        model: e.model_id(),
-        vector: &q,
-        window: e.score_window(),
-    };
+    let qv = || QueryVector::of(&e, &q);
     // The vectors are now in memory, so what follows checks the copy kept
     // there as well as the vault.
     assert_eq!(ws.search_pdfs("lactato", Some(qv()), 10).unwrap().len(), 1);
@@ -211,5 +188,5 @@ fn saving_needs_one_vector_per_passage_and_an_erased_file_is_not_saved() {
         !ws.pdf_semantic_save(e.model_id(), &a, &passages, v)
             .unwrap()
     );
-    assert_eq!(ws.pdf_for_index(&a).unwrap(), None);
+    assert_eq!(ws.attachment_for_index(&a).unwrap(), None);
 }

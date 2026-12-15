@@ -141,6 +141,8 @@ impl Workspace {
             model,
             vector,
             window,
+            // The answers cite text: pictures are not read for them.
+            images: _,
         }) = meaning
         {
             // A note edited since it was indexed keeps its old passages

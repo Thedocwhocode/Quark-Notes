@@ -77,6 +77,27 @@ pub const EMBEDDING_GEMMA_2: ModelSpec = ModelSpec {
     }],
 };
 
+/// EmbeddingGemma 2's projector: the encoder that reads images into the
+/// same space as the text (phase 20, deliverable 3c). It comes from the
+/// same commit as the text model and is optional: about 555 MB more on
+/// disk and 0.6 GB more memory while the server runs, so the person asks
+/// for it apart. Its vectors are stored under their own model id, so a
+/// projector changed later re-indexes the images and leaves the text alone.
+/// The multimodal path test of phase 20 (deliverable 3a, run 49592578117)
+/// put the right image among the first three for 15 of 16 questions.
+pub const EMBEDDING_GEMMA_2_IMAGES: ModelSpec = ModelSpec {
+    id: "embeddinggemma-2-q8_0@6ea3e3a309d1+mmproj-q8_0",
+    repo: EMBEDDING_GEMMA_2.repo,
+    revision: EMBEDDING_GEMMA_2.revision,
+    license: EMBEDDING_GEMMA_2.license,
+    dim: EMBEDDING_GEMMA_2.dim,
+    files: &[ModelFile {
+        name: "mmproj-embeddinggemma-2-Q8_0.gguf",
+        sha256: "0531309472a6bc6f4b146c3736eee7795ec9db1903c25490d3c937490cef6dd8",
+        bytes: 554821056,
+    }],
+};
+
 impl ModelSpec {
     /// Where one of the model's files is downloaded from: its repository at a fixed
     /// revision on Hugging Face.
@@ -207,6 +228,19 @@ mod tests {
                 "https://huggingface.co/intfloat/multilingual-e5-small/resolve/{}/model.safetensors",
                 E5_SMALL.revision
             )
+        );
+    }
+
+    #[test]
+    fn the_projector_comes_from_the_text_models_commit_under_its_own_id() {
+        let (text, images) = (EMBEDDING_GEMMA_2, EMBEDDING_GEMMA_2_IMAGES);
+        assert_eq!((images.repo, images.revision), (text.repo, text.revision));
+        assert_eq!(images.dim, text.dim, "one space for text and images");
+        assert_ne!(images.id, text.id, "image vectors are stored apart");
+        assert!(images.id.starts_with(text.id));
+        assert_ne!(
+            images.files[0].name, text.files[0].name,
+            "one folder, two files"
         );
     }
 

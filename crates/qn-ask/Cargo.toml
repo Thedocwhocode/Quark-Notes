@@ -30,6 +30,10 @@ qn-core.workspace = true
 qn-cite = { path = "../qn-cite" }
 # The Embedder trait, for EmbeddingGemma 2 served by llama-server.
 qn-semantic = { path = "../qn-semantic" }
+# Images read strictly and written again before they reach the embedding
+# server, and sent inside the request as base64 (phase 20, deliverable 3c).
+qn-imagem = { path = "../qn-imagem" }
+base64.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 serde.workspace = true

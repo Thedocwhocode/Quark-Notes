@@ -11,6 +11,12 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.10.10: search finds notes by their images
+
+- **Search finds notes by their images.** With EmbeddingGemma 2, the "Search by meaning" window gains an **Images in notes** section. Once you download the image reader (555 MB, about 0.6 GB more memory), searching for "bar chart" finds the note with that chart attached, even if the note's text never mentions it. In the results, the note shows the image's thumbnail, its name and "in the image". Like a librarian who, besides reading the titles, looks at the figures in the books.
+- **Everything stays on your computer.** The reader runs in the same local server as the text model and gets only the clean copy of the image, never an internet address. What it makes stays inside the encrypted vault and goes away when the image is deleted. Nothing changes in Sync.
+- **On and off.** You can turn image reading off or delete the reader without losing the text model. A reader that fails its check is left out and search goes on with text only, with a notice in the window.
+
 ### v0.10.9: images attached to notes
 
 - **Images attached to notes.** Text notes gain an **Attach image** button, next to "Attach PDF". It takes photos and figures in PNG, JPEG, WebP, GIF, BMP, AVIF and HEIC (HEIC where your system can open it). The attachment list shows a thumbnail of each image, and "Save a copy" writes a `.png` file to your Downloads folder. This is the first step towards search finding figures by meaning, which comes in the next part.
