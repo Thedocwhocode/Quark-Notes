@@ -9,6 +9,22 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.10.6] - 2026-12-15
+
+### Em linguagem simples
+
+#### Corrigido
+
+- **"Pergunte às notas" achava menos notas pelas palavras da pergunta.** Para separar as notas que respondem a uma pergunta, o app procura de dois jeitos: pelo sentido e pelas palavras. A busca pelas palavras exigia que a nota tivesse todas as palavras da pergunta, como a barra de busca faz; numa pergunta inteira isso quase nunca acontece. "Quantos ovos vão na massa do bolo?" traz "quantos" e "massa", que a receita não usa, e por isso a receita não aparecia por esse caminho, só quando a busca pelo sentido a achava. Agora basta a nota ter algumas das palavras de três letras ou mais, e vêm primeiro as que têm mais delas (e as mais raras). A barra de busca continua exigindo todas. É o bibliotecário que antes só entregava o livro se ele tivesse cada palavra que você disse; agora ele traz os livros que têm "ovos" e "bolo" e põe por cima o que tem os dois.
+- **O trecho certo também sem acento.** Uma pergunta com "cafe" já achava a nota com "café" (o índice lê as palavras sem acento), mas na hora de escolher o trecho dessa nota para o modelo ler o app comparava com acento e podia mandar um trecho qualquer dela. Agora o trecho escolhido é o que tem a palavra, com ou sem acento.
+- **A barra de busca põe primeiro a nota cujo título tem a palavra.** O título devia pesar quatro vezes o corpo do texto na ordem dos resultados, mas os pesos estavam na coluna errada e o título pesava o mesmo que o corpo. Agora, buscando "cardiologia", a nota chamada "Cardiologia" vem antes de uma que só repete a palavra no meio do texto.
+
+### Corrigido
+
+- `crates/qn-store/src/lib.rs`: `fts_query` virou `fts_terms` (um termo FTS5 por palavra, com o número de letras) mais `fts_query` (todas as palavras, `AND`, a barra de busca) e `fts_any` (as palavras de três letras ou mais, cada uma uma vez, `OR`). `Store::search_question` usa `fts_any`; `Store::search` e ela dividem o mesmo SQL em `search_fts`. As letras de um termo contam só letras e dígitos: um acento digitado como marca à parte (`pe\u{301}`) fica no termo, mas não conta, e "pé" tem duas letras nas duas grafias. `Workspace::ask_passages` (`crates/qn-core/src/ask.rs`) passa a usar `search_question`. Testes: `a_question_asks_for_any_word_the_search_bar_for_all` (qn-store) e `a_question_finds_its_note_by_words_it_does_not_all_share` (`crates/qn-core/tests/ask.rs`), que falha com a busca antiga. Na medição da fase 20 as perguntas 6 e 7 da avaliação erravam nos três modelos por isso.
+- `crates/qn-core/src/ask.rs`: `terms` e `overlap` comparam sem acento, com `qn_planner::plain` (agora público), como o índice (`unicode61 remove_diacritics 2`); teste `the_passage_is_picked_by_the_question_words_accents_aside`.
+- `crates/qn-store/src/lib.rs`: o `bm25` da busca era `bm25(notes_fts, 4.0, 1.0)`, mas o bm25 recebe um peso por coluna na ordem da tabela, e a primeira é `note_id` (não indexada): o peso 4 caía nela e o título pesava 1. Agora `bm25(notes_fts, 0.0, 4.0, 1.0)`; teste `a_title_with_the_word_ranks_above_a_body_that_repeats_it`, que falha com os pesos antigos.
+
 ## [v0.10.5] - 2026-12-15
 
 ### Em linguagem simples

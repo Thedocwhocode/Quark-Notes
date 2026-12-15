@@ -2375,9 +2375,24 @@ impl Store {
     }
 
     /// Full-text search over titles and bodies (inside the encrypted file).
-    /// Each word is matched as a prefix, so typing "quar" finds "quark".
+    /// Each word is matched as a prefix, so typing "quar" finds "quark",
+    /// and a note must hold every word.
     pub fn search(&self, query: &str, limit: u32) -> Result<Vec<(String, String)>> {
-        let fts = fts_query(query);
+        self.search_fts(&fts_query(query), limit)
+    }
+
+    /// The word lookup behind "Pergunte às notas": like [`Store::search`],
+    /// but a note needs only some of the question's words (three letters
+    /// or more), and the notes that hold more of them come first.
+    pub fn search_question(&self, question: &str, limit: u32) -> Result<Vec<(String, String)>> {
+        self.search_fts(&fts_any(question), limit)
+    }
+
+    /// One FTS5 expression over titles and bodies, best first by bm25 (the
+    /// title weighs four times the body), notes outside the trash only.
+    /// bm25 takes one weight per column in the table's order, `note_id`
+    /// (not indexed, so its weight is never used) first.
+    fn search_fts(&self, fts: &str, limit: u32) -> Result<Vec<(String, String)>> {
         if fts.is_empty() {
             return Ok(Vec::new());
         }
@@ -2387,7 +2402,7 @@ impl Store {
              WHERE notes_fts MATCH ?1 AND n.trashed_at IS NULL AND n.kind IN ",
             note_kinds!(),
             "
-             ORDER BY bm25(notes_fts, 4.0, 1.0) LIMIT ?2"
+             ORDER BY bm25(notes_fts, 0.0, 4.0, 1.0) LIMIT ?2"
         ))?;
         let rows = st.query_map(params![fts, limit], |r| Ok((r.get(0)?, marked(r.get(1)?))))?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
@@ -2742,14 +2757,16 @@ fn note_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<NoteRow> {
     })
 }
 
-/// A typed query as FTS5 words: each word kept to its letters and digits
-/// and matched as a prefix, so typing "quar" finds "quark".
-fn fts_query(query: &str) -> String {
+/// A typed query as FTS5 terms, one per word: each word kept to its
+/// letters and digits and matched as a prefix, so typing "quar" finds
+/// "quark".
+fn fts_terms(query: &str) -> impl Iterator<Item = (usize, String)> + '_ {
     // A typed word with punctuation inside ("COVID-19", "IL-6") was
     // indexed as several tokens, so it becomes a phrase of them, the last
     // one a prefix: "covid 19"*. A PDF's word broken across two lines
     // ("follow-" then "up") was joined when it was read, so the parts run
-    // together are tried too: ("follow up"* OR "followup"*).
+    // together are tried too: ("follow up"* OR "followup"*). Each term
+    // comes with its letter count, for the caller that skips short words.
     query
         .split_whitespace()
         .map(|w| {
@@ -2758,13 +2775,44 @@ fn fts_query(query: &str) -> String {
                 .collect::<Vec<_>>()
         })
         .filter(|parts| !parts.is_empty())
-        .map(|parts| match parts.as_slice() {
-            [one] => format!("\"{one}\"*"),
-            _ => format!("(\"{}\"* OR \"{}\"*)", parts.join(" "), parts.concat()),
+        .map(|parts| {
+            // Letters and digits only: an accent typed as its own mark
+            // ("pe\u{301}") stays in the term but is not a letter, so "pé"
+            // counts two either way.
+            let letters = parts
+                .iter()
+                .flat_map(|p| p.chars())
+                .filter(|c| c.is_alphanumeric())
+                .count();
+            let term = match parts.as_slice() {
+                [one] => format!("\"{one}\"*"),
+                _ => format!("(\"{}\"* OR \"{}\"*)", parts.join(" "), parts.concat()),
+            };
+            (letters, term)
         })
+}
+
+/// What the search bar asks: every word must be in the note.
+fn fts_query(query: &str) -> String {
+    fts_terms(query)
+        .map(|(_, t)| t)
         .collect::<Vec<_>>()
         // FTS5 takes no bare space before a group in brackets.
         .join(" AND ")
+}
+
+/// What a question asks: any of its words of three letters or more, the
+/// notes that hold more of them (and rarer ones) ranked first by bm25. A
+/// question is a sentence, not a list of keywords: "Quantos ovos vão na
+/// massa do bolo?" names words ("quantos", "massa") the recipe never uses,
+/// so asking for all of them finds nothing.
+fn fts_any(query: &str) -> String {
+    let mut seen = HashSet::new();
+    fts_terms(query)
+        .filter(|(letters, t)| *letters >= 3 && seen.insert(t.to_lowercase()))
+        .map(|(_, t)| t)
+        .collect::<Vec<_>>()
+        .join(" OR ")
 }
 
 /// Whether the index's tokenizer (unicode61, remove_diacritics 2) keeps
@@ -2806,6 +2854,27 @@ fn marked(snippet: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A question keeps its words of three letters or more, each once,
+    /// any of them enough; the search bar still needs every word.
+    #[test]
+    fn a_question_asks_for_any_word_the_search_bar_for_all() {
+        assert_eq!(
+            fts_any("Quantos ovos vão na massa do bolo? Ovos!"),
+            r#""Quantos"* OR "ovos"* OR "vão"* OR "massa"* OR "bolo"*"#
+        );
+        assert_eq!(fts_any("e o a de"), "");
+        // "pé" two letters whether its accent is one character or two.
+        assert_eq!(fts_any("pé"), "");
+        assert_eq!(fts_any("pe\u{301}"), "");
+        assert_eq!(fts_any("café"), r#""café"*"#);
+        assert_eq!(fts_any("cafe\u{301}"), "\"cafe\u{301}\"*");
+        assert_eq!(
+            fts_any("IL-6 no sangue"),
+            r#"("IL 6"* OR "IL6"*) OR "sangue"*"#
+        );
+        assert_eq!(fts_query("ovos bolo"), r#""ovos"* AND "bolo"*"#);
+    }
 
     /// A start-up that failed is not kept: the next opening tries again
     /// and, once it works, it is kept and never tried again.

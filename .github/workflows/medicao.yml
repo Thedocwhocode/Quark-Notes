@@ -19,13 +19,15 @@ name: medicao
 # plan's GPU numbers come from a person's machine.
 #
 # Runs by hand (Actions > medicao > Run workflow) and on a PR that touches
-# the models, the evaluation or this measurement.
+# the models, the evaluation, the choice of passages the model reads
+# (crates/qn-core/src/ask.rs) or this measurement.
 on:
   workflow_dispatch:
   pull_request:
     paths:
       - crates/qn-ask/src/model.rs
       - crates/qn-ask/src/sidecar.rs
+      - crates/qn-core/src/ask.rs
       - crates/qn-ask/tests/avaliacao.rs
       - crates/qn-ask/tests/avaliacao/**
       - scripts/medir-modelo.sh

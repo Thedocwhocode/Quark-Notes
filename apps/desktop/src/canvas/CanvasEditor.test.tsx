@@ -414,7 +414,9 @@ describe("CanvasEditor", () => {
     dropNote(board, GONE);
     const cards = await screen.findByShadowRole("list", { name: "Cartões de notas" });
     expect(await within(cards).findByShadowRole("button", { name: "Abrir: Nota que você não tem" })).toBeTruthy();
-    expect(texts[GONE]).toEqual({ title: "Nota que você não tem", tag: "", body: "", missing: true });
+    // The list and the text the board draws in the card are written by
+    // separate effects, so the card's text is awaited like the others.
+    await waitFor(() => expect(texts[GONE]).toEqual({ title: "Nota que você não tem", tag: "", body: "", missing: true }));
     const reads = api.noteLinkTitles.mock.calls.length;
     synced(1);
     await waitFor(() => expect(api.noteLinkTitles.mock.calls.length).toBe(reads + 1));

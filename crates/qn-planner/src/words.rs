@@ -160,8 +160,10 @@ fn closing_quote(c: char) -> Option<char> {
 }
 
 /// Só sem acento e em minúsculas, nada mais: para comparar nomes que o
-/// usuário escolheu (#segunda-feira/compras continua segunda-feira).
-pub(crate) fn plain(s: &str) -> String {
+/// usuário escolheu (#segunda-feira/compras continua segunda-feira), e,
+/// fora daqui, as palavras de uma pergunta com as de uma nota como o índice
+/// de palavras as compara (sem acento).
+pub fn plain(s: &str) -> String {
     s.nfd()
         .filter(|c| !is_combining_mark(*c))
         .flat_map(char::to_lowercase)

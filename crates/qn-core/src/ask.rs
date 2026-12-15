@@ -13,6 +13,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use qn_planner::plain;
 use qn_semantic::{chunk, fusion, knn};
 use serde::Serialize;
 
@@ -40,20 +41,21 @@ pub struct Passage {
     pub text: String,
 }
 
-/// The query's words worth matching: lower case, three letters or more.
+/// The query's words worth matching: lower case and without accents, as
+/// the word index reads them ("cafe" finds "café"), three letters or more.
 fn terms(query: &str) -> Vec<String> {
     let mut seen = HashSet::new();
-    query
+    plain(query)
         .split(|c: char| !c.is_alphanumeric())
-        .map(str::to_lowercase)
-        .filter(|w| w.chars().count() >= 3 && seen.insert(w.clone()))
+        .filter(|w| w.chars().count() >= 3 && seen.insert(w.to_string()))
+        .map(str::to_owned)
         .collect()
 }
 
-/// How many of `terms` the passage contains.
+/// How many of `terms` the passage contains, accents aside as in [`terms`].
 fn overlap(passage: &str, terms: &[String]) -> usize {
-    let lower = passage.to_lowercase();
-    terms.iter().filter(|t| lower.contains(t.as_str())).count()
+    let folded = plain(passage);
+    terms.iter().filter(|t| folded.contains(t.as_str())).count()
 }
 
 /// The map key of one passage: note id and passage number, joined by a
@@ -95,11 +97,12 @@ impl Workspace {
         // Passage text by key, filled by whichever ranking found it first.
         let mut texts: HashMap<String, (String, u32, String)> = HashMap::new();
 
-        // By words: the notes FTS5 ranks best, each with the passage that
-        // holds the most of the question's words.
+        // By words: the notes FTS5 ranks best for any of the question's
+        // words (a whole question rarely shares every word with its note),
+        // each with the passage that holds the most of them.
         let words: Vec<String> = self
             .store
-            .search(question, CANDIDATES as u32)?
+            .search_question(question, CANDIDATES as u32)?
             .into_iter()
             .map(|(id, _)| id)
             .filter(|id| !trashed.contains(id))

@@ -91,6 +91,64 @@ fn trash_is_never_read_and_one_note_cannot_fill_every_slot() {
 }
 
 #[test]
+fn a_question_finds_its_note_by_words_it_does_not_all_share() {
+    // A question is a sentence: "quantos" and "massa" are in no note, yet
+    // the recipe holds "ovos" and "bolo" and must come first by words
+    // alone, ahead of the shopping list that holds only "ovos".
+    let (_d, mut ws) = fresh();
+    let cake = note(
+        &mut ws,
+        "Receita de bolo de cenoura\nBater 3 cenouras e 4 ovos.",
+    );
+    let list = note(&mut ws, "Lista do mercado\nArroz, feijão e ovos.");
+    note(&mut ws, "Viagem\nVoo para Lisboa às 9h.");
+    let p = ws
+        .ask_passages("Quantos ovos vão na massa do bolo?", None)
+        .unwrap();
+    assert_eq!(p[0].note_id, cake, "{p:?}");
+    assert!(p.iter().any(|x| x.note_id == list));
+    assert_eq!(p.len(), 2, "the trip shares no word: {p:?}");
+    // Words of one or two letters alone match nothing.
+    assert!(ws.ask_passages("e o a de", None).unwrap().is_empty());
+}
+
+#[test]
+fn the_passage_is_picked_by_the_question_words_accents_aside() {
+    // "cafe" without the accent finds the note through the index, which
+    // reads words without accents; the passage taken must be the one with
+    // "café", not the first one.
+    let (_d, mut ws) = fresh();
+    let filler: Vec<String> = (0..400).map(|i| format!("palavra{i}")).collect();
+    let text = format!(
+        "Registro\n{} O café aberto fica na esquina. {}",
+        filler[..150].join(" "),
+        filler[150..].join(" ")
+    );
+    let id = note(&mut ws, &text);
+    let p = ws.ask_passages("onde tomo cafe", None).unwrap();
+    assert_eq!(p.len(), 1, "{p:?}");
+    assert_eq!(p[0].note_id, id);
+    assert!(p[0].text.contains("café aberto"), "{p:?}");
+}
+
+#[test]
+fn a_title_with_the_word_ranks_above_a_body_that_repeats_it() {
+    // The title weighs four times the body in the word ranking.
+    let (_d, mut ws) = fresh();
+    let body = note(
+        &mut ws,
+        "Plantão de sexta\nCardiologia cedo, cardiologia à tarde e cardiologia à noite, com outras anotações do plantão.",
+    );
+    let titled = note(
+        &mut ws,
+        "Cardiologia\nAnotações gerais do plantão de sexta, com outras coisas da semana e da equipe toda.",
+    );
+    let hits = ws.search("cardiologia").unwrap();
+    let order: Vec<&str> = hits.iter().map(|h| h.note.id.as_str()).collect();
+    assert_eq!(order, [titled.as_str(), body.as_str()]);
+}
+
+#[test]
 fn nothing_relevant_gives_no_passages() {
     let (_d, mut ws) = fresh();
     note(&mut ws, "Bolo\nReceita de bolo");
