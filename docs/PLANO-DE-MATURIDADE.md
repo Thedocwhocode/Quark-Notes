@@ -2540,7 +2540,9 @@ for publicada, e fica registrado aqui desde já.
    *Feito na v0.10.7 (parte 1b, 15/12/2026):* a medição rodou de novo depois da
    v0.10.6, que corrigiu a busca por palavras das perguntas (as perguntas 6 e 7 erravam
    nos três modelos por causa dela). No executor do GitHub (4 núcleos, 16 GB, só CPU),
-   50 perguntas sem rede:
+   50 perguntas sem rede. "Acerto" aqui é o que o job `perguntas` confere: citar a
+   nota esperada ou, nas perguntas cuja resposta não está nas notas, dizer que não achou.
+   O texto da resposta não é corrigido.
 
    | Modelo | Acertos | Média por pergunta | Carga | Leitura | Escrita | Memória do servidor |
    |---|---|---|---|---|---|---|
@@ -2554,7 +2556,9 @@ for publicada, e fica registrado aqui desde já.
    Qwen3-4B e o Qwen3-8B continuam no catálogo, escolhidos à mão; quem já usa um deles
    continua com ele. A sugestão sai de uma lista à parte (`SUGGESTED` em
    `crates/qn-ask/src/model.rs`): Qwen3 1.7B abaixo de 8 GB, E2B de 8 a 16 GB, E4B de
-   16 GB em diante. Com 50 perguntas a diferença de qualidade é de uma resposta só; o
+   16 GB em diante. Os limites toleram um oitavo a menos (`LlmModel::fits`), porque o
+   sistema mostra menos memória que a vendida: o E2B vale a partir de 7 GiB à vista e o
+   E4B a partir de 14 GiB. Com 50 perguntas a diferença de qualidade é de uma resposta só; o
    que pesou foi não perder em nenhum número. A GPU fica para uma máquina do autor.
 2. **EmbeddingGemma 2 para texto.** O modelo de busca passa a ser escolhido entre
    `multilingual-e5-small` (leve, o atual) e EmbeddingGemma 2 (padrão quando a máquina

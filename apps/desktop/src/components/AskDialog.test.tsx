@@ -110,6 +110,20 @@ describe("ask dialog", () => {
     expect(screen.queryByShadowLabelText("Sua pergunta")).toBeNull();
   });
 
+  it("does not call a model slow when Rust says it fits, though the memory shown is below its minimum", async () => {
+    // A 16 GB laptop shows about 14 GiB. Comparing ram with min_ram here
+    // would warn on the 16 GB model; the backend's fits says it is fine.
+    show({
+      ...base,
+      ram: 14 * GiB,
+      models: models.map((m) => ({ ...m, fits: true })),
+      recommended: "qwen3-8b",
+    });
+    const row = await screen.findByShadowRole("group", { name: "Completo" });
+    expect(within(row).getByShadowText("Recomendado")).toBeTruthy();
+    expect(within(row).queryByShadowText(/deve ficar lento/)).toBeNull();
+  });
+
   it("shows the download and lets it be cancelled", async () => {
     const askCancelDownload = vi.fn().mockResolvedValue(undefined);
     show({ ...base, downloading: ["qwen3-4b", 1_000_000_000, 2_497_280_256] }, { askCancelDownload });

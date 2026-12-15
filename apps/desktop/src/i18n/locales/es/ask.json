@@ -45,11 +45,11 @@
   "model_qwen3_1_7b_q8_0_label": "Mínimo",
   "model_qwen3_1_7b_q8_0_note": "Qwen3 1.7B. Para computadoras con poca memoria. Responde bien a preguntas directas.",
   "model_gemma_4_e2b_q4_0_label": "Ligero",
-  "model_gemma_4_e2b_q4_0_note": "Gemma 4 E2B. Para 8 GB de memoria: acertó las 50 preguntas de la prueba, tres veces más rápido que el Qwen3 4B.",
+  "model_gemma_4_e2b_q4_0_note": "Gemma 4 E2B. Para 8 GB de memoria: encontró la fuente correcta en las 50 preguntas de la prueba, tres veces más rápido que el Qwen3 4B.",
   "model_qwen3_4b_q4_k_m_label": "Qwen3 4B",
   "model_qwen3_4b_q4_k_m_note": "Qwen3 4B. La sugerencia anterior para 8 GB; en la prueba, más lento que el Ligero y con un error más.",
   "model_gemma_4_e4b_q4_0_label": "Predeterminado",
-  "model_gemma_4_e4b_q4_0_note": "Gemma 4 E4B. El predeterminado para 16 GB o más: acertó las 50 preguntas de la prueba.",
+  "model_gemma_4_e4b_q4_0_note": "Gemma 4 E4B. El predeterminado para 16 GB o más: encontró la fuente correcta en las 50 preguntas de la prueba.",
   "model_qwen3_8b_q4_k_m_label": "Completo",
   "model_qwen3_8b_q4_k_m_note": "Qwen3 8B. Para 16 GB o más: el más grande y pesado de la lista."
 }
