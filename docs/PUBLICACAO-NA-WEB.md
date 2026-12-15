@@ -38,23 +38,35 @@ os testes da entrega correspondente vão conferir:
    DOIs, modelos de capa). A página nasce do HTML que o motor Quarkdown já devolve
    (`Rendered.html` e `Rendered.css`, em `crates/qn-engine-client/src/lib.rs`), não do
    documento Loro.
-2. **Links para fora da seleção viram texto.** Um link `[[qn:uuid]]` da fase 18 para uma
-   nota que não foi exportada vira o texto que você escreveu no link, sem endereço e sem
-   o título da nota de destino. Sem essa regra, publicar uma nota revelaria o título de
-   cada nota privada citada nela, porque o painel de referências mostra esses títulos.
-   Links entre notas exportadas juntas viram links entre páginas.
-3. **HTML limpo e sem script.** A página passa pelo mesmo DOMPurify que já limpa a
-   prévia (`sanitize` em `apps/desktop/src/preview/Preview.tsx`). A matemática sai
-   pronta do KaTeX, já em HTML e CSS, e os diagramas Mermaid saem como SVG limpo; assim a
-   página não precisa rodar nenhum script para ser lida. Cada página leva uma política
-   de conteúdo própria, em `<meta http-equiv="Content-Security-Policy">`, que proíbe
-   scripts, formulários e conexões, e permite só imagens, estilos e fontes da própria
-   pasta.
-4. **Anexos limpos.** Imagens e PDFs entram só se a nota os mostra. Um PDF entra pela
-   cópia limpa que o processo isolado da fase 14 já faz (`qn_leitor::clean_pdf`). Para
-   imagens o app ainda não tem limpeza: a entrega 2 acrescenta, dentro do mesmo processo
-   isolado (a fase 14 manda ler formato de arquivo só ali), a retirada dos blocos de
-   metadados de JPEG e PNG, onde ficam a câmera, a data e o GPS da foto. O nome do arquivo
+2. **Links para fora da seleção viram um texto fixo.** Um link da fase 18 guarda só o id
+   da nota (`[[qn:uuid]]`, em `crates/qn-core/src/links.rs`), sem rótulo escrito por
+   você. Por isso, um link para uma nota que não foi exportada vira o texto fixo "uma nota
+   não publicada", sem o id, sem endereço e sem o título da nota de destino, como o app
+   já faz num aparelho que não tem a nota. Sem essa regra, publicar uma nota revelaria o
+   título de cada nota privada citada nela, porque a prévia mostra esses títulos. Links
+   entre notas exportadas juntas viram links entre páginas.
+3. **HTML limpo e sem script.** O texto da página passa pelo mesmo DOMPurify que já
+   limpa a prévia (`sanitize` em `apps/desktop/src/preview/Preview.tsx`). A matemática sai
+   pronta do KaTeX, já em HTML e CSS. Aquele `sanitize` usa só o perfil de HTML e
+   apagaria um SVG posto dentro da página; por isso cada diagrama Mermaid vira um arquivo
+   `.svg` à parte, limpo com o perfil de SVG do DOMPurify e mostrado por `<img>`. Um SVG
+   aberto por `<img>` é desenhado como imagem: o navegador não roda script nem carrega
+   nada de fora a partir dele. Assim a página não precisa rodar nenhum script para ser
+   lida. A página exportada (opção 1) e a página publicada sem senha (opção 2) levam uma
+   política de conteúdo própria, em `<meta http-equiv="Content-Security-Policy">`, que
+   proíbe scripts, formulários e conexões, e permite só imagens, estilos e fontes da
+   própria pasta. A página com senha da opção 2 é a única exceção: a política dela libera
+   um só script, o de abrir a página, pelo resumo (`'sha256-…'`) da versão publicada no
+   repositório, e nada mais.
+4. **Anexos limpos.** Imagens e PDFs entram só se a nota os mostra. Hoje o cofre só
+   aceita PDF como anexo, conferido pelo tamanho e pela assinatura do arquivo
+   (`check_pdf` em `crates/qn-core/src/attachment.rs`), e um PDF entra pela cópia limpa
+   que o processo isolado da fase 14 já faz (`qn_leitor::clean_pdf`). Isso não é uma
+   defesa geral contra executáveis e outros tipos. A entrega 2 acrescenta, dentro do
+   mesmo processo isolado (a fase 14 manda ler formato de arquivo só ali), a lista fechada
+   dos tipos que podem sair numa página (PDF, JPEG, PNG e o SVG dos diagramas), conferidos
+   pela assinatura do arquivo e não pelo nome, com limite de tamanho, e a retirada dos
+   blocos de metadados de JPEG e PNG, onde ficam a câmera, a data e o GPS da foto. O nome do arquivo
    na pasta é sorteado, para não levar o nome original do anexo, que no cofre fica
    cifrado no manifesto.
 5. **Publicar é um ato seu, nota por nota**, com um aviso claro na primeira vez: a cópia
@@ -82,6 +94,9 @@ nada para lugar nenhum.
   a pasta de destino.
 - *A pasta fica fora do cofre*, em claro, como já acontece com o PDF salvo em Downloads
   (achado 10 do modelo de ameaças). Apagar a nota para sempre não apaga a pasta.
+  Apagar a pasta no computador também não tira do ar a cópia que você já subiu para o
+  GitHub Pages ou outra hospedagem: para despublicar, é preciso apagar lá também. O aviso
+  da exportação diz isso.
 
 **Custo para nós:** zero de servidor. É trabalho de código no aparelho.
 
@@ -103,7 +118,9 @@ na seção [Publicação na web](MODELO-DE-AMEACAS.md#publicação-na-web-fase-1
   outro serviço, outro banco e outro domínio. A separação de domínio existe para que uma
   falha na vitrine (um XSS numa página publicada, um cookie roubado) não alcance a conta
   do Sync. O domínio das páginas não guarda sessão nenhuma.
-- **Quem lê uma página com senha no navegador.** A página vai cifrada e a chave viaja
+- **Quem lê uma página com senha no navegador.** O aparelho cifra cada arquivo da página
+  (HTML, CSS, imagens) antes de enviar, com uma chave sorteada para ela, e o serviço só
+  recebe e guarda a versão cifrada. A chave viaja
   depois do `#` do endereço, que o navegador não envia. Quem rouba o armazenamento do
   serviço não lê a página. Mas o script que abre a página no navegador é entregue pelo
   próprio serviço; um serviço comprometido pode trocá-lo por um que leia a chave e a
@@ -115,9 +132,11 @@ na seção [Publicação na web](MODELO-DE-AMEACAS.md#publicação-na-web-fase-1
   não a impede.
 - **Quem abusa da vitrine.** Spam, phishing, malware em anexo, conteúdo ilegal. Um
   domínio de vitrine que hospeda phishing acaba em listas de bloqueio dos navegadores, e
-  é mais um motivo para ele ser separado do domínio do app e do Sync. Os anexos passam
-  pela defesa da fase 14 (tipo conferido, sem executáveis, tamanho limitado); cada conta
-  tem limite de páginas e de espaço; e existe canal de denúncia com retirada.
+  é mais um motivo para ele ser separado do domínio do app e do Sync. O serviço confere
+  de novo a lista fechada de tipos da regra 4 em tudo o que recebe sem senha (o aparelho
+  pode ter sido adulterado), e o de uma página com senha, que ele não consegue ler, fica
+  limitado por tamanho e quantidade; cada conta tem limite de páginas e de espaço; e
+  existe canal de denúncia com retirada.
 
 **O que continua verdadeiro:** o teste de texto em claro do Sync continua sem achar nada
 de uma nota publicada, porque a página nunca passa pelo Sync.
@@ -126,8 +145,8 @@ de uma nota publicada, porque a página nunca passa pelo Sync.
 monitor), mais o trabalho de abuso e o jurídico, que é o que mais pesa. O número vem da
 medição descrita adiante.
 
-**Dependências do plano:** fase 0 (a VPS), fase 14 (a defesa contra anexo malicioso, já
-feita no aparelho; falta rodá-la no serviço) e a cobrança.
+**Dependências do plano:** fase 0 (a VPS), a conferência de tipos da regra 4 (feita no
+aparelho pela entrega 2; falta repeti-la no serviço) e a cobrança.
 
 ## Opção 3 · Site do cofre
 
@@ -151,16 +170,23 @@ vier, esta opção publica só quando você manda, nunca sozinha a cada edição
 | Precisa de servidor nosso | Não | Sim | Sim |
 | Atacantes novos | Nenhum além de quem lê | Operador do serviço, abuso | Os da opção 2, mais publicar sem querer |
 | Página com senha | Não (você escolhe a hospedagem) | Sim, com o limite do navegador | Sim, com o mesmo limite |
-| Despublicar | Você apaga a pasta | Apaga do armazenamento e da CDN | Idem |
+| Despublicar | Você apaga a pasta e a cópia na hospedagem | Apaga do armazenamento e da CDN | Idem |
 | Obrigações legais nossas | Nenhuma | Denúncia, retirada, registro | Idem, maiores |
 | Pode sair antes do deploy | Sim | Não | Não |
 
 ## Custo: como vai ser medido
 
-O plano pede o número medido, não estimado. A medição precisa da VPS da fase 0, que
-ainda não existe, então ela é feita junto com a fase 0, e este documento ganha a tabela
-com os números nesse dia. O método fica fixado aqui para que a medição não dependa de
-quem a faz:
+O plano pede o número medido, não estimado. Nenhuma das peças a medir existe hoje, e
+elas chegam em momentos diferentes, então a medição é feita em três etapas, cada uma
+quando o que ela mede existir, e este documento ganha os números a cada etapa:
+
+- **Depois da entrega 2** (exportar o site), no aparelho: o passo 1.
+- **Na fase 0**, com a VPS de pé: os passos 2 e 3, servindo as pastas exportadas como
+  arquivos estáticos na própria VPS, com o armazenamento e a CDN escolhidos lá.
+- **Antes da entrega 3**, com um protótipo do serviço de publicação na VPS: os passos 4 e
+  5. A entrega 3 só começa com esses números na mão.
+
+O método fica fixado aqui para que a medição não dependa de quem a faz:
 
 1. **Tamanho das páginas.** Exportar (opção 1) um conjunto de notas de verdade: 20 notas
    de texto curtas, 20 longas com matemática e tabelas, e 10 com imagens. Anotar o
@@ -170,8 +196,9 @@ quem a faz:
    no armazenamento de objetos escolhido para a VPS.
 3. **Tráfego.** Quantos bytes uma visita baixa (página mais imagens, com e sem a CDN
    aquecida) e quanto custam 10 000 visitas por mês no plano da CDN escolhida.
-4. **Processo.** Memória e CPU do serviço de publicação parado e sob 50 pedidos por
-   segundo, na própria VPS, para saber se ele cabe na máquina do Sync ou pede outra.
+4. **Processo.** Memória e CPU do protótipo do serviço de publicação parado e sob 50
+   pedidos por segundo, na própria VPS, para saber se ele cabe na máquina do Sync ou pede
+   outra.
 5. **Operação.** Horas por mês estimadas para denúncias e retiradas, a partir do que os
    serviços parecidos publicam nos seus relatórios de transparência, conferido na época.
 
@@ -207,8 +234,9 @@ texto oficial antes de qualquer decisão):
 1. **Fazer a opção 1 agora**, como entrega 2 da fase 19, antes do deploy. Ela resolve o
    pedido mais comum (mostrar uma nota, um artigo ou um resumo a quem não usa o app),
    não cria atacante novo, não custa servidor e não cria obrigação legal para nós. É
-   também o motor das outras duas: a opção 2 envia exatamente a pasta que a opção 1
-   grava, então as cinco regras e o teste das frases plantadas ficam prontos desde já.
+   também o motor das outras duas: a opção 2 envia a pasta que a opção 1 grava (cifrada
+   no aparelho antes do envio, quando a página tem senha), então as cinco regras e o
+   teste das frases plantadas ficam prontos desde já.
 2. **Deixar a opção 2 para a versão em nuvem paga**, depois da fase 0, da cobrança e da
    revisão jurídica, como o plano já diz. Quando vier, a página com senha abre de verdade
    só pelo app; no navegador, o aviso diz o limite com todas as letras.
@@ -217,7 +245,7 @@ texto oficial antes de qualquer decisão):
 
 ## O que fica em aberto
 
-- **O custo medido**, que espera a VPS da fase 0. Até lá, a entrega 1 está escrita mas
-  não está completa pelo critério do plano.
+- **Os números do custo**, medidos nas três etapas da seção de custo: depois da
+  entrega 2, na fase 0 e antes da entrega 3.
 - **A revisão jurídica** da seção anterior, antes de abrir a opção 2.
 - **A escolha do armazenamento de objetos e da CDN**, na fase 0.

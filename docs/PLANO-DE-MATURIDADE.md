@@ -2418,15 +2418,19 @@ escolha sua. Daí saem três regras:
    cada uma no modelo de ameaças da fase 10, o custo medido e a recomendação.
    *Escrita em 15/12/2026*, em [PUBLICACAO-NA-WEB.md](PUBLICACAO-NA-WEB.md), com as
    linhas novas em [MODELO-DE-AMEACAS.md](MODELO-DE-AMEACAS.md#publicação-na-web-fase-19).
-   A recomendação é fazer a opção 1 agora e deixar a 2 para a nuvem paga. Falta o custo
-   medido, que espera a VPS da fase 0; o método da medição já está no documento.
+   A recomendação é fazer a opção 1 agora e deixar a 2 para a nuvem paga. O custo é
+   medido em três etapas, conforme as peças passam a existir: o tamanho das páginas
+   depois da entrega 2, armazenamento e tráfego na VPS da fase 0, e o processo do serviço
+   num protótipo antes da entrega 3, que só começa com esses números.
 2. **Exportar o site**, gratuito, no aparelho.
-3. **Publicar por link**, na versão em nuvem paga, só depois das fases 0 e 14 e da
-   cobrança.
+3. **Publicar por link**, na versão em nuvem paga, só depois das fases 0 e 14, da
+   cobrança e da medição do protótipo do serviço na VPS (a última etapa do custo).
 
 **Pronto quando (avaliação):** o documento está no repositório com a recomendação e o
-custo medido, e as linhas novas do modelo de ameaças (vitrine, página com senha,
-abuso) estão escritas. **Pronto quando (construção):** um site exportado abre sem
+método de medição do custo, e as linhas novas do modelo de ameaças (vitrine, página com
+senha, abuso) estão escritas. Os números do custo entram no documento em três etapas
+(depois da entrega 2, na fase 0 e antes da entrega 3), porque nenhuma das peças a medir
+existia quando a avaliação foi escrita. **Pronto quando (construção):** um site exportado abre sem
 internet com os links entre notas funcionando; uma página publicada com senha não pode
 ser lida a partir do que o servidor guarda (teste igual ao da fase 10), abre no Quark
 Notes sem usar código vindo do serviço, e o aviso diz que no navegador ela depende de o
