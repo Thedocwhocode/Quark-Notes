@@ -1565,7 +1565,7 @@ impl Store {
     /// another text stop counting as up to date.
     pub fn set_text_hash(&self, note_id: &str, hash: &str) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO note_semantic (note_id, text_hash)
+            "INSERT INTO note_fingerprints (note_id, text_hash)
              SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM notes WHERE id = ?1)
              ON CONFLICT (note_id) DO UPDATE SET text_hash = excluded.text_hash",
             params![note_id, hash],
@@ -1578,7 +1578,7 @@ impl Store {
     pub fn texts_without_hash(&self) -> Result<Vec<(String, String, String)>> {
         let mut st = self.conn.prepare(
             "SELECT note_id, title, body FROM notes_fts
-             WHERE note_id NOT IN (SELECT note_id FROM note_semantic)",
+             WHERE note_id NOT IN (SELECT note_id FROM note_fingerprints)",
         )?;
         let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -1589,7 +1589,7 @@ impl Store {
     /// models made does not count, nor stand in the way.
     pub fn semantic_pending(&self, model: &str, limit: u32) -> Result<Vec<(String, String)>> {
         let mut st = self.conn.prepare(concat!(
-            "SELECT s.note_id, s.text_hash FROM note_semantic s JOIN notes n ON n.id = s.note_id
+            "SELECT s.note_id, s.text_hash FROM note_fingerprints s JOIN notes n ON n.id = s.note_id
              LEFT JOIN note_indexed i ON i.note_id = s.note_id AND i.model = ?1
              WHERE n.trashed_at IS NULL AND n.kind IN ",
             note_kinds!(),
@@ -1606,7 +1606,7 @@ impl Store {
     /// as if they were current.
     pub fn semantic_stale(&self, model: &str) -> Result<Vec<String>> {
         let mut st = self.conn.prepare(
-            "SELECT s.note_id FROM note_semantic s
+            "SELECT s.note_id FROM note_fingerprints s
              LEFT JOIN note_indexed i ON i.note_id = s.note_id AND i.model = ?1
              WHERE i.indexed_hash IS NULL OR i.indexed_hash <> s.text_hash",
         )?;
@@ -1621,7 +1621,7 @@ impl Store {
     /// was edited since, or was read by another model.
     pub fn semantic_current(&self, id: &str, model: &str) -> Result<bool> {
         Ok(self.conn.query_row(
-            "SELECT NOT EXISTS (SELECT 1 FROM note_semantic s
+            "SELECT NOT EXISTS (SELECT 1 FROM note_fingerprints s
                LEFT JOIN note_indexed i ON i.note_id = s.note_id AND i.model = ?2
                WHERE s.note_id = ?1 AND (i.indexed_hash IS NULL OR i.indexed_hash <> s.text_hash))",
             params![id, model],
@@ -1660,7 +1660,7 @@ impl Store {
     ) -> Result<bool> {
         self.transaction(|db| {
             let current: bool = db.conn.query_row(
-                "SELECT EXISTS (SELECT 1 FROM note_semantic WHERE note_id = ?1 AND text_hash = ?2)",
+                "SELECT EXISTS (SELECT 1 FROM note_fingerprints WHERE note_id = ?1 AND text_hash = ?2)",
                 params![note_id, text_hash],
                 |r| r.get(0),
             )?;
@@ -1668,7 +1668,7 @@ impl Store {
                 return Ok(false);
             }
             db.conn.execute(
-                "DELETE FROM note_chunks WHERE note_id = ?1 AND (model = ?2 OR model IN
+                "DELETE FROM note_passages WHERE note_id = ?1 AND (model = ?2 OR model IN
                    (SELECT model FROM note_indexed WHERE note_id = ?1 AND indexed_hash <> ?3))",
                 params![note_id, model, text_hash],
             )?;
@@ -1682,7 +1682,7 @@ impl Store {
                 params![note_id, model, text_hash],
             )?;
             let mut st = db.conn.prepare(
-                "INSERT INTO note_chunks (note_id, seq, model, text, vec) VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT INTO note_passages (note_id, seq, model, text, vec) VALUES (?1, ?2, ?3, ?4, ?5)",
             )?;
             for (seq, (text, vec)) in chunks.iter().enumerate() {
                 st.execute(params![note_id, seq as i64, model, text, vec])?;
@@ -1696,7 +1696,7 @@ impl Store {
     pub fn chunk_vectors(&self, model: &str) -> Result<Vec<(String, u32, Vec<u8>)>> {
         let mut st = self
             .conn
-            .prepare("SELECT note_id, seq, vec FROM note_chunks WHERE model = ?1")?;
+            .prepare("SELECT note_id, seq, vec FROM note_passages WHERE model = ?1")?;
         let rows = st.query_map([model], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -1706,7 +1706,7 @@ impl Store {
         Ok(self
             .conn
             .query_row(
-                "SELECT text FROM note_chunks WHERE note_id = ?1 AND model = ?2 AND seq = ?3",
+                "SELECT text FROM note_passages WHERE note_id = ?1 AND model = ?2 AND seq = ?3",
                 params![note_id, model, seq],
                 |r| r.get(0),
             )
@@ -1717,7 +1717,7 @@ impl Store {
     pub fn semantic_progress(&self, model: &str) -> Result<(u64, u64)> {
         Ok(self.conn.query_row(
             "SELECT COALESCE(SUM(i.indexed_hash IS s.text_hash), 0), COUNT(*)
-             FROM note_semantic s JOIN notes n ON n.id = s.note_id
+             FROM note_fingerprints s JOIN notes n ON n.id = s.note_id
              LEFT JOIN note_indexed i ON i.note_id = s.note_id AND i.model = ?1
              WHERE n.trashed_at IS NULL",
             [model],
@@ -2386,9 +2386,11 @@ impl Store {
     pub fn unindex(&self, note_id: &str) -> Result<()> {
         self.drop_indexed_text(note_id)?;
         self.conn
-            .execute("DELETE FROM note_chunks WHERE note_id = ?1", [note_id])?;
-        self.conn
-            .execute("DELETE FROM note_semantic WHERE note_id = ?1", [note_id])?;
+            .execute("DELETE FROM note_passages WHERE note_id = ?1", [note_id])?;
+        self.conn.execute(
+            "DELETE FROM note_fingerprints WHERE note_id = ?1",
+            [note_id],
+        )?;
         self.conn
             .execute("DELETE FROM note_indexed WHERE note_id = ?1", [note_id])?;
         // Nor do they link anywhere.
@@ -2492,11 +2494,11 @@ impl Store {
                 return Ok(false);
             }
             db.conn.execute(
-                "DELETE FROM attachment_chunks WHERE attachment_id = ?1 AND model = ?2",
+                "DELETE FROM pdf_passages WHERE attachment_id = ?1 AND model = ?2",
                 params![attachment_id, model],
             )?;
             let mut st = db.conn.prepare(
-                "INSERT INTO attachment_chunks (attachment_id, seq, page, model, text, vec)
+                "INSERT INTO pdf_passages (attachment_id, seq, page, model, text, vec)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             )?;
             for (seq, (page, text, vec)) in chunks.iter().enumerate() {
@@ -2516,7 +2518,7 @@ impl Store {
     pub fn pdf_chunk_vectors(&self, model: &str) -> Result<Vec<PdfChunkVector>> {
         let mut st = self.conn.prepare(
             "SELECT c.attachment_id, a.note_id, c.seq, c.vec
-             FROM attachment_chunks c JOIN attachments a ON a.id = c.attachment_id
+             FROM pdf_passages c JOIN attachments a ON a.id = c.attachment_id
              WHERE c.model = ?1",
         )?;
         let rows = st.query_map([model], |r| {
@@ -2535,7 +2537,7 @@ impl Store {
         Ok(self
             .conn
             .query_row(
-                "SELECT page, text FROM attachment_chunks
+                "SELECT page, text FROM pdf_passages
                  WHERE attachment_id = ?1 AND model = ?2 AND seq = ?3",
                 params![attachment_id, model, seq],
                 |r| Ok((r.get(0)?, r.get(1)?)),
@@ -2575,13 +2577,13 @@ impl Store {
         let mut st = self.conn.prepare(concat!(
             "WITH m AS (
                SELECT c.attachment_id AS att, a.note_id AS note, c.page AS page,
-                      snippet(attachment_fts, 0, char(1), char(2), '…', 12) AS snip,
-                      bm25(attachment_fts) AS rank
-               FROM attachment_fts f
-               JOIN attachment_chunks c ON c.id = f.rowid
+                      snippet(pdf_fts, 0, char(1), char(2), '…', 12) AS snip,
+                      bm25(pdf_fts) AS rank
+               FROM pdf_fts f
+               JOIN pdf_passages c ON c.id = f.rowid
                JOIN attachments a ON a.id = c.attachment_id
                JOIN notes n ON n.id = a.note_id
-               WHERE attachment_fts MATCH ?1 AND n.trashed_at IS NULL AND n.kind IN ",
+               WHERE pdf_fts MATCH ?1 AND n.trashed_at IS NULL AND n.kind IN ",
             note_kinds!(),
             "
              ), best AS (
@@ -2618,7 +2620,7 @@ impl Store {
     pub fn pdf_word_rows(&self) -> Result<u64> {
         Ok(self
             .conn
-            .query_row("SELECT COUNT(*) FROM attachment_fts_docsize", [], |r| {
+            .query_row("SELECT COUNT(*) FROM pdf_fts_docsize", [], |r| {
                 r.get::<_, i64>(0)
             })? as u64)
     }

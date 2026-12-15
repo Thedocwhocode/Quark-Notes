@@ -569,7 +569,8 @@ fn each_model_keeps_its_vectors_and_an_edit_drops_the_old_text_everywhere() {
 
 /// Migration 18 keeps what each vault had: a note's passages and state
 /// under the model that made them, a PDF's passages with their row numbers
-/// (so their words are still found), and the word index's triggers.
+/// (so their words are still found, by a word index made again over
+/// them), and triggers that keep that index in step.
 #[test]
 fn a_vault_from_before_keeps_its_passages_under_their_model() {
     let dir = tempfile::tempdir().unwrap();
