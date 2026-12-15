@@ -2567,6 +2567,20 @@ for publicada, e fica registrado aqui desde já.
    passo é um teste de caminho: rodar o EmbeddingGemma 2 no `llama-server` em modo de
    embeddings (o sidecar que já existe) ou no candle, com o mesmo resultado numa bateria
    de frases conhecidas. Sem `unsafe` no nosso código, como hoje.
+   *Parte 2a, o teste de caminho (15/12/2026):* o caminho testado é o `llama-server`
+   que o app já leva para o Gemma 4, em modo de embeddings, com o arquivo Q8_0 do
+   `ggml-org/embeddinggemma-2-GGUF` (Apache 2.0, cerca de 310 MB). O candle 0.11.1 não
+   tem essa arquitetura, e o `llama-server` evita uma dependência nova. O job
+   `embeddings` do workflow `medicao` roda `scripts/medir-embeddings.py` sem rede e
+   barra o caminho se um destes falhar: vetores de 768 dimensões; o mesmo vetor para um
+   texto sozinho ou num lote (o índice lê as notas em lote e a pergunta sozinha); o
+   Q8_0 igual ao BF16, a precisão completa; e, numa bateria de 12 notas e 15 perguntas
+   em português, inglês, espanhol e chinês (`crates/qn-semantic/tests/frases`), cada
+   pergunta achando a sua nota em primeiro. As perguntas não repetem as palavras das
+   notas, então só acerta quem lê o sentido. Também mostra, sem barrar, a bateria com
+   os vetores cortados em 256 e 128 dimensões, o tempo de carga, a velocidade e a
+   memória. **Parte 2b:** com o caminho provado, o modelo entra no `qn-semantic` com
+   revisão e SHA-256 fixos e a troca reindexa em segundo plano.
 3. **Busca multimodal.** Imagens anexadas e do quadro, figuras de PDF e o áudio
    guardado das reuniões (entrega 5) viram vetores na mesma tabela, ligados ao trecho
    da nota onde estão. A busca por "gráfico de pressão arterial" acha a figura, e a
