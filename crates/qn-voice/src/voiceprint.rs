@@ -15,6 +15,7 @@ use tract_onnx::prelude::*;
 use zeroize::Zeroizing;
 
 use crate::fbank::{BANKS, Fbank};
+use crate::model::VOICES;
 use crate::speakers::{Voiceprinter, unit};
 use crate::{Result, VoiceError};
 
@@ -41,9 +42,17 @@ fn model_error(e: impl std::fmt::Display) -> VoiceError {
 }
 
 impl CamPlus {
-    /// Loads and plans the model in `path` (about a second). Check the file
-    /// against its pinned checksum first: this only reads it.
-    pub fn load(path: &Path) -> Result<Self> {
+    /// Loads the downloaded separator from `dir`: its file is checked byte
+    /// by byte against the pinned SHA-256 first (a file changed on disk is
+    /// refused with `Checksum`, a missing one with `NotInstalled`), then
+    /// planned (about a second).
+    pub fn load(dir: &Path) -> Result<Self> {
+        VOICES.verify(dir)?;
+        Self::plan(&dir.join(VOICES.name))
+    }
+
+    /// Plans the model in `path`, already checked, for the engine.
+    fn plan(path: &Path) -> Result<Self> {
         let plan = tract_onnx::onnx()
             .model_for_path(path)
             .and_then(|m| m.with_input_fact(0, f32::fact([1, WINDOW, BANKS]).into()))
@@ -143,7 +152,21 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("x.onnx");
         std::fs::write(&path, b"not a model").unwrap();
-        assert!(matches!(CamPlus::load(&path), Err(VoiceError::Model(_))));
-        assert!(CamPlus::load(&dir.path().join("missing.onnx")).is_err());
+        assert!(matches!(CamPlus::plan(&path), Err(VoiceError::Model(_))));
+        assert!(CamPlus::plan(&dir.path().join("missing.onnx")).is_err());
+    }
+
+    #[test]
+    fn a_separator_that_differs_from_its_checksum_is_refused_before_loading() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            CamPlus::load(dir.path()),
+            Err(VoiceError::NotInstalled)
+        ));
+        std::fs::write(dir.path().join(VOICES.name), b"changed on disk").unwrap();
+        assert!(matches!(
+            CamPlus::load(dir.path()),
+            Err(VoiceError::Checksum { .. })
+        ));
     }
 }

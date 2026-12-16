@@ -6,7 +6,6 @@
 //! QN_VOZ_DIR=/path cargo test --release -p qn-voice --features falantes,arquivos --test voiceprint_real -- --ignored
 #![cfg(all(feature = "falantes", feature = "arquivos"))]
 
-use qn_voice::model::VOICES;
 use qn_voice::speakers::{SAME_VOICE, Speakers, Voiceprinter};
 use qn_voice::{CamPlus, decode};
 use std::path::PathBuf;
@@ -44,13 +43,9 @@ fn dir() -> PathBuf {
     PathBuf::from(std::env::var("QN_VOZ_DIR").expect("set QN_VOZ_DIR"))
 }
 
-/// The model, checked against its pinned SHA-256 before it is loaded.
+/// The model, which loading checks against its pinned SHA-256.
 fn separator() -> CamPlus {
-    let d = dir();
-    VOICES
-        .verify(&d)
-        .expect("the separator matches its pinned checksum");
-    CamPlus::load(&d.join(VOICES.name)).expect("the separator loads")
+    CamPlus::load(&dir()).expect("the separator matches its checksum and loads")
 }
 
 /// The sample's samples at 16 kHz.

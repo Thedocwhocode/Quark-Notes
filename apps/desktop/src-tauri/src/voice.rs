@@ -261,11 +261,10 @@ impl Backend {
         }
         let dir = self.voice_dir();
         VOICES.is_installed(&dir).then(|| {
-            let path = dir.join(VOICES.name);
             Arc::new(move || {
-                qn_voice::CamPlus::load(&path)
+                qn_voice::CamPlus::load(&dir)
                     .map(|c| Box::new(c) as Box<dyn qn_voice::speakers::Voiceprinter>)
-                    .map_err(|e| Msg::new("voices_load_failed").with("detail", e))
+                    .map_err(voices_load_cause)
             }) as crate::meeting::VoiceprintLoader
         })
     }
@@ -773,6 +772,15 @@ fn download_cause(e: qn_voice::VoiceError) -> Msg {
     }
 }
 
+/// Why the separator did not load: a file changed on disk since its
+/// download (so the person deletes and downloads it again), or the engine.
+fn voices_load_cause(e: qn_voice::VoiceError) -> Msg {
+    match e {
+        qn_voice::VoiceError::Checksum { .. } => Msg::new("model_checksum"),
+        other => Msg::new("voices_load_failed").with("detail", other),
+    }
+}
+
 /// Loads Whisper model `m` from `dir`, with the voice detector beside it.
 fn load_whisper(
     m: &'static WhisperModel,
@@ -797,5 +805,21 @@ mod tests {
         let net = download_cause(qn_voice::VoiceError::Download("timed out".into()));
         assert_eq!(net.code, "download_interrupted");
         assert!(net.param("detail").is_some_and(|d| d.contains("timed out")));
+    }
+
+    #[test]
+    fn a_separator_changed_on_disk_asks_for_a_new_download() {
+        let changed = voices_load_cause(qn_voice::VoiceError::Checksum {
+            file: VOICES.name.into(),
+            got: "00".into(),
+        });
+        assert_eq!(changed.code, "model_checksum");
+        let engine = voices_load_cause(qn_voice::VoiceError::Model("bad graph".into()));
+        assert_eq!(engine.code, "voices_load_failed");
+        assert!(
+            engine
+                .param("detail")
+                .is_some_and(|d| d.contains("bad graph"))
+        );
     }
 }
