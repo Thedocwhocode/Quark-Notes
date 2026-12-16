@@ -694,18 +694,9 @@ impl Recording {
             .name("reuniao-transcricao".into())
             .spawn(move || {
                 // Loaded here, so the meeting starts without waiting for it;
-                // pieces wait in the belt meanwhile. Not started once the
-                // meeting is cut; a load under way (about a second) ends
-                // before the scribe does.
-                let mut voices = voices
-                    .filter(|_| !stop.is_set())
-                    .and_then(|load| match load() {
-                        Ok(print) => Some(Voices::new(print)),
-                        Err(e) => {
-                            report(&trouble, Msg::new("meeting_voices_failed").because(e));
-                            None
-                        }
-                    });
+                // pieces wait in the belt meanwhile. A cut meeting does not
+                // wait for the load, see `load_voices`.
+                let mut voices = voices.and_then(|load| load_voices(load, &stop, &trouble));
                 let hearing = Hearing {
                     model: t.as_ref(),
                     language: &language,
@@ -1062,10 +1053,67 @@ fn transcribe(
     }
 }
 
-/// Makes the voice separator for a meeting (about a second to load); the
+/// Makes the voice separator for a meeting (about a second to load), which
+/// gives up a voiceprint under way once the meeting's stop is set; the
 /// tests give a stand-in.
 pub(crate) type VoiceprintLoader =
-    Arc<dyn Fn() -> Result<Box<dyn Voiceprinter>, Msg> + Send + Sync>;
+    Arc<dyn Fn(&Stop) -> Result<Box<dyn Voiceprinter>, Msg> + Send + Sync>;
+
+/// How often the scribe looks at the meeting's stop while the separator
+/// loads.
+const LOAD_LOOK: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// Loads the voice separator for a meeting on a thread of its own, so a
+/// cut meeting does not wait for it: the scribe looks at `stop` every
+/// [`LOAD_LOOK`] and, once it is set, goes on without voices, leaving the
+/// load to end by itself (it reads only the model, no sound, and its result
+/// is dropped). A load that fails is reported in `trouble`; none happens
+/// once the meeting is cut.
+fn load_voices(
+    load: VoiceprintLoader,
+    stop: &Stop,
+    trouble: &Mutex<Option<Msg>>,
+) -> Option<Voices> {
+    if stop.is_set() {
+        return None;
+    }
+    let (to, from) = std::sync::mpsc::channel();
+    let for_load = stop.clone();
+    let started = std::thread::Builder::new()
+        .name("reuniao-vozes".into())
+        .spawn(move || {
+            // The scribe may have gone on already: then nobody listens.
+            let _ = to.send(load(&for_load));
+        });
+    if let Err(e) = started {
+        report(
+            trouble,
+            Msg::new("meeting_voices_failed").because(Msg::internal(e)),
+        );
+        return None;
+    }
+    loop {
+        match from.recv_timeout(LOAD_LOOK) {
+            Ok(Ok(print)) => return Some(Voices::new(print)),
+            Ok(Err(e)) => {
+                report(trouble, Msg::new("meeting_voices_failed").because(e));
+                return None;
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) if stop.is_set() => return None,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            // The load ended without an answer (it panicked).
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                report(
+                    trouble,
+                    Msg::new("meeting_voices_failed").because(Msg::internal(
+                        "the separator's load ended without an answer",
+                    )),
+                );
+                return None;
+            }
+        }
+    }
+}
 
 /// The voices heard on the computer's sound in one meeting: the separator
 /// and the voices it sorted so far. Like a host who has never been told
@@ -1085,12 +1133,13 @@ impl Voices {
     }
 
     /// Who said `pcm`: a voice from 1, or 0 (the computer's sound as a
-    /// whole) when it is too short to tell a voice by or the separator
-    /// failed, which is reported in `trouble`.
+    /// whole) when it is too short to tell a voice by, the meeting was cut
+    /// or the separator failed, which is reported in `trouble`.
     fn who(&mut self, pcm: &[f32], trouble: &Mutex<Option<Msg>>) -> u8 {
         match self.print.voiceprint(pcm) {
             Ok(Some(print)) => self.speakers.who(&print),
-            Ok(None) => 0,
+            // Too short, or given up because the meeting was cut.
+            Ok(None) | Err(qn_voice::VoiceError::Stopped) => 0,
             Err(e) => {
                 report(
                     trouble,
@@ -1664,6 +1713,77 @@ mod tests {
         let stop = Stop::default();
         let (speakers, asked) = system_piece_with(&StoppedMidPiece(Some(stop.clone())), &stop);
         assert_eq!((speakers, asked), (vec![0], 0));
+    }
+
+    /// A separator given up because the meeting was cut.
+    struct Cut;
+
+    impl Voiceprinter for Cut {
+        fn voiceprint(&mut self, _: &[f32]) -> qn_voice::Result<Option<Zeroizing<Vec<f32>>>> {
+            Err(qn_voice::VoiceError::Stopped)
+        }
+    }
+
+    #[test]
+    fn a_voiceprint_given_up_on_a_cut_is_the_channel_and_no_fault() {
+        let trouble = Mutex::new(None);
+        let mut v = Voices::new(Box::new(Cut));
+        assert_eq!(v.who(&[0.5; 8_000], &trouble), 0);
+        assert!(trouble.lock().unwrap().is_none(), "a cut is not a failure");
+    }
+
+    #[test]
+    fn a_cut_meeting_does_not_wait_for_the_separator_to_load() {
+        // A load that only ends when the test lets it (or after a minute,
+        // when it hands over a separator, so a scribe that waited for it
+        // fails the check below rather than hanging).
+        let (started_to, started) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let released = Mutex::new(released);
+        let load: VoiceprintLoader = Arc::new(move |_: &Stop| {
+            // Only the first load is watched for.
+            let _ = started_to.send(());
+            let _ = released
+                .lock()
+                .unwrap()
+                .recv_timeout(std::time::Duration::from_secs(60));
+            Ok(Box::new(ByFirstSample) as Box<dyn Voiceprinter>)
+        });
+        let stop = Stop::default();
+        let cutter = {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                started.recv().unwrap();
+                stop.set();
+            })
+        };
+        let trouble = Mutex::new(None);
+        assert!(load_voices(Arc::clone(&load), &stop, &trouble).is_none());
+        assert!(trouble.lock().unwrap().is_none(), "a cut is not a failure");
+        cutter.join().unwrap();
+        release.send(()).unwrap();
+        // Without a cut the same load (no longer held back) gives the
+        // separator.
+        drop(release);
+        let fresh = Stop::default();
+        assert!(load_voices(load, &fresh, &trouble).is_some());
+        // Already cut: nothing is loaded at all.
+        let never: VoiceprintLoader = Arc::new(|_: &Stop| panic!("not loaded once cut"));
+        assert!(load_voices(never, &stop, &trouble).is_none());
+    }
+
+    #[test]
+    fn a_separator_that_fails_or_dies_while_loading_is_reported() {
+        let fails: VoiceprintLoader = Arc::new(|_: &Stop| Err(Msg::internal("arquivo ruim")));
+        let dies: VoiceprintLoader = Arc::new(|_: &Stop| panic!("o carregamento caiu"));
+        for load in [fails, dies] {
+            let trouble = Mutex::new(None);
+            assert!(load_voices(load, &Stop::default(), &trouble).is_none());
+            assert_eq!(
+                trouble.lock().unwrap().take().map(|m| m.code),
+                Some("meeting_voices_failed")
+            );
+        }
     }
 
     /// A "model" that hears one very long sentence in every piece.

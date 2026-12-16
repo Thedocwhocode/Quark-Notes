@@ -18,7 +18,7 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::fbank::{BANKS, Fbank};
 use crate::model::VOICES;
 use crate::speakers::{Voiceprinter, unit};
-use crate::{Result, VoiceError};
+use crate::{Result, Stop, VoiceError};
 
 /// Frames in the stretch the model is built for: 3 seconds.
 const WINDOW: usize = 300;
@@ -35,6 +35,9 @@ const MIN_FRAMES: usize = 148;
 pub struct CamPlus {
     plan: Arc<TypedRunnableModel>,
     fbank: Fbank,
+    /// When set, a voiceprint under way is given up before the model's
+    /// next layer, see [`CamPlus::stop_on`].
+    stop: Option<Stop>,
 }
 
 /// The engine's error, in this crate's words.
@@ -63,7 +66,21 @@ impl CamPlus {
         Ok(Self {
             plan,
             fbank: Fbank::new(),
+            stop: None,
         })
+    }
+
+    /// Gives up every voiceprint once `stop` is set: before the line is
+    /// read, between its stretches and before each layer of the model (a
+    /// layer takes well under a millisecond), with [`VoiceError::Stopped`].
+    /// A closing vault then does not wait for the separator.
+    pub fn stop_on(&mut self, stop: Stop) {
+        self.stop = Some(stop);
+    }
+
+    /// Whether the voiceprint under way is to be given up.
+    fn stopped(&self) -> bool {
+        self.stop.as_ref().is_some_and(Stop::is_set)
     }
 
     /// The voiceprint of one stretch of [`WINDOW`] frames, at length 1.
@@ -79,11 +96,20 @@ impl CamPlus {
         let mut state = SimpleState::new(&self.plan).map_err(model_error)?;
         let out = state
             .run_plan_with_eval(tvec!(input), |ctx, op, node, inputs| {
+                if self.stopped() {
+                    return Err(TractError::msg("stopped"));
+                }
                 let made = eval(ctx, op, node, inputs)?;
                 held.0.extend(made.iter().cloned());
                 TractResult::Ok(made)
             })
-            .map_err(model_error)?;
+            .map_err(|e| {
+                if self.stopped() {
+                    VoiceError::Stopped
+                } else {
+                    model_error(e)
+                }
+            })?;
         let print = out
             .first()
             .ok_or_else(|| model_error("the model gave no voiceprint"))?
@@ -147,6 +173,9 @@ fn repeated(rows: &[f32]) -> Zeroizing<Vec<f32>> {
 
 impl Voiceprinter for CamPlus {
     fn voiceprint(&mut self, pcm: &[f32]) -> Result<Option<Zeroizing<Vec<f32>>>> {
+        if self.stopped() {
+            return Err(VoiceError::Stopped);
+        }
         let rows = self.fbank.compute(pcm);
         let frames = rows.len() / BANKS;
         if frames < MIN_FRAMES {
@@ -157,6 +186,9 @@ impl Voiceprinter for CamPlus {
         }
         let mut sum: Option<Zeroizing<Vec<f32>>> = None;
         for start in starts(frames) {
+            if self.stopped() {
+                return Err(VoiceError::Stopped);
+            }
             let Some(print) = self.window(&rows[start * BANKS..(start + WINDOW) * BANKS])? else {
                 continue;
             };

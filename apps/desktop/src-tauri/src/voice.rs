@@ -238,7 +238,7 @@ impl Backend {
     }
 
     /// For tests: a voice separator that needs no files; each meeting
-    /// calls `make` once for a fresh one.
+    /// calls `make` once for a fresh one (with the meeting's stop).
     pub fn use_voiceprinter(
         &self,
         make: impl Fn() -> Result<Box<dyn qn_voice::speakers::Voiceprinter>, Msg>
@@ -246,7 +246,7 @@ impl Backend {
         + Sync
         + 'static,
     ) {
-        self.voice_state().voiceprinter = Some(Arc::new(make));
+        self.voice_state().voiceprinter = Some(Arc::new(move |_: &qn_voice::Stop| make()));
     }
 
     /// How a meeting gets its voice separator, for a caller that holds the
@@ -261,9 +261,13 @@ impl Backend {
         }
         let dir = self.voice_dir();
         VOICES.is_installed(&dir).then(|| {
-            Arc::new(move || {
+            Arc::new(move |stop: &qn_voice::Stop| {
                 qn_voice::CamPlus::load(&dir)
-                    .map(|c| Box::new(c) as Box<dyn qn_voice::speakers::Voiceprinter>)
+                    .map(|mut c| {
+                        // A cut meeting gives up the voiceprint under way.
+                        c.stop_on(stop.clone());
+                        Box::new(c) as Box<dyn qn_voice::speakers::Voiceprinter>
+                    })
                     .map_err(voices_load_cause)
             }) as crate::meeting::VoiceprintLoader
         })

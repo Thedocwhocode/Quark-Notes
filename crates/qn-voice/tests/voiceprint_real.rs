@@ -91,3 +91,34 @@ fn a_line_of_one_second_is_too_short_to_tell() {
     assert!(cam.voiceprint(cut(&pcm, 27.0, 28.0)).unwrap().is_none());
     assert!(cam.voiceprint(cut(&pcm, 27.0, 28.5)).unwrap().is_some());
 }
+
+#[test]
+#[ignore = "needs the model files"]
+fn a_stop_gives_up_a_voiceprint_under_way_and_the_separator_still_works() {
+    let pcm = sample();
+    let mut cam = separator();
+    // Already set: given up before the line is read.
+    let stop = qn_voice::Stop::default();
+    cam.stop_on(stop.clone());
+    stop.set();
+    assert!(matches!(
+        cam.voiceprint(cut(&pcm, 0.0, 2.0)),
+        Err(qn_voice::VoiceError::Stopped)
+    ));
+    // Set while the whole recording (about forty overlapping stretches of three
+    // seconds, some seconds of work) is being read: given up midway.
+    let stop = qn_voice::Stop::default();
+    cam.stop_on(stop.clone());
+    let setter = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        stop.set();
+    });
+    assert!(matches!(
+        cam.voiceprint(&pcm),
+        Err(qn_voice::VoiceError::Stopped)
+    ));
+    setter.join().unwrap();
+    // A new meeting's switch: the same separator reads again.
+    cam.stop_on(qn_voice::Stop::default());
+    assert!(cam.voiceprint(cut(&pcm, 0.0, 2.0)).unwrap().is_some());
+}

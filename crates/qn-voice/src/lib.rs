@@ -51,6 +51,9 @@ pub enum VoiceError {
     Checksum { file: String, got: String },
     #[error("the model is not installed")]
     NotInstalled,
+    /// The work was given up because its [`Stop`] was set: not a fault.
+    #[error("stopped")]
+    Stopped,
 }
 
 pub type Result<T> = std::result::Result<T, VoiceError>;
