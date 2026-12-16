@@ -71,7 +71,8 @@ mod tests {
 
     #[test]
     fn a_program_that_is_not_there_fails_to_start() {
-        let dir = std::env::temp_dir().join("qn-processo-nao-existe");
-        assert!(helper_command(&dir.join("missing"), "--x").spawn().is_err());
+        // A path under a folder that is not there: nothing is created.
+        let missing = Path::new("/qn-processo-pasta-que-nao-existe/programa");
+        assert!(helper_command(missing, "--x").spawn().is_err());
     }
 }
