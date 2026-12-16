@@ -500,15 +500,16 @@ fn item(line: &str, times: &HashMap<String, u64>) -> Option<std::result::Result<
     let line = line.trim().trim_start_matches(['-', '*', ' ']);
     let (word, rest) = line.split_once(|c: char| c.is_whitespace() || c == '[')?;
     // Compared in place, in any letter case: an uppercase copy of the
-    // first word (which may be meeting text) would be left unwiped.
-    let word = word.trim_end_matches(':');
+    // first word (which may be meeting text) would be left unwiped. `word`
+    // itself keeps its ":" for the cut below ("TASK:[01:14] …").
+    let name = word.trim_end_matches(':');
     let kind = [
         ("SUMMARY", Kind::Point),
         ("DECISION", Kind::Decision),
         ("TASK", Kind::Task),
     ]
     .into_iter()
-    .find_map(|(name, kind)| word.eq_ignore_ascii_case(name).then_some(kind))?;
+    .find_map(|(known, kind)| name.eq_ignore_ascii_case(known).then_some(kind))?;
     let rest = if line[word.len()..].starts_with('[') {
         &line[word.len()..]
     } else {
@@ -649,6 +650,7 @@ mod tests {
             "- TASK: [01:14] Bia envia",
             "task[01:14]: Bia envia",
             "* Task [ 01:14 ] - Bia envia",
+            "TASK:[01:14] Bia envia",
         ] {
             let (kind, it) = item(line, &times).unwrap().unwrap();
             assert_eq!(kind, Kind::Task, "{line}");
