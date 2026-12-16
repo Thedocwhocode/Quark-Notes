@@ -195,5 +195,10 @@
   "version_empty": "O manuscrito não tem texto para guardar numa versão.",
   "thesis_failed": "O PDF não pôde ser montado: o compositor parou sem resposta. Tente de novo; se continuar, exporte em Markdown.",
   "thesis_refused": "O PDF não pôde ser montado: {{detail}}",
-  "site_page_error": "A nota “{{title}}” tem um erro e não virou página; o site não foi salvo. Corrija a nota e exporte de novo: {{detail}}"
+  "site_page_error": "A nota “{{title}}” tem um erro e não virou página; o site não foi salvo. Corrija a nota e exporte de novo: {{detail}}",
+  "shortcut_invalid": "Não reconheci o atalho {{keys}}.",
+  "shortcut_needs_modifier": "O atalho {{keys}} precisa de Ctrl, Alt ou ⌘, ou de uma tecla F.",
+  "shortcut_refused": "O sistema recusou o atalho {{keys}}; outro app pode estar usando essas teclas.",
+  "shortcut_unavailable": "O atalho de ditado não funciona nesta versão do app.",
+  "dictation_in_use": "O microfone já está ditando pelo atalho. Aperte o atalho para terminar."
 }

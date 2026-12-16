@@ -358,14 +358,7 @@ impl Workspace {
             Ok(row) if row.trashed_at.is_none() => row.folder_id,
             _ => None,
         };
-        let row = self.make_note(folder.as_deref(), NoteKind::Doc)?;
-        let made = self
-            .set_note_text(&row.id, &format!("# {title}\n\n"))
-            .and_then(|summary| self.mirror_note(&row.id).map(|()| summary));
-        if made.is_err() {
-            self.drop_unlisted(&row.id);
-        }
-        made
+        self.create_text_note(folder.as_deref(), &format!("# {title}\n\n"))
     }
 
     /// `text` with each link written as the title of the note it points to

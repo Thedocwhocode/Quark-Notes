@@ -32,5 +32,16 @@
   "model_small_q5_1_label": "Equilibrado",
   "model_small_q5_1_note": "El predeterminado: buena precisión en una laptop común.",
   "model_large_v3_turbo_q5_0_label": "Preciso",
-  "model_large_v3_turbo_q5_0_note": "Para máquinas potentes. Más lento sin tarjeta gráfica."
+  "model_large_v3_turbo_q5_0_note": "Para máquinas potentes. Más lento sin tarjeta gráfica.",
+  "shortcut_switch": "Dictar desde cualquier lugar con un atajo",
+  "shortcut_keys": "Atajo: {{keys}}",
+  "shortcut_change": "Cambiar teclas",
+  "shortcut_press": "Pulsa las teclas del atajo (Esc cancela)",
+  "shortcut_bad_key": "Esa tecla no sirve para un atajo. Usa una letra, un número, una tecla F, Espacio o una flecha.",
+  "shortcut_needs_modifier": "Añade Ctrl, Alt o ⌘ a la tecla, para no quitar la letra al escribir en otras apps. Las teclas F sirven solas.",
+  "shortcut_where": "Pulsa una vez para hablar y otra para terminar. Con Quark Notes en primer plano, el texto se vuelve una nota nueva; en otra app, va al portapapeles y un aviso dice que lo pegues.",
+  "shortcut_clipboard": "En el portapapeles, cualquier app puede leer el texto, y un historial de copias puede guardarlo. El sonido nunca sale de la memoria.",
+  "shortcut_listening": "Escuchando por el atajo. Púlsalo otra vez para terminar.",
+  "shortcut_saved": "El dictado se volvió una nota nueva.",
+  "shortcut_saved_listed": "El dictado se volvió una nota nueva, en Todas las notas."
 }

@@ -4,7 +4,7 @@ import { screen, within } from "shadow-dom-testing-library";
 import { App } from "../App";
 import { withSummary } from "./Workspace";
 import type { Api } from "../lib/api";
-import type { AskEvent, AskStatus, Folder, NoteSummary, SyncEvent } from "../lib/types";
+import type { AskEvent, AskStatus, Folder, NoteSummary, SyncEvent, VoiceEvent } from "../lib/types";
 import { findDialog } from "../test/dialog";
 import { findLabelled } from "../test/labelled";
 import { fakeApi, off } from "../test/app";
@@ -809,5 +809,31 @@ describe("the graph tab", () => {
     fireEvent.click(await within(dialog).findByShadowRole("button", { name: "Apagar pasta" }));
     await waitFor(() => expect(deleteFolder).toHaveBeenCalledWith("fb"));
     await waitFor(() => expect(graphVault).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe("a note the dictation shortcut made", () => {
+  it("is listed and opened, with a word on where it came from", async () => {
+    let emit: (e: VoiceEvent) => void = () => undefined;
+    let dictated = false;
+    const notes = vi.fn(() => Promise.resolve(dictated ? [made, note] : [note]));
+    const readNote = vi.fn((id: string) =>
+      Promise.resolve({ note: id === "n2" ? made : note, body: "palavra1 palavra2", version: "v0" }),
+    );
+    const api = fakeApi({
+      ...unlocked,
+      notes,
+      readNote,
+      onVoice: (cb: (e: VoiceEvent) => void) => {
+        emit = cb;
+        return Promise.resolve(() => undefined);
+      },
+    });
+    render(<App api={api} />);
+    await screen.findByShadowText("Pauta");
+    dictated = true;
+    act(() => emit({ kind: "saved", note: "n2" }));
+    expect(await screen.findByShadowText("O ditado virou uma nota nova.")).toBeTruthy();
+    await waitFor(() => expect(readNote).toHaveBeenCalledWith("n2"));
   });
 });

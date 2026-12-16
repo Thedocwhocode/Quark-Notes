@@ -11,6 +11,15 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.10.12: dictar desde cualquier lugar de la computadora
+
+- **Dictar desde cualquier lugar de la computadora.** La ventana "Voz" tiene un atajo de dictado, apagado al principio (Ctrl+Shift+Espacio, o ⌘⇧Espacio en un Mac, y se pueden cambiar las teclas). Pulsa una vez, habla y pulsa de nuevo para terminar, como el botón de un walkie-talkie. Con Quark Notes en primer plano, lo que dijiste se vuelve una nota nueva, con la fecha y la hora en el título, y se abre sola. En otra app (correo, navegador, editor de texto), el texto va al portapapeles y un aviso del sistema dice que lo pegues con Ctrl+V (⌘V en un Mac). La app nunca escribe dentro de otra app: lo pegas tú.
+- **Si un camino falla, entra el otro.** Con la bóveda cerrada el texto va al portapapeles; si el portapapeles lo rechaza, se vuelve una nota. El aviso solo dice que el dictado se perdió cuando fallan los dos.
+- **El sonido no sale de la memoria.** Como en el dictado de las notas, el audio queda solo en la memoria y se borra en cuanto se vuelve texto. Las palabras oídas también quedan en una memoria que se borra, hasta llegar a la nota o al portapapeles. Conviene saberlo: cualquier app puede leer el portapapeles, y un historial de copias puede guardar una copia; la ventana "Voz" lo avisa.
+- **Teclas verificadas.** El atajo necesita Ctrl, Alt o ⌘ (o ser una tecla F), para no quitar una letra al escribir en otras apps. Si otra app ya usa esas teclas, la ventana lo dice y las teclas anteriores siguen valiendo. Mantener la tecla pulsada cuenta como una sola pulsación.
+
+La idea de un atajo de dictado que funciona sobre cualquier app viene de OpenWhispr (MIT); no se usó nada de su código. En Linux con Wayland, el sistema puede no entregar atajos globales; ahí, el dictado dentro de las notas sigue igual.
+
 ### v0.10.11: la búsqueda encuentra las figuras dentro de los PDF
 
 - **La búsqueda encuentra las figuras dentro de los PDF.** Con el lector de imágenes encendido en la ventana "Búsqueda por significado", la app también mira las páginas de los PDF adjuntos que tienen figuras (fotos, gráficos, esquemas) y las encuentra por su significado. Buscar "curva de supervivencia" encuentra el artículo cuyo gráfico muestra esa curva, aunque el texto use otras palabras. En los resultados, la nota muestra "en una figura del PDF, p. 4" y el nombre del PDF. Como hojear una revista solo por sus ilustraciones, marcando la página de cada una.

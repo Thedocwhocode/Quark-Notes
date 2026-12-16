@@ -244,3 +244,301 @@ fn a_load_that_finishes_after_the_model_was_removed_is_dropped() {
             .all(|m| !m.installed)
     );
 }
+
+// ---------------------------------------------------------------------------
+// The dictation shortcut (phase 20, deliverable 4): a press starts listening,
+// the next hands the words to a new note or to the clipboard.
+// ---------------------------------------------------------------------------
+
+use quark_notes_desktop::notices::Notice;
+use quark_notes_desktop::shortcut::{Delivered, Pressed};
+use tauri_plugin_global_shortcut::Shortcut;
+
+/// What the fakes of one shortcut test saw: notices shown, text copied,
+/// events sent to the window and key combinations registered.
+#[derive(Default)]
+struct Seen {
+    notices: Mutex<Vec<Notice>>,
+    copied: Mutex<Vec<String>>,
+    events: Mutex<Vec<VoiceEvent>>,
+    registered: Mutex<Vec<Option<String>>>,
+}
+
+impl Seen {
+    /// The titles of the notices shown so far.
+    fn titles(&self) -> Vec<String> {
+        self.notices
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|n| n.title.clone())
+            .collect()
+    }
+}
+
+/// A backend with a vault open, the counting transcriber, a microphone that
+/// plays `recording`, and fakes for the notices, the clipboard and the
+/// system's shortcuts. `focused` says whether Quark Notes is in focus; the
+/// clipboard refuses when `clipboard_works` is false.
+fn shortcut_backend(
+    dir: &std::path::Path,
+    recording: Vec<f32>,
+    focused: bool,
+    clipboard_works: bool,
+) -> (Arc<quark_notes_desktop::backend::Backend>, Arc<Seen>) {
+    let b = common::backend(dir);
+    let seen = Arc::new(Seen::default());
+    b.use_transcriber(Arc::new(CountingTranscriber));
+    b.set_microphone(Arc::new(RecordedMic(recording)));
+    b.notices_zone(-180, "pt-BR");
+    let sink = Arc::clone(&seen);
+    b.set_notice_sink(
+        move |n| {
+            sink.notices.lock().unwrap().push(n.clone());
+            Ok(())
+        },
+        move || focused,
+        |_| {},
+    );
+    let sink = Arc::clone(&seen);
+    b.set_clipboard(move |text| {
+        if !clipboard_works {
+            return Err("clipboard busy".into());
+        }
+        sink.copied.lock().unwrap().push(text.to_owned());
+        Ok(())
+    });
+    let sink = Arc::clone(&seen);
+    b.set_voice_notifier(move |e| sink.events.lock().unwrap().push(e));
+    let sink = Arc::clone(&seen);
+    b.set_shortcut_registrar(move |keys| {
+        sink.registered
+            .lock()
+            .unwrap()
+            .push(keys.map(Shortcut::into_string));
+        Ok(())
+    });
+    (b, seen)
+}
+
+#[test]
+fn away_from_the_app_a_shortcut_dictation_goes_to_the_clipboard() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (b, seen) = shortcut_backend(tmp.path(), tone(2.0, RATE), false, true);
+
+    assert_eq!(b.shortcut_press(), Pressed::Started);
+    assert!(b.voice_status().unwrap().shortcut.listening);
+    // The window can neither start a second dictation nor stop this one.
+    assert_eq!(b.dictation_start().unwrap_err().code, "dictation_in_use");
+    assert_eq!(b.dictation_stop().unwrap(), "");
+    assert!(b.voice_status().unwrap().shortcut.listening);
+
+    assert_eq!(b.shortcut_press(), Pressed::Stopped(Delivered::Clipboard));
+    assert!(!b.voice_status().unwrap().shortcut.listening);
+    assert_eq!(
+        seen.copied.lock().unwrap().clone(),
+        vec!["palavra1 palavra2".to_owned()]
+    );
+    assert_eq!(
+        seen.titles(),
+        vec!["Ditando".to_owned(), "Texto ditado copiado".to_owned()]
+    );
+    assert!(
+        seen.events.lock().unwrap().is_empty(),
+        "the words never pass through the window"
+    );
+}
+
+#[test]
+fn in_the_app_a_shortcut_dictation_becomes_a_note_the_window_opens() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut recording = tone(3.0, RATE);
+    recording.extend(silence(1.0, RATE));
+    recording.extend(tone(2.0, RATE));
+    let (b, seen) = shortcut_backend(tmp.path(), recording, true, true);
+
+    assert_eq!(b.shortcut_press(), Pressed::Started);
+    let Pressed::Stopped(Delivered::Note(id)) = b.shortcut_press() else {
+        panic!("expected a note");
+    };
+    let note = b.read_note(&id).unwrap();
+    assert!(note.body.starts_with("# Ditado 20"), "{}", note.body);
+    assert!(
+        note.body
+            .contains("\n\npalavra1 palavra2 palavra3 palavra1 palavra2"),
+        "every phrase, in order: {}",
+        note.body
+    );
+    assert_eq!(
+        seen.events.lock().unwrap().clone(),
+        vec![VoiceEvent::Saved { note: id }],
+        "the window hears of the note, not of the words"
+    );
+    assert!(seen.copied.lock().unwrap().is_empty());
+    assert_eq!(seen.titles(), vec!["Ditando".to_owned()]);
+}
+
+#[test]
+fn a_locked_vault_sends_the_words_to_the_clipboard_and_a_refused_clipboard_to_a_note() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (b, seen) = shortcut_backend(tmp.path(), tone(2.0, RATE), true, true);
+    b.lock();
+    b.shortcut_press();
+    assert_eq!(b.shortcut_press(), Pressed::Stopped(Delivered::Clipboard));
+    assert_eq!(seen.copied.lock().unwrap().len(), 1);
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (b, seen) = shortcut_backend(tmp.path(), tone(2.0, RATE), false, false);
+    b.shortcut_press();
+    let Pressed::Stopped(Delivered::Note(id)) = b.shortcut_press() else {
+        panic!("expected a note");
+    };
+    assert!(b.read_note(&id).unwrap().body.contains("palavra1 palavra2"));
+    assert_eq!(
+        seen.titles().last().map(String::as_str),
+        Some("Ditado guardado numa nota")
+    );
+
+    // Neither place takes them: the notice says the dictation was lost.
+    b.lock();
+    b.shortcut_press();
+    assert_eq!(b.shortcut_press(), Pressed::Stopped(Delivered::Lost));
+    assert_eq!(
+        seen.titles().last().map(String::as_str),
+        Some("O ditado não foi guardado")
+    );
+}
+
+#[test]
+fn the_shortcut_leaves_a_note_dictation_alone_and_says_when_nothing_was_heard() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (b, seen) = shortcut_backend(tmp.path(), silence(2.0, RATE), false, true);
+
+    b.dictation_start().unwrap();
+    assert_eq!(b.shortcut_press(), Pressed::Busy);
+    assert!(b.voice_status().unwrap().recording);
+    assert!(!b.voice_status().unwrap().shortcut.listening);
+    b.dictation_stop().unwrap();
+
+    assert_eq!(b.shortcut_press(), Pressed::Started);
+    assert_eq!(b.shortcut_press(), Pressed::Stopped(Delivered::Nothing));
+    assert!(seen.copied.lock().unwrap().is_empty());
+    assert_eq!(
+        seen.titles(),
+        vec![
+            "O microfone está em uso".to_owned(),
+            "Ditando".to_owned(),
+            "Nada foi ouvido".to_owned()
+        ]
+    );
+
+    // Without a model the press says what is missing and nothing listens.
+    let tmp = tempfile::tempdir().unwrap();
+    let b = common::backend(tmp.path());
+    let err = match b.shortcut_press() {
+        Pressed::Refused(e) => e,
+        other => panic!("expected a refusal, got {other:?}"),
+    };
+    assert_eq!(err.code, "voice_model_missing");
+    assert!(!b.voice_status().unwrap().shortcut.listening);
+}
+
+#[test]
+fn the_keys_are_checked_registered_and_kept_and_a_refusal_puts_back_the_old_ones() {
+    let tmp = tempfile::tempdir().unwrap();
+    let plain = common::backend(tmp.path());
+    assert_eq!(
+        plain.shortcut_set(true, "Ctrl+Alt+D").unwrap_err().code,
+        "shortcut_unavailable",
+        "a build without shortcuts says so"
+    );
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (b, seen) = shortcut_backend(tmp.path(), tone(2.0, RATE), false, true);
+    let status = b.voice_status().unwrap().shortcut;
+    assert!(!status.on, "off until the person turns it on");
+    assert_eq!(status.keys, "CommandOrControl+Shift+Space");
+
+    for (keys, code) in [
+        ("", "shortcut_invalid"),
+        ("Ctrl+Banana", "shortcut_invalid"),
+        ("Ctrl+C+Shift", "shortcut_invalid"),
+        ("Shift+A", "shortcut_needs_modifier"),
+        ("A", "shortcut_needs_modifier"),
+    ] {
+        assert_eq!(b.shortcut_set(true, keys).unwrap_err().code, code, "{keys}");
+    }
+    assert!(
+        seen.registered.lock().unwrap().is_empty(),
+        "nothing asked of the system"
+    );
+
+    let on = b.shortcut_set(true, " Ctrl+Alt+D ").unwrap();
+    assert!(on.on && on.error.is_none());
+    assert_eq!(on.keys, "Ctrl+Alt+D");
+    assert!(
+        b.shortcut_set(true, "F9").is_ok(),
+        "a function key may stand alone"
+    );
+    assert!(b.shortcut_set(true, "Ctrl+Alt+D").is_ok());
+
+    // The system refuses new keys: the old ones are registered again.
+    let sink = Arc::clone(&seen);
+    b.set_shortcut_registrar(move |keys| {
+        let keys = keys.map(Shortcut::into_string);
+        if keys.as_deref().is_some_and(|k| k.contains("KeyQ")) {
+            return Err("taken by another app".into());
+        }
+        sink.registered.lock().unwrap().push(keys);
+        Ok(())
+    });
+    let err = b.shortcut_set(true, "Ctrl+Alt+Q").unwrap_err();
+    assert_eq!(err.code, "shortcut_refused", "{err}");
+    let status = b.voice_status().unwrap().shortcut;
+    assert!(status.on);
+    assert_eq!(status.keys, "Ctrl+Alt+D");
+    let last = seen.registered.lock().unwrap().last().cloned().flatten();
+    assert!(
+        last.is_some_and(|k| k.contains("KeyD")),
+        "the old keys are back"
+    );
+
+    // The choice outlives the app and is registered again at start.
+    let again = common::new_backend(&tmp.path().join("vault"));
+    again.set_models_dir(tmp.path().join("modelos"));
+    again.start_voice();
+    let registered: Arc<Mutex<Vec<String>>> = Arc::default();
+    let sink = Arc::clone(&registered);
+    again.set_shortcut_registrar(move |keys| {
+        sink.lock().unwrap().extend(keys.map(Shortcut::into_string));
+        Ok(())
+    });
+    again.start_shortcut();
+    assert_eq!(registered.lock().unwrap().len(), 1);
+    assert_eq!(again.voice_status().unwrap().shortcut.keys, "Ctrl+Alt+D");
+
+    // Turning it off while it listens hands over what was heard.
+    assert_eq!(b.shortcut_press(), Pressed::Started);
+    let off = b.shortcut_set(false, "Ctrl+Alt+D").unwrap();
+    assert!(!off.on && !off.listening);
+    assert_eq!(seen.copied.lock().unwrap().len(), 1);
+    assert_eq!(seen.registered.lock().unwrap().last(), Some(&None));
+}
+
+#[test]
+fn a_held_key_is_one_press() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (b, seen) = shortcut_backend(tmp.path(), tone(2.0, RATE), false, true);
+    b.shortcut_pressed();
+    b.shortcut_pressed();
+    b.shortcut_pressed();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while seen.notices.lock().unwrap().is_empty() {
+        assert!(Instant::now() < deadline, "the press never started");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(b.voice_status().unwrap().shortcut.listening);
+    assert_eq!(seen.titles(), vec!["Ditando".to_owned()]);
+    assert_eq!(b.shortcut_press(), Pressed::Stopped(Delivered::Clipboard));
+}

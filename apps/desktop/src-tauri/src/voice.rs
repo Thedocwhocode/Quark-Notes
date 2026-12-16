@@ -19,6 +19,7 @@ use qn_voice::chunker::Chunker;
 use qn_voice::model::{self, MODELS, VAD, WhisperModel};
 use qn_voice::{Options, Transcriber, text};
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 use crate::backend::{Backend, CmdResult};
 use crate::msg::Msg;
@@ -52,24 +53,45 @@ pub enum VoiceEvent {
     Text { text: String },
     /// Something went wrong while transcribing; dictation goes on.
     Error { message: Msg },
+    /// What the shortcut heard while the app was in focus went to this new
+    /// note; the window lists it and opens it.
+    Saved { note: String },
 }
 
 pub(crate) type VoiceNotifier = Arc<dyn Fn(VoiceEvent) + Send + Sync>;
 
+/// What `voz.json` keeps. A file from before the shortcut existed reads
+/// with the shortcut off.
 #[derive(Clone, Default, Serialize, Deserialize)]
-struct Settings {
+#[serde(default)]
+pub(crate) struct Settings {
     model: Option<String>,
     language: Option<String>,
+    /// The dictation shortcut is on (phase 20, deliverable 4). Off until
+    /// the person turns it on in "Voz".
+    pub(crate) shortcut: bool,
+    /// The keys of the shortcut as the person chose them, such as
+    /// "CommandOrControl+Shift+Space"; none means the default.
+    pub(crate) shortcut_keys: Option<String>,
 }
 
-struct Dictation {
+/// Who started a dictation, and so who may stop it: the microphone button
+/// of a note, or the system-wide shortcut. Neither stops the other's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Origin {
+    Window,
+    Shortcut,
+}
+
+pub(crate) struct Dictation {
     capture: Box<dyn Capture>,
     worker: JoinHandle<Result<String, Msg>>,
+    pub(crate) origin: Origin,
 }
 
 #[derive(Default)]
 pub struct VoiceState {
-    settings: Settings,
+    pub(crate) settings: Settings,
     transcriber: Option<Arc<dyn Transcriber>>,
     loading: bool,
     downloading: Option<(String, u64, u64)>,
@@ -77,9 +99,11 @@ pub struct VoiceState {
     /// Bumped whenever the model changes or is removed, so a load that
     /// finishes late is thrown away instead of bringing an old model back.
     generation: u64,
-    dictation: Option<Dictation>,
+    pub(crate) dictation: Option<Dictation>,
     notifier: Option<VoiceNotifier>,
     microphone: Option<Arc<dyn Microphone>>,
+    /// The shortcut's own part (see `shortcut.rs`).
+    pub(crate) shortcut: crate::shortcut::ShortcutState,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -107,6 +131,9 @@ pub struct VoiceStatus {
     /// This build can use a microphone.
     pub microphone: bool,
     pub error: Option<Msg>,
+    /// The dictation shortcut: whether it is on, its keys, whether it is
+    /// listening now and why it could not be set up, if it could not.
+    pub shortcut: crate::shortcut::ShortcutStatus,
 }
 
 /// The Whisper model with this id, or `voice_model_unknown`.
@@ -116,7 +143,7 @@ fn find(id: &str) -> CmdResult<&'static WhisperModel> {
 
 impl Backend {
     /// The dictation state, behind its lock; a panic elsewhere never poisons it for good.
-    fn voice_state(&self) -> std::sync::MutexGuard<'_, VoiceState> {
+    pub(crate) fn voice_state(&self) -> std::sync::MutexGuard<'_, VoiceState> {
         self.voice
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -128,7 +155,7 @@ impl Backend {
     }
 
     /// Writes the dictation choice (model and language) beside the models.
-    fn save_voice_settings(&self, s: &Settings) -> CmdResult<()> {
+    pub(crate) fn save_voice_settings(&self, s: &Settings) -> CmdResult<()> {
         let root = self.models_root();
         let bytes = serde_json::to_vec(s).map_err(Msg::internal)?;
         std::fs::create_dir_all(&root)
@@ -258,6 +285,7 @@ impl Backend {
             recording: st.dictation.is_some(),
             microphone: st.microphone.is_some(),
             error: st.error.clone(),
+            shortcut: crate::shortcut::status(&st),
         })
     }
 
@@ -345,9 +373,17 @@ impl Backend {
         saved
     }
 
+    /// Hands `e` to the window, when it listens.
+    pub(crate) fn notify_voice(&self, e: VoiceEvent) {
+        let notifier = self.voice_state().notifier.clone();
+        if let Some(n) = notifier {
+            n(e);
+        }
+    }
+
     /// The loaded Whisper model and the language to use, or why there is none yet
     /// (still loading, or no model).
-    fn transcriber(&self) -> CmdResult<(Arc<dyn Transcriber>, String)> {
+    pub(crate) fn transcriber(&self) -> CmdResult<(Arc<dyn Transcriber>, String)> {
         let st = self.voice_state();
         let t = st.transcriber.clone().ok_or_else(|| {
             if st.loading {
@@ -375,19 +411,41 @@ impl Backend {
         Ok(out)
     }
 
-    /// Starts listening. Text arrives as [`VoiceEvent::Text`] while the
-    /// user talks; [`Backend::dictation_stop`] returns the last piece.
+    /// Starts listening from a note. Text arrives as [`VoiceEvent::Text`]
+    /// while the user talks; [`Backend::dictation_stop`] returns the last
+    /// piece. While the shortcut is listening the microphone is taken, and
+    /// this says so instead of pretending to record.
     pub fn dictation_start(&self) -> CmdResult<()> {
-        let (t, language) = self.transcriber()?;
         let mut st = self.voice_state();
+        match st.dictation.as_ref().map(|d| d.origin) {
+            Some(Origin::Window) => return Ok(()),
+            Some(Origin::Shortcut) => return Err(Msg::new("dictation_in_use")),
+            None => {}
+        }
+        drop(st);
+        let (t, language) = self.transcriber()?;
+        st = self.voice_state();
+        let notifier = st.notifier.clone();
+        Self::listen(&mut st, Origin::Window, t, language, notifier)
+    }
+
+    /// Opens the microphone and starts the worker for a dictation started
+    /// by `origin`, which hears the text through `notifier`. Called under
+    /// the dictation lock; a dictation already running is left alone.
+    pub(crate) fn listen(
+        st: &mut VoiceState,
+        origin: Origin,
+        t: Arc<dyn Transcriber>,
+        language: String,
+        notifier: Option<VoiceNotifier>,
+    ) -> CmdResult<()> {
         if st.dictation.is_some() {
-            return Ok(());
+            return Err(Msg::new("dictation_in_use"));
         }
         let mic = st
             .microphone
             .clone()
             .ok_or_else(|| Msg::new("mic_unavailable"))?;
-        let notifier = st.notifier.clone();
         let (belt, from_mic) = channel();
         let capture = mic
             .open(belt)
@@ -397,21 +455,60 @@ impl Backend {
             .name("ditado".into())
             .spawn(move || dictate(from_mic, rate, t.as_ref(), &language, notifier))
             .map_err(Msg::internal)?;
-        st.dictation = Some(Dictation { capture, worker });
+        st.dictation = Some(Dictation {
+            capture,
+            worker,
+            origin,
+        });
         st.error = None;
         Ok(())
     }
 
-    /// Stops listening and returns the text of what was said last.
+    /// Stops the dictation of a note and returns the text of what was said
+    /// last. A dictation the shortcut started is not the window's to stop.
     pub fn dictation_stop(&self) -> CmdResult<String> {
-        let Some(d) = self.voice_state().dictation.take() else {
-            return Ok(String::new());
+        let taken = {
+            let mut st = self.voice_state();
+            match st.dictation.as_ref().map(|d| d.origin) {
+                Some(Origin::Window) => st.dictation.take(),
+                _ => None,
+            }
         };
-        // Stopping the capture closes the belt; the worker then finishes
-        // the last piece and returns.
-        drop(d.capture);
-        d.worker.join().map_err(|_| Msg::new("dictation_crashed"))?
+        match taken {
+            Some(d) => d.finish(),
+            None => Ok(String::new()),
+        }
     }
+}
+
+impl Dictation {
+    /// Stops the microphone and waits for the worker: closing the capture
+    /// closes the belt, and the worker then transcribes the last piece and
+    /// returns it.
+    pub(crate) fn finish(self) -> Result<String, Msg> {
+        drop(self.capture);
+        self.worker
+            .join()
+            .map_err(|_| Msg::new("dictation_crashed"))?
+    }
+}
+
+/// Appends `piece` to `buf`, after a space when `buf` already has text,
+/// without leaving a copy behind: when `buf` is too small, the text moves to
+/// a bigger buffer first and the old one is wiped as it is dropped (a plain
+/// `push_str` would free it as it was).
+pub(crate) fn push_wiped(buf: &mut Zeroizing<String>, piece: &str) {
+    let space = usize::from(!buf.is_empty());
+    let need = buf.len() + space + piece.len();
+    if need > buf.capacity() {
+        let mut bigger = Zeroizing::new(String::with_capacity(need.max(buf.capacity() * 2)));
+        bigger.push_str(buf);
+        *buf = bigger;
+    }
+    if space == 1 {
+        buf.push(' ');
+    }
+    buf.push_str(piece);
 }
 
 /// The worker: from blocks of sound to text, until the belt closes.
@@ -425,8 +522,8 @@ fn dictate(
     use zeroize::Zeroize;
     let mut resampler = Resampler::new(rate);
     let mut chunker = Chunker::default();
-    let mut said = String::new();
-    let transcribe = |pcm: &[f32], said: &mut String| -> Result<String, Msg> {
+    let mut said = Zeroizing::new(String::new());
+    let transcribe = |pcm: &[f32], said: &mut Zeroizing<String>| -> Result<String, Msg> {
         let tail: String = {
             let chars: Vec<char> = said.chars().collect();
             chars[chars.len().saturating_sub(PROMPT_CHARS)..]
@@ -438,10 +535,7 @@ fn dictate(
             .map_err(|e| Msg::new("transcription_failed").with("detail", e))?;
         let piece = text::plain(&segments);
         if !piece.is_empty() {
-            if !said.is_empty() {
-                said.push(' ');
-            }
-            said.push_str(&piece);
+            push_wiped(said, &piece);
         }
         Ok(piece)
     };
@@ -477,7 +571,7 @@ fn dictate(
             Err(message) => failed = Some(message),
         }
     }
-    said.zeroize();
+    drop(said);
     match failed {
         Some(message) if out.is_empty() => Err(message),
         Some(message) => {

@@ -66,7 +66,7 @@ export function VoiceButtons({
       .onVoice((e) => {
         if (!recordingRef.current) return;
         if (e.kind === "text") put(e.text);
-        else setError(e.message);
+        else if (e.kind === "error") setError(e.message);
       })
       .then((f) => {
         if (gone) f();

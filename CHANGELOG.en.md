@@ -11,6 +11,15 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.10.12: dictate from anywhere on the computer
+
+- **Dictate from anywhere on the computer.** The "Voice" window has a dictation shortcut, off at first (Ctrl+Shift+Space, or ⌘⇧Space on a Mac, and you can change the keys). Press once, speak, and press again to finish, like the button on a walkie-talkie. With Quark Notes in focus, what you said becomes a new note, with the date and time in its title, and it opens by itself. In another app (mail, browser, text editor), the text goes to the clipboard and a system notice says to paste it with Ctrl+V (⌘V on a Mac). The app never types into another app: you paste it.
+- **If one way fails, the other takes over.** With the vault locked the text goes to the clipboard; if the clipboard refuses, it becomes a note. The notice says the dictation was lost only when both fail.
+- **Sound never leaves memory.** As with dictation in notes, audio stays in memory only and is wiped as soon as it becomes text. The words heard are also kept in memory that wipes itself, until they reach the note or the clipboard. Worth knowing: any app can read the clipboard, and a clipboard history may keep a copy; the "Voice" window says so.
+- **Keys are checked.** The shortcut needs Ctrl, Alt or ⌘ (or an F key), so it never takes a letter away from typing in other apps. If another app already uses the keys, the window says so and the old keys keep working. Holding the key down counts as one press.
+
+The idea of a dictation shortcut that works over any app comes from OpenWhispr (MIT); none of its code is used. On Linux with Wayland, the system may not deliver global shortcuts; there, dictation inside notes works as before.
+
 ### v0.10.11: search finds the figures inside PDFs
 
 - **Search finds the figures inside PDFs.** With the image reader on in the "Search by meaning" window, the app also looks at the pages of attached PDFs that have figures (photos, charts, diagrams) and finds them by meaning. Searching for "survival curve" finds the article whose chart shows that curve, even if the text uses other words. In the results, the note shows "in a figure of the PDF, p. 4" and the PDF's name. Like leafing through a journal by its illustrations alone, marking each one's page.

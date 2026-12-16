@@ -1268,6 +1268,20 @@ export interface VoiceStatus {
   /** This build can use a microphone. */
   microphone: boolean;
   error: AppMessage | null;
+  /** The dictation shortcut (phase 20, deliverable 4). */
+  shortcut: VoiceShortcut;
+}
+
+/** The system-wide dictation shortcut, as "Voz" shows it. */
+export interface VoiceShortcut {
+  /** On only when the person turned it on. */
+  on: boolean;
+  /** The keys as saved, such as "CommandOrControl+Shift+Space". */
+  keys: string;
+  /** A dictation the shortcut started is listening now. */
+  listening: boolean;
+  /** Why the system refused the keys, when it did. */
+  error: AppMessage | null;
 }
 
 export interface AskModel {
@@ -1560,7 +1574,9 @@ export interface ToolOutcome {
 /** Pushed from Rust while dictating. */
 export type VoiceEvent =
   | { kind: "text"; text: string }
-  | { kind: "error"; message: AppMessage };
+  | { kind: "error"; message: AppMessage }
+  /** The shortcut kept what was said in this new note, with the app in focus. */
+  | { kind: "saved"; note: string };
 
 /** Offsets are UTF-16 (converted from the engine's bytes on the Rust side). */
 export interface Diagnostic {

@@ -9,6 +9,28 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.10.12] - 2026-12-16
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Ditado de qualquer lugar do computador.** Na janela "Voz" há um atalho de ditado, desligado de início (Ctrl+Shift+Espaço, ou ⌘⇧Espaço no Mac, e dá para trocar as teclas). Aperte uma vez, fale, e aperte de novo para terminar, como o botão de um rádio comunicador. Com o Quark Notes em foco, o que você disse vira uma nota nova, com a data e a hora no título, e ela abre sozinha. Em outro app (e-mail, navegador, editor de texto), o texto vai para a área de transferência e um aviso do sistema diz para colar com Ctrl+V (⌘V no Mac). O app nunca digita no lugar de outro app: quem cola é você.
+- **Se um caminho falha, o outro entra.** Com o cofre trancado o texto vai para a área de transferência; se a área de transferência recusar, vira uma nota. O aviso só diz que o ditado se perdeu quando os dois falham.
+- **O som não sai da memória.** Como no ditado das notas, o áudio fica só na memória e é apagado assim que vira texto. As palavras ouvidas também ficam numa memória que se apaga, até irem para a nota ou para a área de transferência. Vale saber: o que está na área de transferência qualquer app pode ler, e um histórico de cópias pode guardar uma cópia; a janela "Voz" avisa isso.
+- **Teclas conferidas.** O atalho precisa de Ctrl, Alt ou ⌘ (ou ser uma tecla F), para não roubar uma letra da digitação dos outros apps. Se outro app já usa as teclas, a janela diz e as teclas antigas continuam valendo. Segurar a tecla conta como um aperto só.
+
+A ideia de um atalho de ditado que funciona sobre qualquer app vem do OpenWhispr (MIT); nenhum código dele foi usado. No Linux com Wayland, o sistema pode não entregar atalhos globais; lá, o ditado dentro das notas continua igual.
+
+### Adicionado
+
+- `apps/desktop/src-tauri/src/shortcut.rs` (novo): `ShortcutState`, `check_keys` (lê as teclas pelo próprio leitor do plugin; pede Ctrl, Alt ou Super, ou F1–F24), `shortcut_set` (pede ao sistema antes de salvar; se recusar, registra as teclas de antes de novo e responde `shortcut_refused`), `start_shortcut`, `shortcut_pressed` (aperto repetido em menos de 400 ms é a tecla segura e não conta; o aperto roda numa thread `atalho-ditado`, fora da thread principal) e `shortcut_press` (começa, ou termina e entrega). As palavras ficam em `Heard` (`Zeroizing`) e nunca vão à janela como texto; `hand_over` tenta a nota com o app em foco e a área de transferência fora dele, cada uma caindo na outra. Avisos nos quatro idiomas. Comando `voice_shortcut`.
+- Pacotes novos (aprovados): `tauri-plugin-global-shortcut` 2.4.1 e `tauri-plugin-clipboard-manager` 2.5.0, ambos "Apache-2.0 OR MIT". Só o Rust registra o atalho e escreve na área de transferência: a janela não ganha permissão nenhuma (as `capabilities` seguem só com `core:default`).
+- `crates/qn-core/src/workspace.rs`: `create_text_note`, usado pelo link `[[` e pelo atalho; uma nota que não chega ao fim é desfeita.
+- `apps/desktop/src-tauri/src/voice.rs`: `voz.json` guarda `shortcut` e `shortcut_keys` (um arquivo antigo lê com o atalho desligado); `Dictation.origin` separa o ditado da nota do ditado do atalho, que nunca param um ao outro (`dictation_in_use`); `listen`, `Dictation::finish`, `push_wiped` (o texto que cresce passa para um buffer maior e o antigo é apagado); `VoiceEvent::Saved`; `VoiceStatus.shortcut`.
+- `apps/desktop/src`: `lib/shortcutKeys.ts` (`captureKeys`, `keysLabel`, `isApple`), seção do atalho em `VoiceDialog`, e `Workspace` abre a nota que o atalho criou. Frases novas nos quatro idiomas.
+- Testes: `apps/desktop/src-tauri/tests/voice.rs` (área de transferência fora do app, nota dentro dele, cofre trancado, área de transferência recusada, ditado perdido, ditado da nota em uso, nada ouvido, sem modelo, teclas conferidas, recusa do sistema com volta às teclas antigas, escolha mantida entre aberturas, desligar enquanto ouve, tecla segura), `lib/shortcutKeys.test.ts`, `VoiceDialog.test.tsx` e `Workspace.test.tsx`.
+
 ## [v0.10.11] - 2026-12-15
 
 ### Em linguagem simples

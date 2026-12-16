@@ -2716,6 +2716,17 @@ for publicada, e fica registrado aqui desde já.
    abre o ditado de qualquer lugar do computador e cola o texto no app em foco, ou numa
    nota de entrada se o foco for o próprio Quark Notes. O áudio segue a regra da fase
    3: fica só na memória e é apagado (`zeroize`) quando vira texto.
+   *Feito na v0.10.12, com uma troca escolhida pelo usuário:* em vez de colar sozinho
+   no app em foco (o que pediria simular teclas, com o pacote `enigo`), o texto vai para
+   a área de transferência e um aviso do sistema diz para colar; com o Quark Notes em
+   foco, vira uma nota nova que se abre. Cada caminho cai no outro quando falha (cofre
+   trancado, área de transferência recusada). O atalho é registrado e ouvido só no Rust
+   (`tauri-plugin-global-shortcut` 2.4.1 e `tauri-plugin-clipboard-manager` 2.5.0,
+   "Apache-2.0 OR MIT"); a janela não ganha permissão nova. As palavras ficam em
+   `Zeroizing` até a entrega e nunca passam pela janela como texto. Limites ditos ao
+   usuário: o que vai para a área de transferência pode ser lido por outros apps e
+   guardado num histórico de cópias, e no Linux com Wayland o sistema pode não entregar
+   atalhos globais.
 5. **Gravação de reunião.** Microfone e som do sistema gravados juntos, cada um no seu
    canal, pelo núcleo Rust. Um aviso visível fica na tela o tempo todo, e o primeiro
    uso explica que gravar outras pessoas exige o consentimento delas; cada reunião
