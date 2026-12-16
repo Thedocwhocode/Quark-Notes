@@ -1833,16 +1833,19 @@ pub fn run() {
         // has no notification permission of its own.
         .plugin(tauri_plugin_notification::init())
         // The dictation shortcut (phase 20, deliverable 4). Registered and
-        // heard only from Rust; the window has no shortcut permission. Only
-        // the press counts: the release, and a held key, start nothing.
+        // heard only from Rust; the window has no shortcut permission. A
+        // press starts or stops; the release says the next press is a new
+        // one, so a held key is one press and a quick second press counts.
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _keys, event| {
                     use tauri_plugin_global_shortcut::ShortcutState;
-                    if event.state() == ShortcutState::Pressed
-                        && let Some(b) = app.try_state::<Arc<Backend>>()
-                    {
-                        b.shortcut_pressed();
+                    let Some(b) = app.try_state::<Arc<Backend>>() else {
+                        return;
+                    };
+                    match event.state() {
+                        ShortcutState::Pressed => b.shortcut_pressed(),
+                        ShortcutState::Released => b.shortcut_released(),
                     }
                 })
                 .build(),

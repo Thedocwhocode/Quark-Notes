@@ -442,6 +442,11 @@ impl Backend {
         if st.dictation.is_some() {
             return Err(Msg::new("dictation_in_use"));
         }
+        // A press that came just before the shortcut was turned off opens
+        // nothing: checked here, under the same lock the switch takes.
+        if origin == Origin::Shortcut && !st.settings.shortcut {
+            return Err(Msg::new("shortcut_off"));
+        }
         let mic = st
             .microphone
             .clone()
@@ -524,25 +529,36 @@ fn dictate(
     let mut chunker = Chunker::default();
     let mut said = Zeroizing::new(String::new());
     let transcribe = |pcm: &[f32], said: &mut Zeroizing<String>| -> Result<String, Msg> {
-        let tail: String = {
-            let chars: Vec<char> = said.chars().collect();
-            chars[chars.len().saturating_sub(PROMPT_CHARS)..]
-                .iter()
-                .collect()
-        };
-        let segments = t
-            .transcribe(pcm, &Backend::options(language, Some(tail)))
-            .map_err(|e| Msg::new("transcription_failed").with("detail", e))?;
+        // The last words said, cut where a character starts, with no
+        // second copy of the whole text on the way.
+        let from = said
+            .char_indices()
+            .rev()
+            .nth(PROMPT_CHARS.saturating_sub(1))
+            .map_or(0, |(i, _)| i);
+        let mut options = Backend::options(language, Some(said[from..].to_owned()));
+        let segments = t.transcribe(pcm, &options);
+        if let Some(prompt) = options.prompt.as_mut() {
+            prompt.zeroize();
+        }
+        let mut segments =
+            segments.map_err(|e| Msg::new("transcription_failed").with("detail", e))?;
         let piece = text::plain(&segments);
+        for s in &mut segments {
+            s.text.zeroize();
+        }
         if !piece.is_empty() {
             push_wiped(said, &piece);
         }
         Ok(piece)
     };
     while let Ok(mut block) = from_mic.recv() {
-        let pcm = resampler.push(&block);
+        let mut pcm = resampler.push(&block);
         block.zeroize();
-        for piece in chunker.push(&pcm) {
+        let pieces = chunker.push(&pcm);
+        // The resampled copy is wiped too; each piece wipes itself.
+        pcm.zeroize();
+        for piece in pieces {
             match transcribe(&piece, &mut said) {
                 Ok(text) if !text.is_empty() => {
                     if let Some(n) = &notifier {
@@ -558,8 +574,9 @@ fn dictate(
             }
         }
     }
-    let tail = resampler.finish();
+    let mut tail = resampler.finish();
     let mut last = chunker.push(&tail);
+    tail.zeroize();
     last.extend(chunker.finish());
     // A piece that fails does not take the ones before it down with it.
     let mut out = Vec::new();

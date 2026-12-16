@@ -318,16 +318,54 @@ fn shortcut_backend(
             .push(keys.map(Shortcut::into_string));
         Ok(())
     });
+    // The person turned the shortcut on; the tests start from there.
+    b.shortcut_set(true, "Ctrl+Alt+D").unwrap();
+    seen.registered.lock().unwrap().clear();
     (b, seen)
+}
+
+/// `shortcut_backend` away from the app, with a shortcut dictation already
+/// listening.
+fn listening_backend(
+    dir: &std::path::Path,
+) -> (Arc<quark_notes_desktop::backend::Backend>, Arc<Seen>) {
+    let (b, seen) = shortcut_backend(dir, tone(2.0, RATE), false, true);
+    assert_eq!(b.shortcut_press(), Pressed::Started);
+    assert!(b.voice_status().unwrap().shortcut.listening);
+    (b, seen)
+}
+
+/// Has the system take keys into `seen`, refusing any combination that has
+/// `refused`; with `slow`, a combination that has its part first waits for
+/// the go, as a system that is slow to answer would.
+fn refusing_registrar(
+    b: &quark_notes_desktop::backend::Backend,
+    seen: &Arc<Seen>,
+    refused: &'static str,
+    slow: Option<(&'static str, std::sync::mpsc::Receiver<()>)>,
+) {
+    let sink = Arc::clone(seen);
+    let slow = slow.map(|(part, go)| (part, Mutex::new(go)));
+    b.set_shortcut_registrar(move |keys| {
+        let keys = keys.map(Shortcut::into_string);
+        let has = |part: &str| keys.as_deref().is_some_and(|k| k.contains(part));
+        if let Some((part, go)) = &slow
+            && has(part)
+        {
+            let _ = go.lock().unwrap().recv_timeout(Duration::from_secs(5));
+        }
+        if has(refused) {
+            return Err("taken by another app".into());
+        }
+        sink.registered.lock().unwrap().push(keys);
+        Ok(())
+    });
 }
 
 #[test]
 fn away_from_the_app_a_shortcut_dictation_goes_to_the_clipboard() {
     let tmp = tempfile::tempdir().unwrap();
-    let (b, seen) = shortcut_backend(tmp.path(), tone(2.0, RATE), false, true);
-
-    assert_eq!(b.shortcut_press(), Pressed::Started);
-    assert!(b.voice_status().unwrap().shortcut.listening);
+    let (b, seen) = listening_backend(tmp.path());
     // The window can neither start a second dictation nor stop this one.
     assert_eq!(b.dictation_start().unwrap_err().code, "dictation_in_use");
     assert_eq!(b.dictation_stop().unwrap(), "");
@@ -399,13 +437,19 @@ fn a_locked_vault_sends_the_words_to_the_clipboard_and_a_refused_clipboard_to_a_
         Some("Ditado guardado numa nota")
     );
 
-    // Neither place takes them: the notice says the dictation was lost.
+    // Neither place takes them: the notice says the dictation was lost,
+    // without claiming more about why the note failed than it knows.
     b.lock();
     b.shortcut_press();
     assert_eq!(b.shortcut_press(), Pressed::Stopped(Delivered::Lost));
     assert_eq!(
         seen.titles().last().map(String::as_str),
         Some("O ditado não foi guardado")
+    );
+    let body = seen.notices.lock().unwrap().last().unwrap().body.clone();
+    assert!(
+        body.contains("não foi possível criar a nota") && body.contains("pode estar"),
+        "{body}"
     );
 }
 
@@ -453,11 +497,12 @@ fn the_keys_are_checked_registered_and_kept_and_a_refusal_puts_back_the_old_ones
         "a build without shortcuts says so"
     );
 
-    let tmp = tempfile::tempdir().unwrap();
-    let (b, seen) = shortcut_backend(tmp.path(), tone(2.0, RATE), false, true);
-    let status = b.voice_status().unwrap().shortcut;
+    let status = plain.voice_status().unwrap().shortcut;
     assert!(!status.on, "off until the person turns it on");
     assert_eq!(status.keys, "CommandOrControl+Shift+Space");
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (b, seen) = shortcut_backend(tmp.path(), tone(2.0, RATE), false, true);
 
     for (keys, code) in [
         ("", "shortcut_invalid"),
@@ -483,15 +528,7 @@ fn the_keys_are_checked_registered_and_kept_and_a_refusal_puts_back_the_old_ones
     assert!(b.shortcut_set(true, "Ctrl+Alt+D").is_ok());
 
     // The system refuses new keys: the old ones are registered again.
-    let sink = Arc::clone(&seen);
-    b.set_shortcut_registrar(move |keys| {
-        let keys = keys.map(Shortcut::into_string);
-        if keys.as_deref().is_some_and(|k| k.contains("KeyQ")) {
-            return Err("taken by another app".into());
-        }
-        sink.registered.lock().unwrap().push(keys);
-        Ok(())
-    });
+    refusing_registrar(&b, &seen, "KeyQ", None);
     let err = b.shortcut_set(true, "Ctrl+Alt+Q").unwrap_err();
     assert_eq!(err.code, "shortcut_refused", "{err}");
     let status = b.voice_status().unwrap().shortcut;
@@ -526,9 +563,29 @@ fn the_keys_are_checked_registered_and_kept_and_a_refusal_puts_back_the_old_ones
 }
 
 #[test]
-fn a_held_key_is_one_press() {
+fn a_held_key_is_one_press_and_a_quick_second_press_counts() {
     let tmp = tempfile::tempdir().unwrap();
     let (b, seen) = shortcut_backend(tmp.path(), tone(2.0, RATE), false, true);
+    let ms = Duration::from_millis;
+    let t0 = Instant::now();
+    assert!(b.shortcut_key(true, t0), "the first press");
+    assert!(!b.shortcut_key(true, t0 + ms(30)), "the key repeating");
+    assert!(!b.shortcut_key(true, t0 + ms(600)), "still held");
+    assert!(
+        !b.shortcut_key(false, t0 + ms(650)),
+        "coming up is no press"
+    );
+    assert!(
+        b.shortcut_key(true, t0 + ms(850)),
+        "pressed again 200 ms after coming up"
+    );
+    assert!(
+        b.shortcut_key(true, t0 + ms(850) + Duration::from_secs(2)),
+        "a press long after the last counts even if the release was lost"
+    );
+    b.shortcut_released();
+
+    // Three presses with no release start one dictation.
     b.shortcut_pressed();
     b.shortcut_pressed();
     b.shortcut_pressed();
@@ -541,4 +598,151 @@ fn a_held_key_is_one_press() {
     assert!(b.voice_status().unwrap().shortcut.listening);
     assert_eq!(seen.titles(), vec!["Ditando".to_owned()]);
     assert_eq!(b.shortcut_press(), Pressed::Stopped(Delivered::Clipboard));
+}
+
+#[test]
+fn a_press_after_the_shortcut_is_off_opens_no_microphone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (b, seen) = shortcut_backend(tmp.path(), tone(2.0, RATE), false, true);
+    // The press came while it was on, but its turn comes after the switch.
+    b.shortcut_set(false, "Ctrl+Alt+D").unwrap();
+    match b.shortcut_press() {
+        Pressed::Refused(e) => assert_eq!(e.code, "shortcut_off"),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+    assert!(!b.voice_status().unwrap().shortcut.listening);
+    assert!(seen.titles().is_empty(), "nothing to say about it");
+    // The note's own microphone button still works.
+    b.dictation_start().unwrap();
+    assert!(b.voice_status().unwrap().recording);
+    b.dictation_stop().unwrap();
+}
+
+#[test]
+fn when_the_old_keys_cannot_come_back_the_dictation_is_finished() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (b, seen) = listening_backend(tmp.path());
+    b.set_shortcut_registrar(|keys| match keys {
+        Some(_) => Err("the system takes no shortcut now".into()),
+        None => Ok(()),
+    });
+    let err = b.shortcut_set(true, "Ctrl+Alt+Q").unwrap_err();
+    assert_eq!(err.code, "shortcut_refused");
+    let status = b.voice_status().unwrap().shortcut;
+    assert!(!status.on, "no keys are registered");
+    assert!(!status.listening, "no key is left to close it");
+    assert_eq!(
+        status.error.map(|e| e.code),
+        Some("shortcut_refused"),
+        "Voz says why"
+    );
+    assert_eq!(seen.copied.lock().unwrap().len(), 1, "the words were kept");
+}
+
+#[test]
+fn a_choice_that_cannot_be_saved_leaves_the_old_one_in_place() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (b, seen) = shortcut_backend(tmp.path(), tone(2.0, RATE), false, true);
+    let file = tmp.path().join("modelos").join("voz.json");
+    let block = || {
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir_all(file.join("x")).unwrap();
+    };
+    let last = || seen.registered.lock().unwrap().last().cloned().flatten();
+    block();
+
+    let err = b.shortcut_set(true, "Ctrl+Alt+K").unwrap_err();
+    assert_eq!(err.code, "voice_settings_save_failed");
+    let status = b.voice_status().unwrap().shortcut;
+    assert!(status.on);
+    assert_eq!(status.keys, "Ctrl+Alt+D");
+    assert!(
+        last().is_some_and(|k| k.contains("KeyD")),
+        "the old keys are back"
+    );
+
+    let err = b.shortcut_set(false, "Ctrl+Alt+D").unwrap_err();
+    assert_eq!(err.code, "voice_settings_save_failed");
+    assert!(b.voice_status().unwrap().shortcut.on, "still on, as saved");
+    assert!(last().is_some_and(|k| k.contains("KeyD")));
+
+    // From off: a failed save leaves it off and unregistered.
+    std::fs::remove_dir_all(&file).unwrap();
+    b.shortcut_set(false, "Ctrl+Alt+D").unwrap();
+    block();
+    let err = b.shortcut_set(true, "Ctrl+Alt+K").unwrap_err();
+    assert_eq!(err.code, "voice_settings_save_failed");
+    assert!(!b.voice_status().unwrap().shortcut.on);
+    assert_eq!(seen.registered.lock().unwrap().last(), Some(&None));
+}
+
+#[test]
+fn two_key_changes_at_once_put_back_what_the_first_one_left() {
+    use std::sync::mpsc::channel;
+    let tmp = tempfile::tempdir().unwrap();
+    let (b, seen) = shortcut_backend(tmp.path(), tone(2.0, RATE), false, true);
+    // The system takes Ctrl+Alt+B slowly and refuses Ctrl+Alt+Q.
+    let (go, wait) = channel::<()>();
+    refusing_registrar(&b, &seen, "KeyQ", Some(("KeyB", wait)));
+    let first = {
+        let b = Arc::clone(&b);
+        std::thread::spawn(move || b.shortcut_set(true, "Ctrl+Alt+B"))
+    };
+    std::thread::sleep(Duration::from_millis(100));
+    let second = {
+        let b = Arc::clone(&b);
+        std::thread::spawn(move || b.shortcut_set(true, "Ctrl+Alt+Q"))
+    };
+    std::thread::sleep(Duration::from_millis(100));
+    go.send(()).unwrap();
+    assert!(first.join().unwrap().is_ok());
+    assert_eq!(second.join().unwrap().unwrap_err().code, "shortcut_refused");
+    let status = b.voice_status().unwrap().shortcut;
+    assert_eq!(status.keys, "Ctrl+Alt+B");
+    let last = seen.registered.lock().unwrap().last().cloned().flatten();
+    assert!(
+        last.is_some_and(|k| k.contains("KeyB")),
+        "the refused change puts back B, not the keys from before B"
+    );
+}
+
+#[test]
+fn a_change_made_while_the_app_starts_is_not_undone_by_the_start() {
+    use std::sync::mpsc::channel;
+    let tmp = tempfile::tempdir().unwrap();
+    let (_b, _seen) = shortcut_backend(tmp.path(), tone(2.0, RATE), false, true);
+    let again = common::new_backend(&tmp.path().join("vault"));
+    again.set_models_dir(tmp.path().join("modelos"));
+    again.start_voice();
+    // The system is slow to take the saved keys at start.
+    let (go, wait) = channel::<()>();
+    let wait = Mutex::new(wait);
+    let registered: Arc<Mutex<Vec<Option<String>>>> = Arc::default();
+    let sink = Arc::clone(&registered);
+    again.set_shortcut_registrar(move |keys| {
+        if keys.is_some() {
+            let _ = wait.lock().unwrap().recv_timeout(Duration::from_secs(5));
+        }
+        sink.lock().unwrap().push(keys.map(Shortcut::into_string));
+        Ok(())
+    });
+    let start = {
+        let b = Arc::clone(&again);
+        std::thread::spawn(move || b.start_shortcut())
+    };
+    std::thread::sleep(Duration::from_millis(100));
+    let off = {
+        let b = Arc::clone(&again);
+        std::thread::spawn(move || b.shortcut_set(false, "Ctrl+Alt+D"))
+    };
+    std::thread::sleep(Duration::from_millis(100));
+    go.send(()).unwrap();
+    start.join().unwrap();
+    assert!(off.join().unwrap().is_ok());
+    assert!(!again.voice_status().unwrap().shortcut.on);
+    assert_eq!(
+        registered.lock().unwrap().last(),
+        Some(&None),
+        "the switch, made after the start read the choice, wins"
+    );
 }

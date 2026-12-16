@@ -197,5 +197,6 @@
   "shortcut_needs_modifier": "快捷键 {{keys}} 需要包含 Ctrl、Alt 或 ⌘，或使用 F 键。",
   "shortcut_refused": "系统拒绝了快捷键 {{keys}}；可能有其他应用在使用这些按键。",
   "shortcut_unavailable": "此版本的应用无法使用听写快捷键。",
-  "dictation_in_use": "麦克风正在通过快捷键听写。请按快捷键结束。"
+  "dictation_in_use": "麦克风正在通过快捷键听写。请按快捷键结束。",
+  "shortcut_off": "听写快捷键已关闭。"
 }

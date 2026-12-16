@@ -39,7 +39,7 @@
   "shortcut_press": "Pulsa las teclas del atajo (Esc cancela)",
   "shortcut_bad_key": "Esa tecla no sirve para un atajo. Usa una letra, un número, una tecla F, Espacio o una flecha.",
   "shortcut_needs_modifier": "Añade Ctrl, Alt o ⌘ a la tecla, para no quitar la letra al escribir en otras apps. Las teclas F sirven solas.",
-  "shortcut_where": "Pulsa una vez para hablar y otra para terminar. Con Quark Notes en primer plano, el texto se vuelve una nota nueva; en otra app, va al portapapeles y un aviso dice que lo pegues.",
+  "shortcut_where": "Pulsa una vez para hablar y otra para terminar. Con Quark Notes en primer plano, el texto se vuelve una nota nueva; en otra app, va al portapapeles y un aviso dice que lo pegues. Si uno de esos lugares falla, el texto va al otro.",
   "shortcut_clipboard": "En el portapapeles, cualquier app puede leer el texto, y un historial de copias puede guardarlo. El sonido nunca sale de la memoria.",
   "shortcut_listening": "Escuchando por el atajo. Púlsalo otra vez para terminar.",
   "shortcut_saved": "El dictado se volvió una nota nueva.",

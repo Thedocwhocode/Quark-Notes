@@ -14,9 +14,11 @@
 //! take a note; a clipboard can refuse), so a dictation is lost only when
 //! both fail, and the notice then says so.
 //!
-//! Sound follows the rule of phase 3: it stays in memory and each buffer is
-//! wiped as soon as it is text (see `voice.rs`). The words heard are kept in
-//! a `Zeroizing` buffer until they are handed over. What the clipboard keeps
+//! Sound follows the rule of phase 3: it stays in memory, never on disk,
+//! and each sound buffer this app holds is wiped as soon as it is text (see
+//! `voice.rs`); the transcription engine's own working copies are freed, not
+//! wiped. The words heard are kept in a `Zeroizing` buffer until they are
+//! handed over. What the clipboard keeps
 //! after that is the system's: any app may read it, and a clipboard history
 //! may keep a copy, which `docs/PLANO-DE-MATURIDADE.md` says in words.
 //!
@@ -43,16 +45,18 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::backend::{Backend, CmdResult};
 use crate::msg::Msg;
 use crate::notices::Notice;
-use crate::voice::{Origin, VoiceEvent, VoiceState, push_wiped};
+use crate::voice::{Dictation, Origin, VoiceEvent, VoiceState, push_wiped};
 
 /// The keys offered until the person picks others: Ctrl+Shift+Space, or
 /// ⌘⇧Space on a Mac.
 pub const DEFAULT_KEYS: &str = "CommandOrControl+Shift+Space";
 /// The longest key text taken; a real combination is far shorter.
 const MAX_KEYS: usize = 64;
-/// A press this soon after the one before is the key repeating while held,
-/// not a second press.
-const REPEAT: Duration = Duration::from_millis(400);
+/// A press while the key is still down is the key repeating, not a second
+/// press. The system says when the key comes up; should that word ever be
+/// lost, a press this long after the last one counts again, so the key
+/// never goes deaf. A key held down repeats far more often than this.
+const RELEASE_LOST: Duration = Duration::from_secs(2);
 
 /// Registers the shortcut with the system (`Some`) or removes it (`None`).
 /// Always replaces whatever was registered before.
@@ -78,8 +82,10 @@ pub struct ShortcutState {
     /// The last words are being written down; a press now is ignored, so
     /// it never starts a second dictation over the first's ending.
     finishing: bool,
-    /// When the last press came, to tell a held key from a new press.
-    last_press: Option<Instant>,
+    /// The keys are down (pressed and not yet released).
+    held: bool,
+    /// When the keys last went down, repeats included.
+    last_down: Option<Instant>,
     /// Why the system refused the shortcut, when it did.
     error: Option<Msg>,
     /// Taken while the keys change, so two changes never cross.
@@ -139,6 +145,10 @@ pub(crate) fn status(st: &VoiceState) -> ShortcutStatus {
         error: st.shortcut.error.clone(),
     }
 }
+
+/// A shortcut dictation taken out of the state to be finished, with what it
+/// heard.
+type Taken = (Dictation, Option<Arc<Mutex<Heard>>>);
 
 /// The keys saved, or the default.
 fn keys_of(st: &VoiceState) -> String {
@@ -272,10 +282,16 @@ fn said(lang: Lang, s: Said) -> &'static str {
         (En, LostTitle) => "The dictation was not kept",
         (Es, LostTitle) => "El dictado no se guardó",
         (Zh, LostTitle) => "听写未能保存",
-        (Pt, LostBody) => "A área de transferência recusou o texto e o cofre está trancado.",
-        (En, LostBody) => "The clipboard refused the text and the vault is locked.",
-        (Es, LostBody) => "El portapapeles rechazó el texto y la bóveda está cerrada.",
-        (Zh, LostBody) => "剪贴板拒绝了文字，且保险库已锁定。",
+        (Pt, LostBody) => {
+            "A área de transferência recusou o texto e não foi possível criar a nota (o cofre pode estar trancado)."
+        }
+        (En, LostBody) => {
+            "The clipboard refused the text and no note could be made (the vault may be locked)."
+        }
+        (Es, LostBody) => {
+            "El portapapeles rechazó el texto y no se pudo crear la nota (la bóveda puede estar cerrada)."
+        }
+        (Zh, LostBody) => "剪贴板拒绝了文字，也无法新建笔记（保险库可能已锁定）。",
         (Pt, BusyTitle) => "O microfone está em uso",
         (En, BusyTitle) => "The microphone is in use",
         (Es, BusyTitle) => "El micrófono está en uso",
@@ -362,7 +378,12 @@ impl Backend {
     /// Registers the saved shortcut when it is on. Called once at start,
     /// after [`Backend::start_voice`]; a refusal (keys taken by another app)
     /// is kept for "Voz" to show, and the shortcut stays off for this run.
+    /// It takes the same turn as [`Backend::shortcut_set`] and reads the
+    /// choice only then, so a change made while the app was starting is
+    /// never undone by the keys read before it.
     pub fn start_shortcut(&self) {
+        let gate = Arc::clone(&self.voice_state().shortcut.changing);
+        let _one_at_a_time = gate.lock().unwrap_or_else(PoisonError::into_inner);
         let (on, keys, registrar) = {
             let st = self.voice_state();
             (
@@ -386,70 +407,106 @@ impl Backend {
     }
 
     /// Turns the shortcut on or off and sets its keys. The system is asked
-    /// first; when it refuses, what was registered before is put back and
-    /// nothing is saved. Turning it off while it listens finishes that
-    /// dictation, so it never stays open with no key to close it.
+    /// first; when it refuses, or the choice cannot be saved, what was
+    /// registered before is put back and nothing changes. Whenever the
+    /// shortcut ends up off while it listens, that dictation is finished,
+    /// so it never stays open with no key to close it.
     pub fn shortcut_set(&self, on: bool, keys: &str) -> CmdResult<ShortcutStatus> {
         let shortcut = check_keys(keys)?;
         let keys = keys.trim();
-        let (registrar, gate, before) = {
+        let (registrar, gate) = {
             let st = self.voice_state();
-            let before = st.settings.shortcut.then(|| keys_of(&st));
             (
                 st.shortcut.registrar.clone(),
                 Arc::clone(&st.shortcut.changing),
-                before,
             )
         };
         let registrar = registrar.ok_or_else(|| Msg::new("shortcut_unavailable"))?;
         let _one_at_a_time = gate.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Err(e) = registrar(on.then_some(shortcut)) {
-            // Back to what worked before; if even that fails, nothing is on.
-            let back = before.as_deref().and_then(|k| check_keys(k).ok());
-            let restored = registrar(back).is_ok() && back.is_some();
-            let mut st = self.voice_state();
-            if !restored {
-                st.settings.shortcut = false;
-            }
-            return Err(Msg::new("shortcut_refused")
-                .with("keys", keys)
-                .with("detail", e));
-        }
-        let (saved, listening) = {
-            let mut st = self.voice_state();
-            st.settings.shortcut = on;
-            st.settings.shortcut_keys = Some(keys.to_owned());
-            st.shortcut.error = None;
-            let saved = self.save_voice_settings(&st.settings);
-            let listening = st
-                .dictation
-                .as_ref()
-                .is_some_and(|d| d.origin == Origin::Shortcut);
-            (saved, listening)
+        // Read only now that this change has its turn: the way back is what
+        // the change before this one left, not what was there when it asked.
+        let before = {
+            let st = self.voice_state();
+            (st.settings.shortcut, st.settings.shortcut_keys.clone())
         };
-        if !on && listening {
-            self.shortcut_press();
-        }
-        saved?;
-        Ok(status(&self.voice_state()))
+        let outcome = match registrar(on.then_some(shortcut)) {
+            Err(e) => {
+                self.shortcut_put_back(registrar.as_ref(), &before);
+                Err(Msg::new("shortcut_refused")
+                    .with("keys", keys)
+                    .with("detail", e))
+            }
+            Ok(()) => {
+                let saved = {
+                    let mut st = self.voice_state();
+                    st.settings.shortcut = on;
+                    st.settings.shortcut_keys = Some(keys.to_owned());
+                    st.shortcut.error = None;
+                    let saved = self.save_voice_settings(&st.settings);
+                    if saved.is_err() {
+                        // Not saved: the next start would read the old
+                        // choice, so the old one is what stays now too.
+                        st.settings.shortcut = before.0;
+                        st.settings.shortcut_keys.clone_from(&before.1);
+                    }
+                    saved
+                };
+                if saved.is_err() {
+                    self.shortcut_put_back(registrar.as_ref(), &before);
+                }
+                saved
+            }
+        };
+        self.shortcut_end_if_off();
+        outcome.map(|()| status(&self.voice_state()))
     }
 
-    /// The system saw the keys pressed. Runs the press on a thread of its
-    /// own, since the system calls in on the app's main thread and the end
-    /// of a dictation waits for Whisper. A press that comes too soon after
-    /// the last one is the key repeating and is ignored.
-    pub fn shortcut_pressed(self: &Arc<Self>) {
-        {
+    /// Registers again the keys that were on before a change that did not
+    /// go through. When even that fails, the shortcut is off for this run
+    /// (the saved choice is tried again at the next start) and "Voz" says
+    /// why.
+    fn shortcut_put_back(&self, registrar: &Registrar, before: &(bool, Option<String>)) {
+        let (was_on, was_keys) = before;
+        let keys = was_keys.clone().unwrap_or_else(|| DEFAULT_KEYS.to_owned());
+        let back = was_on.then(|| check_keys(&keys).ok()).flatten();
+        let put_back = registrar(back);
+        let mut st = self.voice_state();
+        if back.is_none() {
+            st.settings.shortcut = false;
+        }
+        if let Err(e) = put_back {
+            st.settings.shortcut = false;
+            st.shortcut.error = Some(
+                Msg::new("shortcut_refused")
+                    .with("keys", &keys)
+                    .with("detail", e),
+            );
+        }
+    }
+
+    /// Finishes the shortcut's dictation when the shortcut is off, since
+    /// no key is left to close it.
+    fn shortcut_end_if_off(&self) {
+        let taken = {
             let mut st = self.voice_state();
-            let now = Instant::now();
-            if st
-                .shortcut
-                .last_press
-                .is_some_and(|t| now.duration_since(t) < REPEAT)
-            {
+            if st.settings.shortcut {
                 return;
             }
-            st.shortcut.last_press = Some(now);
+            Self::take_shortcut(&mut st)
+        };
+        if let Some(taken) = taken {
+            let lang = self.notice_zone().1;
+            self.end_taken(taken, lang);
+        }
+    }
+
+    /// The system saw the keys go down. Runs the press on a thread of its
+    /// own, since the system calls in on the app's main thread and the end
+    /// of a dictation waits for Whisper. The key repeating while held is
+    /// not a press.
+    pub fn shortcut_pressed(self: &Arc<Self>) {
+        if !self.shortcut_key(true, Instant::now()) {
+            return;
         }
         let b = Arc::clone(self);
         let _ = std::thread::Builder::new()
@@ -457,34 +514,80 @@ impl Backend {
             .spawn(move || b.shortcut_press());
     }
 
+    /// The system saw the keys come up: the next press is a new one.
+    pub fn shortcut_released(&self) {
+        self.shortcut_key(false, Instant::now());
+    }
+
+    /// Notes the keys going down (`down`) or up at `at` and says whether
+    /// this is a new press: one that comes after the keys came up, or so
+    /// long after the last that their coming up was lost. The tests call it
+    /// with a clock of their own.
+    pub fn shortcut_key(&self, down: bool, at: Instant) -> bool {
+        let mut st = self.voice_state();
+        let k = &mut st.shortcut;
+        if !down {
+            k.held = false;
+            return false;
+        }
+        let repeat = k.held
+            && k.last_down
+                .is_some_and(|t| at.saturating_duration_since(t) < RELEASE_LOST);
+        k.held = true;
+        k.last_down = Some(at);
+        !repeat
+    }
+
     /// One press, start to end: starts listening, or stops and hands over
     /// what was heard. The tests call it directly.
     pub fn shortcut_press(&self) -> Pressed {
         let lang = self.notice_zone().1;
-        let stopping = {
-            let mut st = self.voice_state();
-            if st.shortcut.finishing {
-                return Pressed::Finishing;
+        let mut st = self.voice_state();
+        if st.shortcut.finishing {
+            return Pressed::Finishing;
+        }
+        match st.dictation.as_ref().map(|d| d.origin) {
+            Some(Origin::Window) => {
+                drop(st);
+                self.say(lang, Said::BusyTitle, Said::BusyBody);
+                Pressed::Busy
             }
-            match st.dictation.as_ref().map(|d| d.origin) {
-                Some(Origin::Window) => None,
-                Some(Origin::Shortcut) => {
-                    st.shortcut.finishing = true;
-                    st.dictation.take().map(|d| (d, st.shortcut.heard.take()))
-                }
-                None => {
-                    drop(st);
-                    return self.shortcut_start(lang);
-                }
+            Some(Origin::Shortcut) => {
+                let taken = Self::take_shortcut(&mut st);
+                drop(st);
+                taken.map_or(Pressed::Finishing, |t| {
+                    Pressed::Stopped(self.end_taken(t, lang))
+                })
             }
-        };
-        let Some((dictation, heard)) = stopping else {
-            self.say(lang, Said::BusyTitle, Said::BusyBody);
-            return Pressed::Busy;
-        };
+            None => {
+                drop(st);
+                self.shortcut_start(lang)
+            }
+        }
+    }
+
+    /// Takes the shortcut's dictation out of the state to be finished, and
+    /// marks it finishing so a press meanwhile starts nothing. `None` when
+    /// there is none, or it is already finishing.
+    fn take_shortcut(st: &mut VoiceState) -> Option<Taken> {
+        let listening = st
+            .dictation
+            .as_ref()
+            .is_some_and(|d| d.origin == Origin::Shortcut);
+        if st.shortcut.finishing || !listening {
+            return None;
+        }
+        st.shortcut.finishing = true;
+        let heard = st.shortcut.heard.take();
+        st.dictation.take().map(|d| (d, heard))
+    }
+
+    /// Stops a dictation [`Self::take_shortcut`] took and hands over its
+    /// words.
+    fn end_taken(&self, (dictation, heard): Taken, lang: Lang) -> Delivered {
         let delivered = self.shortcut_finish(dictation.finish(), heard, lang);
         self.voice_state().shortcut.finishing = false;
-        Pressed::Stopped(delivered)
+        delivered
     }
 
     /// Starts a dictation whose words are kept here, not sent to the window.
@@ -513,6 +616,9 @@ impl Backend {
                 self.say(lang, Said::ListeningTitle, Said::ListeningBody);
                 Pressed::Started
             }
+            // The shortcut was turned off after this press came: it says
+            // nothing and the microphone stays closed.
+            Err(e) if e.code == "shortcut_off" => Pressed::Refused(e),
             // The window took the microphone between the two looks.
             Err(e) if e.code == "dictation_in_use" => {
                 self.say(lang, Said::BusyTitle, Said::BusyBody);

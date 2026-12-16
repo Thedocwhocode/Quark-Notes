@@ -119,6 +119,23 @@ describe("voice dialog", () => {
     expect(screen.queryByShadowRole("textbox", { name: /Aperte as teclas do atalho/ })).toBeNull();
   });
 
+  it("puts the focus back on the button after Escape and after new keys", async () => {
+    const voiceShortcut = vi.fn().mockResolvedValue(undefined);
+    show({ ...base, shortcut: { ...base.shortcut, on: true } }, { voiceShortcut });
+    const button = await screen.findByShadowRole("button", { name: "Mudar teclas" });
+    const host = button.getRootNode() instanceof ShadowRoot ? ((button.getRootNode() as ShadowRoot).host as HTMLElement) : button;
+    const field = async () => {
+      fireEvent.click(button);
+      return screen.findByShadowRole("textbox", { name: /Aperte as teclas do atalho/ });
+    };
+    fireEvent.keyDown(await field(), { key: "Escape", code: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(host));
+    expect(voiceShortcut).not.toHaveBeenCalled();
+    fireEvent.keyDown(await field(), { key: "d", code: "KeyD", ctrlKey: true, altKey: true });
+    await waitFor(() => expect(document.activeElement).toBe(host));
+    expect(voiceShortcut).toHaveBeenCalledWith(true, "CommandOrControl+Alt+KeyD");
+  });
+
   it("shows why the system refused the keys and that the shortcut is listening", async () => {
     show({
       ...base,

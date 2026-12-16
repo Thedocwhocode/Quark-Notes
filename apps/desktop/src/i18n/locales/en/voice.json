@@ -39,7 +39,7 @@
   "shortcut_press": "Press the shortcut keys (Esc cancels)",
   "shortcut_bad_key": "That key can't be a shortcut. Use a letter, a number, an F key, Space or an arrow.",
   "shortcut_needs_modifier": "Add Ctrl, Alt or ⌘ to the key, so typing in other apps keeps the letter. F keys work on their own.",
-  "shortcut_where": "Press once to speak and again to finish. With Quark Notes in focus, the text becomes a new note; in another app, it goes to the clipboard and a notice says to paste it.",
+  "shortcut_where": "Press once to speak and again to finish. With Quark Notes in focus, the text becomes a new note; in another app, it goes to the clipboard and a notice says to paste it. If one of these places fails, the text goes to the other.",
   "shortcut_clipboard": "On the clipboard, any app can read the text, and a clipboard history may keep it. The sound never leaves memory.",
   "shortcut_listening": "Listening through the shortcut. Press it again to finish.",
   "shortcut_saved": "The dictation became a new note.",

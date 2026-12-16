@@ -200,5 +200,6 @@
   "shortcut_needs_modifier": "El atajo {{keys}} necesita Ctrl, Alt o ⌘, o una tecla F.",
   "shortcut_refused": "El sistema rechazó el atajo {{keys}}; puede que otra app use esas teclas.",
   "shortcut_unavailable": "El atajo de dictado no funciona en esta versión de la app.",
-  "dictation_in_use": "El micrófono ya está dictando por el atajo. Pulsa el atajo para terminar."
+  "dictation_in_use": "El micrófono ya está dictando por el atajo. Pulsa el atajo para terminar.",
+  "shortcut_off": "El atajo de dictado está desactivado."
 }

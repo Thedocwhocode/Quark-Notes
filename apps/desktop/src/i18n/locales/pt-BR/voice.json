@@ -39,7 +39,7 @@
   "shortcut_press": "Aperte as teclas do atalho (Esc cancela)",
   "shortcut_bad_key": "Essa tecla não serve para atalho. Use uma letra, um número, uma tecla F, Espaço ou uma seta.",
   "shortcut_needs_modifier": "Junte Ctrl, Alt ou ⌘ à tecla, para não tirar a letra da digitação dos outros apps. As teclas F servem sozinhas.",
-  "shortcut_where": "Aperte uma vez para falar e outra para terminar. Com o Quark Notes em foco, o texto vira uma nota nova; em outro app, vai para a área de transferência e um aviso diz para colar.",
+  "shortcut_where": "Aperte uma vez para falar e outra para terminar. Com o Quark Notes em foco, o texto vira uma nota nova; em outro app, vai para a área de transferência e um aviso diz para colar. Se um desses lugares falhar, o texto vai para o outro.",
   "shortcut_clipboard": "Na área de transferência, qualquer app pode ler o texto, e um histórico de cópias pode guardá-lo. O som nunca sai da memória.",
   "shortcut_listening": "Ouvindo pelo atalho. Aperte de novo para terminar.",
   "shortcut_saved": "O ditado virou uma nota nova.",

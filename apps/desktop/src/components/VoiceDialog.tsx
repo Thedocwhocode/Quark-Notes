@@ -1,7 +1,7 @@
 // "Voz": where the Whisper model is chosen, downloaded and removed, and the
 // spoken language set. The model runs on this computer; each file is checked
 // against a pinned checksum before use, and no sound ever leaves the machine.
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Alert, Button, Dialog, Icon, Select, Switch } from "../ui";
 import { useApi } from "../lib/context";
 import { usePolledStatus } from "../lib/polledStatus";
@@ -80,19 +80,27 @@ function ModelRow({
 /** The dictation shortcut (phase 20, deliverable 4): off until turned on
  * here. On, its keys start dictation from any app and stop it on the next
  * press. The keys are picked by pressing them in the field; Escape leaves
- * them as they were. */
+ * them as they were. Escape and a chosen combination put the focus back on
+ * "Mudar teclas", so the keyboard does not fall to the top of the dialog;
+ * clicking elsewhere leaves the focus where the click put it. */
 function ShortcutSection({ shortcut, onAct }: { shortcut: VoiceShortcut; onAct: (p: Promise<void>) => void }) {
   const api = useApi();
   const { t } = useT();
   const [picking, setPicking] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
+  const change = useRef<HTMLElement | null>(null);
+  /** Closes the key field; `refocus` returns the focus to the button that opened it. */
+  const close = (refocus: boolean) => {
+    setPicking(false);
+    setHint(null);
+    if (refocus) change.current?.focus();
+  };
   const save = (on: boolean, keys: string) => onAct(api.voiceShortcut(on, keys).then(() => undefined));
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     e.preventDefault();
     e.stopPropagation();
     if (e.key === "Escape" && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
-      setPicking(false);
-      setHint(null);
+      close(true);
       return;
     }
     const got = captureKeys(e);
@@ -101,8 +109,7 @@ function ShortcutSection({ shortcut, onAct }: { shortcut: VoiceShortcut; onAct: 
       setHint(got.reason === "key" ? t("voice:shortcut_bad_key") : t("voice:shortcut_needs_modifier"));
       return;
     }
-    setPicking(false);
-    setHint(null);
+    close(true);
     save(shortcut.on, got.keys);
   };
   return (
@@ -112,7 +119,7 @@ function ShortcutSection({ shortcut, onAct }: { shortcut: VoiceShortcut; onAct: 
         <p className="qn-text" style={{ fontSize: 14, flex: 1 }}>
           {t("voice:shortcut_keys", { keys: keysLabel(shortcut.keys) })}
         </p>
-        <Button variant="outlined" onClick={() => setPicking(true)}>
+        <Button variant="outlined" ref={change} onClick={() => setPicking(true)}>
           {t("voice:shortcut_change")}
         </Button>
       </div>
@@ -123,10 +130,7 @@ function ShortcutSection({ shortcut, onAct }: { shortcut: VoiceShortcut; onAct: 
           aria-label={t("voice:shortcut_press")}
           ref={(el) => el?.focus()}
           onKeyDown={onKeyDown}
-          onBlur={() => {
-            setPicking(false);
-            setHint(null);
-          }}
+          onBlur={() => close(false)}
           className="qn-text"
           style={{ fontSize: 14, padding: "8px 12px", borderRadius: 8, border: "2px solid var(--md-sys-color-primary)" }}
         >
