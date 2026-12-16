@@ -13,7 +13,7 @@ Volver al [README](README.es.md).
 
 ### v0.10.16: una pieza de base cambiada por la versión corregida
 
-- **Una pieza de base cambiada por la versión corregida.** Una biblioteca pequeña que muchas otras usan por debajo (`pin-project-lite`) tuvo todas sus versiones antiguas retiradas por su autor por un error de comprobación; la app pasa a la versión nueva, publicada hace dos semanas. Nada cambia en el uso, como cambiar un tornillo por otro igual que pasó el control de calidad.
+- **Una pieza de base cambiada por la versión corregida.** Una biblioteca pequeña que muchas otras usan por debajo (`pin-project-lite`) tuvo todas sus versiones antiguas retiradas por su autor por un error de comprobación; la app pasa a la versión nueva, publicada el 2 de diciembre de 2026. Nada cambia en el uso, como cambiar un tornillo por otro igual que pasó el control de calidad.
 
 ### v0.10.15: cada voz del otro lado con su número
 

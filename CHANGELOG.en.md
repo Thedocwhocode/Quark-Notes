@@ -13,7 +13,7 @@ Back to the [README](README.en.md).
 
 ### v0.10.16: a base part swapped for the fixed version
 
-- **A base part swapped for the fixed version.** A small library that many others use underneath (`pin-project-lite`) had all its old versions withdrawn by its author over a checking error; the app moves to the new version, out for two weeks now. Nothing changes in use, like swapping a screw for an identical one that passed quality control.
+- **A base part swapped for the fixed version.** A small library that many others use underneath (`pin-project-lite`) had all its old versions withdrawn by its author over a checking error; the app moves to the new version, published on December 2, 2026. Nothing changes in use, like swapping a screw for an identical one that passed quality control.
 
 ### v0.10.15: each voice on the other side with its number
 

@@ -15,7 +15,7 @@ com os nomes dos arquivos e das funções. Cada correção tem um teste que falh
 
 #### Mudado
 
-- **Uma peça de base trocada pela versão corrigida.** Uma biblioteca pequena que várias outras usam por baixo (a `pin-project-lite`) teve todas as versões antigas retiradas pelo autor por um erro de conferência; o app passa para a versão nova, que saiu há duas semanas. Nada muda no uso, como trocar um parafuso por outro igual que passou no controle de qualidade.
+- **Uma peça de base trocada pela versão corrigida.** Uma biblioteca pequena que várias outras usam por baixo (a `pin-project-lite`) teve todas as versões antigas retiradas pelo autor por um erro de conferência; o app passa para a versão nova, publicada em 2 de dezembro de 2026. Nada muda no uso, como trocar um parafuso por outro igual que passou no controle de qualidade.
 
 ### Mudado
 
