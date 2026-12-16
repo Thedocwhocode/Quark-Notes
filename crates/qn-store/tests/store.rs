@@ -1561,6 +1561,7 @@ fn meeting(id: &str, started_at: i64, keep: bool) -> MeetingRow {
         delete_after: None,
         kept: [0, 0],
         lines: 0,
+        transcript_missing: false,
     }
 }
 
@@ -1671,7 +1672,7 @@ fn a_meetings_transcript_reads_in_the_order_it_was_said_and_goes_with_it() {
         .meeting_lines("m1")
         .unwrap()
         .into_iter()
-        .map(|l| (l.source, l.text))
+        .map(|l| (l.source, l.text.clone()))
         .collect();
     assert_eq!(
         said,

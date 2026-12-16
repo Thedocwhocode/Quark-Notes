@@ -45,7 +45,7 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::backend::{Backend, CmdResult};
 use crate::msg::Msg;
 use crate::notices::Notice;
-use crate::voice::{Dictation, Origin, VoiceEvent, VoiceState, push_wiped};
+use crate::voice::{Dictation, Origin, VoiceEvent, VoiceState};
 
 /// The keys offered until the person picks others: Ctrl+Shift+Space, or
 /// ⌘⇧Space on a Mac.
@@ -600,7 +600,7 @@ impl Backend {
                 let mut h = keep.lock().unwrap_or_else(PoisonError::into_inner);
                 match e {
                     VoiceEvent::Text { mut text } => {
-                        push_wiped(&mut h.text, &text);
+                        qn_voice::text::join_wiped(&mut h.text, &text);
                         text.zeroize();
                     }
                     VoiceEvent::Error { .. } => h.failed = true,
@@ -654,7 +654,7 @@ impl Backend {
         match last {
             Ok(mut tail) => {
                 if !tail.trim().is_empty() {
-                    push_wiped(&mut words, tail.trim());
+                    qn_voice::text::join_wiped(&mut words, tail.trim());
                 }
                 tail.zeroize();
             }

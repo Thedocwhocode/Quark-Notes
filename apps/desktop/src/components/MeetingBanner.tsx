@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "../ui";
 import type { Api } from "../lib/api";
-import { showMessage, useT } from "../i18n";
+import { type AppMessage, showMessage, useT } from "../i18n";
 import type { MeetingNow } from "../lib/types";
 import { clock } from "../lib/clock";
 
@@ -66,8 +66,12 @@ export function MeetingBanner({
 }) {
   const { t, locale } = useT();
   const elapsed = useElapsed(now.startedAt);
-  // The sound's trouble first: lost sound weighs more than lost lines.
-  const warning = now.trouble ?? now.transcriptTrouble;
+  // Both troubles show, the sound's first: lost sound weighs more than
+  // lost lines.
+  const warning = [now.trouble, now.transcriptTrouble]
+    .filter((m): m is AppMessage => m !== null)
+    .map((m) => showMessage(m, locale))
+    .join(" · ");
   return (
     <div
       role="status"
@@ -99,7 +103,7 @@ export function MeetingBanner({
       </button>
       {warning && (
         <span className="qn-text" style={{ fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-          {showMessage(warning, locale)}
+          {warning}
         </span>
       )}
       <Button tone="error" onClick={onStop} disabled={stopping}>

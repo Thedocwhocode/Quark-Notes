@@ -1303,6 +1303,8 @@ export interface Meeting {
   seconds: number;
   /** Lines of transcript written down (phase 20, deliverable 6). */
   lines: number;
+  /** Some lines could not be written down: the model fell behind, failed or was stopped. */
+  transcriptIncomplete: boolean;
 }
 
 /** Which channel a line came from: the microphone (the person) or the computer's sound (the others). */

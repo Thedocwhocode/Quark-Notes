@@ -6,7 +6,7 @@ mod common;
 use common::fresh;
 use qn_core::{
     MAX_KEEP_DAYS, MAX_LINE_BYTES, MAX_SPEAKER_CHARS, MEETING_RATE, MICROPHONE, MeetingLine,
-    SYSTEM_SOUND,
+    SYSTEM_SOUND, fit_line,
 };
 
 const CONSENT: &str = r#"{"explained":true,"systemConfirmed":true}"#;
@@ -193,7 +193,8 @@ fn the_window_reads_a_meeting_by_these_names() {
             "microphone",
             "seconds",
             "startedAt",
-            "systemSound"
+            "systemSound",
+            "transcriptIncomplete"
         ]
     );
 }
@@ -270,10 +271,8 @@ fn bad_lines_and_names_are_refused_and_long_lines_cut_on_a_character() {
     let (_d, mut ws) = fresh();
     let id = ws.meeting_begin(1_000, false, CONSENT, None).unwrap();
     assert!(ws.meeting_lines_put(&id, &[line(2, 0, "quem?")]).is_err());
-    let backwards = MeetingLine {
-        end_ms: 10,
-        ..line(MICROPHONE, 20, "ao contrário")
-    };
+    let mut backwards = line(MICROPHONE, 20, "ao contrário");
+    backwards.end_ms = 10;
     assert!(
         ws.meeting_lines_put(&id, &[line(MICROPHONE, 0, "ok"), backwards])
             .is_err()
@@ -295,4 +294,30 @@ fn bad_lines_and_names_are_refused_and_long_lines_cut_on_a_character() {
     let kept = &ws.meeting_transcript(&id).unwrap().lines[0].text;
     assert!(kept.len() <= MAX_LINE_BYTES);
     assert_eq!(kept.chars().count(), MAX_LINE_BYTES / 2);
+}
+
+#[test]
+fn a_transcript_that_lost_lines_says_so_in_the_list() {
+    let (_d, mut ws) = fresh();
+    let id = ws.meeting_begin(1_000, false, CONSENT, None).unwrap();
+    assert!(!ws.meeting(&id).unwrap().unwrap().transcript_incomplete);
+    assert!(ws.meeting_transcript_incomplete(&id).unwrap());
+    assert!(ws.meeting(&id).unwrap().unwrap().transcript_incomplete);
+    assert!(ws.meeting_delete(&id).unwrap());
+    assert!(!ws.meeting_transcript_incomplete(&id).unwrap(), "gone");
+}
+
+#[test]
+fn the_line_shown_is_the_line_kept() {
+    assert_eq!(fit_line("  olá  "), "olá");
+    let long = "é".repeat(MAX_LINE_BYTES);
+    let fitted = fit_line(&long);
+    assert!(fitted.len() <= MAX_LINE_BYTES && fitted.chars().all(|c| c == 'é'));
+    let (_d, mut ws) = fresh();
+    let id = ws.meeting_begin(1_000, false, CONSENT, None).unwrap();
+    assert!(
+        ws.meeting_lines_put(&id, &[line(MICROPHONE, 0, &long)])
+            .unwrap()
+    );
+    assert_eq!(ws.meeting_transcript(&id).unwrap().lines[0].text, fitted);
 }

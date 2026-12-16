@@ -72,6 +72,7 @@ function MeetingRow({ meeting, onAct, onSaved }: { meeting: Meeting; onAct: (p: 
           <p className="qn-text qn-muted" style={{ fontSize: 13 }}>
             {sources} · {sound}
             {canRead && ` · ${t("meeting:row_lines", { count: meeting.lines })}`}
+            {!recording && meeting.transcriptIncomplete && ` · ${t("meeting:row_incomplete")}`}
           </p>
         </div>
         {canRead && (

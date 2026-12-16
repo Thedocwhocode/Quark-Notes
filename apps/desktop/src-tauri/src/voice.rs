@@ -212,6 +212,7 @@ impl Backend {
         Options {
             language: (language != "auto").then(|| language.to_owned()),
             prompt,
+            stop: None,
         }
     }
 
@@ -526,34 +527,18 @@ impl Dictation {
     }
 }
 
-/// Appends `piece` to `buf`, after a space when `buf` already has text,
-/// without leaving a copy behind: when `buf` is too small, the text moves to
-/// a bigger buffer first and the old one is wiped as it is dropped (a plain
-/// `push_str` would free it as it was).
-pub(crate) fn push_wiped(buf: &mut Zeroizing<String>, piece: &str) {
-    let space = usize::from(!buf.is_empty());
-    let need = buf.len() + space + piece.len();
-    if need > buf.capacity() {
-        let mut bigger = Zeroizing::new(String::with_capacity(need.max(buf.capacity() * 2)));
-        bigger.push_str(buf);
-        *buf = bigger;
-    }
-    if space == 1 {
-        buf.push(' ');
-    }
-    buf.push_str(piece);
-}
-
 /// Transcribes one piece of `pcm` with the last words of `said` as the
 /// prompt, so names and punctuation stay consistent from piece to piece,
 /// and adds what was heard to `said`. Returns Whisper's segments (whose
 /// text the caller wipes) and their words joined, as dictation puts them.
-/// Shared by dictation and the meetings' transcript.
+/// Shared by dictation and the meetings' transcript; `stop`, when given,
+/// lets the model be given up midway.
 pub(crate) fn hear(
     t: &dyn Transcriber,
     language: &str,
     said: &mut Zeroizing<String>,
     pcm: &[f32],
+    stop: Option<&qn_voice::Stop>,
 ) -> Result<(Vec<qn_voice::text::Segment>, String), Msg> {
     use zeroize::Zeroize;
     // The last words said, cut where a character starts, with no second
@@ -564,6 +549,7 @@ pub(crate) fn hear(
         .nth(PROMPT_CHARS.saturating_sub(1))
         .map_or(0, |(i, _)| i);
     let mut options = Backend::options(language, Some(said[from..].to_owned()));
+    options.stop = stop.cloned();
     let segments = t.transcribe(pcm, &options);
     if let Some(prompt) = options.prompt.as_mut() {
         prompt.zeroize();
@@ -571,7 +557,7 @@ pub(crate) fn hear(
     let segments = segments.map_err(|e| Msg::new("transcription_failed").with("detail", e))?;
     let piece = text::plain(&segments);
     if !piece.is_empty() {
-        push_wiped(said, &piece);
+        qn_voice::text::join_wiped(said, &piece);
     }
     Ok((segments, piece))
 }
@@ -589,7 +575,7 @@ fn dictate(
     let mut chunker = Chunker::default();
     let mut said = Zeroizing::new(String::new());
     let transcribe = |pcm: &[f32], said: &mut Zeroizing<String>| -> Result<String, Msg> {
-        let (mut segments, piece) = hear(t, language, said, pcm)?;
+        let (mut segments, piece) = hear(t, language, said, pcm, None)?;
         for s in &mut segments {
             s.text.zeroize();
         }

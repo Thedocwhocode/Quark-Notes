@@ -425,11 +425,14 @@ impl Backend {
     pub fn lock(&self) {
         // A meeting writes its last pieces and its end while the vault is
         // still open; nothing of it is left recording into a closed vault.
-        // The dictation lock is held until the vault is closed, so a meeting
-        // that starts meanwhile finds the vault closed and records nothing,
-        // and one being stopped elsewhere finishes before this goes on.
+        // Its transcript is cut, not drained: the model stops at once and
+        // the meeting is marked incomplete, so a slow model never holds the
+        // vault open. The dictation lock is held until the vault is closed,
+        // so a meeting that starts meanwhile finds the vault closed and
+        // records nothing, and one being stopped elsewhere finishes before
+        // this goes on.
         let mut voice = self.voice_state();
-        let _ = self.meeting_end_under(&mut voice);
+        let _ = self.meeting_end_under(&mut voice, crate::meeting::Ending::Cut);
         self.stop_client();
         let mut ws = self.lock_ws();
         // The model's memory may still hold passages of the notes. Ended

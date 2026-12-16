@@ -4,7 +4,7 @@
 // are the person's to give, here, and are never guessed. While the meeting
 // is being recorded, new lines arrive as they are written to the vault.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, TextField } from "../ui";
+import { Alert, Button, TextField } from "../ui";
 import { errorText } from "../lib/api";
 import { useApi } from "../lib/context";
 import { useT } from "../i18n";
@@ -36,27 +36,72 @@ export function mergeLines(have: MeetingLine[], more: MeetingLine[]): MeetingLin
   return [...have, ...fresh].sort((a, b) => a.startMs - b.startMs || a.source - b.source);
 }
 
-/** One channel's name field: saved when it loses focus or on Enter, and only when it changed. */
-function SpeakerField({ meetingId, source, saved, onSaved, onError }: { meetingId: string; source: MeetingSource; saved: string; onSaved: (source: MeetingSource, name: string) => void; onError: (e: string | null) => void }) {
+/**
+ * Speaker names on their way to the vault, by meeting. Each save waits for
+ * the one before it, so they land in the order the person asked, and a
+ * transcript read waits for them all: a view closed and opened again
+ * before a save landed still reads the new name, like a letter posted
+ * before the mailbox is checked.
+ */
+const pendingNames = new Map<string, Promise<void>>();
+
+/** Runs `save` after the names already on their way for `meetingId`. */
+function queueName(meetingId: string, save: () => Promise<void>): Promise<void> {
+  const before = pendingNames.get(meetingId) ?? Promise.resolve();
+  const mine = before.then(save);
+  const settled = mine.catch(() => {});
+  pendingNames.set(meetingId, settled);
+  void settled.then(() => {
+    if (pendingNames.get(meetingId) === settled) pendingNames.delete(meetingId);
+  });
+  return mine;
+}
+
+/** Resolves once every name save asked for `meetingId` so far has landed or failed. */
+function namesSettled(meetingId: string): Promise<void> {
+  return pendingNames.get(meetingId) ?? Promise.resolve();
+}
+
+/**
+ * One channel's name field: saved when it loses focus or on Enter (not
+ * while a character is still being composed), and only when it differs
+ * from the last name sent. Its own save error shows under it.
+ */
+function SpeakerField({ meetingId, source, saved, onSaved }: { meetingId: string; source: MeetingSource; saved: string; onSaved: (source: MeetingSource, name: string) => void }) {
   const api = useApi();
   const { t } = useT();
   const [draft, setDraft] = useState(saved);
-  // A name read or saved after the field opened shows in it, unless the
-  // person is typing a different one.
+  const [error, setError] = useState<string | null>(null);
   const typed = useRef(false);
+  // The last name sent for this channel; null after a failure, so the same
+  // name is sent again.
+  const asked = useRef<string | null>(saved);
+  // Saves of this field not answered yet.
+  const waiting = useRef(0);
+  // A name read or saved after the field opened shows in it, unless the
+  // person is typing a different one or another save is still on its way.
   useEffect(() => {
-    if (!typed.current) setDraft(saved);
+    if (typed.current || waiting.current > 0) return;
+    setDraft(saved);
+    asked.current = saved;
   }, [saved]);
   const save = () => {
     typed.current = false;
     const name = draft.trim();
-    if (name === saved) return;
-    api.meetingSpeakerName(meetingId, source, name).then(
+    if (name === asked.current) return;
+    asked.current = name;
+    waiting.current += 1;
+    queueName(meetingId, () => api.meetingSpeakerName(meetingId, source, name)).then(
       () => {
-        onError(null);
+        waiting.current -= 1;
+        setError(null);
         onSaved(source, name);
       },
-      (e) => onError(errorText(e)),
+      (e) => {
+        waiting.current -= 1;
+        asked.current = null;
+        setError(errorText(e));
+      },
     );
   };
   return (
@@ -65,13 +110,15 @@ function SpeakerField({ meetingId, source, saved, onSaved, onError }: { meetingI
       placeholder={source === 0 ? t("meeting:speaker_you") : t("meeting:speaker_others")}
       value={draft}
       maxLength={MAX_NAME}
+      error={error !== null}
+      errorText={error ?? undefined}
       onValue={(v) => {
         typed.current = true;
         setDraft(v);
       }}
       onBlur={save}
       onKeyDown={(e) => {
-        if (e.key === "Enter") {
+        if (e.key === "Enter" && !e.nativeEvent.isComposing) {
           e.preventDefault();
           save();
         }
@@ -93,6 +140,9 @@ export function MeetingTranscriptView({ meetingId, systemSound, live }: { meetin
   const [names, setNames] = useState<Record<MeetingSource, string>>({ 0: "", 1: "" });
   const [read, setRead] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Live lines could not be listened for: the person can try again.
+  const [deaf, setDeaf] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const box = useRef<HTMLDivElement | null>(null);
   // The list follows new lines only while it is scrolled to the bottom.
   const atEnd = useRef(true);
@@ -104,6 +154,7 @@ export function MeetingTranscriptView({ meetingId, systemSound, live }: { meetin
     setNames({ 0: "", 1: "" });
     setRead(false);
     setError(null);
+    setDeaf(null);
     // Listening starts before the read, so a line written in between is
     // not lost; one that comes both ways shows once.
     const listening = live
@@ -115,11 +166,14 @@ export function MeetingTranscriptView({ meetingId, systemSound, live }: { meetin
             if (gone) f();
             else off = f;
           })
-          // Without the listener, the lines are still in the read below and
-          // in the next one.
-          .catch(() => {})
+          // Without the listener the lines are still written down and in
+          // the read below; the person is told and can listen again.
+          .catch((e: unknown) => {
+            if (!gone) setDeaf(errorText(e));
+          })
       : Promise.resolve();
     void listening
+      .then(() => namesSettled(meetingId))
       .then(() => api.meetingTranscript(meetingId))
       .then(
         (tr) => {
@@ -138,7 +192,7 @@ export function MeetingTranscriptView({ meetingId, systemSound, live }: { meetin
       gone = true;
       off?.();
     };
-  }, [api, meetingId, live]);
+  }, [api, meetingId, live, attempt]);
 
   useEffect(() => {
     const el = box.current;
@@ -153,11 +207,23 @@ export function MeetingTranscriptView({ meetingId, systemSound, live }: { meetin
     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
       {read && (
         <div style={{ display: "flex", flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-          <SpeakerField meetingId={meetingId} source={0} saved={names[0]} onSaved={onSaved} onError={setError} />
-          {systemSound && <SpeakerField meetingId={meetingId} source={1} saved={names[1]} onSaved={onSaved} onError={setError} />}
+          <SpeakerField meetingId={meetingId} source={0} saved={names[0]} onSaved={onSaved} />
+          {systemSound && <SpeakerField meetingId={meetingId} source={1} saved={names[1]} onSaved={onSaved} />}
         </div>
       )}
       {error && <Alert severity="error">{error}</Alert>}
+      {deaf && (
+        <Alert severity="warning">
+          <span style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <span>{t("meeting:transcript_live_failed", { cause: deaf })}</span>
+            <span>
+              <Button variant="text" onClick={() => setAttempt((n) => n + 1)}>
+                {t("meeting:transcript_retry")}
+              </Button>
+            </span>
+          </span>
+        </Alert>
+      )}
       <div
         ref={box}
         role="log"

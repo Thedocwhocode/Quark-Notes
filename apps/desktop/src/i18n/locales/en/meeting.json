@@ -53,6 +53,9 @@
   "transcript_empty": "Nothing was written down.",
   "transcript_show": "Read",
   "transcript_hide": "Hide",
+  "transcript_live_failed": "New lines can't arrive live: {{cause}} They're still being written down.",
+  "transcript_retry": "Try again",
+  "row_incomplete": "transcript incomplete",
   "row_lines_one": "{{count}} line written",
   "row_lines_other": "{{count}} lines written"
 }

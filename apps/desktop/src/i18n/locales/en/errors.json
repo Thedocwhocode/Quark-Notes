@@ -210,6 +210,8 @@
   "meeting_sound_not_all_kept": "The meeting ended, but part of the sound wasn't kept: {{cause}}",
   "meeting_transcript_incomplete": "The meeting ended, but some lines of the transcript are missing: {{cause}}",
   "meeting_transcript_behind": "The voice model fell behind the meeting; some lines weren't written down.",
+  "meeting_transcript_cut": "The transcript was cut short when the vault closed or the meeting was erased; its end wasn't written down.",
+  "meeting_transcript_too_long": "The meeting went past the longest allowed; the rest wasn't written down.",
   "meeting_crashed": "The recording stopped because of an internal error.",
   "meeting_no_sound": "This meeting has no kept audio to save.",
   "system_sound_unavailable": "This version of the app can't record the computer's sound.",

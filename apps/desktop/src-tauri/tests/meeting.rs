@@ -313,6 +313,7 @@ fn each_channel_is_written_down_in_order_and_stays_when_the_sound_is_discarded()
     let b = ready(tmp.path());
     b.use_transcriber(Arc::new(CountingTranscriber));
     assert!(b.meeting_status().transcriber);
+    let started = std::time::Instant::now();
     let now = b
         .meeting_start(&MeetingStart {
             transcribe: true,
@@ -320,8 +321,10 @@ fn each_channel_is_written_down_in_order_and_stays_when_the_sound_is_discarded()
         })
         .unwrap();
     assert!(now.transcribing);
+    let opened = std::time::Instant::now() - started;
     let m = b.meeting_stop().unwrap().expect("the meeting");
     assert!(!m.kept, "the sound was discarded");
+    assert!(!m.transcript_incomplete);
     assert_eq!(m.lines, 3, "two seconds of voice, one of the others");
     let consent: serde_json::Value = serde_json::from_str(&m.consent).unwrap();
     assert_eq!(consent["transcribe"], true);
@@ -330,16 +333,26 @@ fn each_channel_is_written_down_in_order_and_stays_when_the_sound_is_discarded()
     let said: Vec<_> = t
         .lines
         .iter()
-        .map(|l| (l.source, l.start_ms, l.end_ms, l.text.as_str()))
+        .map(|l| (l.source, l.end_ms - l.start_ms, l.text.as_str()))
         .collect();
     assert_eq!(
         said,
         [
-            (0, 0, 1000, "palavra1"),
-            (1, 0, 1000, "palavra1"),
-            (0, 1000, 2000, "palavra2"),
+            (0, 1000, "palavra1"),
+            (1, 1000, "palavra1"),
+            (0, 1000, "palavra2")
         ],
-        "by time, the person first on a tie"
+        "by time on one clock"
+    );
+    // The microphone opened first and sets the clock; the computer's sound
+    // starts where that clock stood when it opened, within the start call.
+    let starts: Vec<_> = t.lines.iter().map(|l| l.start_ms).collect();
+    assert_eq!((starts[0], starts[2]), (0, 1000));
+    let late = u64::try_from(opened.as_millis()).unwrap();
+    assert!(
+        starts[1] <= late,
+        "{} ms after a start of {late} ms",
+        starts[1]
     );
     assert!(t.speakers.is_empty(), "no name is guessed");
 }
@@ -394,6 +407,7 @@ fn a_model_that_fails_leaves_the_sound_kept_and_says_lines_are_missing() {
     let m = b.meetings().unwrap().pop().expect("the meeting");
     assert!(m.ended_at.is_some() && m.kept, "the sound is still kept");
     assert_eq!(m.lines, 0);
+    assert!(m.transcript_incomplete, "the list says lines are missing");
 }
 
 /// A "model" that hears nothing until it is let go, as a slow computer
@@ -449,7 +463,106 @@ fn a_model_slower_than_the_meeting_leaves_pieces_out_instead_of_holding_them_all
     let err = b.meeting_stop().unwrap_err();
     assert_eq!(err.code, "meeting_transcript_incomplete", "{err}");
     let m = b.meetings().unwrap().pop().expect("the meeting");
-    assert!(m.ended_at.is_some());
+    assert!(m.ended_at.is_some() && m.transcript_incomplete);
     // What the queue held was still written, and what it left out was not.
     assert!(m.lines > 0 && m.lines < 180, "{} lines", m.lines);
+}
+
+/// A "model" that works on its piece until it is told to stop, as a slow
+/// computer would, for at most two minutes. It notes when it starts and
+/// whether the stop reached it.
+#[derive(Default)]
+struct StoppableTranscriber {
+    working: std::sync::atomic::AtomicBool,
+    stopped: std::sync::atomic::AtomicBool,
+}
+
+impl Transcriber for StoppableTranscriber {
+    fn model_id(&self) -> &str {
+        "teste-paravel"
+    }
+
+    fn transcribe(&self, _: &[f32], o: &Options) -> qn_voice::Result<Vec<Segment>> {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.working.store(true, SeqCst);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        while std::time::Instant::now() < until {
+            if o.stop.as_ref().is_some_and(qn_voice::Stop::is_set) {
+                self.stopped.store(true, SeqCst);
+                return Err(VoiceError::Model("parado".into()));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        Ok(Vec::new())
+    }
+}
+
+#[test]
+fn locking_the_vault_stops_a_slow_model_and_marks_the_transcript_incomplete() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let tmp = tempfile::tempdir().unwrap();
+    let b = ready(tmp.path());
+    // Thirty seconds without a pause: a 20-second piece reaches the model
+    // while the meeting is still recording.
+    b.set_microphone(Arc::new(RecordedMic(tone(30.0, RATE))));
+    let model = Arc::new(StoppableTranscriber::default());
+    b.use_transcriber(Arc::clone(&model) as Arc<dyn Transcriber>);
+    let now = b
+        .meeting_start(&MeetingStart {
+            transcribe: true,
+            ..mic_only(Some(1))
+        })
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !model.working.load(SeqCst) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the model never started"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    b.lock();
+    assert!(model.stopped.load(SeqCst), "the model was told to stop");
+    b.unlock(PW).unwrap();
+    let m = b.meetings().unwrap().pop().expect("the meeting");
+    assert_eq!(m.id, now.id);
+    assert!(m.ended_at.is_some() && m.transcript_incomplete);
+    assert_eq!(m.seconds, 30, "the sound was all kept");
+    assert_eq!(m.lines, 0);
+}
+
+/// A "model" that takes half a second over each piece.
+struct UnhurriedTranscriber;
+
+impl Transcriber for UnhurriedTranscriber {
+    fn model_id(&self) -> &str {
+        "teste-sem-pressa"
+    }
+
+    fn transcribe(&self, pcm: &[f32], o: &Options) -> qn_voice::Result<Vec<Segment>> {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        CountingTranscriber.transcribe(pcm, o)
+    }
+}
+
+#[test]
+fn a_meeting_ends_when_its_sound_stops_not_when_its_last_line_is_written() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = ready(tmp.path());
+    b.use_transcriber(Arc::new(UnhurriedTranscriber));
+    b.meeting_start(&MeetingStart {
+        transcribe: true,
+        ..mic_only(None)
+    })
+    .unwrap();
+    let m = b.meeting_stop().unwrap().expect("the meeting");
+    let returned = qn_core::now_ms();
+    assert_eq!(m.lines, 2, "the stop still waited for the last lines");
+    let ended = m.ended_at.expect("the end");
+    // The last piece reached the model only once the devices had closed.
+    assert!(
+        returned - ended >= 500,
+        "ended {} ms before",
+        returned - ended
+    );
 }

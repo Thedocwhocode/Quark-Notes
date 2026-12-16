@@ -49,6 +49,7 @@ const kept: Meeting = {
   deleteAfter: Date.UTC(2026, 11, 22, 9, 42, 5),
   seconds: 2525,
   lines: 0,
+  transcriptIncomplete: false,
 };
 
 /** The window open with `status` and `list`, and `extra` as the app's other calls. */
@@ -219,6 +220,13 @@ async function shownLines() {
   return Array.from(log.querySelectorAll("p")).map((p) => p.textContent);
 }
 
+/** Opens the saved one-line transcript of the kept meeting, with names saved through `meetingSpeakerName`. */
+async function openOneLine(meetingSpeakerName: Api["meetingSpeakerName"]) {
+  const meetingTranscript = vi.fn().mockResolvedValue({ lines: [line(0, 1, "oi")], speakers: [] });
+  show(ready, [{ ...kept, lines: 1 }], { meetingTranscript, meetingSpeakerName });
+  fireEvent.click(await screen.findByShadowRole("button", { name: t("meeting:transcript_show") }));
+}
+
 describe("meeting transcript", () => {
   it("can't be asked for without a voice model, and is sent when asked", async () => {
     show(ready);
@@ -264,6 +272,92 @@ describe("meeting transcript", () => {
     fireEvent.keyDown(field, { key: "Enter" });
     await waitFor(() => expect(meetingSpeakerName).toHaveBeenCalledWith("m0", 0, "Ana"));
     await waitFor(async () => expect(await shownLines()).toEqual(["1:01 Ana: pauta"]));
+  });
+
+  it("does not save a name on the Enter that ends a composed character", async () => {
+    const meetingSpeakerName = vi.fn().mockResolvedValue(undefined);
+    await openOneLine(meetingSpeakerName);
+    const field = await screen.findByShadowRole("textbox", { name: t("meeting:speaker_mic") });
+    fireEvent.input(field, { target: { value: "Jo" } });
+    fireEvent.keyDown(field, { key: "Enter", isComposing: true });
+    expect(meetingSpeakerName).not.toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(meetingSpeakerName).toHaveBeenCalledWith("m0", 0, "Jo"));
+  });
+
+  it("keeps each channel's save error to itself", async () => {
+    const meetingSpeakerName = vi.fn((_: string, source: number) => (source === 0 ? Promise.reject(new Error("disco cheio")) : Promise.resolve()));
+    await openOneLine(meetingSpeakerName);
+    const mic = await screen.findByShadowRole("textbox", { name: t("meeting:speaker_mic") });
+    fireEvent.input(mic, { target: { value: "Ana" } });
+    fireEvent.keyDown(mic, { key: "Enter" });
+    expect(await screen.findByShadowText("disco cheio")).toBeTruthy();
+    const system = screen.getByShadowRole("textbox", { name: t("meeting:speaker_system") });
+    fireEvent.input(system, { target: { value: "Equipe" } });
+    fireEvent.keyDown(system, { key: "Enter" });
+    await waitFor(() => expect(meetingSpeakerName).toHaveBeenCalledWith("m0", 1, "Equipe"));
+    await waitFor(async () => expect(await shownLines()).toEqual([`0:01 ${t("meeting:speaker_you")}: oi`]));
+    expect(screen.getByShadowText("disco cheio")).toBeTruthy();
+    // The failed name is sent again on the next Enter, though unchanged.
+    fireEvent.keyDown(mic, { key: "Enter" });
+    await waitFor(() => expect(meetingSpeakerName.mock.calls.filter((c) => c[1] === 0)).toHaveLength(2));
+  });
+
+  it("sends a name cleared while the one before is still being saved, in order", async () => {
+    let land: () => void = () => {};
+    const meetingSpeakerName = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise<void>((r) => (land = r)))
+      .mockResolvedValue(undefined);
+    await openOneLine(meetingSpeakerName);
+    const field = await screen.findByShadowRole("textbox", { name: t("meeting:speaker_mic") });
+    fireEvent.input(field, { target: { value: "Ana" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    fireEvent.input(field, { target: { value: "" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(meetingSpeakerName).toHaveBeenCalledTimes(1));
+    expect((field as HTMLInputElement).value).toBe("");
+    await act(async () => land());
+    await waitFor(() => expect(meetingSpeakerName).toHaveBeenLastCalledWith("m0", 0, ""));
+    expect(meetingSpeakerName).toHaveBeenCalledTimes(2);
+    await waitFor(async () => expect(await shownLines()).toEqual([`0:01 ${t("meeting:speaker_you")}: oi`]));
+    expect((field as HTMLInputElement).value).toBe("");
+  });
+
+  it("reads a transcript opened again only after a name being saved has landed", async () => {
+    let land: () => void = () => {};
+    const meetingSpeakerName = vi.fn(() => new Promise<void>((r) => (land = r)));
+    const meetingTranscript = vi.fn().mockResolvedValue({ lines: [line(0, 1, "oi")], speakers: [] });
+    show(ready, [{ ...kept, lines: 1 }], { meetingTranscript, meetingSpeakerName });
+    const toggle = async () => fireEvent.click(await screen.findByShadowRole("button", { name: new RegExp(`^(${t("meeting:transcript_show")}|${t("meeting:transcript_hide")})$`) }));
+    await toggle();
+    const field = await screen.findByShadowRole("textbox", { name: t("meeting:speaker_mic") });
+    fireEvent.input(field, { target: { value: "Ana" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await toggle();
+    meetingTranscript.mockResolvedValue({ lines: [line(0, 1, "oi")], speakers: [[0, "Ana"]] });
+    await toggle();
+    await act(async () => {});
+    expect(meetingTranscript).toHaveBeenCalledTimes(1);
+    await act(async () => land());
+    await waitFor(() => expect(meetingTranscript).toHaveBeenCalledTimes(2));
+    await waitFor(async () => expect(await shownLines()).toEqual(["0:01 Ana: oi"]));
+  });
+
+  it("says when new lines can't arrive live and listens again on request", async () => {
+    const onVoice = vi.fn().mockRejectedValueOnce(new Error("sem canal")).mockResolvedValue(() => {});
+    const meetingTranscript = vi.fn().mockResolvedValue({ lines: [], speakers: [] });
+    show({ ...ready, recording: { ...now, transcribing: true } }, [], { onVoice, meetingTranscript });
+    expect(await screen.findByShadowText(t("meeting:transcript_live_failed", { cause: "sem canal" }))).toBeTruthy();
+    fireEvent.click(screen.getByShadowRole("button", { name: t("meeting:transcript_retry") }));
+    await waitFor(() => expect(onVoice).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByShadowText(t("meeting:transcript_live_failed", { cause: "sem canal" }))).toBeNull());
+  });
+
+  it("marks in the list a transcript that lost lines", async () => {
+    show(ready, [{ ...kept, lines: 3, transcriptIncomplete: true }]);
+    const row = (await screen.findAllByShadowRole("group"))[0];
+    within(row).getByShadowText(new RegExp(t("meeting:row_incomplete")));
   });
 
   it("puts a line said live and read once in its place by time", () => {
@@ -317,8 +411,8 @@ describe("meeting notice", () => {
     const { rerender } = render(<MeetingBanner now={{ ...now, transcriptTrouble: lost }} onOpen={() => {}} onStop={() => {}} />);
     expect(await screen.findByShadowText(t("errors:transcription_failed"))).toBeTruthy();
     rerender(<MeetingBanner now={{ ...now, trouble: { code: "system_sound_none" }, transcriptTrouble: lost }} onOpen={() => {}} onStop={() => {}} />);
-    expect(await screen.findByShadowText(t("errors:system_sound_none"))).toBeTruthy();
-    expect(screen.queryByShadowText(t("errors:transcription_failed"))).toBeNull();
+    // Both show, the sound's first.
+    expect(await screen.findByShadowText(`${t("errors:system_sound_none")} · ${t("errors:transcription_failed")}`)).toBeTruthy();
   });
 
   it("lets the stop be pressed once until it is answered", async () => {

@@ -53,6 +53,9 @@
   "transcript_empty": "Nada foi escrito.",
   "transcript_show": "Ler",
   "transcript_hide": "Esconder",
+  "transcript_live_failed": "O texto novo não chega ao vivo: {{cause}} Ele continua sendo gravado.",
+  "transcript_retry": "Tentar de novo",
+  "row_incomplete": "transcrição incompleta",
   "row_lines_one": "{{count}} linha escrita",
   "row_lines_other": "{{count}} linhas escritas"
 }

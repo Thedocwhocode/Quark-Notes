@@ -406,8 +406,11 @@ const MIGRATIONS: &[&str] = &[
     // 22: a meeting's transcript, written while it is recorded (phase 20,
     // deliverable 6), one row per line with its source (0 the microphone,
     // 1 the system's sound) and its time from the start, and the names the
-    // person gave each source. Gone with the meeting; never synced.
-    "CREATE TABLE meeting_lines (
+    // person gave each source. Gone with the meeting; never synced. A
+    // meeting whose transcript lost lines (a slow or failing model, the
+    // vault closed mid-way) is marked, so the list says so later.
+    "ALTER TABLE meetings ADD COLUMN transcript_missing INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE meeting_lines (
         meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
         source INTEGER NOT NULL,
         start_ms INTEGER NOT NULL,

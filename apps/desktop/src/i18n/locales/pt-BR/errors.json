@@ -210,6 +210,8 @@
   "meeting_sound_not_all_kept": "A reunião terminou, mas parte do som não foi guardada: {{cause}}",
   "meeting_transcript_incomplete": "A reunião terminou, mas faltam algumas linhas da transcrição: {{cause}}",
   "meeting_transcript_behind": "O modelo de voz ficou para trás da reunião; algumas falas não foram escritas.",
+  "meeting_transcript_cut": "A transcrição foi interrompida ao fechar o cofre ou apagar a reunião; o fim não foi escrito.",
+  "meeting_transcript_too_long": "A reunião passou do tempo máximo; o resto não foi escrito.",
   "meeting_crashed": "A gravação parou por um erro interno.",
   "meeting_no_sound": "Esta reunião não tem áudio guardado para salvar.",
   "system_sound_unavailable": "Esta versão do app não grava o som do computador.",

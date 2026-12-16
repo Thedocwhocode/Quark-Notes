@@ -242,16 +242,25 @@ pub struct MeetingRow {
     pub kept: [u64; 2],
     /// Lines of transcript written so far (deliverable 6).
     pub lines: u64,
+    /// Some lines of the transcript were lost.
+    pub transcript_missing: bool,
 }
 
 /// A line of a meeting's transcript: who spoke (the source), when, in
-/// milliseconds from the start, and what was said.
+/// milliseconds from the start, and what was said. The text wipes itself
+/// when the row is dropped.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MeetingLineRow {
     pub source: u8,
     pub start_ms: u64,
     pub end_ms: u64,
     pub text: String,
+}
+
+impl Drop for MeetingLineRow {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.text);
+    }
 }
 
 /// A share someone sent to this account, waiting for an answer.
@@ -2791,8 +2800,9 @@ impl Store {
 
     // --------------------------------------------------------------- meetings
 
-    /// Writes down a new meeting as it starts. Its `kept`, `lines` and
-    /// `ended_at` are ignored: a meeting starts with none of them.
+    /// Writes down a new meeting as it starts. Its `kept`, `lines`,
+    /// `transcript_missing` and `ended_at` are ignored: a meeting starts
+    /// with none of them.
     pub fn meeting_begin(&mut self, m: &MeetingRow) -> Result<()> {
         self.conn.execute(
             "INSERT INTO meetings
@@ -2868,7 +2878,8 @@ impl Store {
                      WHERE meeting_id = m.id AND source = 0),
                     (SELECT COALESCE(SUM(length(pcm)), 0) / 2 FROM meeting_sound
                      WHERE meeting_id = m.id AND source = 1),
-                    (SELECT COUNT(*) FROM meeting_lines WHERE meeting_id = m.id)
+                    (SELECT COUNT(*) FROM meeting_lines WHERE meeting_id = m.id),
+                    m.transcript_missing
              FROM meetings m WHERE {filter} ORDER BY m.started_at DESC, m.id"
         ))?;
         let rows = st.query_map(p, |r| {
@@ -2883,6 +2894,7 @@ impl Store {
                 delete_after: r.get(7)?,
                 kept: [r.get::<_, i64>(8)? as u64, r.get::<_, i64>(9)? as u64],
                 lines: r.get::<_, i64>(10)? as u64,
+                transcript_missing: r.get(11)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -2933,6 +2945,16 @@ impl Store {
             }
             Ok(true)
         })
+    }
+
+    /// Marks meeting `id`'s transcript as missing lines. Returns false when
+    /// the meeting is gone.
+    pub fn meeting_transcript_missing(&mut self, id: &str) -> Result<bool> {
+        let n = self.conn.execute(
+            "UPDATE meetings SET transcript_missing = 1 WHERE id = ?1",
+            [id],
+        )?;
+        Ok(n == 1)
     }
 
     /// Whether meeting `id` is still here.

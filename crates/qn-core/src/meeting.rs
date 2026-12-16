@@ -24,7 +24,7 @@
 use std::io::Write;
 
 use serde::Serialize;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::{CoreError, Result, Workspace, new_id};
 
@@ -73,9 +73,13 @@ pub struct Meeting {
     pub seconds: u64,
     /// Lines of transcript.
     pub lines: u64,
+    /// Some lines of the transcript were lost (a slow or failing model,
+    /// the vault closed while it was still reading).
+    pub transcript_incomplete: bool,
 }
 
-/// A line of a meeting's transcript.
+/// A line of a meeting's transcript. Its text wipes itself when the line
+/// is dropped, wherever the line went (the vault, an event, a reply).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MeetingLine {
@@ -87,13 +91,36 @@ pub struct MeetingLine {
     pub text: String,
 }
 
+impl Drop for MeetingLine {
+    fn drop(&mut self) {
+        self.text.zeroize();
+    }
+}
+
 /// A meeting's transcript and the names the person gave its speakers.
+/// The names wipe themselves with it; the lines wipe themselves.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MeetingTranscript {
     pub lines: Vec<MeetingLine>,
     /// (source, name), for the sources the person named.
     pub speakers: Vec<(u8, String)>,
+}
+
+impl Drop for MeetingTranscript {
+    fn drop(&mut self) {
+        for (_, name) in &mut self.speakers {
+            name.zeroize();
+        }
+    }
+}
+
+/// `text` as a transcript keeps it: without the blanks around it and cut
+/// at [`MAX_LINE_BYTES`] where a character starts. The scribe shows the
+/// same text it stores, so a line read back matches the one seen live.
+pub fn fit_line(text: &str) -> &str {
+    let t = text.trim();
+    &t[..t.floor_char_boundary(MAX_LINE_BYTES)]
 }
 
 impl From<qn_store::MeetingRow> for Meeting {
@@ -110,6 +137,7 @@ impl From<qn_store::MeetingRow> for Meeting {
             delete_after: m.delete_after,
             seconds: samples / u64::from(m.rate.max(1)),
             lines: m.lines,
+            transcript_incomplete: m.transcript_missing,
         }
     }
 }
@@ -149,6 +177,7 @@ impl Workspace {
             delete_after: keep_days.map(|d| now + i64::from(d) * DAY_MS),
             kept: [0, 0],
             lines: 0,
+            transcript_missing: false,
         })?;
         Ok(id)
     }
@@ -184,6 +213,12 @@ impl Workspace {
         Ok(self.store.meeting_end(id, now, delete_after)?)
     }
 
+    /// Marks meeting `id`'s transcript as missing lines, for the list to
+    /// say so. Returns false when the meeting is gone.
+    pub fn meeting_transcript_incomplete(&mut self, id: &str) -> Result<bool> {
+        Ok(self.store.meeting_transcript_missing(id)?)
+    }
+
     /// Adds `lines` to meeting `id`'s transcript, all or none. Blank lines
     /// are skipped and long ones cut at [`MAX_LINE_BYTES`]. Returns false,
     /// writing nothing, when the meeting is gone.
@@ -193,7 +228,7 @@ impl Workspace {
             if l.source > SYSTEM_SOUND || l.end_ms < l.start_ms {
                 return Err(CoreError::Invalid("meeting line".into()));
             }
-            let text = l.text.trim();
+            let text = fit_line(&l.text);
             if text.is_empty() {
                 continue;
             }
@@ -201,7 +236,7 @@ impl Workspace {
                 source: l.source,
                 start_ms: l.start_ms,
                 end_ms: l.end_ms,
-                text: text[..text.floor_char_boundary(MAX_LINE_BYTES)].to_owned(),
+                text: text.to_owned(),
             });
         }
         Ok(self.store.meeting_lines_put(id, &rows)?)
@@ -218,11 +253,12 @@ impl Workspace {
                 .store
                 .meeting_lines(id)?
                 .into_iter()
-                .map(|l| MeetingLine {
+                .map(|mut l| MeetingLine {
                     source: l.source,
                     start_ms: l.start_ms,
                     end_ms: l.end_ms,
-                    text: l.text,
+                    // Moved, not copied: the row is left empty to wipe.
+                    text: std::mem::take(&mut l.text),
                 })
                 .collect(),
             speakers: self.store.meeting_speakers(id)?,
