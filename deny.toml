@@ -80,13 +80,6 @@ ignore = [
     { id = "RUSTSEC-2026-0206", reason = "rustybuzz via Typst: sem falha conhecida, só no processo trancado" },
     { id = "RUSTSEC-2025-0141", reason = "bincode 1.3.3 via syntect do Typst: só lê dados embutidos" },
     { id = "RUSTSEC-2024-0320", reason = "yaml-rust via syntect do Typst: leitura de sintaxe recusada no mundo fechado" },
-    # pin-project-lite: todas as versões 0.2.7 a 0.2.18 foram retiradas em
-    # 2/12/2026 por um erro da macro que aceitava sintaxe que deveria
-    # recusar (o código das nossas dependências não usa essa sintaxe). A
-    # única versão nova, 0.2.19, saiu em 2/12; pela regra de esperar duas
-    # semanas antes de adotar uma versão, sobe a partir de 16/12/2026, e
-    # esta linha sai junto.
-    { crate = "pin-project-lite@0.2.18", reason = "retirado em 2/12/2026; 0.2.19 entra em 16/12/2026" },
 ]
 
 [licenses]

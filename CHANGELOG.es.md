@@ -11,6 +11,10 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.10.16: una pieza de base cambiada por la versión corregida
+
+- **Una pieza de base cambiada por la versión corregida.** Una biblioteca pequeña que muchas otras usan por debajo (`pin-project-lite`) tuvo todas sus versiones antiguas retiradas por su autor por un error de comprobación; la app pasa a la versión nueva, publicada hace dos semanas. Nada cambia en el uso, como cambiar un tornillo por otro igual que pasó el control de calidad.
+
 ### v0.10.15: cada voz del otro lado con su número
 
 - **Cada voz del otro lado con su número.** En una reunión con el sonido del ordenador y la transcripción activados, la app ahora distingue a las personas que hablan al otro lado de la llamada y las numera en el orden en que aparecen: "Otro 1", "Otro 2", hasta ocho. Como un anfitrión que todavía no sabe el nombre de nadie, pero reconoce la voz que oyó hace un minuto. Cada número tiene un campo para que le pongas el nombre ("Dr. Rui", "Bia"); la app nunca adivina quién es quién. El micrófono sigues siendo tú.
