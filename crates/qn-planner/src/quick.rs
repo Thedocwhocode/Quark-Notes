@@ -674,6 +674,26 @@ mod tests {
     }
 
     #[test]
+    fn a_meeting_moment_in_guillemets_is_no_time_but_a_date_outside_still_is() {
+        // As the minutes of a meeting write a task: the moment of the
+        // meeting it was said in, which is no clock time of the task.
+        let q = pt("Bia envia o relatório «· 01:14»");
+        assert_eq!((q.due, q.at), (None, None));
+        assert_eq!(q.title, "Bia envia o relatório · 01:14");
+        let q = pt("Bia envia o relatório amanhã «· 1:02:34»");
+        assert_eq!(q.due, Some(d(2026, 12, 8)));
+        assert_eq!(q.at, None);
+        assert_eq!(q.title, "Bia envia o relatório · 1:02:34");
+        // The separator goes inside the guillemets: outside, it would be a
+        // word after a bare weekday, which then counts as no date.
+        let q = pt("Bia envia sexta «· 01:14»");
+        assert_eq!(q.due, Some(d(2026, 12, 11)));
+        assert_eq!(q.at, None);
+        assert_eq!(q.title, "Bia envia · 01:14");
+        assert_eq!(pt("Bia envia sexta · «01:14»").due, None);
+    }
+
+    #[test]
     fn simple_rules_read_back_from_their_description() {
         let rules = [
             Every::Days { n: 1 },

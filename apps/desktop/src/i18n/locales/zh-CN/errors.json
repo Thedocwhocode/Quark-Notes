@@ -221,5 +221,8 @@
   "system_sound_none": "找不到这台电脑的声音输出。",
   "system_sound_needs_pulseaudio": "在 Linux 上录制电脑声音需要运行 PulseAudio 或 PipeWire（含 pipewire-pulse）（{{detail}}）。",
   "system_sound_stream_failed": "电脑声音中断：{{detail}}",
-  "meeting_too_long": "会议超过了 4 小时；之后的声音没有保存。"
+  "meeting_too_long": "会议超过了 4 小时；之后的声音没有保存。",
+  "minutes_still_recording": "会议仍在录制。请先停止录制再总结。",
+  "minutes_no_lines": "这次会议没有可总结的转写。",
+  "minutes_nothing": "模型没有在转写中找到与某句发言时间对应的要点、决定或任务。未创建笔记。"
 }

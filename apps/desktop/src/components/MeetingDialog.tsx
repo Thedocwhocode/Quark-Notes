@@ -7,15 +7,21 @@
 // When asked (deliverable 6), what is said is written down as it is said,
 // each line with its channel; the transcript stays in the vault even when
 // the sound is thrown away, and goes with the meeting when it is erased.
+// With a transcript, "Resumir numa nota" (deliverable 7) has the local model
+// write the minutes (summary, decisions, tasks with the moment each was
+// said) into a new note; the transcript never goes to the cloud.
 // Ideas from Meetily and OpenWhispr (credited in the CHANGELOG); no code.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 import { Alert, Button, Checkbox, Dialog, Select, Switch } from "../ui";
 import { errorText } from "../lib/api";
+import { isCancelled, useModelJob } from "../lib/modelJob";
 import { useApi } from "../lib/context";
 import { usePolledStatus } from "../lib/polledStatus";
 import { showMessage, useT, type Locale } from "../i18n";
-import type { Meeting, MeetingStatus } from "../lib/types";
+import type { Meeting, MeetingBegan, MeetingStatus, NoteSummary } from "../lib/types";
+import { todayIso } from "../lib/tasks";
 import { clock } from "../lib/clock";
+import { useAlive } from "../lib/alive";
 import { MeetingTranscriptView } from "./MeetingTranscript";
 
 /** The choices for how long kept sound stays, in days (cut to the app's maximum). */
@@ -34,8 +40,79 @@ function stamp(ms: number): string {
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}h${two(d.getMinutes())}`;
 }
 
-/** One meeting in the list, with its buttons to save the kept sound or erase it. */
-function MeetingRow({ meeting, onAct, onSaved }: { meeting: Meeting; onAct: (p: Promise<void>) => void; onSaved: (path: string) => void }) {
+/**
+ * When a meeting began on this device's calendar: the day ("YYYY-MM-DD")
+ * and the milliseconds since that day's midnight. The minutes write each
+ * task with the day it was said, so "amanhã" counts from the meeting.
+ */
+function meetingBegan(startedAt: number): MeetingBegan {
+  const at = new Date(startedAt);
+  const midnight = new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
+  return { day: todayIso(at), msOfDay: startedAt - midnight };
+}
+
+/**
+ * "Resumir numa nota" for one meeting: the local model writes its minutes
+ * into a new note, handed to what `onMinutesStart` gave when the work began
+ * (so the workspace judges the hand-over by where the person was then);
+ * "Parar" stops it. A note made as
+ * the stop came in is still handed over, and so is one made after the row
+ * or the window closed: a note that exists is never made unseen. Each part
+ * waits for its own owner to be on screen: the row's state for the row,
+ * the hand-over for `owner` (the window's holder, there while the window is
+ * closed and gone only with the whole page).
+ */
+function useMinutes(
+  meeting: Meeting,
+  title: string,
+  onMinutesStart: () => (made: NoteSummary) => void,
+  owner: MutableRefObject<boolean>,
+) {
+  const api = useApi();
+  const { t, locale } = useT();
+  const job = useModelJob(api);
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const start = async () => {
+    const tag = job.begin();
+    const handOver = onMinutesStart();
+    setRunning(true);
+    setError(null);
+    try {
+      const made = await api.meetingSummarize(
+        meeting.id,
+        t("meeting:minutes_title", { date: title }),
+        locale,
+        meetingBegan(meeting.startedAt),
+        tag,
+      );
+      job.end();
+      if (owner.current) handOver(made);
+    } catch (e) {
+      // A stop on purpose is no error to report.
+      if (job.end() && !job.stopped.current && !isCancelled(e)) setError(errorText(e));
+    } finally {
+      if (job.mounted.current) setRunning(false);
+    }
+  };
+  return { running, error, start: () => void start(), stop: job.stop };
+}
+
+/** One meeting in the list, with its buttons to sum it up in a note, save the kept sound or erase it. */
+function MeetingRow({
+  meeting,
+  onAct,
+  onSaved,
+  onMinutesStart,
+  owner,
+}: {
+  meeting: Meeting;
+  onAct: (p: Promise<void>) => void;
+  onSaved: (path: string) => void;
+  onMinutesStart: () => (made: NoteSummary) => void;
+  /** Whether the window's holder is still there, to hand a note to (see [`useMinutes`]). */
+  owner: MutableRefObject<boolean>;
+}) {
   const api = useApi();
   const { t, locale } = useT();
   // Saving leaves the vault: the warning is shown first, and the file is
@@ -55,6 +132,7 @@ function MeetingRow({ meeting, onAct, onSaved }: { meeting: Meeting; onAct: (p: 
   // shows its own above the list.
   const [reading, setReading] = useState(false);
   const canRead = !recording && meeting.lines > 0;
+  const minutes = useMinutes(meeting, title, onMinutesStart, owner);
   const save = () => {
     setConfirming(false);
     onAct(
@@ -80,6 +158,16 @@ function MeetingRow({ meeting, onAct, onSaved }: { meeting: Meeting; onAct: (p: 
             {reading ? t("meeting:transcript_hide") : t("meeting:transcript_show")}
           </Button>
         )}
+        {canRead &&
+          (minutes.running ? (
+            <Button variant="text" onClick={minutes.stop}>
+              {t("meeting:minutes_stop")}
+            </Button>
+          ) : (
+            <Button variant="tonal" onClick={minutes.start}>
+              {t("meeting:minutes_make")}
+            </Button>
+          ))}
         {canSave && (
           <Button variant="outlined" onClick={() => setConfirming(true)}>
             {t("meeting:save")}
@@ -89,6 +177,12 @@ function MeetingRow({ meeting, onAct, onSaved }: { meeting: Meeting; onAct: (p: 
           {t("meeting:delete")}
         </Button>
       </div>
+      {minutes.running && (
+        <p className="qn-text qn-muted" role="status" style={{ fontSize: 13 }}>
+          {t("meeting:minutes_running")}
+        </p>
+      )}
+      {minutes.error && <Alert severity="error">{minutes.error}</Alert>}
       {confirming && (
         <Alert severity="warning">
           <span style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -188,11 +282,25 @@ function StartForm({ status, onStart }: { status: MeetingStatus; onStart: (p: Pr
  * "Reunião": the first-use explanation, then the start form or, while one
  * is being recorded, its time and the button to stop it; below, the
  * meetings on this device. `onChanged` runs after a start, stop or erase,
- * so the notice on screen follows.
+ * so the notice on screen follows; `onMinutesStart` runs when a meeting's
+ * minutes begin and gives what receives the note they are written into.
  */
-export function MeetingDialog({ open, onClose, onChanged }: { open: boolean; onClose: () => void; onChanged: () => void }) {
+export function MeetingDialog({
+  open,
+  onClose,
+  onChanged,
+  onMinutesStart,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onChanged: () => void;
+  onMinutesStart: () => (made: NoteSummary) => void;
+}) {
   const api = useApi();
   const { t, locale } = useT();
+  // This component stays while the window is closed (only the dialog's
+  // content goes), so it is the owner a finished summary reports to.
+  const owner = useAlive();
   const { status, statusError, actionError, act } = usePolledStatus<MeetingStatus>(open, () => api.meetingStatus());
   const [meetings, setMeetings] = useState<Meeting[] | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
@@ -305,7 +413,7 @@ export function MeetingDialog({ open, onClose, onChanged }: { open: boolean; onC
               </p>
             )}
             {meetings.map((m) => (
-              <MeetingRow key={m.id} meeting={m} onAct={change} onSaved={setSaved} />
+              <MeetingRow key={m.id} meeting={m} onAct={change} onSaved={setSaved} onMinutesStart={onMinutesStart} owner={owner} />
             ))}
           </div>
         )}

@@ -11,6 +11,15 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.10.17: a meeting becomes a note in one click
+
+- **A meeting becomes a note in one click.** In the "Meeting" window, each meeting that has ended and has a transcript gets a "Sum up in a note" button. This computer's model reads the transcript and writes a new note in three parts: the summary, the decisions and the tasks. Like the minutes a secretary writes after a meeting, except each line says the minute it was said, so you can go back and check.
+- **No made-up times.** The model may only cite times that exist in the transcript. An item with a time nobody spoke at is dropped, just as answers in "Ask your notes" only count with a real citation. If nothing is left, the app says so and makes no empty note.
+- **The transcript never leaves the computer.** The summary always uses the local model, even with the cloud switched on in "Ask your notes".
+- **Tasks ready for the planner.** The note's tasks are checkboxes (`- [ ]`), so the "Note tasks" panel turns them into planner tasks in one click. The minute of the meeting sits next to each item in « », and the planner never takes it for the task's time: only a deadline someone said aloud (like "tomorrow") becomes a date. Each task also carries the meeting's day, and the deadline counts from it: "tomorrow" said in a Monday meeting is Tuesday, even if you turn the box into a task on Wednesday, like a postmark that dates a letter by when it was sent, not when it was opened. The note opens by itself when ready, even if you closed the meeting window while it was being written; if you opened another note, another place or a link meanwhile, it is not taken away from you: the new note sits in "All notes", outside any folder, and the notice says so. "Stop the summary" ends the work until the note is saved; after that the note exists and is handed over.
+- **Long meetings read in parts.** A long meeting is read piece by piece and the items are joined in order; a very long one (over about two hours of talk) is read up to that point, and the note says how far.
+- **Gaps are flagged.** If the meeting's transcript lost stretches (a slow model, the vault closed midway), the note says that what was said in them is not there.
+
 ### v0.10.16: a base part swapped for the fixed version
 
 - **A base part swapped for the fixed version.** A small library that many others use underneath (`pin-project-lite`) had all its old versions withdrawn by its author over a checking error; the app moves to the new version, published on December 2, 2026. Nothing changes in use, like swapping a screw for an identical one that passed quality control.

@@ -1648,13 +1648,22 @@ fn hard_split(s: &str, max: usize) -> Vec<String> {
 /// end it early or start a link.
 pub(crate) fn escape_inline(title: &str) -> String {
     let mut out = String::with_capacity(title.len());
-    for c in title.chars() {
+    escape_into(&mut out, title.chars());
+    out
+}
+
+/// Writes `text` at the end of `out` as [`escape_inline`] would: a
+/// backslash before each mark that would end an emphasis early or start a
+/// link. It never adds more than twice the bytes of `text`, so a buffer
+/// sized for that never moves (the meeting minutes write transcript text
+/// this way, into buffers that wipe themselves).
+pub(crate) fn escape_into(out: &mut String, text: impl Iterator<Item = char>) {
+    for c in text {
         if "\\*_`[]<$".contains(c) {
             out.push('\\');
         }
         out.push(c);
     }
-    out
 }
 
 #[cfg(test)]

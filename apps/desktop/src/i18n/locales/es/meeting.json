@@ -60,5 +60,11 @@
   "transcript_retry": "Intentar de nuevo",
   "row_incomplete": "transcripción incompleta",
   "row_lines_one": "{{count}} línea escrita",
-  "row_lines_other": "{{count}} líneas escritas"
+  "row_lines_other": "{{count}} líneas escritas",
+  "minutes_make": "Resumir en una nota",
+  "minutes_stop": "Detener el resumen",
+  "minutes_running": "El modelo de este ordenador está leyendo la transcripción y escribiendo el resumen…",
+  "minutes_title": "Reunión del {{date}}",
+  "minutes_made": "Resumen de la reunión creado: abrí la nota.",
+  "minutes_made_listed": "Resumen de la reunión creado: está en «Todas las notas», fuera de las carpetas."
 }

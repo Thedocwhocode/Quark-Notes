@@ -426,6 +426,37 @@ fn a_notes_open_boxes_become_linked_tasks_once() {
 }
 
 #[test]
+fn a_box_from_a_meetings_minutes_counts_from_the_meeting_day() {
+    let (_d, mut ws) = fresh();
+    let note = ws.create_note(None, NoteKind::Doc).unwrap().id;
+    // The meeting was on Wednesday, December 2; the boxes become tasks on
+    // Monday, December 7 (`today`).
+    let text = "- [ ] Bia envia amanhã «· 01:14 · 2026-12-02»\n\
+                - [ ] Caio revisa sexta «· 02:00 · 2026-12-02»\n\
+                - [ ] Dani liga às 15h «· 03:00 · 2026-12-02»\n\
+                - [ ] Edu lê toda segunda «· 04:00 · 2026-12-02»\n\
+                - [ ] Flora envia amanhã";
+    let made = ws.add_note_tasks(&note, text, today(), Lang::Pt).unwrap();
+    let due: Vec<_> = made
+        .added
+        .iter()
+        .map(|t| (t.title.as_str(), t.due))
+        .collect();
+    assert_eq!(
+        due,
+        [
+            ("Bia envia · 01:14 · 2026-12-02", Some(day(2026, 12, 3))),
+            ("Caio revisa · 02:00 · 2026-12-02", Some(day(2026, 12, 4))),
+            ("Dani liga · 03:00 · 2026-12-02", Some(day(2026, 12, 2))),
+            // A repetition starts from today, not in the past.
+            ("Edu lê · 04:00 · 2026-12-02", Some(day(2026, 12, 7))),
+            // A box without the stamp counts from today.
+            ("Flora envia", Some(day(2026, 12, 8))),
+        ]
+    );
+}
+
+#[test]
 fn a_full_page_of_boxes_lands_in_order_up_to_the_cap() {
     let (_d, mut ws) = fresh();
     let note = ws.create_note(None, NoteKind::Doc).unwrap().id;

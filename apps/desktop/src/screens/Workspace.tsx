@@ -110,10 +110,6 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   // The place last picked, known at once (the state only after a render),
   // so a list read for another place is never shown over it.
   const placeRef = useRef(place);
-  const go = useCallback((p: Place) => {
-    placeRef.current = p;
-    setPlace(p);
-  }, []);
   const [notes, setNotes] = useState<NoteSummary[]>([]);
   const [snippets, setSnippets] = useState<Record<string, string>>({});
   const [byMeaning, setByMeaning] = useState<Record<string, boolean>>({});
@@ -123,7 +119,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   const [imageHits, setImageHits] = useState<Record<string, string>>({});
   // The notes whose PDF page matched as a figure, read as a picture.
   const [figureHits, setFigureHits] = useState<Record<string, boolean>>({});
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setPicked] = useState<string | null>(null);
   // The library view: a table of the place's articles in place of the
   // editor. It is for a folder, the notes outside folders or all notes,
   // not the trash or a search; opening a note puts the editor back.
@@ -142,7 +138,24 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
   // Whether the person picked another note or place since work began.
-  const stamp = useStamp(selected, place);
+  // Picking one says so to the stamp at once (`moved`), not only once it
+  // is drawn, so work that ends in between does not open over the pick.
+  const [stamp, moved] = useStamp(selected, place);
+  const go = useCallback(
+    (p: Place) => {
+      moved();
+      placeRef.current = p;
+      setPlace(p);
+    },
+    [moved],
+  );
+  const setSelected = useCallback(
+    (id: string | null) => {
+      moved();
+      setPicked(id);
+    },
+    [moved],
+  );
   const [dialog, setDialog] = useState<Dialog>(null);
   const [references, setReferences] = useState<{ mode: "import" | "export"; folder: Folder } | null>(null);
   // The folder whose notes "Exportar como site" offers; the dialog is open while set.
@@ -874,6 +887,9 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   // is asked again when the link is opened: a note in the trash opens from
   // there, any other from all notes (also when the question fails).
   function openLinked(id: string): Promise<boolean> {
+    // The click is the pick: work that ends while the vault is asked does
+    // not open over the link.
+    moved();
     return api.noteLinkTitles([id]).then(
       ([found]) => openFromAll(id, found?.trashed ?? false),
       () => openFromAll(id),
@@ -1221,7 +1237,27 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
       />
       <SemanticDialog open={semanticOpen} onClose={() => setSemanticOpen(false)} />
       <VoiceDialog open={voiceOpen} onClose={() => setVoiceOpen(false)} />
-      <MeetingDialog open={meetingOpen} onClose={() => setMeetingOpen(false)} onChanged={meeting.refresh} />
+      <MeetingDialog
+        open={meetingOpen}
+        onClose={() => setMeetingOpen(false)}
+        onChanged={meeting.refresh}
+        // The minutes open like any new note, and the window steps aside.
+        // The stamp is taken when the summary starts: picking another note
+        // or place while the model writes keeps the minutes listed (with a
+        // notice) instead of opening them over what the person chose.
+        onMinutesStart={() => {
+          const still = stamp();
+          return (made) => {
+            setMeetingOpen(false);
+            showMade(
+              made.id,
+              made.folder_id,
+              (opened) => (opened ? t("meeting:minutes_made") : t("meeting:minutes_made_listed")),
+              still,
+            );
+          };
+        }}
+      />
       {meeting.now && (
         <MeetingBanner
           now={meeting.now}

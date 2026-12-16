@@ -9,13 +9,15 @@ import { screen, within } from "shadow-dom-testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Api } from "../lib/api";
 import { ApiContext } from "../lib/context";
-import type { Meeting, MeetingLine, MeetingNow, MeetingStatus, MeetingTranscript, VoiceEvent } from "../lib/types";
+import type { Meeting, MeetingLine, MeetingNow, MeetingStatus, MeetingTranscript, NoteSummary, VoiceEvent } from "../lib/types";
 import { t } from "../i18n";
 import { flip } from "../test/switch";
+import { keptMeeting, meetingReady } from "../test/meeting";
 import { MeetingBanner, useMeetingNow } from "./MeetingBanner";
 import { MeetingDialog } from "./MeetingDialog";
 import { mergeLines, voicesOf } from "./MeetingTranscript";
 import { clock } from "../lib/clock";
+import { parseIso } from "../lib/tasks";
 
 /** Lets every save already queued go out: one full turn of the event loop. */
 async function settle(): Promise<void> {
@@ -24,17 +26,7 @@ async function settle(): Promise<void> {
   });
 }
 
-const ready: MeetingStatus = {
-  recording: null,
-  explained: true,
-  microphone: true,
-  systemSound: true,
-  dictating: false,
-  transcriber: false,
-  maxSeconds: 4 * 3600,
-  maxKeepDays: 90,
-  voices: false,
-};
+const ready = meetingReady;
 
 const now: MeetingNow = {
   id: "m1",
@@ -47,29 +39,31 @@ const now: MeetingNow = {
   voicesTrouble: null,
 };
 
-const kept: Meeting = {
-  id: "m0",
-  startedAt: Date.UTC(2026, 11, 15, 9, 0),
-  endedAt: Date.UTC(2026, 11, 15, 9, 42, 5),
-  microphone: true,
-  systemSound: true,
-  consent: "{}",
-  kept: true,
-  deleteAfter: Date.UTC(2026, 11, 22, 9, 42, 5),
-  seconds: 2525,
-  lines: 0,
-  transcriptIncomplete: false,
-};
-
+const kept = keptMeeting;
 /** The window open with `status` and `list`, and `extra` as the app's other calls. */
-function show(status: MeetingStatus, list: Meeting[] = [], extra: Partial<Api> = {}, onChanged: () => void = () => {}) {
+function show(
+  status: MeetingStatus,
+  list: Meeting[] = [],
+  extra: Partial<Api> = {},
+  onChanged: () => void = () => {},
+  onMinutesStart: () => (made: NoteSummary) => void = () => () => {},
+) {
   const api = { meetingStatus: () => Promise.resolve(status), meetingList: vi.fn().mockResolvedValue(list), ...extra } as unknown as Api;
-  render(
+  /** The window as the workspace holds it: always there, open or not. */
+  const page = (open: boolean) => (
     <ApiContext.Provider value={api}>
-      <MeetingDialog open onClose={() => {}} onChanged={onChanged} />
-    </ApiContext.Provider>,
+      <MeetingDialog open={open} onClose={() => {}} onChanged={onChanged} onMinutesStart={onMinutesStart} />
+    </ApiContext.Provider>
   );
-  return api;
+  const { rerender } = render(page(true));
+  /** Closes the window the way the workspace does, to the end of its closing animation. */
+  const close = () => {
+    rerender(page(false));
+    const dialog = document.querySelector("md-dialog");
+    if (!dialog) throw new Error("the meeting window is not on the page");
+    fireEvent(dialog, new Event("closed"));
+  };
+  return Object.assign(api, { close });
 }
 
 const startButton = () => screen.findByShadowRole("button", { name: t("meeting:start") });
@@ -430,6 +424,92 @@ describe("meeting transcript", () => {
     expect(mergeLines([a, c], [b, a])).toEqual([a, b, c]);
     const same = [a];
     expect(mergeLines(same, [a])).toBe(same);
+  });
+});
+
+describe("meeting minutes", () => {
+  const made = { id: "n9", folder_id: null, title: "Reunião" } as unknown as NoteSummary;
+  const transcribedMeeting: Meeting = { ...kept, lines: 4 };
+
+  it("is offered only for an ended meeting with a transcript", async () => {
+    show(ready, [kept, { ...transcribedMeeting, id: "m2", endedAt: null }]);
+    await screen.findAllByShadowRole("group");
+    expect(screen.queryByShadowRole("button", { name: t("meeting:minutes_make") })).toBeNull();
+  });
+
+  it("asks for the minutes with a title in the window's language and hands the new note over", async () => {
+    const meetingSummarize = vi.fn().mockResolvedValue(made);
+    const onNoteMade = vi.fn();
+    show(ready, [transcribedMeeting], { meetingSummarize }, () => {}, () => onNoteMade);
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("meeting:minutes_make") }));
+    await waitFor(() => expect(onNoteMade).toHaveBeenCalledWith(made));
+    const [id, title, locale, began, tag] = meetingSummarize.mock.calls[0];
+    expect(id).toBe("m0");
+    expect(title).toMatch(new RegExp(`^${t("meeting:minutes_title", { date: "" }).replace(/\s+$/, "")}`));
+    expect(typeof locale).toBe("string");
+    // The day the meeting began on this device, and how far into it.
+    expect(parseIso(began.day).getTime() + began.msOfDay).toBe(transcribedMeeting.startedAt);
+    expect(began.msOfDay).toBeLessThan(25 * 3_600_000);
+    expect(typeof tag).toBe("number");
+  });
+
+  /** Opens the window and starts the minutes, whose answer waits on the returned `settle`. */
+  async function startMinutes() {
+    let settle: { done: (n: NoteSummary) => void; fail: (e: unknown) => void } = { done: () => {}, fail: () => {} };
+    const meetingSummarize = vi.fn().mockReturnValue(new Promise<NoteSummary>((done, fail) => (settle = { done, fail })));
+    const askCancel = vi.fn().mockResolvedValue(undefined);
+    const onNoteMade = vi.fn();
+    const onMinutesStart = vi.fn(() => onNoteMade);
+    const { close } = show(ready, [transcribedMeeting], { meetingSummarize, askCancel }, () => {}, onMinutesStart);
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("meeting:minutes_make") }));
+    await waitFor(() => expect(meetingSummarize).toHaveBeenCalled());
+    return { meetingSummarize, askCancel, onNoteMade, onMinutesStart, close, settle: () => settle };
+  }
+
+  it("asks the workspace for the hand-over when the minutes start, not when the note comes", async () => {
+    // The workspace judges whether to open the note by where the person
+    // was when the summary began, so its receiver is taken then, once.
+    const { onMinutesStart, onNoteMade, settle } = await startMinutes();
+    expect(onMinutesStart).toHaveBeenCalledTimes(1);
+    await act(async () => settle().done(made));
+    expect(onMinutesStart).toHaveBeenCalledTimes(1);
+    expect(onNoteMade).toHaveBeenCalledWith(made);
+  });
+
+  it("stops the job it started, and a stop is no error", async () => {
+    const { meetingSummarize, askCancel, onNoteMade, settle } = await startMinutes();
+    screen.getByShadowText(t("meeting:minutes_running"));
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("meeting:minutes_stop") }));
+    expect(askCancel).toHaveBeenCalledWith(meetingSummarize.mock.calls[0][4]);
+    await act(async () => settle().fail({ code: "question_cancelled", params: {} }));
+    await screen.findByShadowRole("button", { name: t("meeting:minutes_make") });
+    expect(screen.queryByShadowRole("alert")).toBeNull();
+    expect(onNoteMade).not.toHaveBeenCalled();
+  });
+
+  it("hands over a note made after the window closed", async () => {
+    const { meetingSummarize, askCancel, onNoteMade, close, settle } = await startMinutes();
+    // The window closes while the note is being written; the note is made all the same.
+    close();
+    expect(screen.queryByShadowRole("button", { name: t("meeting:minutes_stop") })).toBeNull();
+    expect(askCancel).toHaveBeenCalledWith(meetingSummarize.mock.calls[0][4]);
+    await act(async () => settle().done(made));
+    expect(onNoteMade).toHaveBeenCalledWith(made);
+  });
+
+  it("hands nothing to a workspace that is gone", async () => {
+    const { onNoteMade, settle } = await startMinutes();
+    // The whole page goes (the vault locked): nobody is left to show the note.
+    cleanup();
+    await act(async () => settle().done(made));
+    expect(onNoteMade).not.toHaveBeenCalled();
+  });
+
+  it("says why no note was made", async () => {
+    const meetingSummarize = vi.fn().mockRejectedValue({ code: "minutes_nothing", params: {} });
+    show(ready, [transcribedMeeting], { meetingSummarize });
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("meeting:minutes_make") }));
+    await screen.findByShadowText(t("errors:minutes_nothing"));
   });
 });
 

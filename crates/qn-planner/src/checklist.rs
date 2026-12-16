@@ -9,11 +9,29 @@
 //! abertas) e ao Assistente (a **Lista de tarefas**, que responde em
 //! linhas `- [ ]`), para que os dois entendam uma linha do mesmo jeito.
 
+use crate::date::Date;
+
 /// O máximo de tarefas criadas das caixas de um texto de uma vez. Uma nota
 /// com mais caixas novas que isso cria as primeiras e diz quantas ficaram,
 /// que um novo clique cria; serve de teto para um texto enorme não virar
 /// milhares de tarefas num clique.
 pub const MAX_ITEMS: usize = 100;
+
+/// O dia em que a caixa foi dita, quando ela termina com a marca que o
+/// resumo de uma reunião escreve: `«· 01:14 · 2026-12-15»` (o momento da
+/// reunião e o dia dela). Uma data falada na caixa ("amanhã", "sexta")
+/// conta a partir desse dia, e não do dia em que alguém transforma a caixa
+/// em tarefa: o "amanhã" de uma reunião de segunda é terça, mesmo que o
+/// botão seja apertado na quarta. Como o carimbo do protocolo numa carta:
+/// o prazo corre da data carimbada, não de quando a carta foi aberta.
+/// Qualquer outra caixa devolve `None` e segue o dia de hoje.
+pub fn said_on(item: &str) -> Option<Date> {
+    let inner = item.trim_end().strip_suffix('»')?;
+    let open = inner.rfind('«')?;
+    let stamp = inner[open + '«'.len_utf8()..].strip_prefix("· ")?;
+    let (_, day) = stamp.rsplit_once(" · ")?;
+    day.parse().ok()
+}
 
 /// A caixa de uma linha de lista.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,6 +167,25 @@ mod tests {
         let text = "````\n```\n- [ ] a\n~~~~\n- [ ] b\n```` fim\n- [ ] c\n`````\n- [ ] Fora";
         assert_eq!(open_items(text), vec!["Fora"]);
         assert_eq!(open_items("~~~ rust\n- [ ] x\n~~~\n- [ ] y"), vec!["y"]);
+    }
+
+    #[test]
+    fn a_minutes_stamp_gives_the_day_the_box_was_said() {
+        let day = Date::from_ymd(2026, 12, 15);
+        assert_eq!(said_on("Bia envia amanhã «· 01:14 · 2026-12-15»"), day);
+        assert_eq!(said_on("Bia envia «· 1:02:05 · 2026-12-15»  "), day);
+        // Only that stamp, at the end, with a day that exists.
+        for other in [
+            "Bia envia amanhã",
+            "Bia envia «· 01:14»",
+            "Bia envia «· 01:14 · 2026-12-15» depois",
+            "Bia envia «01:14 · 2026-12-15»",
+            "Bia envia «· 01:14 · 2026-02-30»",
+            "Bia envia «· 01:14 · 15/12/2026»",
+            "Bia envia 2026-12-15»",
+        ] {
+            assert_eq!(said_on(other), None, "{other}");
+        }
     }
 
     #[test]

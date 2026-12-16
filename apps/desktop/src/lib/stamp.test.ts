@@ -8,7 +8,7 @@ describe("useStamp", () => {
     const { result, rerender } = renderHook(({ a, b }) => useStamp(a, b), {
       initialProps: { a: "n1" as string | null, b: place },
     });
-    const still = result.current();
+    const still = result.current[0]();
     rerender({ a: "n1", b: place });
     expect(still()).toBe(true);
   });
@@ -17,11 +17,20 @@ describe("useStamp", () => {
     const { result, rerender } = renderHook(({ a }) => useStamp(a), {
       initialProps: { a: "n1" as string | null },
     });
-    const still = result.current();
+    const still = result.current[0]();
     rerender({ a: "n2" });
     expect(still()).toBe(false);
-    const again = result.current();
+    const again = result.current[0]();
     rerender({ a: "n2" });
     expect(again()).toBe(true);
+  });
+
+  it("is stale at once when a move is announced, before anything is drawn", () => {
+    const { result } = renderHook(() => useStamp("n1"));
+    const [stamp, moved] = result.current;
+    const still = stamp();
+    moved();
+    expect(still()).toBe(false);
+    expect(stamp()()).toBe(true);
   });
 });

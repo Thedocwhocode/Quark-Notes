@@ -60,5 +60,11 @@
   "transcript_retry": "Try again",
   "row_incomplete": "transcript incomplete",
   "row_lines_one": "{{count}} line written",
-  "row_lines_other": "{{count}} lines written"
+  "row_lines_other": "{{count}} lines written",
+  "minutes_make": "Sum up in a note",
+  "minutes_stop": "Stop the summary",
+  "minutes_running": "This computer's model is reading the transcript and writing the summary…",
+  "minutes_title": "Meeting of {{date}}",
+  "minutes_made": "Meeting summary created: I opened the note.",
+  "minutes_made_listed": "Meeting summary created: it is in “All notes”, outside any folder."
 }

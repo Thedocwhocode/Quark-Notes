@@ -2748,6 +2748,9 @@ for publicada, e fica registrado aqui desde já.
    resumo, decisões e tarefas, cada item com a marca de tempo do trecho de onde saiu, no
    mesmo espírito das citações da fase 4. As tarefas podem ir para o planejador da fase
    13 com um clique.
+   *Feita na v0.10.17:* "Resumir numa nota" na janela "Reunião"; o modelo local (nunca
+   a nuvem) lê a transcrição em partes e só valem itens com o horário de uma fala real;
+   as tarefas viram caixinhas que o painel "Tarefas da nota" manda ao planejador.
 8. **Controles de segurança e conformidade** (detalhados abaixo).
 9. **Documento de conformidade** (`docs/CONFORMIDADE.md`): uma tabela que liga cada
    controle do código ao item de cada norma e à evidência que o prova (teste, log de CI,

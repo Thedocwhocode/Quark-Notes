@@ -228,30 +228,70 @@ fn fence_note(note: &str) -> String {
 /// The reply as text to check: a `<think>` section dropped, and a reply
 /// wrapped whole in one Markdown fence taken out of it. A fence that names
 /// a programming language is the passage itself and stays.
+///
+/// All the work happens in one buffer the size of the reply, which only
+/// ever shrinks: no copy of the reply is left behind on the way, so a
+/// caller that wipes the result (the meeting minutes do) wipes every copy.
 pub fn clean(reply: &str) -> String {
-    let mut text = reply.to_owned();
+    let mut text = String::with_capacity(reply.len());
+    text.push_str(reply);
     while let Some(start) = text.find("<think>") {
         match text[start..].find("</think>") {
             Some(len) => text.replace_range(start..start + len + "</think>".len(), ""),
             None => text.truncate(start),
         }
     }
-    let trimmed = text.trim();
-    let lines: Vec<&str> = trimmed.lines().collect();
-    if lines.len() >= 2 {
-        let first = lines[0].trim();
-        let mark = first.chars().next().filter(|c| matches!(c, '`' | '~'));
-        if let Some(mark) = mark {
-            let n = first.chars().take_while(|&c| c == mark).count();
-            let lang = first[n * mark.len_utf8()..].trim().to_ascii_lowercase();
-            let last = lines[lines.len() - 1].trim();
-            let closes = last.chars().count() >= n && last.chars().all(|c| c == mark);
-            if n >= 3 && closes && matches!(lang.as_str(), "" | "markdown" | "md" | "text") {
-                return lines[1..lines.len() - 1].join("\n").trim().to_owned();
+    trim_in_place(&mut text);
+    if let Some(body) = fenced_body(&text) {
+        text.truncate(body.end);
+        text.replace_range(..body.start, "");
+        // The lines joined as `str::lines` reads them: "\r\n" is one "\n".
+        let ends: Vec<usize> = text.match_indices("\r\n").map(|(at, _)| at).collect();
+        let (mut at, mut next) = (0, 0);
+        text.retain(|c| {
+            let keep = ends.get(next) != Some(&at);
+            if !keep {
+                next += 1;
             }
-        }
+            at += c.len_utf8();
+            keep
+        });
+        trim_in_place(&mut text);
     }
-    trimmed.to_owned()
+    text
+}
+
+/// Where the inside of a fence lies in `text` (already trimmed), when the
+/// whole text is one plain fence: from the line after the opening one to
+/// the start of the closing line. A fence that names a programming
+/// language is no wrapping and gives `None`.
+fn fenced_body(text: &str) -> Option<std::ops::Range<usize>> {
+    let first_end = text.find('\n')?;
+    let last_start = text.rfind('\n')? + 1;
+    let first = text[..first_end].trim();
+    let mark = first.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let n = first.chars().take_while(|&c| c == mark).count();
+    let lang = first[n * mark.len_utf8()..].trim();
+    let last = text[last_start..].trim();
+    let closes = last.chars().count() >= n && last.chars().all(|c| c == mark);
+    (n >= 3 && closes && plain_fence(lang)).then_some(first_end + 1..last_start)
+}
+
+/// Whether a fence's language tag (already trimmed) names no programming
+/// language: none, Markdown or plain text, in any letter case. It compares
+/// the slice in place, so the opening line, which may carry meeting or note
+/// text, is never copied into a buffer that nobody wipes.
+fn plain_fence(lang: &str) -> bool {
+    ["", "markdown", "md", "text"]
+        .iter()
+        .any(|k| lang.eq_ignore_ascii_case(k))
+}
+
+/// `text` without the blanks at its ends, in place (it only shrinks).
+fn trim_in_place(text: &mut String) {
+    text.truncate(text.trim_end().len());
+    let start = text.len() - text.trim_start().len();
+    text.replace_range(..start, "");
 }
 
 /// A cut reply that opened a plain fence around itself, as a whole reply
@@ -266,8 +306,8 @@ fn unwrap_open(text: &str) -> String {
         return text.to_owned();
     };
     let n = first.chars().take_while(|&c| c == mark).count();
-    let lang = first[n * mark.len_utf8()..].trim().to_ascii_lowercase();
-    if n < 3 || !matches!(lang.as_str(), "" | "markdown" | "md" | "text") {
+    let lang = first[n * mark.len_utf8()..].trim();
+    if n < 3 || !plain_fence(lang) {
         return text.to_owned();
     }
     let closed = rest.lines().any(|l| {
@@ -354,31 +394,15 @@ fn ask(
     tool: Tool,
     user: &str,
     keep_going: &dyn Fn() -> bool,
-) -> Result<(String, bool)> {
-    let (outcome, mut reply, full) = crate::llm::capped_reply(
+) -> Result<(zeroize::Zeroizing<String>, bool)> {
+    crate::llm::draft_reply(
         llm,
         REPLY_TOKENS,
         tool.system(),
         user,
         REPLY_BYTES,
         keep_going,
-    );
-    if full {
-        let mut end = REPLY_BYTES;
-        while !reply.is_char_boundary(end) {
-            end -= 1;
-        }
-        reply.truncate(end);
-    }
-    match outcome {
-        // Cut for length, not stopped: used as far as it goes.
-        Err(AskError::Cancelled) if full && keep_going() => Ok((reply, true)),
-        Err(e) => Err(e),
-        // The server stopped it at the budget: its last line may be half
-        // a line, so it is treated as cut too.
-        Ok(crate::Ended::Cut) => Ok((reply, true)),
-        Ok(crate::Ended::Whole) => Ok((reply, full)),
-    }
+    )
 }
 
 #[cfg(test)]
@@ -520,6 +544,29 @@ mod tests {
         let code = "```python\nprint(1)\n```";
         assert_eq!(clean(code), code);
         assert_eq!(clean("<think>hm</think>\n~~~\nTexto\n~~~"), "Texto");
+    }
+
+    #[test]
+    fn a_plain_fence_comes_off_the_way_lines_read_it() {
+        // Each expected text is written out here, not worked out by code.
+        assert_eq!(
+            clean("  <think>a\nb</think>\r\n```markdown\r\n- um\r\n\r\n- dois\r\x20\r\n```\r\n "),
+            "- um\n\n- dois"
+        );
+        assert_eq!(clean("```\n```"), "");
+        assert_eq!(clean("```\n  só isto  \n````"), "só isto");
+        // A closing line shorter than the opening one is no closing.
+        assert_eq!(clean("````\nx\n```"), "````\nx\n```");
+        // A lone "\r" inside a line stays.
+        assert_eq!(clean("~~~text\na\rb\n~~~"), "a\rb");
+        // The language tag is read in any letter case, a code one stays.
+        assert_eq!(clean("```MarkDown\nx\n```"), "x");
+        assert_eq!(clean("``` Text \nx\n```"), "x");
+        assert_eq!(clean("```Python\nx\n```"), "```Python\nx\n```");
+        assert_eq!(unwrap_open("```MD\nx"), "x");
+        // Unclosed thinking drops the rest; nothing at all is empty.
+        assert_eq!(clean("Resposta\n<think>sem fim"), "Resposta");
+        assert_eq!(clean(" \n\t "), "");
     }
 
     #[test]
