@@ -343,7 +343,7 @@ impl SeparatorProcess {
         if stop.is_set() {
             return Err(VoiceError::Stopped);
         }
-        let mut child = command(program, dir).spawn()?;
+        let mut child = command(program, dir)?.spawn()?;
         let (Some(to), Some(from)) = (child.stdin.take(), child.stdout.take()) else {
             let _ = child.kill();
             let _ = child.wait();
@@ -351,7 +351,17 @@ impl SeparatorProcess {
         };
         let child = Arc::new(Mutex::new(child));
         let gone = Arc::new(AtomicBool::new(false));
-        let watcher = watch(Arc::clone(&child), stop.clone(), Arc::clone(&gone))?;
+        let watcher = match watch(Arc::clone(&child), stop.clone(), Arc::clone(&gone)) {
+            Ok(w) => w,
+            Err(e) => {
+                // No `SeparatorProcess` exists yet to end the child in its
+                // drop, so it is ended (and reaped) here.
+                let mut child = child.lock().unwrap_or_else(PoisonError::into_inner);
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(e);
+            }
+        };
         // From here on dropping `me` kills the child and ends the watcher,
         // also when it never says it is ready.
         let mut me = Self {
@@ -406,11 +416,14 @@ fn greeting(stop: &Stop, hello: std::io::Result<Result<()>>) -> Result<()> {
 }
 
 /// The command that starts `program` as the separator for `dir`, apart from
-/// the app (see [`qn_processo::helper_command`]).
-fn command(program: &Path, dir: &Path) -> Command {
+/// the app (see [`qn_processo::helper_command`]). The folder goes as an
+/// absolute path: the child works from another folder (`/`, or the system
+/// one on Windows), where a relative one (a vault set with
+/// `QUARK_NOTES_DIR=./cofre`) would name another place.
+fn command(program: &Path, dir: &Path) -> Result<Command> {
     let mut command = qn_processo::helper_command(program, HELPER_FLAG);
-    command.arg(dir);
-    command
+    command.arg(std::path::absolute(dir)?);
+    Ok(command)
 }
 
 /// Starts the watcher of a separator: it kills `child` as soon as `stop`
@@ -447,6 +460,8 @@ impl Voiceprinter for SeparatorProcess {
 impl Drop for SeparatorProcess {
     /// Kills the child and waits for its end, so its memory is the
     /// system's again before the meeting is over; then ends the watcher.
+    /// The child's own `CamPlus` is not dropped (no run on silence there):
+    /// the whole process goes, with every area the engine used.
     fn drop(&mut self) {
         {
             let mut child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
@@ -463,6 +478,16 @@ impl Drop for SeparatorProcess {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_relative_model_folder_reaches_the_child_from_here_not_from_its_folder() {
+        let command = command(Path::new("quark-notes"), Path::new("cofre/modelos")).unwrap();
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(args[0], OsStr::new(HELPER_FLAG));
+        let dir = Path::new(args[1]);
+        assert!(dir.is_absolute(), "{dir:?}");
+        assert_eq!(dir, std::env::current_dir().unwrap().join("cofre/modelos"));
+    }
 
     #[test]
     fn a_request_carries_the_sound_and_is_read_back_whole() {
