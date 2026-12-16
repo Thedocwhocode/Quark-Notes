@@ -199,15 +199,19 @@ export function MeetingDialog({ open, onClose, onChanged }: { open: boolean; onC
     [api],
   );
   useEffect(() => {
+    if (open) void readList((e) => setActionError(errorText(e)));
+  }, [open, recordingId, readList, setActionError]);
+  useEffect(() => {
     if (!open) return;
     const asked = listAsked;
     const shown = listShown;
-    void readList((e) => setActionError(errorText(e)));
-    // Closing the window voids every read still on its way.
+    // Closing the window voids every read still on its way. A meeting that
+    // starts or stops with the window open voids nothing: the older read
+    // still shows if the newer one fails.
     return () => {
       shown.current = asked.current;
     };
-  }, [open, recordingId, readList, setActionError]);
+  }, [open]);
   /** Runs a button's call, then reads the list again and tells the notice. */
   const change = (p: Promise<void>) =>
     void act(p).then(() => {

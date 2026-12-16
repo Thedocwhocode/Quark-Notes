@@ -149,6 +149,22 @@ describe("meeting window", () => {
     await act(async () => late([kept]));
     expect(screen.queryAllByShadowRole("group").filter((r) => r.getAttribute("aria-label"))).toHaveLength(0);
   });
+
+  it("keeps an older list when the read after a meeting starts fails", async () => {
+    // The window opens before the status arrives: the first read goes out,
+    // then the status shows a meeting being recorded and a second read goes
+    // out and fails. The first answer, when it comes, is still shown.
+    let late: (list: Meeting[]) => void = () => {};
+    const meetingList = vi
+      .fn()
+      .mockReturnValueOnce(new Promise<Meeting[]>((r) => (late = r)))
+      .mockRejectedValue(new Error("disk busy"));
+    show({ ...ready, recording: now }, [], { meetingList });
+    await waitFor(() => expect(meetingList).toHaveBeenCalledTimes(2));
+    await act(async () => late([kept]));
+    expect(await screen.findByShadowText(t("meeting:list_title"))).toBeTruthy();
+    expect(screen.getAllByShadowRole("group").filter((r) => r.getAttribute("aria-label"))).toHaveLength(1);
+  });
 });
 
 describe("meeting clock", () => {
