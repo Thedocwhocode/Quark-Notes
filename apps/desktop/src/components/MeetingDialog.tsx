@@ -168,9 +168,12 @@ function StartForm({ status, onStart }: { status: MeetingStatus; onStart: (p: Pr
 export function MeetingDialog({ open, onClose, onChanged }: { open: boolean; onClose: () => void; onChanged: () => void }) {
   const api = useApi();
   const { t, locale } = useT();
-  const { status, statusError, actionError, setActionError, act } = usePolledStatus<MeetingStatus>(open, () => api.meetingStatus());
+  const { status, statusError, actionError, act } = usePolledStatus<MeetingStatus>(open, () => api.meetingStatus());
   const [meetings, setMeetings] = useState<Meeting[] | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
+  // Kept apart from the buttons' errors: a list read that worked clears it,
+  // so an older read's failure never stays beside a newer list.
+  const [listError, setListError] = useState<string | null>(null);
   const recording = status?.recording ?? null;
   // The list is read when the window opens and when a meeting starts or
   // stops, not every second: it only changes through this window or the lock.
@@ -190,6 +193,7 @@ export function MeetingDialog({ open, onClose, onChanged }: { open: boolean; onC
           if (id <= listShown.current) return;
           listShown.current = id;
           setMeetings(list);
+          setListError(null);
         },
         (e) => {
           if (id > listShown.current) onError(e);
@@ -199,8 +203,8 @@ export function MeetingDialog({ open, onClose, onChanged }: { open: boolean; onC
     [api],
   );
   useEffect(() => {
-    if (open) void readList((e) => setActionError(errorText(e)));
-  }, [open, recordingId, readList, setActionError]);
+    if (open) void readList((e) => setListError(errorText(e)));
+  }, [open, recordingId, readList]);
   useEffect(() => {
     if (!open) return;
     const asked = listAsked;
@@ -210,6 +214,7 @@ export function MeetingDialog({ open, onClose, onChanged }: { open: boolean; onC
     // still shows if the newer one fails.
     return () => {
       shown.current = asked.current;
+      setListError(null);
     };
   }, [open]);
   /** Runs a button's call, then reads the list again and tells the notice. */
@@ -218,7 +223,7 @@ export function MeetingDialog({ open, onClose, onChanged }: { open: boolean; onC
       onChanged();
       return readList(() => undefined);
     });
-  const error = actionError ?? statusError;
+  const error = actionError ?? listError ?? statusError;
   return (
     <Dialog open={open} onClose={onClose} size="sm" title={t("meeting:title")} actions={<Button onClick={onClose}>{t("meeting:close")}</Button>}>
       <div style={{ display: "flex", flexDirection: "column", gap: 16, paddingTop: 8 }}>

@@ -275,7 +275,7 @@ pub struct Edited {
 pub struct Backend {
     dir: PathBuf,
     kdf: KdfParams,
-    ws: Mutex<Option<Workspace>>,
+    pub(crate) ws: Mutex<Option<Workspace>>,
     engine: EngineClient,
     pub(crate) sync: Mutex<crate::sync::SyncState>,
     pub(crate) semantic: Mutex<crate::semantic::SemanticState>,

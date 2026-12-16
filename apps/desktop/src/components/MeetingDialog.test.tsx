@@ -165,6 +165,25 @@ describe("meeting window", () => {
     expect(await screen.findByShadowText(t("meeting:list_title"))).toBeTruthy();
     expect(screen.getAllByShadowRole("group").filter((r) => r.getAttribute("aria-label"))).toHaveLength(1);
   });
+
+  it("clears an older read's error once a newer list arrives", async () => {
+    // The first read fails while the second, sent when the status shows a
+    // meeting being recorded, is still on its way; its list then replaces
+    // the error.
+    let fail: (e: Error) => void = () => {};
+    let late: (list: Meeting[]) => void = () => {};
+    const meetingList = vi
+      .fn()
+      .mockReturnValueOnce(new Promise<Meeting[]>((_, no) => (fail = no)))
+      .mockReturnValueOnce(new Promise<Meeting[]>((r) => (late = r)));
+    show({ ...ready, recording: now }, [], { meetingList });
+    await waitFor(() => expect(meetingList).toHaveBeenCalledTimes(2));
+    await act(async () => fail(new Error("disk busy")));
+    expect(await screen.findByShadowText("disk busy")).toBeTruthy();
+    await act(async () => late([kept]));
+    expect(await screen.findByShadowText(t("meeting:list_title"))).toBeTruthy();
+    expect(screen.queryByShadowText("disk busy")).toBeNull();
+  });
 });
 
 describe("meeting clock", () => {

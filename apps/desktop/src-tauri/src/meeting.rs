@@ -259,19 +259,22 @@ impl Backend {
         }
     }
 
-    /// Erases the kept sound whose time ran out by `now` and closes the
-    /// meetings an app that stopped mid-recording left open, then runs `f`
-    /// on the vault in the same step. The dictation lock is held throughout,
-    /// so a meeting that starts meanwhile is never taken for one left open.
+    /// Erases the kept sound whose time ran out by the time `clock` reads
+    /// and closes the meetings an app that stopped mid-recording left open,
+    /// then runs `f` on the vault in the same step. The dictation lock is
+    /// held throughout, so a meeting that starts meanwhile is never taken
+    /// for one left open. The clock is read only once both locks are held:
+    /// a call that waited behind a long save still sees the deadline that
+    /// passed while it waited.
     fn meetings_tidied<T>(
         &self,
-        now: i64,
+        clock: impl FnOnce() -> i64,
         f: impl FnOnce(&mut qn_core::Workspace) -> qn_core::Result<T>,
     ) -> CmdResult<T> {
         let st = self.voice_state();
         let recording = st.meeting.as_ref().map(|r| r.id.as_str());
         self.with(|ws| {
-            ws.meetings_tidy(now, recording)?;
+            ws.meetings_tidy(clock(), recording)?;
             f(ws)
         })
     }
@@ -281,7 +284,7 @@ impl Backend {
     /// `vault_locked` while the vault is closed (nothing to clean then).
     #[doc(hidden)]
     pub fn meetings_tidy_round(&self, now: i64) -> CmdResult<()> {
-        self.meetings_tidied(now, |_| Ok(()))
+        self.meetings_tidied(|| now, |_| Ok(()))
     }
 
     /// Starts the thread that runs [`Backend::meetings_tidy_round`] every
@@ -311,9 +314,11 @@ impl Backend {
         let b = Arc::clone(self);
         let started = spawn(Box::new(move || {
             loop {
-                // Locked: nothing to clean; the next round looks again.
-                let _ = b.meetings_tidy_round(qn_core::now_ms());
+                // The unlock that starts this has just cleaned, so the first
+                // round waits a minute like the others.
                 std::thread::sleep(TIDY_EVERY);
+                // Locked: nothing to clean; the next round looks again.
+                let _ = b.meetings_tidied(qn_core::now_ms, |_| Ok(()));
             }
         }));
         if let Err(e) = started {
@@ -328,7 +333,7 @@ impl Backend {
     /// Every meeting on this device, newest first, after erasing the sound
     /// whose time ran out.
     pub fn meetings(&self) -> CmdResult<Vec<Meeting>> {
-        self.meetings_tidied(qn_core::now_ms(), |ws| ws.meetings())
+        self.meetings_tidied(qn_core::now_ms, |ws| ws.meetings())
     }
 
     /// Erases meeting `id` and its sound. The meeting being recorded is
@@ -348,7 +353,7 @@ impl Backend {
     pub fn meeting_save_wav(&self, dir: &Path, id: &str, name: &str) -> CmdResult<PathBuf> {
         // Cleaned first, in the same step: sound past its day is never
         // saved, even when the clean-up's last round was before the day.
-        self.meetings_tidied(qn_core::now_ms(), |ws| match ws.meeting(id)? {
+        self.meetings_tidied(qn_core::now_ms, |ws| match ws.meeting(id)? {
             None => Err(qn_core::CoreError::NotFound(id.to_owned())),
             Some(m) if m.seconds == 0 => Ok(Err(Msg::new("meeting_no_sound"))),
             Some(_) => Ok(crate::backend::save_titled_with(
@@ -546,6 +551,24 @@ impl Piece<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cleanup_reads_the_clock_only_once_it_holds_both_locks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let b = crate::backend::backend_at(&tmp);
+        b.create("pão de queijo às três da tarde").unwrap();
+        let read_under_locks = std::cell::Cell::new(false);
+        b.meetings_tidied(
+            || {
+                // Taken by this very call: another can't have them now.
+                read_under_locks.set(b.voice.try_lock().is_err() && b.ws.try_lock().is_err());
+                qn_core::now_ms()
+            },
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert!(read_under_locks.get());
+    }
 
     #[test]
     fn the_cleanup_thread_starts_once_and_is_tried_again_after_it_could_not() {

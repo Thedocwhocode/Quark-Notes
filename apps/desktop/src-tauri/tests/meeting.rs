@@ -295,7 +295,8 @@ fn sound_whose_day_passed_while_locked_is_erased_on_unlock() {
         assert!(ws.meeting(&id).unwrap().expect("the meeting").kept);
         id
     };
-    // Opening the vault erases it at once, before any list or round.
+    // Opening the vault erases it at once, before any list or round (the
+    // clean-up thread's first round only comes a minute later).
     b.unlock(PW).unwrap();
     b.lock();
     let ws = qn_core::Workspace::unlock(b.dir(), PW).unwrap();
