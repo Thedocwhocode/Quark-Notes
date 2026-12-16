@@ -597,7 +597,50 @@ fn a_held_key_is_one_press_and_a_quick_second_press_counts() {
     std::thread::sleep(Duration::from_millis(100));
     assert!(b.voice_status().unwrap().shortcut.listening);
     assert_eq!(seen.titles(), vec!["Ditando".to_owned()]);
-    assert_eq!(b.shortcut_press(), Pressed::Stopped(Delivered::Clipboard));
+
+    // Let go and press again at once, through the key events: the second
+    // press stops the dictation without waiting.
+    b.shortcut_released();
+    b.shortcut_pressed();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while b.voice_status().unwrap().shortcut.listening {
+        assert!(
+            Instant::now() < deadline,
+            "the second press never stopped it"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while seen.copied.lock().unwrap().is_empty() {
+        assert!(
+            Instant::now() < deadline,
+            "the words never reached the clipboard"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn two_starts_from_the_window_at_once_are_one_dictation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (b, _seen) = shortcut_backend(tmp.path(), tone(2.0, RATE), false, true);
+    for _ in 0..20 {
+        let gate = Arc::new(std::sync::Barrier::new(2));
+        let starts: Vec<_> = (0..2)
+            .map(|_| {
+                let (b, gate) = (Arc::clone(&b), Arc::clone(&gate));
+                std::thread::spawn(move || {
+                    gate.wait();
+                    b.dictation_start()
+                })
+            })
+            .collect();
+        for start in starts {
+            assert!(start.join().unwrap().is_ok(), "a second start is no error");
+        }
+        assert!(b.voice_status().unwrap().recording);
+        b.dictation_stop().unwrap();
+    }
 }
 
 #[test]

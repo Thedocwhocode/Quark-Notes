@@ -384,7 +384,12 @@ impl Backend {
     /// The loaded Whisper model and the language to use, or why there is none yet
     /// (still loading, or no model).
     pub(crate) fn transcriber(&self) -> CmdResult<(Arc<dyn Transcriber>, String)> {
-        let st = self.voice_state();
+        Self::transcriber_in(&self.voice_state())
+    }
+
+    /// [`Backend::transcriber`] for a caller that already holds the voice
+    /// lock, so a check, the model and the start of a dictation are one step.
+    pub(crate) fn transcriber_in(st: &VoiceState) -> CmdResult<(Arc<dyn Transcriber>, String)> {
         let t = st.transcriber.clone().ok_or_else(|| {
             if st.loading {
                 Msg::new("voice_model_loading")
@@ -392,7 +397,7 @@ impl Backend {
                 Msg::new("voice_model_missing")
             }
         })?;
-        Ok((t, Self::language(&st)))
+        Ok((t, Self::language(st)))
     }
 
     /// Turns an audio file into text with a time on every line. The file
@@ -422,9 +427,9 @@ impl Backend {
             Some(Origin::Shortcut) => return Err(Msg::new("dictation_in_use")),
             None => {}
         }
-        drop(st);
-        let (t, language) = self.transcriber()?;
-        st = self.voice_state();
+        // One lock from the check to the start: a second call cannot slip in
+        // between and see the microphone taken by the first.
+        let (t, language) = Self::transcriber_in(&st)?;
         let notifier = st.notifier.clone();
         Self::listen(&mut st, Origin::Window, t, language, notifier)
     }
@@ -589,15 +594,18 @@ fn dictate(
         }
     }
     drop(said);
+    // The pieces are wiped once joined; only the joined text leaves.
+    let joined = out.join(" ");
+    out.iter_mut().for_each(Zeroize::zeroize);
     match failed {
         Some(message) if out.is_empty() => Err(message),
         Some(message) => {
             if let Some(n) = &notifier {
                 n(VoiceEvent::Error { message });
             }
-            Ok(out.join(" "))
+            Ok(joined)
         }
-        None => Ok(out.join(" ")),
+        None => Ok(joined),
     }
 }
 

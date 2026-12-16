@@ -592,7 +592,8 @@ impl Backend {
 
     /// Starts a dictation whose words are kept here, not sent to the window.
     fn shortcut_start(&self, lang: Lang) -> Pressed {
-        let started = self.transcriber().and_then(|(t, language)| {
+        let started = {
+            let mut st = self.voice_state();
             let heard = Arc::new(Mutex::new(Heard::default()));
             let keep = Arc::clone(&heard);
             let notifier: crate::voice::VoiceNotifier = Arc::new(move |e| {
@@ -606,11 +607,14 @@ impl Backend {
                     VoiceEvent::Saved { .. } => {}
                 }
             });
-            let mut st = self.voice_state();
-            Self::listen(&mut st, Origin::Shortcut, t, language, Some(notifier))?;
-            st.shortcut.heard = Some(heard);
-            Ok(())
-        });
+            // The model is read under the same lock that starts the
+            // dictation, so nothing changes between the look and the start.
+            Self::transcriber_in(&st)
+                .and_then(|(t, language)| {
+                    Self::listen(&mut st, Origin::Shortcut, t, language, Some(notifier))
+                })
+                .map(|()| st.shortcut.heard = Some(heard))
+        };
         match started {
             Ok(()) => {
                 self.say(lang, Said::ListeningTitle, Said::ListeningBody);
