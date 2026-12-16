@@ -40,7 +40,7 @@ const LINE_CHARS: usize = 1000;
 /// The most characters of a speaker's name put before a line.
 const WHO_CHARS: usize = 80;
 /// The bytes one item of the minutes adds besides its text: the box, the
-/// time (`· «1:02:34»`) and the line end, with room to spare.
+/// time (`«· 1:02:34»`) and the line end, with room to spare.
 const ITEM_EXTRA: usize = 40;
 /// The bytes of the minutes' fixed words (headings, rule, notes and
 /// footer) in any language, with room to spare.
@@ -155,10 +155,12 @@ impl Minutes {
     /// model wrote it. Tasks are open checkboxes, so the note's "Tarefas da
     /// nota" panel turns them into planner tasks in one click.
     ///
-    /// The time is written `· «12:34»`: the planner keeps what sits
+    /// The time is written `«· 12:34»`: the planner keeps what sits
     /// between guillemets as words, so a moment of the meeting never
     /// becomes a clock time or a due date of the task (a date the person
-    /// said, like "amanhã", still does). A guillemet inside an item becomes
+    /// said, like "amanhã" or "sexta", still does: the separator sits
+    /// inside the guillemets, since a word after a bare weekday would
+    /// make the planner read it as no date). A guillemet inside an item becomes
     /// a plain quote, so it cannot pair with the time's.
     ///
     /// The text is written into one buffer sized for all of it from the
@@ -198,7 +200,7 @@ impl Minutes {
                     c => c,
                 });
                 escape_into(&mut out, plain);
-                let _ = writeln!(out, " · «{}»", stamp(item.at_ms));
+                let _ = writeln!(out, " «· {}»", stamp(item.at_ms));
             }
         }
         out.push_str("\n---\n\n");
@@ -497,12 +499,16 @@ fn read(
 fn item(line: &str, times: &HashMap<String, u64>) -> Option<std::result::Result<(Kind, Item), ()>> {
     let line = line.trim().trim_start_matches(['-', '*', ' ']);
     let (word, rest) = line.split_once(|c: char| c.is_whitespace() || c == '[')?;
-    let kind = match word.trim_end_matches(':').to_ascii_uppercase().as_str() {
-        "SUMMARY" => Kind::Point,
-        "DECISION" => Kind::Decision,
-        "TASK" => Kind::Task,
-        _ => return None,
-    };
+    // Compared in place, in any letter case: an uppercase copy of the
+    // first word (which may be meeting text) would be left unwiped.
+    let word = word.trim_end_matches(':');
+    let kind = [
+        ("SUMMARY", Kind::Point),
+        ("DECISION", Kind::Decision),
+        ("TASK", Kind::Task),
+    ]
+    .into_iter()
+    .find_map(|(name, kind)| word.eq_ignore_ascii_case(name).then_some(kind))?;
     let rest = if line[word.len()..].starts_with('[') {
         &line[word.len()..]
     } else {
@@ -648,6 +654,13 @@ mod tests {
             assert_eq!(kind, Kind::Task, "{line}");
             assert_eq!(it.text, "Bia envia", "{line}");
         }
+        let kind = |line: &str| {
+            item(line, &times)
+                .and_then(std::result::Result::ok)
+                .map(|(kind, _)| kind)
+        };
+        assert_eq!(kind("decision [01:14] Bia envia"), Some(Kind::Decision));
+        assert_eq!(kind("Summary: [01:14] Bia envia"), Some(Kind::Point));
         assert!(item("Note [01:14] nada", &times).is_none());
         assert!(item("TASK [01:14] ...", &times).is_none());
     }
@@ -780,9 +793,9 @@ mod tests {
         let md = m.markdown("pt-BR", "Reunião de 16 de dez.");
         assert!(!md.contains("sem transcrição"));
         assert!(md.starts_with("# Reunião de 16 de dez.\n"));
-        assert!(md.contains("## Resumo\n\n- Cronograma \\*final\\* · «00:05»\n"));
+        assert!(md.contains("## Resumo\n\n- Cronograma \\*final\\* «· 00:05»\n"));
         assert!(!md.contains("## Decisões"));
-        assert!(md.contains("## Tarefas\n\n- [ ] Bia envia o relatório · «1:02:05»\n"));
+        assert!(md.contains("## Tarefas\n\n- [ ] Bia envia o relatório «· 1:02:05»\n"));
         assert!(md.contains("o modelo leu só até 2:00:00"));
         assert!(md.contains("Escrito pelo modelo local"));
         let en = m.markdown("en", "Meeting");
@@ -808,12 +821,16 @@ mod tests {
                     at_ms: 3_754_000,
                     text: "Caio revisa «o anexo» amanhã".into(),
                 },
+                Item {
+                    at_ms: 5_000,
+                    text: "Dani envia sexta".into(),
+                },
             ],
             ..Minutes::default()
         };
         let md = m.markdown("pt-BR", "R");
         assert!(
-            md.contains("- [ ] Caio revisa \"o anexo\" amanhã · «1:02:34»\n"),
+            md.contains("- [ ] Caio revisa \"o anexo\" amanhã «· 1:02:34»\n"),
             "{}",
             md.as_str()
         );
@@ -831,6 +848,11 @@ mod tests {
                 (
                     "Caio revisa o anexo · 1:02:34".to_owned(),
                     Date::from_ymd(2026, 12, 17),
+                    None
+                ),
+                (
+                    "Dani envia · 00:05".to_owned(),
+                    Date::from_ymd(2026, 12, 18),
                     None
                 ),
             ]

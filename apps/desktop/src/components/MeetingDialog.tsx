@@ -41,7 +41,9 @@ function stamp(ms: number): string {
 
 /**
  * "Resumir numa nota" for one meeting: the local model writes its minutes
- * into a new note, handed to `onNoteMade`; "Parar" stops it. A note made as
+ * into a new note, handed to what `onMinutesStart` gave when the work began
+ * (so the workspace judges the hand-over by where the person was then);
+ * "Parar" stops it. A note made as
  * the stop came in is still handed over, and so is one made after the row
  * or the window closed: a note that exists is never made unseen. Each part
  * waits for its own owner to be on screen: the row's state for the row,
@@ -51,7 +53,7 @@ function stamp(ms: number): string {
 function useMinutes(
   meeting: Meeting,
   title: string,
-  onNoteMade: (made: NoteSummary) => void,
+  onMinutesStart: () => (made: NoteSummary) => void,
   owner: MutableRefObject<boolean>,
 ) {
   const api = useApi();
@@ -61,12 +63,13 @@ function useMinutes(
   const [error, setError] = useState<string | null>(null);
   const start = async () => {
     const tag = job.begin();
+    const handOver = onMinutesStart();
     setRunning(true);
     setError(null);
     try {
       const made = await api.meetingSummarize(meeting.id, t("meeting:minutes_title", { date: title }), locale, tag);
       job.end();
-      if (owner.current) onNoteMade(made);
+      if (owner.current) handOver(made);
     } catch (e) {
       // A stop on purpose is no error to report.
       if (job.end() && !job.stopped.current && !isCancelled(e)) setError(errorText(e));
@@ -82,13 +85,13 @@ function MeetingRow({
   meeting,
   onAct,
   onSaved,
-  onNoteMade,
+  onMinutesStart,
   owner,
 }: {
   meeting: Meeting;
   onAct: (p: Promise<void>) => void;
   onSaved: (path: string) => void;
-  onNoteMade: (made: NoteSummary) => void;
+  onMinutesStart: () => (made: NoteSummary) => void;
   /** Whether the window's holder is still there, to hand a note to (see [`useMinutes`]). */
   owner: MutableRefObject<boolean>;
 }) {
@@ -111,7 +114,7 @@ function MeetingRow({
   // shows its own above the list.
   const [reading, setReading] = useState(false);
   const canRead = !recording && meeting.lines > 0;
-  const minutes = useMinutes(meeting, title, onNoteMade, owner);
+  const minutes = useMinutes(meeting, title, onMinutesStart, owner);
   const save = () => {
     setConfirming(false);
     onAct(
@@ -261,19 +264,19 @@ function StartForm({ status, onStart }: { status: MeetingStatus; onStart: (p: Pr
  * "Reunião": the first-use explanation, then the start form or, while one
  * is being recorded, its time and the button to stop it; below, the
  * meetings on this device. `onChanged` runs after a start, stop or erase,
- * so the notice on screen follows; `onNoteMade` gets the note a meeting's
- * minutes were written into.
+ * so the notice on screen follows; `onMinutesStart` runs when a meeting's
+ * minutes begin and gives what receives the note they are written into.
  */
 export function MeetingDialog({
   open,
   onClose,
   onChanged,
-  onNoteMade,
+  onMinutesStart,
 }: {
   open: boolean;
   onClose: () => void;
   onChanged: () => void;
-  onNoteMade: (made: NoteSummary) => void;
+  onMinutesStart: () => (made: NoteSummary) => void;
 }) {
   const api = useApi();
   const { t, locale } = useT();
@@ -392,7 +395,7 @@ export function MeetingDialog({
               </p>
             )}
             {meetings.map((m) => (
-              <MeetingRow key={m.id} meeting={m} onAct={change} onSaved={setSaved} onNoteMade={onNoteMade} owner={owner} />
+              <MeetingRow key={m.id} meeting={m} onAct={change} onSaved={setSaved} onMinutesStart={onMinutesStart} owner={owner} />
             ))}
           </div>
         )}

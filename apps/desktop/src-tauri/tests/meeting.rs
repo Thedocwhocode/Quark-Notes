@@ -838,14 +838,16 @@ fn the_minutes_are_written_by_the_model_on_this_computer_into_a_new_note() {
     b.use_transcriber(Arc::new(CountingTranscriber));
     let (m, _) = transcribed(&b, mic_only(None));
     let t = b.meeting_transcript(&m.id).unwrap();
-    // The fixture's two lines start at 0 s and 1 s; the times below are
-    // written out by hand, not made by the app's own formatter.
-    let starts: Vec<u64> = t.lines.iter().map(|l| l.start_ms).collect();
-    assert_eq!(starts, [0, 1000]);
+    // Where each line starts depends on how soon the recorded microphone
+    // opened, so the times come from the transcript; they are written
+    // with this test's own "mm:ss" (whole seconds), not the app's.
+    let mmss = |ms: u64| format!("{:02}:{:02}", ms / 60_000, ms / 1000 % 60);
+    let [first, second] = [0, 1].map(|i| mmss(t.lines[i].start_ms));
+    assert_ne!(first, second, "the fixture's two lines are a second apart");
     let cloud = cloud_never_asked(&b);
-    let llm = qn_ask::ScriptedLlm::new(
-        "SUMMARY [00:00] Pauta da reunião\nTASK [00:01] Ana envia o relatório\nTASK [59:59] Inventado",
-    );
+    let llm = qn_ask::ScriptedLlm::new(&format!(
+        "SUMMARY [{first}] Pauta da reunião\nTASK [{second}] Ana envia o relatório\nTASK [59:59] Inventado"
+    ));
     let seen = Arc::clone(&llm.seen);
     b.use_llm(Arc::new(llm));
 
@@ -859,11 +861,13 @@ fn the_minutes_are_written_by_the_model_on_this_computer_into_a_new_note() {
     assert_eq!(made.title, "Reunião de teste");
     let body = b.read_note(&made.id).unwrap().body;
     assert!(
-        body.contains("## Resumo\n\n- Pauta da reunião · «00:00»\n"),
+        body.contains(&format!("## Resumo\n\n- Pauta da reunião «· {first}»\n")),
         "{body}"
     );
     assert!(
-        body.contains("## Tarefas\n\n- [ ] Ana envia o relatório · «00:01»\n"),
+        body.contains(&format!(
+            "## Tarefas\n\n- [ ] Ana envia o relatório «· {second}»\n"
+        )),
         "{body}"
     );
     assert!(
@@ -875,7 +879,10 @@ fn the_minutes_are_written_by_the_model_on_this_computer_into_a_new_note() {
     assert!(!body.contains("sem transcrição"), "{body}");
     // The model read each line with its time and the voice's name.
     let (_, user) = seen.lock().unwrap().clone().unwrap();
-    assert!(user.contains("[00:00] Você: palavra1"), "{user}");
+    assert!(
+        user.contains(&format!("[{first}] Você: palavra1")),
+        "{user}"
+    );
     assert_eq!(
         cloud.load(std::sync::atomic::Ordering::Relaxed),
         0,

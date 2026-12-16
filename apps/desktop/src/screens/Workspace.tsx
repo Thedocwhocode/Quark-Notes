@@ -1226,9 +1226,20 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onClose={() => setMeetingOpen(false)}
         onChanged={meeting.refresh}
         // The minutes open like any new note, and the window steps aside.
-        onNoteMade={(made) => {
-          setMeetingOpen(false);
-          showMade(made.id, made.folder_id, (opened) => (opened ? t("meeting:minutes_made") : t("meeting:minutes_made_listed")));
+        // The stamp is taken when the summary starts: picking another note
+        // or place while the model writes keeps the minutes listed (with a
+        // notice) instead of opening them over what the person chose.
+        onMinutesStart={() => {
+          const still = stamp();
+          return (made) => {
+            setMeetingOpen(false);
+            showMade(
+              made.id,
+              made.folder_id,
+              (opened) => (opened ? t("meeting:minutes_made") : t("meeting:minutes_made_listed")),
+              still,
+            );
+          };
         }}
       />
       {meeting.now && (

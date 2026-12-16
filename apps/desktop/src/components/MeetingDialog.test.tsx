@@ -12,6 +12,7 @@ import { ApiContext } from "../lib/context";
 import type { Meeting, MeetingLine, MeetingNow, MeetingStatus, MeetingTranscript, NoteSummary, VoiceEvent } from "../lib/types";
 import { t } from "../i18n";
 import { flip } from "../test/switch";
+import { keptMeeting, meetingReady } from "../test/meeting";
 import { MeetingBanner, useMeetingNow } from "./MeetingBanner";
 import { MeetingDialog } from "./MeetingDialog";
 import { mergeLines, voicesOf } from "./MeetingTranscript";
@@ -24,17 +25,7 @@ async function settle(): Promise<void> {
   });
 }
 
-const ready: MeetingStatus = {
-  recording: null,
-  explained: true,
-  microphone: true,
-  systemSound: true,
-  dictating: false,
-  transcriber: false,
-  maxSeconds: 4 * 3600,
-  maxKeepDays: 90,
-  voices: false,
-};
+const ready = meetingReady;
 
 const now: MeetingNow = {
   id: "m1",
@@ -47,33 +38,20 @@ const now: MeetingNow = {
   voicesTrouble: null,
 };
 
-const kept: Meeting = {
-  id: "m0",
-  startedAt: Date.UTC(2026, 11, 15, 9, 0),
-  endedAt: Date.UTC(2026, 11, 15, 9, 42, 5),
-  microphone: true,
-  systemSound: true,
-  consent: "{}",
-  kept: true,
-  deleteAfter: Date.UTC(2026, 11, 22, 9, 42, 5),
-  seconds: 2525,
-  lines: 0,
-  transcriptIncomplete: false,
-};
-
+const kept = keptMeeting;
 /** The window open with `status` and `list`, and `extra` as the app's other calls. */
 function show(
   status: MeetingStatus,
   list: Meeting[] = [],
   extra: Partial<Api> = {},
   onChanged: () => void = () => {},
-  onNoteMade: (made: NoteSummary) => void = () => {},
+  onMinutesStart: () => (made: NoteSummary) => void = () => () => {},
 ) {
   const api = { meetingStatus: () => Promise.resolve(status), meetingList: vi.fn().mockResolvedValue(list), ...extra } as unknown as Api;
   /** The window as the workspace holds it: always there, open or not. */
   const page = (open: boolean) => (
     <ApiContext.Provider value={api}>
-      <MeetingDialog open={open} onClose={() => {}} onChanged={onChanged} onNoteMade={onNoteMade} />
+      <MeetingDialog open={open} onClose={() => {}} onChanged={onChanged} onMinutesStart={onMinutesStart} />
     </ApiContext.Provider>
   );
   const { rerender } = render(page(true));
@@ -461,7 +439,7 @@ describe("meeting minutes", () => {
   it("asks for the minutes with a title in the window's language and hands the new note over", async () => {
     const meetingSummarize = vi.fn().mockResolvedValue(made);
     const onNoteMade = vi.fn();
-    show(ready, [transcribedMeeting], { meetingSummarize }, () => {}, onNoteMade);
+    show(ready, [transcribedMeeting], { meetingSummarize }, () => {}, () => onNoteMade);
     fireEvent.click(await screen.findByShadowRole("button", { name: t("meeting:minutes_make") }));
     await waitFor(() => expect(onNoteMade).toHaveBeenCalledWith(made));
     const [id, title, locale, tag] = meetingSummarize.mock.calls[0];
@@ -477,11 +455,22 @@ describe("meeting minutes", () => {
     const meetingSummarize = vi.fn().mockReturnValue(new Promise<NoteSummary>((done, fail) => (settle = { done, fail })));
     const askCancel = vi.fn().mockResolvedValue(undefined);
     const onNoteMade = vi.fn();
-    const { close } = show(ready, [transcribedMeeting], { meetingSummarize, askCancel }, () => {}, onNoteMade);
+    const onMinutesStart = vi.fn(() => onNoteMade);
+    const { close } = show(ready, [transcribedMeeting], { meetingSummarize, askCancel }, () => {}, onMinutesStart);
     fireEvent.click(await screen.findByShadowRole("button", { name: t("meeting:minutes_make") }));
     await waitFor(() => expect(meetingSummarize).toHaveBeenCalled());
-    return { meetingSummarize, askCancel, onNoteMade, close, settle: () => settle };
+    return { meetingSummarize, askCancel, onNoteMade, onMinutesStart, close, settle: () => settle };
   }
+
+  it("asks the workspace for the hand-over when the minutes start, not when the note comes", async () => {
+    // The workspace judges whether to open the note by where the person
+    // was when the summary began, so its receiver is taken then, once.
+    const { onMinutesStart, onNoteMade, settle } = await startMinutes();
+    expect(onMinutesStart).toHaveBeenCalledTimes(1);
+    await act(async () => settle().done(made));
+    expect(onMinutesStart).toHaveBeenCalledTimes(1);
+    expect(onNoteMade).toHaveBeenCalledWith(made);
+  });
 
   it("stops the job it started, and a stop is no error", async () => {
     const { meetingSummarize, askCancel, onNoteMade, settle } = await startMinutes();

@@ -9,6 +9,7 @@ import { findDialog } from "../test/dialog";
 import { findLabelled } from "../test/labelled";
 import { fakeApi, off } from "../test/app";
 import { ready } from "../test/askStatus";
+import { keptMeeting, meetingReady } from "../test/meeting";
 import { NO_THESIS } from "../manuscript/model";
 
 // pdf.js can't draw in the test window: the reader gets a three-page file.
@@ -835,5 +836,62 @@ describe("a note the dictation shortcut made", () => {
     act(() => emit({ kind: "saved", note: "n2" }));
     expect(await screen.findByShadowText("O ditado virou uma nota nova.")).toBeTruthy();
     await waitFor(() => expect(readNote).toHaveBeenCalledWith("n2"));
+  });
+});
+
+describe("a meeting's minutes", () => {
+  const meeting = { ...keptMeeting, lines: 4 };
+
+  /** Starts the minutes of `meeting` from the window, lets `meanwhile` act
+   * while the model writes, then lets the note "Agenda" come. */
+  async function summarizeWhile(meanwhile: (reads: { readNote: ReturnType<typeof vi.fn> }) => Promise<void>) {
+    let written = false;
+    let finish: () => void = () => undefined;
+    const notes = vi.fn(() => Promise.resolve(written ? [made, note] : [note]));
+    const readNote = vi.fn((id: string) =>
+      Promise.resolve({ note: id === "n2" ? made : note, body: "## Resumo", version: "v0" }),
+    );
+    const api = fakeApi({
+      ...unlocked,
+      notes,
+      readNote,
+      meetingStatus: () => Promise.resolve(meetingReady),
+      meetingList: () => Promise.resolve([meeting]),
+      meetingSummarize: vi.fn(
+        () =>
+          new Promise<NoteSummary>((ok) => {
+            finish = () => {
+              written = true;
+              ok(made);
+            };
+          }),
+      ),
+    });
+    render(<App api={api} />);
+    await screen.findByShadowText("Pauta");
+    fireEvent.click(await findLabelled("md-icon-button", "Reunião"));
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Resumir numa nota" }));
+    await screen.findByShadowRole("button", { name: "Parar o resumo" });
+    await meanwhile({ readNote });
+    await act(async () => finish());
+    return { readNote };
+  }
+
+  it("open on their own when the person stayed where they were", async () => {
+    const { readNote } = await summarizeWhile(async () => undefined);
+    expect(await screen.findByShadowText("Resumo da reunião criado: abri a nota.")).toBeTruthy();
+    await waitFor(() => expect(readNote).toHaveBeenCalledWith("n2"));
+  });
+
+  it("stay listed, not opened, when another note was picked while the model wrote", async () => {
+    const { readNote } = await summarizeWhile(async (reads) => {
+      // The window steps aside first, as the person would close it.
+      fireEvent.click(within(await findDialog()).getByShadowRole("button", { name: "Fechar" }));
+      fireEvent.click(await screen.findByShadowText("Pauta"));
+      await waitFor(() => expect(reads.readNote).toHaveBeenCalledWith("n1"));
+    });
+    expect(await screen.findByShadowText("Resumo da reunião criado: ele está na lista de notas.")).toBeTruthy();
+    expect(await screen.findByShadowText("Agenda")).toBeTruthy();
+    expect(readNote).not.toHaveBeenCalledWith("n2");
   });
 });
