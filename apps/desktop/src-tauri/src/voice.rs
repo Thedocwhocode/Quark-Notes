@@ -45,10 +45,32 @@ pub trait Capture: Send {
     }
 }
 
+/// One block off a device: its mono samples and the moment the device
+/// handed them over. Like a parcel stamped at the post office, a worker
+/// that opens it late still knows when it was sent, so a busy machine
+/// never shifts where a meeting's lines sit in time.
+pub struct Block {
+    /// The samples; whoever is done with them wipes them.
+    pub sound: Vec<f32>,
+    /// When the device handed the block over, its last sample just heard.
+    pub at: std::time::Instant,
+}
+
+impl Block {
+    /// `sound`, handed over at this moment.
+    pub fn now(sound: Vec<f32>) -> Self {
+        Self {
+            sound,
+            at: std::time::Instant::now(),
+        }
+    }
+}
+
 /// Where sound comes from: the real microphone, or a recording in tests.
 pub trait Microphone: Send + Sync {
-    /// Starts capturing; each block of mono samples goes down `belt`.
-    fn open(&self, belt: Sender<Vec<f32>>) -> Result<Box<dyn Capture>, Msg>;
+    /// Starts capturing; each block goes down `belt`, stamped as it leaves
+    /// the device.
+    fn open(&self, belt: Sender<Block>) -> Result<Box<dyn Capture>, Msg>;
 }
 
 /// What the window hears about while dictating.
@@ -564,7 +586,7 @@ pub(crate) fn hear(
 
 /// The worker: from blocks of sound to text, until the belt closes.
 fn dictate(
-    from_mic: Receiver<Vec<f32>>,
+    from_mic: Receiver<Block>,
     rate: u32,
     t: &dyn Transcriber,
     language: &str,
@@ -582,8 +604,8 @@ fn dictate(
         Ok(piece)
     };
     while let Ok(mut block) = from_mic.recv() {
-        let mut pcm = resampler.push(&block);
-        block.zeroize();
+        let mut pcm = resampler.push(&block.sound);
+        block.sound.zeroize();
         let pieces = chunker.push(&pcm);
         // The resampled copy is wiped too; each piece wipes itself.
         pcm.zeroize();

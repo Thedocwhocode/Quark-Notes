@@ -12,7 +12,7 @@ use qn_voice::{CountingTranscriber, Options, Segment, Transcriber, VoiceError};
 use quark_notes_desktop::backend::Backend;
 use quark_notes_desktop::meeting::MeetingStart;
 use quark_notes_desktop::msg::Msg;
-use quark_notes_desktop::voice::{Capture, Microphone};
+use quark_notes_desktop::voice::{Block, Capture, Microphone};
 
 /// A backend with an open vault, a 2-second microphone and a 1-second
 /// computer sound, and the consent explanation already shown.
@@ -565,7 +565,7 @@ struct ClosingMic {
 
 /// What [`ClosingMic`] hands back: keeps the belt open until closed.
 struct ClosingCapture {
-    _belt: std::sync::mpsc::Sender<Vec<f32>>,
+    _belt: std::sync::mpsc::Sender<Block>,
     closed: Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -582,8 +582,9 @@ impl Drop for ClosingCapture {
 }
 
 impl Microphone for ClosingMic {
-    fn open(&self, belt: std::sync::mpsc::Sender<Vec<f32>>) -> Result<Box<dyn Capture>, Msg> {
-        belt.send(self.sound.clone()).map_err(Msg::internal)?;
+    fn open(&self, belt: std::sync::mpsc::Sender<Block>) -> Result<Box<dyn Capture>, Msg> {
+        belt.send(Block::now(self.sound.clone()))
+            .map_err(Msg::internal)?;
         Ok(Box::new(ClosingCapture {
             _belt: belt,
             closed: Arc::clone(&self.closed),
@@ -591,17 +592,14 @@ impl Microphone for ClosingMic {
     }
 }
 
+/// The thread where a meeting's "Stop" runs, and what that stop returns.
+type Stopping = std::thread::JoinHandle<Result<Option<Meeting>, Msg>>;
+
 /// Starts a meeting written down by a model that works until it is told
 /// to stop, then stops it on another thread and waits until that stop
 /// holds the dictation lock and waits for the model, which would take two
 /// minutes. Returns the model, the meeting's id and the stop's thread.
-fn stopping_slowly(
-    b: &Arc<Backend>,
-) -> (
-    Arc<StoppableTranscriber>,
-    String,
-    std::thread::JoinHandle<Result<Option<Meeting>, Msg>>,
-) {
+fn stopping_slowly(b: &Arc<Backend>) -> (Arc<StoppableTranscriber>, String, Stopping) {
     let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
     b.set_microphone(Arc::new(ClosingMic {
         sound: tone(30.0, RATE),
@@ -618,10 +616,7 @@ fn stopping_slowly(
 
 /// Runs `cut` against a stop waiting for the model and checks it did not
 /// wait for the model: the stop ends at once and says lines are missing.
-fn cuts_at_once(
-    stopping: std::thread::JoinHandle<Result<Option<Meeting>, Msg>>,
-    cut: impl FnOnce(),
-) {
+fn cuts_at_once(stopping: Stopping, cut: impl FnOnce()) {
     let asked = std::time::Instant::now();
     cut();
     assert!(

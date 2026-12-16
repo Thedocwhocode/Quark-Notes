@@ -43,7 +43,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::backend::{Backend, CmdResult};
 use crate::msg::Msg;
-use crate::voice::{Capture, Microphone, VoiceEvent, VoiceNotifier, VoiceState};
+use crate::voice::{Block, Capture, Microphone, VoiceEvent, VoiceNotifier, VoiceState};
 
 /// Samples in each piece written to the vault: 5 seconds.
 const PIECE: usize = 5 * MEETING_RATE as usize;
@@ -736,7 +736,7 @@ fn report(trouble: &Mutex<Option<Msg>>, e: Msg) {
 /// may last, the sound is no longer kept and `meeting_too_long` is reported.
 /// Every buffer is wiped.
 fn record(
-    from: Receiver<Vec<f32>>,
+    from: Receiver<Block>,
     rate: u32,
     source: u8,
     keeper: Option<Keeper>,
@@ -752,21 +752,15 @@ fn record(
         room: MAX_MEETING_SECONDS * u64::from(MEETING_RATE),
         trouble,
     };
-    // The first block may have waited behind a device slow to finish
-    // opening, with more blocks queued behind it. The sound runs without a
-    // gap, so it began as long before the newest of them came in as all of
-    // them last: the queue's wait is never counted as time in the meeting.
-    let mut waiting = Vec::new();
-    if let Ok(first) = from.recv() {
-        waiting.push(first);
-        waiting.extend(from.try_iter());
+    for mut block in from.iter() {
+        // The first block pins where this source starts, from the stamp the
+        // device put on it: however long it waited on the belt, that wait
+        // is never counted as time in the meeting.
         if let Some(e) = ears.as_mut() {
-            e.heard_from(waiting.iter().map(Vec::len).sum(), rate);
+            e.heard_from(block.at, block.sound.len(), rate);
         }
-    }
-    for mut block in waiting.drain(..).chain(from.iter()) {
-        let mut pcm = resampler.push(&block);
-        block.zeroize();
+        let mut pcm = resampler.push(&block.sound);
+        block.sound.zeroize();
         piece.take(&pcm);
         if let Some(e) = ears.as_mut() {
             e.take(&pcm);
@@ -801,15 +795,16 @@ struct Ears {
 }
 
 impl Ears {
-    /// Pins where this source's sound starts on the meeting's clock when
-    /// its first blocks (`len` samples at `rate`, all those already
-    /// waiting) come in: when they came, less how long they last. A device that took long to open is
-    /// timed from when it began hearing, not from when it was asked to
-    /// open, so its lines never sit earlier than what was said. Later
-    /// blocks change nothing.
-    fn heard_from(&mut self, len: usize, rate: u32) {
+    /// Pins where this source's sound starts on the meeting's clock from
+    /// its first block (`len` samples at `rate`, handed over by the device
+    /// `at`): that moment, less how long the block lasts. A device that
+    /// took long to open is timed from when it began hearing, not from
+    /// when it was asked to open, and a worker that reads the block late
+    /// changes nothing, so the lines never sit earlier or later than what
+    /// was said. Later blocks change nothing either.
+    fn heard_from(&mut self, at: std::time::Instant, len: usize, rate: u32) {
         if self.origin.is_none() {
-            let came = samples_in(self.clock.elapsed());
+            let came = samples_in(at.saturating_duration_since(self.clock));
             let lasts =
                 (len as u64).saturating_mul(u64::from(MEETING_RATE)) / u64::from(rate.max(1));
             self.origin = Some(came.saturating_sub(lasts));
@@ -1202,12 +1197,12 @@ mod tests {
             panic!("this machine's clock cannot go back 500 ms");
         };
         e.clock = earlier;
-        e.heard_from(4_800, 48_000);
+        e.heard_from(std::time::Instant::now(), 4_800, 48_000);
         let first = e.origin.expect("pinned by the first block");
         assert!(first >= 6_400, "never earlier than the sound: {first}");
         assert!(first < 6_400 + 16_000, "not a second late either: {first}");
         // The next blocks change nothing.
-        e.heard_from(4_800, 48_000);
+        e.heard_from(std::time::Instant::now(), 4_800, 48_000);
         assert_eq!(e.origin, Some(first));
         e.take(&vec![0.5; 16_000]);
         e.finish();
@@ -1217,32 +1212,35 @@ mod tests {
 
     #[test]
     fn blocks_that_waited_in_the_queue_are_timed_from_when_they_were_heard() {
-        // Half a second of sound (five 100 ms blocks at 48 kHz) piled up
-        // while the device finished opening, and the meeting's clock began
-        // as the first of them was heard: the source starts near 0, not
-        // where the first block was finally read (about 400 ms).
+        // Half a second of sound (five 100 ms blocks at 48 kHz) was heard
+        // from the moment the meeting's clock began, and the worker only
+        // read it a whole second later, long after the last block came
+        // in, as on a machine too busy to run it. The stamps the device
+        // put on the blocks place the source at 0, not where the worker
+        // happened to read them (about 500 ms).
         let (to, scribe) = sync_channel(BACKLOG);
         let missed = Arc::new(Mutex::new(None));
         let mut e = ears(to, &missed, u64::MAX, None);
         let Some(earlier) =
-            std::time::Instant::now().checked_sub(std::time::Duration::from_millis(500))
+            std::time::Instant::now().checked_sub(std::time::Duration::from_secs(1))
         else {
-            panic!("this machine's clock cannot go back 500 ms");
+            panic!("this machine's clock cannot go back a second");
         };
         e.clock = earlier;
-        let (belt, from) = std::sync::mpsc::channel();
-        for _ in 0..5 {
-            belt.send(vec![0.5; 4_800]).unwrap();
+        let (belt, from) = channel();
+        for i in 1..=5 {
+            let at = earlier + std::time::Duration::from_millis(100 * i);
+            belt.send(Block {
+                sound: vec![0.5; 4_800],
+                at,
+            })
+            .unwrap();
         }
         drop(belt);
         let trouble = Mutex::new(None);
         record(from, 48_000, MICROPHONE, None, Some(e), &trouble);
         let h = scribe.try_recv().expect("the piece");
-        assert!(
-            h.piece.at < 1_600,
-            "the wait in the queue was counted: {}",
-            h.piece.at
-        );
+        assert_eq!(h.piece.at, 0, "the wait on the belt was counted");
     }
 
     #[test]

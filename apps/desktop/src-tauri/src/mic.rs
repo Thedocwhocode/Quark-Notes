@@ -18,7 +18,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, StreamConfig};
 
 use crate::msg::Msg;
-use crate::voice::{Capture, Microphone};
+use crate::voice::{Block, Capture, Microphone};
 
 /// The computer's default input device.
 pub struct DefaultMicrophone;
@@ -59,28 +59,24 @@ impl Drop for CpalCapture {
 }
 
 impl Microphone for DefaultMicrophone {
-    fn open(&self, belt: Sender<Vec<f32>>) -> Result<Box<dyn Capture>, Msg> {
+    fn open(&self, belt: Sender<Block>) -> Result<Box<dyn Capture>, Msg> {
         open_on_thread("microfone", belt, start_microphone)
     }
 }
 
 impl Microphone for SystemSound {
-    fn open(&self, belt: Sender<Vec<f32>>) -> Result<Box<dyn Capture>, Msg> {
+    fn open(&self, belt: Sender<Block>) -> Result<Box<dyn Capture>, Msg> {
         open_on_thread("som-do-sistema", belt, start_system_sound)
     }
 }
 
 /// Opens a device's stream on the belt, its errors kept in the fault: the
 /// stream and its sample rate.
-type Start = fn(Sender<Vec<f32>>, Fault) -> Result<(cpal::Stream, u32), Msg>;
+type Start = fn(Sender<Block>, Fault) -> Result<(cpal::Stream, u32), Msg>;
 
 /// Starts a stream with `start` on a thread named `name`, where it stays
 /// until the returned capture is dropped.
-fn open_on_thread(
-    name: &str,
-    belt: Sender<Vec<f32>>,
-    start: Start,
-) -> Result<Box<dyn Capture>, Msg> {
+fn open_on_thread(name: &str, belt: Sender<Block>, start: Start) -> Result<Box<dyn Capture>, Msg> {
     let (ready_tx, ready_rx) = sync_channel::<Result<u32, Msg>>(1);
     let (stop_tx, stop_rx) = sync_channel::<()>(0);
     let fault = Fault::default();
@@ -110,7 +106,7 @@ fn open_on_thread(
 
 /// Opens the default input device in its own sample format and starts the stream.
 /// Returns the stream, which must stay on this thread, and its sample rate.
-fn start_microphone(belt: Sender<Vec<f32>>, fault: Fault) -> Result<(cpal::Stream, u32), Msg> {
+fn start_microphone(belt: Sender<Block>, fault: Fault) -> Result<(cpal::Stream, u32), Msg> {
     let device = cpal::default_host()
         .default_input_device()
         .ok_or_else(|| Msg::new("mic_none"))?;
@@ -121,7 +117,7 @@ fn start_microphone(belt: Sender<Vec<f32>>, fault: Fault) -> Result<(cpal::Strea
 /// Opens the default output for recording and starts the stream: on
 /// Windows and macOS the output device itself takes an input stream.
 #[cfg(not(target_os = "linux"))]
-fn start_system_sound(belt: Sender<Vec<f32>>, fault: Fault) -> Result<(cpal::Stream, u32), Msg> {
+fn start_system_sound(belt: Sender<Block>, fault: Fault) -> Result<(cpal::Stream, u32), Msg> {
     let device = cpal::default_host()
         .default_output_device()
         .ok_or_else(|| Msg::new("system_sound_none"))?;
@@ -132,7 +128,7 @@ fn start_system_sound(belt: Sender<Vec<f32>>, fault: Fault) -> Result<(cpal::Str
 /// Opens the monitor source of PulseAudio's default output (the same
 /// under PipeWire, through pipewire-pulse) and starts the stream.
 #[cfg(target_os = "linux")]
-fn start_system_sound(belt: Sender<Vec<f32>>, fault: Fault) -> Result<(cpal::Stream, u32), Msg> {
+fn start_system_sound(belt: Sender<Block>, fault: Fault) -> Result<(cpal::Stream, u32), Msg> {
     let host = cpal::host_from_id(cpal::HostId::PulseAudio)
         .map_err(|e| Msg::new("system_sound_needs_pulseaudio").with("detail", e))?;
     let sink = host
@@ -161,7 +157,7 @@ const SYSTEM: &str = "system_sound";
 fn start_on(
     device: &cpal::Device,
     supported: &cpal::SupportedStreamConfig,
-    belt: Sender<Vec<f32>>,
+    belt: Sender<Block>,
     what: &'static str,
     fault: Fault,
 ) -> Result<(cpal::Stream, u32), Msg> {
@@ -185,7 +181,7 @@ fn start_on(
 fn build<T>(
     device: &cpal::Device,
     config: &StreamConfig,
-    belt: Sender<Vec<f32>>,
+    belt: Sender<Block>,
     what: &'static str,
     fault: Fault,
 ) -> Result<cpal::Stream, Msg>
@@ -204,8 +200,9 @@ where
                         frame.iter().map(|s| s.to_sample::<f32>()).sum::<f32>() / frame.len() as f32
                     })
                     .collect();
-                // The worker may already be gone; nothing to do then.
-                let _ = belt.send(mono);
+                // Stamped as it leaves the device; the worker may already
+                // be gone, and then there is nothing to do.
+                let _ = belt.send(Block::now(mono));
             },
             move |e| {
                 eprintln!("{what}: {e}");
