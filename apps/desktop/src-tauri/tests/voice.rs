@@ -583,6 +583,14 @@ fn a_held_key_is_one_press_and_a_quick_second_press_counts() {
         b.shortcut_key(true, t0 + ms(850) + Duration::from_secs(2)),
         "a press long after the last counts even if the release was lost"
     );
+    // Two quick presses, the second 200 ms after the first: both count.
+    let t1 = t0 + Duration::from_secs(10);
+    assert!(b.shortcut_key(true, t1), "a fresh press");
+    assert!(!b.shortcut_key(false, t1 + ms(80)), "let go quickly");
+    assert!(
+        b.shortcut_key(true, t1 + ms(200)),
+        "pressed again 200 ms after the first press"
+    );
     b.shortcut_released();
 
     // Three presses with no release start one dictation.
