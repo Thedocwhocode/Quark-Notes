@@ -12,7 +12,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use tract_onnx::prelude::*;
-use zeroize::Zeroizing;
+use tract_onnx::tract_core::plan::{SimpleState, eval};
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::fbank::{BANKS, Fbank};
 use crate::model::VOICES;
@@ -66,9 +67,23 @@ impl CamPlus {
     }
 
     /// The voiceprint of one stretch of [`WINDOW`] frames, at length 1.
+    /// Every tensor of the run (the features handed in, each layer's
+    /// result and the voiceprint) is held until the run ends and then
+    /// wiped, see [`Held`].
     fn window(&self, rows: &[f32]) -> Result<Option<Zeroizing<Vec<f32>>>> {
-        let input = Tensor::from_shape(&[1, WINDOW, BANKS], rows).map_err(model_error)?;
-        let out = self.plan.run(tvec!(input.into())).map_err(model_error)?;
+        let mut held = Held::default();
+        let input: TValue = Tensor::from_shape(&[1, WINDOW, BANKS], rows)
+            .map_err(model_error)?
+            .into();
+        held.0.push(input.clone());
+        let mut state = SimpleState::new(&self.plan).map_err(model_error)?;
+        let out = state
+            .run_plan_with_eval(tvec!(input), |ctx, op, node, inputs| {
+                let made = eval(ctx, op, node, inputs)?;
+                held.0.extend(made.iter().cloned());
+                TractResult::Ok(made)
+            })
+            .map_err(model_error)?;
         let print = out
             .first()
             .ok_or_else(|| model_error("the model gave no voiceprint"))?
@@ -78,6 +93,37 @@ impl CamPlus {
             .copied()
             .collect::<Vec<f32>>();
         Ok(unit(Zeroizing::new(print)))
+    }
+}
+
+/// The tensors one run of the model made from the sound. The engine frees
+/// each one as soon as no later layer needs it, without erasing it, so they
+/// are kept here until the run ends (also when it fails) and wiped then.
+/// Those still shared are the model's own weights, which hold no sound.
+/// The engine's reusable working space per thread is outside its reach
+/// (see the threat model, finding 11).
+#[derive(Default)]
+struct Held(Vec<TValue>);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        // One layer can hand on the very tensor it got, so a value may be
+        // here twice: the last copy dropped is the one that gets wiped.
+        while let Some(v) = self.0.pop() {
+            if v.is_exclusive() {
+                wipe(&mut v.into_tensor());
+            }
+        }
+    }
+}
+
+/// Zeros the numbers of `t` in place. Numbers only: zero bytes are a valid
+/// number, while a tensor of text holds pointers that must stay whole.
+fn wipe(t: &mut Tensor) {
+    if t.datum_type().is_copy()
+        && let Some(plain) = t.as_plain_ram_storage_mut()
+    {
+        plain.as_bytes_mut().zeroize();
     }
 }
 
@@ -154,6 +200,23 @@ mod tests {
         std::fs::write(&path, b"not a model").unwrap();
         assert!(matches!(CamPlus::plan(&path), Err(VoiceError::Model(_))));
         assert!(CamPlus::plan(&dir.path().join("missing.onnx")).is_err());
+    }
+
+    #[test]
+    fn a_wiped_tensor_keeps_its_shape_and_holds_only_zeros() {
+        let mut sound = Tensor::from_shape(&[2, 2], &[0.5f32, -1.0, 2.0, 3.0]).unwrap();
+        wipe(&mut sound);
+        assert_eq!(sound.shape(), &[2, 2]);
+        assert!(
+            sound
+                .to_plain_array_view::<f32>()
+                .unwrap()
+                .iter()
+                .all(|x| *x == 0.0)
+        );
+        let mut words = tensor1(&["oi".to_owned()]);
+        wipe(&mut words);
+        assert_eq!(words.to_plain_array_view::<String>().unwrap()[[0]], "oi");
     }
 
     #[test]

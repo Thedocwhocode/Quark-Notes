@@ -473,10 +473,12 @@ mod tests {
     fn names_and_lines_from_before_the_voices_are_kept() {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
-        for (i, sql) in MIGRATIONS[..22].iter().enumerate() {
-            conn.execute_batch(&format!("{sql}; PRAGMA user_version = {};", i + 1))
-                .unwrap();
-        }
+        // Version 22 as recorded before this migration
+        // (`tests/fixtures/cofre-v22.sql`), not today's migrations, which
+        // the same change could edit.
+        conn.execute_batch(include_str!("../tests/fixtures/cofre-v22.sql"))
+            .unwrap();
+        conn.execute_batch("PRAGMA user_version = 22;").unwrap();
         conn.execute_batch(
             "INSERT INTO meetings (id, started_at, rate, sources, consent, keep)
                  VALUES ('m1', 1, 16000, 3, '{}', 0);

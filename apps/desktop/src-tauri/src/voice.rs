@@ -497,12 +497,16 @@ impl Backend {
     }
 
     /// Deletes the voice separator. Refused while a meeting records, which
-    /// may still be loading it.
+    /// may still be loading it. The voice lock is held until the file is
+    /// gone, so no meeting starts in between and picks it up half deleted.
     pub fn voices_remove(&self) -> CmdResult<()> {
-        if self.voice_state().meeting.is_some() {
+        let st = self.voice_state();
+        if st.meeting.is_some() {
             return Err(Msg::new("voices_stop_meeting_first"));
         }
-        remove_file(&self.voice_dir().join(VOICES.name))
+        let removed = remove_file(&self.voice_dir().join(VOICES.name));
+        drop(st);
+        removed
     }
 
     /// Hands `e` to the window, when it listens.

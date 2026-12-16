@@ -694,14 +694,18 @@ impl Recording {
             .name("reuniao-transcricao".into())
             .spawn(move || {
                 // Loaded here, so the meeting starts without waiting for it;
-                // pieces wait in the belt meanwhile.
-                let mut voices = voices.and_then(|load| match load() {
-                    Ok(print) => Some(Voices::new(print)),
-                    Err(e) => {
-                        report(&trouble, Msg::new("meeting_voices_failed").because(e));
-                        None
-                    }
-                });
+                // pieces wait in the belt meanwhile. Not started once the
+                // meeting is cut; a load under way (about a second) ends
+                // before the scribe does.
+                let mut voices = voices
+                    .filter(|_| !stop.is_set())
+                    .and_then(|load| match load() {
+                        Ok(print) => Some(Voices::new(print)),
+                        Err(e) => {
+                            report(&trouble, Msg::new("meeting_voices_failed").because(e));
+                            None
+                        }
+                    });
                 let hearing = Hearing {
                     model: t.as_ref(),
                     language: &language,
@@ -1023,7 +1027,9 @@ fn transcribe(
                     // `clean` trims, so the kept part is a prefix.
                     text.truncate(qn_core::fit_line(&text).len());
                     let speaker = match &mut voices {
-                        Some((v, trouble)) if h.source == SYSTEM_SOUND => {
+                        // Once the meeting is cut, no more voices are told
+                        // apart: the lines left are the computer's as a whole.
+                        Some((v, trouble)) if h.source == SYSTEM_SOUND && !stop.is_set() => {
                             v.who(stretch(&h.piece.pcm, s.start_ms, s.end_ms), trouble)
                         }
                         _ => 0,
@@ -1574,6 +1580,90 @@ mod tests {
             missed.lock().unwrap().as_ref().map(|m| m.code),
             Some("meeting_transcript_cut")
         );
+    }
+
+    /// A separator that counts how many stretches it was asked about and
+    /// says every one is the same voice.
+    struct Counted(Arc<std::sync::atomic::AtomicUsize>);
+
+    impl Voiceprinter for Counted {
+        fn voiceprint(&mut self, _: &[f32]) -> qn_voice::Result<Option<Zeroizing<Vec<f32>>>> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(Some(Zeroizing::new(vec![1.0, 0.0])))
+        }
+    }
+
+    /// A "model" that hears one sentence and, if given a stop, sets it
+    /// while it works, as when the person ends the meeting mid-piece.
+    struct StoppedMidPiece(Option<Stop>);
+
+    impl Transcriber for StoppedMidPiece {
+        fn model_id(&self) -> &str {
+            "teste-parado"
+        }
+
+        fn transcribe(
+            &self,
+            _: &[f32],
+            _: &qn_voice::Options,
+        ) -> qn_voice::Result<Vec<qn_voice::text::Segment>> {
+            if let Some(stop) = &self.0 {
+                stop.set();
+            }
+            Ok(vec![qn_voice::text::Segment {
+                start_ms: 0,
+                end_ms: 1000,
+                text: "bom dia".into(),
+            }])
+        }
+    }
+
+    /// Transcribes one second of the computer's sound with a counting
+    /// separator, and gives back the speakers written and the stretches
+    /// the separator was asked about.
+    fn system_piece_with(model: &StoppedMidPiece, stop: &Stop) -> (Vec<u8>, usize) {
+        let (to, from) = sync_channel(BACKLOG);
+        let missed = Arc::new(Mutex::new(None));
+        let mut e = ears(to, &missed, u64::MAX, Some(0));
+        e.source = SYSTEM_SOUND;
+        e.take(&vec![0.5; 16_000]);
+        e.finish();
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut voices = Voices::new(Box::new(Counted(Arc::clone(&asked))));
+        let trouble = Mutex::new(None);
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let kept = Arc::clone(&written);
+        let write: Writer = Box::new(move |lines: &[MeetingLine]| {
+            kept.lock().unwrap().extend(lines.iter().map(|l| l.speaker));
+            Ok(true)
+        });
+        transcribe(
+            from,
+            Hearing {
+                model,
+                language: "pt",
+                voices: Some((&mut voices, &trouble)),
+            },
+            &write,
+            |_| {},
+            &missed,
+            stop,
+        );
+        let speakers = written.lock().unwrap().clone();
+        (speakers, asked.load(std::sync::atomic::Ordering::SeqCst))
+    }
+
+    #[test]
+    fn once_the_meeting_is_cut_no_more_voices_are_told_apart() {
+        // Without a stop the separator is asked and the line gets voice 1,
+        // so the check below is not passing by accident.
+        let (speakers, asked) = system_piece_with(&StoppedMidPiece(None), &Stop::default());
+        assert_eq!((speakers, asked), (vec![1], 1));
+        // The stop set while the piece was being heard: its line is kept
+        // as the computer's as a whole, and the separator is never called.
+        let stop = Stop::default();
+        let (speakers, asked) = system_piece_with(&StoppedMidPiece(Some(stop.clone())), &stop);
+        assert_eq!((speakers, asked), (vec![0], 0));
     }
 
     /// A "model" that hears one very long sentence in every piece.

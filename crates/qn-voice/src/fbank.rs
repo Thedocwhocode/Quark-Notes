@@ -12,7 +12,7 @@
 
 use rustfft::FftPlanner;
 use rustfft::num_complex::Complex32;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 /// Samples per frame: 25 ms at 16 kHz.
 const FRAME: usize = 400;
@@ -57,6 +57,27 @@ pub struct Fbank {
 impl Default for Fbank {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Complex numbers that held the sound (a frame's spectrum, or the FFT's
+/// scratch): both parts of every value are wiped when dropped, as
+/// `Zeroizing` does for plain numbers.
+struct Wiped(Vec<Complex32>);
+
+impl Wiped {
+    /// `n` zeros.
+    fn zeros(n: usize) -> Self {
+        Self(vec![Complex32::new(0.0, 0.0); n])
+    }
+}
+
+impl Drop for Wiped {
+    fn drop(&mut self) {
+        for c in &mut self.0 {
+            c.re.zeroize();
+            c.im.zeroize();
+        }
     }
 }
 
@@ -109,7 +130,8 @@ impl Fbank {
         let n = frames(pcm.len());
         let mut out = Zeroizing::new(vec![0.0f32; n * BANKS]);
         let mut frame = Zeroizing::new(vec![0.0f32; FRAME]);
-        let mut spectrum = vec![Complex32::new(0.0, 0.0); FFT];
+        let mut spectrum = Wiped::zeros(FFT);
+        let mut scratch = Wiped::zeros(self.fft.get_inplace_scratch_len());
         let mut power = Zeroizing::new(vec![0.0f32; FFT / 2 + 1]);
         for (f, row) in out.as_chunks_mut::<BANKS>().0.iter_mut().enumerate() {
             let start = f * SHIFT;
@@ -122,12 +144,14 @@ impl Fbank {
                 frame[j] -= PREEMPH * frame[j - 1];
             }
             frame[0] -= PREEMPH * frame[0];
-            for (c, (x, w)) in spectrum.iter_mut().zip(frame.iter().zip(&self.window)) {
+            for (c, (x, w)) in spectrum.0.iter_mut().zip(frame.iter().zip(&self.window)) {
                 *c = Complex32::new(x * w, 0.0);
             }
-            spectrum[FRAME..].fill(Complex32::new(0.0, 0.0));
-            self.fft.process(&mut spectrum);
-            for (p, c) in power.iter_mut().zip(&spectrum) {
+            spectrum.0[FRAME..].fill(Complex32::new(0.0, 0.0));
+            // With a scratch of our own: the library's would be freed unwiped.
+            self.fft
+                .process_with_scratch(&mut spectrum.0, &mut scratch.0);
+            for (p, c) in power.iter_mut().zip(&spectrum.0) {
                 *p = c.norm_sqr();
             }
             for (r, (first, weights)) in row.iter_mut().zip(&self.filters) {
@@ -139,8 +163,6 @@ impl Fbank {
                 *r = energy.max(f32::EPSILON).ln();
             }
         }
-        // The spectrum held the sound too.
-        spectrum.fill(Complex32::new(0.0, 0.0));
         if n > 0 {
             for b in 0..BANKS {
                 let mean = out.iter().skip(b).step_by(BANKS).sum::<f32>() / n as f32;
