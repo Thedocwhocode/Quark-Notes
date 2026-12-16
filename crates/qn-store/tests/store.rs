@@ -1549,6 +1549,15 @@ fn meeting_sound(s: &Store, id: &str, source: u8) -> Vec<u8> {
 }
 
 /// A meeting row as the app writes it when a recording starts.
+/// The speakers' names of meeting `id` as (source, name).
+fn speakers(s: &Store, id: &str) -> Vec<(u8, String)> {
+    s.meeting_speakers(id)
+        .unwrap()
+        .iter()
+        .map(|r| (r.source, r.name.clone()))
+        .collect()
+}
+
 fn meeting(id: &str, started_at: i64, keep: bool) -> MeetingRow {
     MeetingRow {
         id: id.into(),
@@ -1560,6 +1569,8 @@ fn meeting(id: &str, started_at: i64, keep: bool) -> MeetingRow {
         keep,
         delete_after: None,
         kept: [0, 0],
+        lines: 0,
+        transcript_missing: false,
     }
 }
 
@@ -1635,6 +1646,88 @@ fn deleting_a_meeting_erases_its_sound_and_refuses_late_pieces() {
     assert!(!s.meeting_end("m1", 3_000, None).unwrap());
     let ids: Vec<_> = s.meetings().unwrap().into_iter().map(|m| m.id).collect();
     assert_eq!(ids, ["m2"], "the other meeting is untouched");
+}
+
+/// A line of transcript from `source` at `start_ms`.
+fn line(source: u8, start_ms: u64, text: &str) -> MeetingLineRow {
+    MeetingLineRow {
+        source,
+        start_ms,
+        end_ms: start_ms + 1_000,
+        text: text.into(),
+    }
+}
+
+#[test]
+fn a_meetings_transcript_reads_in_the_order_it_was_said_and_goes_with_it() {
+    let mut s = mem();
+    s.meeting_begin(&meeting("m1", 1_000, false)).unwrap();
+    s.meeting_begin(&meeting("m2", 2_000, false)).unwrap();
+    // The system's channel can be written before the microphone's lines
+    // that came earlier: each source has its own worker.
+    assert!(
+        s.meeting_lines_put("m1", &[line(1, 3_000, "três"), line(1, 1_000, "um")])
+            .unwrap()
+    );
+    assert!(
+        s.meeting_lines_put(
+            "m1",
+            &[line(0, 1_000, "eu primeiro"), line(0, 2_000, "dois")]
+        )
+        .unwrap()
+    );
+    assert!(s.meeting_lines_put("m2", &[line(0, 0, "outra")]).unwrap());
+    let said: Vec<_> = s
+        .meeting_lines("m1")
+        .unwrap()
+        .into_iter()
+        .map(|l| (l.source, l.text.clone()))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (0, "eu primeiro".to_owned()),
+            (1, "um".to_owned()),
+            (0, "dois".to_owned()),
+            (1, "três".to_owned())
+        ]
+    );
+    assert_eq!(s.meeting("m1").unwrap().unwrap().lines, 4);
+
+    assert!(s.meeting_speaker_set("m1", 1, Some("Ana")).unwrap());
+    assert!(s.meeting_speaker_set("m1", 1, Some("Ana Lúcia")).unwrap());
+    assert!(s.meeting_speaker_set("m1", 0, Some("Eu")).unwrap());
+    assert_eq!(
+        speakers(&s, "m1"),
+        [(0, "Eu".to_owned()), (1, "Ana Lúcia".to_owned())]
+    );
+    assert!(
+        s.meeting_speaker_set("m1", 0, Some("")).unwrap(),
+        "an empty name takes it away"
+    );
+    assert_eq!(speakers(&s, "m1"), [(1, "Ana Lúcia".to_owned())]);
+
+    assert!(s.meeting_delete("m1").unwrap());
+    assert!(
+        s.meeting_lines("m1").unwrap().is_empty(),
+        "the lines went with it"
+    );
+    assert!(
+        s.meeting_speakers("m1").unwrap().is_empty(),
+        "and the names"
+    );
+    assert!(
+        !s.meeting_lines_put("m1", &[line(0, 5_000, "tarde")])
+            .unwrap(),
+        "a line heard after the delete is dropped"
+    );
+    assert!(!s.meeting_speaker_set("m1", 0, Some("Eu")).unwrap());
+    assert!(s.meeting_lines("m1").unwrap().is_empty());
+    assert_eq!(
+        s.meeting_lines("m2").unwrap().len(),
+        1,
+        "the other meeting is untouched"
+    );
 }
 
 #[test]
@@ -1744,4 +1837,25 @@ fn a_meeting_left_open_with_no_sound_ends_where_it_began() {
     s.meeting_begin(&meeting("m1", 7_000, false)).unwrap();
     s.meetings_tidy(8_000, None).unwrap();
     assert_eq!(s.meeting("m1").unwrap().expect("m1").ended_at, Some(7_000));
+}
+
+#[test]
+fn a_transcript_pending_when_the_app_stopped_is_closed_as_incomplete() {
+    let mut s = mem();
+    for id in ["left", "live", "stopped"] {
+        s.meeting_begin(&meeting(id, 1_000, false)).unwrap();
+        assert!(s.meeting_transcript_pending(id).unwrap());
+    }
+    assert!(s.meeting_end("stopped", 2_000, None).unwrap());
+    s.meetings_tidy(3_000, Some("live")).unwrap();
+    let missing = |s: &Store, id: &str| s.meeting(id).unwrap().expect(id).transcript_missing;
+    assert!(missing(&s, "left"), "the app stopped with pieces unwritten");
+    assert!(!missing(&s, "live"), "still being recorded");
+    assert!(!missing(&s, "stopped"), "settled when it ended");
+    // Ended now, its pending mark goes with the end: a later round leaves
+    // it as it is.
+    assert!(s.meeting_end("live", 4_000, None).unwrap());
+    s.meetings_tidy(5_000, None).unwrap();
+    assert!(!missing(&s, "live"));
+    assert!(!s.meeting_transcript_pending("gone").unwrap());
 }

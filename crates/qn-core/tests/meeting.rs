@@ -4,7 +4,10 @@
 mod common;
 
 use common::fresh;
-use qn_core::{MAX_KEEP_DAYS, MEETING_RATE, MICROPHONE, SYSTEM_SOUND};
+use qn_core::{
+    MAX_KEEP_DAYS, MAX_LINE_BYTES, MAX_SPEAKER_CHARS, MEETING_RATE, MICROPHONE, MeetingLine,
+    SYSTEM_SOUND, fit_line,
+};
 
 const CONSENT: &str = r#"{"explained":true,"systemConfirmed":true}"#;
 const DAY: i64 = 86_400_000;
@@ -186,10 +189,171 @@ fn the_window_reads_a_meeting_by_these_names() {
             "endedAt",
             "id",
             "kept",
+            "lines",
             "microphone",
             "seconds",
             "startedAt",
-            "systemSound"
+            "systemSound",
+            "transcriptIncomplete"
         ]
     );
+}
+
+/// A line of transcript from `source` at `start_ms`.
+fn line(source: u8, start_ms: u64, text: &str) -> MeetingLine {
+    MeetingLine {
+        source,
+        start_ms,
+        end_ms: start_ms + 1_000,
+        text: text.into(),
+    }
+}
+
+#[test]
+fn the_transcript_stays_when_the_sound_is_discarded_and_goes_with_the_meeting() {
+    let (_d, mut ws) = fresh();
+    let id = ws.meeting_begin(1_000, true, CONSENT, None).unwrap();
+    assert!(
+        ws.meeting_lines_put(
+            &id,
+            &[
+                line(SYSTEM_SOUND, 2_000, "  Bom dia a todos.  "),
+                line(MICROPHONE, 500, "Começamos?"),
+                line(MICROPHONE, 900, "   "),
+            ]
+        )
+        .unwrap()
+    );
+    assert!(ws.meeting_end(&id, 61_000).unwrap());
+    let m = ws.meeting(&id).unwrap().unwrap();
+    assert!(!m.kept, "no sound kept");
+    assert_eq!(m.lines, 2, "a blank line is skipped");
+    let t = ws.meeting_transcript(&id).unwrap();
+    let said: Vec<_> = t
+        .lines
+        .iter()
+        .map(|l| (l.source, l.text.as_str()))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (MICROPHONE, "Começamos?"),
+            (SYSTEM_SOUND, "Bom dia a todos.")
+        ]
+    );
+    assert!(
+        t.speakers.is_empty(),
+        "nobody is named until the person does it"
+    );
+
+    assert!(
+        ws.meeting_speaker_name(&id, SYSTEM_SOUND, " Dra. Ana ")
+            .unwrap()
+    );
+    assert_eq!(
+        ws.meeting_transcript(&id).unwrap().speakers,
+        [(SYSTEM_SOUND, "Dra. Ana".to_owned())]
+    );
+    assert!(ws.meeting_speaker_name(&id, SYSTEM_SOUND, "  ").unwrap());
+    assert!(ws.meeting_transcript(&id).unwrap().speakers.is_empty());
+
+    assert!(ws.meeting_delete(&id).unwrap());
+    assert!(ws.meeting_transcript(&id).is_err(), "gone with the meeting");
+    assert!(
+        !ws.meeting_lines_put(&id, &[line(MICROPHONE, 0, "tarde")])
+            .unwrap()
+    );
+    assert!(!ws.meeting_speaker_name(&id, MICROPHONE, "Eu").unwrap());
+}
+
+#[test]
+fn bad_lines_and_names_are_refused_and_long_lines_cut_on_a_character() {
+    let (_d, mut ws) = fresh();
+    let id = ws.meeting_begin(1_000, false, CONSENT, None).unwrap();
+    assert!(ws.meeting_lines_put(&id, &[line(2, 0, "quem?")]).is_err());
+    let mut backwards = line(MICROPHONE, 20, "ao contrário");
+    backwards.end_ms = 10;
+    assert!(
+        ws.meeting_lines_put(&id, &[line(MICROPHONE, 0, "ok"), backwards])
+            .is_err()
+    );
+    assert_eq!(ws.meeting(&id).unwrap().unwrap().lines, 0, "all or none");
+    assert!(ws.meeting_speaker_name(&id, 2, "Ana").is_err());
+    let long_name = "a".repeat(MAX_SPEAKER_CHARS + 1);
+    assert!(
+        ws.meeting_speaker_name(&id, MICROPHONE, &long_name)
+            .is_err()
+    );
+
+    // "ç" takes two bytes: a cut at an odd byte steps back to keep it whole.
+    let long = "ç".repeat(MAX_LINE_BYTES);
+    assert!(
+        ws.meeting_lines_put(&id, &[line(MICROPHONE, 0, &long)])
+            .unwrap()
+    );
+    let kept = &ws.meeting_transcript(&id).unwrap().lines[0].text;
+    assert!(kept.len() <= MAX_LINE_BYTES);
+    assert_eq!(kept.chars().count(), MAX_LINE_BYTES / 2);
+}
+
+#[test]
+fn a_transcript_that_lost_lines_says_so_in_the_list() {
+    let (_d, mut ws) = fresh();
+    let id = ws.meeting_begin(1_000, false, CONSENT, None).unwrap();
+    assert!(!ws.meeting(&id).unwrap().unwrap().transcript_incomplete);
+    assert!(ws.meeting_transcript_incomplete(&id).unwrap());
+    assert!(ws.meeting(&id).unwrap().unwrap().transcript_incomplete);
+    assert!(ws.meeting_delete(&id).unwrap());
+    assert!(!ws.meeting_transcript_incomplete(&id).unwrap(), "gone");
+}
+
+#[test]
+fn a_transcript_cut_short_by_the_app_stopping_says_so_when_closed() {
+    let (_d, mut ws) = fresh();
+    // Being transcribed when the app stopped: pieces heard were never
+    // written.
+    let cut = ws.meeting_begin(1_000, false, CONSENT, None).unwrap();
+    assert!(ws.meeting_transcript_begin(&cut).unwrap());
+    // Not transcribed, and transcribed but stopped by the person.
+    let silent = ws.meeting_begin(2_000, false, CONSENT, None).unwrap();
+    let ended = ws.meeting_begin(3_000, false, CONSENT, None).unwrap();
+    assert!(ws.meeting_transcript_begin(&ended).unwrap());
+    assert!(ws.meeting_end(&ended, 4_000).unwrap());
+    ws.meetings_tidy(10_000, None).unwrap();
+    let incomplete = |ws: &qn_core::Workspace, id: &str| {
+        let m = ws.meeting(id).unwrap().expect("the meeting");
+        assert!(m.ended_at.is_some(), "closed");
+        m.transcript_incomplete
+    };
+    assert!(incomplete(&ws, &cut));
+    assert!(!incomplete(&ws, &silent));
+    assert!(!incomplete(&ws, &ended));
+    assert!(ws.meeting_delete(&cut).unwrap());
+    assert!(!ws.meeting_transcript_begin(&cut).unwrap(), "gone");
+}
+
+#[test]
+fn the_line_shown_is_the_line_kept() {
+    assert_eq!(fit_line("  olá  "), "olá");
+    let long = "é".repeat(MAX_LINE_BYTES);
+    let fitted = fit_line(&long);
+    assert!(fitted.len() <= MAX_LINE_BYTES && fitted.chars().all(|c| c == 'é'));
+    let (_d, mut ws) = fresh();
+    let id = ws.meeting_begin(1_000, false, CONSENT, None).unwrap();
+    assert!(
+        ws.meeting_lines_put(&id, &[line(MICROPHONE, 0, &long)])
+            .unwrap()
+    );
+    assert_eq!(ws.meeting_transcript(&id).unwrap().lines[0].text, fitted);
+    // A blank right where the cut falls: the scribe fits the line before
+    // showing it, the vault fits it again, and both must agree.
+    let edge = format!("{} b", "a".repeat(MAX_LINE_BYTES - 1));
+    let shown = fit_line(&edge);
+    assert_eq!(fit_line(shown), shown, "fitting twice changes nothing");
+    assert!(!shown.ends_with(' '));
+    assert!(
+        ws.meeting_lines_put(&id, &[line(MICROPHONE, 1, shown)])
+            .unwrap()
+    );
+    assert_eq!(ws.meeting_transcript(&id).unwrap().lines[1].text, shown);
 }

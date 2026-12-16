@@ -17,7 +17,7 @@ use qn_engine_client::EngineClient;
 use quark_notes_desktop::ask::BoardShape;
 use quark_notes_desktop::backend::{Backend, engine_path};
 use quark_notes_desktop::msg::Msg;
-use quark_notes_desktop::voice::{Capture, Microphone};
+use quark_notes_desktop::voice::{Block, Capture, Microphone};
 
 /// The vault password of every test.
 pub const PW: &str = "pão de queijo às três da tarde";
@@ -279,7 +279,7 @@ pub struct FailingMic(pub Vec<f32>);
 /// The capture both test devices hand back: it keeps the belt open and
 /// reports `fault`, if any, as the device's trouble.
 struct RecordedCapture {
-    _belt: Sender<Vec<f32>>,
+    _belt: Sender<Block>,
     fault: Option<Msg>,
 }
 
@@ -295,25 +295,22 @@ impl Capture for RecordedCapture {
 
 /// Sends `sound` into the belt in 10 ms blocks and returns the capture
 /// that keeps it open, reporting `fault` as its trouble.
-fn play(
-    sound: &[f32],
-    belt: Sender<Vec<f32>>,
-    fault: Option<Msg>,
-) -> Result<Box<dyn Capture>, Msg> {
+fn play(sound: &[f32], belt: Sender<Block>, fault: Option<Msg>) -> Result<Box<dyn Capture>, Msg> {
     for block in sound.chunks(RATE as usize / 100) {
-        belt.send(block.to_vec()).map_err(Msg::internal)?;
+        belt.send(Block::now(block.to_vec()))
+            .map_err(Msg::internal)?;
     }
     Ok(Box::new(RecordedCapture { _belt: belt, fault }))
 }
 
 impl Microphone for RecordedMic {
-    fn open(&self, belt: Sender<Vec<f32>>) -> Result<Box<dyn Capture>, Msg> {
+    fn open(&self, belt: Sender<Block>) -> Result<Box<dyn Capture>, Msg> {
         play(&self.0, belt, None)
     }
 }
 
 impl Microphone for FailingMic {
-    fn open(&self, belt: Sender<Vec<f32>>) -> Result<Box<dyn Capture>, Msg> {
+    fn open(&self, belt: Sender<Block>) -> Result<Box<dyn Capture>, Msg> {
         let fault = Msg::new("system_sound_stream_failed").with("detail", "device unplugged");
         play(&self.0, belt, Some(fault))
     }
@@ -323,7 +320,7 @@ impl Microphone for FailingMic {
 pub struct BrokenMic;
 
 impl Microphone for BrokenMic {
-    fn open(&self, _: Sender<Vec<f32>>) -> Result<Box<dyn Capture>, Msg> {
+    fn open(&self, _: Sender<Block>) -> Result<Box<dyn Capture>, Msg> {
         Err(Msg::new("mic_none"))
     }
 }

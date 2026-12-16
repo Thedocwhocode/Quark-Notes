@@ -110,8 +110,8 @@ pub use matrix::{
     MatrixLabels, MatrixOp, MatrixRow, MatrixView,
 };
 pub use meeting::{
-    MAX_CONSENT_BYTES, MAX_KEEP_DAYS, MAX_MEETING_SECONDS, MEETING_RATE, MICROPHONE, Meeting,
-    SYSTEM_SOUND,
+    MAX_CONSENT_BYTES, MAX_KEEP_DAYS, MAX_LINE_BYTES, MAX_MEETING_SECONDS, MAX_SPEAKER_CHARS,
+    MEETING_RATE, MICROPHONE, Meeting, MeetingLine, MeetingTranscript, SYSTEM_SOUND, fit_line,
 };
 pub use memory::{
     ChatMessage, ChatSource, ChatSummary, Fact, MAX_FACT_CHARS, MAX_FACTS, MAX_MESSAGE_CHARS, Role,

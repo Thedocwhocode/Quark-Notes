@@ -45,10 +45,32 @@ pub trait Capture: Send {
     }
 }
 
+/// One block off a device: its mono samples and the moment the device
+/// handed them over. Like a parcel stamped at the post office, a worker
+/// that opens it late still knows when it was sent, so a busy machine
+/// never shifts where a meeting's lines sit in time.
+pub struct Block {
+    /// The samples; whoever is done with them wipes them.
+    pub sound: Vec<f32>,
+    /// When the device handed the block over, its last sample just heard.
+    pub at: std::time::Instant,
+}
+
+impl Block {
+    /// `sound`, handed over at this moment.
+    pub fn now(sound: Vec<f32>) -> Self {
+        Self {
+            sound,
+            at: std::time::Instant::now(),
+        }
+    }
+}
+
 /// Where sound comes from: the real microphone, or a recording in tests.
 pub trait Microphone: Send + Sync {
-    /// Starts capturing; each block of mono samples goes down `belt`.
-    fn open(&self, belt: Sender<Vec<f32>>) -> Result<Box<dyn Capture>, Msg>;
+    /// Starts capturing; each block goes down `belt`, stamped as it leaves
+    /// the device.
+    fn open(&self, belt: Sender<Block>) -> Result<Box<dyn Capture>, Msg>;
 }
 
 /// What the window hears about while dictating.
@@ -62,6 +84,12 @@ pub enum VoiceEvent {
     /// What the shortcut heard while the app was in focus went to this new
     /// note; the window lists it and opens it.
     Saved { note: String },
+    /// New lines of the transcript of the meeting being recorded, already
+    /// in the vault, for the window to show as they come.
+    MeetingLines {
+        meeting: String,
+        lines: Vec<qn_core::MeetingLine>,
+    },
 }
 
 pub(crate) type VoiceNotifier = Arc<dyn Fn(VoiceEvent) + Send + Sync>;
@@ -109,7 +137,7 @@ pub struct VoiceState {
     /// finishes late is thrown away instead of bringing an old model back.
     generation: u64,
     pub(crate) dictation: Option<Dictation>,
-    notifier: Option<VoiceNotifier>,
+    pub(crate) notifier: Option<VoiceNotifier>,
     pub(crate) microphone: Option<Arc<dyn Microphone>>,
     /// The shortcut's own part (see `shortcut.rs`).
     pub(crate) shortcut: crate::shortcut::ShortcutState,
@@ -206,6 +234,7 @@ impl Backend {
         Options {
             language: (language != "auto").then(|| language.to_owned()),
             prompt,
+            stop: None,
         }
     }
 
@@ -520,27 +549,44 @@ impl Dictation {
     }
 }
 
-/// Appends `piece` to `buf`, after a space when `buf` already has text,
-/// without leaving a copy behind: when `buf` is too small, the text moves to
-/// a bigger buffer first and the old one is wiped as it is dropped (a plain
-/// `push_str` would free it as it was).
-pub(crate) fn push_wiped(buf: &mut Zeroizing<String>, piece: &str) {
-    let space = usize::from(!buf.is_empty());
-    let need = buf.len() + space + piece.len();
-    if need > buf.capacity() {
-        let mut bigger = Zeroizing::new(String::with_capacity(need.max(buf.capacity() * 2)));
-        bigger.push_str(buf);
-        *buf = bigger;
+/// Transcribes one piece of `pcm` with the last words of `said` as the
+/// prompt, so names and punctuation stay consistent from piece to piece,
+/// and adds what was heard to `said`. Returns Whisper's segments (whose
+/// text the caller wipes) and their words joined, as dictation puts them.
+/// Shared by dictation and the meetings' transcript; `stop`, when given,
+/// lets the model be given up midway.
+pub(crate) fn hear(
+    t: &dyn Transcriber,
+    language: &str,
+    said: &mut Zeroizing<String>,
+    pcm: &[f32],
+    stop: Option<&qn_voice::Stop>,
+) -> Result<(Vec<qn_voice::text::Segment>, String), Msg> {
+    use zeroize::Zeroize;
+    // The last words said, cut where a character starts, with no second
+    // copy of the whole text on the way.
+    let from = said
+        .char_indices()
+        .rev()
+        .nth(PROMPT_CHARS.saturating_sub(1))
+        .map_or(0, |(i, _)| i);
+    let mut options = Backend::options(language, Some(said[from..].to_owned()));
+    options.stop = stop.cloned();
+    let segments = t.transcribe(pcm, &options);
+    if let Some(prompt) = options.prompt.as_mut() {
+        prompt.zeroize();
     }
-    if space == 1 {
-        buf.push(' ');
+    let segments = segments.map_err(|e| Msg::new("transcription_failed").with("detail", e))?;
+    let piece = text::plain(&segments);
+    if !piece.is_empty() {
+        qn_voice::text::join_wiped(said, &piece);
     }
-    buf.push_str(piece);
+    Ok((segments, piece))
 }
 
 /// The worker: from blocks of sound to text, until the belt closes.
 fn dictate(
-    from_mic: Receiver<Vec<f32>>,
+    from_mic: Receiver<Block>,
     rate: u32,
     t: &dyn Transcriber,
     language: &str,
@@ -551,32 +597,15 @@ fn dictate(
     let mut chunker = Chunker::default();
     let mut said = Zeroizing::new(String::new());
     let transcribe = |pcm: &[f32], said: &mut Zeroizing<String>| -> Result<String, Msg> {
-        // The last words said, cut where a character starts, with no
-        // second copy of the whole text on the way.
-        let from = said
-            .char_indices()
-            .rev()
-            .nth(PROMPT_CHARS.saturating_sub(1))
-            .map_or(0, |(i, _)| i);
-        let mut options = Backend::options(language, Some(said[from..].to_owned()));
-        let segments = t.transcribe(pcm, &options);
-        if let Some(prompt) = options.prompt.as_mut() {
-            prompt.zeroize();
-        }
-        let mut segments =
-            segments.map_err(|e| Msg::new("transcription_failed").with("detail", e))?;
-        let piece = text::plain(&segments);
+        let (mut segments, piece) = hear(t, language, said, pcm, None)?;
         for s in &mut segments {
             s.text.zeroize();
-        }
-        if !piece.is_empty() {
-            push_wiped(said, &piece);
         }
         Ok(piece)
     };
     while let Ok(mut block) = from_mic.recv() {
-        let mut pcm = resampler.push(&block);
-        block.zeroize();
+        let mut pcm = resampler.push(&block.sound);
+        block.sound.zeroize();
         let pieces = chunker.push(&pcm);
         // The resampled copy is wiped too; each piece wipes itself.
         pcm.zeroize();

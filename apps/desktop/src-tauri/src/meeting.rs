@@ -15,24 +15,35 @@
 //! blocks of sound on a belt; the worker converts them to 16 kHz and, when
 //! the sound is kept, writes a piece to the vault every few seconds. A
 //! meeting and dictation never use the microphone at the same time.
+//!
+//! When the person asks for a transcript (deliverable 6), each worker also
+//! cuts its sound at the pauses and hands the pieces to one scribe, a
+//! thread that reads them with Whisper one at a time and writes each line
+//! to the vault with its channel and its time, then shows it in the window.
+//! The channel tells who spoke: the microphone is the person, the
+//! computer's sound is the others; their names are the person's to give.
+//! Like a stenographer with one headphone per side of the table.
 //! Ideas from Meetily (Zackriya Solutions, MIT) and OpenWhispr (MIT); no
 //! code from either.
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError, channel, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use qn_core::{
-    MAX_KEEP_DAYS, MAX_MEETING_SECONDS, MEETING_RATE, MICROPHONE, Meeting, SYSTEM_SOUND,
+    MAX_KEEP_DAYS, MAX_MEETING_SECONDS, MEETING_RATE, MICROPHONE, Meeting, MeetingLine,
+    MeetingTranscript, SYSTEM_SOUND,
 };
 use qn_voice::audio::Resampler;
+use qn_voice::chunker::{Chunker, Timed};
+use qn_voice::{Stop, Transcriber};
 use serde::Serialize;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::backend::{Backend, CmdResult};
 use crate::msg::Msg;
-use crate::voice::{Capture, Microphone, VoiceState};
+use crate::voice::{Block, Capture, Microphone, VoiceEvent, VoiceNotifier, VoiceState};
 
 /// Samples in each piece written to the vault: 5 seconds.
 const PIECE: usize = 5 * MEETING_RATE as usize;
@@ -46,6 +57,68 @@ const TIDY_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 /// meeting is gone or its sound is not kept.
 type Keeper = Arc<dyn Fn(u8, u32, &[f32]) -> CmdResult<bool> + Send + Sync>;
 
+/// Writes lines of the transcript to the vault; false when the meeting is
+/// gone.
+type Writer = Box<dyn Fn(&[MeetingLine]) -> CmdResult<bool> + Send>;
+
+/// Pieces that may wait for the scribe, from both sources together: six,
+/// each between a pause and 20 seconds of sound. When the model is slower
+/// than the meeting, newer pieces are left out (and the window says so)
+/// instead of the queue growing for hours, like a stenographer who skips a
+/// sentence rather than stop the room. Stopping the meeting waits for the
+/// pieces already taken; closing the vault does not (see [`Ending`]).
+const BACKLOG: usize = 6;
+
+/// How a meeting ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Ending {
+    /// The person stopped it: the scribe writes every piece it took.
+    Drain,
+    /// The vault closes or the meeting is erased: the model is told to stop
+    /// at once and the pieces still waiting are left out, so closing never
+    /// waits for a slow model. The transcript is marked incomplete.
+    Cut,
+}
+
+/// What [`Recording::finish`] hands back.
+struct Finished {
+    id: String,
+    /// When the devices closed, before the scribe wrote its last lines.
+    ended_at: i64,
+    /// What went wrong with the sound.
+    trouble: Option<Msg>,
+    /// What went wrong with the transcript.
+    missed: Option<Msg>,
+}
+
+/// What the person is told when a meeting ends with sound or lines lost:
+/// each cause that happened, both in one sentence when both did, so the
+/// last word on the meeting leaves neither out. None when nothing was lost.
+fn ending_trouble(trouble: Option<Msg>, missed: Option<Msg>) -> Option<Msg> {
+    match (trouble, missed) {
+        (Some(t), Some(m)) => Some(
+            Msg::new("meeting_sound_and_lines_not_all_kept")
+                .because(t)
+                .and_because(m),
+        ),
+        (Some(t), None) => Some(Msg::new("meeting_sound_not_all_kept").because(t)),
+        (None, Some(m)) => Some(Msg::new("meeting_transcript_incomplete").because(m)),
+        (None, None) => None,
+    }
+}
+
+/// Samples at 16 kHz in `d`: where a source's timeline starts on the
+/// meeting's clock.
+fn samples_in(d: std::time::Duration) -> u64 {
+    u64::try_from(d.as_micros() * u128::from(MEETING_RATE) / 1_000_000).unwrap_or(u64::MAX)
+}
+
+/// A piece of one source's sound, cut at a pause, on its way to the scribe.
+struct Heard {
+    source: u8,
+    piece: Timed,
+}
+
 /// A meeting being recorded. Dropping its captures closes the belts, and
 /// the workers then write what is left and stop.
 pub(crate) struct Recording {
@@ -57,6 +130,16 @@ pub(crate) struct Recording {
     workers: Vec<JoinHandle<()>>,
     /// The first thing that went wrong while recording, for the notice.
     trouble: Arc<Mutex<Option<Msg>>>,
+    /// The thread that writes the transcript, when one was asked for. It
+    /// ends once every worker has handed over its last piece.
+    scribe: Option<JoinHandle<()>>,
+    /// The first thing that went wrong with the transcript.
+    missed: Arc<Mutex<Option<Msg>>>,
+    /// Tells the scribe and its model to stop now, when the meeting is cut.
+    stop: Stop,
+    /// When the recording began: every source's lines are timed from it,
+    /// so the two channels share one clock.
+    clock: std::time::Instant,
 }
 
 /// The meeting being recorded, as the notice shows it.
@@ -71,6 +154,11 @@ pub struct MeetingNow {
     /// What went wrong while recording, if anything did: the sound may not
     /// all be kept.
     pub trouble: Option<Msg>,
+    /// What is said is being written down.
+    pub transcribing: bool,
+    /// What went wrong with the transcript, if anything did: some lines
+    /// may be missing.
+    pub transcript_trouble: Option<Msg>,
 }
 
 /// What the meetings panel and the notice show.
@@ -87,6 +175,8 @@ pub struct MeetingStatus {
     pub system_sound: bool,
     /// A dictation is using the microphone.
     pub dictating: bool,
+    /// A Whisper model is ready, so a meeting can be transcribed.
+    pub transcriber: bool,
     pub max_seconds: u64,
     pub max_keep_days: u32,
 }
@@ -102,6 +192,8 @@ pub struct MeetingStart {
     pub system_confirmed: bool,
     /// Keep the sound for this many days; none discards it.
     pub keep_days: Option<u32>,
+    /// Write down what is said while it is said.
+    pub transcribe: bool,
 }
 
 /// The record of what was agreed, kept with the meeting.
@@ -115,6 +207,8 @@ struct Consent<'a> {
     /// The computer's sound was confirmed for this meeting.
     system_confirmed: bool,
     keep_days: Option<u32>,
+    /// What was said is written down.
+    transcribe: bool,
     app: &'a str,
 }
 
@@ -133,6 +227,7 @@ impl Backend {
             microphone: st.microphone.is_some(),
             system_sound: st.system_sound.is_some(),
             dictating: st.dictation.is_some(),
+            transcriber: Self::transcriber_in(&st).is_ok(),
             max_seconds: MAX_MEETING_SECONDS,
             max_keep_days: MAX_KEEP_DAYS,
         }
@@ -177,12 +272,20 @@ impl Backend {
         } else {
             None
         };
+        // The model is taken under the same lock as the checks: one being
+        // removed meanwhile is either here for the whole meeting or refused.
+        let scribe = if how.transcribe {
+            Some(Self::transcriber_in(&st)?)
+        } else {
+            None
+        };
         let consent = serde_json::to_string(&Consent {
             explained: true,
             microphone: true,
             system_sound: how.system_sound,
             system_confirmed: how.system_sound && how.system_confirmed,
             keep_days: how.keep_days,
+            transcribe: how.transcribe,
             app: env!("CARGO_PKG_VERSION"),
         })
         .map_err(Msg::internal)?;
@@ -191,7 +294,13 @@ impl Backend {
         let now = qn_core::now_ms();
         let id = self.with(|ws| {
             ws.meetings_tidy(now, None)?;
-            ws.meeting_begin(now, how.system_sound, &consent, how.keep_days)
+            let id = ws.meeting_begin(now, how.system_sound, &consent, how.keep_days)?;
+            // Pending until it ends, so an app that stops mid-meeting
+            // leaves it marked incomplete, not quietly short.
+            if how.transcribe {
+                ws.meeting_transcript_begin(&id)?;
+            }
+            Ok(id)
         })?;
         let keeper: Option<Keeper> = how.keep_days.map(|_| {
             let b = Arc::clone(self);
@@ -200,7 +309,6 @@ impl Backend {
                 b.with(|ws| ws.meeting_sound_put(&id, source, seq, pcm))
             }) as Keeper
         });
-        let trouble = Arc::new(Mutex::new(None));
         let mut recording = Recording {
             id: id.clone(),
             started_at: now,
@@ -208,14 +316,37 @@ impl Backend {
             keep_days: how.keep_days,
             captures: Vec::new(),
             workers: Vec::new(),
-            trouble: Arc::clone(&trouble),
+            trouble: Arc::new(Mutex::new(None)),
+            scribe: None,
+            missed: Arc::new(Mutex::new(None)),
+            stop: Stop::default(),
+            clock: std::time::Instant::now(),
+        };
+        let mut ears = match scribe {
+            Some((t, language)) => {
+                let b = Arc::clone(self);
+                let at = id.clone();
+                let write: Writer =
+                    Box::new(move |lines| b.with(|ws| ws.meeting_lines_put(&at, lines)));
+                match recording.listen(t, language, write, st.notifier.clone()) {
+                    Ok(to) => Some(to),
+                    Err(e) => {
+                        // No scribe, no meeting: nothing of it stays behind.
+                        let _ = self.with(|ws| ws.meeting_delete(&id));
+                        return Err(e);
+                    }
+                }
+            }
+            None => None,
         };
         let sources = std::iter::once((MICROPHONE, mic)).chain(system.map(|s| (SYSTEM_SOUND, s)));
         for (source, device) in sources {
-            if let Err(e) = recording.add(source, device.as_ref(), keeper.clone()) {
+            if let Err(e) = recording.add(source, device.as_ref(), keeper.clone(), ears.clone()) {
                 // Nothing half-started stays behind: what opened stops, and
-                // the meeting is erased with what it kept.
-                recording.finish();
+                // the meeting is erased with what it kept. The scribe's
+                // belt is let go first, so it ends with the workers.
+                drop(ears.take());
+                recording.finish(Ending::Cut);
                 let _ = self.with(|ws| ws.meeting_delete(&id));
                 let failed = if source == MICROPHONE {
                     Msg::new("mic_open_failed")
@@ -225,7 +356,11 @@ impl Backend {
                 return Err(failed.because(e));
             }
         }
+        // Only the workers hold the scribe's belt now: once the last of
+        // them stops, the scribe writes what is left and ends.
+        drop(ears);
         let now = recording.now();
+        self.meeting_cut_publish(id.clone(), recording.stop.clone());
         st.meeting = Some(recording);
         Ok(now)
     }
@@ -234,7 +369,7 @@ impl Backend {
     /// it; none when no meeting was recording.
     pub fn meeting_stop(&self) -> CmdResult<Option<Meeting>> {
         let mut st = self.voice_state();
-        self.meeting_end_under(&mut st)
+        self.meeting_end_under(&mut st, Ending::Drain)
     }
 
     /// Stops the meeting in `st`, if any, and writes its end. The dictation
@@ -242,20 +377,86 @@ impl Backend {
     /// so the meeting never looks stopped while its workers still write:
     /// locking the vault, which takes the same lock first, waits for them,
     /// and no new meeting or dictation starts in between. The workers only
-    /// need the vault's lock, which is free meanwhile.
-    pub(crate) fn meeting_end_under(&self, st: &mut VoiceState) -> CmdResult<Option<Meeting>> {
+    /// need the vault's lock, which is free meanwhile. The end written is
+    /// when the devices closed, not when the scribe finished; a transcript
+    /// that lost lines is marked so in the list.
+    pub(crate) fn meeting_end_under(
+        &self,
+        st: &mut VoiceState,
+        ending: Ending,
+    ) -> CmdResult<Option<Meeting>> {
         let Some(recording) = st.meeting.take() else {
             return Ok(None);
         };
-        let (id, trouble) = recording.finish();
-        let now = qn_core::now_ms();
+        let Finished {
+            id,
+            ended_at,
+            trouble,
+            missed,
+        } = recording.finish(ending);
+        // Only once it has finished: a stop still writing its last lines
+        // can be cut until then.
+        self.meeting_cut_slot().on = None;
+        // The lines lost are marked before the end, which settles the
+        // pending transcript: an app that stops in between still leaves the
+        // mark.
         let meeting = self.with(|ws| {
-            ws.meeting_end(&id, now)?;
+            if missed.is_some() {
+                ws.meeting_transcript_incomplete(&id)?;
+            }
+            ws.meeting_end(&id, ended_at)?;
             ws.meeting(&id)
         })?;
-        match trouble {
-            Some(t) => Err(Msg::new("meeting_sound_not_all_kept").because(t)),
+        match ending_trouble(trouble, missed) {
+            Some(m) => Err(m),
             None => Ok(meeting),
+        }
+    }
+
+    /// The switch that cuts the meeting's transcript, with that meeting's
+    /// id and the locks of the vault under way, behind its own lock.
+    fn meeting_cut_slot(&self) -> std::sync::MutexGuard<'_, MeetingCut> {
+        self.meeting_cut
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Puts the switch of the meeting `id`, now on, where a lock or a
+    /// delete can reach it. If the vault is being locked meanwhile, the
+    /// switch is turned at once: that lock looked before the meeting was
+    /// on and found nothing to cut, and a "Stop" that gets the dictation
+    /// lock before it must not make it wait for the model.
+    fn meeting_cut_publish(&self, id: String, stop: Stop) {
+        let mut slot = self.meeting_cut_slot();
+        if slot.locking > 0 {
+            stop.set();
+        }
+        slot.on = Some((id, stop));
+    }
+
+    /// Marks a lock of the vault as under way until the returned guard is
+    /// dropped, and tells the transcript of the meeting being recorded, or
+    /// being stopped, to stop now: the model stops mid-piece and the pieces
+    /// still waiting are left out (`meeting_transcript_cut`), so the stop
+    /// that holds the dictation lock finishes at once. A meeting that comes
+    /// on while the guard lives is cut as it comes on. Does not take the
+    /// dictation lock.
+    pub(crate) fn meeting_locking(&self) -> Locking<'_> {
+        let mut slot = self.meeting_cut_slot();
+        slot.locking += 1;
+        if let Some((_, stop)) = slot.on.as_ref() {
+            stop.set();
+        }
+        Locking(self)
+    }
+
+    /// Cuts like [`Backend::meeting_locking`], only when the meeting on is `id`: a
+    /// delete of another meeting leaves a stop to write all its lines.
+    fn meeting_cut_if(&self, id: &str) {
+        if let Some((on, stop)) = self.meeting_cut_slot().on.as_ref()
+            && on == id
+        {
+            stop.set();
         }
     }
 
@@ -336,16 +537,35 @@ impl Backend {
         self.meetings_tidied(qn_core::now_ms, |ws| ws.meetings())
     }
 
-    /// Erases meeting `id` and its sound. The meeting being recorded is
-    /// stopped first.
+    /// Erases meeting `id` and its sound. The meeting being recorded, or
+    /// being stopped, is cut first, without waiting for the model: its
+    /// lines are erased anyway, so a stop still writing them is told to
+    /// stop before the dictation lock it holds is asked for.
     pub fn meeting_delete(&self, id: &str) -> CmdResult<()> {
-        let recording = self.voice_state().meeting.as_ref().map(|r| r.id.clone());
-        if recording.as_deref() == Some(id) {
-            // Its sound is being erased anyway: a write that failed on the
-            // way out changes nothing.
-            let _ = self.meeting_stop();
+        self.meeting_cut_if(id);
+        let mut st = self.voice_state();
+        if st.meeting.as_ref().is_some_and(|r| r.id == id) {
+            // Its sound and lines are being erased anyway: a write that
+            // failed on the way out changes nothing.
+            let _ = self.meeting_end_under(&mut st, Ending::Cut);
         }
+        drop(st);
         self.with(|ws| ws.meeting_delete(id).map(|_| ()))
+    }
+
+    /// Meeting `id`'s transcript so far, with the names given to its
+    /// speakers.
+    pub fn meeting_transcript(&self, id: &str) -> CmdResult<MeetingTranscript> {
+        self.with(|ws| ws.meeting_transcript(id))
+    }
+
+    /// Names the speaker of `source` in meeting `id` as the person calls
+    /// them; a blank name takes it away.
+    pub fn meeting_speaker_name(&self, id: &str, source: u8, name: &str) -> CmdResult<()> {
+        self.with(|ws| match ws.meeting_speaker_name(id, source, name)? {
+            true => Ok(()),
+            false => Err(qn_core::CoreError::NotFound(id.to_owned())),
+        })
     }
 
     /// Saves meeting `id`'s kept sound as a WAV file named `name` in
@@ -381,11 +601,21 @@ impl Recording {
         source: u8,
         device: &dyn Microphone,
         keeper: Option<Keeper>,
+        ears: Option<SyncSender<Heard>>,
     ) -> Result<(), Msg> {
         let (belt, from) = channel();
         let capture = device.open(belt)?;
         let rate = capture.rate();
         let trouble = Arc::clone(&self.trouble);
+        let ears = ears.map(|to| Ears {
+            to,
+            missed: Arc::clone(&self.missed),
+            source,
+            chunker: Chunker::default(),
+            room: MAX_MEETING_SECONDS * u64::from(MEETING_RATE),
+            clock: self.clock,
+            origin: None,
+        });
         let worker = std::thread::Builder::new()
             .name(
                 if source == MICROPHONE {
@@ -395,11 +625,50 @@ impl Recording {
                 }
                 .into(),
             )
-            .spawn(move || record(from, rate, source, keeper, &trouble))
+            .spawn(move || record(from, rate, source, keeper, ears, &trouble))
             .map_err(Msg::internal)?;
         self.captures.push(capture);
         self.workers.push(worker);
         Ok(())
+    }
+
+    /// Starts the scribe that writes the transcript with `t` in
+    /// `language` through `write` and shows each line through `notify`.
+    /// Returns its belt, for the workers to hand it their pieces.
+    fn listen(
+        &mut self,
+        t: Arc<dyn Transcriber>,
+        language: String,
+        write: Writer,
+        notify: Option<VoiceNotifier>,
+    ) -> Result<SyncSender<Heard>, Msg> {
+        let (to, from) = sync_channel(BACKLOG);
+        let missed = Arc::clone(&self.missed);
+        let stop = self.stop.clone();
+        let id = self.id.clone();
+        let scribe = std::thread::Builder::new()
+            .name("reuniao-transcricao".into())
+            .spawn(move || {
+                transcribe(
+                    from,
+                    t.as_ref(),
+                    &language,
+                    &write,
+                    |lines| {
+                        if let Some(n) = &notify {
+                            n(VoiceEvent::MeetingLines {
+                                meeting: id.clone(),
+                                lines,
+                            });
+                        }
+                    },
+                    &missed,
+                    &stop,
+                );
+            })
+            .map_err(Msg::internal)?;
+        self.scribe = Some(scribe);
+        Ok(to)
     }
 
     /// The meeting as the notice shows it.
@@ -410,6 +679,12 @@ impl Recording {
             system_sound: self.system_sound,
             keep_days: self.keep_days,
             trouble: self.trouble(),
+            transcribing: self.scribe.is_some(),
+            transcript_trouble: self
+                .missed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone(),
         }
     }
 
@@ -422,12 +697,18 @@ impl Recording {
             .or_else(|| self.captures.iter().find_map(|c| c.trouble()))
     }
 
-    /// Stops the devices and waits for the workers to write what is left.
-    /// Returns the meeting's id and what went wrong, if anything did.
-    fn finish(mut self) -> (String, Option<Msg>) {
+    /// Stops the devices and waits for the workers to write what is left,
+    /// then for the scribe: it writes the last lines, or on a cut stops its
+    /// model and leaves the waiting pieces out.
+    fn finish(mut self, ending: Ending) -> Finished {
+        if ending == Ending::Cut {
+            // Before the devices close, so the last pieces are not read.
+            self.stop.set();
+        }
         // A device's error is read before the device is closed.
         let device = self.captures.iter().find_map(|c| c.trouble());
         self.captures.clear();
+        let ended_at = qn_core::now_ms();
         let mut crashed = false;
         for w in self.workers.drain(..) {
             crashed |= w.join().is_err();
@@ -441,7 +722,21 @@ impl Recording {
         if crashed {
             trouble.get_or_insert_with(|| Msg::new("meeting_crashed"));
         }
-        (std::mem::take(&mut self.id), trouble)
+        // The scribe ends once the workers let go of its queue: joined
+        // after them, so it writes their last pieces first.
+        let scribe_crashed = self.scribe.take().is_some_and(|s| s.join().is_err());
+        let missed = self
+            .missed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+            .or_else(|| scribe_crashed.then(|| Msg::new("meeting_crashed")));
+        Finished {
+            id: std::mem::take(&mut self.id),
+            ended_at,
+            trouble,
+            missed,
+        }
     }
 }
 
@@ -459,10 +754,11 @@ fn report(trouble: &Mutex<Option<Msg>>, e: Msg) {
 /// may last, the sound is no longer kept and `meeting_too_long` is reported.
 /// Every buffer is wiped.
 fn record(
-    from: Receiver<Vec<f32>>,
+    from: Receiver<Block>,
     rate: u32,
     source: u8,
     keeper: Option<Keeper>,
+    mut ears: Option<Ears>,
     trouble: &Mutex<Option<Msg>>,
 ) {
     let mut resampler = Resampler::new(rate);
@@ -474,16 +770,206 @@ fn record(
         room: MAX_MEETING_SECONDS * u64::from(MEETING_RATE),
         trouble,
     };
-    while let Ok(mut block) = from.recv() {
-        let mut pcm = resampler.push(&block);
-        block.zeroize();
+    for mut block in from.iter() {
+        // The first block pins where this source starts, from the stamp the
+        // device put on it: however long it waited on the belt, that wait
+        // is never counted as time in the meeting.
+        if let Some(e) = ears.as_mut() {
+            e.heard_from(block.at, block.sound.len(), rate);
+        }
+        let mut pcm = resampler.push(&block.sound);
+        block.sound.zeroize();
         piece.take(&pcm);
+        if let Some(e) = ears.as_mut() {
+            e.take(&pcm);
+        }
         pcm.zeroize();
     }
     let mut tail = resampler.finish();
     piece.take(&tail);
+    if let Some(mut e) = ears {
+        e.take(&tail);
+        e.finish();
+    }
     tail.zeroize();
     piece.flush();
+}
+
+/// Where a lock of the vault, or the delete of a meeting, reaches the
+/// transcript of the meeting on without waiting for the dictation lock.
+#[derive(Default)]
+pub(crate) struct MeetingCut {
+    /// The meeting being recorded or stopped, with its switch.
+    on: Option<(String, Stop)>,
+    /// How many locks of the vault are under way: a meeting that comes on
+    /// meanwhile has its switch turned at once.
+    locking: usize,
+}
+
+/// A lock of the vault under way (see [`Backend::meeting_locking`]); once
+/// dropped, meetings that come on are no longer cut for it.
+pub(crate) struct Locking<'a>(&'a Backend);
+
+impl Drop for Locking<'_> {
+    fn drop(&mut self) {
+        let mut slot = self.0.meeting_cut_slot();
+        slot.locking = slot.locking.saturating_sub(1);
+    }
+}
+
+/// What a worker hands the scribe: its sound cut at the pauses, up to the
+/// longest a meeting may last.
+struct Ears {
+    to: SyncSender<Heard>,
+    /// Where a piece left out is reported.
+    missed: Arc<Mutex<Option<Msg>>>,
+    source: u8,
+    chunker: Chunker,
+    /// Samples that may still be transcribed.
+    room: u64,
+    /// The meeting's clock, shared by every source.
+    clock: std::time::Instant,
+    /// Where this source's first sample sits on the meeting's clock, once
+    /// its first block came in.
+    origin: Option<u64>,
+}
+
+impl Ears {
+    /// Pins where this source's sound starts on the meeting's clock from
+    /// its first block (`len` samples at `rate`, handed over by the device
+    /// `at`): that moment, less how long the block lasts. A device that
+    /// took long to open is timed from when it began hearing, not from
+    /// when it was asked to open, and a worker that reads the block late
+    /// changes nothing, so the lines never sit earlier or later than what
+    /// was said. Later blocks change nothing either.
+    fn heard_from(&mut self, at: std::time::Instant, len: usize, rate: u32) {
+        if self.origin.is_none() {
+            let came = samples_in(at.saturating_duration_since(self.clock));
+            let lasts =
+                (len as u64).saturating_mul(u64::from(MEETING_RATE)) / u64::from(rate.max(1));
+            self.origin = Some(came.saturating_sub(lasts));
+        }
+    }
+
+    /// Adds `pcm` (16 kHz) and hands over the pieces that are ready. Past
+    /// the longest a meeting may last nothing more is transcribed and
+    /// `meeting_transcript_too_long` is reported. A scribe that is gone
+    /// takes nothing: its pieces wipe themselves.
+    fn take(&mut self, pcm: &[f32]) {
+        let n = pcm
+            .len()
+            .min(usize::try_from(self.room).unwrap_or(usize::MAX));
+        self.room -= n as u64;
+        if n < pcm.len() {
+            report(&self.missed, Msg::new("meeting_transcript_too_long"));
+        }
+        for piece in self.chunker.push_timed(&pcm[..n]) {
+            self.hand(piece);
+        }
+    }
+
+    /// Hands over the last piece, when the recording stops.
+    fn finish(mut self) {
+        if let Some(piece) = self.chunker.finish_timed() {
+            self.hand(piece);
+        }
+    }
+
+    /// Puts `piece` in the scribe's queue without waiting: the recording
+    /// never stops for the model. A full queue leaves it out, wiped, and
+    /// says lines are missing; a scribe that is gone takes nothing.
+    fn hand(&self, mut piece: Timed) {
+        // A piece only comes from sound, so the origin is pinned by now;
+        // the clock as it stands is the fallback that never runs early.
+        let origin = self
+            .origin
+            .unwrap_or_else(|| samples_in(self.clock.elapsed()));
+        piece.at += origin;
+        let heard = Heard {
+            source: self.source,
+            piece,
+        };
+        if let Err(TrySendError::Full(_)) = self.to.try_send(heard) {
+            report(&self.missed, Msg::new("meeting_transcript_behind"));
+        }
+    }
+}
+
+/// The scribe: reads each piece with `t`, one at a time and in the order
+/// they came, and writes its lines through `write`, then hands them to
+/// `show`. Each source keeps its own last words as the prompt, so one
+/// side's spelling does not bleed into the other's. A piece that fails
+/// does not stop the rest; the first failure is kept in `missed`. Once
+/// `stop` is set the model stops mid-piece and the pieces still waiting
+/// are left out, reported as `meeting_transcript_cut`. Every piece and
+/// every line read is wiped; a line longer than the vault keeps is cut
+/// here, so the line shown is the line kept.
+fn transcribe(
+    from: Receiver<Heard>,
+    t: &dyn Transcriber,
+    language: &str,
+    write: &Writer,
+    show: impl Fn(Vec<MeetingLine>),
+    missed: &Mutex<Option<Msg>>,
+    stop: &Stop,
+) {
+    let mut said = [Zeroizing::new(String::new()), Zeroizing::new(String::new())];
+    while let Ok(h) = from.recv() {
+        if stop.is_set() {
+            report(missed, Msg::new("meeting_transcript_cut"));
+            continue;
+        }
+        let at_ms = h.piece.at * 1000 / u64::from(MEETING_RATE);
+        let side = &mut said[usize::from(h.source == SYSTEM_SOUND)];
+        let heard = crate::voice::hear(t, language, side, &h.piece.pcm, Some(stop));
+        let (mut segments, mut words) = match heard {
+            Ok(heard) => heard,
+            Err(e) => {
+                // A model told to stop fails its piece: that is the cut,
+                // not a fault.
+                report(
+                    missed,
+                    if stop.is_set() {
+                        Msg::new("meeting_transcript_cut")
+                    } else {
+                        e
+                    },
+                );
+                continue;
+            }
+        };
+        words.zeroize();
+        let mut lines: Vec<MeetingLine> = segments
+            .iter()
+            .filter_map(|s| {
+                qn_voice::text::clean(&s.text).map(|mut text| {
+                    // `clean` trims, so the kept part is a prefix.
+                    text.truncate(qn_core::fit_line(&text).len());
+                    MeetingLine {
+                        source: h.source,
+                        start_ms: s.start_ms + at_ms,
+                        end_ms: s.end_ms.max(s.start_ms) + at_ms,
+                        text,
+                    }
+                })
+            })
+            .collect();
+        for s in &mut segments {
+            s.text.zeroize();
+        }
+        if lines.is_empty() {
+            continue;
+        }
+        match write(&lines) {
+            Ok(true) => show(std::mem::take(&mut lines)),
+            // The meeting was deleted meanwhile: its lines go with it.
+            Ok(false) => {}
+            Err(e) => report(missed, e),
+        }
+        for l in &mut lines {
+            l.text.zeroize();
+        }
+    }
 }
 
 /// The piece of sound a worker is filling before it goes to the vault.
@@ -568,6 +1054,36 @@ mod tests {
         )
         .unwrap();
         assert!(read_under_locks.get());
+    }
+
+    #[test]
+    fn a_meeting_that_comes_on_while_the_vault_is_being_locked_is_cut_at_once() {
+        // The lock looked while the meeting was still opening its devices
+        // and found nothing to cut; the meeting's switch is turned as it
+        // comes on, so a "Stop" that gets in first cannot hold the lock.
+        let tmp = tempfile::tempdir().unwrap();
+        let b = crate::backend::backend_at(&tmp);
+        let locking = b.meeting_locking();
+        let stop = Stop::default();
+        b.meeting_cut_publish("a-que-abria".into(), stop.clone());
+        assert!(stop.is_set(), "the lock under way did not cut it");
+        drop(locking);
+        b.meeting_cut_slot().on = None;
+        let later = Stop::default();
+        b.meeting_cut_publish("a-seguinte".into(), later.clone());
+        assert!(!later.is_set(), "a lock already done cut a new meeting");
+    }
+
+    #[test]
+    fn deleting_another_meeting_leaves_the_stop_to_write_all_its_lines() {
+        let tmp = tempfile::tempdir().unwrap();
+        let b = crate::backend::backend_at(&tmp);
+        let stop = Stop::default();
+        b.meeting_cut_publish("a-que-para".into(), stop.clone());
+        b.meeting_cut_if("outra");
+        assert!(!stop.is_set(), "another meeting's delete cut the stop");
+        b.meeting_cut_if("a-que-para");
+        assert!(stop.is_set(), "its own delete did not cut it");
     }
 
     #[test]
@@ -681,5 +1197,248 @@ mod tests {
         );
         assert!(p.keeper.is_none());
         assert!(p.buf.is_empty(), "the buffer is wiped and emptied");
+    }
+
+    /// Ears for the microphone that hand pieces to `to`, may transcribe
+    /// `room` samples and start at `origin` on the meeting's clock (not
+    /// yet pinned when none).
+    fn ears(
+        to: SyncSender<Heard>,
+        missed: &Arc<Mutex<Option<Msg>>>,
+        room: u64,
+        origin: Option<u64>,
+    ) -> Ears {
+        Ears {
+            to,
+            missed: Arc::clone(missed),
+            source: MICROPHONE,
+            chunker: Chunker::default(),
+            room,
+            clock: std::time::Instant::now(),
+            origin,
+        }
+    }
+
+    #[test]
+    fn a_source_that_opened_later_is_timed_on_the_meetings_clock() {
+        assert_eq!(samples_in(std::time::Duration::ZERO), 0);
+        assert_eq!(samples_in(std::time::Duration::from_millis(250)), 4_000);
+        assert_eq!(
+            samples_in(std::time::Duration::from_micros(62)),
+            0,
+            "under one sample"
+        );
+        let (to, from) = sync_channel(BACKLOG);
+        let missed = Arc::new(Mutex::new(None));
+        let mut e = ears(to, &missed, u64::MAX, Some(4_000));
+        e.take(&vec![0.5; 16_000]);
+        e.finish();
+        let h = from.try_recv().expect("the piece");
+        assert_eq!(
+            h.piece.at, 4_000,
+            "starts where the clock stood when it began hearing"
+        );
+    }
+
+    #[test]
+    fn a_device_slow_to_open_is_timed_from_its_first_sound() {
+        // The meeting's clock started 500 ms before this source's first
+        // block (100 ms at 48 kHz) came in, as when the computer's sound
+        // took that long to open: its sound began at 400 ms, not at 0 and
+        // not at the moment it was asked to open.
+        let (to, from) = sync_channel(BACKLOG);
+        let missed = Arc::new(Mutex::new(None));
+        let mut e = ears(to, &missed, u64::MAX, None);
+        let Some(earlier) =
+            std::time::Instant::now().checked_sub(std::time::Duration::from_millis(500))
+        else {
+            panic!("this machine's clock cannot go back 500 ms");
+        };
+        e.clock = earlier;
+        e.heard_from(std::time::Instant::now(), 4_800, 48_000);
+        let first = e.origin.expect("pinned by the first block");
+        assert!(first >= 6_400, "never earlier than the sound: {first}");
+        assert!(first < 6_400 + 16_000, "not a second late either: {first}");
+        // The next blocks change nothing.
+        e.heard_from(std::time::Instant::now(), 4_800, 48_000);
+        assert_eq!(e.origin, Some(first));
+        e.take(&vec![0.5; 16_000]);
+        e.finish();
+        let h = from.try_recv().expect("the piece");
+        assert_eq!(h.piece.at, first, "the lines start where its sound did");
+    }
+
+    #[test]
+    fn blocks_that_waited_in_the_queue_are_timed_from_when_they_were_heard() {
+        // Half a second of sound (five 100 ms blocks at 48 kHz) was heard
+        // from the moment the meeting's clock began, and the worker only
+        // read it a whole second later, long after the last block came
+        // in, as on a machine too busy to run it. The stamps the device
+        // put on the blocks place the source at 0, not where the worker
+        // happened to read them (about 500 ms).
+        let (to, scribe) = sync_channel(BACKLOG);
+        let missed = Arc::new(Mutex::new(None));
+        let mut e = ears(to, &missed, u64::MAX, None);
+        let Some(earlier) =
+            std::time::Instant::now().checked_sub(std::time::Duration::from_secs(1))
+        else {
+            panic!("this machine's clock cannot go back a second");
+        };
+        e.clock = earlier;
+        let (belt, from) = channel();
+        for i in 1..=5 {
+            let at = earlier + std::time::Duration::from_millis(100 * i);
+            belt.send(Block {
+                sound: vec![0.5; 4_800],
+                at,
+            })
+            .unwrap();
+        }
+        drop(belt);
+        let trouble = Mutex::new(None);
+        record(from, 48_000, MICROPHONE, None, Some(e), &trouble);
+        let h = scribe.try_recv().expect("the piece");
+        assert_eq!(h.piece.at, 0, "the wait on the belt was counted");
+    }
+
+    #[test]
+    fn past_the_longest_meeting_nothing_more_is_transcribed_and_the_person_is_told() {
+        let (to, from) = sync_channel(BACKLOG);
+        let missed = Arc::new(Mutex::new(None));
+        let mut e = ears(to, &missed, 40_000, Some(0));
+        e.take(&vec![0.5; 30_000]);
+        assert!(missed.lock().unwrap().is_none(), "within the room");
+        e.take(&vec![0.5; 30_000]);
+        assert_eq!(
+            missed.lock().unwrap().as_ref().map(|m| m.code),
+            Some("meeting_transcript_too_long")
+        );
+        e.finish();
+        let heard: usize = from.try_iter().map(|h| h.piece.pcm.len()).sum();
+        assert_eq!(heard, 40_000, "only what fits is handed over");
+    }
+
+    /// One second of microphone sound, already cut into a piece and waiting
+    /// for the scribe, with the slot where a missed-lines warning lands.
+    fn one_second_heard() -> (Receiver<Heard>, Arc<Mutex<Option<Msg>>>) {
+        let (to, from) = sync_channel(BACKLOG);
+        let missed = Arc::new(Mutex::new(None));
+        let mut e = ears(to, &missed, u64::MAX, Some(0));
+        e.take(&vec![0.5; 16_000]);
+        e.finish();
+        (from, missed)
+    }
+
+    #[test]
+    fn a_meeting_that_lost_sound_and_lines_says_both_and_why() {
+        let both = ending_trouble(
+            Some(Msg::internal("disco cheio")),
+            Some(Msg::new("meeting_transcript_cut")),
+        )
+        .unwrap();
+        assert_eq!(both.code, "meeting_sound_and_lines_not_all_kept");
+        assert_eq!(
+            both.cause.as_ref().unwrap().param("detail"),
+            Some("disco cheio")
+        );
+        assert_eq!(both.also.as_ref().unwrap().code, "meeting_transcript_cut");
+        let sound = ending_trouble(Some(Msg::internal("x")), None).unwrap();
+        assert_eq!(sound.code, "meeting_sound_not_all_kept");
+        let lines = ending_trouble(None, Some(Msg::new("meeting_transcript_cut"))).unwrap();
+        assert_eq!(lines.code, "meeting_transcript_incomplete");
+        assert!(ending_trouble(None, None).is_none());
+    }
+
+    #[test]
+    fn a_cut_scribe_leaves_the_waiting_pieces_out_and_says_so() {
+        let (from, missed) = one_second_heard();
+        let stop = Stop::default();
+        stop.set();
+        let writes = Arc::new(Mutex::new(0_usize));
+        let counted = Arc::clone(&writes);
+        let write: Writer = Box::new(move |_| {
+            *counted.lock().unwrap() += 1;
+            Ok(true)
+        });
+        transcribe(
+            from,
+            &qn_voice::CountingTranscriber,
+            "pt",
+            &write,
+            |_| panic!("nothing is shown"),
+            &missed,
+            &stop,
+        );
+        assert_eq!(*writes.lock().unwrap(), 0, "nothing is written");
+        assert_eq!(
+            missed.lock().unwrap().as_ref().map(|m| m.code),
+            Some("meeting_transcript_cut")
+        );
+    }
+
+    /// A "model" that hears one very long sentence in every piece.
+    struct Talker;
+
+    impl Transcriber for Talker {
+        fn model_id(&self) -> &str {
+            "teste-falante"
+        }
+
+        fn transcribe(
+            &self,
+            _: &[f32],
+            _: &qn_voice::Options,
+        ) -> qn_voice::Result<Vec<qn_voice::text::Segment>> {
+            Ok(vec![qn_voice::text::Segment {
+                start_ms: 0,
+                end_ms: 1000,
+                text: "ação ".repeat(1000),
+            }])
+        }
+    }
+
+    #[test]
+    fn a_line_longer_than_the_vault_keeps_is_cut_before_it_is_shown() {
+        let (from, missed) = one_second_heard();
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let kept = Arc::clone(&written);
+        let write: Writer = Box::new(move |lines: &[MeetingLine]| {
+            kept.lock()
+                .unwrap()
+                .extend(lines.iter().map(|l| l.text.clone()));
+            Ok(true)
+        });
+        let shown = Mutex::new(Vec::new());
+        transcribe(
+            from,
+            &Talker,
+            "pt",
+            &write,
+            |lines| {
+                shown
+                    .lock()
+                    .unwrap()
+                    .extend(lines.iter().map(|l| l.text.clone()))
+            },
+            &missed,
+            &Stop::default(),
+        );
+        let written = written.lock().unwrap().clone();
+        assert_eq!(written.len(), 1);
+        assert!(
+            written[0].len() <= qn_core::MAX_LINE_BYTES,
+            "{}",
+            written[0].len()
+        );
+        assert!(
+            written[0].len() > qn_core::MAX_LINE_BYTES - 8,
+            "cut, not dropped"
+        );
+        assert_eq!(
+            *shown.lock().unwrap(),
+            written,
+            "the line shown is the line kept"
+        );
+        assert!(missed.lock().unwrap().is_none());
     }
 }

@@ -8,6 +8,7 @@
 //! "(risos)": a segment that is only such a note says nothing.
 
 use serde::Serialize;
+use zeroize::{Zeroize, Zeroizing};
 
 /// A stretch of speech and what was said in it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -36,30 +37,53 @@ const CREDITS: &[&str] = &[
 ];
 
 /// Lower case without Portuguese accents, keeping only letters, digits and single
-/// spaces, to compare a segment with the known filler phrases.
-fn fold(s: &str) -> String {
-    s.to_lowercase()
-        .chars()
-        .filter_map(|c| {
-            let c = match c {
-                'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
-                'é' | 'ê' | 'è' => 'e',
-                'í' | 'ì' => 'i',
-                'ó' | 'ô' | 'õ' | 'ò' => 'o',
-                'ú' | 'ü' | 'ù' => 'u',
-                'ç' => 'c',
-                c => c,
-            };
-            if c.is_alphanumeric() || c == ' ' {
-                Some(c)
-            } else {
-                None
-            }
-        })
-        .collect::<String>()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+/// spaces, to compare a segment with the known filler phrases. Built in
+/// one buffer that wipes itself, so no copy of what was said is left behind.
+fn fold(s: &str) -> Zeroizing<String> {
+    let mut out = Zeroizing::new(String::with_capacity(s.len()));
+    for c in s.chars().flat_map(char::to_lowercase) {
+        let c = match c {
+            'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
+            'é' | 'ê' | 'è' => 'e',
+            'í' | 'ì' => 'i',
+            'ó' | 'ô' | 'õ' | 'ò' => 'o',
+            'ú' | 'ü' | 'ù' => 'u',
+            'ç' => 'c',
+            c => c,
+        };
+        if c.is_alphanumeric() {
+            push_wiped(&mut out, c.encode_utf8(&mut [0; 4]));
+        } else if c.is_whitespace() && !out.is_empty() && !out.ends_with(' ') {
+            push_wiped(&mut out, " ");
+        }
+    }
+    if out.ends_with(' ') {
+        out.pop();
+    }
+    out
+}
+
+/// Adds `s` to `buf` without leaving an unwiped copy behind: when `buf` is
+/// full it moves to a buffer twice as large, and the old one is wiped as
+/// it is dropped (a plain `String` would grow by copying and freeing).
+pub fn push_wiped(buf: &mut Zeroizing<String>, s: &str) {
+    if buf.len() + s.len() > buf.capacity() {
+        let mut bigger = Zeroizing::new(String::with_capacity(
+            (buf.capacity() * 2).max(buf.len() + s.len()),
+        ));
+        bigger.push_str(buf);
+        *buf = bigger;
+    }
+    buf.push_str(s);
+}
+
+/// Adds `piece` after what `buf` holds, with a space between, as
+/// [`push_wiped`] does.
+pub fn join_wiped(buf: &mut Zeroizing<String>, piece: &str) {
+    if !buf.is_empty() {
+        push_wiped(buf, " ");
+    }
+    push_wiped(buf, piece);
 }
 
 /// A note on a sound rather than words: "[Som de fundo]", "(risos)",
@@ -76,22 +100,35 @@ fn sound_note(t: &str) -> bool {
 }
 
 /// The segment's text, tidied, or `None` when there is nothing real in it.
+/// The working copies wipe themselves; the caller wipes what is returned.
 pub fn clean(text: &str) -> Option<String> {
-    let t = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    // Joining with single spaces never makes the text longer, so this
+    // buffer never grows (and never leaves a copy behind).
+    let mut t = Zeroizing::new(String::with_capacity(text.len()));
+    for word in text.split_whitespace() {
+        if !t.is_empty() {
+            t.push(' ');
+        }
+        t.push_str(word);
+    }
     let folded = fold(&t);
     if folded.is_empty() || CREDITS.contains(&folded.as_str()) || sound_note(&t) {
         return None;
     }
-    Some(t)
+    Some(std::mem::take(&mut *t))
 }
 
-/// The words alone, as dictation puts them in the note.
+/// The words alone, as dictation puts them in the note. Each cleaned
+/// segment is wiped once it is joined; the caller wipes what is returned.
 pub fn plain(segments: &[Segment]) -> String {
-    segments
-        .iter()
-        .filter_map(|s| clean(&s.text))
-        .collect::<Vec<_>>()
-        .join(" ")
+    let mut out = Zeroizing::new(String::new());
+    for s in segments {
+        if let Some(mut t) = clean(&s.text) {
+            join_wiped(&mut out, &t);
+            t.zeroize();
+        }
+    }
+    std::mem::take(&mut *out)
 }
 
 /// One line per segment with its time, as an audio file's transcript.
@@ -177,6 +214,30 @@ mod tests {
         assert_eq!(timestamped(&s), "[00:00] Bom dia.\n[01:05] Próximo item.");
         let long = [seg(3_725_000, "Fim.")];
         assert_eq!(timestamped(&long), "[01:02:05] Fim.");
+    }
+
+    #[test]
+    fn folding_keeps_letters_and_single_spaces() {
+        assert_eq!(
+            fold(" Obrigado,  por - ASSISTIR! ").as_str(),
+            "obrigado por assistir"
+        );
+        assert_eq!(fold("Inscreva-se no canal").as_str(), "inscrevase no canal");
+        assert_eq!(fold("Ação Já").as_str(), "acao ja");
+        assert_eq!(fold("...").as_str(), "");
+    }
+
+    #[test]
+    fn a_wiped_buffer_grows_without_losing_what_it_held() {
+        let mut b = Zeroizing::new(String::with_capacity(1));
+        for c in "ação 和 ok".chars() {
+            push_wiped(&mut b, c.encode_utf8(&mut [0; 4]));
+        }
+        join_wiped(&mut b, "fim");
+        assert_eq!(b.as_str(), "ação 和 ok fim");
+        let mut e = Zeroizing::new(String::new());
+        join_wiped(&mut e, "só");
+        assert_eq!(e.as_str(), "só");
     }
 
     #[test]

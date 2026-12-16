@@ -57,7 +57,36 @@ pub struct Options {
     /// Text that came just before, so a dictation keeps its spelling and
     /// punctuation from one piece to the next.
     pub prompt: Option<String>,
+    /// When set, the transcription is given up as soon as the model can
+    /// stop (a closing vault does not wait for the model).
+    pub stop: Option<Stop>,
 }
+
+/// A switch shared with a transcription in progress: once turned on, the
+/// model stops at its next step and the call fails. Two switches are the
+/// same only when they are the same switch.
+#[derive(Clone, Debug, Default)]
+pub struct Stop(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl Stop {
+    /// Turns the switch on, for good.
+    pub fn set(&self) {
+        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Whether the switch was turned on.
+    pub fn is_set(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl PartialEq for Stop {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for Stop {}
 
 /// Something that turns 16 kHz mono samples into timed text.
 pub trait Transcriber: Send + Sync {

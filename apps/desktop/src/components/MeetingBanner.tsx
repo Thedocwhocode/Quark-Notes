@@ -6,9 +6,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "../ui";
 import type { Api } from "../lib/api";
-import { showMessage, useT } from "../i18n";
+import { type AppMessage, showMessage, useT } from "../i18n";
 import type { MeetingNow } from "../lib/types";
-import { clock } from "./MeetingDialog";
+import { clock } from "../lib/clock";
 
 /** How often the notice reads the meeting again while one is recorded. */
 const WATCH_MS = 2000;
@@ -66,6 +66,12 @@ export function MeetingBanner({
 }) {
   const { t, locale } = useT();
   const elapsed = useElapsed(now.startedAt);
+  // Both troubles show, the sound's first: lost sound weighs more than
+  // lost lines.
+  const warning = [now.trouble, now.transcriptTrouble]
+    .filter((m): m is AppMessage => m !== null)
+    .map((m) => showMessage(m, locale))
+    .join(" · ");
   return (
     <div
       role="status"
@@ -95,9 +101,9 @@ export function MeetingBanner({
       >
         {now.systemSound ? t("meeting:banner_both", { time: clock(elapsed) }) : t("meeting:banner_mic", { time: clock(elapsed) })}
       </button>
-      {now.trouble && (
+      {warning && (
         <span className="qn-text" style={{ fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-          {showMessage(now.trouble, locale)}
+          {warning}
         </span>
       )}
       <Button tone="error" onClick={onStop} disabled={stopping}>

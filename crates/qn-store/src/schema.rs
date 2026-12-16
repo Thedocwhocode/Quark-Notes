@@ -403,6 +403,31 @@ const MIGRATIONS: &[&str] = &[
         pcm BLOB NOT NULL,
         PRIMARY KEY (meeting_id, source, seq)
     )",
+    // 22: a meeting's transcript, written while it is recorded (phase 20,
+    // deliverable 6), one row per line with its source (0 the microphone,
+    // 1 the system's sound) and its time from the start, and the names the
+    // person gave each source. Gone with the meeting; never synced. A
+    // meeting whose transcript lost lines (a slow or failing model, the
+    // vault closed mid-way) is marked, so the list says so later. A meeting
+    // being transcribed is marked pending until it ends: one the app never
+    // got to stop is closed later with its transcript marked incomplete,
+    // since pieces it had heard were never written.
+    "ALTER TABLE meetings ADD COLUMN transcript_missing INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE meetings ADD COLUMN transcript_pending INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE meeting_lines (
+        meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+        source INTEGER NOT NULL,
+        start_ms INTEGER NOT NULL,
+        end_ms INTEGER NOT NULL,
+        text TEXT NOT NULL
+    );
+    CREATE INDEX meeting_lines_by_time ON meeting_lines (meeting_id, start_ms);
+    CREATE TABLE meeting_speakers (
+        meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+        source INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        PRIMARY KEY (meeting_id, source)
+    )",
 ];
 
 /// Runs the migrations this database has not had yet, each with its version bump in one

@@ -2737,6 +2737,10 @@ for publicada, e fica registrado aqui desde já.
    aparelho; os candidatos são avaliados na entrega, com licença conferida e sem modelos
    com termos de acesso (o `pyannote` comunitário pede cadastro e ficou de fora). Os
    nomes dos falantes são dados pela pessoa, nunca adivinhados.
+   *Parte a feita na v0.10.14:* texto ao vivo por canal (o microfone é a pessoa, o som
+   do computador são os outros), nomes dados pela pessoa, transcrição cifrada no cofre e
+   não sincronizada. *Parte b:* separar as vozes dentro do som do computador, com o
+   modelo aprovado pela pessoa.
 7. **Resumo local numa nota.** Ao fim da reunião, o modelo local escreve uma nota com
    resumo, decisões e tarefas, cada item com a marca de tempo do trecho de onde saiu, no
    mesmo espírito das citações da fase 4. As tarefas podem ir para o planejador da fase

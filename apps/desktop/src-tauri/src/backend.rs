@@ -296,6 +296,12 @@ pub struct Backend {
     /// The meetings' clean-up thread is running (see `meeting.rs`); false
     /// again if it could not start, so the next unlock tries once more.
     pub(crate) meetings_tidy_on: std::sync::atomic::AtomicBool,
+    /// The switch that stops the transcript of the meeting being recorded
+    /// or being stopped, with that meeting's id, and the locks of the vault
+    /// under way (see `meeting.rs`). Kept apart from the dictation lock, so
+    /// closing the vault, or deleting that meeting, can cut a stop that is
+    /// still waiting for a slow model without waiting for that lock first.
+    pub(crate) meeting_cut: Mutex<crate::meeting::MeetingCut>,
 }
 
 impl Backend {
@@ -317,6 +323,7 @@ impl Backend {
             locale_epoch: std::sync::atomic::AtomicU64::new(0),
             vault_open: Arc::default(),
             meetings_tidy_on: std::sync::atomic::AtomicBool::new(false),
+            meeting_cut: Mutex::new(Default::default()),
         }
     }
 
@@ -425,11 +432,18 @@ impl Backend {
     pub fn lock(&self) {
         // A meeting writes its last pieces and its end while the vault is
         // still open; nothing of it is left recording into a closed vault.
-        // The dictation lock is held until the vault is closed, so a meeting
-        // that starts meanwhile finds the vault closed and records nothing,
-        // and one being stopped elsewhere finishes before this goes on.
+        // Its transcript is cut, not drained: the model stops at once and
+        // the meeting is marked incomplete, so a slow model never holds the
+        // vault open. The dictation lock is held until the vault is closed,
+        // so a meeting that starts meanwhile finds the vault closed and
+        // records nothing, and one being stopped elsewhere finishes before
+        // this goes on. A stop already waiting for the model is cut first,
+        // without the dictation lock it holds, so it finishes at once too;
+        // so is a meeting that was still starting, as soon as it is on,
+        // because the lock stays marked as under way until it is done.
+        let _locking = self.meeting_locking();
         let mut voice = self.voice_state();
-        let _ = self.meeting_end_under(&mut voice);
+        let _ = self.meeting_end_under(&mut voice, crate::meeting::Ending::Cut);
         self.stop_client();
         let mut ws = self.lock_ws();
         // The model's memory may still hold passages of the notes. Ended

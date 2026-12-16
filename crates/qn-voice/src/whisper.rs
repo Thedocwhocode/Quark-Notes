@@ -76,6 +76,13 @@ impl Transcriber for WhisperTranscriber {
         if let Some(prompt) = opts.prompt.as_deref().filter(|s| !s.trim().is_empty()) {
             p.set_initial_prompt(prompt);
         }
+        if let Some(stop) = opts.stop.clone() {
+            // whisper-rs keeps the boxed check for the life of the process
+            // (a few bytes per call); boxed as `dyn` so its trampoline
+            // reads the type it was given.
+            let check: Box<dyn FnMut() -> bool> = Box::new(move || stop.is_set());
+            p.set_abort_callback_safe::<_, Box<dyn FnMut() -> bool>>(Some(check));
+        }
         if let Some(vad) = &self.vad {
             p.set_vad_model_path(Some(vad));
             p.enable_vad(true);

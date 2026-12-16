@@ -1301,6 +1301,28 @@ export interface Meeting {
   deleteAfter: number | null;
   /** Seconds of sound kept, of the longer channel. */
   seconds: number;
+  /** Lines of transcript written down (phase 20, deliverable 6). */
+  lines: number;
+  /** Some lines could not be written down: the model fell behind, failed or was stopped. */
+  transcriptIncomplete: boolean;
+}
+
+/** Which channel a line came from: the microphone (the person) or the computer's sound (the others). */
+export type MeetingSource = 0 | 1;
+
+/** One line of a meeting's transcript, as the vault keeps it. */
+export interface MeetingLine {
+  source: MeetingSource;
+  /** Milliseconds from the start of the meeting. */
+  startMs: number;
+  endMs: number;
+  text: string;
+}
+
+/** A meeting's transcript and the names the person gave its speakers, by channel. */
+export interface MeetingTranscript {
+  lines: MeetingLine[];
+  speakers: [MeetingSource, string][];
 }
 
 /** The meeting being recorded, as the notice on screen shows it. */
@@ -1312,6 +1334,10 @@ export interface MeetingNow {
   keepDays: number | null;
   /** What went wrong while recording: the sound may not all be kept. */
   trouble: AppMessage | null;
+  /** What is said is being written down. */
+  transcribing: boolean;
+  /** What went wrong with the transcript: some lines may be missing. */
+  transcriptTrouble: AppMessage | null;
 }
 
 /** Where meeting recording stands. */
@@ -1325,6 +1351,8 @@ export interface MeetingStatus {
   systemSound: boolean;
   /** A dictation is using the microphone. */
   dictating: boolean;
+  /** A Whisper model is ready, so a meeting can be written down. */
+  transcriber: boolean;
   maxSeconds: number;
   maxKeepDays: number;
 }
@@ -1336,6 +1364,8 @@ export interface MeetingStart {
   systemConfirmed: boolean;
   /** Days to keep the sound; null discards it at the end. */
   keepDays: number | null;
+  /** Write down what is said while it is said. */
+  transcribe: boolean;
 }
 
 export interface AskModel {
@@ -1630,7 +1660,9 @@ export type VoiceEvent =
   | { kind: "text"; text: string }
   | { kind: "error"; message: AppMessage }
   /** The shortcut kept what was said in this new note, with the app in focus. */
-  | { kind: "saved"; note: string };
+  | { kind: "saved"; note: string }
+  /** New lines of the meeting being recorded, already in the vault. */
+  | { kind: "meeting_lines"; meeting: string; lines: MeetingLine[] };
 
 /** Offsets are UTF-16 (converted from the engine's bytes on the Rust side). */
 export interface Diagnostic {

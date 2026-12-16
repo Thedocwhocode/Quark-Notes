@@ -4,6 +4,9 @@
 // window explains that recording other people needs their consent. The sound
 // is thrown away at the end unless the person chooses to keep it; kept sound
 // is encrypted in the vault and erases itself after the days chosen.
+// When asked (deliverable 6), what is said is written down as it is said,
+// each line with its channel; the transcript stays in the vault even when
+// the sound is thrown away, and goes with the meeting when it is erased.
 // Ideas from Meetily and OpenWhispr (credited in the CHANGELOG); no code.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Button, Checkbox, Dialog, Select, Switch } from "../ui";
@@ -12,18 +15,12 @@ import { useApi } from "../lib/context";
 import { usePolledStatus } from "../lib/polledStatus";
 import { showMessage, useT, type Locale } from "../i18n";
 import type { Meeting, MeetingStatus } from "../lib/types";
+import { clock } from "../lib/clock";
+import { MeetingTranscriptView } from "./MeetingTranscript";
 
 /** The choices for how long kept sound stays, in days (cut to the app's maximum). */
 const KEEP_DAYS = [1, 7, 30, 90] as const;
 
-/** `seconds` as a clock: "4:05", or "1:02:09" past an hour. */
-export function clock(seconds: number): string {
-  const s = Math.max(0, Math.floor(seconds));
-  const two = (n: number) => String(n).padStart(2, "0");
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  return h > 0 ? `${h}:${two(m)}:${two(s % 60)}` : `${m}:${two(s % 60)}`;
-}
 
 /** A day and time in the person's language, as the list shows it. */
 function when(ms: number, locale: Locale): string {
@@ -54,6 +51,10 @@ function MeetingRow({ meeting, onAct, onSaved }: { meeting: Meeting; onAct: (p: 
       ? t("meeting:row_kept", { date: when(meeting.deleteAfter, locale) })
       : t("meeting:row_discarded");
   const canSave = !recording && meeting.kept && meeting.seconds > 0;
+  // The transcript opens under the row on demand; a meeting being recorded
+  // shows its own above the list.
+  const [reading, setReading] = useState(false);
+  const canRead = !recording && meeting.lines > 0;
   const save = () => {
     setConfirming(false);
     onAct(
@@ -70,8 +71,15 @@ function MeetingRow({ meeting, onAct, onSaved }: { meeting: Meeting; onAct: (p: 
           </p>
           <p className="qn-text qn-muted" style={{ fontSize: 13 }}>
             {sources} · {sound}
+            {canRead && ` · ${t("meeting:row_lines", { count: meeting.lines })}`}
+            {!recording && meeting.transcriptIncomplete && ` · ${t("meeting:row_incomplete")}`}
           </p>
         </div>
+        {canRead && (
+          <Button variant="text" onClick={() => setReading((r) => !r)}>
+            {reading ? t("meeting:transcript_hide") : t("meeting:transcript_show")}
+          </Button>
+        )}
         {canSave && (
           <Button variant="outlined" onClick={() => setConfirming(true)}>
             {t("meeting:save")}
@@ -96,6 +104,7 @@ function MeetingRow({ meeting, onAct, onSaved }: { meeting: Meeting; onAct: (p: 
           </span>
         </Alert>
       )}
+      {reading && canRead && <MeetingTranscriptView meetingId={meeting.id} systemSound={meeting.systemSound} live={false} />}
     </div>
   );
 }
@@ -107,13 +116,20 @@ function StartForm({ status, onStart }: { status: MeetingStatus; onStart: (p: Pr
   const [system, setSystem] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [keep, setKeep] = useState(false);
+  const [transcribe, setTranscribe] = useState(false);
   const days = KEEP_DAYS.filter((d) => d <= status.maxKeepDays);
   const [keepDays, setKeepDays] = useState<number>(days.includes(7) ? 7 : days[0] ?? 1);
   const ready = status.microphone && !status.dictating && (!system || confirmed);
   const start = () =>
     onStart(
       api
-        .meetingStart({ systemSound: system, systemConfirmed: system && confirmed, keepDays: keep ? keepDays : null })
+        .meetingStart({
+          systemSound: system,
+          systemConfirmed: system && confirmed,
+          keepDays: keep ? keepDays : null,
+          // A model removed since the switch was turned on asks for no transcript.
+          transcribe: transcribe && status.transcriber,
+        })
         .then(() => undefined),
     );
   return (
@@ -147,6 +163,10 @@ function StartForm({ status, onStart }: { status: MeetingStatus; onStart: (p: Pr
       )}
       <p className="qn-text qn-muted" style={{ fontSize: 13 }}>
         {keep ? t("meeting:keep_hint", { count: keepDays }) : t("meeting:discard_hint")}
+      </p>
+      <Switch checked={transcribe && status.transcriber} disabled={!status.transcriber} label={t("meeting:transcribe_switch")} onChange={setTranscribe} />
+      <p className="qn-text qn-muted" style={{ fontSize: 13 }}>
+        {status.transcriber ? t("meeting:transcribe_hint") : t("meeting:transcribe_no_model")}
       </p>
       {!status.microphone && <Alert severity="info">{t("meeting:no_mic")}</Alert>}
       {status.dictating && <Alert severity="info">{t("meeting:dictating")}</Alert>}
@@ -256,6 +276,8 @@ export function MeetingDialog({ open, onClose, onChanged }: { open: boolean; onC
                 : t("meeting:recording_mic", { time: when(recording.startedAt, locale) })}
             </p>
             {recording.trouble && <Alert severity="warning">{showMessage(recording.trouble, locale)}</Alert>}
+            {recording.transcriptTrouble && <Alert severity="warning">{showMessage(recording.transcriptTrouble, locale)}</Alert>}
+            {recording.transcribing && <MeetingTranscriptView meetingId={recording.id} systemSound={recording.systemSound} live />}
             <div>
               <Button tone="error" onClick={() => change(api.meetingStop().then(() => undefined))}>
                 {t("meeting:stop")}

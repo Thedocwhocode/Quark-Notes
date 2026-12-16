@@ -273,6 +273,8 @@ export interface AppMessage {
   params?: Record<string, string | number>;
   /** A message this one wraps, shown where the phrase has `{{cause}}`. */
   cause?: AppMessage;
+  /** A second message it wraps, shown where the phrase has `{{also}}`. */
+  also?: AppMessage;
   /** Notes the message is about, for the window to list in full. */
   notes?: { id: string; title: string }[];
 }
@@ -298,6 +300,7 @@ export function messageText(m: AppMessage, locale: Locale = current): string {
   if (hasKey(key)) {
     const vars: Vars = { ...m.params };
     if (m.cause) vars.cause = messageText(m.cause, locale);
+    if (m.also) vars.also = messageText(m.also, locale);
     return translate(locale, key, vars);
   }
   const detail = m.params?.detail ?? (m.cause ? messageText(m.cause, locale) : "");

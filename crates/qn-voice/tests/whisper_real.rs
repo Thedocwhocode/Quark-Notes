@@ -106,7 +106,7 @@ fn silence_and_hum_give_no_text() {
             &pcm,
             &Options {
                 language: Some("pt".into()),
-                prompt: None,
+                ..Options::default()
             },
         )
         .unwrap();
