@@ -11,6 +11,10 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.10.16: a base part swapped for the fixed version
+
+- **A base part swapped for the fixed version.** A small library that many others use underneath (`pin-project-lite`) had all its old versions withdrawn by its author over a checking error; the app moves to the new version, published on December 2, 2026. Nothing changes in use, like swapping a screw for an identical one that passed quality control.
+
 ### v0.10.15: each voice on the other side with its number
 
 - **Each voice on the other side with its number.** In a meeting with the computer's sound and the transcript on, the app now tells apart the people speaking on the other side of the call and numbers them in the order they appear: "Other 1", "Other 2", up to eight. Like a host who doesn't know anyone's name yet but recognises a voice heard a minute ago. Each number gets a field for you to give the name ("Dr. Rui", "Bia"); the app never guesses who is who. The microphone is still you.

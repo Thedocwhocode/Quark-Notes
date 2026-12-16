@@ -9,6 +9,20 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.10.16] - 2026-12-16
+
+### Em linguagem simples
+
+#### Mudado
+
+- **Uma peça de base trocada pela versão corrigida.** Uma biblioteca pequena que várias outras usam por baixo (a `pin-project-lite`) teve todas as versões antigas retiradas pelo autor por um erro de conferência; o app passa para a versão nova, publicada em 2 de dezembro de 2026. Nada muda no uso, como trocar um parafuso por outro igual que passou no controle de qualidade.
+
+### Mudado
+
+- `Cargo.lock`: `pin-project-lite` 0.2.18 → 0.2.19 (publicada em 2/12/2026, duas semanas completas em 16/12/2026; Apache-2.0 OR MIT).
+- `deny.toml`: sai a exceção de `pin-project-lite@0.2.18` (versão retirada); `cargo deny check` passa sem ela.
+- `docs/LICENCAS.md`: regerado por `scripts/licencas.py` com a versão nova.
+
 ## [v0.10.15] - 2026-12-16
 
 ### Em linguagem simples
