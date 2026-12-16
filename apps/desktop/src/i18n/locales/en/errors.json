@@ -12,6 +12,7 @@
   "vault_exists": "This computer already has a vault.",
   "vault_exists_here": "This computer already has a vault.",
   "stale_vault": "The vault file is older than one already opened on this computer. Restore the latest copy.",
+  "newer_vault": "This vault was already opened by a newer version of Quark Notes. Update the app to open it; this version leaves it untouched.",
   "not_found": "Not found: {{detail}}",
   "invalid_input": "Invalid input: {{detail}}",
   "read_only": "This note is read-only for you: the owner gave you viewer access, or removed your access.",

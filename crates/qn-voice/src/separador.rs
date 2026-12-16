@@ -20,6 +20,14 @@
 //!   is set, a watcher kills the child at once, so a load or a voiceprint
 //!   under way ends with [`VoiceError::Stopped`]; dropping it kills the
 //!   child too and waits for its end.
+//! - The watcher also keeps the time: a child that does not say it is ready
+//!   within [`READY_WITHIN`], or does not answer a voiceprint within
+//!   [`ANSWER_WITHIN`], is killed like one the stop ended, and the meeting
+//!   goes on with the computer's sound as a whole. A stuck separator must
+//!   not hold up the transcript of both sources.
+//! - The child takes no sound unless the system closed its memory to other
+//!   programs where the app promises it (Linux): `harden` says so, and when
+//!   it did not, the child answers that it is not ready and ends.
 
 use std::ffi::OsStr;
 use std::io::{Read, Write};
@@ -28,7 +36,7 @@ use std::process::{Child, ChildStdin, ChildStdout, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use zeroize::Zeroizing;
 
@@ -53,8 +61,19 @@ const MAX_SAMPLES: u64 = 60 * 16_000;
 const MAX_PRINT: u32 = 4096;
 /// The longest message a failure may come back with.
 const MAX_TEXT: u32 = 4096;
-/// How often the watcher looks at the meeting's stop.
+/// How often the watcher looks at the meeting's stop and at the time.
 const LOOK: Duration = Duration::from_millis(20);
+/// How long the separator may take to say it is ready: checking the
+/// model's SHA-256 and preparing it takes about a second on a laptop. The
+/// meeting's pieces wait for it in a queue of six (both sources, about half
+/// a minute of talk), so a longer wait would leave pieces out.
+pub const READY_WITHIN: Duration = Duration::from_secs(10);
+/// How long one voiceprint may take: a line (at most 20 seconds of sound
+/// in a meeting) takes well under a second; kept short for the same queue.
+pub const ANSWER_WITHIN: Duration = Duration::from_secs(5);
+/// What the separator says, instead of loading the model, when the system
+/// would not close its memory to other programs.
+const NOT_CLOSED: &str = "the system would not close the voice separator's memory to other programs, so it takes no sound";
 
 /// How the separator's first answer says it is ready, or why not.
 const READY: u8 = 0;
@@ -67,10 +86,13 @@ const NO_PRINT: u8 = 0;
 const PRINT: u8 = 1;
 
 /// Becomes the separator when the program was started with [`HELPER_FLAG`]
-/// and a folder: calls `harden` (to close the process's memory to other
-/// programs), serves until its stdin closes and exits. Returns at once
-/// otherwise. Call it first thing in `main`, before any window opens.
-pub fn serve_if_asked(harden: impl FnOnce()) {
+/// and a folder: calls `harden`, which closes the process's memory to other
+/// programs and says whether the system did so where the app promises it
+/// (always true where there is nothing to close); serves until its stdin
+/// closes and exits. A separator whose memory stayed open says it is not
+/// ready and takes no sound. Returns at once otherwise. Call it first thing
+/// in `main`, before any window opens.
+pub fn serve_if_asked(harden: impl FnOnce() -> bool) {
     // The flag only chooses to answer requests on stdin with the model in
     // the folder named: whoever can start the program with it could already
     // read anything the program can, so it grants nothing.
@@ -79,10 +101,11 @@ pub fn serve_if_asked(harden: impl FnOnce()) {
     if args.next().as_deref() != Some(OsStr::new(HELPER_FLAG)) {
         return;
     }
-    harden();
+    let closed = harden();
     let code = match args.next() {
         Some(dir) => serve(
             &PathBuf::from(dir),
+            closed,
             std::io::stdin().lock(),
             std::io::stdout().lock(),
         ),
@@ -91,12 +114,17 @@ pub fn serve_if_asked(harden: impl FnOnce()) {
     std::process::exit(code);
 }
 
-/// The separator's side: loads the model in `dir`, says whether it is
-/// ready, then answers each request until `input` ends. The exit code is 0
-/// when the input ended, 1 when the model would not load, 2 when a request
-/// was not one or the answer could not be written.
-fn serve(dir: &Path, mut input: impl Read, mut output: impl Write) -> i32 {
-    let (mut cam, hello) = match CamPlus::load(dir) {
+/// The separator's side: loads the model in `dir` (only when its memory is
+/// `closed`, see [`serve_if_asked`]), says whether it is ready, then
+/// answers each request until `input` ends. The exit code is 0 when the
+/// input ended, 1 when the model would not load or the memory stayed open,
+/// 2 when a request was not one or the answer could not be written.
+fn serve(dir: &Path, closed: bool, mut input: impl Read, mut output: impl Write) -> i32 {
+    let loaded = match closed {
+        true => CamPlus::load(dir),
+        false => Err(VoiceError::Model(NOT_CLOSED.into())),
+    };
+    let (mut cam, hello) = match loaded {
         Ok(cam) => (Some(cam), hello(&Ok(()))),
         Err(e) => (None, hello(&Err(e))),
     };
@@ -328,9 +356,42 @@ pub struct SeparatorProcess {
     to: ChildStdin,
     from: ChildStdout,
     stop: Stop,
-    /// Tells the watcher to end, once this value goes.
-    gone: Arc<AtomicBool>,
+    /// What this side and the watcher share.
+    watched: Arc<Watched>,
+    /// How long an answer may take.
+    answer_within: Duration,
     watcher: Option<JoinHandle<()>>,
+}
+
+/// What a separator and its watcher share.
+#[derive(Default)]
+struct Watched {
+    /// Tells the watcher to end, once the separator goes.
+    gone: AtomicBool,
+    /// When the answer awaited now is due; none between answers.
+    due: Mutex<Option<Instant>>,
+    /// The watcher killed the child because an answer was late.
+    late: AtomicBool,
+}
+
+impl Watched {
+    /// From now on an answer is awaited, due `within` from now.
+    fn expect(&self, within: Duration) {
+        *self.due.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now() + within);
+    }
+
+    /// The answer came: nothing is awaited.
+    fn answered(&self) {
+        *self.due.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    /// Whether an answer awaited is past due.
+    fn overdue(&self) -> bool {
+        self.due
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some_and(|due| Instant::now() >= due)
+    }
 }
 
 impl SeparatorProcess {
@@ -338,8 +399,23 @@ impl SeparatorProcess {
     /// until it has loaded it (about a second): its file is checked against
     /// the pinned SHA-256 in there, with the same errors as
     /// [`CamPlus::load`]. Once `stop` is set the child is killed, also
-    /// during this wait, which then ends with [`VoiceError::Stopped`].
+    /// during this wait, which then ends with [`VoiceError::Stopped`]. A
+    /// child not ready within [`READY_WITHIN`], or that takes longer than
+    /// [`ANSWER_WITHIN`] over a voiceprint, is killed too.
     pub fn start(program: &Path, dir: &Path, stop: Stop) -> Result<Self> {
+        Self::start_within(program, dir, stop, READY_WITHIN, ANSWER_WITHIN)
+    }
+
+    /// [`SeparatorProcess::start`] with other times: the child must say it
+    /// is ready within `ready` and answer each voiceprint within `answer`.
+    /// The tests give a stuck separator a fraction of a second.
+    pub fn start_within(
+        program: &Path,
+        dir: &Path,
+        stop: Stop,
+        ready: Duration,
+        answer: Duration,
+    ) -> Result<Self> {
         if stop.is_set() {
             return Err(VoiceError::Stopped);
         }
@@ -350,8 +426,10 @@ impl SeparatorProcess {
             return Err(VoiceError::Model("the separator has no pipes".into()));
         };
         let child = Arc::new(Mutex::new(child));
-        let gone = Arc::new(AtomicBool::new(false));
-        let watcher = match watch(Arc::clone(&child), stop.clone(), Arc::clone(&gone)) {
+        let watched = Arc::new(Watched::default());
+        // The wait for the greeting is timed from the start.
+        watched.expect(ready);
+        let watcher = match watch(Arc::clone(&child), stop.clone(), Arc::clone(&watched)) {
             Ok(w) => w,
             Err(e) => {
                 // No `SeparatorProcess` exists yet to end the child in its
@@ -369,11 +447,13 @@ impl SeparatorProcess {
             to,
             from,
             stop,
-            gone,
+            watched,
+            answer_within: answer,
             watcher: Some(watcher),
         };
         let hello = read_hello(&mut me.from);
-        greeting(&me.stop, hello)?;
+        me.greeting(hello)?;
+        me.watched.answered();
         Ok(me)
     }
 
@@ -398,20 +478,28 @@ impl SeparatorProcess {
             .kill();
         if self.stop.is_set() {
             VoiceError::Stopped
+        } else if self.watched.late.load(Ordering::SeqCst) {
+            VoiceError::Model(format!(
+                "the voice separator took longer than {} s to answer and was ended",
+                self.answer_within.as_secs_f32()
+            ))
         } else {
             VoiceError::Model(format!("the voice separator stopped answering: {e}"))
         }
     }
-}
 
-/// Turns the separator's greeting into this side's answer.
-fn greeting(stop: &Stop, hello: std::io::Result<Result<()>>) -> Result<()> {
-    match hello {
-        Ok(loaded) => loaded,
-        Err(_) if stop.is_set() => Err(VoiceError::Stopped),
-        Err(e) => Err(VoiceError::Model(format!(
-            "the voice separator ended without saying it was ready: {e}"
-        ))),
+    /// Turns the separator's greeting into this side's answer.
+    fn greeting(&self, hello: std::io::Result<Result<()>>) -> Result<()> {
+        match hello {
+            Ok(loaded) => loaded,
+            Err(_) if self.stop.is_set() => Err(VoiceError::Stopped),
+            Err(_) if self.watched.late.load(Ordering::SeqCst) => Err(VoiceError::Model(
+                "the voice separator was not ready in time and was ended".into(),
+            )),
+            Err(e) => Err(VoiceError::Model(format!(
+                "the voice separator ended without saying it was ready: {e}"
+            ))),
+        }
     }
 }
 
@@ -427,13 +515,16 @@ fn command(program: &Path, dir: &Path) -> Result<Command> {
 }
 
 /// Starts the watcher of a separator: it kills `child` as soon as `stop`
-/// is set, and ends once `gone` is.
-fn watch(child: Arc<Mutex<Child>>, stop: Stop, gone: Arc<AtomicBool>) -> Result<JoinHandle<()>> {
+/// is set or an answer awaited is past due (marking it late), and ends
+/// once the separator is gone.
+fn watch(child: Arc<Mutex<Child>>, stop: Stop, watched: Arc<Watched>) -> Result<JoinHandle<()>> {
     std::thread::Builder::new()
         .name("reuniao-vozes-vigia".into())
         .spawn(move || {
-            while !gone.load(Ordering::SeqCst) {
-                if stop.is_set() {
+            while !watched.gone.load(Ordering::SeqCst) {
+                let late = watched.overdue();
+                if stop.is_set() || late {
+                    watched.late.store(late, Ordering::SeqCst);
                     let _ = child.lock().unwrap_or_else(PoisonError::into_inner).kill();
                     return;
                 }
@@ -449,11 +540,16 @@ impl Voiceprinter for SeparatorProcess {
             return Err(VoiceError::Stopped);
         }
         let ask = request(pcm);
+        // Timed from the request: a child that stops reading blocks the
+        // write as much as one that never answers blocks the read.
+        self.watched.expect(self.answer_within);
         self.to
             .write_all(&ask)
             .and_then(|()| self.to.flush())
             .map_err(|e| self.lost(e))?;
-        read_answer(&mut self.from).map_err(|e| self.lost(e))?
+        let answer = read_answer(&mut self.from).map_err(|e| self.lost(e))?;
+        self.watched.answered();
+        answer
     }
 }
 
@@ -468,7 +564,7 @@ impl Drop for SeparatorProcess {
             let _ = child.kill();
             let _ = child.wait();
         }
-        self.gone.store(true, Ordering::SeqCst);
+        self.watched.gone.store(true, Ordering::SeqCst);
         if let Some(w) = self.watcher.take() {
             let _ = w.join();
         }
@@ -579,10 +675,26 @@ mod tests {
     fn a_separator_whose_model_is_missing_answers_so_and_ends() {
         let dir = tempfile::tempdir().unwrap();
         let mut out = Vec::new();
-        assert_eq!(serve(dir.path(), &b""[..], &mut out), 1);
+        assert_eq!(serve(dir.path(), true, &b""[..], &mut out), 1);
         assert!(matches!(
             read_hello(&mut &out[..]).unwrap(),
             Err(VoiceError::NotInstalled)
         ));
+    }
+
+    /// A separator whose memory the system left open says it is not ready
+    /// and reads no request, even with the model in place (here, none).
+    #[test]
+    fn a_separator_whose_memory_stayed_open_takes_no_sound() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut out = Vec::new();
+        let request = request(&[0.0; 16]);
+        let mut input = &request[..];
+        assert_eq!(serve(dir.path(), false, &mut input, &mut out), 1);
+        assert!(matches!(
+            read_hello(&mut &out[..]).unwrap(),
+            Err(VoiceError::Model(m)) if m == NOT_CLOSED
+        ));
+        assert_eq!(input.len(), request.len());
     }
 }

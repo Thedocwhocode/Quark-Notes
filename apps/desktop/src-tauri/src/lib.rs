@@ -1878,7 +1878,7 @@ async fn engine_render(b: B<'_>, source: String, doctype: Option<String>) -> Cmd
 /// words for the log.
 fn hardening_warnings(h: qn_ask::sidecar::Hardening) -> Vec<&'static str> {
     let mut out = Vec::new();
-    if cfg!(any(target_os = "linux", target_os = "android")) && !h.memory_closed {
+    if !h.memory_as_promised() {
         out.push(
             "the system refused to close this process's memory to other programs: \
              a crash may leave a dump and a debugger may attach",

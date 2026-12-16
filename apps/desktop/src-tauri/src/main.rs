@@ -9,10 +9,11 @@
 fn main() {
     qn_leitor::serve_if_asked();
     qn_voice::separador::serve_if_asked(|| {
-        // The same closing of memory as the app's own (`run`). Its stderr is
-        // thrown away: what the system refuses here it refused the app too,
-        // which said so when it started.
-        let _ = qn_ask::sidecar::harden_process();
+        // The same closing of memory as the app's own (`run`), done again
+        // because it does not pass on to a new program. A separator the
+        // system leaves open takes no sound: the meeting goes on with the
+        // computer's sound as a whole and says why.
+        qn_ask::sidecar::harden_process().memory_as_promised()
     });
     quark_notes_desktop::run();
 }

@@ -1,5 +1,7 @@
 use rusqlite::Connection;
 
+use crate::{Result, StoreError};
+
 /// Ordered migrations. Never edit one that shipped; append a new one.
 const MIGRATIONS: &[&str] = &[
     // 1: initial schema
@@ -449,9 +451,22 @@ const MIGRATIONS: &[&str] = &[
 
 /// Runs the migrations this database has not had yet, each with its version bump in one
 /// transaction, so a crash leaves it at a known version.
-pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
-    let current: usize =
-        conn.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? as usize;
+///
+/// A vault already at a version past the last one here was opened by a newer app, and is
+/// refused with [`StoreError::NewerVault`] before anything is read or written: this app
+/// would read the newer shape with its older rules and could write over what it does not
+/// know (migration 23, for one, keys the meeting names by voice; an older app clearing one
+/// name would clear them all). Like a library that will not shelve a book by a
+/// classification it never learnt, it hands it back instead.
+pub fn migrate(conn: &Connection) -> Result<()> {
+    let found: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    let current = usize::try_from(found)
+        .ok()
+        .filter(|v| *v <= MIGRATIONS.len())
+        .ok_or(StoreError::NewerVault {
+            found,
+            known: MIGRATIONS.len(),
+        })?;
     for (i, sql) in MIGRATIONS.iter().enumerate().skip(current) {
         conn.execute_batch(&format!(
             "BEGIN; {sql}; PRAGMA user_version = {}; COMMIT;",
@@ -464,6 +479,37 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A vault a newer app moved past the last migration here is handed
+    /// back untouched, its version and tables as they were; a negative
+    /// version (not one any app writes) is refused the same way.
+    #[test]
+    fn a_vault_from_a_newer_app_is_refused_and_left_as_it_was() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        let newer = MIGRATIONS.len() as i64 + 1;
+        conn.execute_batch(&format!("PRAGMA user_version = {newer};"))
+            .unwrap();
+        let tables = |c: &Connection| -> i64 {
+            c.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0))
+                .unwrap()
+        };
+        let before = tables(&conn);
+        assert!(matches!(
+            migrate(&conn),
+            Err(StoreError::NewerVault { found, known })
+                if found == newer && known == MIGRATIONS.len()
+        ));
+        let version: i64 = conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!((version, tables(&conn)), (newer, before));
+        conn.execute_batch("PRAGMA user_version = -1;").unwrap();
+        assert!(matches!(
+            migrate(&conn),
+            Err(StoreError::NewerVault { found: -1, .. })
+        ));
+    }
 
     /// Migration 23 keeps the names a vault already had, as names of whole
     /// sources, and its lines, as spoken by the source as a whole; a voice

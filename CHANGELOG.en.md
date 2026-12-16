@@ -18,7 +18,8 @@ Back to the [README](README.en.md).
 - **No voiceprint is kept.** To recognise a voice, the app takes a kind of fingerprint of its sound, which stays only in memory during the meeting and is erased at the end; the vault keeps only the number of who spoke on each line and the names you gave.
 - **The separator works in a program of its own.** The sums on the computer's sound are done in a copy of the app that exists only during the meeting, like a disposable glove: when the meeting ends, or the vault is locked, that copy is ended whole, and the system clears its memory before handing it to any other program.
 - **Short lines get no number.** A line under a second and a half doesn't have enough sound to recognise the voice safely, so it shows as "The others" instead of risking the wrong number.
-- **If the separator fails, the meeting goes on.** If the separator doesn't load (a corrupted file, say), the window and the recording badge say so, the computer's lines show as "The others", and recording and transcription carry on as usual.
+- **If the separator fails, the meeting goes on.** If the separator doesn't load (a corrupted file, say), the window and the recording badge say so, the computer's lines show as "The others", and recording and transcription carry on as usual. A separator that gets stuck (not ready within 10 seconds, or taking more than 5 seconds to answer about a line) is ended too, so it never holds up the microphone's transcript, and on Linux it only gets sound if the system closes its memory to other programs.
+- **A vault opened by a newer version stays untouched.** If you go back to an older version of the app after opening the vault in a newer one, this version (and later ones) says you need to update and leaves the vault alone, instead of reading it with old rules and erasing what it doesn't know (such as each voice's name).
 
 ### v0.10.14: the meeting written down as it happens
 

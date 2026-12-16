@@ -32,6 +32,12 @@ pub enum StoreError {
     Invalid(String),
     #[error("file error: {0}")]
     Io(#[from] std::io::Error),
+    /// The vault is at a schema version past the last one this app knows:
+    /// a newer version of the app opened it (see `schema::migrate`).
+    #[error(
+        "the vault was opened by a newer Quark Notes (schema {found}, this one knows up to {known})"
+    )]
+    NewerVault { found: i64, known: usize },
 }
 
 pub type Result<T> = std::result::Result<T, StoreError>;

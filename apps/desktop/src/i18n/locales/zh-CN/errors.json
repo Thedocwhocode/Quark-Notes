@@ -10,6 +10,7 @@
   "vault_exists": "这台电脑上已经有保险库。",
   "vault_exists_here": "这台电脑已经有保险库了。",
   "stale_vault": "此保险库文件比这台电脑上已打开过的版本更旧。请恢复最新的副本。",
+  "newer_vault": "此保险库已被更新版本的 Quark Notes 打开过。请更新应用后再打开；当前版本不会改动它。",
   "not_found": "未找到：{{detail}}",
   "invalid_input": "输入无效：{{detail}}",
   "read_only": "这条笔记对你只读：所有者给了你只读权限，或已撤销你的访问权限。",

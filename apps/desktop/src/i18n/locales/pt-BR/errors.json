@@ -12,6 +12,7 @@
   "vault_exists": "Já existe um cofre neste computador.",
   "vault_exists_here": "Este computador já tem um cofre.",
   "stale_vault": "O arquivo do cofre é mais antigo do que um já aberto neste computador. Restaure a cópia mais recente.",
+  "newer_vault": "Este cofre já foi aberto por uma versão mais nova do Quark Notes. Atualize o app para abri-lo; esta versão não mexe nele.",
   "not_found": "Não encontrado: {{detail}}",
   "invalid_input": "Entrada inválida: {{detail}}",
   "read_only": "Esta nota é somente leitura para você: o dono deu acesso de leitor, ou tirou seu acesso.",
