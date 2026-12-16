@@ -201,5 +201,17 @@
   "shortcut_refused": "The system refused the shortcut {{keys}}; another app may be using those keys.",
   "shortcut_unavailable": "The dictation shortcut doesn't work in this version of the app.",
   "dictation_in_use": "The microphone is already dictating through the shortcut. Press the shortcut to finish.",
-  "shortcut_off": "The dictation shortcut is off."
+  "shortcut_off": "The dictation shortcut is off.",
+  "meeting_not_explained": "Read the note about consent before recording your first meeting.",
+  "meeting_in_use": "A meeting is being recorded. Stop the recording to use the microphone another way.",
+  "meeting_dictating": "The microphone is in a dictation. Finish the dictation to record the meeting.",
+  "meeting_system_not_confirmed": "Confirm, for this meeting, that people know the computer's sound will be recorded.",
+  "meeting_sound_not_all_kept": "The meeting ended, but part of the sound wasn't kept: {{cause}}",
+  "meeting_crashed": "The recording stopped because of an internal error.",
+  "meeting_no_sound": "This meeting has no kept audio to save.",
+  "system_sound_unavailable": "This version of the app can't record the computer's sound.",
+  "system_sound_open_failed": "Couldn't record the computer's sound: {{cause}}",
+  "system_sound_none": "Couldn't find this computer's sound output.",
+  "system_sound_needs_pulseaudio": "To record the computer's sound on Linux, PulseAudio or PipeWire (with pipewire-pulse) must be running.",
+  "meeting_too_long": "The meeting went past 4 hours; the sound after that wasn't kept."
 }

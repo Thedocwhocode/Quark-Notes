@@ -31,5 +31,6 @@
   "pomodoro_paused": "番茄钟已暂停：剩余 {{left}}",
   "qr": "二维码",
   "review": "复习",
-  "graph": "关系图"
+  "graph": "关系图",
+  "meeting": "会议"
 }

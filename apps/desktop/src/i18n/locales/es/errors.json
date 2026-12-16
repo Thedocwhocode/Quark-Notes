@@ -201,5 +201,17 @@
   "shortcut_refused": "El sistema rechazó el atajo {{keys}}; puede que otra app use esas teclas.",
   "shortcut_unavailable": "El atajo de dictado no funciona en esta versión de la app.",
   "dictation_in_use": "El micrófono ya está dictando por el atajo. Pulsa el atajo para terminar.",
-  "shortcut_off": "El atajo de dictado está desactivado."
+  "shortcut_off": "El atajo de dictado está desactivado.",
+  "meeting_not_explained": "Lee el aviso sobre el consentimiento antes de grabar tu primera reunión.",
+  "meeting_in_use": "Se está grabando una reunión. Detén la grabación para usar el micrófono de otra forma.",
+  "meeting_dictating": "El micrófono está en un dictado. Termina el dictado para grabar la reunión.",
+  "meeting_system_not_confirmed": "Confirma, para esta reunión, que las personas saben que se grabará el sonido del ordenador.",
+  "meeting_sound_not_all_kept": "La reunión terminó, pero parte del sonido no se guardó: {{cause}}",
+  "meeting_crashed": "La grabación se detuvo por un error interno.",
+  "meeting_no_sound": "Esta reunión no tiene audio guardado para guardar.",
+  "system_sound_unavailable": "Esta versión de la app no graba el sonido del ordenador.",
+  "system_sound_open_failed": "No pude grabar el sonido del ordenador: {{cause}}",
+  "system_sound_none": "No encontré la salida de sonido de este ordenador.",
+  "system_sound_needs_pulseaudio": "Para grabar el sonido del ordenador en Linux, PulseAudio o PipeWire (con pipewire-pulse) tiene que estar en marcha.",
+  "meeting_too_long": "La reunión pasó de 4 horas; el sonido posterior no se guardó."
 }

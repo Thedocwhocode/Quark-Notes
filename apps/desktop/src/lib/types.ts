@@ -1284,6 +1284,60 @@ export interface VoiceShortcut {
   error: AppMessage | null;
 }
 
+/** A recorded meeting as the list shows it (phase 20, deliverable 5). */
+export interface Meeting {
+  id: string;
+  /** Milliseconds since 1970. */
+  started_at: number;
+  /** Null while it is being recorded. */
+  ended_at: number | null;
+  microphone: boolean;
+  system_sound: boolean;
+  /** What was agreed, as the app wrote it down (JSON). */
+  consent: string;
+  /** The sound is kept, encrypted, in the vault. */
+  kept: boolean;
+  /** When the kept sound erases itself, or erased itself. */
+  delete_after: number | null;
+  /** Seconds of sound kept, of the longer channel. */
+  seconds: number;
+}
+
+/** The meeting being recorded, as the notice on screen shows it. */
+export interface MeetingNow {
+  id: string;
+  startedAt: number;
+  systemSound: boolean;
+  /** Days the sound is kept; null when it is discarded at the end. */
+  keepDays: number | null;
+  /** What went wrong while recording: the sound may not all be kept. */
+  trouble: AppMessage | null;
+}
+
+/** Where meeting recording stands. */
+export interface MeetingStatus {
+  recording: MeetingNow | null;
+  /** The first-use explanation about others' consent was shown. */
+  explained: boolean;
+  /** This build can use a microphone. */
+  microphone: boolean;
+  /** This build can record the computer's sound. */
+  systemSound: boolean;
+  /** A dictation is using the microphone. */
+  dictating: boolean;
+  maxSeconds: number;
+  maxKeepDays: number;
+}
+
+/** How a meeting is to be recorded, as the start dialog chose. */
+export interface MeetingStart {
+  systemSound: boolean;
+  /** Confirmed for this meeting that the computer's sound may be recorded. */
+  systemConfirmed: boolean;
+  /** Days to keep the sound; null discards it at the end. */
+  keepDays: number | null;
+}
+
 export interface AskModel {
   id: string;
   label: string;

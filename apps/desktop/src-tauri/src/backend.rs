@@ -411,6 +411,9 @@ impl Backend {
 
     /// Stops sync and drops the workspace, which wipes its keys from memory.
     pub fn lock(&self) {
+        // A meeting writes its last pieces and its end while the vault is
+        // still open; nothing of it is left recording into a closed vault.
+        self.meeting_end_for_lock();
         self.stop_client();
         let mut ws = self.lock_ws();
         // The model's memory may still hold passages of the notes. Ended
@@ -1282,13 +1285,25 @@ pub fn save_titled(
     bytes: &[u8],
 ) -> CmdResult<PathBuf> {
     use std::io::Write;
+    save_titled_with(dir, title, fallback, ext, |f| f.write_all(bytes))
+}
+
+/// [`save_titled`] for a file `write` writes as it goes, such as a long
+/// recording read from the vault a piece at a time.
+pub(crate) fn save_titled_with(
+    dir: &Path,
+    title: &str,
+    fallback: &str,
+    ext: &str,
+    write: impl Fn(&mut std::fs::File) -> std::io::Result<()>,
+) -> CmdResult<PathBuf> {
     let fallback = format!("{fallback}.{ext}");
     let name = if title.chars().any(char::is_alphanumeric) {
         format!("{}.{ext}", title.trim())
     } else {
         fallback.clone()
     };
-    save_export_with(dir, &name, &fallback, |f| f.write_all(bytes))
+    save_export_with(dir, &name, &fallback, write)
 }
 
 /// Where an exported manuscript went, and how many of its sections were

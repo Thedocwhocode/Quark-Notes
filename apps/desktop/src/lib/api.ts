@@ -120,6 +120,10 @@ import type {
   VoiceEvent,
   VoiceLanguage,
   VoiceShortcut,
+  Meeting,
+  MeetingNow,
+  MeetingStart,
+  MeetingStatus,
   VoiceStatus,
   SyncEvent,
   SyncInfo,
@@ -527,6 +531,21 @@ export const api = {
   /** Text from the microphone as each phrase ends. Returns an unsubscribe function. */
   onVoice: async (cb: (e: VoiceEvent) => void): Promise<() => void> =>
     listen<VoiceEvent>("voz", (e) => cb(e.payload)),
+
+  /** Where meeting recording stands (phase 20, deliverable 5). */
+  meetingStatus: () => invoke<MeetingStatus>("meeting_status"),
+  /** The first-use explanation about others' consent was read. */
+  meetingExplained: () => invoke<void>("meeting_explained"),
+  /** Starts recording a meeting; the microphone and, if chosen, the computer's sound. */
+  meetingStart: (how: MeetingStart) => invoke<MeetingNow>("meeting_start", { how }),
+  /** Stops the meeting being recorded; null when none was. */
+  meetingStop: () => invoke<Meeting | null>("meeting_stop"),
+  /** Every meeting on this device, newest first. */
+  meetingList: () => invoke<Meeting[]>("meeting_list"),
+  /** Erases a meeting and its sound (stopping it first if it is being recorded). */
+  meetingDelete: (id: string) => invoke<void>("meeting_delete", { id }),
+  /** Saves a meeting's kept sound as a WAV file named `name` in Downloads; returns the path. */
+  meetingSaveWav: (id: string, name: string) => invoke<string>("meeting_save_wav", { id, name }),
 
   canvasElements: (id: string) =>
     invoke<CanvasElement[]>("canvas_elements", { id }),

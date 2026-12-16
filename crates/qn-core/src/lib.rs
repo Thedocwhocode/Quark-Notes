@@ -35,6 +35,7 @@ mod manuscript;
 mod matrix;
 #[cfg(test)]
 mod medida;
+mod meeting;
 mod memory;
 mod mindmap;
 mod password;
@@ -107,6 +108,10 @@ pub use matrix::{
     MAX_MATRIX_CELL, MAX_MATRIX_COLUMNS, MAX_MATRIX_OPS, MAX_MATRIX_ROWS, MAX_MATRIX_TITLE,
     MAX_VARIABLE_ASK, MAX_VARIABLE_NAME, MatrixArticle, MatrixCell, MatrixColumn, MatrixFormat,
     MatrixLabels, MatrixOp, MatrixRow, MatrixView,
+};
+pub use meeting::{
+    MAX_CONSENT_BYTES, MAX_KEEP_DAYS, MAX_MEETING_SECONDS, MEETING_RATE, MICROPHONE, Meeting,
+    SYSTEM_SOUND,
 };
 pub use memory::{
     ChatMessage, ChatSource, ChatSummary, Fact, MAX_FACT_CHARS, MAX_FACTS, MAX_MESSAGE_CHARS, Role,

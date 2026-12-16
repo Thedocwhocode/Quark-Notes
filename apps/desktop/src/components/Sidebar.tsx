@@ -56,6 +56,8 @@ export interface SidebarProps {
   onAsk?: () => void;
   /** Opens the "Voz" dialog (Whisper model and language). */
   onVoice?: () => void;
+  /** Opens "Reunião" (phase 20, deliverable 5). */
+  onMeeting?: () => void;
   sync?: SyncInfo | null;
   inboxCount?: number;
   onSync?: () => void;
@@ -86,7 +88,7 @@ function SyncIcon({ info }: { info: SyncInfo | null | undefined }) {
 
 /** The left column: search, all notes and the trash, the folder tree with each
  * folder's menu, and the menus for sync, the assistant's tools and the vault's security. */
-export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, onDeleteFolder, onFolderStyle, onImportReferences, onExportReferences, onExportSite, onAddPdf, onLock, onChangePassword, onRotateKeys, onSemantic, onAsk, onVoice, sync, inboxCount = 0, onSync, onInbox, pomodoro = null }: SidebarProps) {
+export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, onDeleteFolder, onFolderStyle, onImportReferences, onExportReferences, onExportSite, onAddPdf, onLock, onChangePassword, onRotateKeys, onSemantic, onAsk, onVoice, onMeeting, sync, inboxCount = 0, onSync, onInbox, pomodoro = null }: SidebarProps) {
   const { t, locale } = useT();
   const tree = useMemo(() => buildTree(folders, locale), [folders, locale]);
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -149,7 +151,7 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
     );
   };
 
-  const hasTools = Boolean(onSemantic || onAsk || onVoice || onChangePassword || onRotateKeys);
+  const hasTools = Boolean(onSemantic || onAsk || onVoice || onMeeting || onChangePassword || onRotateKeys);
 
   return (
     <div style={{ height: "100%", display: "flex", flexDirection: "column", background: "var(--qn-sidebar)", borderRight: "1px solid var(--md-sys-color-outline-variant)" }}>
@@ -178,6 +180,11 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
           {onVoice && (
             <Tooltip title={t("sidebar:voice")}>
               <IconButton size="small" onClick={onVoice} label={t("sidebar:voice")} icon="record_voice_over" />
+            </Tooltip>
+          )}
+          {onMeeting && (
+            <Tooltip title={t("sidebar:meeting")}>
+              <IconButton size="small" onClick={onMeeting} label={t("sidebar:meeting")} icon="groups" />
             </Tooltip>
           )}
           {onChangePassword && (

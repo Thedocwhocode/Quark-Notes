@@ -1,0 +1,167 @@
+// The "Reunião" window and the notice on screen (phase 20, deliverable 5):
+// the consent explanation comes first, the computer's sound needs its own
+// confirmation for each meeting, the sound is discarded unless kept, and
+// saving a kept meeting warns that the copy leaves the vault.
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
+import { screen, within } from "shadow-dom-testing-library";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Api } from "../lib/api";
+import { ApiContext } from "../lib/context";
+import type { Meeting, MeetingNow, MeetingStatus } from "../lib/types";
+import { t } from "../i18n";
+import { flip } from "../test/switch";
+import { MeetingBanner, useMeetingNow } from "./MeetingBanner";
+import { MeetingDialog, clock } from "./MeetingDialog";
+
+const ready: MeetingStatus = {
+  recording: null,
+  explained: true,
+  microphone: true,
+  systemSound: true,
+  dictating: false,
+  maxSeconds: 4 * 3600,
+  maxKeepDays: 90,
+};
+
+const now: MeetingNow = { id: "m1", startedAt: Date.UTC(2026, 11, 16, 14, 0), systemSound: true, keepDays: 7, trouble: null };
+
+const kept: Meeting = {
+  id: "m0",
+  started_at: Date.UTC(2026, 11, 15, 9, 0),
+  ended_at: Date.UTC(2026, 11, 15, 9, 42, 5),
+  microphone: true,
+  system_sound: true,
+  consent: "{}",
+  kept: true,
+  delete_after: Date.UTC(2026, 11, 22, 9, 42, 5),
+  seconds: 2525,
+};
+
+/** The window open with `status` and `list`, and `extra` as the app's other calls. */
+function show(status: MeetingStatus, list: Meeting[] = [], extra: Partial<Api> = {}, onChanged: () => void = () => {}) {
+  const api = { meetingStatus: () => Promise.resolve(status), meetingList: vi.fn().mockResolvedValue(list), ...extra } as unknown as Api;
+  render(
+    <ApiContext.Provider value={api}>
+      <MeetingDialog open onClose={() => {}} onChanged={onChanged} />
+    </ApiContext.Provider>,
+  );
+  return api;
+}
+
+const startButton = () => screen.findByShadowRole("button", { name: t("meeting:start") });
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe("meeting window", () => {
+  it("explains consent the first time and starts nothing until it is read", async () => {
+    const meetingExplained = vi.fn().mockResolvedValue(undefined);
+    show({ ...ready, explained: false }, [], { meetingExplained });
+    await screen.findByShadowText(t("meeting:explain_consent"));
+    expect(screen.queryByShadowRole("button", { name: t("meeting:start") })).toBeNull();
+    fireEvent.click(screen.getByShadowRole("button", { name: t("meeting:explain_ok") }));
+    await waitFor(() => expect(meetingExplained).toHaveBeenCalled());
+  });
+
+  it("records only the microphone and discards the sound by default", async () => {
+    const meetingStart = vi.fn().mockResolvedValue(now);
+    const onChanged = vi.fn();
+    show(ready, [], { meetingStart }, onChanged);
+    await screen.findByShadowText(t("meeting:discard_hint"));
+    fireEvent.click(await startButton());
+    await waitFor(() => expect(meetingStart).toHaveBeenCalledWith({ systemSound: false, systemConfirmed: false, keepDays: null }));
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+  });
+
+  it("asks for this meeting's confirmation before the computer's sound, and keeps the days chosen", async () => {
+    const meetingStart = vi.fn().mockResolvedValue(now);
+    show(ready, [], { meetingStart });
+    flip(await screen.findByShadowRole("switch", { name: t("meeting:system_switch") }), true);
+    const confirm = await screen.findByShadowRole("checkbox", { name: t("meeting:system_confirm") });
+    expect(((await startButton()) as HTMLButtonElement).disabled).toBe(true);
+    flip(screen.getByShadowRole("switch", { name: t("meeting:keep_switch") }), true);
+    await screen.findByShadowText(t("meeting:keep_hint", { count: 7 }));
+    fireEvent.click(confirm);
+    await waitFor(async () => expect(((await startButton()) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(await startButton());
+    await waitFor(() => expect(meetingStart).toHaveBeenCalledWith({ systemSound: true, systemConfirmed: true, keepDays: 7 }));
+  });
+
+  it("cannot pick the computer's sound where this build has none, nor start during a dictation", async () => {
+    show({ ...ready, systemSound: false, dictating: true });
+    await screen.findByShadowText(t("meeting:system_unavailable"));
+    await screen.findByShadowText(t("meeting:dictating"));
+    expect(((await startButton()) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("shows the meeting being recorded, what went wrong, and stops it", async () => {
+    const meetingStop = vi.fn().mockResolvedValue(null);
+    const trouble = { code: "system_sound_none" };
+    show({ ...ready, recording: { ...now, trouble } }, [], { meetingStop });
+    await screen.findByShadowText(t("errors:system_sound_none"));
+    expect(screen.queryByShadowRole("button", { name: t("meeting:start") })).toBeNull();
+    fireEvent.click(screen.getByShadowRole("button", { name: t("meeting:stop") }));
+    await waitFor(() => expect(meetingStop).toHaveBeenCalled());
+  });
+
+  it("lists kept and erased meetings, warns before saving outside the vault, and deletes", async () => {
+    const meetingSaveWav = vi.fn().mockResolvedValue("/home/eu/Downloads/Reunião.wav");
+    const meetingDelete = vi.fn().mockResolvedValue(undefined);
+    const erased: Meeting = { ...kept, id: "m9", system_sound: false, kept: false, delete_after: null, seconds: 0 };
+    show(ready, [kept, erased], { meetingSaveWav, meetingDelete });
+    await screen.findByShadowText(t("meeting:list_title"));
+    const rows = screen.getAllByShadowRole("group");
+    const [first, second] = rows.filter((r) => r.getAttribute("aria-label"));
+    expect(within(first).getByShadowText(/42:05/)).toBeTruthy();
+    // An erased meeting has nothing to save.
+    expect(within(second).queryByShadowRole("button", { name: t("meeting:save") })).toBeNull();
+    within(second).getByShadowText(new RegExp(t("meeting:row_discarded")));
+    fireEvent.click(within(first).getByShadowRole("button", { name: t("meeting:save") }));
+    await screen.findByShadowText(t("meeting:save_warning"));
+    expect(meetingSaveWav).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByShadowRole("button", { name: t("meeting:save_confirm") }));
+    await waitFor(() => expect(meetingSaveWav).toHaveBeenCalledWith("m0", expect.stringMatching(/^Reunião \d{4}-\d{2}-\d{2} \d{2}h\d{2}$/)));
+    await screen.findByShadowText(t("meeting:saved", { path: "/home/eu/Downloads/Reunião.wav" }));
+    fireEvent.click(within(second).getByShadowRole("button", { name: t("meeting:delete") }));
+    await waitFor(() => expect(meetingDelete).toHaveBeenCalledWith("m9"));
+  });
+});
+
+describe("meeting clock", () => {
+  it("counts minutes, and hours past the first", () => {
+    expect(clock(0)).toBe("0:00");
+    expect(clock(65.9)).toBe("1:05");
+    expect(clock(3729)).toBe("1:02:09");
+  });
+});
+
+/** The hook on a page that shows the notice while a meeting is recorded. */
+function Page({ api }: { api: Api }) {
+  const m = useMeetingNow(api);
+  return m.now ? <MeetingBanner now={m.now} onOpen={() => {}} onStop={() => {}} /> : null;
+}
+
+describe("meeting notice", () => {
+  it("stays on screen with the time recorded until the meeting ends", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    vi.setSystemTime(now.startedAt + 65_000);
+    const meetingStatus = vi
+      .fn()
+      .mockResolvedValueOnce({ ...ready, recording: now })
+      .mockResolvedValue({ ...ready, recording: null });
+    render(<Page api={{ meetingStatus } as unknown as Api} />);
+    await act(async () => {});
+    expect(screen.getByShadowText(t("meeting:banner_both", { time: "1:05" }))).toBeTruthy();
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByShadowText(t("meeting:banner_both", { time: "1:06" }))).toBeTruthy();
+    // The next read finds the meeting ended (the vault was locked): the notice goes.
+    await act(async () => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(screen.queryByShadowRole("status", { name: t("meeting:banner_label") })).toBeNull();
+  });
+});

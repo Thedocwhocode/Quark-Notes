@@ -11,6 +11,16 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.10.13: grabar una reunión
+
+- **Grabar una reunión.** Un botón nuevo en la barra lateral, "Reunión", graba el micrófono y, si quieres, el sonido del ordenador (lo que dicen los demás en la llamada), cada uno en su canal, como las dos pistas de una grabadora de estudio. La transcripción en vivo, con quién dijo qué, llega en la próxima versión.
+- **Primero el consentimiento.** La primera vez, la ventana explica que grabar a otras personas exige, en muchos lugares, que lo sepan y estén de acuerdo (RGPD, LGPD y leyes locales), y solo deja grabar después de que lo leas. El sonido del ordenador pide una confirmación nueva en cada reunión: "avisé a las personas y están de acuerdo". Lo acordado queda registrado junto con la reunión.
+- **Un aviso que no desaparece.** Mientras graba, un distintivo rojo queda fijo arriba en la pantalla con el tiempo grabado y el botón "Detener", como la luz de "al aire" en la puerta de un estudio. Cerrar la bóveda también termina la grabación.
+- **El audio se borra por defecto.** Al detener, el sonido desaparece y solo queda el registro de que la reunión ocurrió. Si activas "Guardar el audio en la bóveda", queda cifrado en la bóveda y se borra solo 1, 7, 30 o 90 días después del fin de la reunión. Una reunión guardada se puede guardar como WAV en Descargas, después de un aviso de que esa copia queda fuera de la bóveda y sin cifrar.
+- **Límites.** Una reunión guarda como máximo 4 horas de sonido; el resto no se guarda y la ventana lo dice. Si algo falla a mitad (el disco, la bóveda), el distintivo lo muestra al momento. Una grabación interrumpida (la app se cerró a mitad) se termina cuando vuelves a abrir la ventana "Reunión", con el sonido que ya estaba guardado.
+
+La idea de grabar reuniones en el propio ordenador, con el sonido del micrófono y del sistema separados, viene de Meetily (MIT) y OpenWhispr (MIT); no se usó nada de su código. En un Mac, el sonido del ordenador necesita macOS 14.6 o más nuevo, y el sistema pide el permiso una vez. En Linux, viene de PulseAudio o PipeWire (con pipewire-pulse), que la app ahora prefiere también para el micrófono.
+
 ### v0.10.12: dictar desde cualquier lugar de la computadora
 
 - **Dictar desde cualquier lugar de la computadora.** La ventana "Voz" tiene un atajo de dictado, apagado al principio (Ctrl+Shift+Espacio, o ⌘⇧Espacio en un Mac, y se pueden cambiar las teclas). Pulsa una vez, habla y pulsa de nuevo para terminar, como el botón de un walkie-talkie. Con Quark Notes en primer plano, lo que dijiste se vuelve una nota nueva, con la fecha y la hora en el título, y se abre sola. En otra app (correo, navegador, editor de texto), el texto va al portapapeles y un aviso del sistema dice que lo pegues con Ctrl+V (⌘V en un Mac). La app nunca escribe dentro de otra app: lo pegas tú.

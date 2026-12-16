@@ -16,6 +16,8 @@ use qn_core::{KdfParams, PdfAdded};
 use qn_engine_client::EngineClient;
 use quark_notes_desktop::ask::BoardShape;
 use quark_notes_desktop::backend::{Backend, engine_path};
+use quark_notes_desktop::msg::Msg;
+use quark_notes_desktop::voice::{Capture, Microphone};
 
 /// The vault password of every test.
 pub const PW: &str = "pão de queijo às três da tarde";
@@ -253,4 +255,45 @@ pub fn lookup_failures() -> [(LookupProblem, &'static str); 4] {
         (LookupProblem::Busy, "reference_lookup_busy"),
         (LookupProblem::Unreadable, "reference_lookup_unreadable"),
     ]
+}
+
+/// `seconds` of a 440 Hz tone at `rate`, as someone talking.
+pub fn tone(seconds: f32, rate: u32) -> Vec<f32> {
+    let n = (seconds * rate as f32) as usize;
+    (0..n)
+        .map(|i| 0.3 * (2.0 * std::f32::consts::PI * 440.0 * i as f32 / rate as f32).sin())
+        .collect()
+}
+
+/// The sample rate of the recorded "microphones" of the voice and meeting tests.
+pub const RATE: u32 = 48_000;
+
+/// Plays a fixed recording into the belt, in 10 ms blocks, as a sound card
+/// would. The belt stays open until the capture is dropped.
+pub struct RecordedMic(pub Vec<f32>);
+
+struct RecordedCapture(#[allow(dead_code)] Sender<Vec<f32>>);
+
+impl Capture for RecordedCapture {
+    fn rate(&self) -> u32 {
+        RATE
+    }
+}
+
+impl Microphone for RecordedMic {
+    fn open(&self, belt: Sender<Vec<f32>>) -> Result<Box<dyn Capture>, Msg> {
+        for block in self.0.chunks(RATE as usize / 100) {
+            belt.send(block.to_vec()).map_err(Msg::internal)?;
+        }
+        Ok(Box::new(RecordedCapture(belt)))
+    }
+}
+
+/// A microphone that never opens, as when the computer has none.
+pub struct BrokenMic;
+
+impl Microphone for BrokenMic {
+    fn open(&self, _: Sender<Vec<f32>>) -> Result<Box<dyn Capture>, Msg> {
+        Err(Msg::new("mic_none"))
+    }
 }

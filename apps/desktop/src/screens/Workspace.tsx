@@ -58,6 +58,8 @@ import { RotateKeysDialog } from "../components/RotateKeysDialog";
 import { RelinkDialog, carryNotice } from "../components/RelinkDialog";
 import { SemanticDialog } from "../components/SemanticDialog";
 import { VoiceDialog } from "../components/VoiceDialog";
+import { MeetingDialog, clock } from "../components/MeetingDialog";
+import { MeetingBanner, useMeetingNow } from "../components/MeetingBanner";
 import { AskDialog } from "../components/AskDialog";
 import { TranslateDialog, doneNotice } from "../components/TranslateDialog";
 import { PlaygroundDialog } from "../components/PlaygroundDialog";
@@ -190,6 +192,9 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   const relinkOffered = useRef(false);
   const [semanticOpen, setSemanticOpen] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
+  const [meetingOpen, setMeetingOpen] = useState(false);
+  // The meeting being recorded, for the notice that stays on screen.
+  const meeting = useMeetingNow(api);
   const [askOpen, setAskOpen] = useState(false);
   // Bumped each time the assistant's window closes: a model may have been
   // chosen or removed there.
@@ -921,6 +926,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onSemantic={() => setSemanticOpen(true)}
         onAsk={() => setAskOpen(true)}
         onVoice={() => setVoiceOpen(true)}
+        onMeeting={() => setMeetingOpen(true)}
         sync={sync}
         inboxCount={shares.length + handovers.length}
         onSync={() => setSyncOpen(true)}
@@ -1212,6 +1218,27 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
       />
       <SemanticDialog open={semanticOpen} onClose={() => setSemanticOpen(false)} />
       <VoiceDialog open={voiceOpen} onClose={() => setVoiceOpen(false)} />
+      <MeetingDialog open={meetingOpen} onClose={() => setMeetingOpen(false)} onChanged={meeting.refresh} />
+      {meeting.now && (
+        <MeetingBanner
+          now={meeting.now}
+          onOpen={() => setMeetingOpen(true)}
+          // Stopped here, the notice says whether the sound was kept; a
+          // refused stop (sound not all kept) shows why.
+          onStop={() =>
+            void api.meetingStop().then(
+              (m) => {
+                setNotice(m?.kept ? t("meeting:stopped_kept", { time: clock(m.seconds) }) : t("meeting:stopped_discarded"));
+                meeting.refresh();
+              },
+              (e) => {
+                fail(e);
+                meeting.refresh();
+              },
+            )
+          }
+        />
+      )}
       <AskDialog
         open={askOpen}
         onClose={() => {

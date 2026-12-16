@@ -61,6 +61,7 @@ import forum from "@material-symbols/svg-400/outlined/forum.svg?raw";
 import functionIcon from "@material-symbols/svg-400/outlined/function.svg?raw";
 import gesture from "@material-symbols/svg-400/outlined/gesture.svg?raw";
 import gridOn from "@material-symbols/svg-400/outlined/grid_on.svg?raw";
+import groups from "@material-symbols/svg-400/outlined/groups.svg?raw";
 import horizontalRule from "@material-symbols/svg-400/outlined/horizontal_rule.svg?raw";
 import image from "@material-symbols/svg-400/outlined/image.svg?raw";
 import hub from "@material-symbols/svg-400/outlined/hub.svg?raw";
@@ -181,6 +182,7 @@ export const icons = {
   "function": functionIcon,
   "gesture": gesture,
   "grid_on": gridOn,
+  "groups": groups,
   "horizontal_rule": horizontalRule,
   "hub": hub,
   "image": image,
