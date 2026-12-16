@@ -38,6 +38,9 @@ pub struct CamPlus {
     /// When set, a voiceprint under way is given up before the model's
     /// next layer, see [`CamPlus::stop_on`].
     stop: Option<Stop>,
+    /// Whether the engine has already run once on silence in this thread,
+    /// see [`CamPlus::warm`].
+    warmed: bool,
 }
 
 /// The engine's error, in this crate's words.
@@ -67,6 +70,7 @@ impl CamPlus {
             plan,
             fbank: Fbank::new(),
             stop: None,
+            warmed: false,
         })
     }
 
@@ -83,11 +87,29 @@ impl CamPlus {
         self.stop.as_ref().is_some_and(Stop::is_set)
     }
 
+    /// Runs the model once on a stretch of silence before the first sound.
+    /// The engine keeps working areas per thread that only ever grow, and
+    /// growing one moves its contents and frees the old place without
+    /// erasing it. The model is planned for one fixed stretch, so every
+    /// area reaches its full size here, on zeros, and a later run on sound
+    /// writes only into areas that already exist. Like filling a new
+    /// notebook's pages with blank lines before writing secrets in it, so
+    /// no torn-out draft ever lands in the bin.
+    fn warm(&mut self) -> Result<()> {
+        if !self.warmed {
+            self.window(&silence(), true)?;
+            self.warmed = true;
+        }
+        Ok(())
+    }
+
     /// The voiceprint of one stretch of [`WINDOW`] frames, at length 1.
     /// Every tensor of the run (the features handed in, each layer's
     /// result and the voiceprint) is held until the run ends and then
-    /// wiped, see [`Held`].
-    fn window(&self, rows: &[f32]) -> Result<Option<Zeroizing<Vec<f32>>>> {
+    /// wiped, see [`Held`]. With `heed_stop` false the run goes on even
+    /// once the stop is set, which only the scrub on drop needs.
+    fn window(&self, rows: &[f32], heed_stop: bool) -> Result<Option<Zeroizing<Vec<f32>>>> {
+        let stopped = || heed_stop && self.stopped();
         let mut held = Held::default();
         let input: TValue = Tensor::from_shape(&[1, WINDOW, BANKS], rows)
             .map_err(model_error)?
@@ -96,7 +118,7 @@ impl CamPlus {
         let mut state = SimpleState::new(&self.plan).map_err(model_error)?;
         let out = state
             .run_plan_with_eval(tvec!(input), |ctx, op, node, inputs| {
-                if self.stopped() {
+                if stopped() {
                     return Err(TractError::msg("stopped"));
                 }
                 let made = eval(ctx, op, node, inputs)?;
@@ -104,7 +126,7 @@ impl CamPlus {
                 TractResult::Ok(made)
             })
             .map_err(|e| {
-                if self.stopped() {
+                if stopped() {
                     VoiceError::Stopped
                 } else {
                     model_error(e)
@@ -122,23 +144,51 @@ impl CamPlus {
     }
 }
 
+impl Drop for CamPlus {
+    /// Runs the model once more on silence, in the thread that used it (the
+    /// separator lives and dies in one thread), so the engine's per-thread
+    /// working areas, which outlive this value and are never erased, hold
+    /// sums of zeros instead of the last sound. Done even when the stop is
+    /// set, since that is when the vault is closing. A separator that never
+    /// ran has nothing to cover.
+    fn drop(&mut self) {
+        if self.warmed {
+            // Nothing to tell anyone if the scrub fails: the value is going.
+            let _ = self.window(&silence(), false);
+        }
+    }
+}
+
+/// One stretch of silence, the input of [`CamPlus::warm`] and of the scrub
+/// on drop.
+fn silence() -> Vec<f32> {
+    vec![0.0; WINDOW * BANKS]
+}
+
 /// The tensors one run of the model made from the sound. The engine frees
 /// each one as soon as no later layer needs it, without erasing it, so they
 /// are kept here until the run ends (also when it fails) and wiped then.
 /// Those still shared are the model's own weights, which hold no sound.
-/// The engine's reusable working space per thread is outside its reach
-/// (see the threat model, finding 11).
+/// The engine's working areas per thread are covered by the runs on
+/// silence, see [`CamPlus::warm`] and its drop.
 #[derive(Default)]
 struct Held(Vec<TValue>);
 
 impl Drop for Held {
     fn drop(&mut self) {
-        // One layer can hand on the very tensor it got, so a value may be
-        // here twice: the last copy dropped is the one that gets wiped.
-        while let Some(v) = self.0.pop() {
-            if v.is_exclusive() {
-                wipe(&mut v.into_tensor());
-            }
+        release(std::mem::take(&mut self.0), |mut t| wipe(&mut t));
+    }
+}
+
+/// Lets go of `values` one by one and hands `last` each tensor whose final
+/// copy is let go, once. One layer can hand on the very tensor it got, so a
+/// value may be listed twice: only its last copy counts. A tensor still
+/// shared with something outside the list (the model's weights) is never
+/// handed over.
+fn release(mut values: Vec<TValue>, mut last: impl FnMut(Tensor)) {
+    while let Some(v) = values.pop() {
+        if v.is_exclusive() {
+            last(v.into_tensor());
         }
     }
 }
@@ -181,15 +231,17 @@ impl Voiceprinter for CamPlus {
         if frames < MIN_FRAMES {
             return Ok(None);
         }
+        self.warm()?;
         if frames < WINDOW {
-            return self.window(&repeated(&rows));
+            return self.window(&repeated(&rows), true);
         }
         let mut sum: Option<Zeroizing<Vec<f32>>> = None;
         for start in starts(frames) {
             if self.stopped() {
                 return Err(VoiceError::Stopped);
             }
-            let Some(print) = self.window(&rows[start * BANKS..(start + WINDOW) * BANKS])? else {
+            let Some(print) = self.window(&rows[start * BANKS..(start + WINDOW) * BANKS], true)?
+            else {
                 continue;
             };
             match &mut sum {
@@ -249,6 +301,31 @@ mod tests {
         let mut words = tensor1(&["oi".to_owned()]);
         wipe(&mut words);
         assert_eq!(words.to_plain_array_view::<String>().unwrap()[[0]], "oi");
+    }
+
+    #[test]
+    fn a_held_tensor_is_handed_over_once_at_its_last_copy_and_a_shared_one_never() {
+        let sound: TValue = tensor1(&[0.5f32, -1.0]).into();
+        let words: TValue = tensor1(&["oi".to_owned()]).into();
+        let weights: TValue = tensor1(&[2.0f32]).into();
+        let outside = weights.clone();
+        let mut handed = Vec::new();
+        // The same sound twice, as when a layer hands on what it got.
+        release(vec![sound.clone(), words, sound, weights], |t| {
+            handed.push(t)
+        });
+        assert_eq!(handed.len(), 2);
+        assert!(handed.contains(&tensor1(&[0.5f32, -1.0])));
+        assert!(handed.contains(&tensor1(&["oi".to_owned()])));
+        // The weights were left whole for the model.
+        assert_eq!(*outside, tensor1(&[2.0f32]));
+    }
+
+    #[test]
+    fn the_silence_run_fills_exactly_one_stretch_with_zeros() {
+        let s = silence();
+        assert_eq!(s.len(), WINDOW * BANKS);
+        assert!(s.iter().all(|x| *x == 0.0));
     }
 
     #[test]

@@ -122,3 +122,26 @@ fn a_stop_gives_up_a_voiceprint_under_way_and_the_separator_still_works() {
     cam.stop_on(qn_voice::Stop::default());
     assert!(cam.voiceprint(cut(&pcm, 0.0, 2.0)).unwrap().is_some());
 }
+
+#[test]
+#[ignore = "needs the model files"]
+fn the_runs_on_silence_leave_every_voiceprint_as_it_was() {
+    let pcm = sample();
+    let (a, b) = (cut(&pcm, 0.0, 2.0), cut(&pcm, 7.0, 9.0));
+    // A fresh separator, first on A: its run on silence comes first.
+    let first = separator().voiceprint(a).unwrap().expect("long enough");
+    // Another one that read B first, in a thread whose working areas the
+    // first one's scrub on drop has just filled with sums of zeros.
+    let mut used = separator();
+    used.voiceprint(b).unwrap().expect("long enough");
+    let again = used.voiceprint(a).unwrap().expect("long enough");
+    assert_eq!(first.len(), again.len());
+    for (x, y) in first.iter().zip(again.iter()) {
+        assert!((x - y).abs() < 1e-6, "{x} != {y}");
+    }
+    // The scrub on drop runs even once the vault is closing.
+    let stop = qn_voice::Stop::default();
+    used.stop_on(stop.clone());
+    stop.set();
+    drop(used);
+}
