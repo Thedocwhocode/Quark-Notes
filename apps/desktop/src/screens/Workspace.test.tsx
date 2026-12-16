@@ -841,20 +841,33 @@ describe("a note the dictation shortcut made", () => {
 
 describe("a meeting's minutes", () => {
   const meeting = { ...keptMeeting, lines: 4 };
+  const LISTED = "Resumo da reunião criado: ele está em “Todas as notas”, fora das pastas.";
+
+  type Reads = { readNote: ReturnType<typeof vi.fn> };
+  /** What a test adds to the vault: more notes (`also`), the body every
+   * note reads as, other answers (`api`) and a step before the minutes. */
+  interface Setup {
+    also?: NoteSummary[];
+    body?: string;
+    api?: Partial<Api>;
+    before?: (reads: Reads) => Promise<void>;
+  }
 
   /** Starts the minutes of `meeting` from the window, lets `meanwhile` act
    * while the model writes, then lets the note "Agenda" come. */
-  async function summarizeWhile(meanwhile: (reads: { readNote: ReturnType<typeof vi.fn> }) => Promise<void>) {
+  async function summarizeWhile(meanwhile: (reads: Reads) => Promise<void>, setup: Setup = {}) {
+    const { also = [], body = "## Resumo" } = setup;
     let written = false;
     let finish: () => void = () => undefined;
-    const notes = vi.fn(() => Promise.resolve(written ? [made, note] : [note]));
+    const notes = vi.fn(() => Promise.resolve(written ? [made, note, ...also] : [note, ...also]));
     const readNote = vi.fn((id: string) =>
-      Promise.resolve({ note: id === "n2" ? made : note, body: "## Resumo", version: "v0" }),
+      Promise.resolve({ note: also.find((n) => n.id === id) ?? (id === "n2" ? made : note), body, version: "v0" }),
     );
     const api = fakeApi({
       ...unlocked,
       notes,
       readNote,
+      ...setup.api,
       meetingStatus: () => Promise.resolve(meetingReady),
       meetingList: () => Promise.resolve([meeting]),
       meetingSummarize: vi.fn(
@@ -869,6 +882,7 @@ describe("a meeting's minutes", () => {
     });
     render(<App api={api} />);
     await screen.findByShadowText("Pauta");
+    await setup.before?.({ readNote });
     fireEvent.click(await findLabelled("md-icon-button", "Reunião"));
     fireEvent.click(await screen.findByShadowRole("button", { name: "Resumir numa nota" }));
     await screen.findByShadowRole("button", { name: "Parar o resumo" });
@@ -890,8 +904,50 @@ describe("a meeting's minutes", () => {
       fireEvent.click(await screen.findByShadowText("Pauta"));
       await waitFor(() => expect(reads.readNote).toHaveBeenCalledWith("n1"));
     });
-    expect(await screen.findByShadowText("Resumo da reunião criado: ele está na lista de notas.")).toBeTruthy();
+    expect(await screen.findByShadowText(LISTED)).toBeTruthy();
     expect(await screen.findByShadowText("Agenda")).toBeTruthy();
+    expect(readNote).not.toHaveBeenCalledWith("n2");
+  });
+
+  it("stay listed when a link was pressed and the minutes came while the vault was asked where it leads", async () => {
+    const target = "0b5c6d7e-1111-4222-8333-944455556666";
+    const linked: NoteSummary = { ...note, id: target, title: "Método" };
+    let answer: () => void = () => undefined;
+    // The editor reads the link's title at once; only the question asked
+    // by the press waits for the test to answer it.
+    let hold = false;
+    const { readNote } = await summarizeWhile(
+      async () => {
+        fireEvent.click(within(await findDialog()).getByShadowRole("button", { name: "Fechar" }));
+        // The editor's link, not the preview's: the preview shows the same
+        // title once the vault has said where it leads.
+        const link = await waitFor(() => {
+          const found = screen.getAllByShadowRole("link", { name: "Método" }).find((l) => l.tagName === "SPAN");
+          if (!found) throw new Error("the editor shows no link to “Método” yet");
+          return found;
+        });
+        hold = true;
+        fireEvent.mouseDown(link);
+      },
+      {
+        also: [linked],
+        body: `# Pauta\nVer [[qn:${target}]]`,
+        api: {
+          // Where the link leads is answered only when the test says so.
+          noteLinkTitles: () =>
+            hold ? new Promise((ok) => (answer = () => ok([linked]))) : Promise.resolve([linked]),
+          render: () => Promise.resolve({ html: `<p>Ver [[qn:${target}]]</p>`, css: "", diagnostics: [] } as never),
+        },
+        // "Pauta" is open before the minutes start, so only the link moves.
+        before: async (reads) => {
+          fireEvent.click(await screen.findByShadowText("Pauta"));
+          await waitFor(() => expect(reads.readNote).toHaveBeenCalledWith("n1"));
+        },
+      },
+    );
+    expect(await screen.findByShadowText(LISTED)).toBeTruthy();
+    await act(async () => answer());
+    await waitFor(() => expect(readNote).toHaveBeenCalledWith(target));
     expect(readNote).not.toHaveBeenCalledWith("n2");
   });
 });

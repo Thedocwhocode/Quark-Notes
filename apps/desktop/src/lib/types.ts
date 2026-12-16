@@ -1318,6 +1318,14 @@ export interface Meeting {
   transcriptIncomplete: boolean;
 }
 
+/** When a meeting began on this device's calendar, for its minutes (phase 20, deliverable 7). */
+export interface MeetingBegan {
+  /** The day, "YYYY-MM-DD". */
+  day: string;
+  /** Milliseconds since that day's midnight. */
+  msOfDay: number;
+}
+
 /** Which channel a line came from: the microphone (the person) or the computer's sound (the others). */
 export type MeetingSource = 0 | 1;
 

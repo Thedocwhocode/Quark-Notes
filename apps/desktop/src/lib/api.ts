@@ -121,6 +121,7 @@ import type {
   VoiceLanguage,
   VoiceShortcut,
   Meeting,
+  MeetingBegan,
   MeetingNow,
   MeetingStart,
   MeetingStatus,
@@ -555,8 +556,8 @@ export const api = {
   /** A meeting's transcript so far and the names given to its speakers (deliverable 6). */
   meetingTranscript: (id: string) => invoke<MeetingTranscript>("meeting_transcript", { id }),
   /** Has the local model write the minutes of ended meeting `id` into a new note titled `title`; `job` tags it, and askCancel(job) stops it. */
-  meetingSummarize: (id: string, title: string, locale: string, job?: number) =>
-    invoke<NoteSummary>("meeting_summarize", { id, title, locale, job: job ?? null }),
+  meetingSummarize: (id: string, title: string, locale: string, began: MeetingBegan, job?: number) =>
+    invoke<NoteSummary>("meeting_summarize", { id, title, locale, day: began.day, msOfDay: began.msOfDay, job: job ?? null }),
   /** Names one voice: a channel as a whole (speaker 0) or a voice told apart
    *  on the computer's sound; a blank name takes it away. */
   meetingSpeakerName: (id: string, source: MeetingSource, speaker: number, name: string) =>

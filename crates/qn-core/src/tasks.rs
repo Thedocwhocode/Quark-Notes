@@ -745,7 +745,9 @@ impl Workspace {
     /// [`qn_planner::checklist`]) into tasks linked to note `note`, at the
     /// end of the list, each line read like a quick-entry line (so
     /// "- [ ] Ler até sexta" gets its day). `text` is the note as the
-    /// editor shows it, or an "Assistente" task list made from it.
+    /// editor shows it, or an "Assistente" task list made from it. A box
+    /// that ends with the stamp of a meeting's minutes reads its dates from
+    /// the meeting's day ([`qn_planner::checklist::said_on`]).
     ///
     /// A box whose title the note already has as a task (open or done; one
     /// in the trash does not count) is skipped, so pressing the button
@@ -769,7 +771,15 @@ impl Workspace {
         let mut fresh = Vec::new();
         let (mut skipped, mut over) = (0, 0);
         for item in &items {
-            let mut task = Task::from_quick(new_id(), quick::parse(item, today, lang));
+            // A box from a meeting's minutes counts its dates from the
+            // meeting's day; a repetition still starts from today, so it
+            // does not begin in the past.
+            let said = qn_planner::checklist::said_on(item);
+            let mut quick = quick::parse(item, said.unwrap_or(today), lang);
+            if said.is_some() && quick.repeat.is_some() {
+                quick = quick::parse(item, today, lang);
+            }
+            let mut task = Task::from_quick(new_id(), quick);
             task.link = Some(note.to_owned());
             // A box with no title of its own (only a date, say) or one too
             // long to keep is left out rather than failing the whole page.

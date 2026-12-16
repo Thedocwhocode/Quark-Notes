@@ -40,7 +40,8 @@ const LINE_CHARS: usize = 1000;
 /// The most characters of a speaker's name put before a line.
 const WHO_CHARS: usize = 80;
 /// The bytes one item of the minutes adds besides its text: the box, the
-/// time (`«· 1:02:34»`) and the line end, with room to spare.
+/// time and day (`«· 1:02:34 · 2026-12-15»`) and the line end, with room
+/// to spare.
 const ITEM_EXTRA: usize = 40;
 /// The bytes of the minutes' fixed words (headings, rule, notes and
 /// footer) in any language, with room to spare.
@@ -95,6 +96,28 @@ pub struct Item {
 impl Drop for Item {
     fn drop(&mut self) {
         zeroize::Zeroize::zeroize(&mut self.text);
+    }
+}
+
+/// A day in milliseconds.
+const DAY_MS: u64 = 86_400_000;
+
+/// When the meeting began, on the person's own calendar: the day, and how
+/// far into it (in milliseconds from midnight). A task's box carries the
+/// day it was said, so a date said in it ("amanhã") counts from the
+/// meeting and not from the day the box becomes a task.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Began {
+    pub day: qn_core::planner::Date,
+    pub ms_of_day: u64,
+}
+
+impl Began {
+    /// The day of the moment `at_ms` of the meeting (a meeting that runs
+    /// past midnight says the later things on the next day).
+    fn day_at(self, at_ms: u64) -> qn_core::planner::Date {
+        let days = self.ms_of_day.saturating_add(at_ms) / DAY_MS;
+        self.day.add_days(i64::try_from(days).unwrap_or(0))
     }
 }
 
@@ -160,12 +183,17 @@ impl Minutes {
     /// becomes a clock time or a due date of the task (a date the person
     /// said, like "amanhã" or "sexta", still does: the separator sits
     /// inside the guillemets, since a word after a bare weekday would
-    /// make the planner read it as no date). A guillemet inside an item becomes
-    /// a plain quote, so it cannot pair with the time's.
+    /// make the planner read it as no date). A task also carries the day
+    /// it was said (`«· 12:34 · 2026-12-15»`, from `began`), and the
+    /// planner counts its dates from that day
+    /// ([`qn_core::planner::checklist::said_on`]): the "amanhã" of a
+    /// Monday meeting is Tuesday even when the box is turned into a task on
+    /// Wednesday. A guillemet inside an item becomes a plain quote, so it
+    /// cannot pair with the time's.
     ///
     /// The text is written into one buffer sized for all of it from the
     /// start, so it never moves in memory and wipes itself whole.
-    pub fn markdown(&self, locale: &str, title: &str) -> Zeroizing<String> {
+    pub fn markdown(&self, locale: &str, title: &str, began: Began) -> Zeroizing<String> {
         let target = Target::parse(locale).unwrap_or(Target::En);
         let words = Words::of(target);
         let title = title.trim();
@@ -200,7 +228,12 @@ impl Minutes {
                     c => c,
                 });
                 escape_into(&mut out, plain);
-                let _ = writeln!(out, " «· {}»", stamp(item.at_ms));
+                if boxed {
+                    let day = began.day_at(item.at_ms);
+                    let _ = writeln!(out, " «· {} · {day}»", stamp(item.at_ms));
+                } else {
+                    let _ = writeln!(out, " «· {}»", stamp(item.at_ms));
+                }
             }
         }
         out.push_str("\n---\n\n");
@@ -533,6 +566,14 @@ fn item(line: &str, times: &HashMap<String, u64>) -> Option<std::result::Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A meeting that began on December 15, 2026, at `hour` o'clock.
+    fn began(hour: u64) -> Began {
+        Began {
+            day: qn_core::planner::Date::from_ymd(2026, 12, 15).unwrap(),
+            ms_of_day: hour * 3_600_000,
+        }
+    }
     use crate::test_support::Replies;
 
     fn said(at_s: u64, who: &'static str, text: &'static str) -> Said<'static> {
@@ -792,20 +833,22 @@ mod tests {
             read_ms: 7_200_000,
             gaps: false,
         };
-        let md = m.markdown("pt-BR", "Reunião de 16 de dez.");
+        let md = m.markdown("pt-BR", "Reunião de 16 de dez.", began(10));
         assert!(!md.contains("sem transcrição"));
         assert!(md.starts_with("# Reunião de 16 de dez.\n"));
         assert!(md.contains("## Resumo\n\n- Cronograma \\*final\\* «· 00:05»\n"));
         assert!(!md.contains("## Decisões"));
-        assert!(md.contains("## Tarefas\n\n- [ ] Bia envia o relatório «· 1:02:05»\n"));
+        assert!(
+            md.contains("## Tarefas\n\n- [ ] Bia envia o relatório «· 1:02:05 · 2026-12-15»\n")
+        );
         assert!(md.contains("o modelo leu só até 2:00:00"));
         assert!(md.contains("Escrito pelo modelo local"));
-        let en = m.markdown("en", "Meeting");
+        let en = m.markdown("en", "Meeting", began(10));
         assert!(en.contains("## Summary") && en.contains("Written by the local model"));
         // A transcript that lost lines says so in the note.
         let gaps = Minutes { gaps: true, ..m };
         assert!(
-            gaps.markdown("pt-BR", "R")
+            gaps.markdown("pt-BR", "R", began(10))
                 .contains("Partes da reunião ficaram sem transcrição")
         );
     }
@@ -813,6 +856,8 @@ mod tests {
     #[test]
     fn a_task_box_gets_no_date_or_time_from_the_meeting_moment() {
         use qn_core::planner::{Date, Lang, checklist, quick};
+        // The meeting began on Tuesday, December 15, at 23:00, so what was
+        // said past its first hour was said on Wednesday.
         let m = Minutes {
             tasks: vec![
                 Item {
@@ -830,30 +875,36 @@ mod tests {
             ],
             ..Minutes::default()
         };
-        let md = m.markdown("pt-BR", "R");
+        let md = m.markdown("pt-BR", "R", began(23));
         assert!(
-            md.contains("- [ ] Caio revisa \"o anexo\" amanhã «· 1:02:34»\n"),
+            md.contains("- [ ] Caio revisa \"o anexo\" amanhã «· 1:02:34 · 2026-12-16»\n"),
             "{}",
             md.as_str()
         );
-        let today = Date::from_ymd(2026, 12, 16).unwrap();
+        // Turned into tasks days later, as the note does: each box counts
+        // from the day it was said.
+        let later = Date::from_ymd(2026, 12, 21).unwrap();
         let boxes = checklist::open_items(&md);
         let read: Vec<_> = boxes
             .iter()
-            .map(|b| quick::parse(b, today, Lang::Pt))
+            .map(|b| quick::parse(b, checklist::said_on(b).unwrap_or(later), Lang::Pt))
             .map(|q| (q.title, q.due, q.at))
             .collect();
         assert_eq!(
             read,
             [
-                ("Bia envia o relatório · 01:14".to_owned(), None, None),
                 (
-                    "Caio revisa o anexo · 1:02:34".to_owned(),
+                    "Bia envia o relatório · 01:14 · 2026-12-15".to_owned(),
+                    None,
+                    None
+                ),
+                (
+                    "Caio revisa o anexo · 1:02:34 · 2026-12-16".to_owned(),
                     Date::from_ymd(2026, 12, 17),
                     None
                 ),
                 (
-                    "Dani envia · 00:05".to_owned(),
+                    "Dani envia · 00:05 · 2026-12-15".to_owned(),
                     Date::from_ymd(2026, 12, 18),
                     None
                 ),

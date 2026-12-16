@@ -63,5 +63,5 @@
   "minutes_running": "本机模型正在阅读转写并撰写总结……",
   "minutes_title": "{{date}} 的会议",
   "minutes_made": "会议总结已创建：已打开该笔记。",
-  "minutes_made_listed": "会议总结已创建：它在笔记列表中。"
+  "minutes_made_listed": "会议总结已创建：它在“全部笔记”中，不在任何文件夹里。"
 }

@@ -1072,10 +1072,15 @@ async fn meeting_summarize(
     id: String,
     title: String,
     locale: String,
+    day: String,
+    ms_of_day: u64,
     job: Option<u64>,
 ) -> CmdResult<NoteSummary> {
     // `job` is the window's tag for this one, so its stop reaches nothing else.
-    blocking(&b, move |b| b.meeting_summarize(&id, &title, &locale, job)).await
+    blocking(&b, move |b| {
+        b.meeting_summarize(&id, &title, &locale, (&day, ms_of_day), job)
+    })
+    .await
 }
 /// The assistant's conversations, most recent first.
 #[tauri::command]

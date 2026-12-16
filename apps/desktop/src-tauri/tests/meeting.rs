@@ -831,6 +831,9 @@ fn cloud_never_asked(b: &Backend) -> Arc<std::sync::atomic::AtomicUsize> {
     built
 }
 
+/// A meeting begun at noon on December 15, 2026, as the window says it.
+const AT_NOON: (&str, u64) = ("2026-12-15", 12 * 3_600_000);
+
 #[test]
 fn the_minutes_are_written_by_the_model_on_this_computer_into_a_new_note() {
     let tmp = tempfile::tempdir().unwrap();
@@ -852,7 +855,7 @@ fn the_minutes_are_written_by_the_model_on_this_computer_into_a_new_note() {
     b.use_llm(Arc::new(llm));
 
     let made = b
-        .meeting_summarize(&m.id, "Reunião de teste", "pt-BR", None)
+        .meeting_summarize(&m.id, "Reunião de teste", "pt-BR", AT_NOON, None)
         .unwrap();
     assert_eq!(
         made.folder_id, None,
@@ -866,7 +869,7 @@ fn the_minutes_are_written_by_the_model_on_this_computer_into_a_new_note() {
     );
     assert!(
         body.contains(&format!(
-            "## Tarefas\n\n- [ ] Ana envia o relatório «· {second}»\n"
+            "## Tarefas\n\n- [ ] Ana envia o relatório «· {second} · 2026-12-15»\n"
         )),
         "{body}"
     );
@@ -891,7 +894,8 @@ fn the_minutes_are_written_by_the_model_on_this_computer_into_a_new_note() {
 
     // A name the person gave the microphone is the one the model reads.
     b.meeting_speaker_name(&m.id, 0, 0, "Ana").unwrap();
-    b.meeting_summarize(&m.id, "De novo", "en", None).unwrap();
+    b.meeting_summarize(&m.id, "De novo", "en", AT_NOON, None)
+        .unwrap();
     let (_, user) = seen.lock().unwrap().clone().unwrap();
     assert!(user.contains("Ana: palavra1"), "{user}");
 }
@@ -902,7 +906,7 @@ fn no_minutes_while_recording_without_a_transcript_or_with_nothing_found() {
     let b = ready(tmp.path());
     b.use_llm(Arc::new(qn_ask::ScriptedLlm::new("NONE")));
     let code = |id: &str| {
-        b.meeting_summarize(id, "Reunião", "pt-BR", None)
+        b.meeting_summarize(id, "Reunião", "pt-BR", AT_NOON, None)
             .unwrap_err()
             .code
     };
@@ -930,9 +934,23 @@ fn no_minutes_while_recording_without_a_transcript_or_with_nothing_found() {
 
     // What the window hands in is checked before the model is asked.
     let bad = b
-        .meeting_summarize(&m.id, "Reunião", "xx", None)
+        .meeting_summarize(&m.id, "Reunião", "xx", AT_NOON, None)
         .unwrap_err();
     assert_eq!(bad.code, "invalid_input");
-    let bad = b.meeting_summarize(&m.id, "  ", "en", None).unwrap_err();
+    let bad = b
+        .meeting_summarize(&m.id, "  ", "en", AT_NOON, None)
+        .unwrap_err();
     assert_eq!(bad.code, "invalid_input");
+    // The day the meeting began has to be a real day, and the time into
+    // it no longer than a day.
+    for began in [
+        ("15/12/2026", 0),
+        ("2026-02-30", 0),
+        ("2026-12-15", 25 * 3_600_000),
+    ] {
+        let bad = b
+            .meeting_summarize(&m.id, "Reunião", "en", began, None)
+            .unwrap_err();
+        assert_eq!(bad.code, "invalid_input", "{began:?}");
+    }
 }

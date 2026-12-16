@@ -1984,6 +1984,9 @@ const DRAFT_BYTES: usize = 20_000;
 /// The longest title the window may give the minutes of a meeting, in
 /// characters: a date and a few words, never a note's worth.
 const MINUTES_TITLE_CHARS: usize = 200;
+/// The longest local day, in milliseconds: 25 hours, on the day the clock
+/// goes back an hour.
+const MAX_DAY_MS: u64 = 25 * 3_600_000;
 
 impl Backend {
     /// "Assistente": the note `id` read by the local model with one of the
@@ -2069,7 +2072,9 @@ impl Backend {
     /// and tasks, each with the moment it was said) written by the model on
     /// this computer, never the cloud, into a new text note at the top of
     /// the vault, which is returned. `title` is the note's title as the
-    /// window wrote it in its language, `locale`; `tag` lets the window stop
+    /// window wrote it in its language, `locale`; `day` ("YYYY-MM-DD") and
+    /// `ms_of_day` say when the meeting began on the person's calendar, so
+    /// each task carries the day it was said; `tag` lets the window stop
     /// it with [`Backend::ask_cancel_job`]. Shares the model with the other
     /// jobs, one at a time.
     pub fn meeting_summarize(
@@ -2077,6 +2082,7 @@ impl Backend {
         id: &str,
         title: &str,
         locale: &str,
+        (day, ms_of_day): (&str, u64),
         tag: Option<u64>,
     ) -> CmdResult<NoteSummary> {
         if !crate::locale::LOCALES.contains(&locale) {
@@ -2086,8 +2092,13 @@ impl Backend {
         if title.is_empty() || title.chars().count() > MINUTES_TITLE_CHARS || title.contains('\n') {
             return Err(Msg::new("invalid_input").with("detail", "title"));
         }
+        // A local day runs at most 25 hours (the day the clock goes back).
+        let began = match day.parse() {
+            Ok(day) if ms_of_day < MAX_DAY_MS => qn_ask::minutes::Began { day, ms_of_day },
+            _ => return Err(Msg::new("invalid_input").with("detail", "began")),
+        };
         let (cancelled, session) = self.admit_job(Job::Writing, tag)?;
-        let result = self.minutes_in(id, title, locale, &cancelled, session);
+        let result = self.minutes_in(id, title, locale, began, &cancelled, session);
         drop(self.release_job());
         result
     }
@@ -2100,6 +2111,7 @@ impl Backend {
         id: &str,
         title: &str,
         locale: &str,
+        began: qn_ask::minutes::Began,
         cancelled: &AtomicBool,
         session: u64,
     ) -> CmdResult<NoteSummary> {
@@ -2151,7 +2163,7 @@ impl Backend {
             return Err(Msg::new("minutes_nothing"));
         }
         minutes.gaps = meeting.transcript_incomplete;
-        let body = minutes.markdown(locale, title);
+        let body = minutes.markdown(locale, title, began);
         let made = {
             let mut guard = self.lock_ws();
             let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;

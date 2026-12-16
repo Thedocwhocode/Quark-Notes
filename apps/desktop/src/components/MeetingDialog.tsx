@@ -18,7 +18,8 @@ import { isCancelled, useModelJob } from "../lib/modelJob";
 import { useApi } from "../lib/context";
 import { usePolledStatus } from "../lib/polledStatus";
 import { showMessage, useT, type Locale } from "../i18n";
-import type { Meeting, MeetingStatus, NoteSummary } from "../lib/types";
+import type { Meeting, MeetingBegan, MeetingStatus, NoteSummary } from "../lib/types";
+import { todayIso } from "../lib/tasks";
 import { clock } from "../lib/clock";
 import { useAlive } from "../lib/alive";
 import { MeetingTranscriptView } from "./MeetingTranscript";
@@ -37,6 +38,17 @@ function stamp(ms: number): string {
   const d = new Date(ms);
   const two = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}h${two(d.getMinutes())}`;
+}
+
+/**
+ * When a meeting began on this device's calendar: the day ("YYYY-MM-DD")
+ * and the milliseconds since that day's midnight. The minutes write each
+ * task with the day it was said, so "amanhã" counts from the meeting.
+ */
+function meetingBegan(startedAt: number): MeetingBegan {
+  const at = new Date(startedAt);
+  const midnight = new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
+  return { day: todayIso(at), msOfDay: startedAt - midnight };
 }
 
 /**
@@ -67,7 +79,13 @@ function useMinutes(
     setRunning(true);
     setError(null);
     try {
-      const made = await api.meetingSummarize(meeting.id, t("meeting:minutes_title", { date: title }), locale, tag);
+      const made = await api.meetingSummarize(
+        meeting.id,
+        t("meeting:minutes_title", { date: title }),
+        locale,
+        meetingBegan(meeting.startedAt),
+        tag,
+      );
       job.end();
       if (owner.current) handOver(made);
     } catch (e) {

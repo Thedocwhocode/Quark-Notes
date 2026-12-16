@@ -17,6 +17,7 @@ import { MeetingBanner, useMeetingNow } from "./MeetingBanner";
 import { MeetingDialog } from "./MeetingDialog";
 import { mergeLines, voicesOf } from "./MeetingTranscript";
 import { clock } from "../lib/clock";
+import { parseIso } from "../lib/tasks";
 
 /** Lets every save already queued go out: one full turn of the event loop. */
 async function settle(): Promise<void> {
@@ -442,10 +443,13 @@ describe("meeting minutes", () => {
     show(ready, [transcribedMeeting], { meetingSummarize }, () => {}, () => onNoteMade);
     fireEvent.click(await screen.findByShadowRole("button", { name: t("meeting:minutes_make") }));
     await waitFor(() => expect(onNoteMade).toHaveBeenCalledWith(made));
-    const [id, title, locale, tag] = meetingSummarize.mock.calls[0];
+    const [id, title, locale, began, tag] = meetingSummarize.mock.calls[0];
     expect(id).toBe("m0");
     expect(title).toMatch(new RegExp(`^${t("meeting:minutes_title", { date: "" }).replace(/\s+$/, "")}`));
     expect(typeof locale).toBe("string");
+    // The day the meeting began on this device, and how far into it.
+    expect(parseIso(began.day).getTime() + began.msOfDay).toBe(transcribedMeeting.startedAt);
+    expect(began.msOfDay).toBeLessThan(25 * 3_600_000);
     expect(typeof tag).toBe("number");
   });
 
@@ -476,7 +480,7 @@ describe("meeting minutes", () => {
     const { meetingSummarize, askCancel, onNoteMade, settle } = await startMinutes();
     screen.getByShadowText(t("meeting:minutes_running"));
     fireEvent.click(await screen.findByShadowRole("button", { name: t("meeting:minutes_stop") }));
-    expect(askCancel).toHaveBeenCalledWith(meetingSummarize.mock.calls[0][3]);
+    expect(askCancel).toHaveBeenCalledWith(meetingSummarize.mock.calls[0][4]);
     await act(async () => settle().fail({ code: "question_cancelled", params: {} }));
     await screen.findByShadowRole("button", { name: t("meeting:minutes_make") });
     expect(screen.queryByShadowRole("alert")).toBeNull();
@@ -488,7 +492,7 @@ describe("meeting minutes", () => {
     // The window closes while the note is being written; the note is made all the same.
     close();
     expect(screen.queryByShadowRole("button", { name: t("meeting:minutes_stop") })).toBeNull();
-    expect(askCancel).toHaveBeenCalledWith(meetingSummarize.mock.calls[0][3]);
+    expect(askCancel).toHaveBeenCalledWith(meetingSummarize.mock.calls[0][4]);
     await act(async () => settle().done(made));
     expect(onNoteMade).toHaveBeenCalledWith(made);
   });

@@ -66,5 +66,5 @@
   "minutes_running": "This computer's model is reading the transcript and writing the summary…",
   "minutes_title": "Meeting of {{date}}",
   "minutes_made": "Meeting summary created: I opened the note.",
-  "minutes_made_listed": "Meeting summary created: it is in the notes list."
+  "minutes_made_listed": "Meeting summary created: it is in “All notes”, outside any folder."
 }
