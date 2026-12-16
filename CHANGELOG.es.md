@@ -11,6 +11,16 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.10.15: cada voz del otro lado con su número
+
+- **Cada voz del otro lado con su número.** En una reunión con el sonido del ordenador y la transcripción activados, la app ahora distingue a las personas que hablan al otro lado de la llamada y las numera en el orden en que aparecen: "Otro 1", "Otro 2", hasta ocho. Como un anfitrión que todavía no sabe el nombre de nadie, pero reconoce la voz que oyó hace un minuto. Cada número tiene un campo para que le pongas el nombre ("Dr. Rui", "Bia"); la app nunca adivina quién es quién. El micrófono sigues siendo tú.
+- **El separador de voces es opcional y queda en tu ordenador.** Se descarga en "Voz", en el nuevo elemento "Separar voces en las reuniones" (28 MB), y se puede borrar ahí mismo. Sin él, todo funciona como antes: el sonido del ordenador aparece como "Los demás". La ventana "Reunión" dice, antes de empezar, si las voces se van a separar.
+- **No se guarda ninguna huella de voz.** Para reconocer una voz, la app toma de ella una especie de huella del sonido, que queda solo en la memoria durante la reunión y se borra al final; en la bóveda quedan solo el número de quién habló en cada línea y los nombres que diste.
+- **El separador trabaja en un programa aparte.** Las cuentas sobre el sonido del ordenador se hacen en una copia de la app que existe solo durante la reunión, como un guante desechable: cuando la reunión termina, o se cierra la bóveda, esa copia se cierra entera, y el sistema limpia su memoria antes de dársela a cualquier otro programa.
+- **Las intervenciones cortas quedan sin número.** Una intervención de menos de un segundo y medio no tiene sonido suficiente para reconocer la voz con seguridad, así que aparece como "Los demás" en vez de arriesgar el número equivocado.
+- **Si el separador falla, la reunión sigue.** Si el separador no carga (un archivo dañado, por ejemplo), la ventana y el distintivo de grabación lo avisan, las intervenciones del sonido del ordenador quedan como "Los demás" y la grabación y la transcripción siguen con normalidad. También se cierra el separador que se atasca (no está listo en 10 segundos o tarda más de 5 segundos en responder sobre una intervención), para que no retenga la transcripción del micrófono, y en Linux solo recibe sonido si el sistema cierra su memoria a otros programas.
+- **Una bóveda abierta por una versión más nueva queda intacta.** Si vuelves a una versión anterior de la app después de abrir la bóveda en una más nueva, esta versión (y las siguientes) avisa que hay que actualizar y no toca la bóveda, en vez de leerla con reglas antiguas y borrar lo que no conoce (como el nombre de cada voz).
+
 ### v0.10.14: la reunión escrita mientras ocurre
 
 - **La reunión escrita mientras ocurre.** En la ventana "Reunión", el nuevo interruptor "Escribir lo que se dice" hace que el modelo de voz (el mismo del dictado, en tu ordenador) escriba cada intervención unos segundos después de que termine. El texto aparece en la ventana con la hora y quién habló, como los subtítulos de una película que llegan justo después de la escena.

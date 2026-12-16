@@ -12,6 +12,8 @@
   "delete": "Apagar",
   "downloading": "Baixando: {{done}} de {{total}}",
   "download_label": "Download do modelo {{model}}",
+  "voices_label": "Separar vozes nas reuniões",
+  "voices_note": "Distingue quem fala no som do computador; roda neste computador e não guarda impressões de voz",
   "intro": "Dite notas pelo microfone ou transcreva um arquivo de áudio. O Whisper roda neste computador: o som não sai daqui e não é gravado em lugar nenhum.",
   "choose_model": "Escolha um modelo para baixar uma vez. O equilibrado serve para quase todo mundo.",
   "language_label": "Idioma da fala",

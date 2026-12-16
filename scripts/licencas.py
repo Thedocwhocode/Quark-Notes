@@ -55,7 +55,8 @@ STRONG = {"GPL-2.0-only", "GPL-2.0-or-later", "GPL-3.0-only", "GPL-3.0-or-later"
           "AGPL-3.0-only", "AGPL-3.0-or-later"}
 
 # Modelos que o app baixa, com a licença lida no cartão do repositório no
-# Hugging Face. Um repositório novo num model.rs faz o --check falhar até
+# Hugging Face (ou na versão publicada no GitHub). Um repositório novo num
+# model.rs faz o --check falhar até
 # entrar aqui, revisado.
 MODELS = {
     "Qwen/Qwen3-1.7B-GGUF": ("Apache-2.0", "Pergunte às notas, tradução e assistente (Mínimo)"),
@@ -72,6 +73,10 @@ MODELS = {
     "intfloat/multilingual-e5-small": ("MIT", "Busca semântica (Compatível, e5-small)"),
     "ggerganov/whisper.cpp": ("MIT", "Ditado e transcrição (Whisper)"),
     "ggml-org/whisper-vad": ("MIT", "Detecção de voz antes da transcrição (Silero)"),
+    # Not on Hugging Face (blocked here): sherpa-onnx's GitHub release of
+    # 3D-Speaker's CAM++ (both Apache-2.0, read on 2026-12-16 in the
+    # release and in 3D-Speaker's LICENSE; no access terms).
+    "k2-fsa/sherpa-onnx": ("Apache-2.0", "Separar vozes nas reuniões (CAM++ do 3D-Speaker, versão publicada no GitHub)"),
 }
 MODEL_FILES = ["crates/qn-ask/src/model.rs", "crates/qn-semantic/src/model.rs",
                "crates/qn-voice/src/model.rs"]
@@ -238,9 +243,10 @@ def render() -> tuple[str, list[str]]:
         "## Modelos que o app baixa",
         "",
         "Nenhum modelo vem no instalador: cada um é baixado só quando você escolhe, de um",
-        "commit fixado, e conferido pelo SHA-256 antes de ser usado.",
+        "commit fixado no Hugging Face ou de uma versão publicada no GitHub, e conferido",
+        "pelo SHA-256 antes de ser usado.",
         "",
-        "| Repositório no Hugging Face | Licença | Para quê |",
+        "| Repositório | Licença | Para quê |",
         "|---|---|---|",
     ]
     for repo, (lic, use) in sorted(MODELS.items()):

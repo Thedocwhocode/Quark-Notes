@@ -98,6 +98,7 @@ pub fn user_error(e: CoreError) -> Msg {
         CoreError::NoVault => Msg::new("no_vault"),
         CoreError::VaultExists => Msg::new("vault_exists"),
         CoreError::StaleVault => Msg::new("stale_vault"),
+        CoreError::Store(qn_core::StoreError::NewerVault { .. }) => Msg::new("newer_vault"),
         CoreError::NotFound(what) => Msg::new("not_found").with("detail", what),
         CoreError::Invalid(why) => Msg::new("invalid_input").with("detail", why),
         CoreError::ReadOnly(_) => Msg::new("read_only"),
@@ -2004,6 +2005,17 @@ mod tests {
     #[test]
     fn a_chapter_left_in_the_folder_is_named_with_its_cause() {
         chapter_left_says(false, "chapter_left");
+    }
+
+    /// A vault a newer app opened is named so (update the app), not shown
+    /// as a database error.
+    #[test]
+    fn a_vault_from_a_newer_app_says_to_update() {
+        let m = user_error(CoreError::Store(qn_core::StoreError::NewerVault {
+            found: 99,
+            known: 23,
+        }));
+        assert_eq!(m.code, "newer_vault");
     }
 
     #[test]

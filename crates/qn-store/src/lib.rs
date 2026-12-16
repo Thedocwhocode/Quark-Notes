@@ -32,6 +32,12 @@ pub enum StoreError {
     Invalid(String),
     #[error("file error: {0}")]
     Io(#[from] std::io::Error),
+    /// The vault is at a schema version past the last one this app knows:
+    /// a newer version of the app opened it (see `schema::migrate`).
+    #[error(
+        "the vault was opened by a newer Quark Notes (schema {found}, this one knows up to {known})"
+    )]
+    NewerVault { found: i64, known: usize },
 }
 
 pub type Result<T> = std::result::Result<T, StoreError>;
@@ -246,12 +252,14 @@ pub struct MeetingRow {
     pub transcript_missing: bool,
 }
 
-/// A line of a meeting's transcript: who spoke (the source), when, in
-/// milliseconds from the start, and what was said. The text wipes itself
-/// when the row is dropped.
+/// A line of a meeting's transcript: who spoke (the source, and which of
+/// the voices told apart on it), when, in milliseconds from the start, and
+/// what was said. The text wipes itself when the row is dropped.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MeetingLineRow {
     pub source: u8,
+    /// 0 for the source as a whole; from 1, a voice told apart on it.
+    pub speaker: u8,
     pub start_ms: u64,
     pub end_ms: u64,
     pub text: String,
@@ -263,12 +271,14 @@ impl Drop for MeetingLineRow {
     }
 }
 
-/// The name the person gave the speaker of one source of a meeting. The
-/// name wipes itself when the row is dropped, so a read that fails
-/// halfway leaves none of the names it had read behind.
+/// The name the person gave one speaker of a meeting: a source as a whole
+/// (speaker 0) or a voice told apart on it. The name wipes itself when the
+/// row is dropped, so a read that fails halfway leaves none of the names
+/// it had read behind.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MeetingSpeakerRow {
     pub source: u8,
+    pub speaker: u8,
     pub name: String,
 }
 
@@ -2948,13 +2958,14 @@ impl Store {
                 return Ok(false);
             }
             let mut st = db.conn.prepare_cached(
-                "INSERT INTO meeting_lines (meeting_id, source, start_ms, end_ms, text)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT INTO meeting_lines (meeting_id, source, speaker, start_ms, end_ms, text)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             )?;
             for l in lines {
                 st.execute(params![
                     id,
                     l.source,
+                    l.speaker,
                     l.start_ms as i64,
                     l.end_ms as i64,
                     l.text
@@ -2998,26 +3009,29 @@ impl Store {
     /// microphone first when two lines start together.
     pub fn meeting_lines(&self, id: &str) -> Result<Vec<MeetingLineRow>> {
         let mut st = self.conn.prepare(
-            "SELECT source, start_ms, end_ms, text FROM meeting_lines
+            "SELECT source, speaker, start_ms, end_ms, text FROM meeting_lines
              WHERE meeting_id = ?1 ORDER BY start_ms, source, rowid",
         )?;
         let rows = st.query_map([id], |r| {
             Ok(MeetingLineRow {
                 source: r.get(0)?,
-                start_ms: r.get::<_, i64>(1)? as u64,
-                end_ms: r.get::<_, i64>(2)? as u64,
-                text: r.get(3)?,
+                speaker: r.get(1)?,
+                start_ms: r.get::<_, i64>(2)? as u64,
+                end_ms: r.get::<_, i64>(3)? as u64,
+                text: r.get(4)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Names the speaker of `source` in meeting `id`; none, or an empty
-    /// name, takes the name away. Returns false when the meeting is gone.
+    /// Names `speaker` of `source` in meeting `id` (0 for the source as a
+    /// whole); none, or an empty name, takes the name away. Returns false
+    /// when the meeting is gone.
     pub fn meeting_speaker_set(
         &mut self,
         id: &str,
         source: u8,
+        speaker: u8,
         name: Option<&str>,
     ) -> Result<bool> {
         self.transaction(|db| {
@@ -3026,29 +3040,34 @@ impl Store {
             }
             match name.filter(|n| !n.is_empty()) {
                 Some(n) => db.conn.execute(
-                    "INSERT INTO meeting_speakers (meeting_id, source, name) VALUES (?1, ?2, ?3)
-                     ON CONFLICT(meeting_id, source) DO UPDATE SET name = ?3",
-                    params![id, source, n],
+                    "INSERT INTO meeting_speakers (meeting_id, source, speaker, name)
+                     VALUES (?1, ?2, ?3, ?4)
+                     ON CONFLICT(meeting_id, source, speaker) DO UPDATE SET name = ?4",
+                    params![id, source, speaker, n],
                 )?,
                 None => db.conn.execute(
-                    "DELETE FROM meeting_speakers WHERE meeting_id = ?1 AND source = ?2",
-                    params![id, source],
+                    "DELETE FROM meeting_speakers
+                     WHERE meeting_id = ?1 AND source = ?2 AND speaker = ?3",
+                    params![id, source, speaker],
                 )?,
             };
             Ok(true)
         })
     }
 
-    /// The names the person gave the speakers of meeting `id`, by source.
-    /// Each name is in a row that wipes it from the moment it is read.
+    /// The names the person gave the speakers of meeting `id`, by source
+    /// and speaker. Each name is in a row that wipes it from the moment it
+    /// is read.
     pub fn meeting_speakers(&self, id: &str) -> Result<Vec<MeetingSpeakerRow>> {
         let mut st = self.conn.prepare(
-            "SELECT source, name FROM meeting_speakers WHERE meeting_id = ?1 ORDER BY source",
+            "SELECT source, speaker, name FROM meeting_speakers WHERE meeting_id = ?1
+             ORDER BY source, speaker",
         )?;
         let rows = st.query_map([id], |r| {
             Ok(MeetingSpeakerRow {
                 source: r.get(0)?,
-                name: r.get(1)?,
+                speaker: r.get(1)?,
+                name: r.get(2)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)

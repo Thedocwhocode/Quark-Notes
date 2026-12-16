@@ -1,13 +1,16 @@
 // "Quem falou" (phase 20, deliverable 6): a meeting's transcript, line by
 // line with its time and who spoke. Who spoke comes from the channel: the
-// microphone is the person, the computer's sound is the others. Their names
-// are the person's to give, here, and are never guessed. While the meeting
-// is being recorded, new lines arrive as they are written to the vault.
+// microphone is the person, the computer's sound is the others. When the
+// voice separator is downloaded, the others are told apart too, numbered
+// as they were first heard ("Outro 1", "Outro 2"), like guests at a table
+// before anyone says their name. Every name is the person's to give, here,
+// and is never guessed. While the meeting is being recorded, new lines
+// arrive as they are written to the vault.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Button, TextField } from "../ui";
 import { errorText } from "../lib/api";
 import { useApi } from "../lib/context";
-import { useT } from "../i18n";
+import { useT, type I18n } from "../i18n";
 import type { MeetingLine, MeetingSource } from "../lib/types";
 import { clock } from "../lib/clock";
 import { useAlive } from "../lib/alive";
@@ -15,9 +18,44 @@ import { useAlive } from "../lib/alive";
 /** The longest name a speaker can have, as the vault accepts it. */
 const MAX_NAME = 80;
 
-/** What tells two lines apart: a channel says one thing at one time. */
+/** What tells two lines apart: a voice says one thing at one time. */
 function key(l: MeetingLine): string {
-  return `${l.source}:${l.startMs}:${l.endMs}:${l.text}`;
+  return `${l.source}:${l.speaker}:${l.startMs}:${l.endMs}:${l.text}`;
+}
+
+/** One voice of a meeting: a channel and, on the computer's sound, who on it (0 is the channel as a whole). */
+interface Voice {
+  source: MeetingSource;
+  speaker: number;
+}
+
+/** The key of a voice in the names the person gave. */
+function voiceKey(v: Voice): string {
+  return `${v.source}:${v.speaker}`;
+}
+
+/**
+ * The voices that get a name field, in order: the microphone, the
+ * computer's sound as a whole (when it was recorded), then each voice told
+ * apart on it, by number, that spoke a line or already has a name.
+ */
+export function voicesOf(lines: MeetingLine[], named: Iterable<string>, systemSound: boolean): Voice[] {
+  const told = new Set<number>();
+  for (const l of lines) if (l.source === 1 && l.speaker > 0) told.add(l.speaker);
+  for (const k of named) {
+    const [source, speaker] = k.split(":").map(Number);
+    if (source === 1 && speaker > 0) told.add(speaker);
+  }
+  const voices: Voice[] = [{ source: 0, speaker: 0 }];
+  if (systemSound) voices.push({ source: 1, speaker: 0 });
+  for (const speaker of [...told].sort((a, b) => a - b)) voices.push({ source: 1, speaker });
+  return voices;
+}
+
+/** What a voice is called before the person names it: "Você", "Os outros" or "Outro N". */
+function unnamed(v: Voice, t: I18n["t"]): string {
+  if (v.source === 0) return t("meeting:speaker_you");
+  return v.speaker === 0 ? t("meeting:speaker_others") : t("meeting:speaker_other_n", { n: v.speaker });
 }
 
 /**
@@ -63,12 +101,18 @@ function namesSettled(meetingId: string): Promise<void> {
   return pendingNames.get(meetingId) ?? Promise.resolve();
 }
 
+/** The label over a voice's name field. */
+function fieldLabel(v: Voice, t: I18n["t"]): string {
+  if (v.source === 0) return t("meeting:speaker_mic");
+  return v.speaker === 0 ? t("meeting:speaker_system") : t("meeting:speaker_other_n", { n: v.speaker });
+}
+
 /**
- * One channel's name field: saved when it loses focus or on Enter (not
+ * One voice's name field: saved when it loses focus or on Enter (not
  * while a character is still being composed), and only when it differs
  * from the last name sent. Its own save error shows under it.
  */
-function SpeakerField({ meetingId, source, saved, onSaved }: { meetingId: string; source: MeetingSource; saved: string; onSaved: (source: MeetingSource, name: string) => void }) {
+function SpeakerField({ meetingId, voice, saved, onSaved }: { meetingId: string; voice: Voice; saved: string; onSaved: (voice: Voice, name: string) => void }) {
   const api = useApi();
   const { t } = useT();
   const [draft, setDraft] = useState(saved);
@@ -95,12 +139,12 @@ function SpeakerField({ meetingId, source, saved, onSaved }: { meetingId: string
     if (name === asked.current) return;
     asked.current = name;
     waiting.current += 1;
-    queueName(meetingId, () => api.meetingSpeakerName(meetingId, source, name)).then(
+    queueName(meetingId, () => api.meetingSpeakerName(meetingId, voice.source, voice.speaker, name)).then(
       () => {
         waiting.current -= 1;
         if (!alive.current) return;
         setError(null);
-        onSaved(source, name);
+        onSaved(voice, name);
       },
       (e) => {
         waiting.current -= 1;
@@ -112,8 +156,8 @@ function SpeakerField({ meetingId, source, saved, onSaved }: { meetingId: string
   };
   return (
     <TextField
-      label={source === 0 ? t("meeting:speaker_mic") : t("meeting:speaker_system")}
-      placeholder={source === 0 ? t("meeting:speaker_you") : t("meeting:speaker_others")}
+      label={fieldLabel(voice, t)}
+      placeholder={unnamed(voice, t)}
       value={draft}
       maxLength={MAX_NAME}
       error={error !== null}
@@ -143,7 +187,8 @@ export function MeetingTranscriptView({ meetingId, systemSound, live }: { meetin
   const api = useApi();
   const { t } = useT();
   const [lines, setLines] = useState<MeetingLine[]>([]);
-  const [names, setNames] = useState<Record<MeetingSource, string>>({ 0: "", 1: "" });
+  // Names by voice key ("1:2"); a voice with none is not in it.
+  const [names, setNames] = useState<Record<string, string>>({});
   const [read, setRead] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Live lines could not be listened for: the person can try again.
@@ -157,7 +202,7 @@ export function MeetingTranscriptView({ meetingId, systemSound, live }: { meetin
     let gone = false;
     let off: (() => void) | undefined;
     setLines([]);
-    setNames({ 0: "", 1: "" });
+    setNames({});
     setRead(false);
     setError(null);
     setDeaf(null);
@@ -185,8 +230,8 @@ export function MeetingTranscriptView({ meetingId, systemSound, live }: { meetin
         (tr) => {
           if (gone) return;
           setLines((have) => mergeLines(have, tr.lines));
-          const given: Record<MeetingSource, string> = { 0: "", 1: "" };
-          for (const [source, name] of tr.speakers) given[source] = name;
+          const given: Record<string, string> = {};
+          for (const s of tr.speakers) given[voiceKey(s)] = s.name;
           setNames(given);
           setRead(true);
         },
@@ -205,16 +250,27 @@ export function MeetingTranscriptView({ meetingId, systemSound, live }: { meetin
     if (live && el && atEnd.current) el.scrollTop = el.scrollHeight;
   }, [lines, live]);
 
-  const onSaved = useCallback((source: MeetingSource, name: string) => setNames((n) => ({ ...n, [source]: name })), []);
-  /** Who spoke a line: the name given, or "Você" / "Os outros". */
-  const who = (source: MeetingSource) => names[source] || (source === 0 ? t("meeting:speaker_you") : t("meeting:speaker_others"));
+  const onSaved = useCallback(
+    (voice: Voice, name: string) =>
+      setNames((n) => {
+        const next = { ...n };
+        if (name) next[voiceKey(voice)] = name;
+        else delete next[voiceKey(voice)];
+        return next;
+      }),
+    [],
+  );
+  /** Who spoke a line: the name given, or "Você", "Os outros" or "Outro N". */
+  const who = (v: Voice) => names[voiceKey(v)] || unnamed(v, t);
+  const voices = voicesOf(lines, Object.keys(names), systemSound);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
       {read && (
         <div style={{ display: "flex", flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-          <SpeakerField meetingId={meetingId} source={0} saved={names[0]} onSaved={onSaved} />
-          {systemSound && <SpeakerField meetingId={meetingId} source={1} saved={names[1]} onSaved={onSaved} />}
+          {voices.map((v) => (
+            <SpeakerField key={voiceKey(v)} meetingId={meetingId} voice={v} saved={names[voiceKey(v)] ?? ""} onSaved={onSaved} />
+          ))}
         </div>
       )}
       {error && <Alert severity="error">{error}</Alert>}
@@ -247,7 +303,7 @@ export function MeetingTranscriptView({ meetingId, systemSound, live }: { meetin
         )}
         {lines.map((l) => (
           <p key={key(l)} className="qn-text" style={{ fontSize: 14 }}>
-            <span className="qn-muted">{clock(l.startMs / 1000)}</span> <strong>{who(l.source)}:</strong> {l.text}
+            <span className="qn-muted">{clock(l.startMs / 1000)}</span> <strong>{who(l)}:</strong> {l.text}
           </p>
         ))}
       </div>

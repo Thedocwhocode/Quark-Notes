@@ -1,0 +1,13 @@
+[package]
+name = "qn-processo"
+description = "Quark Notes helper processes: how the app starts a copy of itself to do one job apart (the PDF reader, the voice separator)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Sem dependências: só a biblioteca padrão.
+[dependencies]
+
+[lints]
+workspace = true

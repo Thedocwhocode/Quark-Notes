@@ -51,7 +51,7 @@
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::Child;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -369,40 +369,12 @@ impl Reader {
         parse_reply(reply?, cap)
     }
 
-    /// Starts the program as a reader: an empty environment (but for what
-    /// the system needs to load the program), a folder
-    /// where it can write nothing, its stdin and stdout piped and its
-    /// stderr thrown away.
+    /// Starts the program as a reader, apart from the app (see
+    /// [`qn_processo::helper_command`]).
     fn start(&self) -> Option<Child> {
-        let mut command = Command::new(&self.program);
-        command
-            .arg(HELPER_FLAG)
-            .env_clear()
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        #[cfg(unix)]
-        command.current_dir("/");
-        // An AppImage finds the libraries it carries through this variable;
-        // without it the reader would not even start. It names folders the
-        // app itself already loads from.
-        #[cfg(target_os = "linux")]
-        if let Some(path) = std::env::var_os("LD_LIBRARY_PATH") {
-            command.env("LD_LIBRARY_PATH", path);
-        }
-        #[cfg(windows)]
-        {
-            // Windows needs this to load its own libraries. The working
-            // folder is the system one, which a user cannot write to: the
-            // working folder is searched for libraries, so one anyone can
-            // write to (like the temporary folder) could plant code in the
-            // reader.
-            if let Some(root) = std::env::var_os("SystemRoot") {
-                command.current_dir(std::path::Path::new(&root).join("System32"));
-                command.env("SystemRoot", root);
-            }
-        }
-        command.spawn().ok()
+        qn_processo::helper_command(&self.program, HELPER_FLAG)
+            .spawn()
+            .ok()
     }
 }
 

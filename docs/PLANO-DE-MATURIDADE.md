@@ -2739,8 +2739,11 @@ for publicada, e fica registrado aqui desde já.
    nomes dos falantes são dados pela pessoa, nunca adivinhados.
    *Parte a feita na v0.10.14:* texto ao vivo por canal (o microfone é a pessoa, o som
    do computador são os outros), nomes dados pela pessoa, transcrição cifrada no cofre e
-   não sincronizada. *Parte b:* separar as vozes dentro do som do computador, com o
-   modelo aprovado pela pessoa.
+   não sincronizada. *Parte b feita na v0.10.15:* as vozes do som do computador
+   separadas no aparelho pelo CAM++ do 3D-Speaker (Apache-2.0, export do sherpa-onnx)
+   rodado pelo `tract` em Rust puro, numeradas na ordem em que aparecem ("Outro 1",
+   "Outro 2", até oito); impressões de voz só na memória; falas com menos de 1,5 s
+   ficam sem número; o separador é baixado à parte em "Voz".
 7. **Resumo local numa nota.** Ao fim da reunião, o modelo local escreve uma nota com
    resumo, decisões e tarefas, cada item com a marca de tempo do trecho de onde saiu, no
    mesmo espírito das citações da fase 4. As tarefas podem ir para o planejador da fase

@@ -12,6 +12,8 @@
   "delete": "删除",
   "downloading": "正在下载：{{done}} / {{total}}",
   "download_label": "正在下载模型 {{model}}",
+  "voices_label": "在会议中区分声音",
+  "voices_note": "区分电脑声音中是谁在说话；在这台电脑上运行，不保存声纹",
   "intro": "用麦克风听写笔记，或转写音频文件。Whisper 在这台电脑上运行：声音不会离开这里，也不会被保存到任何地方。",
   "choose_model": "选择一个模型下载一次。均衡型适合几乎所有人。",
   "language_label": "语音语言",

@@ -111,7 +111,8 @@ pub use matrix::{
 };
 pub use meeting::{
     MAX_CONSENT_BYTES, MAX_KEEP_DAYS, MAX_LINE_BYTES, MAX_MEETING_SECONDS, MAX_SPEAKER_CHARS,
-    MEETING_RATE, MICROPHONE, Meeting, MeetingLine, MeetingTranscript, SYSTEM_SOUND, fit_line,
+    MAX_VOICES, MEETING_RATE, MICROPHONE, Meeting, MeetingLine, MeetingSpeaker, MeetingTranscript,
+    SYSTEM_SOUND, fit_line,
 };
 pub use memory::{
     ChatMessage, ChatSource, ChatSummary, Fact, MAX_FACT_CHARS, MAX_FACTS, MAX_MESSAGE_CHARS, Role,
@@ -127,7 +128,7 @@ pub use pdf_search::{PDF_INDEX_CHARS, PDF_INDEX_PAGES, PdfHit, pdf_passages};
 pub use playground::{CIPHER_HEAD, Checks, Held, Playground, Sealed};
 pub use qn_crypto::{KdfParams, PublicIdentity, RecoveryPhrase};
 pub use qn_planner as planner;
-pub use qn_store::{Folder, NoteKind};
+pub use qn_store::{Folder, NoteKind, StoreError};
 pub use qn_sync_proto as proto;
 pub use refcheck::{
     CitationCheck, FormattedRef, FormattedRun, IncompleteRef, MAX_LINES_PER_KEY, RefNote,

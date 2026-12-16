@@ -9,6 +9,43 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.10.15] - 2026-12-16
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Cada voz do outro lado com o seu número.** Numa reunião com o som do computador e a transcrição ligados, o app agora distingue as pessoas que falam do outro lado da chamada e as numera na ordem em que aparecem: "Outro 1", "Outro 2", até oito. É como um anfitrião que ainda não sabe o nome de ninguém, mas reconhece a voz que ouviu um minuto antes. Cada número ganha um campo para você dar o nome ("Dr. Rui", "Bia"); o app nunca adivinha quem é quem. O microfone continua sendo você.
+- **O separador de vozes é opcional e fica no seu computador.** Ele é baixado em "Voz", no novo item "Separar vozes nas reuniões" (28 MB), e pode ser apagado ali mesmo. Sem ele, tudo funciona como antes: o som do computador aparece como "Os outros". A janela "Reunião" diz, antes de começar, se as vozes vão ser separadas.
+- **Nenhuma impressão de voz guardada.** Para reconhecer uma voz, o app tira dela uma espécie de impressão digital do som, que fica só na memória durante a reunião e é apagada no fim; no cofre ficam apenas o número de quem falou em cada linha e os nomes que você deu.
+- **O separador trabalha num programa à parte.** As contas sobre o som do computador são feitas numa cópia do app que existe só durante a reunião, como uma luva descartável: quando a reunião termina, ou o cofre é trancado, essa cópia é encerrada inteira, e o sistema limpa a memória dela antes de entregá-la a qualquer outro programa.
+- **Falas curtas ficam sem número.** Uma fala com menos de um segundo e meio não tem som suficiente para reconhecer a voz com segurança, então aparece como "Os outros", em vez de arriscar o número errado.
+- **Se o separador falhar, a reunião segue.** Se o separador não carregar (um arquivo corrompido, por exemplo), a janela e o selo de gravação avisam, as falas do som do computador ficam como "Os outros" e a gravação e a transcrição continuam normalmente. Também é encerrado o separador que trava (não fica pronto em 10 segundos ou demora mais de 5 segundos para responder sobre uma fala), para não segurar a transcrição do microfone, e no Linux ele só recebe som se o sistema fechar a memória dele a outros programas.
+- **Um cofre aberto por uma versão mais nova fica intacto.** Se você voltar a uma versão anterior do app depois de abrir o cofre numa mais nova, esta versão (e as seguintes) avisa que é preciso atualizar e não mexe no cofre, em vez de lê-lo com regras antigas e apagar o que não conhece (como os nomes de cada voz).
+
+### Adicionado
+
+- `crates/qn-voice/src/fbank.rs` (recurso `falantes`): o espectro de entrada do Kaldi (80 faixas de Mel, janela de Povey, pré-ênfase 0,97, energia mínima de `f32::EPSILON`, média de cada faixa tirada no fim), com `rustfft`; confere com o kaldi-native-fbank até 0,0001 num sinal de tons com chiado.
+- `crates/qn-voice/src/voiceprint.rs` (recurso `falantes`): `CamPlus`, o CAM++ do 3D-Speaker (export do sherpa-onnx, 192 números por voz) rodado pelo `tract-onnx` em Rust puro, sem binário baixado; devolve nenhuma impressão para um trecho com menos de 148 quadros (1,5 s). A impressão sai em `Zeroizing`.
+- `crates/qn-voice/src/separador.rs` (recurso `falantes`): `SeparatorProcess`, o `CamPlus` num processo filho iniciado pelo próprio app com `--qn-voz-separador` e a pasta do modelo como caminho absoluto (ambiente vazio, a não ser o `LD_LIBRARY_PATH` no Linux e o `SystemRoot` no Windows quando existem, que o sistema precisa para carregar o programa; no Linux, memória fechada a outros programas quando o sistema aceita o pedido); o som vai pela entrada padrão e só as impressões voltam. A parada da reunião mata o filho na hora, também durante a carga, e o fim da reunião também o mata e espera o fim dele: o `CamPlus` do filho não chega a ser descartado, e o sistema recolhe o processo inteiro, com as áreas de trabalho de cada thread do motor. Enquanto o filho vive, o `CamPlus` roda uma vez em silêncio antes do primeiro som e solta os tensores de cada janela já apagados; o que o motor guarda nas áreas de cada thread fica lá até o fim do processo. Um vigia encerra o filho que não fica pronto em `READY_WITHIN` (10 s) ou não responde em `ANSWER_WITHIN` (5 s) (`start_within` recebe outros tempos, para os testes), e `serve_if_asked` recebe de `harden` se a memória foi fechada: se não, o filho responde que não está pronto (`NOT_CLOSED`) e não lê som.
+- `crates/qn-processo` (novo, sem dependências): `helper_command`, o jeito único de o app abrir uma cópia de si para um trabalho à parte (ambiente vazio, a não ser o que o sistema precisa para carregar o programa: o `LD_LIBRARY_PATH` no Linux e o `SystemRoot` no Windows, quando existem; pasta de trabalho onde ninguém planta código; só os canais de entrada e saída); o leitor de PDF (`qn-leitor`) e o separador passam a usá-lo.
+- `crates/qn-ask/src/sidecar.rs`: `Hardening::memory_as_promised` (memória fechada onde o app promete: no Linux, se o sistema aceitou; nos outros, sempre), usado pelo aviso do app e pelo separador.
+- `crates/qn-voice/src/speakers.rs`: `Speakers` (vozes numeradas na ordem em que aparecem, até um máximo, cada uma pela soma das suas impressões, que se apaga ao sair da memória), `SAME_VOICE` (0,5), `Voiceprinter` e `unit`.
+- `crates/qn-voice/src/model.rs`: `Host` (Hugging Face ou versão publicada no GitHub) e `VOICES`, o arquivo do separador com tamanho e sha256 conferidos.
+- `crates/qn-store`: migração 23, coluna `meeting_lines.speaker` e `meeting_speakers` com chave (reunião, canal, voz); `meeting_speaker_set` recebe a voz.
+- `crates/qn-store/src/schema.rs`: `migrate` recusa, com `StoreError::NewerVault { found, known }`, um cofre com `user_version` acima da última migração conhecida (ou negativo), antes de ler ou gravar; `qn-core` reexporta `StoreError` e o app mostra `newer_vault`.
+- `crates/qn-core/src/meeting.rs`: `MAX_VOICES` (8), `MeetingLine.speaker`, `MeetingSpeaker` (canal, voz e nome, apagado ao sair da memória); `meeting_speaker_name` recebe a voz e recusa voz fora de 1 a 8 no som do computador e qualquer voz diferente de 0 no microfone.
+- `apps/desktop/src-tauri/src/voice.rs`: `VoicesInfo` em `VoiceStatus.voices`, `voices_download` (pela mesma vaga de download dos modelos, com o id `vozes`) e `voices_remove` (recusado durante uma reunião: `voices_stop_meeting_first`).
+- `apps/desktop/src-tauri/src/meeting.rs`: com transcrição e som do computador, o escrivão carrega o separador na própria thread (a reunião começa sem esperar), corta de cada pedaço o trecho de cada linha (`stretch`) e pergunta a `Voices::who` quem falou; falha ao carregar ou ao ler vai para `MeetingNow.voices_trouble` (`meeting_voices_failed`), mostrada mas nunca tratada como erro do fim da reunião. `MeetingStatus.voices` diz se o separador está pronto.
+- `apps/desktop/src`: `VoicesRow` em "Voz" (baixar, progresso e apagar); `voicesOf` em `MeetingTranscript.tsx` (um campo para o microfone, o som do computador e cada voz que falou ou já tem nome); "Outro N" nas linhas; aviso na janela "Reunião" e no selo quando as vozes não estão sendo separadas.
+- `scripts/licencas.py` e `docs/LICENCAS.md`: o separador (CAM++ do 3D-Speaker, Apache-2.0, versão publicada no GitHub pelo sherpa-onnx).
+- CI, trabalho `voz`: baixa o CAM++ e a gravação de quatro pessoas do sherpa-onnx (sha256 conferido) e roda `tests/voiceprint_real.rs`: cada uma das quatro pessoas recebe o seu número, e uma fala de 1 s fica sem número.
+- Testes: `fbank.rs` contra valores do kaldi-native-fbank, `speakers.rs`, `crates/qn-store/tests/store.rs` e `crates/qn-core/tests/meeting.rs` (voz por linha e por nome), `apps/desktop/src-tauri/tests/meeting.rs` (vozes separadas só no som do computador; separador que não carrega é mostrado e o som vira uma voz só), `MeetingDialog.test.tsx` e `VoiceDialog.test.tsx`; `crates/qn-voice/tests/separador_parado.rs` (separador que nunca fica pronto e que para de responder: encerrado sem esperar a reunião), cofre de versão mais nova recusado intacto (`schema.rs`) e a mensagem `newer_vault` (`backend.rs`).
+
+### Créditos
+
+- Separador de vozes: CAM++ do [3D-Speaker](https://github.com/modelscope/3D-Speaker) (Apache-2.0), no export ONNX do [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0). Motor: [tract](https://github.com/sonos/tract) (MIT/Apache-2.0). Nenhum código copiado; o espectro de entrada foi escrito do zero e conferido contra o kaldi-native-fbank.
+
 ## [v0.10.14] - 2026-12-16
 
 ### Em linguagem simples

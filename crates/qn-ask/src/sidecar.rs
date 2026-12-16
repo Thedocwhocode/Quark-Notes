@@ -740,6 +740,15 @@ pub struct Hardening {
     pub crash_collector: bool,
 }
 
+impl Hardening {
+    /// Whether the memory is closed wherever the app promises it: on Linux
+    /// that the system accepted the switch, elsewhere (no such switch)
+    /// always.
+    pub fn memory_as_promised(&self) -> bool {
+        self.memory_closed || !cfg!(any(target_os = "linux", target_os = "android"))
+    }
+}
+
 /// Asks the system to keep other programs, even ones running as the same
 /// user, out of this process's memory: no debugger can attach, its
 /// `/proc` entries (memory, environment) become root's, and a crash

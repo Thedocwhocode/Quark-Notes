@@ -18,15 +18,24 @@
 pub mod audio;
 pub mod chunker;
 pub mod model;
+pub mod speakers;
 pub mod text;
 
 #[cfg(feature = "arquivos")]
 pub mod decode;
+#[cfg(feature = "falantes")]
+pub mod fbank;
+#[cfg(feature = "falantes")]
+pub mod separador;
+#[cfg(feature = "falantes")]
+mod voiceprint;
 #[cfg(feature = "whisper")]
 mod whisper;
 
 pub use audio::Pcm;
 pub use text::Segment;
+#[cfg(feature = "falantes")]
+pub use voiceprint::CamPlus;
 #[cfg(feature = "whisper")]
 pub use whisper::WhisperTranscriber;
 
@@ -44,6 +53,9 @@ pub enum VoiceError {
     Checksum { file: String, got: String },
     #[error("the model is not installed")]
     NotInstalled,
+    /// The work was given up because its [`Stop`] was set: not a fault.
+    #[error("stopped")]
+    Stopped,
 }
 
 pub type Result<T> = std::result::Result<T, VoiceError>;

@@ -1550,11 +1550,11 @@ fn meeting_sound(s: &Store, id: &str, source: u8) -> Vec<u8> {
 
 /// A meeting row as the app writes it when a recording starts.
 /// The speakers' names of meeting `id` as (source, name).
-fn speakers(s: &Store, id: &str) -> Vec<(u8, String)> {
+fn speakers(s: &Store, id: &str) -> Vec<(u8, u8, String)> {
     s.meeting_speakers(id)
         .unwrap()
         .iter()
-        .map(|r| (r.source, r.name.clone()))
+        .map(|r| (r.source, r.speaker, r.name.clone()))
         .collect()
 }
 
@@ -1648,10 +1648,17 @@ fn deleting_a_meeting_erases_its_sound_and_refuses_late_pieces() {
     assert_eq!(ids, ["m2"], "the other meeting is untouched");
 }
 
+/// `l`, as spoken by voice `speaker` of its source.
+fn voice(speaker: u8, mut l: MeetingLineRow) -> MeetingLineRow {
+    l.speaker = speaker;
+    l
+}
+
 /// A line of transcript from `source` at `start_ms`.
 fn line(source: u8, start_ms: u64, text: &str) -> MeetingLineRow {
     MeetingLineRow {
         source,
+        speaker: 0,
         start_ms,
         end_ms: start_ms + 1_000,
         text: text.into(),
@@ -1666,8 +1673,11 @@ fn a_meetings_transcript_reads_in_the_order_it_was_said_and_goes_with_it() {
     // The system's channel can be written before the microphone's lines
     // that came earlier: each source has its own worker.
     assert!(
-        s.meeting_lines_put("m1", &[line(1, 3_000, "três"), line(1, 1_000, "um")])
-            .unwrap()
+        s.meeting_lines_put(
+            "m1",
+            &[line(1, 3_000, "três"), voice(2, line(1, 1_000, "um"))]
+        )
+        .unwrap()
     );
     assert!(
         s.meeting_lines_put(
@@ -1681,31 +1691,40 @@ fn a_meetings_transcript_reads_in_the_order_it_was_said_and_goes_with_it() {
         .meeting_lines("m1")
         .unwrap()
         .into_iter()
-        .map(|l| (l.source, l.text.clone()))
+        .map(|l| (l.source, l.speaker, l.text.clone()))
         .collect();
     assert_eq!(
         said,
         [
-            (0, "eu primeiro".to_owned()),
-            (1, "um".to_owned()),
-            (0, "dois".to_owned()),
-            (1, "três".to_owned())
+            (0, 0, "eu primeiro".to_owned()),
+            (1, 2, "um".to_owned()),
+            (0, 0, "dois".to_owned()),
+            (1, 0, "três".to_owned())
         ]
     );
     assert_eq!(s.meeting("m1").unwrap().unwrap().lines, 4);
 
-    assert!(s.meeting_speaker_set("m1", 1, Some("Ana")).unwrap());
-    assert!(s.meeting_speaker_set("m1", 1, Some("Ana Lúcia")).unwrap());
-    assert!(s.meeting_speaker_set("m1", 0, Some("Eu")).unwrap());
+    assert!(s.meeting_speaker_set("m1", 1, 0, Some("Ana")).unwrap());
+    assert!(
+        s.meeting_speaker_set("m1", 1, 0, Some("Ana Lúcia"))
+            .unwrap()
+    );
+    assert!(s.meeting_speaker_set("m1", 0, 0, Some("Eu")).unwrap());
+    assert!(s.meeting_speaker_set("m1", 1, 2, Some("Dr. Rui")).unwrap());
     assert_eq!(
         speakers(&s, "m1"),
-        [(0, "Eu".to_owned()), (1, "Ana Lúcia".to_owned())]
+        [
+            (0, 0, "Eu".to_owned()),
+            (1, 0, "Ana Lúcia".to_owned()),
+            (1, 2, "Dr. Rui".to_owned())
+        ]
     );
     assert!(
-        s.meeting_speaker_set("m1", 0, Some("")).unwrap(),
+        s.meeting_speaker_set("m1", 0, 0, Some("")).unwrap(),
         "an empty name takes it away"
     );
-    assert_eq!(speakers(&s, "m1"), [(1, "Ana Lúcia".to_owned())]);
+    assert!(s.meeting_speaker_set("m1", 1, 2, None).unwrap());
+    assert_eq!(speakers(&s, "m1"), [(1, 0, "Ana Lúcia".to_owned())]);
 
     assert!(s.meeting_delete("m1").unwrap());
     assert!(
@@ -1721,7 +1740,7 @@ fn a_meetings_transcript_reads_in_the_order_it_was_said_and_goes_with_it() {
             .unwrap(),
         "a line heard after the delete is dropped"
     );
-    assert!(!s.meeting_speaker_set("m1", 0, Some("Eu")).unwrap());
+    assert!(!s.meeting_speaker_set("m1", 0, 0, Some("Eu")).unwrap());
     assert!(s.meeting_lines("m1").unwrap().is_empty());
     assert_eq!(
         s.meeting_lines("m2").unwrap().len(),

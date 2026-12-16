@@ -111,6 +111,7 @@ jobs:
   # (JFK, 1961) faster than it was spoken, and silence gives no text. The
   # step before it prints the commit, size and SHA-256 of every file, which
   # is where the values pinned in crates/qn-voice/src/model.rs come from.
+  # The voice separator then tells four people apart in a sample meeting.
   voz:
     runs-on: ubuntu-latest
     steps:
@@ -151,10 +152,21 @@ jobs:
           curl -fsSL --retry 3 -o "$dir/jfk.wav" \
             https://raw.githubusercontent.com/ggml-org/whisper.cpp/b028db2ee0a4cba654c1699b0f5400d515227365/samples/jfk.wav
           echo "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e  $dir/jfk.wav" | sha256sum -c
+          # The voice separator (CAM++, Apache-2.0) and sherpa-onnx's
+          # four-speaker sample, from their GitHub releases; the model's
+          # checksum is checked again by the test, against model.rs.
+          s="https://github.com/k2-fsa/sherpa-onnx/releases/download"
+          [ -s "$dir/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx" ] || curl -fsSL --retry 3 \
+            -o "$dir/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx" \
+            "$s/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx"
+          curl -fsSL --retry 3 -o "$dir/0-four-speakers-zh.wav" "$s/speaker-segmentation-models/0-four-speakers-zh.wav"
+          echo "bedf036caed208386c67b4ef4b11f83d74dd0d420b102163a1c33cd09cde7010  $dir/0-four-speakers-zh.wav" | sha256sum -c
           (cd "$dir" && sha256sum *.bin && wc -c *.bin)
           echo "QN_VOZ_DIR=$dir" >> "$GITHUB_ENV"
       - name: Transcription with the real model
         run: cargo test --locked --release -p qn-voice --features whisper,arquivos --test whisper_real -- --ignored --nocapture --test-threads=1
+      - name: Voice separation with the real model
+        run: cargo test --locked --release -p qn-voice --features falantes,arquivos --test voiceprint_real -- --ignored --nocapture
 
   # "Pergunte às notas" with a real model: llama-server built from the
   # pinned llama.cpp commit, Qwen3-1.7B (Apache-2.0) from the pinned

@@ -8,11 +8,13 @@ mod common;
 
 use common::{BrokenMic, FailingMic, PW, RATE, RecordedMic, backend, tone};
 use qn_core::Meeting;
+use qn_voice::speakers::Voiceprinter;
 use qn_voice::{CountingTranscriber, Options, Segment, Transcriber, VoiceError};
 use quark_notes_desktop::backend::Backend;
 use quark_notes_desktop::meeting::MeetingStart;
 use quark_notes_desktop::msg::Msg;
 use quark_notes_desktop::voice::{Block, Capture, Microphone};
+use zeroize::Zeroizing;
 
 /// A backend with an open vault, a 2-second microphone and a 1-second
 /// computer sound, and the consent explanation already shown.
@@ -360,6 +362,121 @@ fn each_channel_is_written_down_in_order_and_stays_when_the_sound_is_discarded()
     assert!(t.speakers.is_empty(), "no name is guessed");
 }
 
+/// A stand-in voice separator: a loud stretch is one voice, a soft one
+/// another, and under a tenth of a second is too short to tell.
+struct ByLoudness;
+
+impl Voiceprinter for ByLoudness {
+    fn voiceprint(&mut self, pcm: &[f32]) -> qn_voice::Result<Option<Zeroizing<Vec<f32>>>> {
+        if pcm.len() < 1_600 {
+            return Ok(None);
+        }
+        let loud = qn_voice::audio::rms(pcm) > 0.15;
+        Ok(Some(Zeroizing::new(if loud {
+            vec![1.0, 0.0]
+        } else {
+            vec![0.0, 1.0]
+        })))
+    }
+}
+
+/// Records a transcribed meeting started as `how` and stops it: the
+/// meeting, and whether its consent says the voices were told apart.
+fn transcribed(b: &Arc<Backend>, how: MeetingStart) -> (Meeting, bool) {
+    b.meeting_start(&MeetingStart {
+        transcribe: true,
+        ..how
+    })
+    .unwrap();
+    let m = b.meeting_stop().unwrap().expect("the meeting");
+    let consent: serde_json::Value = serde_json::from_str(&m.consent).unwrap();
+    let voices = consent["voices"] == true;
+    (m, voices)
+}
+
+#[test]
+fn the_voices_of_the_computers_sound_are_told_apart_and_the_microphone_is_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = ready(tmp.path());
+    // One second of a loud voice, then one of a soft one.
+    let mut other = tone(1.0, RATE);
+    other.extend(tone(1.0, RATE).iter().map(|x| x * 0.3));
+    b.set_system_sound(Arc::new(RecordedMic(other)));
+    b.use_transcriber(Arc::new(CountingTranscriber));
+    assert!(!b.meeting_status().voices, "no separator yet");
+    b.use_voiceprinter(|| Ok(Box::new(ByLoudness) as Box<dyn Voiceprinter>));
+    assert!(b.meeting_status().voices);
+    let (m, voices) = transcribed(&b, both(None));
+    assert!(voices, "the consent says the voices were told apart");
+    let t = b.meeting_transcript(&m.id).unwrap();
+    let mut heard: Vec<_> = t
+        .lines
+        .iter()
+        .map(|l| (l.source, l.speaker, l.text.as_str()))
+        .collect();
+    heard.sort_unstable();
+    assert_eq!(
+        heard,
+        [
+            (0, 0, "palavra1"),
+            (0, 0, "palavra2"),
+            (1, 1, "palavra1"),
+            (1, 2, "palavra2")
+        ]
+    );
+    assert!(t.speakers.is_empty(), "no name is guessed");
+}
+
+#[test]
+fn a_separator_that_fails_to_load_is_shown_and_the_computers_sound_speaks_as_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = ready(tmp.path());
+    b.use_transcriber(Arc::new(CountingTranscriber));
+    b.use_voiceprinter(|| Err(Msg::new("voices_load_failed").with("detail", "arquivo ruim")));
+    b.meeting_start(&MeetingStart {
+        transcribe: true,
+        ..both(None)
+    })
+    .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let seen = loop {
+        let now = b.meeting_status().recording.expect("recording");
+        if let Some(m) = now.voices_trouble {
+            assert!(now.trouble.is_none() && now.transcript_trouble.is_none());
+            break m;
+        }
+        assert!(std::time::Instant::now() < deadline, "never shown");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    assert_eq!(seen.code, "meeting_voices_failed");
+    assert_eq!(seen.cause.as_ref().unwrap().code, "voices_load_failed");
+    // Nothing was lost, so the meeting ends without an error.
+    let m = b.meeting_stop().unwrap().expect("the meeting");
+    let t = b.meeting_transcript(&m.id).unwrap();
+    assert!(!t.lines.is_empty());
+    assert!(t.lines.iter().all(|l| l.speaker == 0));
+}
+
+#[test]
+fn voices_are_not_told_apart_without_the_computers_sound() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = ready(tmp.path());
+    b.use_transcriber(Arc::new(CountingTranscriber));
+    b.use_voiceprinter(|| panic!("never loaded for the microphone alone"));
+    let (_, voices) = transcribed(&b, mic_only(None));
+    assert!(!voices);
+}
+
+/// Meeting `id`'s named voices as (source, speaker, name).
+fn names(b: &Backend, id: &str) -> Vec<(u8, u8, String)> {
+    b.meeting_transcript(id)
+        .unwrap()
+        .speakers
+        .iter()
+        .map(|s| (s.source, s.speaker, s.name.clone()))
+        .collect()
+}
+
 #[test]
 fn the_speakers_names_are_the_persons_to_give_and_to_take_away() {
     let tmp = tempfile::tempdir().unwrap();
@@ -371,24 +488,33 @@ fn the_speakers_names_are_the_persons_to_give_and_to_take_away() {
     })
     .unwrap();
     let m = b.meeting_stop().unwrap().expect("the meeting");
-    b.meeting_speaker_name(&m.id, 0, "  Ana  ").unwrap();
-    b.meeting_speaker_name(&m.id, 1, "Equipe do hospital")
+    b.meeting_speaker_name(&m.id, 0, 0, "  Ana  ").unwrap();
+    b.meeting_speaker_name(&m.id, 1, 0, "Equipe do hospital")
         .unwrap();
-    let t = b.meeting_transcript(&m.id).unwrap();
+    b.meeting_speaker_name(&m.id, 1, 2, "Dr. Rui").unwrap();
     assert_eq!(
-        t.speakers,
-        [(0, "Ana".to_owned()), (1, "Equipe do hospital".to_owned())]
+        names(&b, &m.id),
+        [
+            (0, 0, "Ana".to_owned()),
+            (1, 0, "Equipe do hospital".to_owned()),
+            (1, 2, "Dr. Rui".to_owned())
+        ]
     );
-    b.meeting_speaker_name(&m.id, 1, " ").unwrap();
+    b.meeting_speaker_name(&m.id, 1, 0, " ").unwrap();
     assert_eq!(
-        b.meeting_transcript(&m.id).unwrap().speakers,
-        [(0, "Ana".to_owned())],
-        "a blank name takes it away"
+        names(&b, &m.id),
+        [(0, 0, "Ana".to_owned()), (1, 2, "Dr. Rui".to_owned())],
+        "a blank name takes it away, and only that voice's"
     );
-    let err = b.meeting_speaker_name(&m.id, 2, "Outro").unwrap_err();
+    let err = b.meeting_speaker_name(&m.id, 2, 0, "Outro").unwrap_err();
     assert_eq!(err.code, "invalid_input", "{err}");
+    let err = b.meeting_speaker_name(&m.id, 0, 1, "Outro").unwrap_err();
+    assert_eq!(
+        err.code, "invalid_input",
+        "the microphone is one voice: {err}"
+    );
     b.meeting_delete(&m.id).unwrap();
-    assert!(b.meeting_speaker_name(&m.id, 0, "Ana").is_err());
+    assert!(b.meeting_speaker_name(&m.id, 0, 0, "Ana").is_err());
     assert!(
         b.meeting_transcript(&m.id).is_err(),
         "gone with the meeting"

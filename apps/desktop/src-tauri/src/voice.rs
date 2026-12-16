@@ -16,7 +16,7 @@ use std::thread::JoinHandle;
 
 use qn_voice::audio::Resampler;
 use qn_voice::chunker::Chunker;
-use qn_voice::model::{self, MODELS, VAD, WhisperModel};
+use qn_voice::model::{self, MODELS, VAD, VOICES, WhisperModel};
 use qn_voice::{Options, Transcriber, text};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -146,7 +146,22 @@ pub struct VoiceState {
     pub(crate) meeting: Option<crate::meeting::Recording>,
     /// The computer's sound, for meetings.
     pub(crate) system_sound: Option<Arc<dyn Microphone>>,
+    /// For tests: a voice separator that needs no files. Without it the
+    /// separator is the downloaded model, when there is one.
+    voiceprinter: Option<crate::meeting::VoiceprintLoader>,
 }
+
+/// The voice separator of meetings (phase 20, deliverable 6b): how much
+/// it downloads and whether it is on disk.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct VoicesInfo {
+    pub bytes: u64,
+    pub installed: bool,
+}
+
+/// The id the download progress carries while the voice separator, not a
+/// Whisper model, is downloading.
+pub const VOICES_ID: &str = "vozes";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ModelInfo {
@@ -176,6 +191,8 @@ pub struct VoiceStatus {
     /// The dictation shortcut: whether it is on, its keys, whether it is
     /// listening now and why it could not be set up, if it could not.
     pub shortcut: crate::shortcut::ShortcutStatus,
+    /// The voice separator of meetings.
+    pub voices: VoicesInfo,
 }
 
 /// The Whisper model with this id, or `voice_model_unknown`.
@@ -218,6 +235,45 @@ impl Backend {
     /// For tests: a transcriber that needs no files.
     pub fn use_transcriber(&self, t: Arc<dyn Transcriber>) {
         self.voice_state().transcriber = Some(t);
+    }
+
+    /// For tests: a voice separator that needs no files; each meeting
+    /// calls `make` once for a fresh one (with the meeting's stop).
+    pub fn use_voiceprinter(
+        &self,
+        make: impl Fn() -> Result<Box<dyn qn_voice::speakers::Voiceprinter>, Msg>
+        + Send
+        + Sync
+        + 'static,
+    ) {
+        self.voice_state().voiceprinter = Some(Arc::new(move |_: &qn_voice::Stop| make()));
+    }
+
+    /// How a meeting gets its voice separator, for a caller that holds the
+    /// voice lock: the tests' stand-in, or the downloaded model (loaded
+    /// when the meeting starts listening). None when neither is there.
+    pub(crate) fn voiceprints_in(
+        &self,
+        st: &VoiceState,
+    ) -> Option<crate::meeting::VoiceprintLoader> {
+        if let Some(make) = &st.voiceprinter {
+            return Some(Arc::clone(make));
+        }
+        let dir = self.voice_dir();
+        VOICES.is_installed(&dir).then(|| {
+            Arc::new(move |stop: &qn_voice::Stop| {
+                // The separator runs in a copy of this program that lives as
+                // long as the meeting (see `qn_voice::separador`): the path
+                // only names this program again, as for the PDF reader.
+                // nosemgrep: rust.lang.security.current-exe.current-exe
+                let program = std::env::current_exe()
+                    .map_err(|e| voices_load_cause(qn_voice::VoiceError::Io(e)))?;
+                // A cut meeting kills it, also while it loads.
+                qn_voice::separador::SeparatorProcess::start(&program, &dir, stop.clone())
+                    .map(|p| Box::new(p) as Box<dyn qn_voice::speakers::Voiceprinter>)
+                    .map_err(voices_load_cause)
+            }) as crate::meeting::VoiceprintLoader
+        })
     }
 
     /// The language dictation listens for, the default when none was chosen.
@@ -329,6 +385,10 @@ impl Backend {
             microphone: st.microphone.is_some(),
             error: st.error.clone(),
             shortcut: crate::shortcut::status(&st),
+            voices: VoicesInfo {
+                bytes: VOICES.bytes,
+                installed: VOICES.is_installed(&dir),
+            },
         })
     }
 
@@ -414,6 +474,46 @@ impl Backend {
             remove_file(&dir.join(VAD.name))?;
         }
         saved
+    }
+
+    /// Downloads the voice separator of meetings in the background and
+    /// checks it against its pinned SHA-256. Shares the one download slot
+    /// with the Whisper models, under the id [`VOICES_ID`].
+    pub fn voices_download(self: &Arc<Self>) -> CmdResult<()> {
+        {
+            let mut st = self.voice_state();
+            if st.downloading.is_some() {
+                return Err(Msg::new("voice_model_already_downloading"));
+            }
+            st.downloading = Some((VOICES_ID.to_owned(), 0, VOICES.bytes));
+            st.error = None;
+        }
+        let b = Arc::clone(self);
+        std::thread::spawn(move || {
+            let result = model::download(&[&VOICES], &b.voice_dir(), |done, total| {
+                b.voice_state().downloading = Some((VOICES_ID.to_owned(), done, total));
+            })
+            .map_err(download_cause);
+            let mut st = b.voice_state();
+            st.downloading = None;
+            if let Err(e) = result {
+                st.error = Some(Msg::new("download_failed").because(e));
+            }
+        });
+        Ok(())
+    }
+
+    /// Deletes the voice separator. Refused while a meeting records, which
+    /// may still be loading it. The voice lock is held until the file is
+    /// gone, so no meeting starts in between and picks it up half deleted.
+    pub fn voices_remove(&self) -> CmdResult<()> {
+        let st = self.voice_state();
+        if st.meeting.is_some() {
+            return Err(Msg::new("voices_stop_meeting_first"));
+        }
+        let removed = remove_file(&self.voice_dir().join(VOICES.name));
+        drop(st);
+        removed
     }
 
     /// Hands `e` to the window, when it listens.
@@ -683,6 +783,15 @@ fn download_cause(e: qn_voice::VoiceError) -> Msg {
     }
 }
 
+/// Why the separator did not load: a file changed on disk since its
+/// download (so the person deletes and downloads it again), or the engine.
+fn voices_load_cause(e: qn_voice::VoiceError) -> Msg {
+    match e {
+        qn_voice::VoiceError::Checksum { .. } => Msg::new("model_checksum"),
+        other => Msg::new("voices_load_failed").with("detail", other),
+    }
+}
+
 /// Loads Whisper model `m` from `dir`, with the voice detector beside it.
 fn load_whisper(
     m: &'static WhisperModel,
@@ -707,5 +816,21 @@ mod tests {
         let net = download_cause(qn_voice::VoiceError::Download("timed out".into()));
         assert_eq!(net.code, "download_interrupted");
         assert!(net.param("detail").is_some_and(|d| d.contains("timed out")));
+    }
+
+    #[test]
+    fn a_separator_changed_on_disk_asks_for_a_new_download() {
+        let changed = voices_load_cause(qn_voice::VoiceError::Checksum {
+            file: VOICES.name.into(),
+            got: "00".into(),
+        });
+        assert_eq!(changed.code, "model_checksum");
+        let engine = voices_load_cause(qn_voice::VoiceError::Model("bad graph".into()));
+        assert_eq!(engine.code, "voices_load_failed");
+        assert!(
+            engine
+                .param("detail")
+                .is_some_and(|d| d.contains("bad graph"))
+        );
     }
 }

@@ -1,12 +1,13 @@
-// "Voz": where the Whisper model is chosen, downloaded and removed, and the
-// spoken language set. The model runs on this computer; each file is checked
-// against a pinned checksum before use, and no sound ever leaves the machine.
+// "Voz": where the Whisper model is chosen, downloaded and removed, the
+// spoken language set, and the voice separator of meetings downloaded.
+// The models run on this computer; each file is checked against a pinned
+// checksum before use, and no sound ever leaves the machine.
 import { useRef, useState } from "react";
 import { Alert, Button, Dialog, Icon, Select, Switch } from "../ui";
 import { useApi } from "../lib/context";
 import { usePolledStatus } from "../lib/polledStatus";
 import { hasKey, modelSlug, showMessage, useT } from "../i18n";
-import type { VoiceLanguage, VoiceModel, VoiceShortcut, VoiceStatus } from "../lib/types";
+import { VOICES_ID, type VoiceLanguage, type VoiceModel, type VoiceShortcut, type VoiceStatus } from "../lib/types";
 import { captureKeys, keysLabel } from "../lib/shortcutKeys";
 import { megabytes } from "./SemanticDialog";
 import { DownloadProgress, ModelFrame } from "./modelRows";
@@ -14,25 +15,30 @@ import { DownloadProgress, ModelFrame } from "./modelRows";
 /** The spoken languages, in the order the picker shows them. */
 const LANGUAGES: VoiceLanguage[] = ["pt", "en", "es", "zh", "auto"];
 
-/** One Whisper model in the list, with its buttons to download, use or delete it. */
-function ModelRow({
-  model,
-  status,
-  onAct,
-}: {
-  model: VoiceModel;
-  status: VoiceStatus;
-  onAct: (p: Promise<void>) => void;
-}) {
-  const api = useApi();
+/** What one row of "Voz" shows: a model's name, note and size, its buttons, and the bar of its download. */
+interface ModelLineProps {
+  label: string;
+  note: string;
+  bytes: number;
+  installed: boolean;
+  inUse: boolean;
+  /** The download of this model under way: [id, bytes done, bytes total]. */
+  downloading: [string, number, number] | null;
+  /** Another download or a dictation is under way: the buttons wait. */
+  busy: boolean;
+  onDownload: () => void;
+  /** Shows "Usar" when given. */
+  onUse?: () => void;
+  onDelete: () => void;
+}
+
+/**
+ * One row of "Voz", shared by the Whisper models and the voice separator:
+ * "Baixar" until the file is on disk, then "Apagar" (and "Usar" when the
+ * row has one), and the progress while it downloads.
+ */
+function ModelLine({ label, note, bytes, installed, inUse, downloading, busy, onDownload, onUse, onDelete }: ModelLineProps) {
   const { t, locale } = useT();
-  // The model's words in this language; Rust's Portuguese when a new model has none yet.
-  const slug = modelSlug(model.id);
-  const label = hasKey(`voice:model_${slug}_label`) ? t(`voice:model_${slug}_label`) : model.label;
-  const note = hasKey(`voice:model_${slug}_note`) ? t(`voice:model_${slug}_note`) : model.note;
-  const inUse = status.chosen === model.id;
-  const downloading = status.downloading?.[0] === model.id ? status.downloading : null;
-  const busy = !!status.downloading || status.recording;
   return (
     <ModelFrame label={label} inUse={inUse}>
       <div style={{ display: "flex", flexDirection: "row", gap: 8, alignItems: "center" }}>
@@ -46,21 +52,21 @@ function ModelRow({
             )}
           </p>
           <p className="qn-text qn-muted" style={{ fontSize: 13 }}>
-            {note} · {megabytes(model.bytes, locale)}
+            {note} · {megabytes(bytes, locale)}
           </p>
         </div>
-        {!model.installed && !downloading && (
-          <Button variant="outlined" disabled={busy} onClick={() => onAct(api.voiceDownload(model.id))}>
+        {!installed && !downloading && (
+          <Button variant="outlined" disabled={busy} onClick={onDownload}>
             {t("voice:download")}
           </Button>
         )}
-        {model.installed && (!inUse || (!status.ready && !status.loading)) && (
-          <Button variant="outlined" disabled={busy} onClick={() => onAct(api.voiceChoose(model.id))}>
+        {installed && onUse && (
+          <Button variant="outlined" disabled={busy} onClick={onUse}>
             {t("voice:use")}
           </Button>
         )}
-        {model.installed && (
-          <Button tone="error" disabled={busy} onClick={() => onAct(api.voiceRemove(model.id))}>
+        {installed && (
+          <Button tone="error" disabled={busy} onClick={onDelete}>
             {t("voice:delete")}
           </Button>
         )}
@@ -74,6 +80,54 @@ function ModelRow({
         />
       )}
     </ModelFrame>
+  );
+}
+
+/** One Whisper model in the list, with its buttons to download, use or delete it. */
+function ModelRow({ model, status, onAct }: { model: VoiceModel; status: VoiceStatus; onAct: (p: Promise<void>) => void }) {
+  const api = useApi();
+  const { t } = useT();
+  // The model's words in this language; Rust's Portuguese when a new model has none yet.
+  const slug = modelSlug(model.id);
+  const label = hasKey(`voice:model_${slug}_label`) ? t(`voice:model_${slug}_label`) : model.label;
+  const note = hasKey(`voice:model_${slug}_note`) ? t(`voice:model_${slug}_note`) : model.note;
+  const inUse = status.chosen === model.id;
+  // "Usar" for another model, or to load the chosen one again after its load failed.
+  const usable = !inUse || (!status.ready && !status.loading);
+  return (
+    <ModelLine
+      label={label}
+      note={note}
+      bytes={model.bytes}
+      installed={model.installed}
+      inUse={inUse}
+      downloading={status.downloading?.[0] === model.id ? status.downloading : null}
+      busy={!!status.downloading || status.recording}
+      onDownload={() => onAct(api.voiceDownload(model.id))}
+      onUse={usable ? () => onAct(api.voiceChoose(model.id)) : undefined}
+      onDelete={() => onAct(api.voiceRemove(model.id))}
+    />
+  );
+}
+
+/** The voice separator of meetings (phase 20, deliverable 6b): one model,
+ * downloaded or deleted here, that tells apart the voices of a meeting's
+ * computer sound. It needs no choosing; once on disk, meetings use it. */
+function VoicesRow({ status, onAct }: { status: VoiceStatus; onAct: (p: Promise<void>) => void }) {
+  const api = useApi();
+  const { t } = useT();
+  return (
+    <ModelLine
+      label={t("voice:voices_label")}
+      note={t("voice:voices_note")}
+      bytes={status.voices.bytes}
+      installed={status.voices.installed}
+      inUse={status.voices.installed}
+      downloading={status.downloading?.[0] === VOICES_ID ? status.downloading : null}
+      busy={!!status.downloading}
+      onDownload={() => onAct(api.voicesDownload())}
+      onDelete={() => onAct(api.voicesRemove())}
+    />
   );
 }
 
@@ -192,6 +246,7 @@ export function VoiceDialog({ open, onClose }: { open: boolean; onClose: () => v
             </p>
           )}
           {s && <ShortcutSection shortcut={s.shortcut} onAct={act} />}
+          {s && <VoicesRow status={s} onAct={act} />}
           {s?.shortcut.error && <Alert severity="warning">{showMessage(s.shortcut.error, locale)}</Alert>}
           {error && <Alert severity="error">{showMessage(error, locale)}</Alert>}
         </div>

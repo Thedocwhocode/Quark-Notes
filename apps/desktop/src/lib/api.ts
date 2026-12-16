@@ -519,6 +519,10 @@ export const api = {
   voiceLanguage: (language: VoiceLanguage) =>
     invoke<void>("voice_language", { language }),
   voiceRemove: (id: string) => invoke<void>("voice_remove", { id }),
+  /** Downloads the voice separator of meetings in the background (deliverable 6b). */
+  voicesDownload: () => invoke<void>("voices_download"),
+  /** Deletes the voice separator; refused while a meeting records. */
+  voicesRemove: () => invoke<void>("voices_remove"),
   /** The file goes as raw bytes, decoded in memory on the Rust side and
    *  never written to disk. Returns text with a time on every line. */
   voiceTranscribe: (bytes: Uint8Array, extension: string) =>
@@ -550,9 +554,10 @@ export const api = {
   meetingSaveWav: (id: string, name: string) => invoke<string>("meeting_save_wav", { id, name }),
   /** A meeting's transcript so far and the names given to its speakers (deliverable 6). */
   meetingTranscript: (id: string) => invoke<MeetingTranscript>("meeting_transcript", { id }),
-  /** Names who spoke on one channel; a blank name takes it away. */
-  meetingSpeakerName: (id: string, source: MeetingSource, name: string) =>
-    invoke<void>("meeting_speaker_name", { id, source, name }),
+  /** Names one voice: a channel as a whole (speaker 0) or a voice told apart
+   *  on the computer's sound; a blank name takes it away. */
+  meetingSpeakerName: (id: string, source: MeetingSource, speaker: number, name: string) =>
+    invoke<void>("meeting_speaker_name", { id, source, speaker, name }),
 
   canvasElements: (id: string) =>
     invoke<CanvasElement[]>("canvas_elements", { id }),
