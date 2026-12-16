@@ -2809,15 +2809,7 @@ mod tests {
 
     use super::*;
 
-    /// A backend whose vault lives in `tmp`, with the fast key derivation
-    /// of the tests.
-    fn backend_at(tmp: &tempfile::TempDir) -> Arc<Backend> {
-        Arc::new(Backend::new(
-            tmp.path().join("vault"),
-            qn_engine_client::EngineClient::new(crate::backend::engine_path()),
-            qn_core::KdfParams::insecure_fast(),
-        ))
-    }
+    use crate::backend::backend_at;
 
     #[test]
     fn a_start_cut_off_by_a_lock_shows_nothing_and_goes_no_further() {

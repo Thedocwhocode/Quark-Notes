@@ -293,6 +293,9 @@ pub struct Backend {
     /// only while it is (see `semantic.rs`); read without taking the
     /// vault's lock, which the lock already holds when it closes this.
     pub(crate) vault_open: Arc<std::sync::atomic::AtomicBool>,
+    /// The meetings' clean-up thread is running (see `meeting.rs`); false
+    /// again if it could not start, so the next unlock tries once more.
+    pub(crate) meetings_tidy_on: std::sync::atomic::AtomicBool,
 }
 
 impl Backend {
@@ -313,6 +316,7 @@ impl Backend {
             locale_seq: Mutex::new((0, 0)),
             locale_epoch: std::sync::atomic::AtomicU64::new(0),
             vault_open: Arc::default(),
+            meetings_tidy_on: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -387,6 +391,7 @@ impl Backend {
         let ws = Workspace::unlock(&self.dir, password).map_err(user_error)?;
         self.open_vault(ws);
         self.start_sync_if_enabled();
+        self.start_meetings_tidy();
         Ok(())
     }
 
@@ -397,12 +402,19 @@ impl Backend {
             Workspace::recover(&self.dir, phrase, new_password, self.kdf).map_err(user_error)?;
         self.open_vault(ws);
         self.start_sync_if_enabled();
+        self.start_meetings_tidy();
         Ok(())
     }
 
     /// Keeps `ws` as the open vault, and lets the semantic search's model
-    /// server start again.
-    pub(crate) fn open_vault(&self, ws: Workspace) {
+    /// server start again. Meeting sound whose day passed while the vault
+    /// was closed is erased first, before anything can read it; nothing is
+    /// being recorded into a closed vault, so no meeting is spared.
+    pub(crate) fn open_vault(&self, mut ws: Workspace) {
+        if let Err(e) = ws.meetings_tidy(qn_core::now_ms(), None) {
+            // The list, the start and the saving clean again before reading.
+            eprintln!("reunioes-limpeza ao abrir: {e}");
+        }
         let mut guard = self.lock_ws();
         *guard = Some(ws);
         self.vault_open
@@ -1932,6 +1944,17 @@ pub fn engine_path() -> PathBuf {
     // falling back to a path or variable that someone else could set.
     // An empty path (not a bare name, which the system would look up in PATH).
     beside_app.unwrap_or_default()
+}
+
+/// A backend whose vault lives in `tmp`, with the fast key derivation
+/// of the tests.
+#[cfg(test)]
+pub(crate) fn backend_at(tmp: &tempfile::TempDir) -> Arc<Backend> {
+    Arc::new(Backend::new(
+        tmp.path().join("vault"),
+        qn_engine_client::EngineClient::new(engine_path()),
+        qn_core::KdfParams::insecure_fast(),
+    ))
 }
 
 #[cfg(test)]

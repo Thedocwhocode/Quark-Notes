@@ -276,3 +276,29 @@ fn the_cleanup_round_erases_sound_on_its_day_without_anyone_looking() {
     b.lock();
     assert_eq!(b.meetings_tidy_round(day).unwrap_err().code, "vault_locked");
 }
+
+#[test]
+fn sound_whose_day_passed_while_locked_is_erased_on_unlock() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = ready(tmp.path());
+    b.lock();
+    // A meeting kept for one day, three days ago, written while the app
+    // was closed: its day passed with nobody to clean.
+    let three_days_ago = qn_core::now_ms() - 3 * 86_400_000;
+    let id = {
+        let mut ws = qn_core::Workspace::unlock(b.dir(), PW).unwrap();
+        let id = ws
+            .meeting_begin(three_days_ago, false, "{}", Some(1))
+            .unwrap();
+        assert!(ws.meeting_sound_put(&id, 0, 0, &tone(0.1, 16_000)).unwrap());
+        assert!(ws.meeting_end(&id, three_days_ago + 1_000).unwrap());
+        assert!(ws.meeting(&id).unwrap().expect("the meeting").kept);
+        id
+    };
+    // Opening the vault erases it at once, before any list or round.
+    b.unlock(PW).unwrap();
+    b.lock();
+    let ws = qn_core::Workspace::unlock(b.dir(), PW).unwrap();
+    let m = ws.meeting(&id).unwrap().expect("the record stays");
+    assert!(!m.kept, "the sound is erased on unlock");
+}

@@ -286,21 +286,41 @@ impl Backend {
 
     /// Starts the thread that runs [`Backend::meetings_tidy_round`] every
     /// minute for the life of the app, like a cleaner who checks the
-    /// shred-by dates on every pass and not only when someone asks.
+    /// shred-by dates on every pass and not only when someone asks. Runs
+    /// at the app's start and at each unlock; once running, it is not
+    /// started twice, and if it could not start the next call tries again.
     pub fn start_meetings_tidy(self: &Arc<Self>) {
+        self.start_meetings_tidy_with(|round| {
+            std::thread::Builder::new()
+                .name("reunioes-limpeza".into())
+                .spawn(round)
+                .map(drop)
+        });
+    }
+
+    /// [`Backend::start_meetings_tidy`] with `spawn` starting the thread,
+    /// so a thread that cannot start can be tried in the tests.
+    fn start_meetings_tidy_with(
+        self: &Arc<Self>,
+        spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<()>,
+    ) {
+        use std::sync::atomic::Ordering;
+        if self.meetings_tidy_on.swap(true, Ordering::SeqCst) {
+            return;
+        }
         let b = Arc::clone(self);
-        let started = std::thread::Builder::new()
-            .name("reunioes-limpeza".into())
-            .spawn(move || {
-                loop {
-                    // Locked: nothing to clean; the next round looks again.
-                    let _ = b.meetings_tidy_round(qn_core::now_ms());
-                    std::thread::sleep(TIDY_EVERY);
-                }
-            });
+        let started = spawn(Box::new(move || {
+            loop {
+                // Locked: nothing to clean; the next round looks again.
+                let _ = b.meetings_tidy_round(qn_core::now_ms());
+                std::thread::sleep(TIDY_EVERY);
+            }
+        }));
         if let Err(e) = started {
-            // Without the thread the list, the start and the saving still
-            // clean before they read, so nothing expired is ever shown.
+            // Without the thread the list, the start, the saving and the
+            // unlock still clean before they read, so nothing expired is
+            // ever shown; the next unlock tries to start it again.
+            self.meetings_tidy_on.store(false, Ordering::SeqCst);
             eprintln!("reunioes-limpeza: {e}");
         }
     }
@@ -526,6 +546,29 @@ impl Piece<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cleanup_thread_starts_once_and_is_tried_again_after_it_could_not() {
+        let tmp = tempfile::tempdir().unwrap();
+        let b = crate::backend::backend_at(&tmp);
+        let tries = std::cell::Cell::new(0);
+        // The system refuses the thread: the next start tries again.
+        b.start_meetings_tidy_with(|_| {
+            tries.set(tries.get() + 1);
+            Err(std::io::Error::other("no threads left"))
+        });
+        // Started; the round itself is not run here.
+        b.start_meetings_tidy_with(|_| {
+            tries.set(tries.get() + 1);
+            Ok(())
+        });
+        // Already running: a later unlock starts no second thread.
+        b.start_meetings_tidy_with(|_| {
+            tries.set(tries.get() + 1);
+            Ok(())
+        });
+        assert_eq!(tries.get(), 2);
+    }
 
     /// A piece that writes into `kept` and may keep `room` samples.
     fn piece<'a>(

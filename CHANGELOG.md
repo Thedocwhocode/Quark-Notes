@@ -37,7 +37,7 @@ A ideia de gravar reuniões no próprio computador, com o som do microfone e do 
 
 - No Linux, com o recurso `pulseaudio` ligado, o cpal passa a preferir o PulseAudio (ou o PipeWire pelo pipewire-pulse) também para o microfone do ditado, em vez do ALSA direto.
 - `voice.rs`: o ditado recusa começar durante uma reunião (`meeting_in_use`). Os microfones de teste passaram para `tests/common`, usados pelos testes de voz e de reunião.
-- Limpeza das reuniões: uma vez por minuto, uma tarefa em segundo plano (`reunioes-limpeza`) apaga o som vencido mesmo com a janela fechada; a lista e o "salvar WAV" limpam antes de ler, então um som vencido nunca é exportado. Uma reunião que ficou aberta conta os dias a partir do fim calculado, e a reunião em curso nunca entra na limpeza.
+- Limpeza das reuniões: uma vez por minuto, uma tarefa em segundo plano (`reunioes-limpeza`) apaga o som vencido mesmo com a janela fechada; o desbloqueio do cofre também limpa antes de abrir, para o som que venceu com o app fechado; a lista e o "salvar WAV" limpam antes de ler, então um som vencido nunca é exportado. Se o sistema recusar a tarefa, o próximo desbloqueio tenta de novo. Uma reunião que ficou aberta conta os dias a partir do fim calculado, e a reunião em curso nunca entra na limpeza.
 - `backend.rs`: trancar o cofre encerra a reunião com a trava do ditado segura até o cofre fechar, então nenhuma reunião começa no meio do trancamento. `save_titled_with` escreve o arquivo por uma função, e `save_titled` usa ela.
 
 ## [v0.10.12] - 2026-12-16
