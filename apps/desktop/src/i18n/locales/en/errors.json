@@ -195,5 +195,11 @@
   "version_empty": "The manuscript has no text to keep in a version.",
   "thesis_failed": "The PDF could not be made: the typesetter stopped without an answer. Try again; if it keeps happening, export as Markdown.",
   "thesis_refused": "The PDF could not be made: {{detail}}",
-  "site_page_error": "The note “{{title}}” has an error and did not become a page; the site was not saved. Fix the note and export again: {{detail}}"
+  "site_page_error": "The note “{{title}}” has an error and did not become a page; the site was not saved. Fix the note and export again: {{detail}}",
+  "shortcut_invalid": "I didn't recognise the shortcut {{keys}}.",
+  "shortcut_needs_modifier": "The shortcut {{keys}} needs Ctrl, Alt or ⌘, or an F key.",
+  "shortcut_refused": "The system refused the shortcut {{keys}}; another app may be using those keys.",
+  "shortcut_unavailable": "The dictation shortcut doesn't work in this version of the app.",
+  "dictation_in_use": "The microphone is already dictating through the shortcut. Press the shortcut to finish.",
+  "shortcut_off": "The dictation shortcut is off."
 }

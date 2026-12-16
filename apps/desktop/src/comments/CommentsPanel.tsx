@@ -25,6 +25,7 @@ import { Alert, Button, Chip, Icon, IconButton, Switch, TextField } from "../ui"
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import { newId } from "../lib/newId";
+import { isApple } from "../lib/shortcutKeys";
 import { useT } from "../i18n";
 import type { CommentOp, CommentThread, CommentsView, NoteSuggestion } from "../lib/types";
 import { draftRange, draftText, marksFor, markRange, setActiveMark, setCommentMarks, setDraftMark, trackChanges, watchDraft } from "./marks";
@@ -73,7 +74,7 @@ export interface CommentsPanelProps {
  * them: the editor binds "Mod-Alt-m", and CodeMirror's "Mod" is Cmd on an
  * Apple computer (the same test it makes), Ctrl elsewhere. */
 export function commentKeys(platform: string = navigator.platform): string {
-  return /Mac|iPhone|iPad|iPod/.test(platform) ? "Cmd+Option+M" : "Ctrl+Alt+M";
+  return isApple(platform) ? "Cmd+Option+M" : "Ctrl+Alt+M";
 }
 
 /** The comments panel of text note `noteId`, beside its editor. */

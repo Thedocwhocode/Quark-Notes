@@ -119,6 +119,7 @@ import type {
   SemanticStatus,
   VoiceEvent,
   VoiceLanguage,
+  VoiceShortcut,
   VoiceStatus,
   SyncEvent,
   SyncInfo,
@@ -521,6 +522,8 @@ export const api = {
   dictationStart: () => invoke<void>("dictation_start"),
   /** Stops listening and returns the text of the last thing said. */
   dictationStop: () => invoke<string>("dictation_stop"),
+  /** Turns the dictation shortcut on or off with these keys; the system is asked first. */
+  voiceShortcut: (on: boolean, keys: string) => invoke<VoiceShortcut>("voice_shortcut", { on, keys }),
   /** Text from the microphone as each phrase ends. Returns an unsubscribe function. */
   onVoice: async (cb: (e: VoiceEvent) => void): Promise<() => void> =>
     listen<VoiceEvent>("voz", (e) => cb(e.payload)),

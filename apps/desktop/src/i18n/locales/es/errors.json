@@ -195,5 +195,11 @@
   "version_empty": "El manuscrito no tiene texto para guardar en una versión.",
   "thesis_failed": "No se pudo componer el PDF: el compositor se detuvo sin respuesta. Inténtelo de nuevo; si sigue, exporte en Markdown.",
   "thesis_refused": "No se pudo componer el PDF: {{detail}}",
-  "site_page_error": "La nota «{{title}}» tiene un error y no se convirtió en página; el sitio no se guardó. Corrija la nota y exporte de nuevo: {{detail}}"
+  "site_page_error": "La nota «{{title}}» tiene un error y no se convirtió en página; el sitio no se guardó. Corrija la nota y exporte de nuevo: {{detail}}",
+  "shortcut_invalid": "No reconocí el atajo {{keys}}.",
+  "shortcut_needs_modifier": "El atajo {{keys}} necesita Ctrl, Alt o ⌘, o una tecla F.",
+  "shortcut_refused": "El sistema rechazó el atajo {{keys}}; puede que otra app use esas teclas.",
+  "shortcut_unavailable": "El atajo de dictado no funciona en esta versión de la app.",
+  "dictation_in_use": "El micrófono ya está dictando por el atajo. Pulsa el atajo para terminar.",
+  "shortcut_off": "El atajo de dictado está desactivado."
 }

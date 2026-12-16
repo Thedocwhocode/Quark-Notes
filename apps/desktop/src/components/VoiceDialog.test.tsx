@@ -22,6 +22,7 @@ const base: VoiceStatus = {
   recording: false,
   microphone: true,
   error: null,
+  shortcut: { on: false, keys: "CommandOrControl+Shift+Space", listening: false, error: null },
 };
 
 function show(status: VoiceStatus, extra: Partial<Api> = {}) {
@@ -91,5 +92,56 @@ describe("voice dialog", () => {
     fireEvent.click(within(row).getByShadowRole("button", { name: "Usar" }));
     await waitFor(() => expect(voiceChoose).toHaveBeenCalledWith("small-q5_1"));
   });
-});
 
+  it("turns the dictation shortcut on with the keys shown", async () => {
+    const voiceShortcut = vi.fn().mockResolvedValue(undefined);
+    show(base, { voiceShortcut });
+    await screen.findByShadowText("Atalho: Ctrl+Shift+Space");
+    const sw = (await screen.findByShadowRole("switch", { name: "Ditar de qualquer lugar com um atalho" })).getRootNode() as ShadowRoot;
+    const input = sw.querySelector("input") as HTMLInputElement;
+    input.checked = true;
+    input.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    await waitFor(() => expect(voiceShortcut).toHaveBeenCalledWith(true, "CommandOrControl+Shift+Space"));
+  });
+
+  it("takes new keys from a press and refuses a letter with no Ctrl or Alt", async () => {
+    const voiceShortcut = vi.fn().mockResolvedValue(undefined);
+    show({ ...base, shortcut: { ...base.shortcut, on: true } }, { voiceShortcut });
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Mudar teclas" }));
+    const field = await screen.findByShadowRole("textbox", { name: /Aperte as teclas do atalho/ });
+    fireEvent.keyDown(field, { key: "Shift", code: "ShiftLeft", shiftKey: true });
+    fireEvent.keyDown(field, { key: "A", code: "KeyA", shiftKey: true });
+    await screen.findByShadowText(/Junte Ctrl, Alt ou/);
+    expect(voiceShortcut).not.toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: "d", code: "KeyD", ctrlKey: true, altKey: true });
+    await waitFor(() => expect(voiceShortcut).toHaveBeenCalledWith(true, "CommandOrControl+Alt+KeyD"));
+    expect(screen.queryByShadowRole("textbox", { name: /Aperte as teclas do atalho/ })).toBeNull();
+  });
+
+  it("puts the focus back on the button after Escape and after new keys", async () => {
+    const voiceShortcut = vi.fn().mockResolvedValue(undefined);
+    show({ ...base, shortcut: { ...base.shortcut, on: true } }, { voiceShortcut });
+    const button = await screen.findByShadowRole("button", { name: "Mudar teclas" });
+    const host = button.getRootNode() instanceof ShadowRoot ? ((button.getRootNode() as ShadowRoot).host as HTMLElement) : button;
+    const field = async () => {
+      fireEvent.click(button);
+      return screen.findByShadowRole("textbox", { name: /Aperte as teclas do atalho/ });
+    };
+    fireEvent.keyDown(await field(), { key: "Escape", code: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(host));
+    expect(voiceShortcut).not.toHaveBeenCalled();
+    fireEvent.keyDown(await field(), { key: "d", code: "KeyD", ctrlKey: true, altKey: true });
+    await waitFor(() => expect(document.activeElement).toBe(host));
+    expect(voiceShortcut).toHaveBeenCalledWith(true, "CommandOrControl+Alt+KeyD");
+  });
+
+  it("shows why the system refused the keys and that the shortcut is listening", async () => {
+    show({
+      ...base,
+      shortcut: { on: true, keys: "F9", listening: true, error: { code: "shortcut_refused", params: { keys: "F9", detail: "x" } } },
+    });
+    await screen.findByShadowText(/O sistema recusou o atalho F9/);
+    await screen.findByShadowText("Ouvindo pelo atalho. Aperte de novo para terminar.");
+  });
+});

@@ -13,6 +13,7 @@ pub mod msg;
 pub mod notices;
 pub mod retraction;
 pub mod semantic;
+pub mod shortcut;
 pub mod site;
 pub mod sync;
 pub mod tasks;
@@ -1321,6 +1322,12 @@ async fn dictation_start(b: B<'_>) -> CmdResult<()> {
 async fn dictation_stop(b: B<'_>) -> CmdResult<String> {
     blocking(&b, |b| b.dictation_stop()).await
 }
+/// Turns the dictation shortcut on or off and sets its keys (phase 20,
+/// deliverable 4); the system is asked first and a refusal changes nothing.
+#[tauri::command]
+async fn voice_shortcut(b: B<'_>, on: bool, keys: String) -> CmdResult<shortcut::ShortcutStatus> {
+    blocking(&b, move |b| b.shortcut_set(on, &keys)).await
+}
 /// The elements of canvas note `id`, as `(id, json)` pairs sorted by id.
 #[tauri::command]
 async fn canvas_elements(b: B<'_>, id: String) -> CmdResult<Vec<CanvasElement>> {
@@ -1825,6 +1832,27 @@ pub fn run() {
         // System notices are shown only from Rust (`notices.rs`); the window
         // has no notification permission of its own.
         .plugin(tauri_plugin_notification::init())
+        // The dictation shortcut (phase 20, deliverable 4). Registered and
+        // heard only from Rust; the window has no shortcut permission. A
+        // press starts or stops; the release says the next press is a new
+        // one, so a held key is one press and a quick second press counts.
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _keys, event| {
+                    use tauri_plugin_global_shortcut::ShortcutState;
+                    let Some(b) = app.try_state::<Arc<Backend>>() else {
+                        return;
+                    };
+                    match event.state() {
+                        ShortcutState::Pressed => b.shortcut_pressed(),
+                        ShortcutState::Released => b.shortcut_released(),
+                    }
+                })
+                .build(),
+        )
+        // Where the shortcut leaves what was said when another app is in
+        // focus. Written only from Rust; the window cannot read it.
+        .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             let dir: std::path::PathBuf = match std::env::var_os("QUARK_NOTES_DIR") {
                 Some(d) => d.into(),
@@ -1848,6 +1876,18 @@ pub fn run() {
             #[cfg(feature = "microfone")]
             backend.set_microphone(Arc::new(mic::DefaultMicrophone));
             backend.start_voice();
+            let keys = app.handle().clone();
+            backend.set_shortcut_registrar(move |shortcut| {
+                use tauri_plugin_global_shortcut::GlobalShortcutExt;
+                let system = keys.global_shortcut();
+                system.unregister_all().map_err(|e| e.to_string())?;
+                shortcut.map_or(Ok(()), |s| system.register(s).map_err(|e| e.to_string()))
+            });
+            let clip = app.handle().clone();
+            backend.set_clipboard(move |text| {
+                use tauri_plugin_clipboard_manager::ClipboardExt;
+                clip.clipboard().write_text(text).map_err(|e| e.to_string())
+            });
             let handle = app.handle().clone();
             backend.set_ask_notifier(move |e| {
                 let _ = handle.emit("pergunta", e);
@@ -1877,6 +1917,10 @@ pub fn run() {
                 },
             );
             backend.start_notices();
+            // The keys are registered off the main thread: the plugin hands
+            // the work to the main thread and waits, and setup runs there.
+            let starting = Arc::clone(&backend);
+            std::thread::spawn(move || starting.start_shortcut());
             app.manage(backend);
             Ok(())
         })
@@ -2049,6 +2093,7 @@ pub fn run() {
             attachment_remove,
             dictation_start,
             dictation_stop,
+            voice_shortcut,
             canvas_elements,
             canvas_apply,
             table_read,

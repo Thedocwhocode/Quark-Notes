@@ -516,6 +516,33 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
     };
   }, [api, readShares, readHandovers, takeSync]);
 
+  // What the dictation shortcut heard while Quark Notes was in focus went
+  // to a new note (phase 20, deliverable 4): it is listed and opened like a
+  // note made here, and a notice says where it is when it could not open.
+  const showMadeRef = useRef<typeof showMade | null>(null);
+  useEffect(() => {
+    let off: (() => void) | null = null;
+    let alive = true;
+    void api
+      .onVoice((e) => {
+        if (e.kind !== "saved") return;
+        showMadeRef.current?.(e.note, null, (opened) =>
+          opened ? i18n.t("voice:shortcut_saved") : i18n.t("voice:shortcut_saved_listed"),
+        );
+      })
+      .then(
+        (u) => {
+          if (alive) off = u;
+          else u();
+        },
+        () => undefined,
+      );
+    return () => {
+      alive = false;
+      off?.();
+    };
+  }, [api]);
+
   const selectedNote = useMemo(
     () => notes.find((n) => n.id === selected) ?? null,
     [notes, selected],
@@ -831,6 +858,8 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
       void openFromAll(id).then((opened) => setNotice(notice(opened)));
     }
   }
+
+  showMadeRef.current = showMade;
 
   // Opens a linked note where it is now. The titles a link shows may be
   // older than a trash or a restore made on another device, so the vault

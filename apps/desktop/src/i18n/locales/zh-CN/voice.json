@@ -32,5 +32,16 @@
   "model_small_q5_1_label": "均衡",
   "model_small_q5_1_note": "默认选择：在普通笔记本上也有不错的准确度。",
   "model_large_v3_turbo_q5_0_label": "精准",
-  "model_large_v3_turbo_q5_0_note": "适合高性能电脑。没有显卡时较慢。"
+  "model_large_v3_turbo_q5_0_note": "适合高性能电脑。没有显卡时较慢。",
+  "shortcut_switch": "用快捷键在任何地方听写",
+  "shortcut_keys": "快捷键：{{keys}}",
+  "shortcut_change": "更改按键",
+  "shortcut_press": "请按下快捷键（Esc 取消）",
+  "shortcut_bad_key": "这个键不能用作快捷键。请使用字母、数字、F 键、空格或方向键。",
+  "shortcut_needs_modifier": "请给按键加上 Ctrl、Alt 或 ⌘，以免影响其他应用的输入。F 键可以单独使用。",
+  "shortcut_where": "按一次开始说话，再按一次结束。Quark Notes 在前台时，文字成为一条新笔记；在其他应用中，文字进入剪贴板，并有通知提示粘贴。如果其中一处失败，文字会转到另一处。",
+  "shortcut_clipboard": "在剪贴板中，任何应用都能读取这段文字，剪贴板历史也可能保存它。声音从不离开内存。",
+  "shortcut_listening": "正在通过快捷键听写。再按一次结束。",
+  "shortcut_saved": "听写已成为一条新笔记。",
+  "shortcut_saved_listed": "听写已成为一条新笔记，位于“所有笔记”。"
 }

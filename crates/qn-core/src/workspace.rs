@@ -774,6 +774,22 @@ impl Workspace {
         Ok(row.into())
     }
 
+    /// A new text note in `folder_id` that starts with `text`, written and
+    /// listed in the manifest as one step: if either fails, the note is
+    /// taken out again, so no empty or unlisted note is left behind. Used
+    /// by the `[[` link that makes its note and by the dictation shortcut,
+    /// which keeps what was said in a note of its own.
+    pub fn create_text_note(&mut self, folder_id: Option<&str>, text: &str) -> Result<NoteSummary> {
+        let row = self.make_note(folder_id, NoteKind::Doc)?;
+        let made = self
+            .set_note_text(&row.id, text)
+            .and_then(|summary| self.mirror_note(&row.id).map(|()| summary));
+        if made.is_err() {
+            self.drop_unlisted(&row.id);
+        }
+        made
+    }
+
     /// Makes a note on this device only: its row, its key and an empty
     /// document. Until the manifest lists it, [`Self::drop_unlisted`]
     /// takes it out again without touching the manifest.

@@ -9,6 +9,36 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.10.12] - 2026-12-16
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Ditado de qualquer lugar do computador.** Na janela "Voz" há um atalho de ditado, desligado de início (Ctrl+Shift+Espaço, ou ⌘⇧Espaço no Mac, e dá para trocar as teclas). Aperte uma vez, fale, e aperte de novo para terminar, como o botão de um rádio comunicador. Com o Quark Notes em foco, o que você disse vira uma nota nova, com a data e a hora no título, e ela abre sozinha. Em outro app (e-mail, navegador, editor de texto), o texto vai para a área de transferência e um aviso do sistema diz para colar com Ctrl+V (⌘V no Mac). O app nunca digita no lugar de outro app: quem cola é você.
+- **Se um caminho falha, o outro entra.** Com o cofre trancado o texto vai para a área de transferência; se a área de transferência recusar, vira uma nota. O aviso só diz que o ditado se perdeu quando os dois falham.
+- **O som não vai para o disco.** Como no ditado das notas, o áudio fica só na memória, nunca num arquivo. Os blocos de som que o Quark Notes guarda são apagados assim que viram texto, e as palavras ouvidas ficam numa memória que se apaga até irem para a nota ou para a área de transferência. As cópias de trabalho que o motor de transcrição faz por dentro são liberadas ao fim de cada trecho, não apagadas uma a uma. Vale saber: o que está na área de transferência qualquer app pode ler, e um histórico de cópias pode guardar uma cópia; a janela "Voz" avisa isso.
+- **Teclas conferidas.** O atalho precisa de Ctrl, Alt ou ⌘ (ou ser uma tecla F), para não roubar uma letra da digitação dos outros apps. Se outro app já usa as teclas, a janela diz e as teclas antigas continuam valendo. Segurar a tecla conta como um aperto só.
+
+A ideia de um atalho de ditado que funciona sobre qualquer app vem do OpenWhispr (MIT); nenhum código dele foi usado. No Linux com Wayland, o sistema pode não entregar atalhos globais; lá, o ditado dentro das notas continua igual.
+
+### Adicionado
+
+- `apps/desktop/src-tauri/src/shortcut.rs` (novo): `ShortcutState`, `check_keys` (lê as teclas pelo próprio leitor do plugin; pede Ctrl, Alt ou Super, ou F1–F24), `shortcut_set` (pede ao sistema antes de salvar; se recusar, registra as teclas de antes de novo e responde `shortcut_refused`), `start_shortcut`, `shortcut_pressed` e `shortcut_released` (o plugin entrega o aperto e a soltura; `shortcut_key` só conta um aperto depois de uma soltura, e um aperto 2 s depois do último conta mesmo se a soltura se perdeu; o aperto roda numa thread `atalho-ditado`, fora da thread principal) e `shortcut_press` (começa, ou termina e entrega). As palavras ficam em `Heard` (`Zeroizing`) e nunca vão à janela como texto; `hand_over` tenta a nota com o app em foco e a área de transferência fora dele, cada uma caindo na outra. Avisos nos quatro idiomas. Comando `voice_shortcut`.
+- Pacotes novos (aprovados): `tauri-plugin-global-shortcut` 2.4.1 e `tauri-plugin-clipboard-manager` 2.5.0, ambos "Apache-2.0 OR MIT". Só o Rust registra o atalho e escreve na área de transferência: a janela não ganha permissão nenhuma (as `capabilities` seguem só com `core:default`).
+- `crates/qn-core/src/workspace.rs`: `create_text_note`, usado pelo link `[[` e pelo atalho; uma nota que não chega ao fim é desfeita.
+- `apps/desktop/src-tauri/src/voice.rs`: `voz.json` guarda `shortcut` e `shortcut_keys` (um arquivo antigo lê com o atalho desligado); `Dictation.origin` separa o ditado da nota do ditado do atalho, que nunca param um ao outro (`dictation_in_use`); `listen`, `Dictation::finish`, `push_wiped` (o texto que cresce passa para um buffer maior e o antigo é apagado); `VoiceEvent::Saved`; `VoiceStatus.shortcut`.
+- `apps/desktop/src`: `lib/shortcutKeys.ts` (`captureKeys`, `keysLabel`, `isApple`), seção do atalho em `VoiceDialog`, e `Workspace` abre a nota que o atalho criou. Frases novas nos quatro idiomas.
+- Testes: `apps/desktop/src-tauri/tests/voice.rs` (área de transferência fora do app, nota dentro dele, cofre trancado, área de transferência recusada, ditado perdido, ditado da nota em uso, nada ouvido, sem modelo, teclas conferidas, recusa do sistema com volta às teclas antigas, escolha mantida entre aberturas, desligar enquanto ouve, tecla segura, aperto rápido depois da soltura, aperto depois de desligar, teclas antigas que não voltam, escolha que não se salva, duas trocas ao mesmo tempo, troca durante a abertura do app, dois começos de ditado ao mesmo tempo), `lib/shortcutKeys.test.ts`, `VoiceDialog.test.tsx` e `Workspace.test.tsx`.
+
+### Corrigido
+
+- `shortcut.rs`: `shortcut_set` e `start_shortcut` leem a escolha só depois de pegar a trava `changing`, então duas trocas seguidas, ou uma troca durante a abertura do app, não desfazem uma à outra. Se o sistema recusa as teclas novas e também as antigas, o atalho fica desligado com o motivo na janela e um ditado em curso é terminado e entregue (antes ficava ouvindo sem tecla para parar). Se `voz.json` não se salva, as teclas e o registro voltam ao que eram. Desligar o atalho termina o ditado dele (`shortcut_end_if_off`).
+- `voice.rs`: `listen` recusa um ditado do atalho com `shortcut_off` quando o atalho já foi desligado, para um aperto atrasado não abrir o microfone. O trabalhador do ditado agora apaga também a cópia reamostrada de cada bloco, as últimas amostras, o texto de contexto entregue ao Whisper, o texto de cada trecho e os trechos finais depois de juntados; desde a v0.3.1 essas cópias eram só liberadas, e a nota da v0.3.1 diz isso. O contexto é cortado sem montar um `Vec<char>`.
+- O aviso de ditado perdido não diz mais que o cofre está trancado em toda falha: diz que a área de transferência recusou e a nota não pôde ser criada (o cofre pode estar trancado). `shortcut_where` avisa, nos quatro idiomas, que um lugar que falha passa o texto ao outro.
+- `VoiceDialog.tsx`: Escape e uma combinação escolhida devolvem o foco ao botão "Mudar teclas"; clicar fora não puxa o foco.
+- `voice.rs`: `dictation_start` e `shortcut_start` leem o modelo e começam o ditado sob uma só trava (`transcriber_in`), então dois começos ao mesmo tempo dão um ditado só, sem um deles responder `dictation_in_use`.
+
 ## [v0.10.11] - 2026-12-15
 
 ### Em linguagem simples
@@ -3829,7 +3859,7 @@ Estes apareceram enquanto as capturas eram feitas.
 
 - Fase 3 do plano: ditado e transcrição com o Whisper rodando neste computador. O botão de microfone na barra da nota grava enquanto você fala, e o texto de cada frase entra no cursor assim que você faz uma pausa. O botão ao lado transcreve um arquivo de áudio (WAV, MP3, M4A, AAC, OGG ou FLAC, até uma hora) e coloca o texto na nota com a hora de cada trecho, como `[01:24] combinamos a entrega`.
 - A janela **Voz**, na barra lateral, oferece três modelos (Leve, Equilibrado e Preciso, de cerca de 60 MB a 570 MB) e o idioma da fala. Cada modelo é baixado uma vez e conferido pelo SHA-256 fixado no código, e um detector de voz (Silero) evita que o Whisper invente frases no silêncio. Frases que o Whisper costuma inventar, como "Obrigado por assistir", são descartadas quando são tudo o que ele ouviu, assim como as notas de som, como "[Som de fundo]" ou "(risos)".
-- O som nunca vai para o disco: o microfone e o arquivo são lidos na memória, convertidos para 16 kHz e apagados (`zeroize`) assim que viram texto. Guardar o próprio áudio dentro da nota fica para quando o app tiver anexos cifrados.
+- O som nunca vai para o disco: o microfone e o arquivo são lidos na memória, convertidos para 16 kHz e apagados (`zeroize`) assim que viram texto. *(Correção na v0.10.12: nesta versão só os blocos recebidos eram apagados; a cópia convertida, as últimas amostras, o contexto e os textos de cada trecho eram liberados sem serem apagados, e passaram a ser apagados na v0.10.12. As cópias internas do motor de transcrição são liberadas, não apagadas.)* Guardar o próprio áudio dentro da nota fica para quando o app tiver anexos cifrados.
 - No macOS, o sistema pede a permissão do microfone com um aviso que explica esse uso.
 - A fase 11 entrou no [plano de maturidade](docs/PLANO-DE-MATURIDADE.md#fase-11--modelos-tipos-de-nota-e-agentes-de-ia): modelos de página (planner, storyboard, Cornell, kanban e outros), novos tipos de nota (código, tabela, Mermaid, mapa mental, painel), IA na escrita e um servidor MCP com CLI para agentes como Cursor, Claude Code e Codex.
 - A fase 10 (auditoria da criptografia) ganhou a preparação pós-quântica, pelos princípios da [declaração 1 do CIRG](https://cirg.org/statements/1/): envelopes de compartilhamento híbridos X25519 + ML-KEM-1024, assinaturas Ed25519 + ML-DSA-87, um identificador de algoritmo em cada formato para trocar de esquema por rotação de época, e uma reserva de outra família (SLH-DSA).

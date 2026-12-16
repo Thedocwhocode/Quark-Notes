@@ -28,6 +28,14 @@ tauri = { version = "=2.13.0", features = [] }
 # (phase 13, deliverable 3b). Called only from Rust: the window gets no
 # notification permission of its own.
 tauri-plugin-notification = "=2.8.1"
+# O atalho de ditado de qualquer lugar do computador (fase 20, entrega 4).
+# Licença "Apache-2.0 OR MIT". Registrado e ouvido só do Rust: a janela não
+# ganha permissão de atalho nenhuma.
+tauri-plugin-global-shortcut = "=2.4.1"
+# Leva o texto ditado pelo atalho para a área de transferência (fase 20,
+# entrega 4). Licença "Apache-2.0 OR MIT". Só o Rust escreve; a janela não
+# lê nem escreve a área de transferência por ele.
+tauri-plugin-clipboard-manager = "=2.5.0"
 qn-core.workspace = true
 qn-semantic = { path = "../../../crates/qn-semantic", features = ["modelo", "baixar"] }
 qn-voice = { path = "../../../crates/qn-voice", features = ["whisper", "baixar", "arquivos"] }

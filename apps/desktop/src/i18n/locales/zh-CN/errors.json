@@ -192,5 +192,11 @@
   "version_empty": "书稿没有可保存为版本的文本。",
   "thesis_failed": "无法生成 PDF：排版程序未响应而停止。请重试；若仍失败，请导出为 Markdown。",
   "thesis_refused": "无法生成 PDF：{{detail}}",
-  "site_page_error": "笔记“{{title}}”有错误，未能生成页面；网站没有保存。请修正笔记后重新导出：{{detail}}"
+  "site_page_error": "笔记“{{title}}”有错误，未能生成页面；网站没有保存。请修正笔记后重新导出：{{detail}}",
+  "shortcut_invalid": "无法识别快捷键 {{keys}}。",
+  "shortcut_needs_modifier": "快捷键 {{keys}} 需要包含 Ctrl、Alt 或 ⌘，或使用 F 键。",
+  "shortcut_refused": "系统拒绝了快捷键 {{keys}}；可能有其他应用在使用这些按键。",
+  "shortcut_unavailable": "此版本的应用无法使用听写快捷键。",
+  "dictation_in_use": "麦克风正在通过快捷键听写。请按快捷键结束。",
+  "shortcut_off": "听写快捷键已关闭。"
 }

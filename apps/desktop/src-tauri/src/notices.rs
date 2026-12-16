@@ -273,6 +273,12 @@ impl Backend {
         self.notice_state().zone = Some((offset_min, Lang::from_tag(lang)));
     }
 
+    /// The window's time zone (minutes east of UTC) and language; before
+    /// the window has said them, UTC and Portuguese.
+    pub(crate) fn notice_zone(&self) -> (i32, Lang) {
+        self.notice_state().zone.unwrap_or((0, Lang::Pt))
+    }
+
     /// This device's choices for the notices.
     pub fn notices_prefs(&self) -> CmdResult<ReminderPrefs> {
         self.with(|ws| ws.reminder_prefs())
@@ -287,7 +293,7 @@ impl Backend {
     /// shows, the system's notification permission for the app is the place
     /// to look. Fails when the system refused.
     pub fn notices_test(&self) -> CmdResult<()> {
-        let lang = self.notice_state().zone.map_or(Lang::Pt, |(_, l)| l);
+        let lang = self.notice_zone().1;
         self.show(&Notice {
             title: phrase(lang, Phrase::TestTitle).to_owned(),
             body: phrase(lang, Phrase::TestBody).to_owned(),
@@ -296,7 +302,7 @@ impl Backend {
     }
 
     /// Shows one notice through the app's sink, outside the lock.
-    fn show(&self, notice: &Notice) -> Result<(), String> {
+    pub(crate) fn show(&self, notice: &Notice) -> Result<(), String> {
         let sink = self.notice_state().sink.clone();
         match sink {
             Some(sink) => sink(notice),
@@ -306,7 +312,7 @@ impl Backend {
 
     /// Whether the window is in focus; without a probe, as if it were (the
     /// window then tells the person itself).
-    fn window_focused(&self) -> bool {
+    pub(crate) fn window_focused(&self) -> bool {
         let focused = self.notice_state().focused.clone();
         focused.is_none_or(|f| f())
     }
@@ -319,7 +325,7 @@ impl Backend {
         if self.window_focused() || !self.notices_prefs().is_ok_and(|p| p.on) {
             return;
         }
-        let lang = self.notice_state().zone.map_or(Lang::Pt, |(_, l)| l);
+        let lang = self.notice_zone().1;
         // A notice the system refuses is not worth failing the clock for.
         let _ = self.show(&phase_notice(lang, phase));
     }
