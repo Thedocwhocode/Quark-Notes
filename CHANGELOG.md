@@ -19,12 +19,15 @@ com os nomes dos arquivos e das funções. Cada correção tem um teste que falh
 - **Você escolhe o tempo.** O novo botão "Segurança" (o escudo com cadeado, ao lado de "Trocar a senha") deixa escolher de 5 minutos a 8 horas, ou "Nunca", com um aviso do risco. A escolha vale só para este computador: o da clínica pode fechar em 5 minutos e o de casa em uma hora.
 - **Suspender não engana o relógio.** Com o notebook fechado, o tempo continua contando: ao acordar depois de uma hora, o cofre já está fechado. Atrasar o relógio do sistema também não mantém o cofre aberto.
 - **Reunião e ditado não são cortados.** Enquanto uma reunião ou um ditado grava, o cofre não se fecha, porque alguém está usando o app pela voz; a contagem recomeça quando a gravação termina.
+- **Lembretes não ficam mudos com o cofre fechado.** Com o cofre trancado (sozinho ou à mão), o app ainda avisa na hora de um lembrete e no fim do Pomodoro, mas sem dizer qual: "Lembrete do Quark Notes. Abra o cofre do Quark Notes para ver." É como o bipe do plantão: avisa que há algo, e o detalhe fica do lado de dentro. Ao abrir o cofre, o lembrete aparece com o nome da tarefa, como antes.
 
 ### Adicionado
 
 - `crates/qn-core/src/idle.rs`: `Workspace::idle_lock_minutes` e `set_idle_lock_minutes` guardam a espera deste aparelho nos ajustes locais do cofre (não sincronizados); padrão `IDLE_LOCK_DEFAULT_MIN` (15), teto `IDLE_LOCK_MAX_MIN` (480), 0 é nunca; um valor estragado vale o padrão, nunca "nunca".
 - `apps/desktop/src-tauri/src/idle.rs`: a contagem fica no processo que guarda as chaves; `IdleClock` lê o relógio contínuo e o de parede e vale o trecho mais longo (o de parede cobre o computador suspenso, o contínuo cobre o relógio atrasado à mão); `idle_check` fecha o cofre com `lock()` quando a espera passou, e trata gravação de reunião ou ditado (ou a trava da voz ocupada) como uso; a linha `cofre-inatividade` olha a cada `IDLE_LOOK_EVERY` (10 s) e avisa a janela pelo evento `cofre`.
 - Comandos `vault_touch`, `vault_idle_minutes` e `vault_set_idle_minutes`.
+- `Workspace::reminders_pending` (em `crates/qn-core/src/tasks/reminders.rs`): os momentos que a próxima olhada ainda dispararia, só horários, no máximo 512, sem mudar nada; `reminder_at` e `look_mark` passam a ser lidos por ela e por `reminders_due`, sem repetir código.
+- `apps/desktop/src-tauri/src/notices.rs`: ao trancar, `notices_closing` guarda esses horários e o fim do Pomodoro (nunca um título); com o cofre fechado, `notices_round` mostra um aviso sem texto da tarefa em cada horário e o fim da fase qualquer que seja o foco da janela; `told_end` e `pomodoro_quiet` evitam contar a mesma fase duas vezes ao reabrir.
 - `apps/desktop/src/lib/idle.ts`: `useIdleLock` conta como uso tecla, clique, ponteiro, rolagem e toque, e avisa o Rust no máximo a cada `TOUCH_EVERY_MS` (15 s); ao fechamento, marca `vaultLocks` e leva à tela de abrir.
 - `apps/desktop/src/components/SecurityDialog.tsx`: janela "Segurança" com a escolha da espera; `Unlock` ganha o aviso `vault:closed_idle`.
 

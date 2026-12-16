@@ -6,6 +6,6 @@
   "idle_never": "Nunca",
   "idle_minutes_one": "{{count}} minuto",
   "idle_minutes_other": "{{count}} minutos",
-  "idle_hint": "Conta como uso digitar, clicar, rolar ou mover o ponteiro nesta janela. Enquanto uma reunião ou um ditado grava, o cofre não fecha. Com o computador suspenso, o tempo continua contando.",
+  "idle_hint": "Conta como uso digitar, clicar, rolar ou mover o ponteiro nesta janela. Enquanto uma reunião ou um ditado grava, o cofre não fecha. Com o computador suspenso, o tempo continua contando. Com o cofre fechado, os lembretes ainda avisam, sem mostrar a tarefa.",
   "idle_never_warning": "Sem o fechamento automático, quem sentar diante deste computador com o cofre aberto lê as suas notas."
 }

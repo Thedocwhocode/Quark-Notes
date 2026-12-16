@@ -756,6 +756,98 @@ fn the_notices_show_a_reminder_once_and_follow_the_choices() {
     assert_eq!(shown.lock().unwrap().len(), 3);
 }
 
+/// A closed vault still tells that something is due: as it locks it keeps
+/// the times of the reminders ahead and of the Pomodoro's end, and at each
+/// one shows a notice with no title, day or project. Once open again, the
+/// vault's own look fires the reminder with its text.
+#[test]
+fn a_locked_vault_still_tells_a_reminder_and_the_pomodoro_end_without_their_text() {
+    use qn_core::planner::pomodoro::Phase;
+    use qn_core::planner::{Date, Reminder, Time};
+    use std::sync::{Arc, Mutex};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let shown: Arc<Mutex<Vec<quark_notes_desktop::notices::Notice>>> = Arc::default();
+    {
+        let shown = Arc::clone(&shown);
+        b.set_notice_sink(
+            move |n| {
+                shown.lock().unwrap().push(n.clone());
+                Ok(())
+            },
+            || false,
+            |_| {},
+        );
+    }
+    b.create("pão de queijo às três da tarde").unwrap();
+    b.notices_zone(0, "pt-BR");
+    // The first look while open starts the vault's mark, as the thread's
+    // rounds do every few seconds.
+    let now = qn_core::now_ms();
+    b.notices_round(now);
+    // Real time: the lock reads the moments still ahead with the system
+    // clock. A reminder ten minutes from now, in UTC.
+    let at_ms = now + 10 * 60_000;
+    let day = Date::local(at_ms, 0);
+    let minute = u32::try_from(at_ms.rem_euclid(86_400_000) / 60_000).unwrap();
+    let moment = qn_core::planner::reminder::utc_ms(day, minute, 0);
+    let t = b
+        .tasks_add(
+            "Ligar para a banca",
+            &day.to_string(),
+            "pt-BR",
+            qn_core::NewTaskPlace::default(),
+        )
+        .unwrap();
+    let mut edited = t.clone();
+    edited.due = Some(day);
+    edited.at = Time::from_hm(minute / 60, minute % 60);
+    edited.remind = Some(Reminder::Before(0));
+    b.tasks_update(t, edited).unwrap();
+    // A focus of 25 minutes.
+    let focus = b.pomodoro_start(Phase::Focus, None, 0).unwrap();
+    assert!(focus.timer.is_some());
+    let focus_end = now + 25 * 60_000;
+
+    b.lock();
+    assert_eq!(b.status(), "locked");
+    // Before the moment nothing shows, and the thread wakes in time.
+    assert!(b.notices_round(moment - 3000) <= std::time::Duration::from_secs(3));
+    assert!(shown.lock().unwrap().is_empty());
+    // At the moment: a notice with nothing of the task.
+    b.notices_round(moment + 1000);
+    let told = shown.lock().unwrap().clone();
+    assert_eq!(
+        told,
+        vec![quark_notes_desktop::notices::Notice {
+            title: "Lembrete do Quark Notes".into(),
+            body: "Abra o cofre do Quark Notes para ver.".into()
+        }]
+    );
+    assert!(!format!("{told:?}").contains("Ligar"));
+    // Once.
+    b.notices_round(moment + 2000);
+    assert_eq!(shown.lock().unwrap().len(), 1);
+    // The focus's end, whatever the window's focus (the tab is not on
+    // screen with the vault closed); give a minute for the start's clock.
+    b.notices_round(focus_end + 60_000);
+    assert_eq!(shown.lock().unwrap()[1].title, "Foco concluído");
+    b.notices_round(focus_end + 61_000);
+    assert_eq!(shown.lock().unwrap().len(), 2);
+
+    // Open again, the vault's own look fires the reminder with its text.
+    b.unlock("pão de queijo às três da tarde").unwrap();
+    b.notices_round(moment + 3000);
+    let titles: Vec<String> = shown
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|n| n.title.clone())
+        .collect();
+    assert_eq!(titles[2], "Ligar para a banca");
+}
+
 #[test]
 fn a_manuscript_reads_writes_chapters_and_saves_in_the_shape_the_window_reads() {
     let (tmp, b, n) = vault_with_note("manuscript");

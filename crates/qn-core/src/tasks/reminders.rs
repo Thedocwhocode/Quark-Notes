@@ -24,7 +24,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use qn_planner::reminder::utc_ms;
-use qn_planner::{Date, Time};
+use qn_planner::{Date, Task, Time};
 use serde::{Deserialize, Serialize};
 
 use crate::{Result, Workspace};
@@ -44,6 +44,10 @@ const ARMED: &str = "reminders_armed";
 /// How far back a look reaches when the app was closed (or the vault
 /// locked): 24 hours. Older reminders are left out.
 pub const CATCH_UP_MS: i64 = 24 * 60 * 60 * 1000;
+/// The most moments [`Workspace::reminders_pending`] hands back, so a
+/// vault with thousands of reminders keeps the list of a closed vault
+/// small; the nearest ones come first.
+const MAX_PENDING: usize = 512;
 /// How many of the newest fired moments are kept even when older than two
 /// days, besides each task's current one, so a clock that ran ahead and was
 /// then set back cannot fire them again (a few kilobytes at most).
@@ -118,6 +122,21 @@ fn fired_key(task: &str, day: Date, minute: u32) -> String {
     format!("{task}|{day}|{minute}")
 }
 
+/// A task's reminder as the looks read it: the key of its moment (see
+/// [`fired_key`]) and that moment in milliseconds since 1970, in the time
+/// zone `offset_min`. None when the task has no reminder, no day, or a
+/// reminder that points at no moment.
+fn reminder_at(task: &Task, offset_min: i32) -> Option<(String, i64)> {
+    let (Some(reminder), Some(day)) = (task.remind, task.due) else {
+        return None;
+    };
+    let (on, minute) = reminder.moment(day, task.at)?;
+    Some((
+        fired_key(&task.id, on, minute),
+        utc_ms(on, minute, offset_min),
+    ))
+}
+
 /// Whether a reminder that fell at `moment` was set on this device only
 /// after it (so it never fires). A mark ahead of `now` (the clock went back)
 /// says nothing and is left out.
@@ -179,6 +198,52 @@ impl Workspace {
         Ok(self.store.set_meta(PREFS, &serde_json::to_vec(&prefs)?)?)
     }
 
+    /// The mark the next look starts from (see [`look_from`]).
+    fn look_mark(&self, now: i64) -> Result<i64> {
+        let kept = self
+            .store
+            .meta(SEEN)?
+            .and_then(|bytes| std::str::from_utf8(&bytes).ok()?.parse::<i64>().ok());
+        Ok(look_from(kept, now))
+    }
+
+    /// The moments (milliseconds since 1970, in the time zone `offset_min`)
+    /// of the reminders the next look would still fire: open tasks whose
+    /// reminder falls after the look's mark and was not fired yet, without
+    /// the ones set only after their moment. Sorted, without repeats, at
+    /// most [`MAX_PENDING`] of the nearest. Empty with the notices off.
+    /// Changes nothing.
+    ///
+    /// The vault reads this as it locks, so the app can still say "you
+    /// have a reminder" at those moments while the vault is closed, holding
+    /// times only, never a title. The vault's own look, once it opens
+    /// again, fires them as usual with their text.
+    pub fn reminders_pending(&mut self, now: i64, offset_min: i32) -> Result<Vec<i64>> {
+        if !self.reminder_prefs()?.on {
+            return Ok(Vec::new());
+        }
+        let from = self.look_mark(now)?;
+        let lists = self.read_task_lists()?;
+        let fired = self.local_map(FIRED)?;
+        let armed = self.local_map(ARMED)?;
+        let mut out: Vec<i64> = lists
+            .tasks
+            .iter()
+            .filter(|(_, task)| task.is_open())
+            .filter_map(|(_, task)| {
+                let (key, moment) = reminder_at(task, offset_min)?;
+                let waits = moment > from
+                    && !fired.contains_key(&key)
+                    && !set_too_late(armed.get(&task.id).copied(), moment, now);
+                waits.then_some(moment)
+            })
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        out.truncate(MAX_PENDING);
+        Ok(out)
+    }
+
     /// The reminders whose moment fell after the last look and up to `now`
     /// (milliseconds since 1970), in the time zone `offset_min` (minutes
     /// east of UTC). The mark moves to `now` (never back) before anything
@@ -188,11 +253,7 @@ impl Workspace {
     /// the notices off, the mark still moves, so turning them back on does
     /// not pour out what passed.
     pub fn reminders_due(&mut self, now: i64, offset_min: i32) -> Result<RemindersDue> {
-        let kept = self
-            .store
-            .meta(SEEN)?
-            .and_then(|bytes| std::str::from_utf8(&bytes).ok()?.parse::<i64>().ok());
-        let from = look_from(kept, now);
+        let from = self.look_mark(now)?;
         let prefs = self.reminder_prefs()?;
         let lists = self.read_task_lists()?;
         let mut fired = self.local_map(FIRED)?;
@@ -205,18 +266,14 @@ impl Workspace {
         // task can be reopened): its fired mark is never pruned.
         let mut current = HashSet::new();
         for (_, task) in &lists.tasks {
-            let (Some(reminder), Some(day)) = (task.remind, task.due) else {
+            let Some((key, moment)) = reminder_at(task, offset_min) else {
                 continue;
             };
-            let Some((on, minute)) = reminder.moment(day, task.at) else {
-                continue;
-            };
-            let key = fired_key(&task.id, on, minute);
             current.insert(key.clone());
-            if !task.is_open() {
+            // Read by `reminder_at` already; a done task fires nothing.
+            let (Some(day), true) = (task.due, task.is_open()) else {
                 continue;
-            }
-            let moment = utc_ms(on, minute, offset_min);
+            };
             if moment > now {
                 next_ms = Some(next_ms.map_or(moment, |n| n.min(moment)));
             } else if moment > from

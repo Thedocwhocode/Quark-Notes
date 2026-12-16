@@ -429,6 +429,7 @@ impl Backend {
             eprintln!("reunioes-limpeza ao abrir: {e}");
         }
         self.idle_opened(&ws);
+        self.notices_opened();
         let mut guard = self.lock_ws();
         *guard = Some(ws);
         self.vault_open
@@ -453,6 +454,13 @@ impl Backend {
         let _ = self.meeting_end_under(&mut voice, crate::meeting::Ending::Cut);
         self.stop_client();
         let mut ws = self.lock_ws();
+        // The times still due (reminders, the Pomodoro's end), kept so the
+        // closed vault can still say that something is due; read before the
+        // vault is dropped and before it reads as closed, so a round in
+        // between finds them.
+        if let Some(open) = ws.as_mut() {
+            self.notices_closing(open);
+        }
         // The model's memory may still hold passages of the notes. Ended
         // under the vault's lock: a question reads its passages under it
         // too, so it either finished reading before this (and is cut off

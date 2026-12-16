@@ -125,6 +125,13 @@ impl Backend {
         self.seen(self.change(|ws| ws.pomodoro(now_ms(), offset_min)))
     }
 
+    /// The Pomodoro now, like [`Self::pomodoro`] but without the system
+    /// notice: for a phase whose end was already told while the vault was
+    /// closed (see `notices.rs`).
+    pub(crate) fn pomodoro_quiet(&self, offset_min: i32) -> CmdResult<PomodoroView> {
+        self.change(|ws| ws.pomodoro(now_ms(), offset_min))
+    }
+
     /// Starts a phase, a focus optionally on an open task.
     pub fn pomodoro_start(
         &self,

@@ -6,6 +6,6 @@
   "idle_never": "Never",
   "idle_minutes_one": "{{count}} minute",
   "idle_minutes_other": "{{count}} minutes",
-  "idle_hint": "Typing, clicking, scrolling or moving the pointer in this window counts as use. While a meeting or a dictation is recording, the vault does not close. Time keeps counting while the computer sleeps.",
+  "idle_hint": "Typing, clicking, scrolling or moving the pointer in this window counts as use. While a meeting or a dictation is recording, the vault does not close. Time keeps counting while the computer sleeps. With the vault closed, reminders still notify you without showing the task.",
   "idle_never_warning": "Without the automatic close, anyone who sits at this computer while the vault is open can read your notes."
 }

@@ -17,6 +17,7 @@ Volver al [README](README.es.md).
 - **Tú eliges el tiempo.** El nuevo botón "Seguridad" (el escudo con candado, junto a "Cambiar la contraseña") ofrece de 5 minutos a 8 horas, o "Nunca" con un aviso. La elección vale solo para esta computadora.
 - **Suspender no engaña al reloj.** Con la portátil cerrada el tiempo sigue contando: al despertar después de una hora la bóveda ya está cerrada. Atrasar el reloj del sistema tampoco la mantiene abierta.
 - **Reuniones y dictados no se cortan.** Mientras una reunión o un dictado graba, la bóveda no se cierra; la cuenta vuelve a empezar al terminar la grabación.
+- **Los recordatorios no se silencian con la bóveda cerrada.** Con la bóveda cerrada (sola o a mano), la app sigue avisando a la hora de un recordatorio y al final del Pomodoro, sin decir cuál: "Recordatorio de Quark Notes. Abre la bóveda de Quark Notes para ver." Al abrir la bóveda, el recordatorio aparece con el nombre de la tarea, como antes.
 
 ### v0.10.17: una reunión se vuelve nota con un clic
 
