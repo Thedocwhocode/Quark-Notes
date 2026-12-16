@@ -17,6 +17,13 @@ import { MeetingDialog } from "./MeetingDialog";
 import { mergeLines } from "./MeetingTranscript";
 import { clock } from "../lib/clock";
 
+/** Lets every save already queued go out: one full turn of the event loop. */
+async function settle(): Promise<void> {
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 0));
+  });
+}
+
 const ready: MeetingStatus = {
   recording: null,
   explained: true,
@@ -280,9 +287,14 @@ describe("meeting transcript", () => {
     const field = await screen.findByShadowRole("textbox", { name: t("meeting:speaker_mic") });
     fireEvent.input(field, { target: { value: "Jo" } });
     fireEvent.keyDown(field, { key: "Enter", isComposing: true });
+    // A save goes out on a later turn of the event loop: waited for, so a
+    // save the composing Enter wrongly queued would show here.
+    await settle();
     expect(meetingSpeakerName).not.toHaveBeenCalled();
     fireEvent.keyDown(field, { key: "Enter" });
     await waitFor(() => expect(meetingSpeakerName).toHaveBeenCalledWith("m0", 0, "Jo"));
+    await settle();
+    expect(meetingSpeakerName).toHaveBeenCalledTimes(1);
   });
 
   it("keeps each channel's save error to itself", async () => {

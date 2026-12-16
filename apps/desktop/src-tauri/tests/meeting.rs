@@ -591,35 +591,70 @@ impl Microphone for ClosingMic {
     }
 }
 
-#[test]
-fn locking_the_vault_cuts_a_stop_still_waiting_for_a_slow_model() {
-    let tmp = tempfile::tempdir().unwrap();
-    let b = ready(tmp.path());
+/// Starts a meeting written down by a model that works until it is told
+/// to stop, then stops it on another thread and waits until that stop
+/// holds the dictation lock and waits for the model, which would take two
+/// minutes. Returns the model, the meeting's id and the stop's thread.
+fn stopping_slowly(
+    b: &Arc<Backend>,
+) -> (
+    Arc<StoppableTranscriber>,
+    String,
+    std::thread::JoinHandle<Result<Option<Meeting>, Msg>>,
+) {
     let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
     b.set_microphone(Arc::new(ClosingMic {
         sound: tone(30.0, RATE),
         closed: Arc::clone(&closed),
     }));
-    let (model, now) = transcribing_slowly(&b, None);
-    // The person stops the meeting: the stop holds the dictation lock and
-    // waits for the model, which would take two minutes.
+    let (model, now) = transcribing_slowly(b, None);
     let stopping = {
-        let b = Arc::clone(&b);
+        let b = Arc::clone(b);
         std::thread::spawn(move || b.meeting_stop())
     };
     wait_for(&closed, "the stop never began");
+    (model, now, stopping)
+}
+
+/// Runs `cut` against a stop waiting for the model and checks it did not
+/// wait for the model: the stop ends at once and says lines are missing.
+fn cuts_at_once(
+    stopping: std::thread::JoinHandle<Result<Option<Meeting>, Msg>>,
+    cut: impl FnOnce(),
+) {
     let asked = std::time::Instant::now();
-    b.lock();
+    cut();
     assert!(
         asked.elapsed() < std::time::Duration::from_secs(60),
-        "the vault waited for the model"
+        "the cut waited for the model"
     );
     let err = stopping
         .join()
         .unwrap()
         .expect_err("the stop says lines are missing");
     assert_eq!(err.code, "meeting_transcript_incomplete", "{err}");
+}
+
+#[test]
+fn locking_the_vault_cuts_a_stop_still_waiting_for_a_slow_model() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = ready(tmp.path());
+    let (model, now, stopping) = stopping_slowly(&b);
+    cuts_at_once(stopping, || b.lock());
     cut_and_marked(&b, &model, &now);
+}
+
+#[test]
+fn deleting_the_meeting_being_stopped_cuts_the_wait_for_a_slow_model() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = ready(tmp.path());
+    let (model, now, stopping) = stopping_slowly(&b);
+    cuts_at_once(stopping, || b.meeting_delete(&now).unwrap());
+    assert!(
+        model.stopped.load(std::sync::atomic::Ordering::SeqCst),
+        "the model was told to stop"
+    );
+    assert!(b.meetings().unwrap().is_empty(), "the meeting was erased");
 }
 
 /// A "model" that takes half a second over each piece.

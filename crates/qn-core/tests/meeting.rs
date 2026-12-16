@@ -308,6 +308,31 @@ fn a_transcript_that_lost_lines_says_so_in_the_list() {
 }
 
 #[test]
+fn a_transcript_cut_short_by_the_app_stopping_says_so_when_closed() {
+    let (_d, mut ws) = fresh();
+    // Being transcribed when the app stopped: pieces heard were never
+    // written.
+    let cut = ws.meeting_begin(1_000, false, CONSENT, None).unwrap();
+    assert!(ws.meeting_transcript_begin(&cut).unwrap());
+    // Not transcribed, and transcribed but stopped by the person.
+    let silent = ws.meeting_begin(2_000, false, CONSENT, None).unwrap();
+    let ended = ws.meeting_begin(3_000, false, CONSENT, None).unwrap();
+    assert!(ws.meeting_transcript_begin(&ended).unwrap());
+    assert!(ws.meeting_end(&ended, 4_000).unwrap());
+    ws.meetings_tidy(10_000, None).unwrap();
+    let incomplete = |ws: &qn_core::Workspace, id: &str| {
+        let m = ws.meeting(id).unwrap().expect("the meeting");
+        assert!(m.ended_at.is_some(), "closed");
+        m.transcript_incomplete
+    };
+    assert!(incomplete(&ws, &cut));
+    assert!(!incomplete(&ws, &silent));
+    assert!(!incomplete(&ws, &ended));
+    assert!(ws.meeting_delete(&cut).unwrap());
+    assert!(!ws.meeting_transcript_begin(&cut).unwrap(), "gone");
+}
+
+#[test]
 fn the_line_shown_is_the_line_kept() {
     assert_eq!(fit_line("  olá  "), "olá");
     let long = "é".repeat(MAX_LINE_BYTES);

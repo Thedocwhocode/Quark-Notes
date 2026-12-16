@@ -408,8 +408,12 @@ const MIGRATIONS: &[&str] = &[
     // 1 the system's sound) and its time from the start, and the names the
     // person gave each source. Gone with the meeting; never synced. A
     // meeting whose transcript lost lines (a slow or failing model, the
-    // vault closed mid-way) is marked, so the list says so later.
+    // vault closed mid-way) is marked, so the list says so later. A meeting
+    // being transcribed is marked pending until it ends: one the app never
+    // got to stop is closed later with its transcript marked incomplete,
+    // since pieces it had heard were never written.
     "ALTER TABLE meetings ADD COLUMN transcript_missing INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE meetings ADD COLUMN transcript_pending INTEGER NOT NULL DEFAULT 0;
     CREATE TABLE meeting_lines (
         meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
         source INTEGER NOT NULL,

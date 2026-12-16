@@ -294,7 +294,13 @@ impl Backend {
         let now = qn_core::now_ms();
         let id = self.with(|ws| {
             ws.meetings_tidy(now, None)?;
-            ws.meeting_begin(now, how.system_sound, &consent, how.keep_days)
+            let id = ws.meeting_begin(now, how.system_sound, &consent, how.keep_days)?;
+            // Pending until it ends, so an app that stops mid-meeting
+            // leaves it marked incomplete, not quietly short.
+            if how.transcribe {
+                ws.meeting_transcript_begin(&id)?;
+            }
+            Ok(id)
         })?;
         let keeper: Option<Keeper> = how.keep_days.map(|_| {
             let b = Arc::clone(self);
@@ -354,7 +360,7 @@ impl Backend {
         // them stops, the scribe writes what is left and ends.
         drop(ears);
         let now = recording.now();
-        *self.meeting_cut_slot() = Some(recording.stop.clone());
+        *self.meeting_cut_slot() = Some((id.clone(), recording.stop.clone()));
         st.meeting = Some(recording);
         Ok(now)
     }
@@ -391,11 +397,14 @@ impl Backend {
         // Only once it has finished: a stop still writing its last lines
         // can be cut until then.
         self.meeting_cut_slot().take();
+        // The lines lost are marked before the end, which settles the
+        // pending transcript: an app that stops in between still leaves the
+        // mark.
         let meeting = self.with(|ws| {
-            ws.meeting_end(&id, ended_at)?;
             if missed.is_some() {
                 ws.meeting_transcript_incomplete(&id)?;
             }
+            ws.meeting_end(&id, ended_at)?;
             ws.meeting(&id)
         })?;
         match ending_trouble(trouble, missed) {
@@ -404,8 +413,9 @@ impl Backend {
         }
     }
 
-    /// The switch that cuts the meeting's transcript, behind its own lock.
-    fn meeting_cut_slot(&self) -> std::sync::MutexGuard<'_, Option<Stop>> {
+    /// The switch that cuts the meeting's transcript, with that meeting's
+    /// id, behind its own lock.
+    fn meeting_cut_slot(&self) -> std::sync::MutexGuard<'_, Option<(String, Stop)>> {
         self.meeting_cut
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -417,7 +427,17 @@ impl Backend {
     /// that holds the dictation lock finishes at once. Does not take that
     /// lock; nothing happens when no meeting is on.
     pub(crate) fn meeting_cut_now(&self) {
-        if let Some(stop) = self.meeting_cut_slot().as_ref() {
+        if let Some((_, stop)) = self.meeting_cut_slot().as_ref() {
+            stop.set();
+        }
+    }
+
+    /// [`Backend::meeting_cut_now`], only when the meeting on is `id`: a
+    /// delete of another meeting leaves a stop to write all its lines.
+    fn meeting_cut_if(&self, id: &str) {
+        if let Some((on, stop)) = self.meeting_cut_slot().as_ref()
+            && on == id
+        {
             stop.set();
         }
     }
@@ -499,9 +519,12 @@ impl Backend {
         self.meetings_tidied(qn_core::now_ms, |ws| ws.meetings())
     }
 
-    /// Erases meeting `id` and its sound. The meeting being recorded is
-    /// cut first, without waiting for the model.
+    /// Erases meeting `id` and its sound. The meeting being recorded, or
+    /// being stopped, is cut first, without waiting for the model: its
+    /// lines are erased anyway, so a stop still writing them is told to
+    /// stop before the dictation lock it holds is asked for.
     pub fn meeting_delete(&self, id: &str) -> CmdResult<()> {
+        self.meeting_cut_if(id);
         let mut st = self.voice_state();
         if st.meeting.as_ref().is_some_and(|r| r.id == id) {
             // Its sound and lines are being erased anyway: a write that
@@ -729,10 +752,19 @@ fn record(
         room: MAX_MEETING_SECONDS * u64::from(MEETING_RATE),
         trouble,
     };
-    while let Ok(mut block) = from.recv() {
+    // The first block may have waited behind a device slow to finish
+    // opening, with more blocks queued behind it. The sound runs without a
+    // gap, so it began as long before the newest of them came in as all of
+    // them last: the queue's wait is never counted as time in the meeting.
+    let mut waiting = Vec::new();
+    if let Ok(first) = from.recv() {
+        waiting.push(first);
+        waiting.extend(from.try_iter());
         if let Some(e) = ears.as_mut() {
-            e.heard_from(block.len(), rate);
+            e.heard_from(waiting.iter().map(Vec::len).sum(), rate);
         }
+    }
+    for mut block in waiting.drain(..).chain(from.iter()) {
         let mut pcm = resampler.push(&block);
         block.zeroize();
         piece.take(&pcm);
@@ -770,8 +802,8 @@ struct Ears {
 
 impl Ears {
     /// Pins where this source's sound starts on the meeting's clock when
-    /// its first block (`len` samples at `rate`) comes in: when it came,
-    /// less how long that block lasts. A device that took long to open is
+    /// its first blocks (`len` samples at `rate`, all those already
+    /// waiting) come in: when they came, less how long they last. A device that took long to open is
     /// timed from when it began hearing, not from when it was asked to
     /// open, so its lines never sit earlier than what was said. Later
     /// blocks change nothing.
@@ -990,6 +1022,18 @@ mod tests {
     }
 
     #[test]
+    fn deleting_another_meeting_leaves_the_stop_to_write_all_its_lines() {
+        let tmp = tempfile::tempdir().unwrap();
+        let b = crate::backend::backend_at(&tmp);
+        let stop = Stop::default();
+        *b.meeting_cut_slot() = Some(("a-que-para".into(), stop.clone()));
+        b.meeting_cut_if("outra");
+        assert!(!stop.is_set(), "another meeting's delete cut the stop");
+        b.meeting_cut_if("a-que-para");
+        assert!(stop.is_set(), "its own delete did not cut it");
+    }
+
+    #[test]
     fn sound_whose_day_passed_while_locked_is_erased_on_unlock() {
         const PW: &str = "pão de queijo às três da tarde";
         let tmp = tempfile::tempdir().unwrap();
@@ -1169,6 +1213,36 @@ mod tests {
         e.finish();
         let h = from.try_recv().expect("the piece");
         assert_eq!(h.piece.at, first, "the lines start where its sound did");
+    }
+
+    #[test]
+    fn blocks_that_waited_in_the_queue_are_timed_from_when_they_were_heard() {
+        // Half a second of sound (five 100 ms blocks at 48 kHz) piled up
+        // while the device finished opening, and the meeting's clock began
+        // as the first of them was heard: the source starts near 0, not
+        // where the first block was finally read (about 400 ms).
+        let (to, scribe) = sync_channel(BACKLOG);
+        let missed = Arc::new(Mutex::new(None));
+        let mut e = ears(to, &missed, u64::MAX, None);
+        let Some(earlier) =
+            std::time::Instant::now().checked_sub(std::time::Duration::from_millis(500))
+        else {
+            panic!("this machine's clock cannot go back 500 ms");
+        };
+        e.clock = earlier;
+        let (belt, from) = std::sync::mpsc::channel();
+        for _ in 0..5 {
+            belt.send(vec![0.5; 4_800]).unwrap();
+        }
+        drop(belt);
+        let trouble = Mutex::new(None);
+        record(from, 48_000, MICROPHONE, None, Some(e), &trouble);
+        let h = scribe.try_recv().expect("the piece");
+        assert!(
+            h.piece.at < 1_600,
+            "the wait in the queue was counted: {}",
+            h.piece.at
+        );
     }
 
     #[test]

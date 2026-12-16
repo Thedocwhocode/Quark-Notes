@@ -1838,3 +1838,24 @@ fn a_meeting_left_open_with_no_sound_ends_where_it_began() {
     s.meetings_tidy(8_000, None).unwrap();
     assert_eq!(s.meeting("m1").unwrap().expect("m1").ended_at, Some(7_000));
 }
+
+#[test]
+fn a_transcript_pending_when_the_app_stopped_is_closed_as_incomplete() {
+    let mut s = mem();
+    for id in ["left", "live", "stopped"] {
+        s.meeting_begin(&meeting(id, 1_000, false)).unwrap();
+        assert!(s.meeting_transcript_pending(id).unwrap());
+    }
+    assert!(s.meeting_end("stopped", 2_000, None).unwrap());
+    s.meetings_tidy(3_000, Some("live")).unwrap();
+    let missing = |s: &Store, id: &str| s.meeting(id).unwrap().expect(id).transcript_missing;
+    assert!(missing(&s, "left"), "the app stopped with pieces unwritten");
+    assert!(!missing(&s, "live"), "still being recorded");
+    assert!(!missing(&s, "stopped"), "settled when it ended");
+    // Ended now, its pending mark goes with the end: a later round leaves
+    // it as it is.
+    assert!(s.meeting_end("live", 4_000, None).unwrap());
+    s.meetings_tidy(5_000, None).unwrap();
+    assert!(!missing(&s, "live"));
+    assert!(!s.meeting_transcript_pending("gone").unwrap());
+}

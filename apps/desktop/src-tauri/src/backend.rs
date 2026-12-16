@@ -297,10 +297,11 @@ pub struct Backend {
     /// again if it could not start, so the next unlock tries once more.
     pub(crate) meetings_tidy_on: std::sync::atomic::AtomicBool,
     /// The switch that stops the transcript of the meeting being recorded
-    /// or being stopped (see `meeting.rs`). Kept apart from the dictation
-    /// lock, so closing the vault can cut a stop that is still waiting for
-    /// a slow model without waiting for that lock first.
-    pub(crate) meeting_cut: Mutex<Option<qn_voice::Stop>>,
+    /// or being stopped, with that meeting's id (see `meeting.rs`). Kept
+    /// apart from the dictation lock, so closing the vault, or deleting
+    /// that meeting, can cut a stop that is still waiting for a slow model
+    /// without waiting for that lock first.
+    pub(crate) meeting_cut: Mutex<Option<(String, qn_voice::Stop)>>,
 }
 
 impl Backend {

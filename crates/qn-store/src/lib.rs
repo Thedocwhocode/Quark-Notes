@@ -2865,8 +2865,10 @@ impl Store {
         ended_at: i64,
         delete_after: Option<i64>,
     ) -> Result<bool> {
+        // Its transcript, if any, is settled with the end: whatever it
+        // lost was marked before this.
         let n = self.conn.execute(
-            "UPDATE meetings SET ended_at = ?2,
+            "UPDATE meetings SET ended_at = ?2, transcript_pending = 0,
                  delete_after = CASE WHEN keep = 1 THEN ?3 ELSE delete_after END
              WHERE id = ?1",
             params![id, ended_at, delete_after],
@@ -2960,6 +2962,17 @@ impl Store {
             }
             Ok(true)
         })
+    }
+
+    /// Marks meeting `id` as being transcribed until it ends, so a meeting
+    /// the app never got to stop is closed later with its transcript marked
+    /// as missing lines. Returns false when the meeting is gone.
+    pub fn meeting_transcript_pending(&mut self, id: &str) -> Result<bool> {
+        let n = self.conn.execute(
+            "UPDATE meetings SET transcript_pending = 1 WHERE id = ?1",
+            [id],
+        )?;
+        Ok(n == 1)
     }
 
     /// Marks meeting `id`'s transcript as missing lines. Returns false when
@@ -3067,12 +3080,16 @@ impl Store {
             // Closed first, at the end of the sound it kept, with the
             // deadline moved to count from that end as a stop would have:
             // the days promised are counted from the end of the meeting,
-            // also for one the app never got to stop.
+            // also for one the app never got to stop. A transcript still
+            // pending lost the pieces heard but not yet written, so it is
+            // marked incomplete.
             db.conn.execute(
                 &format!(
                     "UPDATE meetings SET ended_at = started_at + {LENGTH_MS},
                          delete_after = CASE WHEN keep = 1
-                             THEN delete_after + {LENGTH_MS} ELSE delete_after END
+                             THEN delete_after + {LENGTH_MS} ELSE delete_after END,
+                         transcript_missing = MAX(transcript_missing, transcript_pending),
+                         transcript_pending = 0
                      WHERE ended_at IS NULL AND id IS NOT ?1"
                 ),
                 params![recording],

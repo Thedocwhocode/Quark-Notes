@@ -215,6 +215,15 @@ impl Workspace {
         Ok(self.store.meeting_end(id, now, delete_after)?)
     }
 
+    /// Marks meeting `id` as being transcribed until it ends: if the app
+    /// stops before the meeting does, the clean-up that closes it marks its
+    /// transcript incomplete. Called before the first piece is heard, so a
+    /// meeting is never left unmarked with pieces unwritten. Returns false
+    /// when the meeting is gone.
+    pub fn meeting_transcript_begin(&mut self, id: &str) -> Result<bool> {
+        Ok(self.store.meeting_transcript_pending(id)?)
+    }
+
     /// Marks meeting `id`'s transcript as missing lines, for the list to
     /// say so. Returns false when the meeting is gone.
     pub fn meeting_transcript_incomplete(&mut self, id: &str) -> Result<bool> {
