@@ -360,7 +360,7 @@ impl Backend {
         // them stops, the scribe writes what is left and ends.
         drop(ears);
         let now = recording.now();
-        *self.meeting_cut_slot() = Some((id.clone(), recording.stop.clone()));
+        self.meeting_cut_publish(id.clone(), recording.stop.clone());
         st.meeting = Some(recording);
         Ok(now)
     }
@@ -396,7 +396,7 @@ impl Backend {
         } = recording.finish(ending);
         // Only once it has finished: a stop still writing its last lines
         // can be cut until then.
-        self.meeting_cut_slot().take();
+        self.meeting_cut_slot().on = None;
         // The lines lost are marked before the end, which settles the
         // pending transcript: an app that stops in between still leaves the
         // mark.
@@ -414,28 +414,46 @@ impl Backend {
     }
 
     /// The switch that cuts the meeting's transcript, with that meeting's
-    /// id, behind its own lock.
-    fn meeting_cut_slot(&self) -> std::sync::MutexGuard<'_, Option<(String, Stop)>> {
+    /// id and the locks of the vault under way, behind its own lock.
+    fn meeting_cut_slot(&self) -> std::sync::MutexGuard<'_, MeetingCut> {
         self.meeting_cut
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Tells the transcript of the meeting being recorded, or being
-    /// stopped, to stop now: the model stops mid-piece and the pieces
-    /// still waiting are left out (`meeting_transcript_cut`), so the stop
-    /// that holds the dictation lock finishes at once. Does not take that
-    /// lock; nothing happens when no meeting is on.
-    pub(crate) fn meeting_cut_now(&self) {
-        if let Some((_, stop)) = self.meeting_cut_slot().as_ref() {
+    /// Puts the switch of the meeting `id`, now on, where a lock or a
+    /// delete can reach it. If the vault is being locked meanwhile, the
+    /// switch is turned at once: that lock looked before the meeting was
+    /// on and found nothing to cut, and a "Stop" that gets the dictation
+    /// lock before it must not make it wait for the model.
+    fn meeting_cut_publish(&self, id: String, stop: Stop) {
+        let mut slot = self.meeting_cut_slot();
+        if slot.locking > 0 {
             stop.set();
         }
+        slot.on = Some((id, stop));
     }
 
-    /// [`Backend::meeting_cut_now`], only when the meeting on is `id`: a
+    /// Marks a lock of the vault as under way until the returned guard is
+    /// dropped, and tells the transcript of the meeting being recorded, or
+    /// being stopped, to stop now: the model stops mid-piece and the pieces
+    /// still waiting are left out (`meeting_transcript_cut`), so the stop
+    /// that holds the dictation lock finishes at once. A meeting that comes
+    /// on while the guard lives is cut as it comes on. Does not take the
+    /// dictation lock.
+    pub(crate) fn meeting_locking(&self) -> Locking<'_> {
+        let mut slot = self.meeting_cut_slot();
+        slot.locking += 1;
+        if let Some((_, stop)) = slot.on.as_ref() {
+            stop.set();
+        }
+        Locking(self)
+    }
+
+    /// Cuts like [`Backend::meeting_locking`], only when the meeting on is `id`: a
     /// delete of another meeting leaves a stop to write all its lines.
     fn meeting_cut_if(&self, id: &str) {
-        if let Some((on, stop)) = self.meeting_cut_slot().as_ref()
+        if let Some((on, stop)) = self.meeting_cut_slot().on.as_ref()
             && on == id
         {
             stop.set();
@@ -777,6 +795,28 @@ fn record(
     piece.flush();
 }
 
+/// Where a lock of the vault, or the delete of a meeting, reaches the
+/// transcript of the meeting on without waiting for the dictation lock.
+#[derive(Default)]
+pub(crate) struct MeetingCut {
+    /// The meeting being recorded or stopped, with its switch.
+    on: Option<(String, Stop)>,
+    /// How many locks of the vault are under way: a meeting that comes on
+    /// meanwhile has its switch turned at once.
+    locking: usize,
+}
+
+/// A lock of the vault under way (see [`Backend::meeting_locking`]); once
+/// dropped, meetings that come on are no longer cut for it.
+pub(crate) struct Locking<'a>(&'a Backend);
+
+impl Drop for Locking<'_> {
+    fn drop(&mut self) {
+        let mut slot = self.0.meeting_cut_slot();
+        slot.locking = slot.locking.saturating_sub(1);
+    }
+}
+
 /// What a worker hands the scribe: its sound cut at the pauses, up to the
 /// longest a meeting may last.
 struct Ears {
@@ -1017,11 +1057,29 @@ mod tests {
     }
 
     #[test]
+    fn a_meeting_that_comes_on_while_the_vault_is_being_locked_is_cut_at_once() {
+        // The lock looked while the meeting was still opening its devices
+        // and found nothing to cut; the meeting's switch is turned as it
+        // comes on, so a "Stop" that gets in first cannot hold the lock.
+        let tmp = tempfile::tempdir().unwrap();
+        let b = crate::backend::backend_at(&tmp);
+        let locking = b.meeting_locking();
+        let stop = Stop::default();
+        b.meeting_cut_publish("a-que-abria".into(), stop.clone());
+        assert!(stop.is_set(), "the lock under way did not cut it");
+        drop(locking);
+        b.meeting_cut_slot().on = None;
+        let later = Stop::default();
+        b.meeting_cut_publish("a-seguinte".into(), later.clone());
+        assert!(!later.is_set(), "a lock already done cut a new meeting");
+    }
+
+    #[test]
     fn deleting_another_meeting_leaves_the_stop_to_write_all_its_lines() {
         let tmp = tempfile::tempdir().unwrap();
         let b = crate::backend::backend_at(&tmp);
         let stop = Stop::default();
-        *b.meeting_cut_slot() = Some(("a-que-para".into(), stop.clone()));
+        b.meeting_cut_publish("a-que-para".into(), stop.clone());
         b.meeting_cut_if("outra");
         assert!(!stop.is_set(), "another meeting's delete cut the stop");
         b.meeting_cut_if("a-que-para");
