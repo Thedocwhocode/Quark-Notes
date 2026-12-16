@@ -45,19 +45,8 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::KdfParams;
-
-    /// A fresh vault in a temporary folder, with fast key settings.
-    fn vault() -> (tempfile::TempDir, Workspace) {
-        let dir = tempfile::tempdir().unwrap();
-        let (ws, _) = Workspace::create(
-            dir.path(),
-            "senha-de-teste-longa",
-            KdfParams::insecure_fast(),
-        )
-        .unwrap();
-        (dir, ws)
-    }
+    // A fresh vault in a temporary folder, with fast key settings.
+    use crate::library::tests::ws as vault;
 
     #[test]
     fn a_new_vault_closes_after_the_default_and_keeps_a_choice() {

@@ -9,7 +9,7 @@ import { errorText } from "../lib/api";
 import { useT } from "../i18n";
 
 /** The waits offered, in minutes; 0 is never. Rust takes up to 480. */
-export const IDLE_CHOICES = [0, 5, 10, 15, 30, 60, 120, 240, 480] as const;
+const IDLE_CHOICES = [0, 5, 10, 15, 30, 60, 120, 240, 480] as const;
 
 /** The dialog of this device's protections, open while `open` is true. */
 export function SecurityDialog({ open, onClose }: { open: boolean; onClose: () => void }) {

@@ -633,25 +633,25 @@ fn the_pomodoro_shapes_the_window_reads() {
     assert_eq!(list["focus_min"], serde_json::json!({}));
 }
 
-/// The system notices (`notices.rs`): nothing before the window says its
-/// time zone, a reminder shows once when its moment comes, hidden texts stay
-/// hidden, turned off nothing shows, and the sample notice reports a refusal.
-#[test]
-fn the_notices_show_a_reminder_once_and_follow_the_choices() {
-    use qn_core::ReminderPrefs;
-    use qn_core::planner::{Reminder, Time};
-    use std::sync::{Arc, Mutex};
-    use std::time::Duration;
+/// The notices a test reads, and the switch that makes showing them fail.
+type NoticeList = (
+    std::sync::Arc<std::sync::Mutex<Vec<quark_notes_desktop::notices::Notice>>>,
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
+);
 
-    let tmp = tempfile::tempdir().unwrap();
-    let b = backend(tmp.path());
-    let shown: Arc<Mutex<Vec<quark_notes_desktop::notices::Notice>>> = Arc::default();
-    let refuse = Arc::new(std::sync::atomic::AtomicBool::new(false));
+/// Points the backend's system notices at a list the test reads (the window
+/// counts as never focused), with a switch that makes the sink refuse as a
+/// denied permission does, and writes the note the notices are about.
+fn notice_list(b: &quark_notes_desktop::backend::Backend) -> NoticeList {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let shown: Arc<std::sync::Mutex<Vec<quark_notes_desktop::notices::Notice>>> = Arc::default();
+    let refuse = Arc::new(AtomicBool::new(false));
     {
         let (shown, refuse) = (Arc::clone(&shown), Arc::clone(&refuse));
         b.set_notice_sink(
             move |n| {
-                if refuse.load(std::sync::atomic::Ordering::SeqCst) {
+                if refuse.load(Ordering::SeqCst) {
                     return Err("denied".into());
                 }
                 shown.lock().unwrap().push(n.clone());
@@ -662,6 +662,21 @@ fn the_notices_show_a_reminder_once_and_follow_the_choices() {
         );
     }
     b.create("pão de queijo às três da tarde").unwrap();
+    (shown, refuse)
+}
+
+/// The system notices (`notices.rs`): nothing before the window says its
+/// time zone, a reminder shows once when its moment comes, hidden texts stay
+/// hidden, turned off nothing shows, and the sample notice reports a refusal.
+#[test]
+fn the_notices_show_a_reminder_once_and_follow_the_choices() {
+    use qn_core::ReminderPrefs;
+    use qn_core::planner::{Reminder, Time};
+    use std::time::Duration;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let (shown, refuse) = notice_list(&b);
     let t = b
         .tasks_add(
             "Defesa",
@@ -764,23 +779,10 @@ fn the_notices_show_a_reminder_once_and_follow_the_choices() {
 fn a_locked_vault_still_tells_a_reminder_and_the_pomodoro_end_without_their_text() {
     use qn_core::planner::pomodoro::Phase;
     use qn_core::planner::{Date, Reminder, Time};
-    use std::sync::{Arc, Mutex};
 
     let tmp = tempfile::tempdir().unwrap();
     let b = backend(tmp.path());
-    let shown: Arc<Mutex<Vec<quark_notes_desktop::notices::Notice>>> = Arc::default();
-    {
-        let shown = Arc::clone(&shown);
-        b.set_notice_sink(
-            move |n| {
-                shown.lock().unwrap().push(n.clone());
-                Ok(())
-            },
-            || false,
-            |_| {},
-        );
-    }
-    b.create("pão de queijo às três da tarde").unwrap();
+    let (shown, _refuse) = notice_list(&b);
     b.notices_zone(0, "pt-BR");
     // The first look while open starts the vault's mark, as the thread's
     // rounds do every few seconds.

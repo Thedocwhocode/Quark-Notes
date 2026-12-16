@@ -21,6 +21,16 @@ const passwordCheck = (pw: string): Promise<PasswordCheck> =>
 
 const inputs = (label: string | RegExp) => screen.findAllByShadowLabelText(label, { selector: "input" });
 
+/** An open vault with no functions, folders or notes, plus any other calls a test needs. */
+const openVault = (more: Parameters<typeof fakeApi>[0] = {}) =>
+  fakeApi({
+    vaultStatus: () => Promise.resolve("unlocked"),
+    functions: () => Promise.resolve([]),
+    folders: () => Promise.resolve([]),
+    notes: () => Promise.resolve([]),
+    ...more,
+  });
+
 describe("vault screens", () => {
   it("creates a vault and only continues after the words are confirmed", async () => {
     const vaultCreate = vi.fn().mockResolvedValue(words);
@@ -129,13 +139,7 @@ describe("vault screens", () => {
   });
 
   it("keeps the three columns inside the window, however tall the note", async () => {
-    const api = fakeApi({
-      vaultStatus: () => Promise.resolve("unlocked"),
-      functions: () => Promise.resolve([]),
-      folders: () => Promise.resolve([]),
-      notes: () => Promise.resolve([]),
-    });
-    render(<App api={api} />);
+    render(<App api={openVault()} />);
     await screen.findByShadowText("Todas as notas", { selector: "span" });
     // Without a row size the grid's one row grew to the tallest column (a
     // long note), and the sidebar's bottom, with Lixeira, left the window.
@@ -144,11 +148,7 @@ describe("vault screens", () => {
   });
   it("says the vault closed by itself when Rust closed it for being unused", async () => {
     let closeVault: (() => void) | null = null;
-    const api = fakeApi({
-      vaultStatus: () => Promise.resolve("unlocked"),
-      functions: () => Promise.resolve([]),
-      folders: () => Promise.resolve([]),
-      notes: () => Promise.resolve([]),
+    const api = openVault({
       vaultTouch: () => Promise.resolve(),
       onVaultClosed: (cb: () => void) => {
         closeVault = cb;
