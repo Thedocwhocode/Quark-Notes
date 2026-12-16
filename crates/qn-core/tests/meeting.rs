@@ -162,3 +162,34 @@ fn a_deleted_meeting_is_gone_with_its_sound() {
     );
     assert!(ws.meeting_wav_into(&id, &mut Vec::new()).is_err());
 }
+
+#[test]
+fn the_window_reads_a_meeting_by_these_names() {
+    // The window's `Meeting` type (apps/desktop/src/lib/types.ts) uses
+    // exactly these names; a change on either side breaks the list.
+    let (_d, mut ws) = fresh();
+    let id = ws.meeting_begin(1_000, true, CONSENT, Some(1)).unwrap();
+    let m = ws.meeting(&id).unwrap().expect("the meeting");
+    let json = serde_json::to_value(&m).unwrap();
+    let mut names: Vec<&str> = json
+        .as_object()
+        .expect("an object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "consent",
+            "deleteAfter",
+            "endedAt",
+            "id",
+            "kept",
+            "microphone",
+            "seconds",
+            "startedAt",
+            "systemSound"
+        ]
+    );
+}

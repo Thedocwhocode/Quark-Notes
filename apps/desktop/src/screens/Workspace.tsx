@@ -193,6 +193,8 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   const [semanticOpen, setSemanticOpen] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [meetingOpen, setMeetingOpen] = useState(false);
+  // A stop asked from the notice and not answered yet: a second click waits.
+  const [meetingStopping, setMeetingStopping] = useState(false);
   // The meeting being recorded, for the notice that stays on screen.
   const meeting = useMeetingNow(api);
   const [askOpen, setAskOpen] = useState(false);
@@ -1223,20 +1225,26 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         <MeetingBanner
           now={meeting.now}
           onOpen={() => setMeetingOpen(true)}
+          stopping={meetingStopping}
           // Stopped here, the notice says whether the sound was kept; a
-          // refused stop (sound not all kept) shows why.
-          onStop={() =>
-            void api.meetingStop().then(
-              (m) => {
-                setNotice(m?.kept ? t("meeting:stopped_kept", { time: clock(m.seconds) }) : t("meeting:stopped_discarded"));
+          // refused stop (sound not all kept) shows why. No meeting stopped
+          // (another window stopped it first) says nothing.
+          onStop={() => {
+            if (meetingStopping) return;
+            setMeetingStopping(true);
+            void api
+              .meetingStop()
+              .then(
+                (m) => {
+                  if (m) setNotice(m.kept ? t("meeting:stopped_kept", { time: clock(m.seconds) }) : t("meeting:stopped_discarded"));
+                },
+                (e) => fail(e),
+              )
+              .finally(() => {
+                setMeetingStopping(false);
                 meeting.refresh();
-              },
-              (e) => {
-                fail(e);
-                meeting.refresh();
-              },
-            )
-          }
+              });
+          }}
         />
       )}
       <AskDialog

@@ -5,7 +5,7 @@
 // is thrown away at the end unless the person chooses to keep it; kept sound
 // is encrypted in the vault and erases itself after the days chosen.
 // Ideas from Meetily and OpenWhispr (credited in the CHANGELOG); no code.
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Button, Checkbox, Dialog, Select, Switch } from "../ui";
 import { errorText } from "../lib/api";
 import { useApi } from "../lib/context";
@@ -44,20 +44,20 @@ function MeetingRow({ meeting, onAct, onSaved }: { meeting: Meeting; onAct: (p: 
   // Saving leaves the vault: the warning is shown first, and the file is
   // written only after "Salvar" in it.
   const [confirming, setConfirming] = useState(false);
-  const recording = meeting.ended_at === null;
-  const length = meeting.ended_at === null ? null : clock((meeting.ended_at - meeting.started_at) / 1000);
-  const title = when(meeting.started_at, locale);
-  const sources = meeting.system_sound ? t("meeting:sources_both") : t("meeting:sources_mic");
+  const recording = meeting.endedAt === null;
+  const length = meeting.endedAt === null ? null : clock((meeting.endedAt - meeting.startedAt) / 1000);
+  const title = when(meeting.startedAt, locale);
+  const sources = meeting.systemSound ? t("meeting:sources_both") : t("meeting:sources_mic");
   const sound = recording
     ? t("meeting:row_recording")
-    : meeting.kept && meeting.delete_after !== null
-      ? t("meeting:row_kept", { date: when(meeting.delete_after, locale) })
+    : meeting.kept && meeting.deleteAfter !== null
+      ? t("meeting:row_kept", { date: when(meeting.deleteAfter, locale) })
       : t("meeting:row_discarded");
   const canSave = !recording && meeting.kept && meeting.seconds > 0;
   const save = () => {
     setConfirming(false);
     onAct(
-      api.meetingSaveWav(meeting.id, t("meeting:file_name", { date: stamp(meeting.started_at) })).then(onSaved),
+      api.meetingSaveWav(meeting.id, t("meeting:file_name", { date: stamp(meeting.startedAt) })).then(onSaved),
     );
   };
   return (
@@ -175,22 +175,44 @@ export function MeetingDialog({ open, onClose, onChanged }: { open: boolean; onC
   // The list is read when the window opens and when a meeting starts or
   // stops, not every second: it only changes through this window or the lock.
   const recordingId = recording?.id ?? null;
+  // Each read of the list gets a number, and a list is shown only when no
+  // newer read was shown already: a slow older answer never overwrites a
+  // newer list, and a newer read that failed still lets an older one show
+  // (like tickets at a counter: a ticket called after a later one is void).
+  const listAsked = useRef(0);
+  const listShown = useRef(0);
+  /** Reads the list; `onError` runs only when nothing newer was shown. */
+  const readList = useCallback(
+    (onError: (e: unknown) => void) => {
+      const id = ++listAsked.current;
+      return api.meetingList().then(
+        (list) => {
+          if (id <= listShown.current) return;
+          listShown.current = id;
+          setMeetings(list);
+        },
+        (e) => {
+          if (id > listShown.current) onError(e);
+        },
+      );
+    },
+    [api],
+  );
   useEffect(() => {
     if (!open) return;
-    let alive = true;
-    api.meetingList().then(
-      (list) => alive && setMeetings(list),
-      (e) => alive && setActionError(errorText(e)),
-    );
+    const asked = listAsked;
+    const shown = listShown;
+    void readList((e) => setActionError(errorText(e)));
+    // Closing the window voids every read still on its way.
     return () => {
-      alive = false;
+      shown.current = asked.current;
     };
-  }, [api, open, recordingId, setActionError]);
+  }, [open, recordingId, readList, setActionError]);
   /** Runs a button's call, then reads the list again and tells the notice. */
   const change = (p: Promise<void>) =>
     void act(p).then(() => {
       onChanged();
-      return api.meetingList().then(setMeetings, () => undefined);
+      return readList(() => undefined);
     });
   const error = actionError ?? statusError;
   return (

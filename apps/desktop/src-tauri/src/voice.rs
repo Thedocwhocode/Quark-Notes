@@ -37,6 +37,12 @@ const PROMPT_CHARS: usize = 200;
 pub trait Capture: Send {
     /// Samples per second of the blocks it sends.
     fn rate(&self) -> u32;
+
+    /// The first error the device reported while capturing, if any: the
+    /// sound may have stopped coming. None by default.
+    fn trouble(&self) -> Option<Msg> {
+        None
+    }
 }
 
 /// Where sound comes from: the real microphone, or a recording in tests.

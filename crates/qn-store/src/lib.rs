@@ -2905,29 +2905,45 @@ impl Store {
             == 1)
     }
 
-    /// Housekeeping, run when the vault opens and around each recording:
-    /// erases the kept sound whose time ran out by `now` (the meeting
-    /// stays, as the record that it happened and who agreed), and closes
-    /// the meetings left open by an app that stopped mid-recording, other
-    /// than `recording`, at the end of their kept sound. Returns how many
-    /// meetings lost their sound.
+    /// Housekeeping, run every minute while the vault is open and around
+    /// each recording: closes the meetings left open by an app that stopped
+    /// mid-recording, other than `recording`, at the end of their kept sound
+    /// (their deadline moved to count from there), then erases the kept
+    /// sound whose time ran out by `now` (the meeting stays, as the record
+    /// that it happened and who agreed). The meeting being recorded is left
+    /// alone. Returns how many meetings lost their sound.
     pub fn meetings_tidy(&mut self, now: i64, recording: Option<&str>) -> Result<u64> {
+        // How long a meeting's kept sound lasts, in milliseconds: its
+        // longest source.
+        const LENGTH_MS: &str = "COALESCE(
+            (SELECT MAX(s) FROM (SELECT SUM(length(pcm)) / 2 * 1000 / meetings.rate AS s
+             FROM meeting_sound WHERE meeting_id = meetings.id GROUP BY source)), 0)";
         self.transaction(|db| {
+            // Closed first, at the end of the sound it kept, with the
+            // deadline moved to count from that end as a stop would have:
+            // the days promised are counted from the end of the meeting,
+            // also for one the app never got to stop.
+            db.conn.execute(
+                &format!(
+                    "UPDATE meetings SET ended_at = started_at + {LENGTH_MS},
+                         delete_after = CASE WHEN keep = 1
+                             THEN delete_after + {LENGTH_MS} ELSE delete_after END
+                     WHERE ended_at IS NULL AND id IS NOT ?1"
+                ),
+                params![recording],
+            )?;
+            // The meeting being recorded is never cut; its deadline is
+            // days away anyway.
             db.conn.execute(
                 "DELETE FROM meeting_sound WHERE meeting_id IN
-                     (SELECT id FROM meetings WHERE keep = 1 AND delete_after <= ?1)",
-                [now],
+                     (SELECT id FROM meetings
+                      WHERE keep = 1 AND delete_after <= ?1 AND id IS NOT ?2)",
+                params![now, recording],
             )?;
             let lost = db.conn.execute(
-                "UPDATE meetings SET keep = 0 WHERE keep = 1 AND delete_after <= ?1",
-                [now],
-            )?;
-            db.conn.execute(
-                "UPDATE meetings SET ended_at = started_at + COALESCE(
-                     (SELECT MAX(s) FROM (SELECT SUM(length(pcm)) / 2 * 1000 / meetings.rate AS s
-                      FROM meeting_sound WHERE meeting_id = meetings.id GROUP BY source)), 0)
-                 WHERE ended_at IS NULL AND id IS NOT ?1",
-                params![recording],
+                "UPDATE meetings SET keep = 0
+                 WHERE keep = 1 AND delete_after <= ?1 AND id IS NOT ?2",
+                params![now, recording],
             )?;
             Ok(lost as u64)
         })

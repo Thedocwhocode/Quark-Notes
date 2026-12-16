@@ -27,13 +27,13 @@ const now: MeetingNow = { id: "m1", startedAt: Date.UTC(2026, 11, 16, 14, 0), sy
 
 const kept: Meeting = {
   id: "m0",
-  started_at: Date.UTC(2026, 11, 15, 9, 0),
-  ended_at: Date.UTC(2026, 11, 15, 9, 42, 5),
+  startedAt: Date.UTC(2026, 11, 15, 9, 0),
+  endedAt: Date.UTC(2026, 11, 15, 9, 42, 5),
   microphone: true,
-  system_sound: true,
+  systemSound: true,
   consent: "{}",
   kept: true,
-  delete_after: Date.UTC(2026, 11, 22, 9, 42, 5),
+  deleteAfter: Date.UTC(2026, 11, 22, 9, 42, 5),
   seconds: 2525,
 };
 
@@ -109,7 +109,7 @@ describe("meeting window", () => {
   it("lists kept and erased meetings, warns before saving outside the vault, and deletes", async () => {
     const meetingSaveWav = vi.fn().mockResolvedValue("/home/eu/Downloads/Reunião.wav");
     const meetingDelete = vi.fn().mockResolvedValue(undefined);
-    const erased: Meeting = { ...kept, id: "m9", system_sound: false, kept: false, delete_after: null, seconds: 0 };
+    const erased: Meeting = { ...kept, id: "m9", systemSound: false, kept: false, deleteAfter: null, seconds: 0 };
     show(ready, [kept, erased], { meetingSaveWav, meetingDelete });
     await screen.findByShadowText(t("meeting:list_title"));
     const rows = screen.getAllByShadowRole("group");
@@ -126,6 +126,28 @@ describe("meeting window", () => {
     await screen.findByShadowText(t("meeting:saved", { path: "/home/eu/Downloads/Reunião.wav" }));
     fireEvent.click(within(second).getByShadowRole("button", { name: t("meeting:delete") }));
     await waitFor(() => expect(meetingDelete).toHaveBeenCalledWith("m9"));
+  });
+
+  it("shows the newest list even when an older read answers last", async () => {
+    const erased: Meeting = { ...kept, id: "m9", systemSound: false, kept: false, deleteAfter: null, seconds: 0 };
+    let late: (list: Meeting[]) => void = () => {};
+    const meetingList = vi
+      .fn()
+      .mockResolvedValueOnce([kept, erased])
+      // The read after the first erase is slow and comes back with a list
+      // that the second erase already made old.
+      .mockReturnValueOnce(new Promise<Meeting[]>((r) => (late = r)))
+      .mockResolvedValue([]);
+    show(ready, [], { meetingList, meetingDelete: vi.fn().mockResolvedValue(undefined) });
+    await screen.findByShadowText(t("meeting:list_title"));
+    const [first, second] = screen.getAllByShadowRole("group").filter((r) => r.getAttribute("aria-label"));
+    fireEvent.click(within(second).getByShadowRole("button", { name: t("meeting:delete") }));
+    await waitFor(() => expect(meetingList).toHaveBeenCalledTimes(2));
+    fireEvent.click(within(first).getByShadowRole("button", { name: t("meeting:delete") }));
+    await waitFor(() => expect(meetingList).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(screen.queryAllByShadowRole("group").filter((r) => r.getAttribute("aria-label"))).toHaveLength(0));
+    await act(async () => late([kept]));
+    expect(screen.queryAllByShadowRole("group").filter((r) => r.getAttribute("aria-label"))).toHaveLength(0);
   });
 });
 
@@ -163,5 +185,16 @@ describe("meeting notice", () => {
       vi.advanceTimersByTime(2000);
     });
     expect(screen.queryByShadowRole("status", { name: t("meeting:banner_label") })).toBeNull();
+  });
+
+  it("lets the stop be pressed once until it is answered", async () => {
+    const onStop = vi.fn();
+    const { rerender } = render(<MeetingBanner now={now} onOpen={() => {}} onStop={onStop} stopping />);
+    const stop = () => screen.findByShadowRole("button", { name: t("meeting:stop") });
+    expect(((await stop()) as HTMLButtonElement).disabled).toBe(true);
+    rerender(<MeetingBanner now={now} onOpen={() => {}} onStop={onStop} />);
+    expect(((await stop()) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(await stop());
+    expect(onStop).toHaveBeenCalledTimes(1);
   });
 });

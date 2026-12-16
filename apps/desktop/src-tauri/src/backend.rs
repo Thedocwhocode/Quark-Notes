@@ -413,7 +413,11 @@ impl Backend {
     pub fn lock(&self) {
         // A meeting writes its last pieces and its end while the vault is
         // still open; nothing of it is left recording into a closed vault.
-        self.meeting_end_for_lock();
+        // The dictation lock is held until the vault is closed, so a meeting
+        // that starts meanwhile finds the vault closed and records nothing,
+        // and one being stopped elsewhere finishes before this goes on.
+        let mut voice = self.voice_state();
+        let _ = self.meeting_end_under(&mut voice);
         self.stop_client();
         let mut ws = self.lock_ws();
         // The model's memory may still hold passages of the notes. Ended
@@ -428,6 +432,8 @@ impl Backend {
             .store(false, std::sync::atomic::Ordering::SeqCst);
         self.semantic_release();
         *ws = None;
+        drop(ws);
+        drop(voice);
     }
 
     /// Changes the vault's password, sealed with this backend's key settings.

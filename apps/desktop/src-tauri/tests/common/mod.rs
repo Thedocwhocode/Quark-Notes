@@ -272,20 +272,50 @@ pub const RATE: u32 = 48_000;
 /// would. The belt stays open until the capture is dropped.
 pub struct RecordedMic(pub Vec<f32>);
 
-struct RecordedCapture(#[allow(dead_code)] Sender<Vec<f32>>);
+/// A device that plays its recording and then reports an error, as a
+/// microphone pulled out mid-meeting.
+pub struct FailingMic(pub Vec<f32>);
+
+/// The capture both test devices hand back: it keeps the belt open and
+/// reports `fault`, if any, as the device's trouble.
+struct RecordedCapture {
+    _belt: Sender<Vec<f32>>,
+    fault: Option<Msg>,
+}
 
 impl Capture for RecordedCapture {
     fn rate(&self) -> u32 {
         RATE
     }
+
+    fn trouble(&self) -> Option<Msg> {
+        self.fault.clone()
+    }
+}
+
+/// Sends `sound` into the belt in 10 ms blocks and returns the capture
+/// that keeps it open, reporting `fault` as its trouble.
+fn play(
+    sound: &[f32],
+    belt: Sender<Vec<f32>>,
+    fault: Option<Msg>,
+) -> Result<Box<dyn Capture>, Msg> {
+    for block in sound.chunks(RATE as usize / 100) {
+        belt.send(block.to_vec()).map_err(Msg::internal)?;
+    }
+    Ok(Box::new(RecordedCapture { _belt: belt, fault }))
 }
 
 impl Microphone for RecordedMic {
     fn open(&self, belt: Sender<Vec<f32>>) -> Result<Box<dyn Capture>, Msg> {
-        for block in self.0.chunks(RATE as usize / 100) {
-            belt.send(block.to_vec()).map_err(Msg::internal)?;
-        }
-        Ok(Box::new(RecordedCapture(belt)))
+        play(&self.0, belt, None)
+    }
+}
+
+impl Microphone for FailingMic {
+    fn open(&self, belt: Sender<Vec<f32>>) -> Result<Box<dyn Capture>, Msg> {
+        let fault = Msg::new("system_sound_stream_failed").with("detail", "device unplugged");
+        play(&self.0, belt, Some(fault))
     }
 }
 

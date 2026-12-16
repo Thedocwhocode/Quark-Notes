@@ -52,7 +52,18 @@ function useElapsed(startedAt: number): number {
 }
 
 /** The notice itself; `onOpen` shows the meetings window, `onStop` ends the recording. */
-export function MeetingBanner({ now, onOpen, onStop }: { now: MeetingNow; onOpen: () => void; onStop: () => void }) {
+export function MeetingBanner({
+  now,
+  onOpen,
+  onStop,
+  stopping = false,
+}: {
+  now: MeetingNow;
+  onOpen: () => void;
+  onStop: () => void;
+  /** A stop was asked and is not answered yet: the button waits. */
+  stopping?: boolean;
+}) {
   const { t, locale } = useT();
   const elapsed = useElapsed(now.startedAt);
   return (
@@ -80,8 +91,7 @@ export function MeetingBanner({ now, onOpen, onStop }: { now: MeetingNow; onOpen
       <button
         type="button"
         onClick={onOpen}
-        className="qn-text"
-        style={{ all: "unset", cursor: "pointer", fontSize: 14, fontWeight: 650, whiteSpace: "nowrap" }}
+        className="qn-meeting-open"
       >
         {now.systemSound ? t("meeting:banner_both", { time: clock(elapsed) }) : t("meeting:banner_mic", { time: clock(elapsed) })}
       </button>
@@ -90,7 +100,7 @@ export function MeetingBanner({ now, onOpen, onStop }: { now: MeetingNow; onOpen
           {showMessage(now.trouble, locale)}
         </span>
       )}
-      <Button tone="error" onClick={onStop}>
+      <Button tone="error" onClick={onStop} disabled={stopping}>
         {t("meeting:stop")}
       </Button>
     </div>

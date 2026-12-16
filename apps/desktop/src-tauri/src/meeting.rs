@@ -32,10 +32,15 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::backend::{Backend, CmdResult};
 use crate::msg::Msg;
-use crate::voice::{Capture, Microphone};
+use crate::voice::{Capture, Microphone, VoiceState};
 
 /// Samples in each piece written to the vault: 5 seconds.
 const PIECE: usize = 5 * MEETING_RATE as usize;
+
+/// How often kept sound whose time ran out is looked for while the app
+/// runs: once a minute, so it is gone within a minute of its deadline even
+/// when nobody opens the meetings window.
+const TIDY_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Writes piece `seq` of `source`'s sound to the vault; false when the
 /// meeting is gone or its sound is not kept.
@@ -228,10 +233,20 @@ impl Backend {
     /// Stops the meeting being recorded and returns it as the list shows
     /// it; none when no meeting was recording.
     pub fn meeting_stop(&self) -> CmdResult<Option<Meeting>> {
-        let Some(recording) = self.voice_state().meeting.take() else {
+        let mut st = self.voice_state();
+        self.meeting_end_under(&mut st)
+    }
+
+    /// Stops the meeting in `st`, if any, and writes its end. The dictation
+    /// lock (`st`) stays held until the last piece and the end are written,
+    /// so the meeting never looks stopped while its workers still write:
+    /// locking the vault, which takes the same lock first, waits for them,
+    /// and no new meeting or dictation starts in between. The workers only
+    /// need the vault's lock, which is free meanwhile.
+    pub(crate) fn meeting_end_under(&self, st: &mut VoiceState) -> CmdResult<Option<Meeting>> {
+        let Some(recording) = st.meeting.take() else {
             return Ok(None);
         };
-        // The workers write their last pieces with the dictation lock free.
         let (id, trouble) = recording.finish();
         let now = qn_core::now_ms();
         let meeting = self.with(|ws| {
@@ -244,21 +259,56 @@ impl Backend {
         }
     }
 
-    /// Ends a meeting being recorded before the vault closes, so its last
-    /// pieces and its end are written while it is still open.
-    pub(crate) fn meeting_end_for_lock(&self) {
-        let _ = self.meeting_stop();
+    /// Erases the kept sound whose time ran out by `now` and closes the
+    /// meetings an app that stopped mid-recording left open, then runs `f`
+    /// on the vault in the same step. The dictation lock is held throughout,
+    /// so a meeting that starts meanwhile is never taken for one left open.
+    fn meetings_tidied<T>(
+        &self,
+        now: i64,
+        f: impl FnOnce(&mut qn_core::Workspace) -> qn_core::Result<T>,
+    ) -> CmdResult<T> {
+        let st = self.voice_state();
+        let recording = st.meeting.as_ref().map(|r| r.id.as_str());
+        self.with(|ws| {
+            ws.meetings_tidy(now, recording)?;
+            f(ws)
+        })
+    }
+
+    /// One round of the clean-up that keeps the promise of erasing the
+    /// sound on its day, as if the clock `now` were the time. Fails with
+    /// `vault_locked` while the vault is closed (nothing to clean then).
+    #[doc(hidden)]
+    pub fn meetings_tidy_round(&self, now: i64) -> CmdResult<()> {
+        self.meetings_tidied(now, |_| Ok(()))
+    }
+
+    /// Starts the thread that runs [`Backend::meetings_tidy_round`] every
+    /// minute for the life of the app, like a cleaner who checks the
+    /// shred-by dates on every pass and not only when someone asks.
+    pub fn start_meetings_tidy(self: &Arc<Self>) {
+        let b = Arc::clone(self);
+        let started = std::thread::Builder::new()
+            .name("reunioes-limpeza".into())
+            .spawn(move || {
+                loop {
+                    // Locked: nothing to clean; the next round looks again.
+                    let _ = b.meetings_tidy_round(qn_core::now_ms());
+                    std::thread::sleep(TIDY_EVERY);
+                }
+            });
+        if let Err(e) = started {
+            // Without the thread the list, the start and the saving still
+            // clean before they read, so nothing expired is ever shown.
+            eprintln!("reunioes-limpeza: {e}");
+        }
     }
 
     /// Every meeting on this device, newest first, after erasing the sound
     /// whose time ran out.
     pub fn meetings(&self) -> CmdResult<Vec<Meeting>> {
-        let recording = self.voice_state().meeting.as_ref().map(|r| r.id.clone());
-        let now = qn_core::now_ms();
-        self.with(|ws| {
-            ws.meetings_tidy(now, recording.as_deref())?;
-            ws.meetings()
-        })
+        self.meetings_tidied(qn_core::now_ms(), |ws| ws.meetings())
     }
 
     /// Erases meeting `id` and its sound. The meeting being recorded is
@@ -276,7 +326,9 @@ impl Backend {
     /// Saves meeting `id`'s kept sound as a WAV file named `name` in
     /// `dir`, under a name not taken there, and says where.
     pub fn meeting_save_wav(&self, dir: &Path, id: &str, name: &str) -> CmdResult<PathBuf> {
-        self.with(|ws| match ws.meeting(id)? {
+        // Cleaned first, in the same step: sound past its day is never
+        // saved, even when the clean-up's last round was before the day.
+        self.meetings_tidied(qn_core::now_ms(), |ws| match ws.meeting(id)? {
             None => Err(qn_core::CoreError::NotFound(id.to_owned())),
             Some(m) if m.seconds == 0 => Ok(Err(Msg::new("meeting_no_sound"))),
             Some(_) => Ok(crate::backend::save_titled_with(
@@ -332,17 +384,24 @@ impl Recording {
             started_at: self.started_at,
             system_sound: self.system_sound,
             keep_days: self.keep_days,
-            trouble: self
-                .trouble
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone(),
+            trouble: self.trouble(),
         }
+    }
+
+    /// What went wrong so far: in a worker, or as a device reported it.
+    fn trouble(&self) -> Option<Msg> {
+        self.trouble
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+            .or_else(|| self.captures.iter().find_map(|c| c.trouble()))
     }
 
     /// Stops the devices and waits for the workers to write what is left.
     /// Returns the meeting's id and what went wrong, if anything did.
     fn finish(mut self) -> (String, Option<Msg>) {
+        // A device's error is read before the device is closed.
+        let device = self.captures.iter().find_map(|c| c.trouble());
         self.captures.clear();
         let mut crashed = false;
         for w in self.workers.drain(..) {
@@ -352,7 +411,8 @@ impl Recording {
             .trouble
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
+            .take()
+            .or(device);
         if crashed {
             trouble.get_or_insert_with(|| Msg::new("meeting_crashed"));
         }

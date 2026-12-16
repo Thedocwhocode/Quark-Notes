@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 mod common;
 
-use common::{BrokenMic, PW, RATE, RecordedMic, backend, tone};
+use common::{BrokenMic, FailingMic, PW, RATE, RecordedMic, backend, tone};
 use qn_voice::CountingTranscriber;
 use quark_notes_desktop::backend::Backend;
 use quark_notes_desktop::meeting::MeetingStart;
@@ -230,4 +230,49 @@ fn no_meeting_starts_with_the_vault_locked() {
         "vault_locked"
     );
     assert!(b.meeting_status().recording.is_none());
+}
+
+#[test]
+fn a_device_that_fails_mid_meeting_shows_on_the_notice_and_at_the_stop() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = ready(tmp.path());
+    b.set_system_sound(Arc::new(FailingMic(tone(1.0, RATE))));
+    b.meeting_start(&both(Some(1))).unwrap();
+    // Seen while the meeting still records, not only at the end.
+    let trouble = b
+        .meeting_status()
+        .recording
+        .expect("recording")
+        .trouble
+        .expect("the device's error");
+    assert_eq!(trouble.code, "system_sound_stream_failed");
+    let err = b.meeting_stop().unwrap_err();
+    assert_eq!(err.code, "meeting_sound_not_all_kept", "{err}");
+    // What came before the error is kept, and the meeting is closed.
+    let m = b.meetings().unwrap().pop().expect("the meeting");
+    assert!(m.ended_at.is_some() && m.kept);
+}
+
+#[test]
+fn the_cleanup_round_erases_sound_on_its_day_without_anyone_looking() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = ready(tmp.path());
+    b.meeting_start(&mic_only(Some(1))).unwrap();
+    let m = b.meeting_stop().unwrap().expect("the meeting");
+    let day = m.delete_after.expect("a deadline");
+    // A minute before its day: kept.
+    b.meetings_tidy_round(day - 60_000).unwrap();
+    assert!(b.meetings().unwrap()[0].kept);
+    // On its day the round erases it, though nobody opened the list.
+    b.meetings_tidy_round(day).unwrap();
+    let after = b.meetings().unwrap().pop().expect("the record stays");
+    assert!(!after.kept);
+    assert_eq!(
+        b.meeting_save_wav(tmp.path(), &m.id, "x").unwrap_err().code,
+        "meeting_no_sound",
+        "erased sound is never saved"
+    );
+    // With the vault closed there is nothing to clean.
+    b.lock();
+    assert_eq!(b.meetings_tidy_round(day).unwrap_err().code, "vault_locked");
 }

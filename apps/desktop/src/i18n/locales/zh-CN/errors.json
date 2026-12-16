@@ -64,6 +64,7 @@
   "audio_not_bytes": "音频必须以字节形式传入。",
   "mic_unavailable": "此版本的应用无法使用麦克风。",
   "mic_open_failed": "无法打开麦克风：{{cause}}",
+  "mic_stream_failed": "麦克风停止发送声音：{{detail}}",
   "mic_no_reply": "麦克风没有响应。",
   "mic_none": "未找到麦克风。",
   "mic_format_unsupported": "不支持的麦克风音频格式：{{format}}",
@@ -209,6 +210,7 @@
   "system_sound_unavailable": "此版本的应用无法录制电脑声音。",
   "system_sound_open_failed": "无法录制电脑声音：{{cause}}",
   "system_sound_none": "找不到这台电脑的声音输出。",
-  "system_sound_needs_pulseaudio": "在 Linux 上录制电脑声音需要运行 PulseAudio 或 PipeWire（含 pipewire-pulse）。",
+  "system_sound_needs_pulseaudio": "在 Linux 上录制电脑声音需要运行 PulseAudio 或 PipeWire（含 pipewire-pulse）（{{detail}}）。",
+  "system_sound_stream_failed": "电脑声音中断：{{detail}}",
   "meeting_too_long": "会议超过了 4 小时；之后的声音没有保存。"
 }

@@ -1968,6 +1968,7 @@ pub fn run() {
                 },
             );
             backend.start_notices();
+            backend.start_meetings_tidy();
             // The keys are registered off the main thread: the plugin hands
             // the work to the main thread and waits, and setup runs there.
             let starting = Arc::clone(&backend);

@@ -1700,6 +1700,45 @@ fn tidying_erases_expired_sound_and_closes_meetings_left_open() {
 }
 
 #[test]
+fn a_meeting_left_open_counts_its_days_from_its_end_and_the_live_one_is_never_cut() {
+    let mut s = mem();
+    // Kept "one day" (here 10 s) counted from the start until it stops:
+    // its deadline is 11 s. The app stopped after 2 s of sound.
+    s.meeting_begin(&MeetingRow {
+        delete_after: Some(11_000),
+        ..meeting("crashed", 1_000, true)
+    })
+    .unwrap();
+    assert!(
+        s.meeting_sound_put("crashed", 0, 0, &vec![0; 64_000])
+            .unwrap()
+    );
+    // Being recorded, with a deadline already past by the clock below:
+    // what it has so far is not cut while it records.
+    s.meeting_begin(&MeetingRow {
+        delete_after: Some(5_000),
+        ..meeting("live", 2_000, true)
+    })
+    .unwrap();
+    assert!(s.meeting_sound_put("live", 0, 0, &[1, 0]).unwrap());
+
+    // At 12 s the start-counted deadline has passed, but the promised day
+    // runs from the end (3 s), to 13 s: nothing is erased yet.
+    assert_eq!(s.meetings_tidy(12_000, Some("live")).unwrap(), 0);
+    let c = s.meeting("crashed").unwrap().expect("closed");
+    assert_eq!(
+        (c.ended_at, c.delete_after, c.keep),
+        (Some(3_000), Some(13_000), true)
+    );
+    assert_eq!(s.meeting("live").unwrap().expect("live").kept, [1, 0]);
+
+    // At 13 s its day is over.
+    assert_eq!(s.meetings_tidy(13_000, Some("live")).unwrap(), 1);
+    assert!(meeting_sound(&s, "crashed", 0).is_empty());
+    assert_eq!(s.meeting("live").unwrap().expect("live").kept, [1, 0]);
+}
+
+#[test]
 fn a_meeting_left_open_with_no_sound_ends_where_it_began() {
     let mut s = mem();
     s.meeting_begin(&meeting("m1", 7_000, false)).unwrap();

@@ -66,6 +66,7 @@
   "audio_not_bytes": "El audio tiene que llegar como bytes.",
   "mic_unavailable": "Esta versión de la app no tiene acceso al micrófono.",
   "mic_open_failed": "No pude abrir el micrófono: {{cause}}",
+  "mic_stream_failed": "El micrófono dejó de enviar sonido: {{detail}}",
   "mic_no_reply": "El micrófono no respondió.",
   "mic_none": "No se encontró ningún micrófono.",
   "mic_format_unsupported": "Formato de audio del micrófono no compatible: {{format}}",
@@ -212,6 +213,7 @@
   "system_sound_unavailable": "Esta versión de la app no graba el sonido del ordenador.",
   "system_sound_open_failed": "No pude grabar el sonido del ordenador: {{cause}}",
   "system_sound_none": "No encontré la salida de sonido de este ordenador.",
-  "system_sound_needs_pulseaudio": "Para grabar el sonido del ordenador en Linux, PulseAudio o PipeWire (con pipewire-pulse) tiene que estar en marcha.",
+  "system_sound_needs_pulseaudio": "Para grabar el sonido del ordenador en Linux, PulseAudio o PipeWire (con pipewire-pulse) tiene que estar en marcha ({{detail}}).",
+  "system_sound_stream_failed": "El sonido del ordenador dejó de llegar: {{detail}}",
   "meeting_too_long": "La reunión pasó de 4 horas; el sonido posterior no se guardó."
 }

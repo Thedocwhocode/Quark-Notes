@@ -1288,17 +1288,17 @@ export interface VoiceShortcut {
 export interface Meeting {
   id: string;
   /** Milliseconds since 1970. */
-  started_at: number;
+  startedAt: number;
   /** Null while it is being recorded. */
-  ended_at: number | null;
+  endedAt: number | null;
   microphone: boolean;
-  system_sound: boolean;
+  systemSound: boolean;
   /** What was agreed, as the app wrote it down (JSON). */
   consent: string;
   /** The sound is kept, encrypted, in the vault. */
   kept: boolean;
   /** When the kept sound erases itself, or erased itself. */
-  delete_after: number | null;
+  deleteAfter: number | null;
   /** Seconds of sound kept, of the longer channel. */
   seconds: number;
 }
