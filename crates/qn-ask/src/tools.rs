@@ -355,30 +355,14 @@ fn ask(
     user: &str,
     keep_going: &dyn Fn() -> bool,
 ) -> Result<(String, bool)> {
-    let (outcome, mut reply, full) = crate::llm::capped_reply(
+    crate::llm::draft_reply(
         llm,
         REPLY_TOKENS,
         tool.system(),
         user,
         REPLY_BYTES,
         keep_going,
-    );
-    if full {
-        let mut end = REPLY_BYTES;
-        while !reply.is_char_boundary(end) {
-            end -= 1;
-        }
-        reply.truncate(end);
-    }
-    match outcome {
-        // Cut for length, not stopped: used as far as it goes.
-        Err(AskError::Cancelled) if full && keep_going() => Ok((reply, true)),
-        Err(e) => Err(e),
-        // The server stopped it at the budget: its last line may be half
-        // a line, so it is treated as cut too.
-        Ok(crate::Ended::Cut) => Ok((reply, true)),
-        Ok(crate::Ended::Whole) => Ok((reply, full)),
-    }
+    )
 }
 
 #[cfg(test)]

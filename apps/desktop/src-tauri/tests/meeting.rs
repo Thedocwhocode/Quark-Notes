@@ -813,3 +813,124 @@ fn a_meeting_ends_when_its_sound_stops_not_when_its_last_line_is_written() {
         returned - ended
     );
 }
+
+/// Plays the cloud model and counts how often it is built: the minutes of
+/// a meeting must never ask for it, even with the cloud switched on.
+fn cloud_never_asked(b: &Backend) -> Arc<std::sync::atomic::AtomicUsize> {
+    let built = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = Arc::clone(&built);
+    b.use_cloud_maker(move |_| {
+        count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Arc::new(qn_ask::ScriptedLlm::new("SUMMARY [00:00] da nuvem"))
+    });
+    b.cloud_set_key(Zeroizing::new(
+        "sk-ant-api03-chave-de-teste-ABCDEFGHIJKLMNOPQRSTUVWXYZ".to_owned(),
+    ))
+    .unwrap();
+    b.cloud_use(true).unwrap();
+    built
+}
+
+#[test]
+fn the_minutes_are_written_by_the_model_on_this_computer_into_a_new_note() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = ready(tmp.path());
+    b.use_transcriber(Arc::new(CountingTranscriber));
+    let (m, _) = transcribed(&b, mic_only(None));
+    let t = b.meeting_transcript(&m.id).unwrap();
+    let at = |n: usize| qn_ask::minutes::stamp(t.lines[n].start_ms);
+    let cloud = cloud_never_asked(&b);
+    let llm = qn_ask::ScriptedLlm::new(&format!(
+        "SUMMARY [{}] Pauta da reunião\nTASK [{}] Ana envia o relatório\nTASK [59:59] Inventado",
+        at(0),
+        at(1)
+    ));
+    let seen = Arc::clone(&llm.seen);
+    b.use_llm(Arc::new(llm));
+
+    let made = b
+        .meeting_summarize(&m.id, "Reunião de teste", "pt-BR", None)
+        .unwrap();
+    assert_eq!(
+        made.folder_id, None,
+        "the note goes to the top of the vault"
+    );
+    assert_eq!(made.title, "Reunião de teste");
+    let body = b.read_note(&made.id).unwrap().body;
+    assert!(
+        body.contains(&format!("## Resumo\n\n- Pauta da reunião ({})\n", at(0))),
+        "{body}"
+    );
+    assert!(
+        body.contains(&format!(
+            "## Tarefas\n\n- [ ] Ana envia o relatório ({})\n",
+            at(1)
+        )),
+        "{body}"
+    );
+    assert!(
+        !body.contains("Inventado"),
+        "a made-up time is dropped: {body}"
+    );
+    assert!(body.contains("Escrito pelo modelo local"), "{body}");
+    // The transcript lost no lines, so the note claims no gaps.
+    assert!(!body.contains("sem transcrição"), "{body}");
+    // The model read each line with its time and the voice's name.
+    let (_, user) = seen.lock().unwrap().clone().unwrap();
+    assert!(
+        user.contains(&format!("[{}] Você: palavra1", at(0))),
+        "{user}"
+    );
+    assert_eq!(
+        cloud.load(std::sync::atomic::Ordering::Relaxed),
+        0,
+        "the transcript never goes to the cloud"
+    );
+
+    // A name the person gave the microphone is the one the model reads.
+    b.meeting_speaker_name(&m.id, 0, 0, "Ana").unwrap();
+    b.meeting_summarize(&m.id, "De novo", "en", None).unwrap();
+    let (_, user) = seen.lock().unwrap().clone().unwrap();
+    assert!(user.contains("Ana: palavra1"), "{user}");
+}
+
+#[test]
+fn no_minutes_while_recording_without_a_transcript_or_with_nothing_found() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = ready(tmp.path());
+    b.use_llm(Arc::new(qn_ask::ScriptedLlm::new("NONE")));
+    let code = |id: &str| {
+        b.meeting_summarize(id, "Reunião", "pt-BR", None)
+            .unwrap_err()
+            .code
+    };
+
+    // Recorded without a transcript: nothing to read.
+    b.meeting_start(&mic_only(None)).unwrap();
+    let plain = b.meeting_stop().unwrap().expect("the meeting");
+    assert_eq!(code(&plain.id), "minutes_no_lines");
+
+    // Still recording: no end to sum up yet.
+    b.use_transcriber(Arc::new(CountingTranscriber));
+    let now = b
+        .meeting_start(&MeetingStart {
+            transcribe: true,
+            ..mic_only(None)
+        })
+        .unwrap();
+    assert_eq!(code(&now.id), "minutes_still_recording");
+    let m = b.meeting_stop().unwrap().expect("the meeting");
+
+    // The model found nothing tied to a line: no note is made.
+    let before = b.notes(None).unwrap().len();
+    assert_eq!(code(&m.id), "minutes_nothing");
+    assert_eq!(b.notes(None).unwrap().len(), before);
+
+    // What the window hands in is checked before the model is asked.
+    let bad = b
+        .meeting_summarize(&m.id, "Reunião", "xx", None)
+        .unwrap_err();
+    assert_eq!(bad.code, "invalid_input");
+    let bad = b.meeting_summarize(&m.id, "  ", "en", None).unwrap_err();
+    assert_eq!(bad.code, "invalid_input");
+}

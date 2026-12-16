@@ -224,5 +224,8 @@
   "system_sound_none": "Couldn't find this computer's sound output.",
   "system_sound_needs_pulseaudio": "To record the computer's sound on Linux, PulseAudio or PipeWire (with pipewire-pulse) must be running ({{detail}}).",
   "system_sound_stream_failed": "The computer's sound stopped coming: {{detail}}",
-  "meeting_too_long": "The meeting went past 4 hours; the sound after that wasn't kept."
+  "meeting_too_long": "The meeting went past 4 hours; the sound after that wasn't kept.",
+  "minutes_still_recording": "The meeting is still being recorded. Stop recording before summing it up.",
+  "minutes_no_lines": "The meeting has no transcript to sum up.",
+  "minutes_nothing": "The model found no point, decision or task in the transcript tied to the time of something said. No note was created."
 }

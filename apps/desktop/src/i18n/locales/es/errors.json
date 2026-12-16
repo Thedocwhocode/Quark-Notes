@@ -224,5 +224,8 @@
   "system_sound_none": "No encontré la salida de sonido de este ordenador.",
   "system_sound_needs_pulseaudio": "Para grabar el sonido del ordenador en Linux, PulseAudio o PipeWire (con pipewire-pulse) tiene que estar en marcha ({{detail}}).",
   "system_sound_stream_failed": "El sonido del ordenador dejó de llegar: {{detail}}",
-  "meeting_too_long": "La reunión pasó de 4 horas; el sonido posterior no se guardó."
+  "meeting_too_long": "La reunión pasó de 4 horas; el sonido posterior no se guardó.",
+  "minutes_still_recording": "La reunión todavía se está grabando. Detén la grabación antes de resumirla.",
+  "minutes_no_lines": "La reunión no tiene transcripción que resumir.",
+  "minutes_nothing": "El modelo no encontró en la transcripción ningún punto, decisión o tarea con la hora de algo dicho. No se creó ninguna nota."
 }

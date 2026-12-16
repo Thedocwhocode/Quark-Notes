@@ -1064,6 +1064,19 @@ async fn note_tool_save(
 ) -> CmdResult<NoteSummary> {
     blocking(&b, move |b| b.note_tool_save(&id, &tool, &text, &locale)).await
 }
+/// "Resumir numa nota": the minutes of ended meeting `id` written by the local model
+/// (never the cloud) into a new text note titled `title`, in `locale`.
+#[tauri::command]
+async fn meeting_summarize(
+    b: B<'_>,
+    id: String,
+    title: String,
+    locale: String,
+    job: Option<u64>,
+) -> CmdResult<NoteSummary> {
+    // `job` is the window's tag for this one, so its stop reaches nothing else.
+    blocking(&b, move |b| b.meeting_summarize(&id, &title, &locale, job)).await
+}
 /// The assistant's conversations, most recent first.
 #[tauri::command]
 async fn ask_conversations(b: B<'_>) -> CmdResult<Vec<qn_core::ChatSummary>> {
@@ -2187,6 +2200,7 @@ pub fn run() {
             meeting_save_wav,
             meeting_transcript,
             meeting_speaker_name,
+            meeting_summarize,
             voice_shortcut,
             canvas_elements,
             canvas_apply,

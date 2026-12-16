@@ -110,6 +110,35 @@ pub(crate) fn capped_reply(
     (outcome, reply, full)
 }
 
+/// A draft's reply: [`capped_reply`] cut to `cap` bytes at a character
+/// start, with whether it was cut (by the cap or by the server's token
+/// budget). A reply stopped only for the cap is used as far as it goes; a
+/// stop the caller asked for stays an error. Shared by the text tools and
+/// the meeting minutes, which read a cut reply the same way: its last line
+/// may be half a line.
+pub(crate) fn draft_reply(
+    llm: &dyn Llm,
+    max_tokens: u64,
+    system: &str,
+    user: &str,
+    cap: usize,
+    keep_going: &dyn Fn() -> bool,
+) -> Result<(String, bool)> {
+    let (outcome, mut reply, full) = capped_reply(llm, max_tokens, system, user, cap, keep_going);
+    if full {
+        reply.truncate(reply.floor_char_boundary(cap));
+    }
+    match outcome {
+        // Cut for length, not stopped: used as far as it goes.
+        Err(crate::AskError::Cancelled) if full && keep_going() => Ok((reply, true)),
+        Err(e) => Err(e),
+        // The server stopped it at the budget: its last line may be half
+        // a line, so it is treated as cut too.
+        Ok(Ended::Cut) => Ok((reply, true)),
+        Ok(Ended::Whole) => Ok((reply, full)),
+    }
+}
+
 /// A scripted model for tests: always answers `reply`, in small pieces.
 #[derive(Clone, Debug, Default)]
 pub struct ScriptedLlm {

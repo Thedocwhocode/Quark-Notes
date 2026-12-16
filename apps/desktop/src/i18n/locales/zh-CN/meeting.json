@@ -57,5 +57,11 @@
   "transcript_live_failed": "新文字无法实时显示：{{cause}} 它们仍在被记录。",
   "transcript_retry": "重试",
   "row_incomplete": "转写不完整",
-  "row_lines_other": "已写下 {{count}} 行"
+  "row_lines_other": "已写下 {{count}} 行",
+  "minutes_make": "总结成笔记",
+  "minutes_stop": "停止总结",
+  "minutes_running": "本机模型正在阅读转写并撰写总结……",
+  "minutes_title": "{{date}} 的会议",
+  "minutes_made": "会议总结已创建：已打开该笔记。",
+  "minutes_made_listed": "会议总结已创建：它在笔记列表中。"
 }

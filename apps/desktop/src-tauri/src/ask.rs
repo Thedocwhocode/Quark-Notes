@@ -9,6 +9,7 @@
 //! at once when the vault is locked, taking with it whatever passages it
 //! still held in memory.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1078,14 +1079,27 @@ impl Backend {
         session: u64,
         record: bool,
     ) -> CmdResult<Arc<dyn Llm>> {
-        let ended = || Msg::new("vault_was_locked");
         // The user's choice of the cloud comes before any model here.
         if let Some(llm) = self.cloud_llm()? {
             if self.ask_state().session != session {
-                return Err(ended());
+                return Err(Msg::new("vault_was_locked"));
             }
             return Ok(llm);
         }
+        self.local_engine(keep_going, session, record)
+    }
+
+    /// The model on this computer, whatever the cloud choice: for work
+    /// whose material never leaves the computer (a meeting's transcript).
+    /// Starts the server if needed and waits for a start under way, like
+    /// [`Backend::engine`].
+    fn local_engine(
+        self: &Arc<Self>,
+        keep_going: &dyn Fn() -> bool,
+        session: u64,
+        record: bool,
+    ) -> CmdResult<Arc<dyn Llm>> {
+        let ended = || Msg::new("vault_was_locked");
         let generation = loop {
             let mut st = self.ask_state();
             if st.session != session {
@@ -1967,6 +1981,10 @@ pub struct ReferenceFilled {
 /// tool writes, so a window cannot hand in a book in its place.
 const DRAFT_BYTES: usize = 20_000;
 
+/// The longest title the window may give the minutes of a meeting, in
+/// characters: a date and a few words, never a note's worth.
+const MINUTES_TITLE_CHARS: usize = 200;
+
 impl Backend {
     /// "Assistente": the note `id` read by the local model with one of the
     /// text tools (`summary`, `tasks`, `passage`); a passage also takes the
@@ -2045,6 +2063,114 @@ impl Backend {
             Writing::Nothing => Err(Msg::new("tools_no_tasks")),
             Writing::Failed { .. } => Err(Msg::new("tools_failed")),
         }
+    }
+
+    /// "Resumir numa nota": the minutes of meeting `id` (summary, decisions
+    /// and tasks, each with the moment it was said) written by the model on
+    /// this computer, never the cloud, into a new text note at the top of
+    /// the vault, which is returned. `title` is the note's title as the
+    /// window wrote it in its language, `locale`; `tag` lets the window stop
+    /// it with [`Backend::ask_cancel_job`]. Shares the model with the other
+    /// jobs, one at a time.
+    pub fn meeting_summarize(
+        self: &Arc<Self>,
+        id: &str,
+        title: &str,
+        locale: &str,
+        tag: Option<u64>,
+    ) -> CmdResult<NoteSummary> {
+        if !crate::locale::LOCALES.contains(&locale) {
+            return Err(Msg::new("invalid_input").with("detail", locale));
+        }
+        let title = title.trim();
+        if title.is_empty() || title.chars().count() > MINUTES_TITLE_CHARS || title.contains('\n') {
+            return Err(Msg::new("invalid_input").with("detail", "title"));
+        }
+        let (cancelled, session) = self.admit_job(Job::Writing, tag)?;
+        let result = self.minutes_in(id, title, locale, &cancelled, session);
+        drop(self.release_job());
+        result
+    }
+
+    /// The body of [`Backend::meeting_summarize`]: reads the transcript of
+    /// a meeting that has ended, has the local model write the minutes and
+    /// keeps them as a new note once nothing stopped the job.
+    fn minutes_in(
+        self: &Arc<Self>,
+        id: &str,
+        title: &str,
+        locale: &str,
+        cancelled: &AtomicBool,
+        session: u64,
+    ) -> CmdResult<NoteSummary> {
+        let keep_going = || !cancelled.load(Ordering::Relaxed);
+        let meeting = self.in_session(session, |ws| {
+            ws.meeting(id)?
+                .ok_or_else(|| qn_core::CoreError::NotFound(id.to_owned()))
+        })?;
+        // Known without the model: a meeting still recording has no end
+        // to sum up, and one with no lines has nothing to read.
+        if meeting.ended_at.is_none() {
+            return Err(Msg::new("minutes_still_recording"));
+        }
+        let transcript = self.in_session(session, |ws| ws.meeting_transcript(id))?;
+        if transcript.lines.iter().all(|l| l.text.trim().is_empty()) {
+            return Err(Msg::new("minutes_no_lines"));
+        }
+        // Each voice by the name the person gave it, or as the meeting
+        // window calls it before that.
+        let mut who: HashMap<(u8, u8), Zeroizing<String>> = HashMap::new();
+        for s in &transcript.speakers {
+            if !s.name.trim().is_empty() {
+                who.insert(
+                    (s.source, s.speaker),
+                    Zeroizing::new(s.name.trim().to_owned()),
+                );
+            }
+        }
+        for l in &transcript.lines {
+            who.entry((l.source, l.speaker)).or_insert_with(|| {
+                Zeroizing::new(qn_ask::minutes::unnamed(locale, l.source, l.speaker))
+            });
+        }
+        let said: Vec<qn_ask::minutes::Said<'_>> = transcript
+            .lines
+            .iter()
+            .map(|l| qn_ask::minutes::Said {
+                at_ms: l.start_ms,
+                who: who.get(&(l.source, l.speaker)).map_or("", |w| w.as_str()),
+                text: &l.text,
+            })
+            .collect();
+        let llm = self.local_engine(&keep_going, session, false)?;
+        let writing = qn_ask::minutes::write(llm.as_ref(), &said, &keep_going);
+        // A stop pressed as the reply came in still counts: no note.
+        self.still_wanted(cancelled, session)?;
+        let mut minutes = writing.map_err(ask_error)?;
+        if minutes.is_empty() {
+            return Err(Msg::new("minutes_nothing"));
+        }
+        minutes.gaps = meeting.transcript_incomplete;
+        let body = minutes.markdown(locale, title);
+        let made = {
+            let mut guard = self.lock_ws();
+            let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
+            self.point_of_no_return(cancelled, session)?;
+            let made = ws.create_note(None, NoteKind::Doc).map_err(user_error)?;
+            match ws.set_note_text(&made.id, &body) {
+                Ok(summary) => Ok(summary),
+                Err(e) => {
+                    // An empty note would only confuse: it goes, as with a
+                    // draft that could not be written.
+                    let _ = ws
+                        .trash_note(&made.id)
+                        .and_then(|_| ws.purge_note(&made.id));
+                    Err(user_error(e))
+                }
+            }
+        };
+        self.poke();
+        made
     }
 
     /// A new note, in the folder of note `id`, made from a draft of `tool`

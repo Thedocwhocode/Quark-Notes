@@ -9,6 +9,31 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.10.17] - 2026-12-16
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Uma reunião vira nota com um clique.** Na janela "Reunião", cada reunião que já terminou e tem transcrição ganha o botão "Resumir numa nota". O modelo deste computador lê a transcrição e escreve uma nota nova com três partes: o resumo, as decisões e as tarefas. É como a ata que um secretário escreve depois da reunião, só que cada linha da ata diz o minuto em que aquilo foi dito, para você voltar ao trecho e conferir.
+- **Nada de horário inventado.** O modelo só pode citar horários que existem na transcrição. Se ele escrever um item com um horário que ninguém falou, o item é descartado, do mesmo jeito que as respostas de "Pergunte às notas" só valem com citação de verdade. Se nada sobrar, o app avisa e não cria nota vazia.
+- **A transcrição não sai do computador.** O resumo usa sempre o modelo local, mesmo com a nuvem ligada em "Pergunte às notas": a conversa de uma reunião fica com você.
+- **Tarefas prontas para o planejador.** As tarefas da nota vêm como caixinhas (`- [ ]`), então o painel "Tarefas da nota" as transforma em tarefas do planejador num clique. A nota se abre sozinha quando fica pronta, e o botão "Parar o resumo" interrompe o trabalho a qualquer momento.
+- **Reuniões longas lidas em partes.** O modelo local tem memória curta, então uma reunião longa é lida em pedaços, um depois do outro, e os itens de todos se juntam na ordem. Uma reunião muito longa (mais de umas duas horas de fala) é lida até esse ponto, e a nota diz até que minuto foi lido.
+- **Lacunas avisadas.** Se a transcrição da reunião perdeu trechos (um modelo lento, o cofre fechado no meio), a nota avisa que o que foi dito nesses trechos não está nela.
+
+### Adicionado
+
+- `crates/qn-ask/src/minutes.rs`: `write` lê a transcrição em partes de até `PART_CHARS` caracteres (no máximo `MAX_PARTS`), cada linha como `[mm:ss] Quem: texto`; aceita da resposta só linhas `SUMMARY`/`DECISION`/`TASK` com um horário que existe na parte lida, pede de novo uma vez com o motivo quando nada vale, junta as partes sem repetir e com teto por lista; `Minutes::markdown` escreve a nota nas quatro línguas da janela, com `escape_inline` em cada item; `unnamed` dá os nomes padrão das vozes ("Você", "Os outros", "Outro N"); cada fala entra com no máximo `LINE_CHARS` caracteres e cada nome com `WHO_CHARS`, para uma parte nunca passar do seu tamanho; `Minutes::gaps` acrescenta o aviso de transcrição incompleta. A transcrição e as respostas ficam em `Zeroizing`; colchetes e sinais de tag no texto falado são trocados para não forjar um horário nem fechar a transcrição.
+- `apps/desktop/src-tauri/src/ask.rs`: comando `meeting_summarize` (tarefa `Job::Writing`, parável por `ask_cancel`), que recusa reunião em gravação (`minutes_still_recording`), sem transcrição (`minutes_no_lines`) ou sem nenhum item válido (`minutes_nothing`), e cria a nota na raiz do cofre depois do `point_of_no_return`, com `gaps` vindo de `transcript_incomplete` da reunião.
+- `apps/desktop/src/components/MeetingDialog.tsx`: botão "Resumir numa nota" / "Parar o resumo" em cada reunião com transcrição; `Workspace.tsx` abre a nota criada.
+
+### Mudado
+
+- `ask.rs`: `engine` passa a chamar `local_engine`, que pega só o modelo do computador; o resumo da reunião usa este caminho e nunca o da nuvem.
+- `crates/qn-ask/src/llm.rs`: `draft_reply` reúne o corte de resposta longa que estava em `tools::ask`, e as duas ferramentas o usam.
+- `docs/PLANO-DE-MATURIDADE.md`: entrega 7 da fase 20 marcada como feita.
+
 ## [v0.10.16] - 2026-12-16
 
 ### Em linguagem simples

@@ -9,7 +9,7 @@ import { screen, within } from "shadow-dom-testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Api } from "../lib/api";
 import { ApiContext } from "../lib/context";
-import type { Meeting, MeetingLine, MeetingNow, MeetingStatus, MeetingTranscript, VoiceEvent } from "../lib/types";
+import type { Meeting, MeetingLine, MeetingNow, MeetingStatus, MeetingTranscript, NoteSummary, VoiceEvent } from "../lib/types";
 import { t } from "../i18n";
 import { flip } from "../test/switch";
 import { MeetingBanner, useMeetingNow } from "./MeetingBanner";
@@ -62,11 +62,17 @@ const kept: Meeting = {
 };
 
 /** The window open with `status` and `list`, and `extra` as the app's other calls. */
-function show(status: MeetingStatus, list: Meeting[] = [], extra: Partial<Api> = {}, onChanged: () => void = () => {}) {
+function show(
+  status: MeetingStatus,
+  list: Meeting[] = [],
+  extra: Partial<Api> = {},
+  onChanged: () => void = () => {},
+  onNoteMade: (made: NoteSummary) => void = () => {},
+) {
   const api = { meetingStatus: () => Promise.resolve(status), meetingList: vi.fn().mockResolvedValue(list), ...extra } as unknown as Api;
   render(
     <ApiContext.Provider value={api}>
-      <MeetingDialog open onClose={() => {}} onChanged={onChanged} />
+      <MeetingDialog open onClose={() => {}} onChanged={onChanged} onNoteMade={onNoteMade} />
     </ApiContext.Provider>,
   );
   return api;
@@ -430,6 +436,53 @@ describe("meeting transcript", () => {
     expect(mergeLines([a, c], [b, a])).toEqual([a, b, c]);
     const same = [a];
     expect(mergeLines(same, [a])).toBe(same);
+  });
+});
+
+describe("meeting minutes", () => {
+  const made = { id: "n9", folder_id: null, title: "Reunião" } as unknown as NoteSummary;
+  const transcribedMeeting: Meeting = { ...kept, lines: 4 };
+
+  it("is offered only for an ended meeting with a transcript", async () => {
+    show(ready, [kept, { ...transcribedMeeting, id: "m2", endedAt: null }]);
+    await screen.findAllByShadowRole("group");
+    expect(screen.queryByShadowRole("button", { name: t("meeting:minutes_make") })).toBeNull();
+  });
+
+  it("asks for the minutes with a title in the window's language and hands the new note over", async () => {
+    const meetingSummarize = vi.fn().mockResolvedValue(made);
+    const onNoteMade = vi.fn();
+    show(ready, [transcribedMeeting], { meetingSummarize }, () => {}, onNoteMade);
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("meeting:minutes_make") }));
+    await waitFor(() => expect(onNoteMade).toHaveBeenCalledWith(made));
+    const [id, title, locale, tag] = meetingSummarize.mock.calls[0];
+    expect(id).toBe("m0");
+    expect(title).toMatch(new RegExp(`^${t("meeting:minutes_title", { date: "" }).replace(/\s+$/, "")}`));
+    expect(typeof locale).toBe("string");
+    expect(typeof tag).toBe("number");
+  });
+
+  it("stops the job it started, and a stop is no error", async () => {
+    let fail: (e: unknown) => void = () => {};
+    const meetingSummarize = vi.fn().mockReturnValue(new Promise((_, reject) => (fail = reject)));
+    const askCancel = vi.fn().mockResolvedValue(undefined);
+    const onNoteMade = vi.fn();
+    show(ready, [transcribedMeeting], { meetingSummarize, askCancel }, () => {}, onNoteMade);
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("meeting:minutes_make") }));
+    screen.getByShadowText(t("meeting:minutes_running"));
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("meeting:minutes_stop") }));
+    expect(askCancel).toHaveBeenCalledWith(meetingSummarize.mock.calls[0][3]);
+    await act(async () => fail({ code: "question_cancelled", params: {} }));
+    await screen.findByShadowRole("button", { name: t("meeting:minutes_make") });
+    expect(screen.queryByShadowRole("alert")).toBeNull();
+    expect(onNoteMade).not.toHaveBeenCalled();
+  });
+
+  it("says why no note was made", async () => {
+    const meetingSummarize = vi.fn().mockRejectedValue({ code: "minutes_nothing", params: {} });
+    show(ready, [transcribedMeeting], { meetingSummarize });
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("meeting:minutes_make") }));
+    await screen.findByShadowText(t("errors:minutes_nothing"));
   });
 });
 

@@ -11,6 +11,15 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.10.17: una reunión se vuelve nota con un clic
+
+- **Una reunión se vuelve nota con un clic.** En la ventana "Reunión", cada reunión terminada y con transcripción tiene el botón "Resumir en una nota". El modelo de este ordenador lee la transcripción y escribe una nota nueva en tres partes: el resumen, las decisiones y las tareas. Como el acta que escribe un secretario después de la reunión, pero cada línea dice el minuto en que se dijo, para volver al fragmento y comprobarlo.
+- **Ninguna hora inventada.** El modelo solo puede citar horas que existen en la transcripción. Un elemento con una hora en la que nadie habló se descarta, igual que las respuestas de "Pregunta a tus notas" solo valen con una cita real. Si no queda nada, la app lo avisa y no crea una nota vacía.
+- **La transcripción no sale del ordenador.** El resumen usa siempre el modelo local, aunque la nube esté activada en "Pregunta a tus notas".
+- **Tareas listas para el planificador.** Las tareas de la nota son casillas (`- [ ]`), así que el panel "Tareas de la nota" las convierte en tareas del planificador con un clic. La nota se abre sola cuando está lista, y "Detener el resumen" interrumpe el trabajo en cualquier momento.
+- **Reuniones largas leídas por partes.** Una reunión larga se lee por trozos y los elementos se juntan en orden; una muy larga (más de unas dos horas de conversación) se lee hasta ese punto, y la nota dice hasta dónde.
+- **Lagunas avisadas.** Si la transcripción de la reunión perdió fragmentos (un modelo lento, la bóveda cerrada a mitad), la nota avisa que lo dicho en ellos no está.
+
 ### v0.10.16: una pieza de base cambiada por la versión corregida
 
 - **Una pieza de base cambiada por la versión corregida.** Una biblioteca pequeña que muchas otras usan por debajo (`pin-project-lite`) tuvo todas sus versiones antiguas retiradas por su autor por un error de comprobación; la app pasa a la versión nueva, publicada el 2 de diciembre de 2026. Nada cambia en el uso, como cambiar un tornillo por otro igual que pasó el control de calidad.

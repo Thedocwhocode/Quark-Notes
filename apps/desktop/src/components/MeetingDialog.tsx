@@ -7,14 +7,18 @@
 // When asked (deliverable 6), what is said is written down as it is said,
 // each line with its channel; the transcript stays in the vault even when
 // the sound is thrown away, and goes with the meeting when it is erased.
+// With a transcript, "Resumir numa nota" (deliverable 7) has the local model
+// write the minutes (summary, decisions, tasks with the moment each was
+// said) into a new note; the transcript never goes to the cloud.
 // Ideas from Meetily and OpenWhispr (credited in the CHANGELOG); no code.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Button, Checkbox, Dialog, Select, Switch } from "../ui";
 import { errorText } from "../lib/api";
+import { isCancelled, useModelJob } from "../lib/modelJob";
 import { useApi } from "../lib/context";
 import { usePolledStatus } from "../lib/polledStatus";
 import { showMessage, useT, type Locale } from "../i18n";
-import type { Meeting, MeetingStatus } from "../lib/types";
+import type { Meeting, MeetingStatus, NoteSummary } from "../lib/types";
 import { clock } from "../lib/clock";
 import { MeetingTranscriptView } from "./MeetingTranscript";
 
@@ -34,8 +38,46 @@ function stamp(ms: number): string {
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}h${two(d.getMinutes())}`;
 }
 
-/** One meeting in the list, with its buttons to save the kept sound or erase it. */
-function MeetingRow({ meeting, onAct, onSaved }: { meeting: Meeting; onAct: (p: Promise<void>) => void; onSaved: (path: string) => void }) {
+/**
+ * "Resumir numa nota" for one meeting: the local model writes its minutes
+ * into a new note, handed to `onNoteMade`; "Parar" stops it. A note made as
+ * the stop came in is still handed over, so it is never made unseen.
+ */
+function useMinutes(meeting: Meeting, title: string, onNoteMade: (made: NoteSummary) => void) {
+  const api = useApi();
+  const { t, locale } = useT();
+  const job = useModelJob(api);
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const start = async () => {
+    const tag = job.begin();
+    setRunning(true);
+    setError(null);
+    try {
+      const made = await api.meetingSummarize(meeting.id, t("meeting:minutes_title", { date: title }), locale, tag);
+      if (job.end()) onNoteMade(made);
+    } catch (e) {
+      // A stop on purpose is no error to report.
+      if (job.end() && !job.stopped.current && !isCancelled(e)) setError(errorText(e));
+    } finally {
+      if (job.mounted.current) setRunning(false);
+    }
+  };
+  return { running, error, start: () => void start(), stop: job.stop };
+}
+
+/** One meeting in the list, with its buttons to sum it up in a note, save the kept sound or erase it. */
+function MeetingRow({
+  meeting,
+  onAct,
+  onSaved,
+  onNoteMade,
+}: {
+  meeting: Meeting;
+  onAct: (p: Promise<void>) => void;
+  onSaved: (path: string) => void;
+  onNoteMade: (made: NoteSummary) => void;
+}) {
   const api = useApi();
   const { t, locale } = useT();
   // Saving leaves the vault: the warning is shown first, and the file is
@@ -55,6 +97,7 @@ function MeetingRow({ meeting, onAct, onSaved }: { meeting: Meeting; onAct: (p: 
   // shows its own above the list.
   const [reading, setReading] = useState(false);
   const canRead = !recording && meeting.lines > 0;
+  const minutes = useMinutes(meeting, title, onNoteMade);
   const save = () => {
     setConfirming(false);
     onAct(
@@ -80,6 +123,16 @@ function MeetingRow({ meeting, onAct, onSaved }: { meeting: Meeting; onAct: (p: 
             {reading ? t("meeting:transcript_hide") : t("meeting:transcript_show")}
           </Button>
         )}
+        {canRead &&
+          (minutes.running ? (
+            <Button variant="text" onClick={minutes.stop}>
+              {t("meeting:minutes_stop")}
+            </Button>
+          ) : (
+            <Button variant="tonal" onClick={minutes.start}>
+              {t("meeting:minutes_make")}
+            </Button>
+          ))}
         {canSave && (
           <Button variant="outlined" onClick={() => setConfirming(true)}>
             {t("meeting:save")}
@@ -89,6 +142,12 @@ function MeetingRow({ meeting, onAct, onSaved }: { meeting: Meeting; onAct: (p: 
           {t("meeting:delete")}
         </Button>
       </div>
+      {minutes.running && (
+        <p className="qn-text qn-muted" role="status" style={{ fontSize: 13 }}>
+          {t("meeting:minutes_running")}
+        </p>
+      )}
+      {minutes.error && <Alert severity="error">{minutes.error}</Alert>}
       {confirming && (
         <Alert severity="warning">
           <span style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -188,9 +247,20 @@ function StartForm({ status, onStart }: { status: MeetingStatus; onStart: (p: Pr
  * "Reunião": the first-use explanation, then the start form or, while one
  * is being recorded, its time and the button to stop it; below, the
  * meetings on this device. `onChanged` runs after a start, stop or erase,
- * so the notice on screen follows.
+ * so the notice on screen follows; `onNoteMade` gets the note a meeting's
+ * minutes were written into.
  */
-export function MeetingDialog({ open, onClose, onChanged }: { open: boolean; onClose: () => void; onChanged: () => void }) {
+export function MeetingDialog({
+  open,
+  onClose,
+  onChanged,
+  onNoteMade,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onChanged: () => void;
+  onNoteMade: (made: NoteSummary) => void;
+}) {
   const api = useApi();
   const { t, locale } = useT();
   const { status, statusError, actionError, act } = usePolledStatus<MeetingStatus>(open, () => api.meetingStatus());
@@ -305,7 +375,7 @@ export function MeetingDialog({ open, onClose, onChanged }: { open: boolean; onC
               </p>
             )}
             {meetings.map((m) => (
-              <MeetingRow key={m.id} meeting={m} onAct={change} onSaved={setSaved} />
+              <MeetingRow key={m.id} meeting={m} onAct={change} onSaved={setSaved} onNoteMade={onNoteMade} />
             ))}
           </div>
         )}

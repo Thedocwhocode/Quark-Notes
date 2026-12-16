@@ -1221,7 +1221,16 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
       />
       <SemanticDialog open={semanticOpen} onClose={() => setSemanticOpen(false)} />
       <VoiceDialog open={voiceOpen} onClose={() => setVoiceOpen(false)} />
-      <MeetingDialog open={meetingOpen} onClose={() => setMeetingOpen(false)} onChanged={meeting.refresh} />
+      <MeetingDialog
+        open={meetingOpen}
+        onClose={() => setMeetingOpen(false)}
+        onChanged={meeting.refresh}
+        // The minutes open like any new note, and the window steps aside.
+        onNoteMade={(made) => {
+          setMeetingOpen(false);
+          showMade(made.id, made.folder_id, (opened) => (opened ? t("meeting:minutes_made") : t("meeting:minutes_made_listed")));
+        }}
+      />
       {meeting.now && (
         <MeetingBanner
           now={meeting.now}

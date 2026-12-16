@@ -32,6 +32,7 @@ pub mod grobid;
 pub mod hardware;
 pub mod llm;
 pub mod metadata;
+pub mod minutes;
 pub mod model;
 pub mod prompt;
 #[cfg(feature = "consulta")]
