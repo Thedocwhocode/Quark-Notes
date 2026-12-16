@@ -1,13 +1,13 @@
-//! Meeting recording through the window's commands (phase 20, deliverable
-//! 5), with recorded "microphones" for the voice and the computer's sound,
-//! so no sound card is needed.
+//! Meeting recording through the window's commands (phase 20, deliverables
+//! 5 and 6), with recorded "microphones" for the voice and the computer's
+//! sound, so no sound card is needed, and a counting stand-in for Whisper.
 
 use std::sync::Arc;
 
 mod common;
 
 use common::{BrokenMic, FailingMic, PW, RATE, RecordedMic, backend, tone};
-use qn_voice::CountingTranscriber;
+use qn_voice::{CountingTranscriber, Options, Segment, Transcriber, VoiceError};
 use quark_notes_desktop::backend::Backend;
 use quark_notes_desktop::meeting::MeetingStart;
 
@@ -27,6 +27,7 @@ fn both(days: Option<u32>) -> MeetingStart {
         system_sound: true,
         system_confirmed: true,
         keep_days: days,
+        transcribe: false,
     }
 }
 
@@ -275,4 +276,180 @@ fn the_cleanup_round_erases_sound_on_its_day_without_anyone_looking() {
     // With the vault closed there is nothing to clean.
     b.lock();
     assert_eq!(b.meetings_tidy_round(day).unwrap_err().code, "vault_locked");
+}
+
+/// A "model" that never hears anything: every piece fails.
+struct DeafTranscriber;
+
+impl Transcriber for DeafTranscriber {
+    fn model_id(&self) -> &str {
+        "teste-surdo"
+    }
+
+    fn transcribe(&self, _: &[f32], _: &Options) -> qn_voice::Result<Vec<Segment>> {
+        Err(VoiceError::Model("sem som".into()))
+    }
+}
+
+#[test]
+fn a_transcript_needs_a_model_and_is_refused_before_anything_is_written() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = ready(tmp.path());
+    assert!(!b.meeting_status().transcriber);
+    let err = b
+        .meeting_start(&MeetingStart {
+            transcribe: true,
+            ..mic_only(None)
+        })
+        .unwrap_err();
+    assert_eq!(err.code, "voice_model_missing", "{err}");
+    assert!(b.meetings().unwrap().is_empty(), "nothing written down");
+    assert!(b.meeting_status().recording.is_none());
+}
+
+#[test]
+fn each_channel_is_written_down_in_order_and_stays_when_the_sound_is_discarded() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = ready(tmp.path());
+    b.use_transcriber(Arc::new(CountingTranscriber));
+    assert!(b.meeting_status().transcriber);
+    let now = b
+        .meeting_start(&MeetingStart {
+            transcribe: true,
+            ..both(None)
+        })
+        .unwrap();
+    assert!(now.transcribing);
+    let m = b.meeting_stop().unwrap().expect("the meeting");
+    assert!(!m.kept, "the sound was discarded");
+    assert_eq!(m.lines, 3, "two seconds of voice, one of the others");
+    let consent: serde_json::Value = serde_json::from_str(&m.consent).unwrap();
+    assert_eq!(consent["transcribe"], true);
+
+    let t = b.meeting_transcript(&m.id).unwrap();
+    let said: Vec<_> = t
+        .lines
+        .iter()
+        .map(|l| (l.source, l.start_ms, l.end_ms, l.text.as_str()))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (0, 0, 1000, "palavra1"),
+            (1, 0, 1000, "palavra1"),
+            (0, 1000, 2000, "palavra2"),
+        ],
+        "by time, the person first on a tie"
+    );
+    assert!(t.speakers.is_empty(), "no name is guessed");
+}
+
+#[test]
+fn the_speakers_names_are_the_persons_to_give_and_to_take_away() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = ready(tmp.path());
+    b.use_transcriber(Arc::new(CountingTranscriber));
+    b.meeting_start(&MeetingStart {
+        transcribe: true,
+        ..mic_only(None)
+    })
+    .unwrap();
+    let m = b.meeting_stop().unwrap().expect("the meeting");
+    b.meeting_speaker_name(&m.id, 0, "  Ana  ").unwrap();
+    b.meeting_speaker_name(&m.id, 1, "Equipe do hospital")
+        .unwrap();
+    let t = b.meeting_transcript(&m.id).unwrap();
+    assert_eq!(
+        t.speakers,
+        [(0, "Ana".to_owned()), (1, "Equipe do hospital".to_owned())]
+    );
+    b.meeting_speaker_name(&m.id, 1, " ").unwrap();
+    assert_eq!(
+        b.meeting_transcript(&m.id).unwrap().speakers,
+        [(0, "Ana".to_owned())],
+        "a blank name takes it away"
+    );
+    let err = b.meeting_speaker_name(&m.id, 2, "Outro").unwrap_err();
+    assert_eq!(err.code, "invalid_input", "{err}");
+    b.meeting_delete(&m.id).unwrap();
+    assert!(b.meeting_speaker_name(&m.id, 0, "Ana").is_err());
+    assert!(
+        b.meeting_transcript(&m.id).is_err(),
+        "gone with the meeting"
+    );
+}
+
+#[test]
+fn a_model_that_fails_leaves_the_sound_kept_and_says_lines_are_missing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = ready(tmp.path());
+    b.use_transcriber(Arc::new(DeafTranscriber));
+    b.meeting_start(&MeetingStart {
+        transcribe: true,
+        ..mic_only(Some(1))
+    })
+    .unwrap();
+    let err = b.meeting_stop().unwrap_err();
+    assert_eq!(err.code, "meeting_transcript_incomplete", "{err}");
+    let m = b.meetings().unwrap().pop().expect("the meeting");
+    assert!(m.ended_at.is_some() && m.kept, "the sound is still kept");
+    assert_eq!(m.lines, 0);
+}
+
+/// A "model" that hears nothing until it is let go, as a slow computer
+/// would: each piece waits for the gate to open.
+struct SlowTranscriber(Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>);
+
+impl Transcriber for SlowTranscriber {
+    fn model_id(&self) -> &str {
+        "teste-lento"
+    }
+
+    fn transcribe(&self, pcm: &[f32], o: &Options) -> qn_voice::Result<Vec<Segment>> {
+        let (open, turn) = &*self.0;
+        let mut open = open.lock().unwrap();
+        while !*open {
+            open = turn.wait(open).unwrap();
+        }
+        CountingTranscriber.transcribe(pcm, o)
+    }
+}
+
+#[test]
+fn a_model_slower_than_the_meeting_leaves_pieces_out_instead_of_holding_them_all() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = ready(tmp.path());
+    // Three minutes without a pause: nine pieces of 20 s, more than the
+    // queue holds while the first waits for the model.
+    b.set_microphone(Arc::new(RecordedMic(tone(180.0, RATE))));
+    let gate = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+    b.use_transcriber(Arc::new(SlowTranscriber(Arc::clone(&gate))));
+    b.meeting_start(&MeetingStart {
+        transcribe: true,
+        ..mic_only(None)
+    })
+    .unwrap();
+    // The recording goes on without waiting for the model, and says at
+    // once that lines are missing.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let behind = loop {
+        let now = b.meeting_status().recording.expect("recording");
+        if let Some(m) = now.transcript_trouble {
+            break m;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the queue never filled"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    assert_eq!(behind.code, "meeting_transcript_behind");
+    *gate.0.lock().unwrap() = true;
+    gate.1.notify_all();
+    let err = b.meeting_stop().unwrap_err();
+    assert_eq!(err.code, "meeting_transcript_incomplete", "{err}");
+    let m = b.meetings().unwrap().pop().expect("the meeting");
+    assert!(m.ended_at.is_some());
+    // What the queue held was still written, and what it left out was not.
+    assert!(m.lines > 0 && m.lines < 180, "{} lines", m.lines);
 }

@@ -11,6 +11,13 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.10.14: the meeting written down as it happens
+
+- **The meeting written down as it happens.** In the "Meeting" window, the new switch "Write down what is said" has the voice model (the same as dictation, on your computer) write each line a few seconds after it ends. The text appears in the window with the time and who spoke, like a film's subtitles arriving just after the scene.
+- **Who spoke, by channel.** The microphone is you; the computer's sound is the others in the call. Each side shows with its own name, and you give the names ("Ana", "Hospital team"): the app never guesses who is who. Telling apart several voices inside the computer's sound is left for a later step.
+- **The text stays, the sound can go.** The transcript stays in the vault, encrypted, even when the audio is erased at the end, and goes away with the meeting when you delete it. It is not synced to other devices. In the list, a meeting with text shows how many lines it has and a "Read" button.
+- **No model, no transcript.** The switch only turns on with a voice model downloaded in "Voice". If a line can't be written, the recording badge says so at once and the message stays at the end; the sound keeps being recorded as usual. On a computer slower than the conversation, the app writes up to about two minutes behind and skips what goes past that, saying so, instead of letting the queue grow and "Stop" wait for all of it.
+
 ### v0.10.13: record a meeting
 
 - **Record a meeting.** A new button in the sidebar, "Meeting", records the microphone and, if you want, the computer's sound (what the others say in the call), each on its own channel, like the two tracks of a studio recorder. Live transcription, with who said what, arrives in the next version.

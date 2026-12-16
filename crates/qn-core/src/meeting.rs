@@ -11,6 +11,12 @@
 //! - **kept**: the sound goes into the encrypted vault, in pieces, with a
 //!   deadline after which it erases itself.
 //!
+//! While it records, what is said becomes a transcript (deliverable 6),
+//! one line per stretch of speech, marked with its channel and its time,
+//! so "you" (the microphone) and "the others" (the computer's sound) are
+//! told apart without guessing; the person may name each channel. The
+//! transcript stays when the sound is discarded: the text is the point.
+//!
 //! A meeting never leaves this device: nothing of it is synced. Ideas from
 //! Meetily (Zackriya Solutions, MIT) and OpenWhispr (MIT); no code from
 //! either.
@@ -36,6 +42,12 @@ pub const MAX_KEEP_DAYS: u32 = 90;
 /// The largest consent record the app may write down (JSON).
 pub const MAX_CONSENT_BYTES: usize = 4096;
 
+/// The longest a line of transcript may be, in bytes; longer text is cut
+/// where a character starts. Whisper's lines are a sentence or two.
+pub const MAX_LINE_BYTES: usize = 2048;
+/// The longest name a speaker may be given, in characters.
+pub const MAX_SPEAKER_CHARS: usize = 80;
+
 /// One day, in milliseconds.
 const DAY_MS: i64 = 86_400_000;
 
@@ -59,6 +71,29 @@ pub struct Meeting {
     pub delete_after: Option<i64>,
     /// Seconds of sound kept, of the longer channel.
     pub seconds: u64,
+    /// Lines of transcript.
+    pub lines: u64,
+}
+
+/// A line of a meeting's transcript.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MeetingLine {
+    /// Who spoke: [`MICROPHONE`] or [`SYSTEM_SOUND`].
+    pub source: u8,
+    /// When, in milliseconds from the start of the meeting.
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub text: String,
+}
+
+/// A meeting's transcript and the names the person gave its speakers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MeetingTranscript {
+    pub lines: Vec<MeetingLine>,
+    /// (source, name), for the sources the person named.
+    pub speakers: Vec<(u8, String)>,
 }
 
 impl From<qn_store::MeetingRow> for Meeting {
@@ -74,6 +109,7 @@ impl From<qn_store::MeetingRow> for Meeting {
             kept: m.keep,
             delete_after: m.delete_after,
             seconds: samples / u64::from(m.rate.max(1)),
+            lines: m.lines,
         }
     }
 }
@@ -112,6 +148,7 @@ impl Workspace {
             // count from the end when it stops.
             delete_after: keep_days.map(|d| now + i64::from(d) * DAY_MS),
             kept: [0, 0],
+            lines: 0,
         })?;
         Ok(id)
     }
@@ -145,6 +182,62 @@ impl Workspace {
         };
         let delete_after = m.delete_after.map(|d| d + (now - m.started_at).max(0));
         Ok(self.store.meeting_end(id, now, delete_after)?)
+    }
+
+    /// Adds `lines` to meeting `id`'s transcript, all or none. Blank lines
+    /// are skipped and long ones cut at [`MAX_LINE_BYTES`]. Returns false,
+    /// writing nothing, when the meeting is gone.
+    pub fn meeting_lines_put(&mut self, id: &str, lines: &[MeetingLine]) -> Result<bool> {
+        let mut rows = Vec::with_capacity(lines.len());
+        for l in lines {
+            if l.source > SYSTEM_SOUND || l.end_ms < l.start_ms {
+                return Err(CoreError::Invalid("meeting line".into()));
+            }
+            let text = l.text.trim();
+            if text.is_empty() {
+                continue;
+            }
+            rows.push(qn_store::MeetingLineRow {
+                source: l.source,
+                start_ms: l.start_ms,
+                end_ms: l.end_ms,
+                text: text[..text.floor_char_boundary(MAX_LINE_BYTES)].to_owned(),
+            });
+        }
+        Ok(self.store.meeting_lines_put(id, &rows)?)
+    }
+
+    /// Meeting `id`'s transcript, in the order it was said, with the
+    /// names given to its speakers. Refused when the meeting is gone.
+    pub fn meeting_transcript(&self, id: &str) -> Result<MeetingTranscript> {
+        if self.store.meeting(id)?.is_none() {
+            return Err(CoreError::NotFound(id.to_owned()));
+        }
+        Ok(MeetingTranscript {
+            lines: self
+                .store
+                .meeting_lines(id)?
+                .into_iter()
+                .map(|l| MeetingLine {
+                    source: l.source,
+                    start_ms: l.start_ms,
+                    end_ms: l.end_ms,
+                    text: l.text,
+                })
+                .collect(),
+            speakers: self.store.meeting_speakers(id)?,
+        })
+    }
+
+    /// Names the speaker of `source` in meeting `id`, as the person calls
+    /// them; a blank name takes the name away. The app never guesses a
+    /// name. Returns false when the meeting is gone.
+    pub fn meeting_speaker_name(&mut self, id: &str, source: u8, name: &str) -> Result<bool> {
+        let name = name.trim();
+        if source > SYSTEM_SOUND || name.chars().count() > MAX_SPEAKER_CHARS {
+            return Err(CoreError::Invalid("meeting speaker".into()));
+        }
+        Ok(self.store.meeting_speaker_set(id, source, Some(name))?)
     }
 
     /// Every meeting, newest first.

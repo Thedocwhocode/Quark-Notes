@@ -8,7 +8,7 @@ import { Button } from "../ui";
 import type { Api } from "../lib/api";
 import { showMessage, useT } from "../i18n";
 import type { MeetingNow } from "../lib/types";
-import { clock } from "./MeetingDialog";
+import { clock } from "../lib/clock";
 
 /** How often the notice reads the meeting again while one is recorded. */
 const WATCH_MS = 2000;
@@ -66,6 +66,8 @@ export function MeetingBanner({
 }) {
   const { t, locale } = useT();
   const elapsed = useElapsed(now.startedAt);
+  // The sound's trouble first: lost sound weighs more than lost lines.
+  const warning = now.trouble ?? now.transcriptTrouble;
   return (
     <div
       role="status"
@@ -95,9 +97,9 @@ export function MeetingBanner({
       >
         {now.systemSound ? t("meeting:banner_both", { time: clock(elapsed) }) : t("meeting:banner_mic", { time: clock(elapsed) })}
       </button>
-      {now.trouble && (
+      {warning && (
         <span className="qn-text" style={{ fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-          {showMessage(now.trouble, locale)}
+          {showMessage(warning, locale)}
         </span>
       )}
       <Button tone="error" onClick={onStop} disabled={stopping}>

@@ -26,8 +26,18 @@ const fn ms(n: u64) -> usize {
     (n * RATE as u64 / 1000) as usize
 }
 
+/// A piece and where it starts in the recording, in samples at 16 kHz,
+/// so a meeting's lines get their time even though silent pieces are
+/// dropped on the way.
+pub struct Timed {
+    pub at: u64,
+    pub pcm: Pcm,
+}
+
 pub struct Chunker {
     buf: Vec<f32>,
+    /// Samples already handed over or dropped: where `buf` starts.
+    taken: u64,
     /// A piece is never shorter than this, unless it is the last one.
     min: usize,
     /// Nor longer than this.
@@ -49,6 +59,7 @@ impl Chunker {
         let max = max.max(min + pause).max(FRAME * 4);
         Self {
             buf: Vec::with_capacity(max),
+            taken: 0,
             min,
             max,
             pause,
@@ -62,6 +73,14 @@ impl Chunker {
 
     /// Adds 16 kHz mono samples; returns the pieces that are ready.
     pub fn push(&mut self, samples: &[f32]) -> Vec<Pcm> {
+        self.push_timed(samples)
+            .into_iter()
+            .map(|t| t.pcm)
+            .collect()
+    }
+
+    /// [`Chunker::push`] with where each piece starts.
+    pub fn push_timed(&mut self, samples: &[f32]) -> Vec<Timed> {
         self.buf.extend_from_slice(samples);
         let mut ready = Vec::new();
         loop {
@@ -83,6 +102,11 @@ impl Chunker {
 
     /// The rest of the recording, when it stops.
     pub fn finish(&mut self) -> Option<Pcm> {
+        self.finish_timed().map(|t| t.pcm)
+    }
+
+    /// [`Chunker::finish`] with where the piece starts.
+    pub fn finish_timed(&mut self) -> Option<Timed> {
         let all = self.buf.len();
         self.take(all)
     }
@@ -100,11 +124,16 @@ impl Chunker {
 
     /// Takes the first `n` samples as a piece; `None` (and the samples zeroed) when the
     /// piece holds nothing loud enough to be speech.
-    fn take(&mut self, n: usize) -> Option<Pcm> {
+    fn take(&mut self, n: usize) -> Option<Timed> {
         let rest = self.buf.split_off(n);
         let piece = std::mem::replace(&mut self.buf, rest);
+        let at = self.taken;
+        self.taken += n as u64;
         if audible(&piece) {
-            Some(Pcm::new(piece))
+            Some(Timed {
+                at,
+                pcm: Pcm::new(piece),
+            })
         } else {
             let mut piece = piece;
             piece.zeroize();
@@ -188,5 +217,27 @@ mod tests {
         let last = c.finish().expect("the last words");
         assert_eq!(last.duration_ms(), 800);
         assert!(c.finish().is_none());
+    }
+
+    #[test]
+    fn each_piece_knows_where_it_starts_even_after_dropped_silence() {
+        let mut c = Chunker::default();
+        let mut sound = speech(3_000);
+        sound.extend(silence(1_000));
+        let first = c.push_timed(&sound);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].at, 0);
+        // A silent stretch is dropped, yet the next piece keeps its place.
+        assert!(c.push_timed(&silence(3_000)).is_empty());
+        let mut more = speech(2_800);
+        more.extend(silence(1_000));
+        let second = c.push_timed(&more);
+        assert_eq!(second.len(), 1);
+        let ended = ms(4_000) as u64;
+        assert!(second[0].at >= ended, "starts after what came before");
+        assert!(second[0].at <= ended + ms(3_000) as u64);
+        c.push_timed(&speech(500));
+        let last = c.finish_timed().expect("the last words");
+        assert_eq!(last.at, second[0].at + second[0].pcm.len() as u64);
     }
 }

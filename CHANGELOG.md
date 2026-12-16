@@ -9,6 +9,27 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.10.14] - 2026-12-16
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **A reunião escrita enquanto acontece.** Na janela "Reunião", o novo interruptor "Escrever o que é dito" faz o modelo de voz (o mesmo do ditado, no seu computador) escrever cada fala alguns segundos depois de ela terminar. O texto aparece na janela com a hora e quem falou, como a legenda de um filme que chega logo depois da cena.
+- **Quem falou, pelo canal.** O microfone é você; o som do computador são os outros da chamada. Cada lado aparece com o seu nome, e quem dá os nomes é você ("Ana", "Equipe do hospital"): o app nunca adivinha quem é quem. Separar várias vozes dentro do som do computador fica para uma próxima etapa.
+- **O texto fica, o som pode ir.** A transcrição fica no cofre, cifrada, mesmo quando o áudio é apagado no fim, e vai embora junto quando você apaga a reunião. Ela não é sincronizada com outros aparelhos. Na lista, uma reunião com texto mostra quantas linhas tem e o botão "Ler".
+- **Sem modelo, sem transcrição.** O interruptor só liga com um modelo de voz baixado em "Voz". Se uma fala não puder ser escrita, o selo de gravação avisa na hora e a mensagem fica no fim; o som continua sendo gravado normalmente. Num computador mais lento que a conversa, o app escreve até uns dois minutos de atraso e pula o que passar disso, avisando, em vez de deixar a fila crescer e o "Parar" esperar por tudo.
+
+### Adicionado
+
+- `crates/qn-voice/src/chunker.rs`: `Timed` (pedaço com o início em amostras), `push_timed` e `finish_timed`; `push` e `finish` passam a usá-los. A contagem continua certa depois de trechos de silêncio descartados.
+- `crates/qn-store`: migração 22 com `meeting_lines` (reunião, canal, início, fim, texto; índice por tempo) e `meeting_speakers` (um nome por canal), ambas apagadas em cascata com a reunião. `MeetingLineRow`, `meeting_lines_put` (numa transação; falso se a reunião sumiu), `meeting_lines` (por tempo, o microfone primeiro no empate), `meeting_speaker_set` (nome vazio apaga) e `meeting_speakers`. `MeetingRow.lines` conta as linhas.
+- `crates/qn-core/src/meeting.rs`: `MeetingLine`, `MeetingTranscript`, `MAX_LINE_BYTES` (2048, cortado numa fronteira de caractere) e `MAX_SPEAKER_CHARS` (80); `meeting_lines_put` (confere todas as linhas antes de gravar qualquer uma), `meeting_transcript` e `meeting_speaker_name`. `Meeting.lines`.
+- `apps/desktop/src-tauri/src/meeting.rs`: com `MeetingStart.transcribe`, o modelo é pego junto das outras conferências (sem modelo, nada é gravado: `voice_model_missing`). Cada trabalhador corta o seu som nas pausas (`Ears`, até o limite de 4 h) e entrega ao escrivão (`reuniao-transcricao`), que lê um pedaço por vez com o Whisper, guarda o último texto de cada canal como contexto em separado, grava as linhas com o tempo da reunião e avisa a janela (`VoiceEvent::MeetingLines`). Pedaços e linhas lidos são apagados da memória. A fila do escrivão guarda no máximo 6 pedaços (`BACKLOG`, uns dois minutos): a gravação nunca espera o modelo, e o que não cabe é deixado de fora com `meeting_transcript_behind`. Falhas vão para `MeetingNow.transcript_trouble` e para `meeting_transcript_incomplete` no fim. `MeetingStatus.transcriber`, comandos `meeting_transcript` e `meeting_speaker_name`; o consentimento registra `transcribe`.
+- `apps/desktop/src-tauri/src/voice.rs`: `hear`, o passo comum do ditado e da reunião (prompt com o fim do que já foi dito, erro `transcription_failed`, texto apagado da memória depois).
+- `apps/desktop/src`: `MeetingTranscript.tsx` (`MeetingTranscriptView` e `mergeLines`: as linhas que chegam ao vivo e as lidas do cofre aparecem uma vez só, na ordem do tempo; os campos de nome salvam ao sair ou com Enter, só se mudou), interruptor na janela, "Ler" na lista, aviso no selo; `lib/clock.ts` (o relógio que a janela, o selo e a transcrição usam). Frases novas nos quatro idiomas.
+- Testes: `crates/qn-voice` (início de cada pedaço depois de silêncio), `crates/qn-store/tests/store.rs`, `crates/qn-core/tests/meeting.rs`, `apps/desktop/src-tauri/tests/meeting.rs` (sem modelo nada é gravado; cada canal escrito na ordem e mantido com o som descartado; nomes dados e tirados; modelo que falha guarda o som e avisa; modelo lento deixa pedaços de fora em vez de acumular) e `MeetingDialog.test.tsx`.
+
 ## [v0.10.13] - 2026-12-16
 
 ### Em linguagem simples

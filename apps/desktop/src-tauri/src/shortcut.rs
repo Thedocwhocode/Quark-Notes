@@ -604,7 +604,8 @@ impl Backend {
                         text.zeroize();
                     }
                     VoiceEvent::Error { .. } => h.failed = true,
-                    VoiceEvent::Saved { .. } => {}
+                    // Meetings never reach a dictation's own notifier.
+                    VoiceEvent::Saved { .. } | VoiceEvent::MeetingLines { .. } => {}
                 }
             });
             // The model is read under the same lock that starts the

@@ -124,6 +124,8 @@ import type {
   MeetingNow,
   MeetingStart,
   MeetingStatus,
+  MeetingSource,
+  MeetingTranscript,
   VoiceStatus,
   SyncEvent,
   SyncInfo,
@@ -546,6 +548,11 @@ export const api = {
   meetingDelete: (id: string) => invoke<void>("meeting_delete", { id }),
   /** Saves a meeting's kept sound as a WAV file named `name` in Downloads; returns the path. */
   meetingSaveWav: (id: string, name: string) => invoke<string>("meeting_save_wav", { id, name }),
+  /** A meeting's transcript so far and the names given to its speakers (deliverable 6). */
+  meetingTranscript: (id: string) => invoke<MeetingTranscript>("meeting_transcript", { id }),
+  /** Names who spoke on one channel; a blank name takes it away. */
+  meetingSpeakerName: (id: string, source: MeetingSource, name: string) =>
+    invoke<void>("meeting_speaker_name", { id, source, name }),
 
   canvasElements: (id: string) =>
     invoke<CanvasElement[]>("canvas_elements", { id }),

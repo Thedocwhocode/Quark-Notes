@@ -240,6 +240,18 @@ pub struct MeetingRow {
     pub delete_after: Option<i64>,
     /// Samples kept so far, per source (microphone, system).
     pub kept: [u64; 2],
+    /// Lines of transcript written so far (deliverable 6).
+    pub lines: u64,
+}
+
+/// A line of a meeting's transcript: who spoke (the source), when, in
+/// milliseconds from the start, and what was said.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MeetingLineRow {
+    pub source: u8,
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub text: String,
 }
 
 /// A share someone sent to this account, waiting for an answer.
@@ -2779,8 +2791,8 @@ impl Store {
 
     // --------------------------------------------------------------- meetings
 
-    /// Writes down a new meeting as it starts. Its `kept` and `ended_at`
-    /// are ignored: a meeting starts with neither.
+    /// Writes down a new meeting as it starts. Its `kept`, `lines` and
+    /// `ended_at` are ignored: a meeting starts with none of them.
     pub fn meeting_begin(&mut self, m: &MeetingRow) -> Result<()> {
         self.conn.execute(
             "INSERT INTO meetings
@@ -2855,7 +2867,8 @@ impl Store {
                     (SELECT COALESCE(SUM(length(pcm)), 0) / 2 FROM meeting_sound
                      WHERE meeting_id = m.id AND source = 0),
                     (SELECT COALESCE(SUM(length(pcm)), 0) / 2 FROM meeting_sound
-                     WHERE meeting_id = m.id AND source = 1)
+                     WHERE meeting_id = m.id AND source = 1),
+                    (SELECT COUNT(*) FROM meeting_lines WHERE meeting_id = m.id)
              FROM meetings m WHERE {filter} ORDER BY m.started_at DESC, m.id"
         ))?;
         let rows = st.query_map(p, |r| {
@@ -2869,6 +2882,7 @@ impl Store {
                 keep: r.get(6)?,
                 delete_after: r.get(7)?,
                 kept: [r.get::<_, i64>(8)? as u64, r.get::<_, i64>(9)? as u64],
+                lines: r.get::<_, i64>(10)? as u64,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -2894,6 +2908,94 @@ impl Store {
         };
         let pcm = r.get_ref(1)?.as_blob().map_err(rusqlite::Error::from)?;
         Ok(Some((r.get(0)?, zeroize::Zeroizing::new(pcm.to_vec()))))
+    }
+
+    /// Adds `lines` to meeting `id`'s transcript, all or none. Returns
+    /// false, writing nothing, when the meeting is gone: lines heard after
+    /// the person deleted it are dropped.
+    pub fn meeting_lines_put(&mut self, id: &str, lines: &[MeetingLineRow]) -> Result<bool> {
+        self.transaction(|db| {
+            if !db.meeting_here(id)? {
+                return Ok(false);
+            }
+            let mut st = db.conn.prepare_cached(
+                "INSERT INTO meeting_lines (meeting_id, source, start_ms, end_ms, text)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
+            for l in lines {
+                st.execute(params![
+                    id,
+                    l.source,
+                    l.start_ms as i64,
+                    l.end_ms as i64,
+                    l.text
+                ])?;
+            }
+            Ok(true)
+        })
+    }
+
+    /// Whether meeting `id` is still here.
+    fn meeting_here(&self, id: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM meetings WHERE id = ?1)",
+            [id],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// Meeting `id`'s transcript in the order it was said: by time, the
+    /// microphone first when two lines start together.
+    pub fn meeting_lines(&self, id: &str) -> Result<Vec<MeetingLineRow>> {
+        let mut st = self.conn.prepare(
+            "SELECT source, start_ms, end_ms, text FROM meeting_lines
+             WHERE meeting_id = ?1 ORDER BY start_ms, source, rowid",
+        )?;
+        let rows = st.query_map([id], |r| {
+            Ok(MeetingLineRow {
+                source: r.get(0)?,
+                start_ms: r.get::<_, i64>(1)? as u64,
+                end_ms: r.get::<_, i64>(2)? as u64,
+                text: r.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Names the speaker of `source` in meeting `id`; none, or an empty
+    /// name, takes the name away. Returns false when the meeting is gone.
+    pub fn meeting_speaker_set(
+        &mut self,
+        id: &str,
+        source: u8,
+        name: Option<&str>,
+    ) -> Result<bool> {
+        self.transaction(|db| {
+            if !db.meeting_here(id)? {
+                return Ok(false);
+            }
+            match name.filter(|n| !n.is_empty()) {
+                Some(n) => db.conn.execute(
+                    "INSERT INTO meeting_speakers (meeting_id, source, name) VALUES (?1, ?2, ?3)
+                     ON CONFLICT(meeting_id, source) DO UPDATE SET name = ?3",
+                    params![id, source, n],
+                )?,
+                None => db.conn.execute(
+                    "DELETE FROM meeting_speakers WHERE meeting_id = ?1 AND source = ?2",
+                    params![id, source],
+                )?,
+            };
+            Ok(true)
+        })
+    }
+
+    /// The names the person gave the speakers of meeting `id`, by source.
+    pub fn meeting_speakers(&self, id: &str) -> Result<Vec<(u8, String)>> {
+        let mut st = self.conn.prepare(
+            "SELECT source, name FROM meeting_speakers WHERE meeting_id = ?1 ORDER BY source",
+        )?;
+        let rows = st.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Erases meeting `id` and all of its sound. Returns false when it was

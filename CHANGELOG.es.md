@@ -11,6 +11,13 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.10.14: la reunión escrita mientras ocurre
+
+- **La reunión escrita mientras ocurre.** En la ventana "Reunión", el nuevo interruptor "Escribir lo que se dice" hace que el modelo de voz (el mismo del dictado, en tu ordenador) escriba cada intervención unos segundos después de que termine. El texto aparece en la ventana con la hora y quién habló, como los subtítulos de una película que llegan justo después de la escena.
+- **Quién habló, por canal.** El micrófono eres tú; el sonido del ordenador son los demás de la llamada. Cada lado aparece con su nombre, y los nombres los das tú ("Ana", "Equipo del hospital"): la app nunca adivina quién es quién. Separar varias voces dentro del sonido del ordenador queda para una próxima etapa.
+- **El texto se queda, el sonido puede irse.** La transcripción queda en la bóveda, cifrada, aunque el audio se borre al final, y se va junto con la reunión cuando la borras. No se sincroniza con otros dispositivos. En la lista, una reunión con texto muestra cuántas líneas tiene y el botón "Leer".
+- **Sin modelo, sin transcripción.** El interruptor solo se activa con un modelo de voz descargado en "Voz". Si una intervención no se puede escribir, el distintivo de grabación lo avisa al momento y el mensaje queda al final; el sonido se sigue grabando con normalidad. En un ordenador más lento que la conversación, la app escribe con hasta unos dos minutos de retraso y salta lo que pase de eso, avisando, en vez de dejar que la cola crezca y que "Detener" espere por todo.
+
 ### v0.10.13: grabar una reunión
 
 - **Grabar una reunión.** Un botón nuevo en la barra lateral, "Reunión", graba el micrófono y, si quieres, el sonido del ordenador (lo que dicen los demás en la llamada), cada uno en su canal, como las dos pistas de una grabadora de estudio. La transcripción en vivo, con quién dijo qué, llega en la próxima versión.

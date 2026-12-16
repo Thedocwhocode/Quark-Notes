@@ -62,6 +62,12 @@ pub enum VoiceEvent {
     /// What the shortcut heard while the app was in focus went to this new
     /// note; the window lists it and opens it.
     Saved { note: String },
+    /// New lines of the transcript of the meeting being recorded, already
+    /// in the vault, for the window to show as they come.
+    MeetingLines {
+        meeting: String,
+        lines: Vec<qn_core::MeetingLine>,
+    },
 }
 
 pub(crate) type VoiceNotifier = Arc<dyn Fn(VoiceEvent) + Send + Sync>;
@@ -109,7 +115,7 @@ pub struct VoiceState {
     /// finishes late is thrown away instead of bringing an old model back.
     generation: u64,
     pub(crate) dictation: Option<Dictation>,
-    notifier: Option<VoiceNotifier>,
+    pub(crate) notifier: Option<VoiceNotifier>,
     pub(crate) microphone: Option<Arc<dyn Microphone>>,
     /// The shortcut's own part (see `shortcut.rs`).
     pub(crate) shortcut: crate::shortcut::ShortcutState,
@@ -538,6 +544,38 @@ pub(crate) fn push_wiped(buf: &mut Zeroizing<String>, piece: &str) {
     buf.push_str(piece);
 }
 
+/// Transcribes one piece of `pcm` with the last words of `said` as the
+/// prompt, so names and punctuation stay consistent from piece to piece,
+/// and adds what was heard to `said`. Returns Whisper's segments (whose
+/// text the caller wipes) and their words joined, as dictation puts them.
+/// Shared by dictation and the meetings' transcript.
+pub(crate) fn hear(
+    t: &dyn Transcriber,
+    language: &str,
+    said: &mut Zeroizing<String>,
+    pcm: &[f32],
+) -> Result<(Vec<qn_voice::text::Segment>, String), Msg> {
+    use zeroize::Zeroize;
+    // The last words said, cut where a character starts, with no second
+    // copy of the whole text on the way.
+    let from = said
+        .char_indices()
+        .rev()
+        .nth(PROMPT_CHARS.saturating_sub(1))
+        .map_or(0, |(i, _)| i);
+    let mut options = Backend::options(language, Some(said[from..].to_owned()));
+    let segments = t.transcribe(pcm, &options);
+    if let Some(prompt) = options.prompt.as_mut() {
+        prompt.zeroize();
+    }
+    let segments = segments.map_err(|e| Msg::new("transcription_failed").with("detail", e))?;
+    let piece = text::plain(&segments);
+    if !piece.is_empty() {
+        push_wiped(said, &piece);
+    }
+    Ok((segments, piece))
+}
+
 /// The worker: from blocks of sound to text, until the belt closes.
 fn dictate(
     from_mic: Receiver<Vec<f32>>,
@@ -551,26 +589,9 @@ fn dictate(
     let mut chunker = Chunker::default();
     let mut said = Zeroizing::new(String::new());
     let transcribe = |pcm: &[f32], said: &mut Zeroizing<String>| -> Result<String, Msg> {
-        // The last words said, cut where a character starts, with no
-        // second copy of the whole text on the way.
-        let from = said
-            .char_indices()
-            .rev()
-            .nth(PROMPT_CHARS.saturating_sub(1))
-            .map_or(0, |(i, _)| i);
-        let mut options = Backend::options(language, Some(said[from..].to_owned()));
-        let segments = t.transcribe(pcm, &options);
-        if let Some(prompt) = options.prompt.as_mut() {
-            prompt.zeroize();
-        }
-        let mut segments =
-            segments.map_err(|e| Msg::new("transcription_failed").with("detail", e))?;
-        let piece = text::plain(&segments);
+        let (mut segments, piece) = hear(t, language, said, pcm)?;
         for s in &mut segments {
             s.text.zeroize();
-        }
-        if !piece.is_empty() {
-            push_wiped(said, &piece);
         }
         Ok(piece)
     };

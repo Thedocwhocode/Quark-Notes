@@ -208,6 +208,8 @@
   "meeting_dictating": "O microfone está num ditado. Termine o ditado para gravar a reunião.",
   "meeting_system_not_confirmed": "Confirme, para esta reunião, que as pessoas sabem que o som do computador será gravado.",
   "meeting_sound_not_all_kept": "A reunião terminou, mas parte do som não foi guardada: {{cause}}",
+  "meeting_transcript_incomplete": "A reunião terminou, mas faltam algumas linhas da transcrição: {{cause}}",
+  "meeting_transcript_behind": "O modelo de voz ficou para trás da reunião; algumas falas não foram escritas.",
   "meeting_crashed": "A gravação parou por um erro interno.",
   "meeting_no_sound": "Esta reunião não tem áudio guardado para salvar.",
   "system_sound_unavailable": "Esta versão do app não grava o som do computador.",

@@ -1355,6 +1355,17 @@ async fn meeting_list(b: B<'_>) -> CmdResult<Vec<qn_core::Meeting>> {
 async fn meeting_delete(b: B<'_>, id: String) -> CmdResult<()> {
     blocking(&b, move |b| b.meeting_delete(&id)).await
 }
+/// A meeting's transcript so far and the names given to its speakers
+/// (phase 20, deliverable 6).
+#[tauri::command]
+async fn meeting_transcript(b: B<'_>, id: String) -> CmdResult<qn_core::MeetingTranscript> {
+    blocking(&b, move |b| b.meeting_transcript(&id)).await
+}
+/// Names who spoke on one channel of a meeting; a blank name takes it away.
+#[tauri::command]
+async fn meeting_speaker_name(b: B<'_>, id: String, source: u8, name: String) -> CmdResult<()> {
+    blocking(&b, move |b| b.meeting_speaker_name(&id, source, &name)).await
+}
 /// Saves a meeting's kept sound as a WAV file in the Downloads folder,
 /// named `name` (the window's words for it), and says where.
 #[tauri::command]
@@ -2152,6 +2163,8 @@ pub fn run() {
             meeting_list,
             meeting_delete,
             meeting_save_wav,
+            meeting_transcript,
+            meeting_speaker_name,
             voice_shortcut,
             canvas_elements,
             canvas_apply,
