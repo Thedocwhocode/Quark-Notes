@@ -145,3 +145,59 @@ fn the_runs_on_silence_leave_every_voiceprint_as_it_was() {
     stop.set();
     drop(used);
 }
+
+/// The separator on its own, built with these tests, to start as a child.
+fn program() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_qn-voz-separador"))
+}
+
+#[test]
+#[ignore = "needs the model files"]
+fn the_separator_in_its_own_process_gives_the_same_voiceprints() {
+    let pcm = sample();
+    let mut here = separator();
+    let mut apart =
+        qn_voice::separador::SeparatorProcess::start(&program(), &dir(), qn_voice::Stop::default())
+            .expect("the child loads the model");
+    for &(_, from, to) in LINES {
+        let a = here.voiceprint(cut(&pcm, from, to)).unwrap().unwrap();
+        let b = apart.voiceprint(cut(&pcm, from, to)).unwrap().unwrap();
+        for (x, y) in a.iter().zip(b.iter()) {
+            assert!((x - y).abs() < 1e-5, "{x} != {y}");
+        }
+    }
+    // Too short is too short there as well.
+    assert!(apart.voiceprint(cut(&pcm, 0.0, 1.0)).unwrap().is_none());
+    // Once dropped, the child is gone (its memory is the system's again).
+    let id = apart.id();
+    drop(apart);
+    if cfg!(target_os = "linux") {
+        assert!(!std::path::Path::new(&format!("/proc/{id}")).exists());
+    }
+}
+
+#[test]
+#[ignore = "needs the model files"]
+fn a_stop_kills_the_separator_process_mid_voiceprint() {
+    let pcm = sample();
+    let stop = qn_voice::Stop::default();
+    let mut apart = qn_voice::separador::SeparatorProcess::start(&program(), &dir(), stop.clone())
+        .expect("the child loads the model");
+    let setter = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        stop.set();
+    });
+    let started = std::time::Instant::now();
+    // The whole recording takes some seconds: the kill ends it well before.
+    assert!(matches!(
+        apart.voiceprint(&pcm),
+        Err(qn_voice::VoiceError::Stopped)
+    ));
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    setter.join().unwrap();
+    // And it stays given up.
+    assert!(matches!(
+        apart.voiceprint(cut(&pcm, 0.0, 2.0)),
+        Err(qn_voice::VoiceError::Stopped)
+    ));
+}

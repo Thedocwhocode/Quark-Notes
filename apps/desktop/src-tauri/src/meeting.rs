@@ -1066,9 +1066,9 @@ const LOAD_LOOK: std::time::Duration = std::time::Duration::from_millis(50);
 /// Loads the voice separator for a meeting on a thread of its own, so a
 /// cut meeting does not wait for it: the scribe looks at `stop` every
 /// [`LOAD_LOOK`] and, once it is set, goes on without voices, leaving the
-/// load to end by itself (it reads only the model, no sound, and its result
-/// is dropped). A load that fails is reported in `trouble`; none happens
-/// once the meeting is cut.
+/// load to end by itself (the real one is killed by the same stop; it reads
+/// only the model, no sound, and its result is dropped). A load that fails
+/// is reported in `trouble`, unless the meeting was cut meanwhile.
 fn load_voices(
     load: VoiceprintLoader,
     stop: &Stop,
@@ -1095,11 +1095,15 @@ fn load_voices(
     loop {
         match from.recv_timeout(LOAD_LOOK) {
             Ok(Ok(print)) => return Some(Voices::new(print)),
+            // A cut meeting goes on without voices, and a load the cut
+            // itself ended (its process killed) is no fault.
+            Ok(Err(_)) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) if stop.is_set() => {
+                return None;
+            }
             Ok(Err(e)) => {
                 report(trouble, Msg::new("meeting_voices_failed").because(e));
                 return None;
             }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) if stop.is_set() => return None,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             // The load ended without an answer (it panicked).
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
@@ -1784,6 +1788,19 @@ mod tests {
                 Some("meeting_voices_failed")
             );
         }
+    }
+
+    #[test]
+    fn a_load_ended_by_the_cut_itself_is_no_fault() {
+        // As the real separator does: the cut kills its process, and the
+        // load fails for that reason alone.
+        let killed: VoiceprintLoader = Arc::new(|stop: &Stop| {
+            stop.set();
+            Err(Msg::internal("o processo foi encerrado"))
+        });
+        let trouble = Mutex::new(None);
+        assert!(load_voices(killed, &Stop::default(), &trouble).is_none());
+        assert!(trouble.lock().unwrap().is_none());
     }
 
     /// A "model" that hears one very long sentence in every piece.

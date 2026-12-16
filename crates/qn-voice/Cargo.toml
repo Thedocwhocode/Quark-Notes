@@ -17,9 +17,12 @@ arquivos = ["dep:symphonia"]
 # Telling the voices of a meeting's system sound apart (CAM++, Apache-2.0)
 # with tract, a pure-Rust ONNX engine (MIT/Apache-2.0): no other program
 # is downloaded or built.
-falantes = ["dep:tract-onnx", "dep:rustfft"]
+falantes = ["dep:tract-onnx", "dep:rustfft", "dep:qn-processo"]
 
 [dependencies]
+# O separador de vozes num processo à parte (recurso `falantes`): o mesmo
+# jeito de abrir uma cópia do app que o leitor de PDF usa.
+qn-processo = { path = "../qn-processo", optional = true }
 sha2.workspace = true
 thiserror.workspace = true
 serde.workspace = true
@@ -29,6 +32,13 @@ ureq = { version = "3.5.0", optional = true }
 tract-onnx = { version = "=0.23.11", default-features = false, optional = true }
 rustfft = { version = "6.4.1", optional = true }
 symphonia = { version = "0.5.5", default-features = false, features = ["wav", "pcm", "mp3", "aac", "isomp4", "ogg", "vorbis", "flac"], optional = true }
+
+# The voice separator on its own, for the tests that start it as a child
+# process (the app starts itself instead, see `separador`).
+[[bin]]
+name = "qn-voz-separador"
+path = "src/bin/separador.rs"
+required-features = ["falantes"]
 
 [dev-dependencies]
 tempfile.workspace = true

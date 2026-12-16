@@ -8,6 +8,9 @@ publish.workspace = true
 
 [dependencies]
 qn-cite = { path = "../qn-cite" }
+# Como o app abre uma cópia de si para um trabalho à parte (ambiente vazio,
+# pasta onde ninguém planta código), igual para o leitor e o separador.
+qn-processo = { path = "../qn-processo" }
 serde_json.workspace = true
 # Fase 17, entrega 2, com o "Segue a escolha recomendada" do usuário
 # (2026-12-13): o Typst compõe a tese em PDF dentro deste mesmo processo

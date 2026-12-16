@@ -262,12 +262,15 @@ impl Backend {
         let dir = self.voice_dir();
         VOICES.is_installed(&dir).then(|| {
             Arc::new(move |stop: &qn_voice::Stop| {
-                qn_voice::CamPlus::load(&dir)
-                    .map(|mut c| {
-                        // A cut meeting gives up the voiceprint under way.
-                        c.stop_on(stop.clone());
-                        Box::new(c) as Box<dyn qn_voice::speakers::Voiceprinter>
-                    })
+                // The separator runs in a copy of this program that lives as
+                // long as the meeting (see `qn_voice::separador`): the path
+                // only names this program again, as for the PDF reader.
+                // nosemgrep: rust.lang.security.current-exe.current-exe
+                let program = std::env::current_exe()
+                    .map_err(|e| voices_load_cause(qn_voice::VoiceError::Io(e)))?;
+                // A cut meeting kills it, also while it loads.
+                qn_voice::separador::SeparatorProcess::start(&program, &dir, stop.clone())
+                    .map(|p| Box::new(p) as Box<dyn qn_voice::speakers::Voiceprinter>)
                     .map_err(voices_load_cause)
             }) as crate::meeting::VoiceprintLoader
         })

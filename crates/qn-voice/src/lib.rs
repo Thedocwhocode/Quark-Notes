@@ -26,6 +26,8 @@ pub mod decode;
 #[cfg(feature = "falantes")]
 pub mod fbank;
 #[cfg(feature = "falantes")]
+pub mod separador;
+#[cfg(feature = "falantes")]
 mod voiceprint;
 #[cfg(feature = "whisper")]
 mod whisper;
