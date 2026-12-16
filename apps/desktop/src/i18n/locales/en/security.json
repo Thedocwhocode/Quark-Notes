@@ -1,0 +1,11 @@
+{
+  "title": "Security",
+  "close": "Close",
+  "idle_intro": "When the computer sits unused, the vault closes by itself and the keys leave memory; the password is needed to come back. The choice applies to this device only.",
+  "idle_label": "Close the vault when unused after",
+  "idle_never": "Never",
+  "idle_minutes_one": "{{count}} minute",
+  "idle_minutes_other": "{{count}} minutes",
+  "idle_hint": "Typing, clicking, scrolling or moving the pointer in this window counts as use. While a meeting or a dictation is recording, the vault does not close. Time keeps counting while the computer sleeps.",
+  "idle_never_warning": "Without the automatic close, anyone who sits at this computer while the vault is open can read your notes."
+}

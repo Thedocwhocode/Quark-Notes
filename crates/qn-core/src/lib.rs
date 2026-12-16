@@ -26,6 +26,7 @@ mod grobid;
 mod guard;
 mod highlight;
 mod history;
+mod idle;
 mod image_search;
 mod keyed;
 mod library;
@@ -94,6 +95,7 @@ pub use highlight::{
     HIGHLIGHT_PREFIX, Highlight, HighlightMade, HighlightRect, MAX_HIGHLIGHT_CHARS,
     MAX_HIGHLIGHT_PAGE, MAX_HIGHLIGHT_RECTS, MAX_HIGHLIGHTS, PdfSource, SOURCE_ELEMENT,
 };
+pub use idle::{IDLE_LOCK_DEFAULT_MIN, IDLE_LOCK_MAX_MIN};
 pub use library::{
     CSL_ELEMENT, ImportError, ImportReport, LibraryEntry, MAX_IMPORT_BYTES, MAX_IMPORT_REFS,
     STUDY_KEY, TITLE_FROM_FILE,

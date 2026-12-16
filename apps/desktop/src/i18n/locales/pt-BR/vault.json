@@ -30,5 +30,6 @@
   "link_password": "Senha para este aparelho",
   "link_help": "Pelo menos 12 caracteres. Pode ser diferente da do outro aparelho.",
   "linking": "Buscando o cofre…",
-  "link": "Vincular este aparelho"
+  "link": "Vincular este aparelho",
+  "closed_idle": "O cofre se fechou sozinho depois de um tempo sem uso. Digite a senha para continuar."
 }

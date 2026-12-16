@@ -303,6 +303,8 @@ pub struct Backend {
     /// closing the vault, or deleting that meeting, can cut a stop that is
     /// still waiting for a slow model without waiting for that lock first.
     pub(crate) meeting_cut: Mutex<crate::meeting::MeetingCut>,
+    /// The count of the time the vault sits unused (see `idle.rs`).
+    pub(crate) idle: Mutex<crate::idle::IdleState>,
 }
 
 impl Backend {
@@ -325,6 +327,7 @@ impl Backend {
             vault_open: Arc::default(),
             meetings_tidy_on: std::sync::atomic::AtomicBool::new(false),
             meeting_cut: Mutex::new(Default::default()),
+            idle: Mutex::new(Default::default()),
         }
     }
 
@@ -400,6 +403,7 @@ impl Backend {
         self.open_vault(ws);
         self.start_sync_if_enabled();
         self.start_meetings_tidy();
+        self.start_idle_watch();
         Ok(())
     }
 
@@ -411,6 +415,7 @@ impl Backend {
         self.open_vault(ws);
         self.start_sync_if_enabled();
         self.start_meetings_tidy();
+        self.start_idle_watch();
         Ok(())
     }
 
@@ -423,6 +428,7 @@ impl Backend {
             // The list, the start and the saving clean again before reading.
             eprintln!("reunioes-limpeza ao abrir: {e}");
         }
+        self.idle_opened(&ws);
         let mut guard = self.lock_ws();
         *guard = Some(ws);
         self.vault_open
@@ -458,6 +464,7 @@ impl Backend {
         self.vault_open
             .store(false, std::sync::atomic::Ordering::SeqCst);
         self.semantic_release();
+        self.idle_closed();
         *ws = None;
         drop(ws);
         drop(voice);

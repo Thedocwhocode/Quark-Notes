@@ -142,4 +142,30 @@ describe("vault screens", () => {
     const grid = Array.from(document.querySelectorAll<HTMLElement>("div")).find((d) => d.style.display === "grid");
     expect(grid?.style.gridTemplateRows.replace(/\s/g, "")).toMatch(/^minmax\(0(px)?,1fr\)$/);
   });
+  it("says the vault closed by itself when Rust closed it for being unused", async () => {
+    let closeVault: (() => void) | null = null;
+    const api = fakeApi({
+      vaultStatus: () => Promise.resolve("unlocked"),
+      functions: () => Promise.resolve([]),
+      folders: () => Promise.resolve([]),
+      notes: () => Promise.resolve([]),
+      vaultTouch: () => Promise.resolve(),
+      onVaultClosed: (cb: () => void) => {
+        closeVault = cb;
+        return Promise.resolve(() => undefined);
+      },
+      vaultUnlock: () => Promise.resolve(),
+    });
+    render(<App api={api} />);
+    await screen.findByShadowText("Todas as notas", { selector: "span" });
+    // The window listens once its effects ran.
+    await waitFor(() => expect(closeVault).not.toBeNull());
+    act(() => closeVault?.());
+    expect(await screen.findByShadowText(/fechou sozinho/)).toBeTruthy();
+    const [pw] = await inputs(/senha/i);
+    fireEvent.input(pw, { target: { value: STRONG } });
+    fireEvent.click(screen.getByShadowRole("button", { name: "Abrir" }));
+    await screen.findByShadowText("Todas as notas", { selector: "span" });
+    expect(screen.queryByShadowText(/fechou sozinho/)).toBeNull();
+  });
 });

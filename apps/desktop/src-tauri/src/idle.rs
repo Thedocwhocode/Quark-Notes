@@ -1,0 +1,209 @@
+//! Closing the vault after a while unused (phase 20, deliverable 8:
+//! automatic logoff, HIPAA 164.312(a)(2)(iii), ISO 27001 A.8.1).
+//!
+//! The window tells the backend each time the person does something in it
+//! (at most every few seconds); a watcher thread looks every
+//! [`IDLE_LOOK_EVERY`] and closes the vault once the wait chosen for this
+//! device has passed with nothing done. The count lives here, in the
+//! process that holds the keys, so a window that stops reporting (frozen,
+//! hidden, or changed by someone) can only make the vault close sooner.
+//!
+//! Time is read on two clocks and the longer stretch wins: the steady
+//! clock cannot be set back by hand, and the wall clock keeps running
+//! while the computer sleeps (the steady clock stops then on Linux and
+//! macOS), so a laptop shut for an hour closes its vault when it wakes.
+//!
+//! While a meeting or a dictation is recording, the vault does not close:
+//! closing would cut the recording, and someone talking into the app is
+//! using it. The count starts again from the moment the recording ends.
+
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, TryLockError};
+use std::time::{Duration, Instant};
+
+use crate::backend::{Backend, CmdResult};
+
+/// How often the watcher looks at the count. The vault closes at most this
+/// long after its time ran out.
+pub const IDLE_LOOK_EVERY: Duration = Duration::from_secs(10);
+
+/// Told when the vault was closed for being unused, so the window shows the
+/// unlock screen.
+pub type IdleNotifier = Arc<dyn Fn() + Send + Sync>;
+
+/// A moment on both clocks: the steady one and the wall one (milliseconds
+/// since 1970).
+#[derive(Clone, Copy, Debug)]
+pub struct IdleClock {
+    pub steady: Instant,
+    pub wall_ms: i64,
+}
+
+impl IdleClock {
+    /// This moment.
+    pub fn now() -> Self {
+        Self {
+            steady: Instant::now(),
+            wall_ms: qn_core::now_ms(),
+        }
+    }
+
+    /// How long has passed since `then`: the longer of the two clocks'
+    /// stretches. A wall clock set back gives nothing, so the steady clock
+    /// counts alone then.
+    fn since(self, then: Self) -> Duration {
+        let steady = self.steady.saturating_duration_since(then.steady);
+        let wall = u64::try_from(self.wall_ms.saturating_sub(then.wall_ms))
+            .map(Duration::from_millis)
+            .unwrap_or(Duration::ZERO);
+        steady.max(wall)
+    }
+}
+
+/// The count of the time unused, in the backend.
+#[derive(Default)]
+pub(crate) struct IdleState {
+    /// The last time the person did something, or the vault opened; none
+    /// while the vault is closed.
+    last: Option<IdleClock>,
+    /// This device's wait in minutes, read from the vault when it opens and
+    /// kept when changed; 0 never closes it.
+    minutes: u32,
+    /// Told after the vault was closed for being unused.
+    notifier: Option<IdleNotifier>,
+    /// The watcher thread is running.
+    watching: bool,
+}
+
+impl Backend {
+    /// The count, behind its lock. A panic elsewhere never poisons it for good.
+    fn idle_state(&self) -> std::sync::MutexGuard<'_, IdleState> {
+        self.idle
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Sets who is told when the vault closed for being unused.
+    pub fn set_idle_notifier(&self, notify: impl Fn() + Send + Sync + 'static) {
+        self.idle_state().notifier = Some(Arc::new(notify));
+    }
+
+    /// The person did something in the window: the count starts again.
+    /// Does nothing while the vault is closed.
+    pub fn idle_touch(&self) {
+        self.idle_touch_at(IdleClock::now());
+    }
+
+    /// [`Backend::idle_touch`] at the moment `at`.
+    pub fn idle_touch_at(&self, at: IdleClock) {
+        let mut st = self.idle_state();
+        if st.last.is_some() {
+            st.last = Some(at);
+        }
+    }
+
+    /// Starts the count for the vault just opened, with its wait. A wait
+    /// that cannot be read is the default one, never "never".
+    pub(crate) fn idle_opened(&self, ws: &qn_core::Workspace) {
+        let minutes = ws
+            .idle_lock_minutes()
+            .unwrap_or(qn_core::IDLE_LOCK_DEFAULT_MIN);
+        let mut st = self.idle_state();
+        st.minutes = minutes;
+        st.last = Some(IdleClock::now());
+    }
+
+    /// Stops the count: the vault was closed.
+    pub(crate) fn idle_closed(&self) {
+        self.idle_state().last = None;
+    }
+
+    /// This device's wait in minutes before the vault closes by itself; 0
+    /// is never.
+    pub fn idle_minutes(&self) -> CmdResult<u32> {
+        self.with(|ws| ws.idle_lock_minutes())
+    }
+
+    /// Keeps `minutes` (0 for never) as this device's wait, and starts the
+    /// count again, so a shorter wait never closes the vault in the very
+    /// moment it is chosen.
+    pub fn set_idle_minutes(&self, minutes: u32) -> CmdResult<()> {
+        self.with(|ws| ws.set_idle_lock_minutes(minutes))?;
+        let mut st = self.idle_state();
+        st.minutes = minutes;
+        if st.last.is_some() {
+            st.last = Some(IdleClock::now());
+        }
+        Ok(())
+    }
+
+    /// A meeting or a dictation is recording, or the voice's lock is held
+    /// by something under way (a stop finishing its transcript): either
+    /// way the app is in use.
+    fn idle_recording(&self) -> bool {
+        match self.voice.try_lock() {
+            Ok(st) => st.meeting.is_some() || st.dictation.is_some(),
+            Err(TryLockError::WouldBlock) => true,
+            Err(TryLockError::Poisoned(p)) => {
+                let st = p.into_inner();
+                st.meeting.is_some() || st.dictation.is_some()
+            }
+        }
+    }
+
+    /// Looks at the count at the moment `at` and closes the vault if this
+    /// device's wait has passed with nothing done. True when it closed it
+    /// (the caller tells the window). A recording keeps the count at zero.
+    pub fn idle_check(&self, at: IdleClock) -> bool {
+        if !self.vault_open.load(Ordering::SeqCst) {
+            return false;
+        }
+        let recording = self.idle_recording();
+        {
+            let mut st = self.idle_state();
+            let Some(last) = st.last else {
+                return false;
+            };
+            if recording {
+                st.last = Some(at);
+                return false;
+            }
+            if st.minutes == 0 || at.since(last) < Duration::from_secs(u64::from(st.minutes) * 60) {
+                return false;
+            }
+        }
+        // Closed outside the count's lock: closing takes the voice's and
+        // the vault's locks, and a touch must never wait on those.
+        self.lock();
+        true
+    }
+
+    /// Starts the watcher thread, once. It runs for the life of the app
+    /// and does nothing while the vault is closed.
+    pub fn start_idle_watch(self: &Arc<Self>) {
+        let mut st = self.idle_state();
+        if st.watching {
+            return;
+        }
+        let b = Arc::clone(self);
+        let started = std::thread::Builder::new()
+            .name("cofre-inatividade".into())
+            .spawn(move || {
+                loop {
+                    std::thread::sleep(IDLE_LOOK_EVERY);
+                    if b.idle_check(IdleClock::now()) {
+                        let notify = b.idle_state().notifier.clone();
+                        if let Some(notify) = notify {
+                            notify();
+                        }
+                    }
+                }
+            });
+        match started {
+            Ok(_) => st.watching = true,
+            // Without the thread the vault only closes by hand; the next
+            // unlock tries to start it again.
+            Err(e) => eprintln!("cofre-inatividade: {e}"),
+        }
+    }
+}

@@ -9,6 +9,29 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.10.18] - 2026-12-16
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **O cofre se fecha sozinho quando o computador fica sem uso.** Depois de 15 minutos sem ninguém digitar, clicar ou rolar a janela, o cofre se tranca e as chaves saem da memória, como a porta de um consultório que tem mola e fecha sozinha quando a última pessoa sai. Para voltar, basta a senha, e a tela de abrir avisa que o cofre se fechou por falta de uso.
+- **Você escolhe o tempo.** O novo botão "Segurança" (o escudo com cadeado, ao lado de "Trocar a senha") deixa escolher de 5 minutos a 8 horas, ou "Nunca", com um aviso do risco. A escolha vale só para este computador: o da clínica pode fechar em 5 minutos e o de casa em uma hora.
+- **Suspender não engana o relógio.** Com o notebook fechado, o tempo continua contando: ao acordar depois de uma hora, o cofre já está fechado. Atrasar o relógio do sistema também não mantém o cofre aberto.
+- **Reunião e ditado não são cortados.** Enquanto uma reunião ou um ditado grava, o cofre não se fecha, porque alguém está usando o app pela voz; a contagem recomeça quando a gravação termina.
+
+### Adicionado
+
+- `crates/qn-core/src/idle.rs`: `Workspace::idle_lock_minutes` e `set_idle_lock_minutes` guardam a espera deste aparelho nos ajustes locais do cofre (não sincronizados); padrão `IDLE_LOCK_DEFAULT_MIN` (15), teto `IDLE_LOCK_MAX_MIN` (480), 0 é nunca; um valor estragado vale o padrão, nunca "nunca".
+- `apps/desktop/src-tauri/src/idle.rs`: a contagem fica no processo que guarda as chaves; `IdleClock` lê o relógio contínuo e o de parede e vale o trecho mais longo (o de parede cobre o computador suspenso, o contínuo cobre o relógio atrasado à mão); `idle_check` fecha o cofre com `lock()` quando a espera passou, e trata gravação de reunião ou ditado (ou a trava da voz ocupada) como uso; a linha `cofre-inatividade` olha a cada `IDLE_LOOK_EVERY` (10 s) e avisa a janela pelo evento `cofre`.
+- Comandos `vault_touch`, `vault_idle_minutes` e `vault_set_idle_minutes`.
+- `apps/desktop/src/lib/idle.ts`: `useIdleLock` conta como uso tecla, clique, ponteiro, rolagem e toque, e avisa o Rust no máximo a cada `TOUCH_EVERY_MS` (15 s); ao fechamento, marca `vaultLocks` e leva à tela de abrir.
+- `apps/desktop/src/components/SecurityDialog.tsx`: janela "Segurança" com a escolha da espera; `Unlock` ganha o aviso `vault:closed_idle`.
+
+### Mudado
+
+- `docs/PLANO-DE-MATURIDADE.md`: bloqueio por inatividade da entrega 8 da fase 20 marcado como feito.
+
 ## [v0.10.17] - 2026-12-16
 
 ### Em linguagem simples

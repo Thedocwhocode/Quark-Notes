@@ -2752,6 +2752,10 @@ for publicada, e fica registrado aqui desde já.
    a nuvem) lê a transcrição em partes e só valem itens com o horário de uma fala real;
    as tarefas viram caixinhas que o painel "Tarefas da nota" manda ao planejador.
 8. **Controles de segurança e conformidade** (detalhados abaixo).
+   *Bloqueio por inatividade feito na v0.10.18:* o cofre fecha sozinho depois de 15
+   minutos sem uso (de 5 minutos a 8 horas, ou nunca, escolhido em "Segurança" e
+   guardado só neste aparelho); a contagem fica no Rust, vale o relógio que andou mais
+   (o computador suspenso conta) e uma reunião ou um ditado gravando não deixa fechar.
 9. **Documento de conformidade** (`docs/CONFORMIDADE.md`): uma tabela que liga cada
    controle do código ao item de cada norma e à evidência que o prova (teste, log de CI,
    configuração), mais a lista do que só um auditor externo pode fazer.

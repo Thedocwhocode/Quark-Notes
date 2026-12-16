@@ -30,5 +30,6 @@
   "link_password": "Contraseña para este dispositivo",
   "link_help": "Al menos 12 caracteres. Puede ser distinta a la del otro dispositivo.",
   "linking": "Buscando la bóveda…",
-  "link": "Vincular este dispositivo"
+  "link": "Vincular este dispositivo",
+  "closed_idle": "La bóveda se cerró sola tras un tiempo sin uso. Escribe la contraseña para continuar."
 }

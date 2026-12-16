@@ -30,5 +30,6 @@
   "link_password": "Password for this device",
   "link_help": "At least 12 characters. It can differ from the one on the other device.",
   "linking": "Fetching the vault…",
-  "link": "Link this device"
+  "link": "Link this device",
+  "closed_idle": "The vault closed by itself after a while unused. Enter the password to go on."
 }

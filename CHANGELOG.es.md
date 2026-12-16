@@ -11,6 +11,13 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.10.18: la bóveda se cierra sola cuando no se usa
+
+- **La bóveda se cierra sola cuando la computadora queda sin uso.** Tras 15 minutos sin que nadie escriba, haga clic o se desplace en la ventana, la bóveda se cierra y las claves salen de la memoria, como la puerta con resorte de un consultorio que se cierra cuando sale la última persona. La contraseña la vuelve a abrir, y la pantalla de apertura avisa que se cerró por falta de uso.
+- **Tú eliges el tiempo.** El nuevo botón "Seguridad" (el escudo con candado, junto a "Cambiar la contraseña") ofrece de 5 minutos a 8 horas, o "Nunca" con un aviso. La elección vale solo para esta computadora.
+- **Suspender no engaña al reloj.** Con la portátil cerrada el tiempo sigue contando: al despertar después de una hora la bóveda ya está cerrada. Atrasar el reloj del sistema tampoco la mantiene abierta.
+- **Reuniones y dictados no se cortan.** Mientras una reunión o un dictado graba, la bóveda no se cierra; la cuenta vuelve a empezar al terminar la grabación.
+
 ### v0.10.17: una reunión se vuelve nota con un clic
 
 - **Una reunión se vuelve nota con un clic.** En la ventana "Reunión", cada reunión terminada y con transcripción tiene el botón "Resumir en una nota". El modelo de este ordenador lee la transcripción y escribe una nota nueva en tres partes: el resumen, las decisiones y las tareas. Como el acta que escribe un secretario después de la reunión, pero cada línea dice el minuto en que se dijo, para volver al fragmento y comprobarlo.

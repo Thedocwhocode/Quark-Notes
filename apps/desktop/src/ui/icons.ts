@@ -100,6 +100,7 @@ import remove from "@material-symbols/svg-400/outlined/remove.svg?raw";
 import reply from "@material-symbols/svg-400/outlined/reply.svg?raw";
 import search from "@material-symbols/svg-400/outlined/search.svg?raw";
 import settings from "@material-symbols/svg-400/outlined/settings.svg?raw";
+import shieldLock from "@material-symbols/svg-400/outlined/shield_lock.svg?raw";
 import spaceDashboard from "@material-symbols/svg-400/outlined/space_dashboard.svg?raw";
 import stopFill from "@material-symbols/svg-400/outlined/stop-fill.svg?raw";
 import subdirectoryArrowRight from "@material-symbols/svg-400/outlined/subdirectory_arrow_right.svg?raw";
@@ -221,6 +222,7 @@ export const icons = {
   "reply": reply,
   "search": search,
   "settings": settings,
+  "shield_lock": shieldLock,
   "space_dashboard": spaceDashboard,
   "stop_fill": stopFill,
   "subdirectory_arrow_right": subdirectoryArrowRight,

@@ -54,6 +54,8 @@ import { ShareDialog } from "../components/ShareDialog";
 import { InboxDialog } from "../components/InboxDialog";
 import { TrustDialog } from "../components/TrustDialog";
 import { ChangePasswordDialog } from "../components/ChangePasswordDialog";
+import { SecurityDialog } from "../components/SecurityDialog";
+import { useIdleLock } from "../lib/idle";
 import { RotateKeysDialog } from "../components/RotateKeysDialog";
 import { RelinkDialog, carryNotice } from "../components/RelinkDialog";
 import { SemanticDialog } from "../components/SemanticDialog";
@@ -101,9 +103,12 @@ interface CoverCache {
 
 /** The open vault: the sidebar, the note list and the open note's editor, with the
  * dialogs and sync events that change them. `onLocked` runs once the vault locks. */
-export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
+export function WorkspaceScreen({ onLocked }: { onLocked: (idle?: boolean) => void }) {
   const api = useApi();
   const { t } = i18n.useT();
+  // Rust closes the vault when it sits unused; this follows it to the unlock screen.
+  const closedIdle = useCallback(() => onLocked(true), [onLocked]);
+  useIdleLock(api, closedIdle);
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
   const [place, setPlace] = useState<Place>({ kind: "all" });
@@ -199,6 +204,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   const [sharing, setSharing] = useState<NoteSummary | null>(null);
   const [trustOpen, setTrustOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const [securityOpen, setSecurityOpen] = useState(false);
   const [rotateOpen, setRotateOpen] = useState(false);
   const [relinkOpen, setRelinkOpen] = useState(false);
   // Opened by itself once, the first time the server says this device's
@@ -939,6 +945,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onAddPdf={setAddingPdf}
         onLock={lock}
         onChangePassword={() => setPasswordOpen(true)}
+        onSecurity={() => setSecurityOpen(true)}
         // Another device already changed the keys: this one joins them
         // instead of making a third set (which would split the vault).
         onRotateKeys={() => (sync?.account_closed ? setRelinkOpen(true) : setRotateOpen(true))}
@@ -1308,6 +1315,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           showMade(id, folder, (opened) => doneNotice(t, kept, opened));
         }}
       />
+      <SecurityDialog open={securityOpen} onClose={() => setSecurityOpen(false)} />
       <ChangePasswordDialog
         open={passwordOpen}
         onClose={() => setPasswordOpen(false)}
