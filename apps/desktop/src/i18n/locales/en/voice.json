@@ -12,6 +12,8 @@
   "delete": "Delete",
   "downloading": "Downloading: {{done}} of {{total}}",
   "download_label": "Downloading the {{model}} model",
+  "voices_label": "Tell voices apart in meetings",
+  "voices_note": "Tells who speaks on the computer's sound; runs on this computer and keeps no voiceprints",
   "intro": "Dictate notes with the microphone or transcribe an audio file. Whisper runs on this computer: the sound never leaves it and isn't recorded anywhere.",
   "choose_model": "Choose a model to download once. The balanced one works for almost everyone.",
   "language_label": "Spoken language",

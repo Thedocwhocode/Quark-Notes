@@ -5,8 +5,8 @@ mod common;
 
 use common::fresh;
 use qn_core::{
-    MAX_KEEP_DAYS, MAX_LINE_BYTES, MAX_SPEAKER_CHARS, MEETING_RATE, MICROPHONE, MeetingLine,
-    SYSTEM_SOUND, fit_line,
+    MAX_KEEP_DAYS, MAX_LINE_BYTES, MAX_SPEAKER_CHARS, MAX_VOICES, MEETING_RATE, MICROPHONE,
+    MeetingLine, SYSTEM_SOUND, fit_line,
 };
 
 const CONSENT: &str = r#"{"explained":true,"systemConfirmed":true}"#;
@@ -203,6 +203,7 @@ fn the_window_reads_a_meeting_by_these_names() {
 fn line(source: u8, start_ms: u64, text: &str) -> MeetingLine {
     MeetingLine {
         source,
+        speaker: 0,
         start_ms,
         end_ms: start_ms + 1_000,
         text: text.into(),
@@ -232,13 +233,13 @@ fn the_transcript_stays_when_the_sound_is_discarded_and_goes_with_the_meeting() 
     let said: Vec<_> = t
         .lines
         .iter()
-        .map(|l| (l.source, l.text.as_str()))
+        .map(|l| (l.source, l.speaker, l.text.as_str()))
         .collect();
     assert_eq!(
         said,
         [
-            (MICROPHONE, "Começamos?"),
-            (SYSTEM_SOUND, "Bom dia a todos.")
+            (MICROPHONE, 0, "Começamos?"),
+            (SYSTEM_SOUND, 0, "Bom dia a todos.")
         ]
     );
     assert!(
@@ -247,14 +248,29 @@ fn the_transcript_stays_when_the_sound_is_discarded_and_goes_with_the_meeting() 
     );
 
     assert!(
-        ws.meeting_speaker_name(&id, SYSTEM_SOUND, " Dra. Ana ")
+        ws.meeting_speaker_name(&id, SYSTEM_SOUND, 0, " Dra. Ana ")
             .unwrap()
     );
-    assert_eq!(
-        ws.meeting_transcript(&id).unwrap().speakers,
-        [(SYSTEM_SOUND, "Dra. Ana".to_owned())]
+    assert!(
+        ws.meeting_speaker_name(&id, SYSTEM_SOUND, 3, "Dr. Rui")
+            .unwrap()
     );
-    assert!(ws.meeting_speaker_name(&id, SYSTEM_SOUND, "  ").unwrap());
+    let names: Vec<_> = ws
+        .meeting_transcript(&id)
+        .unwrap()
+        .speakers
+        .iter()
+        .map(|s| (s.source, s.speaker, s.name.clone()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            (SYSTEM_SOUND, 0, "Dra. Ana".to_owned()),
+            (SYSTEM_SOUND, 3, "Dr. Rui".to_owned())
+        ]
+    );
+    assert!(ws.meeting_speaker_name(&id, SYSTEM_SOUND, 0, "  ").unwrap());
+    assert!(ws.meeting_speaker_name(&id, SYSTEM_SOUND, 3, "").unwrap());
     assert!(ws.meeting_transcript(&id).unwrap().speakers.is_empty());
 
     assert!(ws.meeting_delete(&id).unwrap());
@@ -263,7 +279,7 @@ fn the_transcript_stays_when_the_sound_is_discarded_and_goes_with_the_meeting() 
         !ws.meeting_lines_put(&id, &[line(MICROPHONE, 0, "tarde")])
             .unwrap()
     );
-    assert!(!ws.meeting_speaker_name(&id, MICROPHONE, "Eu").unwrap());
+    assert!(!ws.meeting_speaker_name(&id, MICROPHONE, 0, "Eu").unwrap());
 }
 
 #[test]
@@ -278,10 +294,26 @@ fn bad_lines_and_names_are_refused_and_long_lines_cut_on_a_character() {
             .is_err()
     );
     assert_eq!(ws.meeting(&id).unwrap().unwrap().lines, 0, "all or none");
-    assert!(ws.meeting_speaker_name(&id, 2, "Ana").is_err());
+    assert!(ws.meeting_speaker_name(&id, 2, 0, "Ana").is_err());
+    // Voices are told apart on the system sound only, up to MAX_VOICES.
+    assert!(ws.meeting_speaker_name(&id, MICROPHONE, 1, "Ana").is_err());
+    assert!(
+        ws.meeting_speaker_name(&id, SYSTEM_SOUND, MAX_VOICES + 1, "Ana")
+            .is_err()
+    );
+    assert!(
+        ws.meeting_speaker_name(&id, SYSTEM_SOUND, MAX_VOICES, "Ana")
+            .unwrap()
+    );
+    let mut mic_voice = line(MICROPHONE, 0, "eu?");
+    mic_voice.speaker = 1;
+    assert!(ws.meeting_lines_put(&id, &[mic_voice]).is_err());
+    let mut too_many = line(SYSTEM_SOUND, 0, "nona voz");
+    too_many.speaker = MAX_VOICES + 1;
+    assert!(ws.meeting_lines_put(&id, &[too_many]).is_err());
     let long_name = "a".repeat(MAX_SPEAKER_CHARS + 1);
     assert!(
-        ws.meeting_speaker_name(&id, MICROPHONE, &long_name)
+        ws.meeting_speaker_name(&id, MICROPHONE, 0, &long_name)
             .is_err()
     );
 

@@ -9,6 +9,37 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.10.15] - 2026-12-16
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Cada voz do outro lado com o seu número.** Numa reunião com o som do computador e a transcrição ligados, o app agora distingue as pessoas que falam do outro lado da chamada e as numera na ordem em que aparecem: "Outro 1", "Outro 2", até oito. É como um anfitrião que ainda não sabe o nome de ninguém, mas reconhece a voz que ouviu um minuto antes. Cada número ganha um campo para você dar o nome ("Dr. Rui", "Bia"); o app nunca adivinha quem é quem. O microfone continua sendo você.
+- **O separador de vozes é opcional e fica no seu computador.** Ele é baixado em "Voz", no novo item "Separar vozes nas reuniões" (28 MB), e pode ser apagado ali mesmo. Sem ele, tudo funciona como antes: o som do computador aparece como "Os outros". A janela "Reunião" diz, antes de começar, se as vozes vão ser separadas.
+- **Nenhuma impressão de voz guardada.** Para reconhecer uma voz, o app tira dela uma espécie de impressão digital do som, que fica só na memória durante a reunião e é apagada no fim; no cofre ficam apenas o número de quem falou em cada linha e os nomes que você deu.
+- **Falas curtas ficam sem número.** Uma fala com menos de um segundo e meio não tem som suficiente para reconhecer a voz com segurança, então aparece como "Os outros", em vez de arriscar o número errado.
+- **Se o separador falhar, a reunião segue.** Se o separador não carregar (um arquivo corrompido, por exemplo), a janela e o selo de gravação avisam, as falas do som do computador ficam como "Os outros" e a gravação e a transcrição continuam normalmente.
+
+### Adicionado
+
+- `crates/qn-voice/src/fbank.rs` (recurso `falantes`): o espectro de entrada do Kaldi (80 faixas de Mel, janela de Povey, pré-ênfase 0,97, energia mínima de `f32::EPSILON`, média de cada faixa tirada no fim), com `rustfft`; confere com o kaldi-native-fbank até 0,0001 num sinal de tons com chiado.
+- `crates/qn-voice/src/voiceprint.rs` (recurso `falantes`): `CamPlus`, o CAM++ do 3D-Speaker (export do sherpa-onnx, 192 números por voz) rodado pelo `tract-onnx` em Rust puro, sem binário baixado; devolve nenhuma impressão para um trecho com menos de 148 quadros (1,5 s). A impressão sai em `Zeroizing`.
+- `crates/qn-voice/src/speakers.rs`: `Speakers` (vozes numeradas na ordem em que aparecem, até um máximo, cada uma pela soma das suas impressões, que se apaga ao sair da memória), `SAME_VOICE` (0,5), `Voiceprinter` e `unit`.
+- `crates/qn-voice/src/model.rs`: `Host` (Hugging Face ou versão publicada no GitHub) e `VOICES`, o arquivo do separador com tamanho e sha256 conferidos.
+- `crates/qn-store`: migração 23, coluna `meeting_lines.speaker` e `meeting_speakers` com chave (reunião, canal, voz); `meeting_speaker_set` recebe a voz.
+- `crates/qn-core/src/meeting.rs`: `MAX_VOICES` (8), `MeetingLine.speaker`, `MeetingSpeaker` (canal, voz e nome, apagado ao sair da memória); `meeting_speaker_name` recebe a voz e recusa voz fora de 1 a 8 no som do computador e qualquer voz diferente de 0 no microfone.
+- `apps/desktop/src-tauri/src/voice.rs`: `VoicesInfo` em `VoiceStatus.voices`, `voices_download` (pela mesma vaga de download dos modelos, com o id `vozes`) e `voices_remove` (recusado durante uma reunião: `voices_stop_meeting_first`).
+- `apps/desktop/src-tauri/src/meeting.rs`: com transcrição e som do computador, o escrivão carrega o separador na própria thread (a reunião começa sem esperar), corta de cada pedaço o trecho de cada linha (`stretch`) e pergunta a `Voices::who` quem falou; falha ao carregar ou ao ler vai para `MeetingNow.voices_trouble` (`meeting_voices_failed`), mostrada mas nunca tratada como erro do fim da reunião. `MeetingStatus.voices` diz se o separador está pronto.
+- `apps/desktop/src`: `VoicesRow` em "Voz" (baixar, progresso e apagar); `voicesOf` em `MeetingTranscript.tsx` (um campo para o microfone, o som do computador e cada voz que falou ou já tem nome); "Outro N" nas linhas; aviso na janela "Reunião" e no selo quando as vozes não estão sendo separadas.
+- `scripts/licencas.py` e `docs/LICENCAS.md`: o separador (CAM++ do 3D-Speaker, Apache-2.0, versão publicada no GitHub pelo sherpa-onnx).
+- CI, trabalho `voz`: baixa o CAM++ e a gravação de quatro pessoas do sherpa-onnx (sha256 conferido) e roda `tests/voiceprint_real.rs`: cada uma das quatro pessoas recebe o seu número, e uma fala de 1 s fica sem número.
+- Testes: `fbank.rs` contra valores do kaldi-native-fbank, `speakers.rs`, `crates/qn-store/tests/store.rs` e `crates/qn-core/tests/meeting.rs` (voz por linha e por nome), `apps/desktop/src-tauri/tests/meeting.rs` (vozes separadas só no som do computador; separador que não carrega é mostrado e o som vira uma voz só), `MeetingDialog.test.tsx` e `VoiceDialog.test.tsx`.
+
+### Créditos
+
+- Separador de vozes: CAM++ do [3D-Speaker](https://github.com/modelscope/3D-Speaker) (Apache-2.0), no export ONNX do [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0). Motor: [tract](https://github.com/sonos/tract) (MIT/Apache-2.0). Nenhum código copiado; o espectro de entrada foi escrito do zero e conferido contra o kaldi-native-fbank.
+
 ## [v0.10.14] - 2026-12-16
 
 ### Em linguagem simples

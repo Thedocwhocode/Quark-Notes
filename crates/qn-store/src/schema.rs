@@ -428,6 +428,23 @@ const MIGRATIONS: &[&str] = &[
         name TEXT NOT NULL,
         PRIMARY KEY (meeting_id, source)
     )",
+    // 23: the voices told apart on one source (phase 20, deliverable 6b).
+    // Each line says which voice of its source spoke it (0 for the source
+    // as a whole, as before), and the person can name each voice. The
+    // names table is rebuilt to key on the voice too; the names already
+    // given move over as names of whole sources.
+    "ALTER TABLE meeting_lines ADD COLUMN speaker INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE meeting_voices (
+        meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+        source INTEGER NOT NULL,
+        speaker INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        PRIMARY KEY (meeting_id, source, speaker)
+    );
+    INSERT INTO meeting_voices (meeting_id, source, speaker, name)
+        SELECT meeting_id, source, 0, name FROM meeting_speakers;
+    DROP TABLE meeting_speakers;
+    ALTER TABLE meeting_voices RENAME TO meeting_speakers",
 ];
 
 /// Runs the migrations this database has not had yet, each with its version bump in one
@@ -442,4 +459,61 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         ))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Migration 23 keeps the names a vault already had, as names of whole
+    /// sources, and its lines, as spoken by the source as a whole; a voice
+    /// told apart can then be named beside them, and still goes with its
+    /// meeting.
+    #[test]
+    fn names_and_lines_from_before_the_voices_are_kept() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        for (i, sql) in MIGRATIONS[..22].iter().enumerate() {
+            conn.execute_batch(&format!("{sql}; PRAGMA user_version = {};", i + 1))
+                .unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO meetings (id, started_at, rate, sources, consent, keep)
+                 VALUES ('m1', 1, 16000, 3, '{}', 0);
+             INSERT INTO meeting_lines (meeting_id, source, start_ms, end_ms, text)
+                 VALUES ('m1', 1, 0, 900, 'bom dia');
+             INSERT INTO meeting_speakers (meeting_id, source, name) VALUES ('m1', 1, 'Equipe');",
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        let line: (u8, u8, String) = conn
+            .query_row("SELECT source, speaker, text FROM meeting_lines", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .unwrap();
+        assert_eq!(line, (1, 0, "bom dia".to_owned()));
+        conn.execute(
+            "INSERT INTO meeting_speakers (meeting_id, source, speaker, name)
+                 VALUES ('m1', 1, 2, 'Dra. Ana')",
+            [],
+        )
+        .unwrap();
+        let names: Vec<(u8, u8, String)> = conn
+            .prepare("SELECT source, speaker, name FROM meeting_speakers ORDER BY speaker")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            names,
+            [(1, 0, "Equipe".to_owned()), (1, 2, "Dra. Ana".to_owned())]
+        );
+        conn.execute("DELETE FROM meetings WHERE id = 'm1'", [])
+            .unwrap();
+        let left: i64 = conn
+            .query_row("SELECT count(*) FROM meeting_speakers", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 0, "the names still go with their meeting");
+    }
 }

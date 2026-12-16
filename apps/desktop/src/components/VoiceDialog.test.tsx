@@ -23,6 +23,7 @@ const base: VoiceStatus = {
   microphone: true,
   error: null,
   shortcut: { on: false, keys: "CommandOrControl+Shift+Space", listening: false, error: null },
+  voices: { bytes: 28_281_165, installed: false },
 };
 
 function show(status: VoiceStatus, extra: Partial<Api> = {}) {
@@ -91,6 +92,33 @@ describe("voice dialog", () => {
     const row = await screen.findByShadowRole("group", { name: "Equilibrado" });
     fireEvent.click(within(row).getByShadowRole("button", { name: "Usar" }));
     await waitFor(() => expect(voiceChoose).toHaveBeenCalledWith("small-q5_1"));
+  });
+
+  it("downloads the voice separator, shows its progress and deletes it", async () => {
+    const voicesDownload = vi.fn().mockResolvedValue(undefined);
+    show(base, { voicesDownload });
+    const row = await screen.findByShadowRole("group", { name: "Separar vozes nas reuniões" });
+    expect(within(row).getByShadowText(/28 MB/)).toBeTruthy();
+    fireEvent.click(within(row).getByShadowRole("button", { name: "Baixar" }));
+    await waitFor(() => expect(voicesDownload).toHaveBeenCalledTimes(1));
+  });
+
+  it("shows the separator's download on its own row and locks the speech models meanwhile", async () => {
+    show({ ...base, downloading: ["vozes", 14_000_000, 28_281_165] });
+    const row = await screen.findByShadowRole("group", { name: "Separar vozes nas reuniões" });
+    expect(within(row).getByShadowText("Baixando: 14 MB de 28 MB")).toBeTruthy();
+    expect(within(row).queryByShadowRole("button", { name: "Baixar" })).toBeNull();
+    const other = screen.getByShadowRole("group", { name: "Leve" });
+    expect((within(other).getByShadowRole("button", { name: "Baixar" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(other).queryByShadowText(/Baixando/)).toBeNull();
+  });
+
+  it("deletes the downloaded separator", async () => {
+    const voicesRemove = vi.fn().mockResolvedValue(undefined);
+    show({ ...base, voices: { ...base.voices, installed: true } }, { voicesRemove });
+    const row = await screen.findByShadowRole("group", { name: "Separar vozes nas reuniões" });
+    fireEvent.click(within(row).getByShadowRole("button", { name: "Apagar" }));
+    await waitFor(() => expect(voicesRemove).toHaveBeenCalledTimes(1));
   });
 
   it("turns the dictation shortcut on with the keys shown", async () => {

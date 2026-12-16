@@ -47,6 +47,11 @@ pub const MAX_CONSENT_BYTES: usize = 4096;
 pub const MAX_LINE_BYTES: usize = 2048;
 /// The longest name a speaker may be given, in characters.
 pub const MAX_SPEAKER_CHARS: usize = 80;
+/// The most voices told apart on the system sound (phase 20, deliverable
+/// 6b), numbered from 1; 0 is the channel as a whole. Past it, a new voice
+/// joins the closest one heard, so a crowded call does not split into
+/// dozens of names to give.
+pub const MAX_VOICES: u8 = 8;
 
 /// One day, in milliseconds.
 const DAY_MS: i64 = 86_400_000;
@@ -85,6 +90,10 @@ pub struct Meeting {
 pub struct MeetingLine {
     /// Who spoke: [`MICROPHONE`] or [`SYSTEM_SOUND`].
     pub source: u8,
+    /// Which of the voices told apart on the system sound, from 1 to
+    /// [`MAX_VOICES`]; 0 when the channel speaks as a whole (always on the
+    /// microphone, and when the voices are not told apart).
+    pub speaker: u8,
     /// When, in milliseconds from the start of the meeting.
     pub start_ms: u64,
     pub end_ms: u64,
@@ -97,22 +106,36 @@ impl Drop for MeetingLine {
     }
 }
 
+/// A name the person gave: to a channel as a whole (`speaker` 0) or to
+/// one voice told apart on it. It wipes itself when dropped.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MeetingSpeaker {
+    pub source: u8,
+    pub speaker: u8,
+    pub name: String,
+}
+
+impl Drop for MeetingSpeaker {
+    fn drop(&mut self) {
+        self.name.zeroize();
+    }
+}
+
 /// A meeting's transcript and the names the person gave its speakers.
-/// The names wipe themselves with it; the lines wipe themselves.
+/// The lines and the names wipe themselves.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MeetingTranscript {
     pub lines: Vec<MeetingLine>,
-    /// (source, name), for the sources the person named.
-    pub speakers: Vec<(u8, String)>,
+    /// The speakers the person named.
+    pub speakers: Vec<MeetingSpeaker>,
 }
 
-impl Drop for MeetingTranscript {
-    fn drop(&mut self) {
-        for (_, name) in &mut self.speakers {
-            name.zeroize();
-        }
-    }
+/// Whether `speaker` can speak on `source`: 0 anywhere, a voice from 1 to
+/// [`MAX_VOICES`] only on the system sound.
+fn speaker_fits(source: u8, speaker: u8) -> bool {
+    source <= SYSTEM_SOUND && (speaker == 0 || (source == SYSTEM_SOUND && speaker <= MAX_VOICES))
 }
 
 /// `text` as a transcript keeps it: without the blanks around it and cut
@@ -236,7 +259,7 @@ impl Workspace {
     pub fn meeting_lines_put(&mut self, id: &str, lines: &[MeetingLine]) -> Result<bool> {
         let mut rows = Vec::with_capacity(lines.len());
         for l in lines {
-            if l.source > SYSTEM_SOUND || l.end_ms < l.start_ms {
+            if !speaker_fits(l.source, l.speaker) || l.end_ms < l.start_ms {
                 return Err(CoreError::Invalid("meeting line".into()));
             }
             let text = fit_line(&l.text);
@@ -245,6 +268,7 @@ impl Workspace {
             }
             rows.push(qn_store::MeetingLineRow {
                 source: l.source,
+                speaker: l.speaker,
                 start_ms: l.start_ms,
                 end_ms: l.end_ms,
                 text: text.to_owned(),
@@ -266,6 +290,7 @@ impl Workspace {
                 .into_iter()
                 .map(|mut l| MeetingLine {
                     source: l.source,
+                    speaker: l.speaker,
                     start_ms: l.start_ms,
                     end_ms: l.end_ms,
                     // Moved, not copied: the row is left empty to wipe.
@@ -277,20 +302,33 @@ impl Workspace {
                 .meeting_speakers(id)?
                 .into_iter()
                 // Moved, not copied: the row is left empty to wipe.
-                .map(|mut s| (s.source, std::mem::take(&mut s.name)))
+                .map(|mut s| MeetingSpeaker {
+                    source: s.source,
+                    speaker: s.speaker,
+                    name: std::mem::take(&mut s.name),
+                })
                 .collect(),
         })
     }
 
-    /// Names the speaker of `source` in meeting `id`, as the person calls
-    /// them; a blank name takes the name away. The app never guesses a
-    /// name. Returns false when the meeting is gone.
-    pub fn meeting_speaker_name(&mut self, id: &str, source: u8, name: &str) -> Result<bool> {
+    /// Names `speaker` of `source` in meeting `id` (0 for the channel as a
+    /// whole, from 1 a voice told apart on the system sound), as the person
+    /// calls them; a blank name takes the name away. The app never guesses
+    /// a name. Returns false when the meeting is gone.
+    pub fn meeting_speaker_name(
+        &mut self,
+        id: &str,
+        source: u8,
+        speaker: u8,
+        name: &str,
+    ) -> Result<bool> {
         let name = name.trim();
-        if source > SYSTEM_SOUND || name.chars().count() > MAX_SPEAKER_CHARS {
+        if !speaker_fits(source, speaker) || name.chars().count() > MAX_SPEAKER_CHARS {
             return Err(CoreError::Invalid("meeting speaker".into()));
         }
-        Ok(self.store.meeting_speaker_set(id, source, Some(name))?)
+        Ok(self
+            .store
+            .meeting_speaker_set(id, source, speaker, Some(name))?)
     }
 
     /// Every meeting, newest first.

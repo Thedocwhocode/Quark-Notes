@@ -13,10 +13,24 @@ use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::Path;
 
+/// Where a file is published. Either way its SHA-256 is pinned here, so
+/// what arrives is checked before it is used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Host {
+    /// A Hugging Face repository at a commit: the file behind the URL can
+    /// never change.
+    HuggingFace,
+    /// A file attached to a GitHub release, by its tag. A tag can be moved,
+    /// so here the pinned checksum alone guards the file: one replaced
+    /// upstream fails the check and is never loaded.
+    GitHubRelease,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RemoteFile {
+    pub host: Host,
     pub repo: &'static str,
-    /// A commit, so the file behind the URL can never change.
+    /// A commit on Hugging Face; the release's tag on GitHub.
     pub revision: &'static str,
     pub name: &'static str,
     pub sha256: &'static str,
@@ -44,6 +58,7 @@ pub const BASE: WhisperModel = WhisperModel {
     label: "Leve",
     note: "Para computadores modestos. Erra mais nomes próprios.",
     file: RemoteFile {
+        host: Host::HuggingFace,
         repo: WHISPER_REPO,
         revision: WHISPER_REV,
         name: "ggml-base-q5_1.bin",
@@ -57,6 +72,7 @@ pub const SMALL: WhisperModel = WhisperModel {
     label: "Equilibrado",
     note: "O padrão: bom português num notebook comum.",
     file: RemoteFile {
+        host: Host::HuggingFace,
         repo: WHISPER_REPO,
         revision: WHISPER_REV,
         name: "ggml-small-q5_1.bin",
@@ -70,6 +86,7 @@ pub const TURBO: WhisperModel = WhisperModel {
     label: "Preciso",
     note: "Para máquinas fortes. Mais lento sem placa de vídeo.",
     file: RemoteFile {
+        host: Host::HuggingFace,
         repo: WHISPER_REPO,
         revision: WHISPER_REV,
         name: "ggml-large-v3-turbo-q5_0.bin",
@@ -85,11 +102,28 @@ pub const DEFAULT: &str = SMALL.id;
 /// tells Whisper where nobody is talking, so it does not invent words
 /// there. Tiny, and always downloaded with the model.
 pub const VAD: RemoteFile = RemoteFile {
+    host: Host::HuggingFace,
     repo: "ggml-org/whisper-vad",
     revision: "9ffd54a1e1ee413ddf265af9913beaf518d1639b",
     name: "ggml-silero-v5.1.2.bin",
     sha256: "29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf",
     bytes: 885_098,
+};
+
+/// CAM++ (3D-Speaker, Alibaba DAMO, Apache-2.0) in the ONNX form the
+/// sherpa-onnx project (Apache-2.0) publishes. It turns a stretch of
+/// speech into a voiceprint of 192 numbers, so the voices in a meeting's
+/// system sound can be told apart (phase 20, deliverable 6b). Downloaded
+/// only when the person asks for it in "Voz", and read by the pure-Rust
+/// `tract` engine: no other program comes with it.
+pub const VOICES: RemoteFile = RemoteFile {
+    host: Host::GitHubRelease,
+    repo: "k2-fsa/sherpa-onnx",
+    // The release's own (misspelt) tag.
+    revision: "speaker-recongition-models",
+    name: "3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx",
+    sha256: "53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b",
+    bytes: 28_281_165,
 };
 
 /// The model with this id, if the app offers it.
@@ -115,12 +149,19 @@ impl WhisperModel {
 }
 
 impl RemoteFile {
-    /// Where the file is downloaded from: its repository at a fixed revision on Hugging Face.
+    /// Where the file is downloaded from: its Hugging Face repository at a
+    /// fixed commit, or the GitHub release that carries it.
     pub fn url(&self) -> String {
-        format!(
-            "https://huggingface.co/{}/resolve/{}/{}",
-            self.repo, self.revision, self.name
-        )
+        match self.host {
+            Host::HuggingFace => format!(
+                "https://huggingface.co/{}/resolve/{}/{}",
+                self.repo, self.revision, self.name
+            ),
+            Host::GitHubRelease => format!(
+                "https://github.com/{}/releases/download/{}/{}",
+                self.repo, self.revision, self.name
+            ),
+        }
     }
 
     /// Present with its expected size. Quick enough for every start;
@@ -276,6 +317,7 @@ mod tests {
     #[test]
     fn every_file_is_pinned_to_a_commit_a_checksum_and_a_size() {
         for f in MODELS.iter().map(|m| &m.file).chain([&VAD]) {
+            assert_eq!(f.host, Host::HuggingFace, "{}", f.name);
             assert!(
                 is_hex(f.revision, 40),
                 "{}: revision {:?}",
@@ -285,6 +327,17 @@ mod tests {
             assert!(is_hex(f.sha256, 64), "{}: sha256 {:?}", f.name, f.sha256);
             assert!(f.bytes > 0, "{}: size", f.name);
         }
+    }
+
+    #[test]
+    fn the_voiceprint_model_comes_from_its_release_with_a_pinned_checksum() {
+        assert_eq!(VOICES.host, Host::GitHubRelease);
+        assert_eq!(
+            VOICES.url(),
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx"
+        );
+        assert!(is_hex(VOICES.sha256, 64));
+        assert_eq!(VOICES.bytes, 28_281_165);
     }
 
     #[test]
@@ -310,6 +363,7 @@ mod tests {
     fn a_missing_or_altered_file_fails_verification() {
         let dir = tempfile::tempdir().unwrap();
         let f = RemoteFile {
+            host: Host::HuggingFace,
             repo: "r",
             revision: "x",
             name: "a.bin",

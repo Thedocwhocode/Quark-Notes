@@ -18,15 +18,22 @@
 pub mod audio;
 pub mod chunker;
 pub mod model;
+pub mod speakers;
 pub mod text;
 
 #[cfg(feature = "arquivos")]
 pub mod decode;
+#[cfg(feature = "falantes")]
+pub mod fbank;
+#[cfg(feature = "falantes")]
+mod voiceprint;
 #[cfg(feature = "whisper")]
 mod whisper;
 
 pub use audio::Pcm;
 pub use text::Segment;
+#[cfg(feature = "falantes")]
+pub use voiceprint::CamPlus;
 #[cfg(feature = "whisper")]
 pub use whisper::WhisperTranscriber;
 

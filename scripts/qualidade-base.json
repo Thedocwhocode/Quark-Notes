@@ -1,8 +1,8 @@
 {
   "duplicacao": {
     "javascript": 0,
-    "rust": 1443,
-    "tsx": 271,
+    "rust": 1426,
+    "tsx": 263,
     "typescript": 0
   },
   "funcoes_sem_comentario": 0,

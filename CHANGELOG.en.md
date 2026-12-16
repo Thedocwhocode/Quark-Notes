@@ -11,6 +11,14 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.10.15: each voice on the other side with its number
+
+- **Each voice on the other side with its number.** In a meeting with the computer's sound and the transcript on, the app now tells apart the people speaking on the other side of the call and numbers them in the order they appear: "Other 1", "Other 2", up to eight. Like a host who doesn't know anyone's name yet but recognises a voice heard a minute ago. Each number gets a field for you to give the name ("Dr. Rui", "Bia"); the app never guesses who is who. The microphone is still you.
+- **The voice separator is optional and stays on your computer.** It is downloaded in "Voice", in the new item "Tell voices apart in meetings" (28 MB), and can be deleted there too. Without it, everything works as before: the computer's sound shows as "The others". The "Meeting" window says before you start whether voices will be told apart.
+- **No voiceprint is kept.** To recognise a voice, the app takes a kind of fingerprint of its sound, which stays only in memory during the meeting and is erased at the end; the vault keeps only the number of who spoke on each line and the names you gave.
+- **Short lines get no number.** A line under a second and a half doesn't have enough sound to recognise the voice safely, so it shows as "The others" instead of risking the wrong number.
+- **If the separator fails, the meeting goes on.** If the separator doesn't load (a corrupted file, say), the window and the recording badge say so, the computer's lines show as "The others", and recording and transcription carry on as usual.
+
 ### v0.10.14: the meeting written down as it happens
 
 - **The meeting written down as it happens.** In the "Meeting" window, the new switch "Write down what is said" has the voice model (the same as dictation, on your computer) write each line a few seconds after it ends. The text appears in the window with the time and who spoke, like a film's subtitles arriving just after the scene.

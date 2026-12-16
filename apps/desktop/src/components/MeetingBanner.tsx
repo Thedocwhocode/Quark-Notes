@@ -66,9 +66,9 @@ export function MeetingBanner({
 }) {
   const { t, locale } = useT();
   const elapsed = useElapsed(now.startedAt);
-  // Both troubles show, the sound's first: lost sound weighs more than
-  // lost lines.
-  const warning = [now.trouble, now.transcriptTrouble]
+  // Every trouble shows, the sound's first: lost sound weighs more than
+  // lost lines, and lost lines more than voices not told apart.
+  const warning = [now.trouble, now.transcriptTrouble, now.voicesTrouble]
     .filter((m): m is AppMessage => m !== null)
     .map((m) => showMessage(m, locale))
     .join(" · ");

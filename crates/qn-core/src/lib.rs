@@ -111,7 +111,8 @@ pub use matrix::{
 };
 pub use meeting::{
     MAX_CONSENT_BYTES, MAX_KEEP_DAYS, MAX_LINE_BYTES, MAX_MEETING_SECONDS, MAX_SPEAKER_CHARS,
-    MEETING_RATE, MICROPHONE, Meeting, MeetingLine, MeetingTranscript, SYSTEM_SOUND, fit_line,
+    MAX_VOICES, MEETING_RATE, MICROPHONE, Meeting, MeetingLine, MeetingSpeaker, MeetingTranscript,
+    SYSTEM_SOUND, fit_line,
 };
 pub use memory::{
     ChatMessage, ChatSource, ChatSummary, Fact, MAX_FACT_CHARS, MAX_FACTS, MAX_MESSAGE_CHARS, Role,

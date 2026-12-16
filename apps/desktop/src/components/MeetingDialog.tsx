@@ -168,6 +168,11 @@ function StartForm({ status, onStart }: { status: MeetingStatus; onStart: (p: Pr
       <p className="qn-text qn-muted" style={{ fontSize: 13 }}>
         {status.transcriber ? t("meeting:transcribe_hint") : t("meeting:transcribe_no_model")}
       </p>
+      {system && transcribe && status.transcriber && (
+        <p className="qn-text qn-muted" style={{ fontSize: 13 }}>
+          {status.voices ? t("meeting:voices_hint") : t("meeting:voices_no_model")}
+        </p>
+      )}
       {!status.microphone && <Alert severity="info">{t("meeting:no_mic")}</Alert>}
       {status.dictating && <Alert severity="info">{t("meeting:dictating")}</Alert>}
       <div>
@@ -277,6 +282,7 @@ export function MeetingDialog({ open, onClose, onChanged }: { open: boolean; onC
             </p>
             {recording.trouble && <Alert severity="warning">{showMessage(recording.trouble, locale)}</Alert>}
             {recording.transcriptTrouble && <Alert severity="warning">{showMessage(recording.transcriptTrouble, locale)}</Alert>}
+            {recording.voicesTrouble && <Alert severity="info">{showMessage(recording.voicesTrouble, locale)}</Alert>}
             {recording.transcribing && <MeetingTranscriptView meetingId={recording.id} systemSound={recording.systemSound} live />}
             <div>
               <Button tone="error" onClick={() => change(api.meetingStop().then(() => undefined))}>

@@ -1297,6 +1297,16 @@ async fn voice_language(b: B<'_>, language: String) -> CmdResult<()> {
 async fn voice_remove(b: B<'_>, id: String) -> CmdResult<()> {
     blocking(&b, move |b| b.voice_remove(&id)).await
 }
+/// Starts downloading the voice separator of meetings in the background.
+#[tauri::command]
+async fn voices_download(b: B<'_>) -> CmdResult<()> {
+    blocking(&b, Backend::voices_download).await
+}
+/// Deletes the voice separator of meetings; refused while a meeting records.
+#[tauri::command]
+async fn voices_remove(b: B<'_>) -> CmdResult<()> {
+    blocking(&b, |b| b.voices_remove()).await
+}
 /// The audio file arrives as the raw request body, not as JSON, so a long
 /// recording is not turned into a giant array of numbers. Its extension
 /// comes in the `x-extensao` header.
@@ -1361,10 +1371,20 @@ async fn meeting_delete(b: B<'_>, id: String) -> CmdResult<()> {
 async fn meeting_transcript(b: B<'_>, id: String) -> CmdResult<qn_core::MeetingTranscript> {
     blocking(&b, move |b| b.meeting_transcript(&id)).await
 }
-/// Names who spoke on one channel of a meeting; a blank name takes it away.
+/// Names one voice of a meeting: a channel as a whole (speaker 0) or a voice
+/// told apart on the computer's sound; a blank name takes it away.
 #[tauri::command]
-async fn meeting_speaker_name(b: B<'_>, id: String, source: u8, name: String) -> CmdResult<()> {
-    blocking(&b, move |b| b.meeting_speaker_name(&id, source, &name)).await
+async fn meeting_speaker_name(
+    b: B<'_>,
+    id: String,
+    source: u8,
+    speaker: u8,
+    name: String,
+) -> CmdResult<()> {
+    blocking(&b, move |b| {
+        b.meeting_speaker_name(&id, source, speaker, &name)
+    })
+    .await
 }
 /// Saves a meeting's kept sound as a WAV file in the Downloads folder,
 /// named `name` (the window's words for it), and says where.
@@ -2134,6 +2154,8 @@ pub fn run() {
             voice_choose,
             voice_language,
             voice_remove,
+            voices_download,
+            voices_remove,
             voice_transcribe_audio,
             pdf_add,
             image_attach,

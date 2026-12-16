@@ -1270,7 +1270,18 @@ export interface VoiceStatus {
   error: AppMessage | null;
   /** The dictation shortcut (phase 20, deliverable 4). */
   shortcut: VoiceShortcut;
+  /** The voice separator of meetings (phase 20, deliverable 6b). */
+  voices: VoicesModel;
 }
+
+/** The model that tells apart the voices of a meeting's computer sound. */
+interface VoicesModel {
+  bytes: number;
+  installed: boolean;
+}
+
+/** The id `downloading` carries while the voice separator downloads. */
+export const VOICES_ID = "vozes";
 
 /** The system-wide dictation shortcut, as "Voz" shows it. */
 export interface VoiceShortcut {
@@ -1313,16 +1324,27 @@ export type MeetingSource = 0 | 1;
 /** One line of a meeting's transcript, as the vault keeps it. */
 export interface MeetingLine {
   source: MeetingSource;
+  /** Who spoke: 0 is the channel as a whole (always so for the microphone);
+   *  from 1, the voices told apart on the computer's sound, in the order they
+   *  were first heard. */
+  speaker: number;
   /** Milliseconds from the start of the meeting. */
   startMs: number;
   endMs: number;
   text: string;
 }
 
-/** A meeting's transcript and the names the person gave its speakers, by channel. */
+/** A name the person gave one voice of a meeting. */
+interface MeetingSpeaker {
+  source: MeetingSource;
+  speaker: number;
+  name: string;
+}
+
+/** A meeting's transcript and the names the person gave its voices. */
 export interface MeetingTranscript {
   lines: MeetingLine[];
-  speakers: [MeetingSource, string][];
+  speakers: MeetingSpeaker[];
 }
 
 /** The meeting being recorded, as the notice on screen shows it. */
@@ -1338,6 +1360,9 @@ export interface MeetingNow {
   transcribing: boolean;
   /** What went wrong with the transcript: some lines may be missing. */
   transcriptTrouble: AppMessage | null;
+  /** Why the voices of the computer's sound are not told apart, when the
+   *  separator failed; nothing is lost then. */
+  voicesTrouble: AppMessage | null;
 }
 
 /** Where meeting recording stands. */
@@ -1353,6 +1378,8 @@ export interface MeetingStatus {
   dictating: boolean;
   /** A Whisper model is ready, so a meeting can be written down. */
   transcriber: boolean;
+  /** The voice separator is downloaded, so the computer's voices are told apart. */
+  voices: boolean;
   maxSeconds: number;
   maxKeepDays: number;
 }

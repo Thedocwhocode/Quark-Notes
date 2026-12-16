@@ -23,6 +23,12 @@
 //! The channel tells who spoke: the microphone is the person, the
 //! computer's sound is the others; their names are the person's to give.
 //! Like a stenographer with one headphone per side of the table.
+//!
+//! The other side of the table can hold several people. When the person
+//! downloaded the voice separator in "Voz" (deliverable 6b), the scribe
+//! also takes a voiceprint of each line of the computer's sound and sorts
+//! the voices as they come ("Outro 1", "Outro 2"…), for the person to
+//! name. Voiceprints stay in memory and are never written anywhere.
 //! Ideas from Meetily (Zackriya Solutions, MIT) and OpenWhispr (MIT); no
 //! code from either.
 
@@ -32,11 +38,12 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use qn_core::{
-    MAX_KEEP_DAYS, MAX_MEETING_SECONDS, MEETING_RATE, MICROPHONE, Meeting, MeetingLine,
+    MAX_KEEP_DAYS, MAX_MEETING_SECONDS, MAX_VOICES, MEETING_RATE, MICROPHONE, Meeting, MeetingLine,
     MeetingTranscript, SYSTEM_SOUND,
 };
 use qn_voice::audio::Resampler;
 use qn_voice::chunker::{Chunker, Timed};
+use qn_voice::speakers::{SAME_VOICE, Speakers, Voiceprinter};
 use qn_voice::{Stop, Transcriber};
 use serde::Serialize;
 use zeroize::{Zeroize, Zeroizing};
@@ -135,6 +142,10 @@ pub(crate) struct Recording {
     scribe: Option<JoinHandle<()>>,
     /// The first thing that went wrong with the transcript.
     missed: Arc<Mutex<Option<Msg>>>,
+    /// Why the voices of the computer's sound are not told apart, when
+    /// the separator failed. Neither sound nor lines are lost then, so it
+    /// is only shown, never the meeting's last word.
+    voices_trouble: Arc<Mutex<Option<Msg>>>,
     /// Tells the scribe and its model to stop now, when the meeting is cut.
     stop: Stop,
     /// When the recording began: every source's lines are timed from it,
@@ -159,6 +170,9 @@ pub struct MeetingNow {
     /// What went wrong with the transcript, if anything did: some lines
     /// may be missing.
     pub transcript_trouble: Option<Msg>,
+    /// Why the voices of the computer's sound are not told apart, if the
+    /// separator failed: its lines then all go to the channel as a whole.
+    pub voices_trouble: Option<Msg>,
 }
 
 /// What the meetings panel and the notice show.
@@ -177,6 +191,9 @@ pub struct MeetingStatus {
     pub dictating: bool,
     /// A Whisper model is ready, so a meeting can be transcribed.
     pub transcriber: bool,
+    /// The voice separator is downloaded: the voices of the computer's
+    /// sound are told apart in the transcript.
+    pub voices: bool,
     pub max_seconds: u64,
     pub max_keep_days: u32,
 }
@@ -209,6 +226,9 @@ struct Consent<'a> {
     keep_days: Option<u32>,
     /// What was said is written down.
     transcribe: bool,
+    /// The voices of the computer's sound are told apart (voiceprints in
+    /// memory only).
+    voices: bool,
     app: &'a str,
 }
 
@@ -228,6 +248,7 @@ impl Backend {
             system_sound: st.system_sound.is_some(),
             dictating: st.dictation.is_some(),
             transcriber: Self::transcriber_in(&st).is_ok(),
+            voices: self.voiceprints_in(&st).is_some(),
             max_seconds: MAX_MEETING_SECONDS,
             max_keep_days: MAX_KEEP_DAYS,
         }
@@ -279,6 +300,13 @@ impl Backend {
         } else {
             None
         };
+        // Voices are told apart on the computer's sound only, and only in
+        // a transcript.
+        let voices = if how.transcribe && how.system_sound {
+            self.voiceprints_in(&st)
+        } else {
+            None
+        };
         let consent = serde_json::to_string(&Consent {
             explained: true,
             microphone: true,
@@ -286,6 +314,7 @@ impl Backend {
             system_confirmed: how.system_sound && how.system_confirmed,
             keep_days: how.keep_days,
             transcribe: how.transcribe,
+            voices: voices.is_some(),
             app: env!("CARGO_PKG_VERSION"),
         })
         .map_err(Msg::internal)?;
@@ -319,6 +348,7 @@ impl Backend {
             trouble: Arc::new(Mutex::new(None)),
             scribe: None,
             missed: Arc::new(Mutex::new(None)),
+            voices_trouble: Arc::new(Mutex::new(None)),
             stop: Stop::default(),
             clock: std::time::Instant::now(),
         };
@@ -328,7 +358,7 @@ impl Backend {
                 let at = id.clone();
                 let write: Writer =
                     Box::new(move |lines| b.with(|ws| ws.meeting_lines_put(&at, lines)));
-                match recording.listen(t, language, write, st.notifier.clone()) {
+                match recording.listen(t, language, voices, write, st.notifier.clone()) {
                     Ok(to) => Some(to),
                     Err(e) => {
                         // No scribe, no meeting: nothing of it stays behind.
@@ -559,13 +589,22 @@ impl Backend {
         self.with(|ws| ws.meeting_transcript(id))
     }
 
-    /// Names the speaker of `source` in meeting `id` as the person calls
-    /// them; a blank name takes it away.
-    pub fn meeting_speaker_name(&self, id: &str, source: u8, name: &str) -> CmdResult<()> {
-        self.with(|ws| match ws.meeting_speaker_name(id, source, name)? {
-            true => Ok(()),
-            false => Err(qn_core::CoreError::NotFound(id.to_owned())),
-        })
+    /// Names voice `speaker` of `source` in meeting `id` as the person
+    /// calls them (0 is the channel as a whole, 1 and up the voices told
+    /// apart on the computer's sound); a blank name takes it away.
+    pub fn meeting_speaker_name(
+        &self,
+        id: &str,
+        source: u8,
+        speaker: u8,
+        name: &str,
+    ) -> CmdResult<()> {
+        self.with(
+            |ws| match ws.meeting_speaker_name(id, source, speaker, name)? {
+                true => Ok(()),
+                false => Err(qn_core::CoreError::NotFound(id.to_owned())),
+            },
+        )
     }
 
     /// Saves meeting `id`'s kept sound as a WAV file named `name` in
@@ -634,25 +673,43 @@ impl Recording {
 
     /// Starts the scribe that writes the transcript with `t` in
     /// `language` through `write` and shows each line through `notify`.
-    /// Returns its belt, for the workers to hand it their pieces.
+    /// With `voices`, it first loads the voice separator and tells apart
+    /// the voices of the computer's sound; one that fails to load is
+    /// reported and the computer's sound then speaks as a whole. Returns
+    /// its belt, for the workers to hand it their pieces.
     fn listen(
         &mut self,
         t: Arc<dyn Transcriber>,
         language: String,
+        voices: Option<VoiceprintLoader>,
         write: Writer,
         notify: Option<VoiceNotifier>,
     ) -> Result<SyncSender<Heard>, Msg> {
         let (to, from) = sync_channel(BACKLOG);
         let missed = Arc::clone(&self.missed);
+        let trouble = Arc::clone(&self.voices_trouble);
         let stop = self.stop.clone();
         let id = self.id.clone();
         let scribe = std::thread::Builder::new()
             .name("reuniao-transcricao".into())
             .spawn(move || {
+                // Loaded here, so the meeting starts without waiting for it;
+                // pieces wait in the belt meanwhile.
+                let mut voices = voices.and_then(|load| match load() {
+                    Ok(print) => Some(Voices::new(print)),
+                    Err(e) => {
+                        report(&trouble, Msg::new("meeting_voices_failed").because(e));
+                        None
+                    }
+                });
+                let hearing = Hearing {
+                    model: t.as_ref(),
+                    language: &language,
+                    voices: voices.as_mut().map(|v| (v, trouble.as_ref())),
+                };
                 transcribe(
                     from,
-                    t.as_ref(),
-                    &language,
+                    hearing,
                     &write,
                     |lines| {
                         if let Some(n) = &notify {
@@ -682,6 +739,11 @@ impl Recording {
             transcribing: self.scribe.is_some(),
             transcript_trouble: self
                 .missed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone(),
+            voices_trouble: self
+                .voices_trouble
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clone(),
@@ -895,7 +957,16 @@ impl Ears {
     }
 }
 
-/// The scribe: reads each piece with `t`, one at a time and in the order
+/// How the scribe hears: the speech model, the spoken language, and, when
+/// the voices of the computer's sound are told apart, the separator with
+/// the slot where its failures are shown.
+struct Hearing<'a> {
+    model: &'a dyn Transcriber,
+    language: &'a str,
+    voices: Option<(&'a mut Voices, &'a Mutex<Option<Msg>>)>,
+}
+
+/// The scribe: reads each piece with the model of `hearing`, one at a time and in the order
 /// they came, and writes its lines through `write`, then hands them to
 /// `show`. Each source keeps its own last words as the prompt, so one
 /// side's spelling does not bleed into the other's. A piece that fails
@@ -903,16 +974,22 @@ impl Ears {
 /// `stop` is set the model stops mid-piece and the pieces still waiting
 /// are left out, reported as `meeting_transcript_cut`. Every piece and
 /// every line read is wiped; a line longer than the vault keeps is cut
-/// here, so the line shown is the line kept.
+/// here, so the line shown is the line kept. With its `voices`, each line of
+/// the computer's sound gets the voice that said it (its stretch of the
+/// piece, by the line's times); the microphone is always one voice.
 fn transcribe(
     from: Receiver<Heard>,
-    t: &dyn Transcriber,
-    language: &str,
+    hearing: Hearing<'_>,
     write: &Writer,
     show: impl Fn(Vec<MeetingLine>),
     missed: &Mutex<Option<Msg>>,
     stop: &Stop,
 ) {
+    let Hearing {
+        model: t,
+        language,
+        mut voices,
+    } = hearing;
     let mut said = [Zeroizing::new(String::new()), Zeroizing::new(String::new())];
     while let Ok(h) = from.recv() {
         if stop.is_set() {
@@ -945,8 +1022,15 @@ fn transcribe(
                 qn_voice::text::clean(&s.text).map(|mut text| {
                     // `clean` trims, so the kept part is a prefix.
                     text.truncate(qn_core::fit_line(&text).len());
+                    let speaker = match &mut voices {
+                        Some((v, trouble)) if h.source == SYSTEM_SOUND => {
+                            v.who(stretch(&h.piece.pcm, s.start_ms, s.end_ms), trouble)
+                        }
+                        _ => 0,
+                    };
                     MeetingLine {
                         source: h.source,
+                        speaker,
                         start_ms: s.start_ms + at_ms,
                         end_ms: s.end_ms.max(s.start_ms) + at_ms,
                         text,
@@ -970,6 +1054,58 @@ fn transcribe(
             l.text.zeroize();
         }
     }
+}
+
+/// Makes the voice separator for a meeting (about a second to load); the
+/// tests give a stand-in.
+pub(crate) type VoiceprintLoader =
+    Arc<dyn Fn() -> Result<Box<dyn Voiceprinter>, Msg> + Send + Sync>;
+
+/// The voices heard on the computer's sound in one meeting: the separator
+/// and the voices it sorted so far. Like a host who has never been told
+/// anyone's name but knows a voice heard a minute ago.
+pub(crate) struct Voices {
+    print: Box<dyn Voiceprinter>,
+    speakers: Speakers,
+}
+
+impl Voices {
+    /// No voice heard yet.
+    fn new(print: Box<dyn Voiceprinter>) -> Self {
+        Self {
+            print,
+            speakers: Speakers::new(SAME_VOICE, MAX_VOICES),
+        }
+    }
+
+    /// Who said `pcm`: a voice from 1, or 0 (the computer's sound as a
+    /// whole) when it is too short to tell a voice by or the separator
+    /// failed, which is reported in `trouble`.
+    fn who(&mut self, pcm: &[f32], trouble: &Mutex<Option<Msg>>) -> u8 {
+        match self.print.voiceprint(pcm) {
+            Ok(Some(print)) => self.speakers.who(&print),
+            Ok(None) => 0,
+            Err(e) => {
+                report(
+                    trouble,
+                    Msg::new("meeting_voices_failed").because(Msg::internal(e)),
+                );
+                0
+            }
+        }
+    }
+}
+
+/// The samples of `pcm` (16 kHz) from `start_ms` to `end_ms`, as a line's
+/// times in its piece say, kept inside the piece.
+fn stretch(pcm: &[f32], start_ms: u64, end_ms: u64) -> &[f32] {
+    let at = |ms: u64| {
+        usize::try_from(ms.saturating_mul(u64::from(MEETING_RATE)) / 1000)
+            .unwrap_or(usize::MAX)
+            .min(pcm.len())
+    };
+    let (from, to) = (at(start_ms), at(end_ms));
+    &pcm[from..to.max(from)]
 }
 
 /// The piece of sound a worker is filling before it goes to the vault.
@@ -1329,6 +1465,67 @@ mod tests {
         (from, missed)
     }
 
+    /// A stand-in separator: the first sample says who spoke (above a half
+    /// is one voice, below another), and under a tenth of a second is too
+    /// short to tell.
+    struct ByFirstSample;
+
+    impl Voiceprinter for ByFirstSample {
+        fn voiceprint(&mut self, pcm: &[f32]) -> qn_voice::Result<Option<Zeroizing<Vec<f32>>>> {
+            let print = (pcm.len() >= 1_600).then(|| {
+                let mut axes = Zeroizing::new(vec![0.0; 2]);
+                axes[usize::from(pcm[0] > 0.5)] = 1.0;
+                axes
+            });
+            Ok(print)
+        }
+    }
+
+    /// A separator that fails on every stretch.
+    struct Broken;
+
+    impl Voiceprinter for Broken {
+        fn voiceprint(&mut self, _: &[f32]) -> qn_voice::Result<Option<Zeroizing<Vec<f32>>>> {
+            Err(qn_voice::VoiceError::Model("sem modelo".into()))
+        }
+    }
+
+    #[test]
+    fn voices_are_numbered_as_they_come_and_short_or_failed_stretches_are_the_channel() {
+        let trouble = Mutex::new(None);
+        let mut v = Voices::new(Box::new(ByFirstSample));
+        assert_eq!(v.who(&[0.9; 8_000], &trouble), 1);
+        assert_eq!(v.who(&[0.1; 8_000], &trouble), 2);
+        assert_eq!(v.who(&[0.8; 8_000], &trouble), 1, "the first voice again");
+        assert_eq!(v.who(&[0.9; 100], &trouble), 0, "too short to tell");
+        assert!(trouble.lock().unwrap().is_none());
+        let mut broken = Voices::new(Box::new(Broken));
+        assert_eq!(broken.who(&[0.5; 8_000], &trouble), 0);
+        let seen = trouble
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("the failure is shown");
+        assert_eq!(seen.code, "meeting_voices_failed");
+        let cause = seen.cause.as_ref().expect("why");
+        assert!(
+            cause
+                .param("detail")
+                .is_some_and(|d| d.contains("sem modelo"))
+        );
+    }
+
+    #[test]
+    fn a_lines_stretch_is_cut_from_its_piece_by_its_times_and_stays_inside() {
+        let pcm: Vec<f32> = (0..16_000u16).map(f32::from).collect();
+        let half = stretch(&pcm, 0, 500);
+        assert_eq!((half.len(), half[0]), (8_000, 0.0));
+        let tail = stretch(&pcm, 900, 5_000);
+        assert_eq!((tail.len(), tail[0]), (1_600, 14_400.0));
+        assert!(stretch(&pcm, 2_000, 3_000).is_empty(), "past the end");
+        assert!(stretch(&pcm, 600, 100).is_empty(), "end before start");
+    }
+
     #[test]
     fn a_meeting_that_lost_sound_and_lines_says_both_and_why() {
         let both = ending_trouble(
@@ -1362,8 +1559,11 @@ mod tests {
         });
         transcribe(
             from,
-            &qn_voice::CountingTranscriber,
-            "pt",
+            Hearing {
+                model: &qn_voice::CountingTranscriber,
+                language: "pt",
+                voices: None,
+            },
             &write,
             |_| panic!("nothing is shown"),
             &missed,
@@ -1411,8 +1611,11 @@ mod tests {
         let shown = Mutex::new(Vec::new());
         transcribe(
             from,
-            &Talker,
-            "pt",
+            Hearing {
+                model: &Talker,
+                language: "pt",
+                voices: None,
+            },
             &write,
             |lines| {
                 shown
