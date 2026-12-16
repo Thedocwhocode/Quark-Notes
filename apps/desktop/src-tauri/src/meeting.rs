@@ -571,6 +571,37 @@ mod tests {
     }
 
     #[test]
+    fn sound_whose_day_passed_while_locked_is_erased_on_unlock() {
+        const PW: &str = "pão de queijo às três da tarde";
+        let tmp = tempfile::tempdir().unwrap();
+        let b = crate::backend::backend_at(&tmp);
+        b.create(PW).unwrap();
+        b.lock();
+        // A meeting kept for one day, three days ago, written while the app
+        // was closed: its day passed with nobody to clean.
+        let three_days_ago = qn_core::now_ms() - 3 * 86_400_000;
+        let id = {
+            let mut ws = qn_core::Workspace::unlock(b.dir(), PW).unwrap();
+            let id = ws
+                .meeting_begin(three_days_ago, false, "{}", Some(1))
+                .unwrap();
+            assert!(ws.meeting_sound_put(&id, 0, 0, &[0.3; 1600]).unwrap());
+            assert!(ws.meeting_end(&id, three_days_ago + 1_000).unwrap());
+            assert!(ws.meeting(&id).unwrap().expect("the meeting").kept);
+            id
+        };
+        // Counted as running, so no clean-up thread can do the work here:
+        // only the unlock itself erases it.
+        b.meetings_tidy_on
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        b.unlock(PW).unwrap();
+        b.lock();
+        let ws = qn_core::Workspace::unlock(b.dir(), PW).unwrap();
+        let m = ws.meeting(&id).unwrap().expect("the record stays");
+        assert!(!m.kept, "the sound is erased on unlock");
+    }
+
+    #[test]
     fn the_cleanup_thread_starts_once_and_is_tried_again_after_it_could_not() {
         let tmp = tempfile::tempdir().unwrap();
         let b = crate::backend::backend_at(&tmp);
