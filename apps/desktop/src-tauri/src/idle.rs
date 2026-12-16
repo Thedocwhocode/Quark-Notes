@@ -137,44 +137,45 @@ impl Backend {
         Ok(())
     }
 
-    /// A meeting or a dictation is recording, or the voice's lock is held
-    /// by something under way (a stop finishing its transcript): either
-    /// way the app is in use.
-    fn idle_recording(&self) -> bool {
-        match self.voice.try_lock() {
-            Ok(st) => st.meeting.is_some() || st.dictation.is_some(),
-            Err(TryLockError::WouldBlock) => true,
-            Err(TryLockError::Poisoned(p)) => {
-                let st = p.into_inner();
-                st.meeting.is_some() || st.dictation.is_some()
-            }
-        }
-    }
-
     /// Looks at the count at the moment `at` and closes the vault if this
     /// device's wait has passed with nothing done. True when it closed it
-    /// (the caller tells the window). A recording keeps the count at zero.
+    /// (the caller tells the window).
+    ///
+    /// The dictation lock is taken first and held until the vault is
+    /// closed: no meeting or dictation can start between the look and the
+    /// close, and a lock and a new unlock cannot slip in between either
+    /// (locking waits for the same lock). If that lock is busy, something
+    /// is under way (a recording starting or a stop finishing its
+    /// transcript): the app is in use, and so is it while a meeting or a
+    /// dictation records. Both start the count again.
     pub fn idle_check(&self, at: IdleClock) -> bool {
         if !self.vault_open.load(Ordering::SeqCst) {
             return false;
         }
-        let recording = self.idle_recording();
+        let voice = match self.voice.try_lock() {
+            Ok(v) => v,
+            Err(TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                self.idle_touch_at(at);
+                return false;
+            }
+        };
+        if voice.meeting.is_some() || voice.dictation.is_some() {
+            self.idle_touch_at(at);
+            return false;
+        }
         {
-            let mut st = self.idle_state();
+            let st = self.idle_state();
             let Some(last) = st.last else {
                 return false;
             };
-            if recording {
-                st.last = Some(at);
-                return false;
-            }
             if st.minutes == 0 || at.since(last) < Duration::from_secs(u64::from(st.minutes) * 60) {
                 return false;
             }
         }
-        // Closed outside the count's lock: closing takes the voice's and
-        // the vault's locks, and a touch must never wait on those.
-        self.lock();
+        // The count's lock is let go first: a touch never waits for the
+        // vault's lock, which closing takes.
+        self.close_under(voice);
         true
     }
 

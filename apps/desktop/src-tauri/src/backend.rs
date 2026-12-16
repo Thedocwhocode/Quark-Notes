@@ -452,6 +452,14 @@ impl Backend {
         let _locking = self.meeting_locking();
         let mut voice = self.voice_state();
         let _ = self.meeting_end_under(&mut voice, crate::meeting::Ending::Cut);
+        self.close_under(voice);
+    }
+
+    /// Closes the vault while `voice`, the dictation lock, is held and no
+    /// meeting is left recording: the rest of [`Backend::lock`], also used
+    /// by the close for being unused, which checks under this same lock that
+    /// nothing is recording.
+    pub(crate) fn close_under(&self, voice: std::sync::MutexGuard<'_, crate::voice::VoiceState>) {
         self.stop_client();
         let mut ws = self.lock_ws();
         // The times still due (reminders, the Pomodoro's end), kept so the
