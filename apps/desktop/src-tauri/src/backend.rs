@@ -275,7 +275,7 @@ pub struct Edited {
 pub struct Backend {
     dir: PathBuf,
     kdf: KdfParams,
-    ws: Mutex<Option<Workspace>>,
+    pub(crate) ws: Mutex<Option<Workspace>>,
     engine: EngineClient,
     pub(crate) sync: Mutex<crate::sync::SyncState>,
     pub(crate) semantic: Mutex<crate::semantic::SemanticState>,
@@ -293,6 +293,9 @@ pub struct Backend {
     /// only while it is (see `semantic.rs`); read without taking the
     /// vault's lock, which the lock already holds when it closes this.
     pub(crate) vault_open: Arc<std::sync::atomic::AtomicBool>,
+    /// The meetings' clean-up thread is running (see `meeting.rs`); false
+    /// again if it could not start, so the next unlock tries once more.
+    pub(crate) meetings_tidy_on: std::sync::atomic::AtomicBool,
 }
 
 impl Backend {
@@ -313,6 +316,7 @@ impl Backend {
             locale_seq: Mutex::new((0, 0)),
             locale_epoch: std::sync::atomic::AtomicU64::new(0),
             vault_open: Arc::default(),
+            meetings_tidy_on: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -387,6 +391,7 @@ impl Backend {
         let ws = Workspace::unlock(&self.dir, password).map_err(user_error)?;
         self.open_vault(ws);
         self.start_sync_if_enabled();
+        self.start_meetings_tidy();
         Ok(())
     }
 
@@ -397,12 +402,19 @@ impl Backend {
             Workspace::recover(&self.dir, phrase, new_password, self.kdf).map_err(user_error)?;
         self.open_vault(ws);
         self.start_sync_if_enabled();
+        self.start_meetings_tidy();
         Ok(())
     }
 
     /// Keeps `ws` as the open vault, and lets the semantic search's model
-    /// server start again.
-    pub(crate) fn open_vault(&self, ws: Workspace) {
+    /// server start again. Meeting sound whose day passed while the vault
+    /// was closed is erased first, before anything can read it; nothing is
+    /// being recorded into a closed vault, so no meeting is spared.
+    pub(crate) fn open_vault(&self, mut ws: Workspace) {
+        if let Err(e) = ws.meetings_tidy(qn_core::now_ms(), None) {
+            // The list, the start and the saving clean again before reading.
+            eprintln!("reunioes-limpeza ao abrir: {e}");
+        }
         let mut guard = self.lock_ws();
         *guard = Some(ws);
         self.vault_open
@@ -411,6 +423,13 @@ impl Backend {
 
     /// Stops sync and drops the workspace, which wipes its keys from memory.
     pub fn lock(&self) {
+        // A meeting writes its last pieces and its end while the vault is
+        // still open; nothing of it is left recording into a closed vault.
+        // The dictation lock is held until the vault is closed, so a meeting
+        // that starts meanwhile finds the vault closed and records nothing,
+        // and one being stopped elsewhere finishes before this goes on.
+        let mut voice = self.voice_state();
+        let _ = self.meeting_end_under(&mut voice);
         self.stop_client();
         let mut ws = self.lock_ws();
         // The model's memory may still hold passages of the notes. Ended
@@ -425,6 +444,8 @@ impl Backend {
             .store(false, std::sync::atomic::Ordering::SeqCst);
         self.semantic_release();
         *ws = None;
+        drop(ws);
+        drop(voice);
     }
 
     /// Changes the vault's password, sealed with this backend's key settings.
@@ -1282,13 +1303,25 @@ pub fn save_titled(
     bytes: &[u8],
 ) -> CmdResult<PathBuf> {
     use std::io::Write;
+    save_titled_with(dir, title, fallback, ext, |f| f.write_all(bytes))
+}
+
+/// [`save_titled`] for a file `write` writes as it goes, such as a long
+/// recording read from the vault a piece at a time.
+pub(crate) fn save_titled_with(
+    dir: &Path,
+    title: &str,
+    fallback: &str,
+    ext: &str,
+    write: impl Fn(&mut std::fs::File) -> std::io::Result<()>,
+) -> CmdResult<PathBuf> {
     let fallback = format!("{fallback}.{ext}");
     let name = if title.chars().any(char::is_alphanumeric) {
         format!("{}.{ext}", title.trim())
     } else {
         fallback.clone()
     };
-    save_export_with(dir, &name, &fallback, |f| f.write_all(bytes))
+    save_export_with(dir, &name, &fallback, write)
 }
 
 /// Where an exported manuscript went, and how many of its sections were
@@ -1911,6 +1944,17 @@ pub fn engine_path() -> PathBuf {
     // falling back to a path or variable that someone else could set.
     // An empty path (not a bare name, which the system would look up in PATH).
     beside_app.unwrap_or_default()
+}
+
+/// A backend whose vault lives in `tmp`, with the fast key derivation
+/// of the tests.
+#[cfg(test)]
+pub(crate) fn backend_at(tmp: &tempfile::TempDir) -> Arc<Backend> {
+    Arc::new(Backend::new(
+        tmp.path().join("vault"),
+        qn_engine_client::EngineClient::new(engine_path()),
+        qn_core::KdfParams::insecure_fast(),
+    ))
 }
 
 #[cfg(test)]

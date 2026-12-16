@@ -7,6 +7,7 @@ pub mod citeid;
 pub mod cover;
 pub mod keys;
 pub mod locale;
+pub mod meeting;
 #[cfg(feature = "microfone")]
 mod mic;
 pub mod msg;
@@ -1322,6 +1323,54 @@ async fn dictation_start(b: B<'_>) -> CmdResult<()> {
 async fn dictation_stop(b: B<'_>) -> CmdResult<String> {
     blocking(&b, |b| b.dictation_stop()).await
 }
+/// Where meeting recording stands (phase 20, deliverable 5): the meeting
+/// being recorded, whether the consent explanation was shown, and what
+/// this build can record.
+#[tauri::command]
+async fn meeting_status(b: B<'_>) -> CmdResult<meeting::MeetingStatus> {
+    blocking(&b, |b| Ok(b.meeting_status())).await
+}
+/// Records that the explanation about recording other people was shown.
+#[tauri::command]
+async fn meeting_explained(b: B<'_>) -> CmdResult<()> {
+    blocking(&b, |b| b.meeting_explained()).await
+}
+/// Starts recording a meeting as the start dialog chose.
+#[tauri::command]
+async fn meeting_start(b: B<'_>, how: meeting::MeetingStart) -> CmdResult<meeting::MeetingNow> {
+    blocking(&b, move |b| b.meeting_start(&how)).await
+}
+/// Stops the meeting being recorded and returns it as the list shows it.
+#[tauri::command]
+async fn meeting_stop(b: B<'_>) -> CmdResult<Option<qn_core::Meeting>> {
+    blocking(&b, |b| b.meeting_stop()).await
+}
+/// Every meeting on this device, newest first.
+#[tauri::command]
+async fn meeting_list(b: B<'_>) -> CmdResult<Vec<qn_core::Meeting>> {
+    blocking(&b, |b| b.meetings()).await
+}
+/// Erases a meeting and its sound.
+#[tauri::command]
+async fn meeting_delete(b: B<'_>, id: String) -> CmdResult<()> {
+    blocking(&b, move |b| b.meeting_delete(&id)).await
+}
+/// Saves a meeting's kept sound as a WAV file in the Downloads folder,
+/// named `name` (the window's words for it), and says where.
+#[tauri::command]
+async fn meeting_save_wav(
+    app: tauri::AppHandle,
+    b: B<'_>,
+    id: String,
+    name: String,
+) -> CmdResult<String> {
+    let dir = downloads(&app)?;
+    blocking(&b, move |b| {
+        b.meeting_save_wav(&dir, &id, &name)
+            .map(|p| p.display().to_string())
+    })
+    .await
+}
 /// Turns the dictation shortcut on or off and sets its keys (phase 20,
 /// deliverable 4); the system is asked first and a refusal changes nothing.
 #[tauri::command]
@@ -1875,6 +1924,8 @@ pub fn run() {
             });
             #[cfg(feature = "microfone")]
             backend.set_microphone(Arc::new(mic::DefaultMicrophone));
+            #[cfg(feature = "microfone")]
+            backend.set_system_sound(Arc::new(mic::SystemSound));
             backend.start_voice();
             let keys = app.handle().clone();
             backend.set_shortcut_registrar(move |shortcut| {
@@ -1917,6 +1968,7 @@ pub fn run() {
                 },
             );
             backend.start_notices();
+            backend.start_meetings_tidy();
             // The keys are registered off the main thread: the plugin hands
             // the work to the main thread and waits, and setup runs there.
             let starting = Arc::clone(&backend);
@@ -2093,6 +2145,13 @@ pub fn run() {
             attachment_remove,
             dictation_start,
             dictation_stop,
+            meeting_status,
+            meeting_explained,
+            meeting_start,
+            meeting_stop,
+            meeting_list,
+            meeting_delete,
+            meeting_save_wav,
             voice_shortcut,
             canvas_elements,
             canvas_apply,

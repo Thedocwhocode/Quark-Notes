@@ -1,0 +1,195 @@
+//! Meetings recorded on this device (phase 20, deliverable 5): what is
+//! written down, what is kept, and the WAV file made from it.
+
+mod common;
+
+use common::fresh;
+use qn_core::{MAX_KEEP_DAYS, MEETING_RATE, MICROPHONE, SYSTEM_SOUND};
+
+const CONSENT: &str = r#"{"explained":true,"systemConfirmed":true}"#;
+const DAY: i64 = 86_400_000;
+
+#[test]
+fn a_discarded_meeting_writes_down_only_that_it_happened() {
+    let (_d, mut ws) = fresh();
+    let id = ws.meeting_begin(1_000, false, CONSENT, None).unwrap();
+    assert!(
+        !ws.meeting_sound_put(&id, MICROPHONE, 0, &[0.5; 160])
+            .unwrap(),
+        "no sound kept"
+    );
+    assert!(ws.meeting_end(&id, 61_000).unwrap());
+    let m = ws.meeting(&id).unwrap().expect("the record");
+    assert!(m.microphone && !m.system_sound && !m.kept);
+    assert_eq!(
+        (m.started_at, m.ended_at, m.seconds),
+        (1_000, Some(61_000), 0)
+    );
+    assert_eq!(m.consent, CONSENT, "what was agreed is kept");
+    assert!(
+        ws.meeting_wav_into(&id, &mut Vec::new()).is_err(),
+        "nothing to export"
+    );
+}
+
+#[test]
+fn kept_sound_erases_itself_the_chosen_days_after_the_meeting_ends() {
+    let (_d, mut ws) = fresh();
+    let id = ws.meeting_begin(1_000, true, CONSENT, Some(7)).unwrap();
+    assert_eq!(
+        ws.meeting(&id).unwrap().unwrap().delete_after,
+        Some(1_000 + 7 * DAY),
+        "from the start while recording"
+    );
+    assert!(
+        ws.meeting_sound_put(&id, MICROPHONE, 0, &vec![0.1; MEETING_RATE as usize])
+            .unwrap()
+    );
+    assert!(ws.meeting_end(&id, 1_000 + 3_600_000).unwrap());
+    let m = ws.meeting(&id).unwrap().unwrap();
+    assert_eq!(
+        m.delete_after,
+        Some(1_000 + 3_600_000 + 7 * DAY),
+        "from the end once stopped"
+    );
+    assert_eq!(m.seconds, 1);
+
+    assert_eq!(
+        ws.meetings_tidy(1_000 + 3_600_000 + 7 * DAY - 1, None)
+            .unwrap(),
+        0,
+        "not yet"
+    );
+    assert_eq!(
+        ws.meetings_tidy(1_000 + 3_600_000 + 7 * DAY, None).unwrap(),
+        1
+    );
+    let m = ws.meeting(&id).unwrap().expect("the record stays");
+    assert!(!m.kept);
+    assert_eq!(m.seconds, 0, "the sound is gone");
+}
+
+#[test]
+fn bad_starts_are_refused() {
+    let (_d, mut ws) = fresh();
+    assert!(ws.meeting_begin(1, false, "not json", None).is_err());
+    assert!(
+        ws.meeting_begin(1, false, &format!("\"{}\"", "x".repeat(5000)), None)
+            .is_err(),
+        "too big"
+    );
+    assert!(ws.meeting_begin(1, false, CONSENT, Some(0)).is_err());
+    assert!(
+        ws.meeting_begin(1, false, CONSENT, Some(MAX_KEEP_DAYS + 1))
+            .is_err()
+    );
+    assert!(
+        ws.meeting_begin(1, false, CONSENT, Some(MAX_KEEP_DAYS))
+            .is_ok()
+    );
+    let id = ws.meeting_begin(1, false, CONSENT, Some(1)).unwrap();
+    assert!(
+        ws.meeting_sound_put(&id, 2, 0, &[0.0]).is_err(),
+        "no third source"
+    );
+    assert!(
+        ws.meetings().unwrap().len() == 2,
+        "only the good ones were written down"
+    );
+}
+
+#[test]
+fn the_wav_has_one_channel_per_source_and_pads_the_shorter() {
+    let (_d, mut ws) = fresh();
+    let id = ws.meeting_begin(1_000, true, CONSENT, Some(1)).unwrap();
+    // Mic: 3 samples in two pieces; system: 1 sample.
+    assert!(
+        ws.meeting_sound_put(&id, MICROPHONE, 0, &[0.5, -0.5])
+            .unwrap()
+    );
+    assert!(ws.meeting_sound_put(&id, MICROPHONE, 1, &[1.0]).unwrap());
+    assert!(ws.meeting_sound_put(&id, SYSTEM_SOUND, 0, &[0.25]).unwrap());
+    let mut wav = Vec::new();
+    ws.meeting_wav_into(&id, &mut wav).unwrap();
+    assert_eq!(&wav[..4], b"RIFF");
+    assert_eq!(u16::from_le_bytes([wav[22], wav[23]]), 2, "two channels");
+    assert_eq!(
+        u32::from_le_bytes(wav[24..28].try_into().unwrap()),
+        MEETING_RATE
+    );
+    let samples: Vec<i16> = wav[44..]
+        .chunks(2)
+        .map(|c| i16::from_le_bytes([c[0], c[1]]))
+        .collect();
+    // Frames of (mic, system), the system padded with silence.
+    assert_eq!(samples, [16384, 8192, -16384, 0, 32767, 0]);
+}
+
+#[test]
+fn a_microphone_only_wav_is_one_channel_across_many_blocks() {
+    let (_d, mut ws) = fresh();
+    let id = ws.meeting_begin(1_000, false, CONSENT, Some(1)).unwrap();
+    // 10,000 samples in pieces of 3,000: more than one block of the writer.
+    let all: Vec<f32> = (0..10_000).map(|i| (i % 200) as f32 / 1000.0).collect();
+    for (seq, piece) in all.chunks(3_000).enumerate() {
+        assert!(
+            ws.meeting_sound_put(&id, MICROPHONE, seq as u32, piece)
+                .unwrap()
+        );
+    }
+    let mut wav = Vec::new();
+    ws.meeting_wav_into(&id, &mut wav).unwrap();
+    assert_eq!(u16::from_le_bytes([wav[22], wav[23]]), 1);
+    assert_eq!(wav.len(), 44 + 20_000);
+    let back: Vec<i16> = wav[44..]
+        .chunks(2)
+        .map(|c| i16::from_le_bytes([c[0], c[1]]))
+        .collect();
+    let want: Vec<i16> = all.iter().map(|s| (s * 32767.0).round() as i16).collect();
+    assert_eq!(back, want);
+}
+
+#[test]
+fn a_deleted_meeting_is_gone_with_its_sound() {
+    let (_d, mut ws) = fresh();
+    let id = ws.meeting_begin(1_000, false, CONSENT, Some(1)).unwrap();
+    assert!(ws.meeting_sound_put(&id, MICROPHONE, 0, &[0.1]).unwrap());
+    assert!(ws.meeting_delete(&id).unwrap());
+    assert!(ws.meeting(&id).unwrap().is_none());
+    assert!(
+        !ws.meeting_sound_put(&id, MICROPHONE, 1, &[0.1]).unwrap(),
+        "late piece dropped"
+    );
+    assert!(ws.meeting_wav_into(&id, &mut Vec::new()).is_err());
+}
+
+#[test]
+fn the_window_reads_a_meeting_by_these_names() {
+    // The window's `Meeting` type (apps/desktop/src/lib/types.ts) uses
+    // exactly these names; a change on either side breaks the list.
+    let (_d, mut ws) = fresh();
+    let id = ws.meeting_begin(1_000, true, CONSENT, Some(1)).unwrap();
+    let m = ws.meeting(&id).unwrap().expect("the meeting");
+    let json = serde_json::to_value(&m).unwrap();
+    let mut names: Vec<&str> = json
+        .as_object()
+        .expect("an object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "consent",
+            "deleteAfter",
+            "endedAt",
+            "id",
+            "kept",
+            "microphone",
+            "seconds",
+            "startedAt",
+            "systemSound"
+        ]
+    );
+}

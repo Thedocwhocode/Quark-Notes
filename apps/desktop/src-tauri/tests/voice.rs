@@ -1,57 +1,18 @@
 //! Voice through the window's commands, with a recorded "microphone" and the
 //! counting stand-in for Whisper, so no model or sound card is needed.
 
-use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 mod common;
 
 use common::new_backend as backend;
+use common::{BrokenMic, RATE, RecordedMic, tone};
 use qn_voice::{CountingTranscriber, Transcriber};
-use quark_notes_desktop::msg::Msg;
-use quark_notes_desktop::voice::{Capture, Microphone, VoiceEvent};
-
-const RATE: u32 = 48_000;
-
-fn tone(seconds: f32, rate: u32) -> Vec<f32> {
-    let n = (seconds * rate as f32) as usize;
-    (0..n)
-        .map(|i| 0.3 * (2.0 * std::f32::consts::PI * 440.0 * i as f32 / rate as f32).sin())
-        .collect()
-}
+use quark_notes_desktop::voice::VoiceEvent;
 
 fn silence(seconds: f32, rate: u32) -> Vec<f32> {
     vec![0.0; (seconds * rate as f32) as usize]
-}
-
-/// Plays a fixed recording into the belt, in 10 ms blocks, as a sound card
-/// would. The belt stays open until the capture is dropped.
-struct RecordedMic(Vec<f32>);
-
-struct RecordedCapture(#[allow(dead_code)] Sender<Vec<f32>>);
-
-impl Capture for RecordedCapture {
-    fn rate(&self) -> u32 {
-        RATE
-    }
-}
-
-impl Microphone for RecordedMic {
-    fn open(&self, belt: Sender<Vec<f32>>) -> Result<Box<dyn Capture>, Msg> {
-        for block in self.0.chunks(RATE as usize / 100) {
-            belt.send(block.to_vec()).map_err(Msg::internal)?;
-        }
-        Ok(Box::new(RecordedCapture(belt)))
-    }
-}
-
-struct BrokenMic;
-
-impl Microphone for BrokenMic {
-    fn open(&self, _: Sender<Vec<f32>>) -> Result<Box<dyn Capture>, Msg> {
-        Err(Msg::new("mic_none"))
-    }
 }
 
 /// A 16-bit mono WAV file, as a recorder app would save it.

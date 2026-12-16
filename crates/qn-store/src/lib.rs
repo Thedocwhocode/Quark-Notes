@@ -218,6 +218,30 @@ pub type OutboxRow = ([u8; 16], String, i64, Vec<u8>);
 /// A PDF passage's vector: (file id, its note's id, passage number, vector bytes).
 pub type PdfChunkVector = (String, String, u32, Vec<u8>);
 
+/// A meeting recorded on this device (phase 20, deliverable 5). Only the
+/// device that heard it has it: nothing of a meeting is synced.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MeetingRow {
+    pub id: String,
+    pub started_at: i64,
+    /// When the recording stopped; none while it is still going.
+    pub ended_at: Option<i64>,
+    /// Samples per second of the kept sound.
+    pub rate: u32,
+    /// What was recorded: bit 0 the microphone, bit 1 the system's sound.
+    pub sources: u8,
+    /// Who agreed to what, as the app wrote it down (JSON).
+    pub consent: String,
+    /// The sound is being kept; false when the person chose to discard
+    /// it or its time ran out.
+    pub keep: bool,
+    /// When the kept sound goes by itself (ms); stays after it went, as
+    /// the record of when.
+    pub delete_after: Option<i64>,
+    /// Samples kept so far, per source (microphone, system).
+    pub kept: [u64; 2],
+}
+
 /// A share someone sent to this account, waiting for an answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IncomingShare {
@@ -2751,6 +2775,178 @@ impl Store {
             .query_row("SELECT COUNT(*) FROM pdf_fts_docsize", [], |r| {
                 r.get::<_, i64>(0)
             })? as u64)
+    }
+
+    // --------------------------------------------------------------- meetings
+
+    /// Writes down a new meeting as it starts. Its `kept` and `ended_at`
+    /// are ignored: a meeting starts with neither.
+    pub fn meeting_begin(&mut self, m: &MeetingRow) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO meetings
+             (id, started_at, ended_at, rate, sources, consent, keep, delete_after)
+             VALUES (?1, ?2, NULL, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                m.id,
+                m.started_at,
+                m.rate,
+                m.sources,
+                m.consent,
+                m.keep,
+                m.delete_after
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Keeps piece `seq` of `source`'s sound (16-bit little-endian
+    /// samples). Returns false, keeping nothing, when the meeting is gone
+    /// or its sound is not being kept: a piece that arrives after the
+    /// person deleted the meeting, or after its time ran out, is dropped.
+    pub fn meeting_sound_put(
+        &mut self,
+        id: &str,
+        source: u8,
+        seq: u32,
+        pcm: &[u8],
+    ) -> Result<bool> {
+        let n = self.conn.execute(
+            "INSERT INTO meeting_sound (meeting_id, source, seq, pcm)
+             SELECT ?1, ?2, ?3, ?4 WHERE EXISTS
+                 (SELECT 1 FROM meetings WHERE id = ?1 AND keep = 1)",
+            params![id, source, seq, pcm],
+        )?;
+        Ok(n == 1)
+    }
+
+    /// Marks the meeting stopped at `ended_at`, with its sound kept until
+    /// `delete_after` (ignored when the sound is not kept). Returns false
+    /// when the meeting is gone.
+    pub fn meeting_end(
+        &mut self,
+        id: &str,
+        ended_at: i64,
+        delete_after: Option<i64>,
+    ) -> Result<bool> {
+        let n = self.conn.execute(
+            "UPDATE meetings SET ended_at = ?2,
+                 delete_after = CASE WHEN keep = 1 THEN ?3 ELSE delete_after END
+             WHERE id = ?1",
+            params![id, ended_at, delete_after],
+        )?;
+        Ok(n == 1)
+    }
+
+    /// Every meeting, newest first, with how much of its sound is kept.
+    pub fn meetings(&self) -> Result<Vec<MeetingRow>> {
+        self.meetings_where("1", [])
+    }
+
+    /// The meeting `id`, if it is still here.
+    pub fn meeting(&self, id: &str) -> Result<Option<MeetingRow>> {
+        Ok(self.meetings_where("m.id = ?1", [id])?.pop())
+    }
+
+    /// The meetings that match `filter` (a condition on `m`), newest first.
+    fn meetings_where<P: rusqlite::Params>(&self, filter: &str, p: P) -> Result<Vec<MeetingRow>> {
+        let mut st = self.conn.prepare(&format!(
+            "SELECT m.id, m.started_at, m.ended_at, m.rate, m.sources, m.consent, m.keep,
+                    m.delete_after,
+                    (SELECT COALESCE(SUM(length(pcm)), 0) / 2 FROM meeting_sound
+                     WHERE meeting_id = m.id AND source = 0),
+                    (SELECT COALESCE(SUM(length(pcm)), 0) / 2 FROM meeting_sound
+                     WHERE meeting_id = m.id AND source = 1)
+             FROM meetings m WHERE {filter} ORDER BY m.started_at DESC, m.id"
+        ))?;
+        let rows = st.query_map(p, |r| {
+            Ok(MeetingRow {
+                id: r.get(0)?,
+                started_at: r.get(1)?,
+                ended_at: r.get(2)?,
+                rate: r.get(3)?,
+                sources: r.get(4)?,
+                consent: r.get(5)?,
+                keep: r.get(6)?,
+                delete_after: r.get(7)?,
+                kept: [r.get::<_, i64>(8)? as u64, r.get::<_, i64>(9)? as u64],
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The first piece of `source`'s kept sound for meeting `id` numbered
+    /// `from` or later, with its number, in a buffer wiped when dropped;
+    /// none after the last. Read piece by piece, so a long meeting is
+    /// never all in memory at once.
+    pub fn meeting_sound_next(
+        &self,
+        id: &str,
+        source: u8,
+        from: u32,
+    ) -> Result<Option<(u32, zeroize::Zeroizing<Vec<u8>>)>> {
+        let mut st = self.conn.prepare_cached(
+            "SELECT seq, pcm FROM meeting_sound
+             WHERE meeting_id = ?1 AND source = ?2 AND seq >= ?3 ORDER BY seq LIMIT 1",
+        )?;
+        let mut rows = st.query(params![id, source, from])?;
+        let Some(r) = rows.next()? else {
+            return Ok(None);
+        };
+        let pcm = r.get_ref(1)?.as_blob().map_err(rusqlite::Error::from)?;
+        Ok(Some((r.get(0)?, zeroize::Zeroizing::new(pcm.to_vec()))))
+    }
+
+    /// Erases meeting `id` and all of its sound. Returns false when it was
+    /// already gone.
+    pub fn meeting_delete(&mut self, id: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .execute("DELETE FROM meetings WHERE id = ?1", [id])?
+            == 1)
+    }
+
+    /// Housekeeping, run every minute while the vault is open and around
+    /// each recording: closes the meetings left open by an app that stopped
+    /// mid-recording, other than `recording`, at the end of their kept sound
+    /// (their deadline moved to count from there), then erases the kept
+    /// sound whose time ran out by `now` (the meeting stays, as the record
+    /// that it happened and who agreed). The meeting being recorded is left
+    /// alone. Returns how many meetings lost their sound.
+    pub fn meetings_tidy(&mut self, now: i64, recording: Option<&str>) -> Result<u64> {
+        // How long a meeting's kept sound lasts, in milliseconds: its
+        // longest source.
+        const LENGTH_MS: &str = "COALESCE(
+            (SELECT MAX(s) FROM (SELECT SUM(length(pcm)) / 2 * 1000 / meetings.rate AS s
+             FROM meeting_sound WHERE meeting_id = meetings.id GROUP BY source)), 0)";
+        self.transaction(|db| {
+            // Closed first, at the end of the sound it kept, with the
+            // deadline moved to count from that end as a stop would have:
+            // the days promised are counted from the end of the meeting,
+            // also for one the app never got to stop.
+            db.conn.execute(
+                &format!(
+                    "UPDATE meetings SET ended_at = started_at + {LENGTH_MS},
+                         delete_after = CASE WHEN keep = 1
+                             THEN delete_after + {LENGTH_MS} ELSE delete_after END
+                     WHERE ended_at IS NULL AND id IS NOT ?1"
+                ),
+                params![recording],
+            )?;
+            // The meeting being recorded is never cut; its deadline is
+            // days away anyway.
+            db.conn.execute(
+                "DELETE FROM meeting_sound WHERE meeting_id IN
+                     (SELECT id FROM meetings
+                      WHERE keep = 1 AND delete_after <= ?1 AND id IS NOT ?2)",
+                params![now, recording],
+            )?;
+            let lost = db.conn.execute(
+                "UPDATE meetings SET keep = 0
+                 WHERE keep = 1 AND delete_after <= ?1 AND id IS NOT ?2",
+                params![now, recording],
+            )?;
+            Ok(lost as u64)
+        })
     }
 
     // -------------------------------------------------------------- key/value

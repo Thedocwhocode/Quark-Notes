@@ -9,6 +9,37 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.10.13] - 2026-12-16
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Gravar uma reunião.** Um botão novo na barra lateral, "Reunião", grava o microfone e, se você quiser, o som do computador (o que os outros dizem na chamada), cada um no seu canal, como as duas trilhas de um gravador de estúdio. A transcrição ao vivo, com quem falou o quê, chega na próxima versão.
+- **Consentimento primeiro.** Na primeira vez, a janela explica que gravar outras pessoas exige, em muitos lugares, que elas saibam e concordem (LGPD, GDPR e leis locais), e só deixa gravar depois que você leu. O som do computador pede uma confirmação nova a cada reunião: "avisei as pessoas e elas concordam". O que foi combinado fica registrado junto da reunião.
+- **Um aviso que não some.** Enquanto grava, um selo vermelho fica fixo no alto da tela com o tempo gravado e o botão "Parar", como a luz de "no ar" na porta de um estúdio. Trancar o cofre também encerra a gravação.
+- **O áudio é apagado por padrão.** Ao parar, o som vai embora e fica só o registro de que a reunião aconteceu. Se você ligar "Guardar o áudio no cofre", ele fica cifrado no cofre e se apaga sozinho depois de 1, 7, 30 ou 90 dias contados do fim da reunião. Uma reunião guardada pode ser salva como WAV em Downloads, depois de um aviso de que essa cópia fica fora do cofre e sem cifra.
+- **Limites.** Uma reunião guarda no máximo 4 horas de som; o resto não é guardado e a janela diz. Se algo falha no meio (o disco, o cofre, o microfone desconectado), o selo mostra na hora e a mensagem fica no fim da reunião. Uma gravação interrompida (o app fechou no meio) é encerrada quando você abre a janela "Reunião" de novo, com o som que já estava guardado.
+
+A ideia de gravar reuniões no próprio computador, com o som do microfone e do sistema separados, vem do Meetily (MIT) e do OpenWhispr (MIT); nenhum código deles foi usado. No Mac, o som do computador precisa do macOS 14.6 ou mais novo, e o sistema pede a permissão uma vez. No Linux, ele vem do PulseAudio ou do PipeWire (com pipewire-pulse).
+
+### Adicionado
+
+- `crates/qn-store`: migração 21 com as tabelas `meetings` (início, fim, taxa, fontes, consentimento em JSON, `keep`, `delete_after`) e `meeting_sound` (pedaços de PCM 16 bits por fonte e número, apagados em cascata com a reunião). `MeetingRow`, `meeting_begin`, `meeting_sound_put` (só grava se a reunião existe e guarda o som), `meeting_end` (empurra o prazo pelo tempo da reunião), `meetings`, `meeting`, `meeting_sound_next` (lê um pedaço por vez, em `Zeroizing`), `meeting_delete` e `meetings_tidy` (numa transação: apaga o som vencido e encerra reuniões que ficaram abertas, com o fim calculado pelo som guardado).
+- `crates/qn-core/src/meeting.rs` (novo): `Meeting`, constantes (`MEETING_RATE` 16 kHz, `MAX_MEETING_SECONDS` 4 h, `MAX_KEEP_DAYS` 90, `MAX_CONSENT_BYTES`), e no `Workspace` `meeting_begin` (confere o JSON do consentimento e os dias), `meeting_sound_put` (converte para i16 num buffer que se apaga), `meeting_end`, `meetings`, `meeting`, `meeting_delete`, `meetings_tidy` e `meeting_wav_into` (WAV escrito à mão, um canal por fonte gravada, lido pedaço por pedaço em blocos de 4096 quadros e completado com silêncio onde um canal é mais curto).
+- `apps/desktop/src-tauri/src/meeting.rs` (novo): `Recording`, `MeetingNow`, `MeetingStatus`, `MeetingStart`, `Consent`; `meeting_status`, `meeting_explained`, `meeting_start` (recusa sem a explicação lida, com outra reunião ou um ditado em curso, e com o som do computador não confirmado; se uma fonte não abre, a reunião é apagada), `meeting_stop` e `meeting_end_under` (encerra com a trava do ditado segura, que trancar o cofre também usa), `meetings`, `meeting_delete` (para a gravação se for ela) e `meeting_save_wav`. Um trabalhador por fonte (`reuniao-microfone`, `reuniao-sistema`) reamostra para 16 kHz e guarda pedaços de 5 s; o buffer de cada pedaço é apagado depois de guardado. Uma falha ao guardar, ou o limite de 4 h (`meeting_too_long`), aparece no aviso na hora, não só no fim. Comandos `meeting_status`, `meeting_explained`, `meeting_start`, `meeting_stop`, `meeting_list`, `meeting_delete` e `meeting_save_wav`.
+- `apps/desktop/src-tauri/src/mic.rs`: `SystemSound` grava o som do computador pelo cpal: no Windows pelo loopback do WASAPI e no Mac pelo "process tap" do CoreAudio (na saída padrão), no Linux pelo monitor da saída padrão do PulseAudio. `open_on_thread`, `start_on` e `build` são divididos entre o microfone e o som do computador.
+- Pacotes novos no Linux (aprovados): o recurso `pulseaudio` do cpal traz `pulseaudio` 0.3.2 e `enum-primitive-derive` 0.3.0, ambos MIT. `Info.plist` ganha `NSAudioCaptureUsageDescription`.
+- `apps/desktop/src`: `MeetingDialog` (explicação, início, gravação em curso, lista com salvar e apagar), `MeetingBanner` e `useMeetingNow` (lê a reunião a cada 2 s só enquanto grava), botão "Reunião" na barra lateral, ícone `groups`. Frases e avisos novos nos quatro idiomas.
+- Testes: `crates/qn-store/tests/store.rs`, `crates/qn-core/tests/meeting.rs`, `apps/desktop/src-tauri/tests/meeting.rs` (explicação exigida, som descartado, WAV de dois canais, reunião longa em pedaços, reunião e ditado exclusivos, cofre trancado encerra e guarda, fonte quebrada não deixa nada, apagar a reunião em curso) e `MeetingDialog.test.tsx`.
+
+### Mudado
+
+- No Linux, com o recurso `pulseaudio` ligado, o cpal passa a preferir o PulseAudio (ou o PipeWire pelo pipewire-pulse) também para o microfone do ditado, em vez do ALSA direto.
+- `voice.rs`: o ditado recusa começar durante uma reunião (`meeting_in_use`). Os microfones de teste passaram para `tests/common`, usados pelos testes de voz e de reunião.
+- Limpeza das reuniões: uma vez por minuto, uma tarefa em segundo plano (`reunioes-limpeza`) apaga o som vencido mesmo com a janela fechada; o desbloqueio do cofre também limpa antes de abrir, para o som que venceu com o app fechado; a lista e o "salvar WAV" limpam antes de ler, então um som vencido nunca é exportado; a hora é lida só depois de pegar as travas, para valer o prazo que venceu durante a espera. Se o sistema recusar a tarefa, o próximo desbloqueio tenta de novo. Uma reunião que ficou aberta conta os dias a partir do fim calculado, e a reunião em curso nunca entra na limpeza.
+- `backend.rs`: trancar o cofre encerra a reunião com a trava do ditado segura até o cofre fechar, então nenhuma reunião começa no meio do trancamento. `save_titled_with` escreve o arquivo por uma função, e `save_titled` usa ela.
+
 ## [v0.10.12] - 2026-12-16
 
 ### Em linguagem simples

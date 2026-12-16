@@ -59,6 +59,14 @@ serde.workspace = true
 zeroize.workspace = true
 serde_json.workspace = true
 
+
+# O som do sistema nas reuniões, no Linux (fase 20, entrega 5): o cpal fala
+# com o PulseAudio (e com o PipeWire pelo pipewire-pulse) e grava o "monitor"
+# da saída padrão. Traz pulseaudio 0.3.2 e enum-primitive-derive 0.3.0, MIT,
+# Rust puro, aprovados pelo dono do projeto em 16/12. No Windows (WASAPI) e no
+# macOS 14.6+ (CoreAudio) o cpal já grava a saída sem nada a mais.
+[target.'cfg(target_os = "linux")'.dependencies]
+cpal = { version = "=0.18.2", optional = true, features = ["pulseaudio"] }
 [dev-dependencies]
 # Reads the .docx the thesis export writes, to look inside it.
 qn-ooxml = { path = "../../../crates/qn-ooxml" }

@@ -11,6 +11,16 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.10.13: record a meeting
+
+- **Record a meeting.** A new button in the sidebar, "Meeting", records the microphone and, if you want, the computer's sound (what the others say in the call), each on its own channel, like the two tracks of a studio recorder. Live transcription, with who said what, arrives in the next version.
+- **Consent first.** The first time, the window explains that recording other people requires, in many places, that they know and agree (GDPR, LGPD and local laws), and it lets you record only after you have read it. The computer's sound asks for a new confirmation for each meeting: "I told the people and they agree". What was agreed is recorded with the meeting.
+- **A notice that never goes away.** While recording, a red badge stays fixed at the top of the screen with the time recorded and a "Stop" button, like the "on air" light over a studio door. Locking the vault also ends the recording.
+- **Audio is erased by default.** When you stop, the sound is gone and only the record that the meeting happened stays. If you turn on "Keep the audio in the vault", it is encrypted in the vault and erases itself 1, 7, 30 or 90 days after the meeting ends. A kept meeting can be saved as a WAV file in Downloads, after a warning that this copy is outside the vault and unencrypted.
+- **Limits.** A meeting keeps at most 4 hours of sound; the rest is not kept and the window says so. If something fails midway (the disk, the vault), the badge shows it at once. A recording cut short (the app closed in the middle) is ended when you open the "Meeting" window again, with the sound already kept.
+
+The idea of recording meetings on your own computer, with the microphone and system sound apart, comes from Meetily (MIT) and OpenWhispr (MIT); none of their code is used. On a Mac, the computer's sound needs macOS 14.6 or newer, and the system asks for permission once. On Linux, it comes from PulseAudio or PipeWire (with pipewire-pulse), which the app now prefers for the microphone too.
+
 ### v0.10.12: dictate from anywhere on the computer
 
 - **Dictate from anywhere on the computer.** The "Voice" window has a dictation shortcut, off at first (Ctrl+Shift+Space, or ⌘⇧Space on a Mac, and you can change the keys). Press once, speak, and press again to finish, like the button on a walkie-talkie. With Quark Notes in focus, what you said becomes a new note, with the date and time in its title, and it opens by itself. In another app (mail, browser, text editor), the text goes to the clipboard and a system notice says to paste it with Ctrl+V (⌘V on a Mac). The app never types into another app: you paste it.

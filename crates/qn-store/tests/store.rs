@@ -1537,3 +1537,211 @@ fn notes_naming_a_phrase_are_found_by_their_text() {
         vec!["g".to_owned()]
     );
 }
+
+/// All of `source`'s kept sound for meeting `id`, read piece by piece.
+fn meeting_sound(s: &Store, id: &str, source: u8) -> Vec<u8> {
+    let (mut out, mut from) = (Vec::new(), 0);
+    while let Some((seq, piece)) = s.meeting_sound_next(id, source, from).unwrap() {
+        out.extend_from_slice(&piece);
+        from = seq + 1;
+    }
+    out
+}
+
+/// A meeting row as the app writes it when a recording starts.
+fn meeting(id: &str, started_at: i64, keep: bool) -> MeetingRow {
+    MeetingRow {
+        id: id.into(),
+        started_at,
+        ended_at: None,
+        rate: 16_000,
+        sources: 0b11,
+        consent: r#"{"explained":true,"system":true}"#.into(),
+        keep,
+        delete_after: None,
+        kept: [0, 0],
+    }
+}
+
+#[test]
+fn a_kept_meeting_keeps_its_sound_in_order_per_source() {
+    let mut s = mem();
+    s.meeting_begin(&meeting("m1", 1_000, true)).unwrap();
+    // Pieces may arrive out of order; they are read back by their number.
+    assert!(s.meeting_sound_put("m1", 0, 2, &[3, 0, 4, 0]).unwrap());
+    assert!(s.meeting_sound_put("m1", 0, 0, &[1, 0, 2, 0]).unwrap());
+    assert!(s.meeting_sound_put("m1", 1, 0, &[9, 0]).unwrap());
+    assert_eq!(meeting_sound(&s, "m1", 0), vec![1, 0, 2, 0, 3, 0, 4, 0]);
+    assert_eq!(meeting_sound(&s, "m1", 1), vec![9, 0]);
+    // A missing number is skipped over, not a stop.
+    assert_eq!(
+        s.meeting_sound_next("m1", 0, 1).unwrap().map(|(n, _)| n),
+        Some(2)
+    );
+    assert!(
+        s.meeting_sound_next("m1", 0, 3).unwrap().is_none(),
+        "after the last"
+    );
+    let m = s.meeting("m1").unwrap().expect("the meeting");
+    assert_eq!(m.kept, [4, 1], "samples per source");
+    assert_eq!(m.ended_at, None, "still recording");
+    assert!(s.meeting_end("m1", 5_000, Some(99_000)).unwrap());
+    let m = s.meeting("m1").unwrap().expect("the meeting");
+    assert_eq!((m.ended_at, m.delete_after), (Some(5_000), Some(99_000)));
+    assert_eq!(
+        m.consent, r#"{"explained":true,"system":true}"#,
+        "consent kept as written"
+    );
+}
+
+#[test]
+fn a_discarded_meeting_keeps_no_sound_and_no_deadline() {
+    let mut s = mem();
+    s.meeting_begin(&meeting("m1", 1_000, false)).unwrap();
+    assert!(
+        !s.meeting_sound_put("m1", 0, 0, &[1, 0]).unwrap(),
+        "nothing kept"
+    );
+    assert!(meeting_sound(&s, "m1", 0).is_empty());
+    assert!(s.meeting_end("m1", 2_000, Some(9_000)).unwrap());
+    let m = s
+        .meeting("m1")
+        .unwrap()
+        .expect("the record of the meeting stays");
+    assert_eq!(
+        (m.ended_at, m.delete_after, m.kept),
+        (Some(2_000), None, [0, 0])
+    );
+}
+
+#[test]
+fn deleting_a_meeting_erases_its_sound_and_refuses_late_pieces() {
+    let mut s = mem();
+    s.meeting_begin(&meeting("m1", 1_000, true)).unwrap();
+    s.meeting_begin(&meeting("m2", 2_000, true)).unwrap();
+    assert!(s.meeting_sound_put("m1", 0, 0, &[1, 0]).unwrap());
+    assert!(s.meeting_sound_put("m2", 0, 0, &[2, 0]).unwrap());
+    assert!(s.meeting_delete("m1").unwrap());
+    assert!(!s.meeting_delete("m1").unwrap(), "already gone");
+    assert!(s.meeting("m1").unwrap().is_none());
+    assert!(
+        meeting_sound(&s, "m1", 0).is_empty(),
+        "its sound went with it"
+    );
+    assert!(
+        !s.meeting_sound_put("m1", 0, 1, &[3, 0]).unwrap(),
+        "a late piece is dropped"
+    );
+    assert!(!s.meeting_end("m1", 3_000, None).unwrap());
+    let ids: Vec<_> = s.meetings().unwrap().into_iter().map(|m| m.id).collect();
+    assert_eq!(ids, ["m2"], "the other meeting is untouched");
+}
+
+#[test]
+fn meetings_are_listed_newest_first() {
+    let mut s = mem();
+    s.meeting_begin(&meeting("old", 1_000, false)).unwrap();
+    s.meeting_begin(&meeting("new", 3_000, false)).unwrap();
+    s.meeting_begin(&meeting("mid", 2_000, false)).unwrap();
+    let ids: Vec<_> = s.meetings().unwrap().into_iter().map(|m| m.id).collect();
+    assert_eq!(ids, ["new", "mid", "old"]);
+}
+
+#[test]
+fn tidying_erases_expired_sound_and_closes_meetings_left_open() {
+    let mut s = mem();
+    // Kept until 10 s: its time runs out at the tidy below.
+    s.meeting_begin(&meeting("expired", 1_000, true)).unwrap();
+    assert!(s.meeting_sound_put("expired", 0, 0, &[1, 0]).unwrap());
+    assert!(s.meeting_end("expired", 2_000, Some(10_000)).unwrap());
+    // Kept until later: stays.
+    s.meeting_begin(&meeting("later", 1_500, true)).unwrap();
+    assert!(s.meeting_sound_put("later", 0, 0, &[1, 0]).unwrap());
+    assert!(s.meeting_end("later", 2_500, Some(50_000)).unwrap());
+    // Left open by an app that stopped: 32,000 samples of the mic and
+    // 16,000 of the system at 16 kHz, so it ends 2 s after it started.
+    s.meeting_begin(&meeting("crashed", 3_000, true)).unwrap();
+    assert!(
+        s.meeting_sound_put("crashed", 0, 0, &vec![0; 64_000])
+            .unwrap()
+    );
+    assert!(
+        s.meeting_sound_put("crashed", 1, 0, &vec![0; 32_000])
+            .unwrap()
+    );
+    // Being recorded right now: stays open.
+    s.meeting_begin(&meeting("live", 4_000, true)).unwrap();
+
+    assert_eq!(s.meetings_tidy(10_000, Some("live")).unwrap(), 1);
+
+    let e = s.meeting("expired").unwrap().expect("the record stays");
+    assert!(!e.keep, "its sound is no longer kept");
+    assert_eq!(
+        (e.delete_after, e.kept),
+        (Some(10_000), [0, 0]),
+        "deadline kept as the record"
+    );
+    assert!(meeting_sound(&s, "expired", 0).is_empty());
+    assert!(
+        !s.meeting_sound_put("expired", 0, 1, &[1, 0]).unwrap(),
+        "nothing more is kept"
+    );
+
+    let l = s.meeting("later").unwrap().expect("kept");
+    assert!(l.keep);
+    assert_eq!(l.kept, [1, 0]);
+
+    let c = s.meeting("crashed").unwrap().expect("closed");
+    assert_eq!(c.ended_at, Some(5_000), "ends with its longest kept sound");
+
+    assert_eq!(s.meeting("live").unwrap().expect("live").ended_at, None);
+    // A second tidy finds nothing new.
+    assert_eq!(s.meetings_tidy(10_000, Some("live")).unwrap(), 0);
+}
+
+#[test]
+fn a_meeting_left_open_counts_its_days_from_its_end_and_the_live_one_is_never_cut() {
+    let mut s = mem();
+    // Kept "one day" (here 10 s) counted from the start until it stops:
+    // its deadline is 11 s. The app stopped after 2 s of sound.
+    s.meeting_begin(&MeetingRow {
+        delete_after: Some(11_000),
+        ..meeting("crashed", 1_000, true)
+    })
+    .unwrap();
+    assert!(
+        s.meeting_sound_put("crashed", 0, 0, &vec![0; 64_000])
+            .unwrap()
+    );
+    // Being recorded, with a deadline already past by the clock below:
+    // what it has so far is not cut while it records.
+    s.meeting_begin(&MeetingRow {
+        delete_after: Some(5_000),
+        ..meeting("live", 2_000, true)
+    })
+    .unwrap();
+    assert!(s.meeting_sound_put("live", 0, 0, &[1, 0]).unwrap());
+
+    // At 12 s the start-counted deadline has passed, but the promised day
+    // runs from the end (3 s), to 13 s: nothing is erased yet.
+    assert_eq!(s.meetings_tidy(12_000, Some("live")).unwrap(), 0);
+    let c = s.meeting("crashed").unwrap().expect("closed");
+    assert_eq!(
+        (c.ended_at, c.delete_after, c.keep),
+        (Some(3_000), Some(13_000), true)
+    );
+    assert_eq!(s.meeting("live").unwrap().expect("live").kept, [1, 0]);
+
+    // At 13 s its day is over.
+    assert_eq!(s.meetings_tidy(13_000, Some("live")).unwrap(), 1);
+    assert!(meeting_sound(&s, "crashed", 0).is_empty());
+    assert_eq!(s.meeting("live").unwrap().expect("live").kept, [1, 0]);
+}
+
+#[test]
+fn a_meeting_left_open_with_no_sound_ends_where_it_began() {
+    let mut s = mem();
+    s.meeting_begin(&meeting("m1", 7_000, false)).unwrap();
+    s.meetings_tidy(8_000, None).unwrap();
+    assert_eq!(s.meeting("m1").unwrap().expect("m1").ended_at, Some(7_000));
+}

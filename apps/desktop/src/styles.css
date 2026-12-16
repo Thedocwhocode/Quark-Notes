@@ -204,6 +204,10 @@ button.qn-mx-cell:hover { background: var(--md-sys-color-surface-container-high)
 .qn-ms-title { flex: 1; min-width: 120px; padding: 0; border: none; background: transparent; color: inherit; font: 600 15px/1.35 inherit; text-align: start; overflow-wrap: anywhere; }
 button.qn-ms-title { cursor: pointer; color: var(--md-sys-color-primary); }
 .qn-ms-title:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 2px; border-radius: 4px; }
+/* The meeting notice's time opens the meetings window: a plain text button
+   whose focus still shows for the keyboard (the reset drops the browser's own ring). */
+button.qn-meeting-open { all: unset; cursor: pointer; font-size: 14px; font-weight: 650; line-height: 1.5; white-space: nowrap; border-radius: 6px; }
+button.qn-meeting-open:focus-visible { outline: 2px solid var(--md-sys-color-on-error-container); outline-offset: 2px; }
 .qn-ms-depth-1 .qn-ms-title { font-size: 16px; }
 .qn-ms-words { flex: none; font-size: 12px; color: var(--md-sys-color-on-surface-variant); }
 /* The part a section plays in the thesis PDF (read-only view), and the thesis details dialog. */

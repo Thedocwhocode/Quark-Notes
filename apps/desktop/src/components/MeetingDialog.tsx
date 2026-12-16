@@ -1,0 +1,287 @@
+// "Reunião" (phase 20, deliverable 5): records a meeting from the microphone
+// and, when chosen and confirmed for that meeting, the computer's sound (what
+// the others say in a call), each on its own channel. The first time, the
+// window explains that recording other people needs their consent. The sound
+// is thrown away at the end unless the person chooses to keep it; kept sound
+// is encrypted in the vault and erases itself after the days chosen.
+// Ideas from Meetily and OpenWhispr (credited in the CHANGELOG); no code.
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Alert, Button, Checkbox, Dialog, Select, Switch } from "../ui";
+import { errorText } from "../lib/api";
+import { useApi } from "../lib/context";
+import { usePolledStatus } from "../lib/polledStatus";
+import { showMessage, useT, type Locale } from "../i18n";
+import type { Meeting, MeetingStatus } from "../lib/types";
+
+/** The choices for how long kept sound stays, in days (cut to the app's maximum). */
+const KEEP_DAYS = [1, 7, 30, 90] as const;
+
+/** `seconds` as a clock: "4:05", or "1:02:09" past an hour. */
+export function clock(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const two = (n: number) => String(n).padStart(2, "0");
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  return h > 0 ? `${h}:${two(m)}:${two(s % 60)}` : `${m}:${two(s % 60)}`;
+}
+
+/** A day and time in the person's language, as the list shows it. */
+function when(ms: number, locale: Locale): string {
+  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(ms));
+}
+
+/** A file name stamp that sorts and has no characters a file system refuses: "2026-12-16 14h30". */
+function stamp(ms: number): string {
+  const d = new Date(ms);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}h${two(d.getMinutes())}`;
+}
+
+/** One meeting in the list, with its buttons to save the kept sound or erase it. */
+function MeetingRow({ meeting, onAct, onSaved }: { meeting: Meeting; onAct: (p: Promise<void>) => void; onSaved: (path: string) => void }) {
+  const api = useApi();
+  const { t, locale } = useT();
+  // Saving leaves the vault: the warning is shown first, and the file is
+  // written only after "Salvar" in it.
+  const [confirming, setConfirming] = useState(false);
+  const recording = meeting.endedAt === null;
+  const length = meeting.endedAt === null ? null : clock((meeting.endedAt - meeting.startedAt) / 1000);
+  const title = when(meeting.startedAt, locale);
+  const sources = meeting.systemSound ? t("meeting:sources_both") : t("meeting:sources_mic");
+  const sound = recording
+    ? t("meeting:row_recording")
+    : meeting.kept && meeting.deleteAfter !== null
+      ? t("meeting:row_kept", { date: when(meeting.deleteAfter, locale) })
+      : t("meeting:row_discarded");
+  const canSave = !recording && meeting.kept && meeting.seconds > 0;
+  const save = () => {
+    setConfirming(false);
+    onAct(
+      api.meetingSaveWav(meeting.id, t("meeting:file_name", { date: stamp(meeting.startedAt) })).then(onSaved),
+    );
+  };
+  return (
+    <div role="group" aria-label={title} style={{ display: "flex", flexDirection: "column", gap: 6, padding: "8px 0", borderBottom: "1px solid var(--md-sys-color-outline-variant)" }}>
+      <div style={{ display: "flex", flexDirection: "row", gap: 8, alignItems: "center" }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <p className="qn-text" style={{ fontWeight: 650 }}>
+            {title}
+            {length && ` · ${length}`}
+          </p>
+          <p className="qn-text qn-muted" style={{ fontSize: 13 }}>
+            {sources} · {sound}
+          </p>
+        </div>
+        {canSave && (
+          <Button variant="outlined" onClick={() => setConfirming(true)}>
+            {t("meeting:save")}
+          </Button>
+        )}
+        <Button tone="error" onClick={() => onAct(api.meetingDelete(meeting.id))}>
+          {t("meeting:delete")}
+        </Button>
+      </div>
+      {confirming && (
+        <Alert severity="warning">
+          <span style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <span>{t("meeting:save_warning")}</span>
+            <span style={{ display: "flex", flexDirection: "row", gap: 8 }}>
+              <Button variant="tonal" onClick={save}>
+                {t("meeting:save_confirm")}
+              </Button>
+              <Button variant="text" onClick={() => setConfirming(false)}>
+                {t("meeting:cancel")}
+              </Button>
+            </span>
+          </span>
+        </Alert>
+      )}
+    </div>
+  );
+}
+
+/** The start form: the computer's sound (confirmed for this meeting) and whether to keep the sound. */
+function StartForm({ status, onStart }: { status: MeetingStatus; onStart: (p: Promise<void>) => void }) {
+  const api = useApi();
+  const { t } = useT();
+  const [system, setSystem] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
+  const [keep, setKeep] = useState(false);
+  const days = KEEP_DAYS.filter((d) => d <= status.maxKeepDays);
+  const [keepDays, setKeepDays] = useState<number>(days.includes(7) ? 7 : days[0] ?? 1);
+  const ready = status.microphone && !status.dictating && (!system || confirmed);
+  const start = () =>
+    onStart(
+      api
+        .meetingStart({ systemSound: system, systemConfirmed: system && confirmed, keepDays: keep ? keepDays : null })
+        .then(() => undefined),
+    );
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      <Switch
+        checked={system}
+        disabled={!status.systemSound}
+        label={t("meeting:system_switch")}
+        onChange={(on) => {
+          setSystem(on);
+          // Each meeting is confirmed on its own: turning the sound off and
+          // on again asks again.
+          setConfirmed(false);
+        }}
+      />
+      {!status.systemSound && (
+        <p className="qn-text qn-muted" style={{ fontSize: 13 }}>
+          {t("meeting:system_unavailable")}
+        </p>
+      )}
+      {system && <Checkbox checked={confirmed} label={t("meeting:system_confirm")} onChange={setConfirmed} />}
+      <Switch checked={keep} label={t("meeting:keep_switch")} onChange={setKeep} />
+      {keep && (
+        <Select<string>
+          label={t("meeting:keep_days_label")}
+          value={String(keepDays)}
+          style={{ maxWidth: 260 }}
+          options={days.map((d) => ({ value: String(d), label: t("meeting:keep_days", { count: d }) }))}
+          onChange={(d) => setKeepDays(Number(d))}
+        />
+      )}
+      <p className="qn-text qn-muted" style={{ fontSize: 13 }}>
+        {keep ? t("meeting:keep_hint", { count: keepDays }) : t("meeting:discard_hint")}
+      </p>
+      {!status.microphone && <Alert severity="info">{t("meeting:no_mic")}</Alert>}
+      {status.dictating && <Alert severity="info">{t("meeting:dictating")}</Alert>}
+      <div>
+        <Button variant="filled" disabled={!ready} onClick={start}>
+          {t("meeting:start")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * "Reunião": the first-use explanation, then the start form or, while one
+ * is being recorded, its time and the button to stop it; below, the
+ * meetings on this device. `onChanged` runs after a start, stop or erase,
+ * so the notice on screen follows.
+ */
+export function MeetingDialog({ open, onClose, onChanged }: { open: boolean; onClose: () => void; onChanged: () => void }) {
+  const api = useApi();
+  const { t, locale } = useT();
+  const { status, statusError, actionError, act } = usePolledStatus<MeetingStatus>(open, () => api.meetingStatus());
+  const [meetings, setMeetings] = useState<Meeting[] | null>(null);
+  const [saved, setSaved] = useState<string | null>(null);
+  // Kept apart from the buttons' errors: a list read that worked clears it,
+  // so an older read's failure never stays beside a newer list.
+  const [listError, setListError] = useState<string | null>(null);
+  const recording = status?.recording ?? null;
+  // The list is read when the window opens and when a meeting starts or
+  // stops, not every second: it only changes through this window or the lock.
+  const recordingId = recording?.id ?? null;
+  // Each read of the list gets a number, and a list is shown only when no
+  // newer read was shown already: a slow older answer never overwrites a
+  // newer list, and a newer read that failed still lets an older one show
+  // (like tickets at a counter: a ticket called after a later one is void).
+  const listAsked = useRef(0);
+  const listShown = useRef(0);
+  /** Reads the list; `onError` runs only when nothing newer was shown. */
+  const readList = useCallback(
+    (onError: (e: unknown) => void) => {
+      const id = ++listAsked.current;
+      return api.meetingList().then(
+        (list) => {
+          if (id <= listShown.current) return;
+          listShown.current = id;
+          setMeetings(list);
+          setListError(null);
+        },
+        (e) => {
+          if (id > listShown.current) onError(e);
+        },
+      );
+    },
+    [api],
+  );
+  useEffect(() => {
+    if (open) void readList((e) => setListError(errorText(e)));
+  }, [open, recordingId, readList]);
+  useEffect(() => {
+    if (!open) return;
+    const asked = listAsked;
+    const shown = listShown;
+    // Closing the window voids every read still on its way. A meeting that
+    // starts or stops with the window open voids nothing: the older read
+    // still shows if the newer one fails.
+    return () => {
+      shown.current = asked.current;
+      setListError(null);
+    };
+  }, [open]);
+  /** Runs a button's call, then reads the list again and tells the notice. */
+  const change = (p: Promise<void>) =>
+    void act(p).then(() => {
+      onChanged();
+      return readList(() => undefined);
+    });
+  const error = actionError ?? listError ?? statusError;
+  return (
+    <Dialog open={open} onClose={onClose} size="sm" title={t("meeting:title")} actions={<Button onClick={onClose}>{t("meeting:close")}</Button>}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 16, paddingTop: 8 }}>
+        {status && !status.explained && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            <p className="qn-text" style={{ fontSize: 14, fontWeight: 650 }}>
+              {t("meeting:explain_title")}
+            </p>
+            <p className="qn-text" style={{ fontSize: 14 }}>
+              {t("meeting:explain_consent")}
+            </p>
+            <p className="qn-text" style={{ fontSize: 14 }}>
+              {t("meeting:explain_sound")}
+            </p>
+            <div>
+              <Button variant="filled" onClick={() => change(api.meetingExplained())}>{t("meeting:explain_ok")}</Button>
+            </div>
+          </div>
+        )}
+        {status?.explained && (
+          <p className="qn-text qn-muted" style={{ fontSize: 14 }}>
+            {t("meeting:intro")}
+          </p>
+        )}
+        {status?.explained && recording && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <p className="qn-text" style={{ fontSize: 14 }}>
+              {recording.systemSound
+                ? t("meeting:recording_both", { time: when(recording.startedAt, locale) })
+                : t("meeting:recording_mic", { time: when(recording.startedAt, locale) })}
+            </p>
+            {recording.trouble && <Alert severity="warning">{showMessage(recording.trouble, locale)}</Alert>}
+            <div>
+              <Button tone="error" onClick={() => change(api.meetingStop().then(() => undefined))}>
+                {t("meeting:stop")}
+              </Button>
+            </div>
+          </div>
+        )}
+        {status?.explained && !recording && <StartForm status={status} onStart={change} />}
+        {saved && <Alert severity="success">{t("meeting:saved", { path: saved })}</Alert>}
+        {error && <Alert severity="error">{error}</Alert>}
+        {status?.explained && meetings && (
+          <div style={{ display: "flex", flexDirection: "column" }}>
+            <p className="qn-text" style={{ fontSize: 14, fontWeight: 650 }}>
+              {t("meeting:list_title")}
+            </p>
+            {meetings.length === 0 && (
+              <p className="qn-text qn-muted" style={{ fontSize: 13 }}>
+                {t("meeting:list_empty")}
+              </p>
+            )}
+            {meetings.map((m) => (
+              <MeetingRow key={m.id} meeting={m} onAct={change} onSaved={setSaved} />
+            ))}
+          </div>
+        )}
+      </div>
+    </Dialog>
+  );
+}

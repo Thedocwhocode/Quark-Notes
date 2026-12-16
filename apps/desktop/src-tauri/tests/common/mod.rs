@@ -16,6 +16,8 @@ use qn_core::{KdfParams, PdfAdded};
 use qn_engine_client::EngineClient;
 use quark_notes_desktop::ask::BoardShape;
 use quark_notes_desktop::backend::{Backend, engine_path};
+use quark_notes_desktop::msg::Msg;
+use quark_notes_desktop::voice::{Capture, Microphone};
 
 /// The vault password of every test.
 pub const PW: &str = "pão de queijo às três da tarde";
@@ -253,4 +255,75 @@ pub fn lookup_failures() -> [(LookupProblem, &'static str); 4] {
         (LookupProblem::Busy, "reference_lookup_busy"),
         (LookupProblem::Unreadable, "reference_lookup_unreadable"),
     ]
+}
+
+/// `seconds` of a 440 Hz tone at `rate`, as someone talking.
+pub fn tone(seconds: f32, rate: u32) -> Vec<f32> {
+    let n = (seconds * rate as f32) as usize;
+    (0..n)
+        .map(|i| 0.3 * (2.0 * std::f32::consts::PI * 440.0 * i as f32 / rate as f32).sin())
+        .collect()
+}
+
+/// The sample rate of the recorded "microphones" of the voice and meeting tests.
+pub const RATE: u32 = 48_000;
+
+/// Plays a fixed recording into the belt, in 10 ms blocks, as a sound card
+/// would. The belt stays open until the capture is dropped.
+pub struct RecordedMic(pub Vec<f32>);
+
+/// A device that plays its recording and then reports an error, as a
+/// microphone pulled out mid-meeting.
+pub struct FailingMic(pub Vec<f32>);
+
+/// The capture both test devices hand back: it keeps the belt open and
+/// reports `fault`, if any, as the device's trouble.
+struct RecordedCapture {
+    _belt: Sender<Vec<f32>>,
+    fault: Option<Msg>,
+}
+
+impl Capture for RecordedCapture {
+    fn rate(&self) -> u32 {
+        RATE
+    }
+
+    fn trouble(&self) -> Option<Msg> {
+        self.fault.clone()
+    }
+}
+
+/// Sends `sound` into the belt in 10 ms blocks and returns the capture
+/// that keeps it open, reporting `fault` as its trouble.
+fn play(
+    sound: &[f32],
+    belt: Sender<Vec<f32>>,
+    fault: Option<Msg>,
+) -> Result<Box<dyn Capture>, Msg> {
+    for block in sound.chunks(RATE as usize / 100) {
+        belt.send(block.to_vec()).map_err(Msg::internal)?;
+    }
+    Ok(Box::new(RecordedCapture { _belt: belt, fault }))
+}
+
+impl Microphone for RecordedMic {
+    fn open(&self, belt: Sender<Vec<f32>>) -> Result<Box<dyn Capture>, Msg> {
+        play(&self.0, belt, None)
+    }
+}
+
+impl Microphone for FailingMic {
+    fn open(&self, belt: Sender<Vec<f32>>) -> Result<Box<dyn Capture>, Msg> {
+        let fault = Msg::new("system_sound_stream_failed").with("detail", "device unplugged");
+        play(&self.0, belt, Some(fault))
+    }
+}
+
+/// A microphone that never opens, as when the computer has none.
+pub struct BrokenMic;
+
+impl Microphone for BrokenMic {
+    fn open(&self, _: Sender<Vec<f32>>) -> Result<Box<dyn Capture>, Msg> {
+        Err(Msg::new("mic_none"))
+    }
 }

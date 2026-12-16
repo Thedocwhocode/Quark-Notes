@@ -3,6 +3,8 @@
 <plist version="1.0">
 <dict>
   <key>NSMicrophoneUsageDescription</key>
-  <string>O Quark Notes usa o microfone só enquanto você dita uma nota. O som é transcrito neste computador e não é gravado nem enviado.</string>
+  <string>O Quark Notes usa o microfone enquanto você dita uma nota ou grava uma reunião. O som fica neste computador e nunca é enviado; numa reunião, ele só é guardado, cifrado, se você escolher.</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>O Quark Notes grava o som do computador só numa reunião em que você confirmou isso. O som fica neste computador e nunca é enviado; ele só é guardado, cifrado, se você escolher.</string>
 </dict>
 </plist>

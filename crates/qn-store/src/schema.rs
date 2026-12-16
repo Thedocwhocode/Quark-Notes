@@ -380,6 +380,29 @@ const MIGRATIONS: &[&str] = &[
         vec BLOB NOT NULL,
         PRIMARY KEY (attachment_id, model, page)
     )",
+    // 21: the meetings recorded on this device (phase 20, deliverable 5).
+    // A meeting keeps who agreed to what (`consent`, JSON) and, only when
+    // the person chose to keep it, its sound in pieces, one row per piece
+    // and source (0 the microphone, 1 the system's sound), 16-bit samples
+    // at `rate`. `delete_after` is when the kept sound goes by itself.
+    // Nothing here is synced: the sound stays on the device that heard it.
+    "CREATE TABLE meetings (
+        id TEXT PRIMARY KEY,
+        started_at INTEGER NOT NULL,
+        ended_at INTEGER,
+        rate INTEGER NOT NULL,
+        sources INTEGER NOT NULL,
+        consent TEXT NOT NULL,
+        keep INTEGER NOT NULL,
+        delete_after INTEGER
+    );
+    CREATE TABLE meeting_sound (
+        meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+        source INTEGER NOT NULL,
+        seq INTEGER NOT NULL,
+        pcm BLOB NOT NULL,
+        PRIMARY KEY (meeting_id, source, seq)
+    )",
 ];
 
 /// Runs the migrations this database has not had yet, each with its version bump in one

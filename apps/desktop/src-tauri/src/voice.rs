@@ -37,6 +37,12 @@ const PROMPT_CHARS: usize = 200;
 pub trait Capture: Send {
     /// Samples per second of the blocks it sends.
     fn rate(&self) -> u32;
+
+    /// The first error the device reported while capturing, if any: the
+    /// sound may have stopped coming. None by default.
+    fn trouble(&self) -> Option<Msg> {
+        None
+    }
 }
 
 /// Where sound comes from: the real microphone, or a recording in tests.
@@ -73,6 +79,9 @@ pub(crate) struct Settings {
     /// The keys of the shortcut as the person chose them, such as
     /// "CommandOrControl+Shift+Space"; none means the default.
     pub(crate) shortcut_keys: Option<String>,
+    /// The explanation about recording other people's voices was shown
+    /// before the first meeting (phase 20, deliverable 5).
+    pub(crate) meetings_explained: bool,
 }
 
 /// Who started a dictation, and so who may stop it: the microphone button
@@ -101,9 +110,14 @@ pub struct VoiceState {
     generation: u64,
     pub(crate) dictation: Option<Dictation>,
     notifier: Option<VoiceNotifier>,
-    microphone: Option<Arc<dyn Microphone>>,
+    pub(crate) microphone: Option<Arc<dyn Microphone>>,
     /// The shortcut's own part (see `shortcut.rs`).
     pub(crate) shortcut: crate::shortcut::ShortcutState,
+    /// The meeting being recorded (see `meeting.rs`). It takes the
+    /// microphone, so it and dictation refuse each other.
+    pub(crate) meeting: Option<crate::meeting::Recording>,
+    /// The computer's sound, for meetings.
+    pub(crate) system_sound: Option<Arc<dyn Microphone>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -446,6 +460,9 @@ impl Backend {
     ) -> CmdResult<()> {
         if st.dictation.is_some() {
             return Err(Msg::new("dictation_in_use"));
+        }
+        if st.meeting.is_some() {
+            return Err(Msg::new("meeting_in_use"));
         }
         // A press that came just before the shortcut was turned off opens
         // nothing: checked here, under the same lock the switch takes.
