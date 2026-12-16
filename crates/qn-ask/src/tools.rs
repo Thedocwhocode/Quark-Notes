@@ -271,11 +271,20 @@ fn fenced_body(text: &str) -> Option<std::ops::Range<usize>> {
     let first = text[..first_end].trim();
     let mark = first.chars().next().filter(|c| matches!(c, '`' | '~'))?;
     let n = first.chars().take_while(|&c| c == mark).count();
-    let lang = first[n * mark.len_utf8()..].trim().to_ascii_lowercase();
+    let lang = first[n * mark.len_utf8()..].trim();
     let last = text[last_start..].trim();
     let closes = last.chars().count() >= n && last.chars().all(|c| c == mark);
-    (n >= 3 && closes && matches!(lang.as_str(), "" | "markdown" | "md" | "text"))
-        .then_some(first_end + 1..last_start)
+    (n >= 3 && closes && plain_fence(lang)).then_some(first_end + 1..last_start)
+}
+
+/// Whether a fence's language tag (already trimmed) names no programming
+/// language: none, Markdown or plain text, in any letter case. It compares
+/// the slice in place, so the opening line, which may carry meeting or note
+/// text, is never copied into a buffer that nobody wipes.
+fn plain_fence(lang: &str) -> bool {
+    ["", "markdown", "md", "text"]
+        .iter()
+        .any(|k| lang.eq_ignore_ascii_case(k))
 }
 
 /// `text` without the blanks at its ends, in place (it only shrinks).
@@ -297,8 +306,8 @@ fn unwrap_open(text: &str) -> String {
         return text.to_owned();
     };
     let n = first.chars().take_while(|&c| c == mark).count();
-    let lang = first[n * mark.len_utf8()..].trim().to_ascii_lowercase();
-    if n < 3 || !matches!(lang.as_str(), "" | "markdown" | "md" | "text") {
+    let lang = first[n * mark.len_utf8()..].trim();
+    if n < 3 || !plain_fence(lang) {
         return text.to_owned();
     }
     let closed = rest.lines().any(|l| {
@@ -550,6 +559,11 @@ mod tests {
         assert_eq!(clean("````\nx\n```"), "````\nx\n```");
         // A lone "\r" inside a line stays.
         assert_eq!(clean("~~~text\na\rb\n~~~"), "a\rb");
+        // The language tag is read in any letter case, a code one stays.
+        assert_eq!(clean("```MarkDown\nx\n```"), "x");
+        assert_eq!(clean("``` Text \nx\n```"), "x");
+        assert_eq!(clean("```Python\nx\n```"), "```Python\nx\n```");
+        assert_eq!(unwrap_open("```MD\nx"), "x");
         // Unclosed thinking drops the rest; nothing at all is empty.
         assert_eq!(clean("Resposta\n<think>sem fim"), "Resposta");
         assert_eq!(clean(" \n\t "), "");

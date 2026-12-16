@@ -11,7 +11,7 @@
 // write the minutes (summary, decisions, tasks with the moment each was
 // said) into a new note; the transcript never goes to the cloud.
 // Ideas from Meetily and OpenWhispr (credited in the CHANGELOG); no code.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 import { Alert, Button, Checkbox, Dialog, Select, Switch } from "../ui";
 import { errorText } from "../lib/api";
 import { isCancelled, useModelJob } from "../lib/modelJob";
@@ -20,6 +20,7 @@ import { usePolledStatus } from "../lib/polledStatus";
 import { showMessage, useT, type Locale } from "../i18n";
 import type { Meeting, MeetingStatus, NoteSummary } from "../lib/types";
 import { clock } from "../lib/clock";
+import { useAlive } from "../lib/alive";
 import { MeetingTranscriptView } from "./MeetingTranscript";
 
 /** The choices for how long kept sound stays, in days (cut to the app's maximum). */
@@ -42,11 +43,17 @@ function stamp(ms: number): string {
  * "Resumir numa nota" for one meeting: the local model writes its minutes
  * into a new note, handed to `onNoteMade`; "Parar" stops it. A note made as
  * the stop came in is still handed over, and so is one made after the row
- * or the window closed (the owner of `onNoteMade` outlives them): a note
- * that exists is never made unseen. Only the row's own state waits for the
- * row to be on screen.
+ * or the window closed: a note that exists is never made unseen. Each part
+ * waits for its own owner to be on screen: the row's state for the row,
+ * the hand-over for `owner` (the window's holder, there while the window is
+ * closed and gone only with the whole page).
  */
-function useMinutes(meeting: Meeting, title: string, onNoteMade: (made: NoteSummary) => void) {
+function useMinutes(
+  meeting: Meeting,
+  title: string,
+  onNoteMade: (made: NoteSummary) => void,
+  owner: MutableRefObject<boolean>,
+) {
   const api = useApi();
   const { t, locale } = useT();
   const job = useModelJob(api);
@@ -59,7 +66,7 @@ function useMinutes(meeting: Meeting, title: string, onNoteMade: (made: NoteSumm
     try {
       const made = await api.meetingSummarize(meeting.id, t("meeting:minutes_title", { date: title }), locale, tag);
       job.end();
-      onNoteMade(made);
+      if (owner.current) onNoteMade(made);
     } catch (e) {
       // A stop on purpose is no error to report.
       if (job.end() && !job.stopped.current && !isCancelled(e)) setError(errorText(e));
@@ -76,11 +83,14 @@ function MeetingRow({
   onAct,
   onSaved,
   onNoteMade,
+  owner,
 }: {
   meeting: Meeting;
   onAct: (p: Promise<void>) => void;
   onSaved: (path: string) => void;
   onNoteMade: (made: NoteSummary) => void;
+  /** Whether the window's holder is still there, to hand a note to (see [`useMinutes`]). */
+  owner: MutableRefObject<boolean>;
 }) {
   const api = useApi();
   const { t, locale } = useT();
@@ -101,7 +111,7 @@ function MeetingRow({
   // shows its own above the list.
   const [reading, setReading] = useState(false);
   const canRead = !recording && meeting.lines > 0;
-  const minutes = useMinutes(meeting, title, onNoteMade);
+  const minutes = useMinutes(meeting, title, onNoteMade, owner);
   const save = () => {
     setConfirming(false);
     onAct(
@@ -267,6 +277,9 @@ export function MeetingDialog({
 }) {
   const api = useApi();
   const { t, locale } = useT();
+  // This component stays while the window is closed (only the dialog's
+  // content goes), so it is the owner a finished summary reports to.
+  const owner = useAlive();
   const { status, statusError, actionError, act } = usePolledStatus<MeetingStatus>(open, () => api.meetingStatus());
   const [meetings, setMeetings] = useState<Meeting[] | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
@@ -379,7 +392,7 @@ export function MeetingDialog({
               </p>
             )}
             {meetings.map((m) => (
-              <MeetingRow key={m.id} meeting={m} onAct={change} onSaved={setSaved} onNoteMade={onNoteMade} />
+              <MeetingRow key={m.id} meeting={m} onAct={change} onSaved={setSaved} onNoteMade={onNoteMade} owner={owner} />
             ))}
           </div>
         )}

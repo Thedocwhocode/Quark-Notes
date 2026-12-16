@@ -70,12 +70,21 @@ function show(
   onNoteMade: (made: NoteSummary) => void = () => {},
 ) {
   const api = { meetingStatus: () => Promise.resolve(status), meetingList: vi.fn().mockResolvedValue(list), ...extra } as unknown as Api;
-  render(
+  /** The window as the workspace holds it: always there, open or not. */
+  const page = (open: boolean) => (
     <ApiContext.Provider value={api}>
-      <MeetingDialog open onClose={() => {}} onChanged={onChanged} onNoteMade={onNoteMade} />
-    </ApiContext.Provider>,
+      <MeetingDialog open={open} onClose={() => {}} onChanged={onChanged} onNoteMade={onNoteMade} />
+    </ApiContext.Provider>
   );
-  return api;
+  const { rerender } = render(page(true));
+  /** Closes the window the way the workspace does, to the end of its closing animation. */
+  const close = () => {
+    rerender(page(false));
+    const dialog = document.querySelector("md-dialog");
+    if (!dialog) throw new Error("the meeting window is not on the page");
+    fireEvent(dialog, new Event("closed"));
+  };
+  return Object.assign(api, { close });
 }
 
 const startButton = () => screen.findByShadowRole("button", { name: t("meeting:start") });
@@ -468,10 +477,10 @@ describe("meeting minutes", () => {
     const meetingSummarize = vi.fn().mockReturnValue(new Promise<NoteSummary>((done, fail) => (settle = { done, fail })));
     const askCancel = vi.fn().mockResolvedValue(undefined);
     const onNoteMade = vi.fn();
-    show(ready, [transcribedMeeting], { meetingSummarize, askCancel }, () => {}, onNoteMade);
+    const { close } = show(ready, [transcribedMeeting], { meetingSummarize, askCancel }, () => {}, onNoteMade);
     fireEvent.click(await screen.findByShadowRole("button", { name: t("meeting:minutes_make") }));
     await waitFor(() => expect(meetingSummarize).toHaveBeenCalled());
-    return { meetingSummarize, askCancel, onNoteMade, settle: () => settle };
+    return { meetingSummarize, askCancel, onNoteMade, close, settle: () => settle };
   }
 
   it("stops the job it started, and a stop is no error", async () => {
@@ -486,12 +495,21 @@ describe("meeting minutes", () => {
   });
 
   it("hands over a note made after the window closed", async () => {
-    const { meetingSummarize, askCancel, onNoteMade, settle } = await startMinutes();
+    const { meetingSummarize, askCancel, onNoteMade, close, settle } = await startMinutes();
     // The window closes while the note is being written; the note is made all the same.
-    cleanup();
+    close();
+    expect(screen.queryByShadowRole("button", { name: t("meeting:minutes_stop") })).toBeNull();
     expect(askCancel).toHaveBeenCalledWith(meetingSummarize.mock.calls[0][3]);
     await act(async () => settle().done(made));
     expect(onNoteMade).toHaveBeenCalledWith(made);
+  });
+
+  it("hands nothing to a workspace that is gone", async () => {
+    const { onNoteMade, settle } = await startMinutes();
+    // The whole page goes (the vault locked): nobody is left to show the note.
+    cleanup();
+    await act(async () => settle().done(made));
+    expect(onNoteMade).not.toHaveBeenCalled();
   });
 
   it("says why no note was made", async () => {
