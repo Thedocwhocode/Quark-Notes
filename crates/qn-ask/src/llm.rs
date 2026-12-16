@@ -8,6 +8,8 @@
 
 use std::ops::ControlFlow;
 
+use zeroize::Zeroizing;
+
 use crate::Result;
 
 /// How a reply came to its end.
@@ -78,7 +80,10 @@ macro_rules! long_reply_is_whole {
 }
 
 /// Asks for a long reply ([`Llm::complete_long`] with `max_tokens`) and
-/// gathers it, stopping the model as soon as the text passes `cap` bytes.
+/// gathers it, stopping the model as soon as the text would pass `cap`
+/// bytes: the text keeps its first `cap` bytes, cut at a character start.
+/// It is gathered in a buffer sized for `cap` from the start, so it never
+/// moves in memory and a caller that wipes it wipes the only copy.
 /// Returns how the call ended, the text, and whether it was stopped for
 /// the cap (the call then ends in [`crate::AskError::Cancelled`]). Each
 /// caller decides what a reply stopped that way is still good for.
@@ -90,18 +95,21 @@ pub(crate) fn capped_reply(
     cap: usize,
     keep_going: &dyn Fn() -> bool,
 ) -> (Result<Ended>, String, bool) {
-    let mut reply = String::new();
+    let mut reply = String::with_capacity(cap);
     let mut full = false;
     let outcome = llm.complete_long(
         max_tokens,
         system,
         user,
         &mut |piece| {
-            reply.push_str(piece);
-            if reply.len() > cap {
+            let room = cap - reply.len();
+            if piece.len() > room {
+                // Only what fits: the rest would have been cut anyway.
+                reply.push_str(&piece[..piece.floor_char_boundary(room)]);
                 full = true;
                 ControlFlow::Break(())
             } else {
+                reply.push_str(piece);
                 ControlFlow::Continue(())
             }
         },
@@ -110,12 +118,12 @@ pub(crate) fn capped_reply(
     (outcome, reply, full)
 }
 
-/// A draft's reply: [`capped_reply`] cut to `cap` bytes at a character
-/// start, with whether it was cut (by the cap or by the server's token
-/// budget). A reply stopped only for the cap is used as far as it goes; a
-/// stop the caller asked for stays an error. Shared by the text tools and
-/// the meeting minutes, which read a cut reply the same way: its last line
-/// may be half a line.
+/// A draft's reply: [`capped_reply`] (at most `cap` bytes), with whether
+/// it was cut (by the cap or by the server's token budget), in a buffer
+/// that wipes itself. A reply stopped only for the cap is used as far as
+/// it goes; a stop the caller asked for stays an error. Shared by the text
+/// tools and the meeting minutes, which read a cut reply the same way: its
+/// last line may be half a line.
 pub(crate) fn draft_reply(
     llm: &dyn Llm,
     max_tokens: u64,
@@ -123,11 +131,9 @@ pub(crate) fn draft_reply(
     user: &str,
     cap: usize,
     keep_going: &dyn Fn() -> bool,
-) -> Result<(String, bool)> {
-    let (outcome, mut reply, full) = capped_reply(llm, max_tokens, system, user, cap, keep_going);
-    if full {
-        reply.truncate(reply.floor_char_boundary(cap));
-    }
+) -> Result<(Zeroizing<String>, bool)> {
+    let (outcome, reply, full) = capped_reply(llm, max_tokens, system, user, cap, keep_going);
+    let reply = Zeroizing::new(reply);
     match outcome {
         // Cut for length, not stopped: used as far as it goes.
         Err(crate::AskError::Cancelled) if full && keep_going() => Ok((reply, true)),

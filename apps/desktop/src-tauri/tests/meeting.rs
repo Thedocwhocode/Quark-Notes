@@ -838,13 +838,14 @@ fn the_minutes_are_written_by_the_model_on_this_computer_into_a_new_note() {
     b.use_transcriber(Arc::new(CountingTranscriber));
     let (m, _) = transcribed(&b, mic_only(None));
     let t = b.meeting_transcript(&m.id).unwrap();
-    let at = |n: usize| qn_ask::minutes::stamp(t.lines[n].start_ms);
+    // The fixture's two lines start at 0 s and 1 s; the times below are
+    // written out by hand, not made by the app's own formatter.
+    let starts: Vec<u64> = t.lines.iter().map(|l| l.start_ms).collect();
+    assert_eq!(starts, [0, 1000]);
     let cloud = cloud_never_asked(&b);
-    let llm = qn_ask::ScriptedLlm::new(&format!(
-        "SUMMARY [{}] Pauta da reunião\nTASK [{}] Ana envia o relatório\nTASK [59:59] Inventado",
-        at(0),
-        at(1)
-    ));
+    let llm = qn_ask::ScriptedLlm::new(
+        "SUMMARY [00:00] Pauta da reunião\nTASK [00:01] Ana envia o relatório\nTASK [59:59] Inventado",
+    );
     let seen = Arc::clone(&llm.seen);
     b.use_llm(Arc::new(llm));
 
@@ -858,14 +859,11 @@ fn the_minutes_are_written_by_the_model_on_this_computer_into_a_new_note() {
     assert_eq!(made.title, "Reunião de teste");
     let body = b.read_note(&made.id).unwrap().body;
     assert!(
-        body.contains(&format!("## Resumo\n\n- Pauta da reunião ({})\n", at(0))),
+        body.contains("## Resumo\n\n- Pauta da reunião · «00:00»\n"),
         "{body}"
     );
     assert!(
-        body.contains(&format!(
-            "## Tarefas\n\n- [ ] Ana envia o relatório ({})\n",
-            at(1)
-        )),
+        body.contains("## Tarefas\n\n- [ ] Ana envia o relatório · «00:01»\n"),
         "{body}"
     );
     assert!(
@@ -877,10 +875,7 @@ fn the_minutes_are_written_by_the_model_on_this_computer_into_a_new_note() {
     assert!(!body.contains("sem transcrição"), "{body}");
     // The model read each line with its time and the voice's name.
     let (_, user) = seen.lock().unwrap().clone().unwrap();
-    assert!(
-        user.contains(&format!("[{}] Você: palavra1", at(0))),
-        "{user}"
-    );
+    assert!(user.contains("[00:00] Você: palavra1"), "{user}");
     assert_eq!(
         cloud.load(std::sync::atomic::Ordering::Relaxed),
         0,

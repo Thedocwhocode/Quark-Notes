@@ -25,7 +25,7 @@ use std::fmt::Write as _;
 
 use zeroize::Zeroizing;
 
-use crate::translate::{Target, escape_inline};
+use crate::translate::{Target, escape_into};
 use crate::{Llm, Result};
 
 /// The most characters of transcript the model reads in one go: the same
@@ -39,6 +39,12 @@ pub const MAX_PARTS: usize = 20;
 const LINE_CHARS: usize = 1000;
 /// The most characters of a speaker's name put before a line.
 const WHO_CHARS: usize = 80;
+/// The bytes one item of the minutes adds besides its text: the box, the
+/// time (`· «1:02:34»`) and the line end, with room to spare.
+const ITEM_EXTRA: usize = 40;
+/// The bytes of the minutes' fixed words (headings, rule, notes and
+/// footer) in any language, with room to spare.
+const FIXED_BYTES: usize = 2048;
 /// The most points in the summary, over all parts.
 pub const MAX_POINTS: usize = 12;
 /// The most decisions kept.
@@ -145,14 +151,37 @@ impl Minutes {
     /// The minutes as the body of a new note, in the window's language
     /// (`locale`): `title` (already in that language, such as the
     /// meeting's day and time), the summary, the decisions and the tasks,
-    /// each with the time it was said in brackets, then a line saying the
-    /// local model wrote it. Tasks are open checkboxes, so the note's
-    /// "Tarefas da nota" panel turns them into planner tasks in one click.
+    /// each followed by the time it was said, then a line saying the local
+    /// model wrote it. Tasks are open checkboxes, so the note's "Tarefas da
+    /// nota" panel turns them into planner tasks in one click.
+    ///
+    /// The time is written `· «12:34»`: the planner keeps what sits
+    /// between guillemets as words, so a moment of the meeting never
+    /// becomes a clock time or a due date of the task (a date the person
+    /// said, like "amanhã", still does). A guillemet inside an item becomes
+    /// a plain quote, so it cannot pair with the time's.
+    ///
+    /// The text is written into one buffer sized for all of it from the
+    /// start, so it never moves in memory and wipes itself whole.
     pub fn markdown(&self, locale: &str, title: &str) -> Zeroizing<String> {
         let target = Target::parse(locale).unwrap_or(Target::En);
         let words = Words::of(target);
-        let mut out = Zeroizing::new(String::new());
-        let _ = writeln!(out, "# {}", escape_inline(title.trim()));
+        let title = title.trim();
+        // Escaping at most doubles a text; each item adds its mark, its
+        // time and the line end; the fixed words fit in the rest.
+        let items = [&self.points, &self.decisions, &self.tasks];
+        let room = 2 * title.len()
+            + items
+                .iter()
+                .flat_map(|list| list.iter())
+                .map(|item| 2 * item.text.len() + ITEM_EXTRA)
+                .sum::<usize>()
+            + FIXED_BYTES;
+        let mut out = Zeroizing::new(String::with_capacity(room));
+        let room = out.capacity();
+        out.push_str("# ");
+        escape_into(&mut out, title.chars());
+        out.push('\n');
         for (heading, items, boxed) in [
             (words.summary, &self.points, false),
             (words.decisions, &self.decisions, false),
@@ -163,13 +192,13 @@ impl Minutes {
             }
             let _ = write!(out, "\n## {heading}\n\n");
             for item in items {
-                let mark = if boxed { "- [ ] " } else { "- " };
-                let _ = writeln!(
-                    out,
-                    "{mark}{} ({})",
-                    escape_inline(&item.text),
-                    stamp(item.at_ms)
-                );
+                out.push_str(if boxed { "- [ ] " } else { "- " });
+                let plain = item.text.chars().map(|c| match c {
+                    '«' | '»' => '"',
+                    c => c,
+                });
+                escape_into(&mut out, plain);
+                let _ = writeln!(out, " · «{}»", stamp(item.at_ms));
             }
         }
         out.push_str("\n---\n\n");
@@ -180,6 +209,7 @@ impl Minutes {
             let _ = writeln!(out, "*{}*\n", words.gaps);
         }
         let _ = writeln!(out, "*{}*", words.footer);
+        debug_assert_eq!(out.capacity(), room, "the minutes outgrew their buffer");
         out
     }
 }
@@ -202,7 +232,7 @@ impl Words {
                 summary: "Resumo",
                 decisions: "Decisões",
                 tasks: "Tarefas",
-                footer: "Escrito pelo modelo local a partir da transcrição desta reunião. O horário entre parênteses é o momento da reunião em que foi dito.",
+                footer: "Escrito pelo modelo local a partir da transcrição desta reunião. O horário entre « » é o momento da reunião em que foi dito.",
                 gaps: "Partes da reunião ficaram sem transcrição: o que foi dito nelas não está aqui.",
                 cut: |at| format!("A reunião era longa: o modelo leu só até {at}."),
             },
@@ -210,7 +240,7 @@ impl Words {
                 summary: "Summary",
                 decisions: "Decisions",
                 tasks: "Tasks",
-                footer: "Written by the local model from this meeting's transcript. The time in brackets is the moment of the meeting when it was said.",
+                footer: "Written by the local model from this meeting's transcript. The time in « » is the moment of the meeting when it was said.",
                 gaps: "Parts of the meeting were not transcribed: what was said in them is not here.",
                 cut: |at| format!("The meeting was long: the model read only up to {at}."),
             },
@@ -218,7 +248,7 @@ impl Words {
                 summary: "Resumen",
                 decisions: "Decisiones",
                 tasks: "Tareas",
-                footer: "Escrito por el modelo local a partir de la transcripción de esta reunión. La hora entre paréntesis es el momento de la reunión en que se dijo.",
+                footer: "Escrito por el modelo local a partir de la transcripción de esta reunión. La hora entre « » es el momento de la reunión en que se dijo.",
                 gaps: "Partes de la reunión quedaron sin transcribir: lo que se dijo en ellas no está aquí.",
                 cut: |at| format!("La reunión era larga: el modelo leyó solo hasta {at}."),
             },
@@ -226,7 +256,7 @@ impl Words {
                 summary: "摘要",
                 decisions: "决定",
                 tasks: "任务",
-                footer: "由本地模型根据本次会议的转写撰写。括号中的时间是会议中说出这句话的时刻。",
+                footer: "由本地模型根据本次会议的转写撰写。« » 中的时间是会议中说出这句话的时刻。",
                 gaps: "会议有部分内容未能转写：其中说过的话不在这里。",
                 cut: |at| format!("会议较长：模型只读到 {at}。"),
             },
@@ -285,14 +315,34 @@ fn parts(lines: &[Said<'_>]) -> (Vec<Part>, bool) {
         }
         let at = stamp(said.at_ms);
         let who = clip(one_line(said.who), WHO_CHARS);
-        let line = Zeroizing::new(format!("[{at}] {}: {}\n", who.as_str(), text.as_str()));
+        // "[" time "] " who ": " text "\n", in a buffer sized for it.
+        let mut line = Zeroizing::new(String::with_capacity(at.len() + who.len() + text.len() + 6));
+        let room = line.capacity();
+        for piece in [
+            "[",
+            at.as_str(),
+            "] ",
+            who.as_str(),
+            ": ",
+            text.as_str(),
+            "\n",
+        ] {
+            line.push_str(piece);
+        }
+        debug_assert_eq!(
+            line.capacity(),
+            room,
+            "a transcript line outgrew its buffer"
+        );
         let n = line.chars().count();
         if parts.is_empty() || chars + n > PART_CHARS {
             if parts.len() == MAX_PARTS {
                 return (parts, true);
             }
             parts.push(Part {
-                text: Zeroizing::new(String::new()),
+                // A part never holds more than PART_CHARS characters, of
+                // at most four bytes each: it never has to move.
+                text: Zeroizing::new(String::with_capacity(4 * PART_CHARS)),
                 times: HashMap::new(),
                 last_ms: said.at_ms,
             });
@@ -301,6 +351,10 @@ fn parts(lines: &[Said<'_>]) -> (Vec<Part>, bool) {
         let Some(part) = parts.last_mut() else {
             continue;
         };
+        debug_assert!(
+            part.text.len() + line.len() <= part.text.capacity(),
+            "a part would outgrow its buffer"
+        );
         part.text.push_str(&line);
         part.times.entry(at).or_insert(said.at_ms);
         part.last_ms = said.at_ms;
@@ -310,9 +364,12 @@ fn parts(lines: &[Said<'_>]) -> (Vec<Part>, bool) {
 }
 
 /// `text` on one line, its blanks joined, and its brackets made harmless
-/// so a line cannot pass for a time or close the transcript's tags.
+/// so a line cannot pass for a time or close the transcript's tags. The
+/// buffer is sized first: "‹" and "›" take two bytes more than "<" and ">".
 fn one_line(text: &str) -> Zeroizing<String> {
-    let mut out = Zeroizing::new(String::with_capacity(text.len()));
+    let wider = text.bytes().filter(|b| matches!(b, b'<' | b'>')).count();
+    let mut out = Zeroizing::new(String::with_capacity(text.len() + 2 * wider));
+    let room = out.capacity();
     for word in text.split_whitespace() {
         if !out.is_empty() {
             out.push(' ');
@@ -327,6 +384,7 @@ fn one_line(text: &str) -> Zeroizing<String> {
             });
         }
     }
+    debug_assert_eq!(out.capacity(), room, "a line outgrew its buffer");
     out
 }
 
@@ -356,15 +414,17 @@ pub fn write(llm: &dyn Llm, lines: &[Said<'_>], keep_going: &dyn Fn() -> bool) -
         ..Minutes::default()
     };
     for part in &parts {
-        let first = Zeroizing::new(format!("<transcript>\n{}</transcript>", part.text.as_str()));
+        let first = joined(&["<transcript>\n", part.text.as_str(), "</transcript>"]);
         let reply = ask(llm, &first, keep_going)?;
         let read = match read(&reply.0, reply.1, &part.times) {
             Ok(items) => items,
             Err(problem) => {
-                let again = Zeroizing::new(format!(
-                    "{}\n\nYour previous answer was turned down: {problem}.\nWrite it again, following every rule.",
-                    first.as_str()
-                ));
+                let again = joined(&[
+                    first.as_str(),
+                    "\n\nYour previous answer was turned down: ",
+                    problem.as_str(),
+                    ".\nWrite it again, following every rule.",
+                ]);
                 let reply = ask(llm, &again, keep_going)?;
                 read(&reply.0, reply.1, &part.times).unwrap_or_default()
             }
@@ -376,15 +436,23 @@ pub fn write(llm: &dyn Llm, lines: &[Said<'_>], keep_going: &dyn Fn() -> bool) -
     Ok(minutes)
 }
 
+/// `pieces` one after the other, in a buffer that wipes itself and is
+/// sized for them before the first is copied in (so it never moves).
+fn joined(pieces: &[&str]) -> Zeroizing<String> {
+    let mut out = Zeroizing::new(String::with_capacity(pieces.iter().map(|p| p.len()).sum()));
+    for piece in pieces {
+        out.push_str(piece);
+    }
+    out
+}
+
 /// Asks the model about one part; the reply wipes itself.
 fn ask(
     llm: &dyn Llm,
     user: &str,
     keep_going: &dyn Fn() -> bool,
 ) -> Result<(Zeroizing<String>, bool)> {
-    let (reply, full) =
-        crate::llm::draft_reply(llm, REPLY_TOKENS, SYSTEM, user, REPLY_BYTES, keep_going)?;
-    Ok((Zeroizing::new(reply), full))
+    crate::llm::draft_reply(llm, REPLY_TOKENS, SYSTEM, user, REPLY_BYTES, keep_going)
 }
 
 /// The items of a reply whose time is one of the part's `times`, or the
@@ -396,6 +464,7 @@ fn read(
     full: bool,
     times: &HashMap<String, u64>,
 ) -> std::result::Result<Vec<(Kind, Item)>, String> {
+    // `clean` works in one buffer and hands that same buffer over.
     let text = Zeroizing::new(crate::tools::clean(reply));
     if text.trim().trim_matches(['.', '*', '`']) == NONE {
         return Ok(Vec::new());
@@ -447,7 +516,9 @@ fn item(line: &str, times: &HashMap<String, u64>) -> Option<std::result::Result<
     if !said.chars().any(char::is_alphanumeric) {
         return None;
     }
-    let mut text = said.chars().take(ITEM_CHARS).collect::<String>();
+    // Sized first, so the item's text never moves before it wipes itself.
+    let mut text = String::with_capacity(said.len());
+    text.extend(said.chars().take(ITEM_CHARS));
     text.truncate(text.trim_end().len());
     Some(Ok((kind, Item { at_ms, text })))
 }
@@ -709,9 +780,9 @@ mod tests {
         let md = m.markdown("pt-BR", "Reunião de 16 de dez.");
         assert!(!md.contains("sem transcrição"));
         assert!(md.starts_with("# Reunião de 16 de dez.\n"));
-        assert!(md.contains("## Resumo\n\n- Cronograma \\*final\\* (00:05)\n"));
+        assert!(md.contains("## Resumo\n\n- Cronograma \\*final\\* · «00:05»\n"));
         assert!(!md.contains("## Decisões"));
-        assert!(md.contains("## Tarefas\n\n- [ ] Bia envia o relatório (1:02:05)\n"));
+        assert!(md.contains("## Tarefas\n\n- [ ] Bia envia o relatório · «1:02:05»\n"));
         assert!(md.contains("o modelo leu só até 2:00:00"));
         assert!(md.contains("Escrito pelo modelo local"));
         let en = m.markdown("en", "Meeting");
@@ -721,6 +792,71 @@ mod tests {
         assert!(
             gaps.markdown("pt-BR", "R")
                 .contains("Partes da reunião ficaram sem transcrição")
+        );
+    }
+
+    #[test]
+    fn a_task_box_gets_no_date_or_time_from_the_meeting_moment() {
+        use qn_core::planner::{Date, Lang, checklist, quick};
+        let m = Minutes {
+            tasks: vec![
+                Item {
+                    at_ms: 74_000,
+                    text: "Bia envia o relatório".into(),
+                },
+                Item {
+                    at_ms: 3_754_000,
+                    text: "Caio revisa «o anexo» amanhã".into(),
+                },
+            ],
+            ..Minutes::default()
+        };
+        let md = m.markdown("pt-BR", "R");
+        assert!(
+            md.contains("- [ ] Caio revisa \"o anexo\" amanhã · «1:02:34»\n"),
+            "{}",
+            md.as_str()
+        );
+        let today = Date::from_ymd(2026, 12, 16).unwrap();
+        let boxes = checklist::open_items(&md);
+        let read: Vec<_> = boxes
+            .iter()
+            .map(|b| quick::parse(b, today, Lang::Pt))
+            .map(|q| (q.title, q.due, q.at))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                ("Bia envia o relatório · 01:14".to_owned(), None, None),
+                (
+                    "Caio revisa o anexo · 1:02:34".to_owned(),
+                    Date::from_ymd(2026, 12, 17),
+                    None
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn wide_characters_and_tag_marks_fit_the_buffers_sized_for_them() {
+        // Four-byte characters and "<" (which grows to three bytes) fill
+        // the parts to the brim: every buffer was sized before the copy
+        // (the debug checks inside `parts` and `one_line` say so).
+        let text = format!("{}{}", "<>".repeat(50), "🎙".repeat(LINE_CHARS));
+        let lines: Vec<Said<'_>> = (0..40)
+            .map(|n| Said {
+                at_ms: n * 1000,
+                who: "Ana <a>",
+                text: &text,
+            })
+            .collect();
+        let (parts, cut) = parts(&lines);
+        assert!(!cut);
+        assert!(parts.len() > 1, "the lines did not fit one part");
+        assert!(
+            parts
+                .iter()
+                .all(|p| !p.text.contains('<') && p.text.contains('‹'))
         );
     }
 

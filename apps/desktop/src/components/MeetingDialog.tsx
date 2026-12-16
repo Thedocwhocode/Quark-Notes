@@ -41,7 +41,10 @@ function stamp(ms: number): string {
 /**
  * "Resumir numa nota" for one meeting: the local model writes its minutes
  * into a new note, handed to `onNoteMade`; "Parar" stops it. A note made as
- * the stop came in is still handed over, so it is never made unseen.
+ * the stop came in is still handed over, and so is one made after the row
+ * or the window closed (the owner of `onNoteMade` outlives them): a note
+ * that exists is never made unseen. Only the row's own state waits for the
+ * row to be on screen.
  */
 function useMinutes(meeting: Meeting, title: string, onNoteMade: (made: NoteSummary) => void) {
   const api = useApi();
@@ -55,7 +58,8 @@ function useMinutes(meeting: Meeting, title: string, onNoteMade: (made: NoteSumm
     setError(null);
     try {
       const made = await api.meetingSummarize(meeting.id, t("meeting:minutes_title", { date: title }), locale, tag);
-      if (job.end()) onNoteMade(made);
+      job.end();
+      onNoteMade(made);
     } catch (e) {
       // A stop on purpose is no error to report.
       if (job.end() && !job.stopped.current && !isCancelled(e)) setError(errorText(e));

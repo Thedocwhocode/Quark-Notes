@@ -462,20 +462,36 @@ describe("meeting minutes", () => {
     expect(typeof tag).toBe("number");
   });
 
-  it("stops the job it started, and a stop is no error", async () => {
-    let fail: (e: unknown) => void = () => {};
-    const meetingSummarize = vi.fn().mockReturnValue(new Promise((_, reject) => (fail = reject)));
+  /** Opens the window and starts the minutes, whose answer waits on the returned `settle`. */
+  async function startMinutes() {
+    let settle: { done: (n: NoteSummary) => void; fail: (e: unknown) => void } = { done: () => {}, fail: () => {} };
+    const meetingSummarize = vi.fn().mockReturnValue(new Promise<NoteSummary>((done, fail) => (settle = { done, fail })));
     const askCancel = vi.fn().mockResolvedValue(undefined);
     const onNoteMade = vi.fn();
     show(ready, [transcribedMeeting], { meetingSummarize, askCancel }, () => {}, onNoteMade);
     fireEvent.click(await screen.findByShadowRole("button", { name: t("meeting:minutes_make") }));
+    await waitFor(() => expect(meetingSummarize).toHaveBeenCalled());
+    return { meetingSummarize, askCancel, onNoteMade, settle: () => settle };
+  }
+
+  it("stops the job it started, and a stop is no error", async () => {
+    const { meetingSummarize, askCancel, onNoteMade, settle } = await startMinutes();
     screen.getByShadowText(t("meeting:minutes_running"));
     fireEvent.click(await screen.findByShadowRole("button", { name: t("meeting:minutes_stop") }));
     expect(askCancel).toHaveBeenCalledWith(meetingSummarize.mock.calls[0][3]);
-    await act(async () => fail({ code: "question_cancelled", params: {} }));
+    await act(async () => settle().fail({ code: "question_cancelled", params: {} }));
     await screen.findByShadowRole("button", { name: t("meeting:minutes_make") });
     expect(screen.queryByShadowRole("alert")).toBeNull();
     expect(onNoteMade).not.toHaveBeenCalled();
+  });
+
+  it("hands over a note made after the window closed", async () => {
+    const { meetingSummarize, askCancel, onNoteMade, settle } = await startMinutes();
+    // The window closes while the note is being written; the note is made all the same.
+    cleanup();
+    expect(askCancel).toHaveBeenCalledWith(meetingSummarize.mock.calls[0][3]);
+    await act(async () => settle().done(made));
+    expect(onNoteMade).toHaveBeenCalledWith(made);
   });
 
   it("says why no note was made", async () => {
