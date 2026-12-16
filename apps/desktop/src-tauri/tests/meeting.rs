@@ -7,9 +7,12 @@ use std::sync::Arc;
 mod common;
 
 use common::{BrokenMic, FailingMic, PW, RATE, RecordedMic, backend, tone};
+use qn_core::Meeting;
 use qn_voice::{CountingTranscriber, Options, Segment, Transcriber, VoiceError};
 use quark_notes_desktop::backend::Backend;
 use quark_notes_desktop::meeting::MeetingStart;
+use quark_notes_desktop::msg::Msg;
+use quark_notes_desktop::voice::{Capture, Microphone};
 
 /// A backend with an open vault, a 2-second microphone and a 1-second
 /// computer sound, and the consent explanation already shown.
@@ -497,38 +500,126 @@ impl Transcriber for StoppableTranscriber {
     }
 }
 
-#[test]
-fn locking_the_vault_stops_a_slow_model_and_marks_the_transcript_incomplete() {
-    use std::sync::atomic::Ordering::SeqCst;
-    let tmp = tempfile::tempdir().unwrap();
-    let b = ready(tmp.path());
-    // Thirty seconds without a pause: a 20-second piece reaches the model
-    // while the meeting is still recording.
-    b.set_microphone(Arc::new(RecordedMic(tone(30.0, RATE))));
+/// Starts a meeting on the microphone set in `b` (sound kept `days`, if
+/// any) written down by a model that works until it is told to stop, and
+/// waits until the model is on its first piece. Returns the model and the
+/// meeting's id.
+fn transcribing_slowly(b: &Arc<Backend>, days: Option<u32>) -> (Arc<StoppableTranscriber>, String) {
     let model = Arc::new(StoppableTranscriber::default());
     b.use_transcriber(Arc::clone(&model) as Arc<dyn Transcriber>);
     let now = b
         .meeting_start(&MeetingStart {
             transcribe: true,
-            ..mic_only(Some(1))
+            ..mic_only(days)
         })
         .unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    while !model.working.load(SeqCst) {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the model never started"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    b.lock();
-    assert!(model.stopped.load(SeqCst), "the model was told to stop");
+    wait_for(&model.working, "the model never started");
+    (model, now.id)
+}
+
+/// After the vault was locked on `model`: checks the model was told to
+/// stop, opens the vault again and returns meeting `id`, which must be
+/// ended and marked incomplete.
+fn cut_and_marked(b: &Arc<Backend>, model: &StoppableTranscriber, id: &str) -> Meeting {
+    assert!(
+        model.stopped.load(std::sync::atomic::Ordering::SeqCst),
+        "the model was told to stop"
+    );
     b.unlock(PW).unwrap();
     let m = b.meetings().unwrap().pop().expect("the meeting");
-    assert_eq!(m.id, now.id);
+    assert_eq!(m.id, id);
     assert!(m.ended_at.is_some() && m.transcript_incomplete);
+    m
+}
+
+#[test]
+fn locking_the_vault_stops_a_slow_model_and_marks_the_transcript_incomplete() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = ready(tmp.path());
+    // Thirty seconds without a pause: a 20-second piece reaches the model
+    // while the meeting is still recording.
+    b.set_microphone(Arc::new(RecordedMic(tone(30.0, RATE))));
+    let (model, now) = transcribing_slowly(&b, Some(1));
+    b.lock();
+    let m = cut_and_marked(&b, &model, &now);
     assert_eq!(m.seconds, 30, "the sound was all kept");
     assert_eq!(m.lines, 0);
+}
+
+/// Waits up to a minute for `flag` to turn on; fails with `never` if it
+/// does not.
+fn wait_for(flag: &std::sync::atomic::AtomicBool, never: &str) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !flag.load(std::sync::atomic::Ordering::SeqCst) {
+        assert!(std::time::Instant::now() < deadline, "{never}");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// A microphone that plays `sound` and turns `closed` on when it is
+/// closed: the sign that a stop has begun and holds the dictation lock.
+struct ClosingMic {
+    sound: Vec<f32>,
+    closed: Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// What [`ClosingMic`] hands back: keeps the belt open until closed.
+struct ClosingCapture {
+    _belt: std::sync::mpsc::Sender<Vec<f32>>,
+    closed: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Capture for ClosingCapture {
+    fn rate(&self) -> u32 {
+        RATE
+    }
+}
+
+impl Drop for ClosingCapture {
+    fn drop(&mut self) {
+        self.closed.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl Microphone for ClosingMic {
+    fn open(&self, belt: std::sync::mpsc::Sender<Vec<f32>>) -> Result<Box<dyn Capture>, Msg> {
+        belt.send(self.sound.clone()).map_err(Msg::internal)?;
+        Ok(Box::new(ClosingCapture {
+            _belt: belt,
+            closed: Arc::clone(&self.closed),
+        }))
+    }
+}
+
+#[test]
+fn locking_the_vault_cuts_a_stop_still_waiting_for_a_slow_model() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = ready(tmp.path());
+    let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    b.set_microphone(Arc::new(ClosingMic {
+        sound: tone(30.0, RATE),
+        closed: Arc::clone(&closed),
+    }));
+    let (model, now) = transcribing_slowly(&b, None);
+    // The person stops the meeting: the stop holds the dictation lock and
+    // waits for the model, which would take two minutes.
+    let stopping = {
+        let b = Arc::clone(&b);
+        std::thread::spawn(move || b.meeting_stop())
+    };
+    wait_for(&closed, "the stop never began");
+    let asked = std::time::Instant::now();
+    b.lock();
+    assert!(
+        asked.elapsed() < std::time::Duration::from_secs(60),
+        "the vault waited for the model"
+    );
+    let err = stopping
+        .join()
+        .unwrap()
+        .expect_err("the stop says lines are missing");
+    assert_eq!(err.code, "meeting_transcript_incomplete", "{err}");
+    cut_and_marked(&b, &model, &now);
 }
 
 /// A "model" that takes half a second over each piece.

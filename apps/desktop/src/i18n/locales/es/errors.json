@@ -209,6 +209,7 @@
   "meeting_system_not_confirmed": "Confirma, para esta reunión, que las personas saben que se grabará el sonido del ordenador.",
   "meeting_sound_not_all_kept": "La reunión terminó, pero parte del sonido no se guardó: {{cause}}",
   "meeting_transcript_incomplete": "La reunión terminó, pero faltan algunas líneas de la transcripción: {{cause}}",
+  "meeting_sound_and_lines_not_all_kept": "La reunión terminó, pero parte del sonido no se guardó ({{cause}}) y faltan algunas líneas de la transcripción ({{also}})",
   "meeting_transcript_behind": "El modelo de voz se quedó atrás de la reunión; algunas intervenciones no se escribieron.",
   "meeting_transcript_cut": "La transcripción se interrumpió al cerrar la bóveda o borrar la reunión; el final no se escribió.",
   "meeting_transcript_too_long": "La reunión superó el tiempo máximo; el resto no se escribió.",

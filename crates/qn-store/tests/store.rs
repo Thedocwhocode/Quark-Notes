@@ -1549,6 +1549,15 @@ fn meeting_sound(s: &Store, id: &str, source: u8) -> Vec<u8> {
 }
 
 /// A meeting row as the app writes it when a recording starts.
+/// The speakers' names of meeting `id` as (source, name).
+fn speakers(s: &Store, id: &str) -> Vec<(u8, String)> {
+    s.meeting_speakers(id)
+        .unwrap()
+        .iter()
+        .map(|r| (r.source, r.name.clone()))
+        .collect()
+}
+
 fn meeting(id: &str, started_at: i64, keep: bool) -> MeetingRow {
     MeetingRow {
         id: id.into(),
@@ -1689,17 +1698,14 @@ fn a_meetings_transcript_reads_in_the_order_it_was_said_and_goes_with_it() {
     assert!(s.meeting_speaker_set("m1", 1, Some("Ana Lúcia")).unwrap());
     assert!(s.meeting_speaker_set("m1", 0, Some("Eu")).unwrap());
     assert_eq!(
-        s.meeting_speakers("m1").unwrap(),
+        speakers(&s, "m1"),
         [(0, "Eu".to_owned()), (1, "Ana Lúcia".to_owned())]
     );
     assert!(
         s.meeting_speaker_set("m1", 0, Some("")).unwrap(),
         "an empty name takes it away"
     );
-    assert_eq!(
-        s.meeting_speakers("m1").unwrap(),
-        [(1, "Ana Lúcia".to_owned())]
-    );
+    assert_eq!(speakers(&s, "m1"), [(1, "Ana Lúcia".to_owned())]);
 
     assert!(s.meeting_delete("m1").unwrap());
     assert!(

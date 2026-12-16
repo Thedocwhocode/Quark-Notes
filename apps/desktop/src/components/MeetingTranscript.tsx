@@ -10,6 +10,7 @@ import { useApi } from "../lib/context";
 import { useT } from "../i18n";
 import type { MeetingLine, MeetingSource } from "../lib/types";
 import { clock } from "../lib/clock";
+import { useAlive } from "../lib/alive";
 
 /** The longest name a speaker can have, as the vault accepts it. */
 const MAX_NAME = 80;
@@ -78,6 +79,9 @@ function SpeakerField({ meetingId, source, saved, onSaved }: { meetingId: string
   const asked = useRef<string | null>(saved);
   // Saves of this field not answered yet.
   const waiting = useRef(0);
+  // A save answered after the field closed (the window shut, another
+  // meeting opened) changes nothing on screen.
+  const alive = useAlive();
   // A name read or saved after the field opened shows in it, unless the
   // person is typing a different one or another save is still on its way.
   useEffect(() => {
@@ -94,12 +98,14 @@ function SpeakerField({ meetingId, source, saved, onSaved }: { meetingId: string
     queueName(meetingId, () => api.meetingSpeakerName(meetingId, source, name)).then(
       () => {
         waiting.current -= 1;
+        if (!alive.current) return;
         setError(null);
         onSaved(source, name);
       },
       (e) => {
         waiting.current -= 1;
         asked.current = null;
+        if (!alive.current) return;
         setError(errorText(e));
       },
     );

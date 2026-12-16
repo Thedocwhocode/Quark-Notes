@@ -320,4 +320,15 @@ fn the_line_shown_is_the_line_kept() {
             .unwrap()
     );
     assert_eq!(ws.meeting_transcript(&id).unwrap().lines[0].text, fitted);
+    // A blank right where the cut falls: the scribe fits the line before
+    // showing it, the vault fits it again, and both must agree.
+    let edge = format!("{} b", "a".repeat(MAX_LINE_BYTES - 1));
+    let shown = fit_line(&edge);
+    assert_eq!(fit_line(shown), shown, "fitting twice changes nothing");
+    assert!(!shown.ends_with(' '));
+    assert!(
+        ws.meeting_lines_put(&id, &[line(MICROPHONE, 1, shown)])
+            .unwrap()
+    );
+    assert_eq!(ws.meeting_transcript(&id).unwrap().lines[1].text, shown);
 }

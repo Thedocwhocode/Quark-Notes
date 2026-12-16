@@ -263,6 +263,21 @@ impl Drop for MeetingLineRow {
     }
 }
 
+/// The name the person gave the speaker of one source of a meeting. The
+/// name wipes itself when the row is dropped, so a read that fails
+/// halfway leaves none of the names it had read behind.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MeetingSpeakerRow {
+    pub source: u8,
+    pub name: String,
+}
+
+impl Drop for MeetingSpeakerRow {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.name);
+    }
+}
+
 /// A share someone sent to this account, waiting for an answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IncomingShare {
@@ -3012,11 +3027,17 @@ impl Store {
     }
 
     /// The names the person gave the speakers of meeting `id`, by source.
-    pub fn meeting_speakers(&self, id: &str) -> Result<Vec<(u8, String)>> {
+    /// Each name is in a row that wipes it from the moment it is read.
+    pub fn meeting_speakers(&self, id: &str) -> Result<Vec<MeetingSpeakerRow>> {
         let mut st = self.conn.prepare(
             "SELECT source, name FROM meeting_speakers WHERE meeting_id = ?1 ORDER BY source",
         )?;
-        let rows = st.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let rows = st.query_map([id], |r| {
+            Ok(MeetingSpeakerRow {
+                source: r.get(0)?,
+                name: r.get(1)?,
+            })
+        })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 

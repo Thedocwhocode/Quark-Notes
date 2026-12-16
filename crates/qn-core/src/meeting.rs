@@ -118,9 +118,11 @@ impl Drop for MeetingTranscript {
 /// `text` as a transcript keeps it: without the blanks around it and cut
 /// at [`MAX_LINE_BYTES`] where a character starts. The scribe shows the
 /// same text it stores, so a line read back matches the one seen live.
+/// Blanks left at the end by the cut go too, so fitting a fitted line
+/// changes nothing.
 pub fn fit_line(text: &str) -> &str {
     let t = text.trim();
-    &t[..t.floor_char_boundary(MAX_LINE_BYTES)]
+    t[..t.floor_char_boundary(MAX_LINE_BYTES)].trim_end()
 }
 
 impl From<qn_store::MeetingRow> for Meeting {
@@ -261,7 +263,13 @@ impl Workspace {
                     text: std::mem::take(&mut l.text),
                 })
                 .collect(),
-            speakers: self.store.meeting_speakers(id)?,
+            speakers: self
+                .store
+                .meeting_speakers(id)?
+                .into_iter()
+                // Moved, not copied: the row is left empty to wipe.
+                .map(|mut s| (s.source, std::mem::take(&mut s.name)))
+                .collect(),
         })
     }
 

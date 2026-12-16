@@ -37,6 +37,11 @@ pub struct Msg {
     /// ("O download não terminou: {{cause}}").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cause: Option<Box<Msg>>,
+    /// A second message this one wraps, shown where the phrase has
+    /// `{{also}}`, for a sentence that reports two causes at once ("the
+    /// sound failed because X, and the transcript because Y").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub also: Option<Box<Msg>>,
     /// Notes the message is about, for the window to list in full, each
     /// with a way to open it ("these notes could not go to the trash").
     /// The sentence itself only counts them.
@@ -58,6 +63,7 @@ impl Msg {
             code,
             params: BTreeMap::new(),
             cause: None,
+            also: None,
             notes: Vec::new(),
         }
     }
@@ -65,6 +71,12 @@ impl Msg {
     /// Wraps `inner`: the window translates it into this phrase's `{{cause}}`.
     pub fn because(mut self, inner: Msg) -> Self {
         self.cause = Some(Box::new(inner));
+        self
+    }
+
+    /// Wraps a second message: the window translates it into `{{also}}`.
+    pub fn and_because(mut self, inner: Msg) -> Self {
+        self.also = Some(Box::new(inner));
         self
     }
 
@@ -118,6 +130,9 @@ impl fmt::Display for Msg {
         }
         if let Some(c) = &self.cause {
             write!(f, " ({c})")?;
+        }
+        if let Some(a) = &self.also {
+            write!(f, " (+{a})")?;
         }
         Ok(())
     }

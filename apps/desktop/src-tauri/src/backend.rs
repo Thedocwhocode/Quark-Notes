@@ -296,6 +296,11 @@ pub struct Backend {
     /// The meetings' clean-up thread is running (see `meeting.rs`); false
     /// again if it could not start, so the next unlock tries once more.
     pub(crate) meetings_tidy_on: std::sync::atomic::AtomicBool,
+    /// The switch that stops the transcript of the meeting being recorded
+    /// or being stopped (see `meeting.rs`). Kept apart from the dictation
+    /// lock, so closing the vault can cut a stop that is still waiting for
+    /// a slow model without waiting for that lock first.
+    pub(crate) meeting_cut: Mutex<Option<qn_voice::Stop>>,
 }
 
 impl Backend {
@@ -317,6 +322,7 @@ impl Backend {
             locale_epoch: std::sync::atomic::AtomicU64::new(0),
             vault_open: Arc::default(),
             meetings_tidy_on: std::sync::atomic::AtomicBool::new(false),
+            meeting_cut: Mutex::new(None),
         }
     }
 
@@ -430,7 +436,9 @@ impl Backend {
         // vault open. The dictation lock is held until the vault is closed,
         // so a meeting that starts meanwhile finds the vault closed and
         // records nothing, and one being stopped elsewhere finishes before
-        // this goes on.
+        // this goes on. A stop already waiting for the model is cut first,
+        // without the dictation lock it holds, so it finishes at once too.
+        self.meeting_cut_now();
         let mut voice = self.voice_state();
         let _ = self.meeting_end_under(&mut voice, crate::meeting::Ending::Cut);
         self.stop_client();

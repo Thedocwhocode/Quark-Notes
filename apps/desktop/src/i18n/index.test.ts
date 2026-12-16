@@ -229,6 +229,13 @@ describe("messages from Rust", () => {
     expect(messageText({ code: "wrong_password" }, "en")).toBe("Wrong password.");
   });
 
+  it("puts a second wrapped message where the phrase says {{also}}", () => {
+    const m = { code: "meeting_sound_and_lines_not_all_kept", cause: { code: "wrong_password" }, also: { code: "meeting_transcript_cut" } };
+    const text = messageText(m, "en");
+    expect(text).toContain("(Wrong password.)");
+    expect(text).toContain(`(${messageText({ code: "meeting_transcript_cut" }, "en")})`);
+  });
+
   it("puts a wrapped message where the phrase says {{cause}}", () => {
     const m = { code: "download_failed", cause: { code: "model_checksum" } };
     expect(messageText(m, "en")).toBe(

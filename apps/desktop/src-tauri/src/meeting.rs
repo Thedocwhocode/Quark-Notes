@@ -91,6 +91,22 @@ struct Finished {
     missed: Option<Msg>,
 }
 
+/// What the person is told when a meeting ends with sound or lines lost:
+/// each cause that happened, both in one sentence when both did, so the
+/// last word on the meeting leaves neither out. None when nothing was lost.
+fn ending_trouble(trouble: Option<Msg>, missed: Option<Msg>) -> Option<Msg> {
+    match (trouble, missed) {
+        (Some(t), Some(m)) => Some(
+            Msg::new("meeting_sound_and_lines_not_all_kept")
+                .because(t)
+                .and_because(m),
+        ),
+        (Some(t), None) => Some(Msg::new("meeting_sound_not_all_kept").because(t)),
+        (None, Some(m)) => Some(Msg::new("meeting_transcript_incomplete").because(m)),
+        (None, None) => None,
+    }
+}
+
 /// Samples at 16 kHz in `d`: where a source's timeline starts on the
 /// meeting's clock.
 fn samples_in(d: std::time::Duration) -> u64 {
@@ -121,9 +137,9 @@ pub(crate) struct Recording {
     missed: Arc<Mutex<Option<Msg>>>,
     /// Tells the scribe and its model to stop now, when the meeting is cut.
     stop: Stop,
-    /// When the first source opened: every source's lines are timed from
-    /// it, so the two channels share one clock.
-    clock: Option<std::time::Instant>,
+    /// When the recording began: every source's lines are timed from it,
+    /// so the two channels share one clock.
+    clock: std::time::Instant,
 }
 
 /// The meeting being recorded, as the notice shows it.
@@ -298,7 +314,7 @@ impl Backend {
             scribe: None,
             missed: Arc::new(Mutex::new(None)),
             stop: Stop::default(),
-            clock: None,
+            clock: std::time::Instant::now(),
         };
         let mut ears = match scribe {
             Some((t, language)) => {
@@ -338,6 +354,7 @@ impl Backend {
         // them stops, the scribe writes what is left and ends.
         drop(ears);
         let now = recording.now();
+        *self.meeting_cut_slot() = Some(recording.stop.clone());
         st.meeting = Some(recording);
         Ok(now)
     }
@@ -371,6 +388,9 @@ impl Backend {
             trouble,
             missed,
         } = recording.finish(ending);
+        // Only once it has finished: a stop still writing its last lines
+        // can be cut until then.
+        self.meeting_cut_slot().take();
         let meeting = self.with(|ws| {
             ws.meeting_end(&id, ended_at)?;
             if missed.is_some() {
@@ -378,10 +398,27 @@ impl Backend {
             }
             ws.meeting(&id)
         })?;
-        match (trouble, missed) {
-            (Some(t), _) => Err(Msg::new("meeting_sound_not_all_kept").because(t)),
-            (None, Some(m)) => Err(Msg::new("meeting_transcript_incomplete").because(m)),
-            (None, None) => Ok(meeting),
+        match ending_trouble(trouble, missed) {
+            Some(m) => Err(m),
+            None => Ok(meeting),
+        }
+    }
+
+    /// The switch that cuts the meeting's transcript, behind its own lock.
+    fn meeting_cut_slot(&self) -> std::sync::MutexGuard<'_, Option<Stop>> {
+        self.meeting_cut
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Tells the transcript of the meeting being recorded, or being
+    /// stopped, to stop now: the model stops mid-piece and the pieces
+    /// still waiting are left out (`meeting_transcript_cut`), so the stop
+    /// that holds the dictation lock finishes at once. Does not take that
+    /// lock; nothing happens when no meeting is on.
+    pub(crate) fn meeting_cut_now(&self) {
+        if let Some(stop) = self.meeting_cut_slot().as_ref() {
+            stop.set();
         }
     }
 
@@ -526,15 +563,6 @@ impl Recording {
         ears: Option<SyncSender<Heard>>,
     ) -> Result<(), Msg> {
         let (belt, from) = channel();
-        // The first source sets the meeting's clock; a later one starts
-        // where that clock stands when it opens.
-        let origin = match self.clock {
-            Some(c) => samples_in(c.elapsed()),
-            None => {
-                self.clock = Some(std::time::Instant::now());
-                0
-            }
-        };
         let capture = device.open(belt)?;
         let rate = capture.rate();
         let trouble = Arc::clone(&self.trouble);
@@ -544,7 +572,8 @@ impl Recording {
             source,
             chunker: Chunker::default(),
             room: MAX_MEETING_SECONDS * u64::from(MEETING_RATE),
-            origin,
+            clock: self.clock,
+            origin: None,
         });
         let worker = std::thread::Builder::new()
             .name(
@@ -701,6 +730,9 @@ fn record(
         trouble,
     };
     while let Ok(mut block) = from.recv() {
+        if let Some(e) = ears.as_mut() {
+            e.heard_from(block.len(), rate);
+        }
         let mut pcm = resampler.push(&block);
         block.zeroize();
         piece.take(&pcm);
@@ -729,11 +761,29 @@ struct Ears {
     chunker: Chunker,
     /// Samples that may still be transcribed.
     room: u64,
-    /// Where this source's first sample sits on the meeting's clock.
-    origin: u64,
+    /// The meeting's clock, shared by every source.
+    clock: std::time::Instant,
+    /// Where this source's first sample sits on the meeting's clock, once
+    /// its first block came in.
+    origin: Option<u64>,
 }
 
 impl Ears {
+    /// Pins where this source's sound starts on the meeting's clock when
+    /// its first block (`len` samples at `rate`) comes in: when it came,
+    /// less how long that block lasts. A device that took long to open is
+    /// timed from when it began hearing, not from when it was asked to
+    /// open, so its lines never sit earlier than what was said. Later
+    /// blocks change nothing.
+    fn heard_from(&mut self, len: usize, rate: u32) {
+        if self.origin.is_none() {
+            let came = samples_in(self.clock.elapsed());
+            let lasts =
+                (len as u64).saturating_mul(u64::from(MEETING_RATE)) / u64::from(rate.max(1));
+            self.origin = Some(came.saturating_sub(lasts));
+        }
+    }
+
     /// Adds `pcm` (16 kHz) and hands over the pieces that are ready. Past
     /// the longest a meeting may last nothing more is transcribed and
     /// `meeting_transcript_too_long` is reported. A scribe that is gone
@@ -762,7 +812,12 @@ impl Ears {
     /// never stops for the model. A full queue leaves it out, wiped, and
     /// says lines are missing; a scribe that is gone takes nothing.
     fn hand(&self, mut piece: Timed) {
-        piece.at += self.origin;
+        // A piece only comes from sound, so the origin is pinned by now;
+        // the clock as it stands is the fallback that never runs early.
+        let origin = self
+            .origin
+            .unwrap_or_else(|| samples_in(self.clock.elapsed()));
+        piece.at += origin;
         let heard = Heard {
             source: self.source,
             piece,
@@ -1048,12 +1103,13 @@ mod tests {
     }
 
     /// Ears for the microphone that hand pieces to `to`, may transcribe
-    /// `room` samples and start at `origin` on the meeting's clock.
+    /// `room` samples and start at `origin` on the meeting's clock (not
+    /// yet pinned when none).
     fn ears(
         to: SyncSender<Heard>,
         missed: &Arc<Mutex<Option<Msg>>>,
         room: u64,
-        origin: u64,
+        origin: Option<u64>,
     ) -> Ears {
         Ears {
             to,
@@ -1061,6 +1117,7 @@ mod tests {
             source: MICROPHONE,
             chunker: Chunker::default(),
             room,
+            clock: std::time::Instant::now(),
             origin,
         }
     }
@@ -1076,21 +1133,49 @@ mod tests {
         );
         let (to, from) = sync_channel(BACKLOG);
         let missed = Arc::new(Mutex::new(None));
-        let mut e = ears(to, &missed, u64::MAX, 4_000);
+        let mut e = ears(to, &missed, u64::MAX, Some(4_000));
         e.take(&vec![0.5; 16_000]);
         e.finish();
         let h = from.try_recv().expect("the piece");
         assert_eq!(
             h.piece.at, 4_000,
-            "starts where the clock stood when it opened"
+            "starts where the clock stood when it began hearing"
         );
+    }
+
+    #[test]
+    fn a_device_slow_to_open_is_timed_from_its_first_sound() {
+        // The meeting's clock started 500 ms before this source's first
+        // block (100 ms at 48 kHz) came in, as when the computer's sound
+        // took that long to open: its sound began at 400 ms, not at 0 and
+        // not at the moment it was asked to open.
+        let (to, from) = sync_channel(BACKLOG);
+        let missed = Arc::new(Mutex::new(None));
+        let mut e = ears(to, &missed, u64::MAX, None);
+        let Some(earlier) =
+            std::time::Instant::now().checked_sub(std::time::Duration::from_millis(500))
+        else {
+            panic!("this machine's clock cannot go back 500 ms");
+        };
+        e.clock = earlier;
+        e.heard_from(4_800, 48_000);
+        let first = e.origin.expect("pinned by the first block");
+        assert!(first >= 6_400, "never earlier than the sound: {first}");
+        assert!(first < 6_400 + 16_000, "not a second late either: {first}");
+        // The next blocks change nothing.
+        e.heard_from(4_800, 48_000);
+        assert_eq!(e.origin, Some(first));
+        e.take(&vec![0.5; 16_000]);
+        e.finish();
+        let h = from.try_recv().expect("the piece");
+        assert_eq!(h.piece.at, first, "the lines start where its sound did");
     }
 
     #[test]
     fn past_the_longest_meeting_nothing_more_is_transcribed_and_the_person_is_told() {
         let (to, from) = sync_channel(BACKLOG);
         let missed = Arc::new(Mutex::new(None));
-        let mut e = ears(to, &missed, 40_000, 0);
+        let mut e = ears(to, &missed, 40_000, Some(0));
         e.take(&vec![0.5; 30_000]);
         assert!(missed.lock().unwrap().is_none(), "within the room");
         e.take(&vec![0.5; 30_000]);
@@ -1108,10 +1193,30 @@ mod tests {
     fn one_second_heard() -> (Receiver<Heard>, Arc<Mutex<Option<Msg>>>) {
         let (to, from) = sync_channel(BACKLOG);
         let missed = Arc::new(Mutex::new(None));
-        let mut e = ears(to, &missed, u64::MAX, 0);
+        let mut e = ears(to, &missed, u64::MAX, Some(0));
         e.take(&vec![0.5; 16_000]);
         e.finish();
         (from, missed)
+    }
+
+    #[test]
+    fn a_meeting_that_lost_sound_and_lines_says_both_and_why() {
+        let both = ending_trouble(
+            Some(Msg::internal("disco cheio")),
+            Some(Msg::new("meeting_transcript_cut")),
+        )
+        .unwrap();
+        assert_eq!(both.code, "meeting_sound_and_lines_not_all_kept");
+        assert_eq!(
+            both.cause.as_ref().unwrap().param("detail"),
+            Some("disco cheio")
+        );
+        assert_eq!(both.also.as_ref().unwrap().code, "meeting_transcript_cut");
+        let sound = ending_trouble(Some(Msg::internal("x")), None).unwrap();
+        assert_eq!(sound.code, "meeting_sound_not_all_kept");
+        let lines = ending_trouble(None, Some(Msg::new("meeting_transcript_cut"))).unwrap();
+        assert_eq!(lines.code, "meeting_transcript_incomplete");
+        assert!(ending_trouble(None, None).is_none());
     }
 
     #[test]

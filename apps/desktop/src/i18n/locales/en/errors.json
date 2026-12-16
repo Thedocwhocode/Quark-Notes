@@ -209,6 +209,7 @@
   "meeting_system_not_confirmed": "Confirm, for this meeting, that people know the computer's sound will be recorded.",
   "meeting_sound_not_all_kept": "The meeting ended, but part of the sound wasn't kept: {{cause}}",
   "meeting_transcript_incomplete": "The meeting ended, but some lines of the transcript are missing: {{cause}}",
+  "meeting_sound_and_lines_not_all_kept": "The meeting ended, but part of the sound wasn't kept ({{cause}}) and some lines of the transcript are missing ({{also}})",
   "meeting_transcript_behind": "The voice model fell behind the meeting; some lines weren't written down.",
   "meeting_transcript_cut": "The transcript was cut short when the vault closed or the meeting was erased; its end wasn't written down.",
   "meeting_transcript_too_long": "The meeting went past the longest allowed; the rest wasn't written down.",
