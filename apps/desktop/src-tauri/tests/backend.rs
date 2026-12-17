@@ -840,6 +840,10 @@ fn a_locked_vault_still_tells_a_reminder_and_the_pomodoro_end_without_their_text
 
     // Open again, the vault's own look fires the reminder with its text.
     b.unlock("pão de queijo às três da tarde").unwrap();
+    assert!(
+        b.pomodoro_end_told(),
+        "closing the told focus shows no second notice"
+    );
     b.notices_round(moment + 3000);
     let titles: Vec<String> = shown
         .lock()
@@ -848,6 +852,40 @@ fn a_locked_vault_still_tells_a_reminder_and_the_pomodoro_end_without_their_text
         .map(|n| n.title.clone())
         .collect();
     assert_eq!(titles[2], "Ligar para a banca");
+}
+
+/// A Pomodoro's end the system refused to show while the vault was closed
+/// is not taken as told: the open vault still tells it when it closes the
+/// phase. The end is kept even before the window said its time zone.
+#[test]
+fn a_refused_closed_notice_leaves_the_pomodoro_end_to_tell() {
+    use qn_core::planner::pomodoro::Phase;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let (shown, refuse) = notice_list(&b);
+    // Closed before the window said its zone: the end is kept and told.
+    b.pomodoro_start(Phase::Focus, None, 0).unwrap();
+    let focus_end = qn_core::now_ms() + 25 * 60_000;
+    b.lock();
+    b.notices_zone(0, "pt-BR");
+    b.notices_round(focus_end + 60_000);
+    assert_eq!(shown.lock().unwrap().len(), 1);
+    assert_eq!(shown.lock().unwrap()[0].title, "Foco concluído");
+    b.unlock("pão de queijo às três da tarde").unwrap();
+    assert!(b.pomodoro_end_told());
+
+    // A new focus whose closed notice the system refuses stays to tell.
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    b.pomodoro_stop(0).unwrap();
+    b.pomodoro_start(Phase::Focus, None, 0).unwrap();
+    let focus_end = qn_core::now_ms() + 25 * 60_000;
+    b.lock();
+    refuse.store(true, std::sync::atomic::Ordering::SeqCst);
+    b.notices_round(focus_end + 60_000);
+    assert_eq!(shown.lock().unwrap().len(), 1);
+    b.unlock("pão de queijo às três da tarde").unwrap();
+    assert!(!b.pomodoro_end_told());
 }
 
 #[test]

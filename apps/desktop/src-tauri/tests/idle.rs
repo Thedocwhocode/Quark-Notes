@@ -51,6 +51,29 @@ fn something_done_in_the_window_starts_the_count_again() {
     assert!(b.idle_check(after(t0, 25 * MIN)));
 }
 
+/// The first touch after the wait ran out (a computer that just woke,
+/// before the watcher looked) is not use: it leaves the count as it was,
+/// and the close comes all the same.
+#[test]
+fn a_touch_after_the_wait_ran_out_does_not_keep_the_vault_open() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let t0 = IdleClock::now();
+    assert!(!b.idle_touch_at(t0));
+    let woke = IdleClock {
+        steady: t0.steady + Duration::from_secs(1),
+        wall_ms: t0.wall_ms + 60 * 60_000,
+    };
+    assert!(b.idle_touch_at(woke), "the wait had run out");
+    assert!(b.idle_touch_at(after(woke, Duration::from_secs(5))));
+    assert!(b.idle_check(after(woke, Duration::from_secs(5))));
+    assert_eq!(b.status(), "locked");
+    assert!(
+        !b.idle_touch_at(after(woke, MIN)),
+        "closed: nothing to count"
+    );
+}
+
 #[test]
 fn a_computer_asleep_counts_by_the_wall_clock() {
     let tmp = tempfile::tempdir().unwrap();

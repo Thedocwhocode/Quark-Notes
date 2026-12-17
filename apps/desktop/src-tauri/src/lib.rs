@@ -86,10 +86,12 @@ async fn vault_lock(b: B<'_>) -> CmdResult<()> {
     .await
 }
 /// The person did something in the window: the count to close the vault
-/// when unused starts again. Cheap: it takes no lock of the vault.
+/// when unused starts again. Off the main thread: when the wait had already
+/// run out (a computer that just woke), the touch closes the vault itself.
 #[tauri::command]
-fn vault_touch(b: B<'_>) {
+async fn vault_touch(b: B<'_>) -> CmdResult<()> {
     b.idle_touch();
+    Ok(())
 }
 /// This device's wait in minutes before the vault closes by itself; 0 is never.
 #[tauri::command]

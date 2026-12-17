@@ -210,8 +210,10 @@ impl Workspace {
     /// The moments (milliseconds since 1970, in the time zone `offset_min`)
     /// of the reminders the next look would still fire: open tasks whose
     /// reminder falls after the look's mark and was not fired yet, without
-    /// the ones set only after their moment. Sorted, without repeats, at
-    /// most [`MAX_PENDING`] of the nearest. Empty with the notices off.
+    /// the ones set only after their moment. Sorted, one per reminder (two
+    /// reminders at one moment are there twice, so a notice can count
+    /// them), at most [`MAX_PENDING`] of the nearest. Empty with the
+    /// notices off.
     /// Changes nothing.
     ///
     /// The vault reads this as it locks, so the app can still say "you
@@ -238,8 +240,8 @@ impl Workspace {
                 waits.then_some(moment)
             })
             .collect();
+        // Two reminders at one moment stay two, so the notice counts them.
         out.sort_unstable();
-        out.dedup();
         out.truncate(MAX_PENDING);
         Ok(out)
     }

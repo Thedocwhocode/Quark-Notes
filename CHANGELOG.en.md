@@ -16,8 +16,8 @@ Back to the [README](README.en.md).
 - **The vault closes by itself when the computer sits unused.** After 15 minutes with nobody typing, clicking or scrolling in the window, the vault locks and the keys leave memory, like a clinic door on a spring that shuts after the last person leaves. The password brings it back, and the unlock screen says the vault closed for being unused.
 - **You choose the wait.** The new "Security" button (the shield with a lock, next to "Change password") offers 5 minutes to 8 hours, or "Never" with a warning. The choice applies to this computer only.
 - **Sleep does not fool the clock.** With the laptop shut, time keeps counting: waking after an hour finds the vault closed. Setting the system clock back does not keep it open either.
-- **Meetings and dictation are not cut.** While a meeting or a dictation is recording, the vault stays open; the count starts again when the recording ends.
-- **Reminders do not go quiet with the vault closed.** With the vault locked (by itself or by hand), the app still notifies at a reminder's time and at the end of a Pomodoro, without saying which: "Quark Notes reminder. Unlock your Quark Notes vault to see." Once the vault is open, the reminder shows with the task's name as before.
+- **Meetings and dictation are not cut.** While a meeting or a dictation is recording, the vault stays open; the count starts again near the end of the recording (the app checks the recording every 10 seconds, so the restart can come up to 10 seconds before the end).
+- **Reminders do not go quiet with the vault closed.** With the vault locked (by itself or by hand), the app still notifies at a reminder's time and at the end of a Pomodoro, without saying which: "Quark Notes reminder. Unlock your Quark Notes vault to see." Once the vault is open, the reminder shows with the task's name as before, if it was within the last 24 hours; with "Hide the task's text" on, the name stays hidden.
 
 ### v0.10.17: a meeting becomes a note in one click
 

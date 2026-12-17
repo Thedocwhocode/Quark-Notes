@@ -75,6 +75,14 @@ pub(crate) struct IdleState {
     watching: bool,
 }
 
+impl IdleState {
+    /// Whether this device's wait has run out between `last` and `at`; a
+    /// wait of 0 never runs out.
+    fn ran_out(&self, last: IdleClock, at: IdleClock) -> bool {
+        self.minutes != 0 && at.since(last) >= Duration::from_secs(u64::from(self.minutes) * 60)
+    }
+}
+
 impl Backend {
     /// The count, behind its lock. A panic elsewhere never poisons it for good.
     fn idle_state(&self) -> std::sync::MutexGuard<'_, IdleState> {
@@ -89,16 +97,46 @@ impl Backend {
     }
 
     /// The person did something in the window: the count starts again.
-    /// Does nothing while the vault is closed.
+    /// When the wait had already run out (the computer just woke from a
+    /// long sleep and the watcher has not looked yet), the touch does not
+    /// keep the vault open: it closes it now and tells the window, as the
+    /// watcher would. Does nothing while the vault is closed.
     pub fn idle_touch(&self) {
-        self.idle_touch_at(IdleClock::now());
+        let at = IdleClock::now();
+        if self.idle_touch_at(at) && self.idle_check(at) {
+            self.idle_tell();
+        }
     }
 
-    /// [`Backend::idle_touch`] at the moment `at`.
-    pub fn idle_touch_at(&self, at: IdleClock) {
+    /// The count part of [`Backend::idle_touch`] at the moment `at`: starts
+    /// it again and returns false, or returns true and leaves it as it was
+    /// when the wait had already run out, so that only closing ends it.
+    pub fn idle_touch_at(&self, at: IdleClock) -> bool {
+        let mut st = self.idle_state();
+        let Some(last) = st.last else {
+            return false;
+        };
+        if st.ran_out(last, at) {
+            return true;
+        }
+        st.last = Some(at);
+        false
+    }
+
+    /// Starts the count again at `at` whatever it reads: the app is in use
+    /// (a recording, a wait just chosen). Does nothing while closed.
+    fn idle_restart_at(&self, at: IdleClock) {
         let mut st = self.idle_state();
         if st.last.is_some() {
             st.last = Some(at);
+        }
+    }
+
+    /// Tells the window that the vault closed for being unused.
+    fn idle_tell(&self) {
+        let notify = self.idle_state().notifier.clone();
+        if let Some(notify) = notify {
+            notify();
         }
     }
 
@@ -127,14 +165,18 @@ impl Backend {
     /// Keeps `minutes` (0 for never) as this device's wait, and starts the
     /// count again, so a shorter wait never closes the vault in the very
     /// moment it is chosen.
+    ///
+    /// The wait in force is changed inside the vault's lock, right after it
+    /// is kept: two choices made at once leave the same wait kept and in
+    /// force (the vault's lock, then the count's, as everywhere), and a
+    /// choice that could not be kept changes nothing.
     pub fn set_idle_minutes(&self, minutes: u32) -> CmdResult<()> {
-        self.with(|ws| ws.set_idle_lock_minutes(minutes))?;
-        let mut st = self.idle_state();
-        st.minutes = minutes;
-        if st.last.is_some() {
-            st.last = Some(IdleClock::now());
-        }
-        Ok(())
+        self.with(|ws| {
+            ws.set_idle_lock_minutes(minutes)?;
+            self.idle_state().minutes = minutes;
+            self.idle_restart_at(IdleClock::now());
+            Ok(())
+        })
     }
 
     /// Looks at the count at the moment `at` and closes the vault if this
@@ -156,12 +198,12 @@ impl Backend {
             Ok(v) => v,
             Err(TryLockError::Poisoned(p)) => p.into_inner(),
             Err(TryLockError::WouldBlock) => {
-                self.idle_touch_at(at);
+                self.idle_restart_at(at);
                 return false;
             }
         };
         if voice.meeting.is_some() || voice.dictation.is_some() {
-            self.idle_touch_at(at);
+            self.idle_restart_at(at);
             return false;
         }
         {
@@ -169,7 +211,7 @@ impl Backend {
             let Some(last) = st.last else {
                 return false;
             };
-            if st.minutes == 0 || at.since(last) < Duration::from_secs(u64::from(st.minutes) * 60) {
+            if !st.ran_out(last, at) {
                 return false;
             }
         }
@@ -193,10 +235,7 @@ impl Backend {
                 loop {
                     std::thread::sleep(IDLE_LOOK_EVERY);
                     if b.idle_check(IdleClock::now()) {
-                        let notify = b.idle_state().notifier.clone();
-                        if let Some(notify) = notify {
-                            notify();
-                        }
+                        b.idle_tell();
                     }
                 }
             });

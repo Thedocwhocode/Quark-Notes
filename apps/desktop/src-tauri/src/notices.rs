@@ -73,8 +73,8 @@ pub struct NoticeState {
     /// open.
     closed: Option<ClosedWatch>,
     /// The end of the Pomodoro phase already told while the vault was
-    /// closed, so the round that closes that phase once the vault is open
-    /// again does not tell it a second time.
+    /// closed (the system took the notice), so whatever closes that phase
+    /// once the vault is open again does not tell it a second time.
     told_end: Option<i64>,
 }
 
@@ -82,7 +82,8 @@ pub struct NoticeState {
 /// can say that something is due without the vault's contents.
 #[derive(Debug)]
 struct ClosedWatch {
-    /// Reminder moments still to tell, in milliseconds since 1970, sorted.
+    /// Reminder moments still to tell, in milliseconds since 1970, sorted,
+    /// one per reminder (two reminders at one moment are there twice).
     reminders: Vec<i64>,
     /// The Pomodoro phase running when the vault closed and its end.
     pomodoro: Option<(Phase, i64)>,
@@ -383,15 +384,18 @@ impl Backend {
 
     /// Called as the vault locks, with the vault still in hand: keeps the
     /// moments of the reminders still to fire and of the Pomodoro's end, so
-    /// a closed vault still tells that something is due. Keeps nothing
-    /// before the window has said its time zone, nor when the vault cannot
-    /// be read. The lock order is the vault's, then the notices'.
+    /// a closed vault still tells that something is due. Keeps no
+    /// reminders before the window has said its time zone (a reminder's
+    /// moment is a time of day there, and the open vault shows none
+    /// before that either), nor when the vault cannot be read; the
+    /// Pomodoro's end is a moment on the clock and is kept all the same.
+    /// The lock order is the vault's, then the notices'.
     pub(crate) fn notices_closing(&self, ws: &mut qn_core::Workspace) {
-        let Some((offset, _)) = self.notice_state().zone else {
-            return;
-        };
+        let zone = self.notice_state().zone;
         let now = now_ms();
-        let reminders = ws.reminders_pending(now, offset).unwrap_or_default();
+        let reminders = zone
+            .and_then(|(offset, _)| ws.reminders_pending(now, offset).ok())
+            .unwrap_or_default();
         let on = ws.reminder_prefs().is_ok_and(|p| p.on);
         let pomodoro = if on {
             ws.pomodoro_end().ok().flatten()
@@ -432,19 +436,29 @@ impl Backend {
             .into_iter()
             .flatten()
             .min();
-            if let Some((_, end)) = ended {
-                st.told_end = Some(end);
-            }
-            (lang, count, ended.map(|(p, _)| p), next)
+            (lang, count, ended, next)
         };
         // Shown outside the lock: the sink takes its own.
         if count > 0 {
             let _ = self.show(&closed_notice(lang, count));
         }
-        if let Some(phase) = phase {
-            let _ = self.show(&phase_notice(lang, phase));
+        // Marked as told only once the system took the notice: one it
+        // refused is still told when the open vault closes the phase.
+        if let Some((phase, end)) = phase
+            && self.show(&phase_notice(lang, phase)).is_ok()
+        {
+            self.notice_state().told_end = Some(end);
         }
         next
+    }
+
+    /// Whether the Pomodoro phase in the vault is the one whose end was
+    /// already told while the vault was closed.
+    pub fn pomodoro_end_told(&self) -> bool {
+        let Some(told) = self.notice_state().told_end else {
+            return false;
+        };
+        matches!(self.with(|ws| ws.pomodoro_end()), Ok(Some((_, end))) if end == told)
     }
 
     /// One round: shows the reminders that fell since the last look and,
@@ -483,14 +497,8 @@ impl Backend {
                 // The window is told, so its task list shows the focus just
                 // recorded without closing the phase a second time. A phase
                 // whose end was already told while the vault was closed is
-                // closed without a second notice.
-                let told = self.notice_state().told_end == Some(end);
-                let view = if told {
-                    self.pomodoro_quiet(offset)
-                } else {
-                    self.pomodoro(offset)
-                };
-                if let Ok(view) = view
+                // closed without a second notice (see `settle`).
+                if let Ok(view) = self.pomodoro(offset)
                     && view.finished.is_some()
                 {
                     let settled = self.notice_state().settled.clone();

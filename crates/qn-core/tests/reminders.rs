@@ -342,3 +342,18 @@ fn the_pending_moments_are_what_the_next_look_would_fire_and_reading_them_change
     .unwrap();
     assert!(ws.reminders_pending(meeting + MIN, BRT).unwrap().is_empty());
 }
+
+/// Two reminders at the same moment are two moments, so the closed vault's
+/// notice says "2 reminders", not one.
+#[test]
+fn two_reminders_at_one_moment_are_both_pending() {
+    let (_d, mut ws) = fresh();
+    assert!(fired(&mut ws, T0).is_empty());
+    add(&mut ws, "Reunião hoje 10h", Reminder::Before(15));
+    add(&mut ws, "Ligar hoje 10h", Reminder::Before(15));
+    let meeting = T0 + 45 * MIN;
+    assert_eq!(
+        ws.reminders_pending(T0 + MIN, BRT).unwrap(),
+        vec![meeting, meeting]
+    );
+}
