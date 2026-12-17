@@ -173,6 +173,23 @@ impl Backend {
         Ok(())
     }
 
+    /// [`Backend::sensitive_pass_at`] now: for a model's job, which reads
+    /// guarded material as a person opening it would (phase 20, 8b2), and
+    /// again before it hands back what the model wrote from it. Called
+    /// under the vault's lock or with no lock held.
+    pub(crate) fn sensitive_pass(&self, guarded: bool) -> CmdResult<()> {
+        self.sensitive_pass_at(guarded, IdleClock::now())
+    }
+
+    /// Leaves out of the search bar's results, while the drawer is closed,
+    /// what a guarded note's content would give away; see
+    /// [`hide_guarded_hits`].
+    pub(crate) fn hide_guarded_search(&self, hits: &mut Vec<qn_core::SearchHit>, query: &str) {
+        if !self.sensitive_open() {
+            hide_guarded_hits(hits, query);
+        }
+    }
+
     /// Runs `f` on the open vault when note `id` is not guarded or the
     /// drawer is open; else fails with `sensitive_locked`. For every
     /// command that hands the window a note's content or writes it out.
@@ -295,9 +312,70 @@ pub(crate) fn hide_guarded_excerpts(found: &mut qn_core::Related) {
     }
 }
 
+/// The search bar's results with the drawer closed (phase 20, 8b2). A
+/// guarded note found by its content would tell that its text holds the
+/// words asked for, so it stays only when its title alone holds every word
+/// of `query` (folded as titles are compared), and then with nothing of its
+/// content: no snippet, page, picture or figure. Else it is left out. The
+/// title is what the notes list already shows.
+pub(crate) fn hide_guarded_hits(hits: &mut Vec<qn_core::SearchHit>, query: &str) {
+    let words: Vec<String> = query
+        .split_whitespace()
+        .map(qn_cite::fold)
+        .filter(|w| !w.is_empty())
+        .collect();
+    hits.retain_mut(|h| {
+        if !h.note.guarded {
+            return true;
+        }
+        let title = qn_cite::fold(&h.note.title);
+        if words.is_empty() || !words.iter().all(|w| title.contains(w.as_str())) {
+            return false;
+        }
+        h.snippet.clear();
+        h.meaning = false;
+        h.page = None;
+        h.image = None;
+        h.figure = false;
+        true
+    });
+}
+
+/// Takes out of a conversation each answer drawn from a note that
+/// `guarded` says is guarded (phase 20, 8b2): its text, sources and
+/// citations go, and `held` tells the window why the answer is not there.
+/// For the window while the drawer is closed, and for the earlier turns a
+/// question sends with it when they must not reach the model. True when
+/// one was held.
+pub(crate) fn hold_guarded_answers(
+    messages: &mut [qn_core::ChatMessage],
+    guarded: impl Fn(&str) -> qn_core::Result<bool>,
+) -> qn_core::Result<bool> {
+    let mut any = false;
+    for m in messages.iter_mut() {
+        let mut held = false;
+        for s in &m.sources {
+            if guarded(&s.note_id)? {
+                held = true;
+                break;
+            }
+        }
+        if held {
+            m.text.clear();
+            m.sources.clear();
+            m.cited.clear();
+            m.held = true;
+            any = true;
+        }
+    }
+    Ok(any)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{hide_comments_unless_open, hide_guarded_excerpts};
+    use super::{
+        hide_comments_unless_open, hide_guarded_excerpts, hide_guarded_hits, hold_guarded_answers,
+    };
 
     /// A view of a change already stored: no threads to hand out here, so
     /// `unread` alone tells whether it was hidden.
@@ -325,22 +403,27 @@ mod tests {
         assert!(failed.unread, "an unknown guard hides them");
     }
 
+    /// A note's line in a list, titled `title`, guarded when `guarded`.
+    fn summary(id: &str, title: &str, guarded: bool) -> qn_core::NoteSummary {
+        qn_core::NoteSummary {
+            id: id.into(),
+            folder_id: None,
+            kind: "doc",
+            title: title.into(),
+            excerpt: String::new(),
+            pinned: false,
+            created_at: 0,
+            updated_at: 0,
+            trashed: false,
+            sensitive: guarded,
+            guarded,
+        }
+    }
+
     #[test]
     fn a_guarded_suggestion_keeps_its_title_and_loses_its_words() {
         let note = |id: &str, guarded: bool| qn_core::RelatedNote {
-            note: qn_core::NoteSummary {
-                id: id.into(),
-                folder_id: None,
-                kind: "doc",
-                title: format!("Nota {id}"),
-                excerpt: String::new(),
-                pinned: false,
-                created_at: 0,
-                updated_at: 0,
-                trashed: false,
-                sensitive: guarded,
-                guarded,
-            },
+            note: summary(id, &format!("Nota {id}"), guarded),
             excerpt: format!("palavras de {id}"),
         };
         let mut found = qn_core::Related {
@@ -352,5 +435,81 @@ mod tests {
         assert_eq!(found.notes[0].note.title, "Nota a");
         assert_eq!(found.notes[0].excerpt, "");
         assert_eq!(found.notes[1].excerpt, "palavras de b");
+    }
+
+    /// A search hit on note `id` with every part a hit can show.
+    fn hit(id: &str, title: &str, guarded: bool) -> qn_core::SearchHit {
+        qn_core::SearchHit {
+            note: summary(id, title, guarded),
+            snippet: format!("palavras de {id}"),
+            meaning: true,
+            page: Some(3),
+            image: Some("img".into()),
+            figure: true,
+        }
+    }
+
+    #[test]
+    fn a_guarded_hit_stays_only_when_its_title_holds_every_word() {
+        let mut hits = vec![
+            hit("a", "Diário de Sílvia", true),
+            hit("b", "Pressão arterial", true),
+            hit("c", "Protocolo", false),
+        ];
+        hide_guarded_hits(&mut hits, "  silvia   DIARIO ");
+        let ids: Vec<_> = hits.iter().map(|h| h.note.id.as_str()).collect();
+        assert_eq!(ids, ["a", "c"], "a guarded body match is dropped");
+        let a = &hits[0];
+        assert!(a.snippet.is_empty() && !a.meaning && !a.figure);
+        assert!(a.page.is_none() && a.image.is_none());
+        assert_eq!(
+            hits[1].snippet, "palavras de c",
+            "an open note is untouched"
+        );
+        assert!(hits[1].meaning && hits[1].figure);
+
+        // One word the title lacks drops it; no words at all drop it too.
+        let mut one_off = vec![hit("a", "Diário de Sílvia", true)];
+        hide_guarded_hits(&mut one_off, "diário hipertensão");
+        assert!(one_off.is_empty());
+        let mut blank = vec![hit("a", "Diário de Sílvia", true)];
+        hide_guarded_hits(&mut blank, "   ");
+        assert!(blank.is_empty());
+    }
+
+    #[test]
+    fn an_answer_drawn_from_a_guarded_note_is_held_and_the_rest_stay() {
+        let answer = |note: &str| {
+            let mut m = qn_core::ChatMessage::assistant(&format!("Resposta de {note} [1]."));
+            m.sources = vec![qn_core::ChatSource {
+                n: 1,
+                note_id: note.into(),
+                title: note.into(),
+                seq: 0,
+            }];
+            m.cited = vec![1];
+            m
+        };
+        let mut chat = vec![
+            qn_core::ChatMessage::user("pergunta"),
+            answer("guardada"),
+            answer("aberta"),
+        ];
+        let any = hold_guarded_answers(&mut chat, |id| Ok(id == "guardada")).unwrap();
+        assert!(any);
+        assert_eq!(chat[0].text, "pergunta");
+        assert!(!chat[0].held);
+        assert!(chat[1].held && chat[1].text.is_empty());
+        assert!(chat[1].sources.is_empty() && chat[1].cited.is_empty());
+        assert!(!chat[2].held);
+        assert_eq!(chat[2].text, "Resposta de aberta [1].");
+
+        // Nothing guarded: nothing held, and a failed check is an error.
+        let mut open = vec![answer("aberta")];
+        assert!(!hold_guarded_answers(&mut open, |_| Ok(false)).unwrap());
+        let failed = hold_guarded_answers(&mut open, |_| {
+            Err(qn_core::CoreError::Invalid("guard unread".into()))
+        });
+        assert!(failed.is_err());
     }
 }

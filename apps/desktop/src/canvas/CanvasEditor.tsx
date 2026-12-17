@@ -816,6 +816,7 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, vaultVersio
       />
       <ArrangeDialog
         open={arrangeOpen}
+        noteId={noteId}
         list={listShapes}
         onClose={() => {
           setArrangeOpen(false);

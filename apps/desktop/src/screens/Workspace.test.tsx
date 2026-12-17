@@ -1041,6 +1041,36 @@ describe("a sensitive note in the workspace", () => {
     expect(setNoteSensitive).toHaveBeenCalledTimes(1);
   });
 
+  it("asks for a search again when the drawer closes, and drops its passages at once", async () => {
+    let drawer = true;
+    let closed: () => void = () => {};
+    const search = vi
+      .fn()
+      // Any hit's passage goes: the window cannot tell which came from a
+      // guarded note's words, and Rust's new answer is held here, so only
+      // the close itself can clear them.
+      .mockResolvedValueOnce([{ note, snippet: "palavras do prontuário", meaning: false }])
+      .mockReturnValue(new Promise(() => {}));
+    const api = fakeApi({
+      ...unlocked,
+      notes: () => Promise.resolve([note]),
+      sensitiveStatus: () => Promise.resolve(drawer),
+      onSensitiveClosed: (cb: () => void) => {
+        closed = cb;
+        return Promise.resolve(() => undefined);
+      },
+      search,
+    } as Partial<Api>);
+    render(<App api={api} />);
+    fireEvent.input(await screen.findByShadowLabelText("Buscar notas"), { target: { value: "prontuário" } });
+    expect(await screen.findByShadowText("palavras do prontuário")).toBeTruthy();
+    const asked = search.mock.calls.length;
+    drawer = false;
+    act(() => closed());
+    await waitFor(() => expect(screen.queryByShadowText("palavras do prontuário")).toBeNull());
+    expect(search.mock.calls.length).toBeGreaterThan(asked);
+  });
+
   it("keeps an open note guarded after its marked folder is deleted while another folder is shown", async () => {
     const folderA: Folder = { ...folderB, id: "fa", name: "Pasta A", sensitive: true };
     const inA: NoteSummary = { ...note, id: "na", title: "Nota da pasta A", folder_id: "fa", guarded: true };

@@ -42,6 +42,7 @@
   "disclaimer": "Answers come only from your notes, but a model can be wrong: check the sources.",
   "remembered": "I'll remember that: {{fact}}",
   "forgotten": "This answer drew on a note you deleted, and was forgotten with it.",
+  "held": "This answer came from a sensitive note. Open the sensitive notes with the password to see it.",
   "model_qwen3_1_7b_q8_0_label": "Minimal",
   "model_qwen3_1_7b_q8_0_note": "Qwen3 1.7B. For computers with little memory. Handles direct questions well.",
   "model_gemma_4_e2b_q4_0_label": "Light",

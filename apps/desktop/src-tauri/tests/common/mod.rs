@@ -55,6 +55,11 @@ pub fn backend(dir: &std::path::Path) -> Arc<Backend> {
     b
 }
 
+/// A new, empty board in the vault of `b`: the note "Organizar" arranges.
+pub fn board(b: &Backend) -> String {
+    b.create_note(None, "canvas").unwrap().id
+}
+
 /// The two boxes the board tests hand the model.
 pub fn shapes() -> Vec<BoardShape> {
     vec![

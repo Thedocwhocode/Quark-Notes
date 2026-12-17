@@ -908,10 +908,11 @@ async fn note_diagram(b: B<'_>, id: String, job: Option<u64>) -> CmdResult<ask::
     blocking(&b, move |b| b.note_diagram_as(&id, job)).await
 }
 /// Turns `request` into checked board actions (connect, align, distribute, add) on
-/// `shapes` with the local model; the window carries them out. Nothing is written to the vault.
+/// `shapes` of board `id` with the local model; the window carries them out. Nothing is written to the vault.
 #[tauri::command]
 async fn board_arrange(
     b: B<'_>,
+    id: String,
     shapes: Vec<ask::BoardShape>,
     request: String,
     job: Option<u64>,
@@ -919,7 +920,7 @@ async fn board_arrange(
     // Only the list's kinds and words come in, and only checked actions go
     // back; the board carries them out through its own history. `job` is
     // the window's tag for this one, so its stop reaches nothing else.
-    blocking(&b, move |b| b.board_arrange_as(&shapes, &request, job)).await
+    blocking(&b, move |b| b.board_arrange_as(&id, &shapes, &request, job)).await
 }
 /// Writes a draft from note `id` with one of the text tools (`summary`, `tasks`,
 /// `passage`); nothing is written until the window keeps it.

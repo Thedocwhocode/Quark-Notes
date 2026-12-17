@@ -858,14 +858,18 @@ impl Backend {
     }
 
     /// The search bar: words, and meaning too when the model is ready
-    /// (the notes' images included, when the model reads them).
+    /// (the notes' images included, when the model reads them). With the
+    /// sensitive notes closed, a guarded note is found by its title alone
+    /// (phase 20, 8b2).
     pub fn search(&self, query: &str) -> CmdResult<Vec<SearchHit>> {
         let e = self.embedder();
         let qv = query_vector(e.as_ref(), query);
-        self.with(|ws| match (&e, &qv) {
+        let mut hits = self.with(|ws| match (&e, &qv) {
             (Some(e), Some(v)) => ws.search_hybrid(query, Some(QueryVector::of(e.as_ref(), v))),
             _ => ws.search(query),
-        })
+        })?;
+        self.hide_guarded_search(&mut hits, query);
+        Ok(hits)
     }
 
     /// Where semantic search stands: the model chosen and the ones on disk, on, ready,

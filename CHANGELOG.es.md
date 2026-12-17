@@ -11,6 +11,16 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.10.20: las notas sensibles no van a la nube
+
+- **Una nota sensible nunca va a la nube.** Aunque la IA en la nube (tu clave de Anthropic) esté activada, todo lo que la app hace con IA sobre una nota sensible (traducir, resumir, dibujar el diagrama, ordenar el tablero, leer el PDF, rellenar la matriz) usa solo el modelo de este ordenador. Como la historia clínica que no sale del consultorio: el colega de fuera puede ayudar con lo demás, pero esa carpeta se queda en la sala. Si este ordenador no tiene un modelo descargado, la app explica por qué no puede usar la nube en este caso.
+- **Y solo con el cajón abierto.** Con las notas sensibles cerradas, ninguno de esos trabajos empieza sobre una de ellas; si el cajón se cierra mientras el modelo escribe, el resultado no se muestra.
+- **Lo que nace de ella nace marcado.** La traducción de una nota sensible y el borrador que guardas como nota nueva (resumen, lista de tareas, fragmento) nacen ya sensibles.
+- **Preguntas a las notas.** Con el cajón cerrado o la nube activada, las preguntas no usan fragmentos de notas sensibles ni respuestas anteriores sacadas de ellas. Con el cajón cerrado, esas respuestas anteriores muestran un aviso en lugar del texto y vuelven al abrir el cajón. Si se cierra mientras se responde una pregunta, la pregunta se detiene y la conversación en pantalla se vuelve a leer, ya con el aviso.
+- **La búsqueda no espía.** Con el cajón cerrado, una nota sensible solo aparece en la búsqueda si su título tiene todas las palabras buscadas, y aparece sin fragmento del texto. Al cerrar el cajón con una búsqueda en pantalla, los fragmentos desaparecen al instante y la búsqueda se repite.
+
+Todavía no: paneles, tableros y manuscritos que citan una nota sensible, matrices con artículos protegidos y la confirmación al exportar. Eso llega en la próxima versión.
+
 ### v0.10.19: notas y carpetas sensibles
 
 - **Notas y carpetas sensibles.** En el menú de una nota (clic derecho en la lista) o de una carpeta, "Marcar como sensible" le pone un candado. Una carpeta marcada protege todo lo que contiene, incluidas las subcarpetas. Es como el cajón con llave dentro de un consultorio ya abierto: la puerta de la bóveda sigue abierta, pero ese cajón vuelve a pedir la llave.

@@ -709,6 +709,19 @@ export function WorkspaceScreen({ onLocked }: { onLocked: (idle?: boolean) => vo
     () => notes.map((n) => (!n.guarded && isGuarded(n) ? { ...n, guarded: true } : n)),
     [notes, isGuarded],
   );
+  // The search's results follow the drawer (phase 20, 8b2): with it closed,
+  // Rust leaves out what a sensitive note's content would give away, so
+  // they are asked for again each time it opens or closes, and on a close
+  // the passages already on screen go at once, before the new answer.
+  const drawerForSearch = useRef(gate.open);
+  useEffect(() => {
+    if (drawerForSearch.current === gate.open) return;
+    drawerForSearch.current = gate.open;
+    if (placeRef.current.kind !== "search") return;
+    if (!gate.open) setSnippets({});
+    void loadNotesRef.current();
+  }, [gate.open]);
+
   // When the drawer closes, what is open from a guarded note closes with it:
   // the PDF reader and the look at what sync would send already hold its
   // words. A PDF whose note is not on screen is closed too, since the window

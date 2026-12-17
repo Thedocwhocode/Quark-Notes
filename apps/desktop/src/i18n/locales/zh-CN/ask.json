@@ -41,6 +41,7 @@
   "disclaimer": "回答仅来自你的笔记，但模型可能出错：请核对来源。",
   "remembered": "我会记住：{{fact}}",
   "forgotten": "这条回答引用了你已删除的笔记，已随之一起被遗忘。",
+  "held": "这条回答来自一篇敏感笔记。请用密码打开敏感笔记后查看。",
   "model_qwen3_1_7b_q8_0_label": "最小",
   "model_qwen3_1_7b_q8_0_note": "Qwen3 1.7B。适合内存较小的电脑。能很好地回答直接的问题。",
   "model_gemma_4_e2b_q4_0_label": "轻量",

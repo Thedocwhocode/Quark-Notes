@@ -9,6 +9,37 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.10.20] - 2026-12-17
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Uma nota sensível nunca vai para a nuvem.** Mesmo com a IA de nuvem (sua chave da Anthropic) ligada, tudo o que o app faz com a IA sobre uma nota sensível (traduzir, resumir, desenhar o diagrama, organizar o quadro, ler o PDF, preencher a matriz) usa só o modelo deste computador. É como o prontuário que não sai do consultório: o colega de fora pode ajudar com o resto, mas aquela pasta fica na sala. Se este computador não tem um modelo baixado, o app avisa por que não pode usar a nuvem nesse caso.
+- **E só com a gaveta aberta.** Com as notas sensíveis fechadas, nenhum desses trabalhos começa sobre uma delas; se a gaveta se fecha enquanto o modelo escreve, o resultado não aparece.
+- **O que nasce dela nasce marcado.** A tradução de uma nota sensível e o rascunho que você guarda como nota nova (resumo, lista de tarefas, trecho) já nascem sensíveis.
+- **Perguntas às notas.** Com a gaveta fechada ou com a nuvem ligada, as perguntas não usam trechos de notas sensíveis, nem respostas antigas tiradas delas. Com a gaveta fechada, essas respostas antigas aparecem na conversa com um aviso no lugar do texto, e voltam quando você abre a gaveta. Se ela se fecha enquanto uma pergunta é respondida, a pergunta para e a conversa na tela é relida já com o aviso.
+- **A busca não espia.** Com a gaveta fechada, uma nota sensível só aparece na busca se o título dela tiver todas as palavras buscadas, e aparece sem o trecho do texto. Ao fechar a gaveta com uma busca na tela, os trechos somem na hora e a busca é refeita.
+
+Ainda não: painéis, quadros e manuscritos que citam uma nota sensível, matrizes com artigos protegidos, e a confirmação ao exportar. Isso vem na próxima versão.
+
+### Adicionado
+
+- `crates/qn-core/src/sensitive.rs`: `Workspace::note_guarded_or_gone` (uma nota que já não existe conta como desprotegida, para conversas que citam notas apagadas); `mark_like` passa a ser público para o app.
+- `ChatMessage.held` (`crates/qn-core/src/memory.rs`): nunca lido nem gravado em disco, só dito à janela; `AskDialog` mostra `ask:held` no lugar da resposta.
+- `apps/desktop/src-tauri/src/sensitive.rs`: `sensitive_pass` (a passagem com a hora de agora), `hide_guarded_search`, `hide_guarded_hits` (com a gaveta fechada, um acerto protegido fica só se o título dobrado por `qn_cite::fold` tem todas as palavras, e então sem trecho, página, imagem nem figura) e `hold_guarded_answers`.
+- `apps/desktop/src-tauri/src/ask.rs`: `in_session_guarded` lê a nota e confere a gaveta sob o mesmo lock do cofre; `engine_for` escolhe só o modelo local para material protegido e troca `model_none_chosen`/`model_not_downloaded` por `sensitive_needs_local` quando a nuvem está ligada. Traduzir, diagrama, ferramentas de texto, leitura e resumo do PDF, preenchimento da matriz e organizar o quadro passam por eles; diagrama, ferramentas, leitura, resumo e organizar o quadro conferem a gaveta de novo depois do modelo.
+- Erro `sensitive_needs_local` nas quatro línguas.
+- Testes: `tests/sensitive_ai.rs` e testes de unidade de `hide_guarded_hits` e `hold_guarded_answers`; `AskDialog.test.tsx` e `Workspace.test.tsx` (busca refeita ao fechar a gaveta).
+
+### Mudado
+
+- `board_arrange` recebe o id do quadro (`api.boardArrange(id, …)`, `ArrangeDialog` ganha `noteId`), para saber se ele é protegido.
+- `answer_question` recebe a nuvem já escolhida e tira as passagens protegidas quando a nuvem está ligada ou a gaveta fechada; `answer_in` segura as respostas antigas protegidas no histórico mandado ao modelo e, antes de guardar a troca, confere a gaveta de novo se a resposta veio de uma nota protegida (nas fontes ou numa resposta antiga lida): fechada no meio, a resposta não é guardada nem devolvida.
+- `ask_conversations` limpa o trecho de uma conversa cuja última resposta foi segurada; `ask_conversation` segura as respostas protegidas com a gaveta fechada.
+- `Backend::search` passa os acertos por `hide_guarded_search`; `Workspace.tsx` refaz a busca quando a gaveta abre ou fecha e limpa os trechos no fechamento. `AskDialog` lê `useSensitiveOpen()`: quando a gaveta fecha, para a pergunta em curso, descarta os pedaços que ainda chegam e relê a conversa e a lista.
+- `note_tool_save` e a tradução marcam a nota nova como a de origem (`mark_like`) antes de gravar o texto.
+
 ## [v0.10.19] - 2026-12-17
 
 ### Em linguagem simples

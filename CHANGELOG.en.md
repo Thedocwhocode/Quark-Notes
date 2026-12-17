@@ -11,6 +11,16 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.10.20: sensitive notes stay off the cloud
+
+- **A sensitive note never goes to the cloud.** Even with cloud AI (your Anthropic key) on, everything the app does with AI on a sensitive note (translate, summarize, draw the diagram, arrange the board, read the PDF, fill the matrix) uses only the model on this computer. Like a patient chart that never leaves the clinic: the outside colleague can help with the rest, but that folder stays in the room. If this computer has no model downloaded, the app says why it can't use the cloud here.
+- **And only with the drawer open.** With sensitive notes closed, none of those jobs starts on one of them; if the drawer closes while the model writes, the result is not shown.
+- **What comes from it comes marked.** The translation of a sensitive note and the draft you save as a new note (summary, task list, passage) are born sensitive.
+- **Ask your notes.** With the drawer closed or the cloud on, questions use no passages from sensitive notes, nor earlier answers drawn from them. With the drawer closed, those earlier answers show a notice in place of the text, and come back when you open the drawer. If it closes while a question is being answered, the question stops and the conversation on screen is read again, already with the notice.
+- **Search doesn't peek.** With the drawer closed, a sensitive note only shows up in search if its title holds every word searched, and then without a passage of its text. Closing the drawer with a search on screen clears the passages at once and runs the search again.
+
+Not yet: dashboards, boards and manuscripts that cite a sensitive note, matrices with protected articles, and the confirmation on export. Those come in the next version.
+
 ### v0.10.19: sensitive notes and folders
 
 - **Sensitive notes and folders.** In a note's menu (right-click in the list) or a folder's menu, "Mark as sensitive" puts a lock on it. A marked folder protects everything inside, subfolders included. Think of a locked drawer inside a clinic that is already open: the vault's door stays open, but that drawer asks for the key again.

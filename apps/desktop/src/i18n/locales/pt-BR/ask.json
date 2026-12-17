@@ -42,6 +42,7 @@
   "disclaimer": "As respostas vêm só das suas notas, mas um modelo pode errar: confira nas fontes.",
   "remembered": "Vou lembrar disso: {{fact}}",
   "forgotten": "Esta resposta citava uma nota que você apagou, e foi esquecida com ela.",
+  "held": "Esta resposta veio de uma nota sensível. Abra as notas sensíveis com a senha para vê-la.",
   "model_qwen3_1_7b_q8_0_label": "Mínimo",
   "model_qwen3_1_7b_q8_0_note": "Qwen3 1.7B. Para computadores com pouca memória. Responde bem a perguntas diretas.",
   "model_gemma_4_e2b_q4_0_label": "Leve",

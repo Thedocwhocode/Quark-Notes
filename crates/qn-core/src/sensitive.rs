@@ -81,8 +81,9 @@ impl Workspace {
     /// Gives note `made`, a new note in `source`'s folder holding some of
     /// its text, `source`'s own mark: the folder's guard, if any, it has
     /// already, and without the mark a copy of a note guarded by its own
-    /// mark would open freely.
-    pub(crate) fn mark_like(&mut self, source: &str, made: &str) -> Result<()> {
+    /// mark would open freely. Also for the app, which makes such notes
+    /// from a model's work (a translation, a tool's draft).
+    pub fn mark_like(&mut self, source: &str, made: &str) -> Result<()> {
         if self.store.note(source)?.sensitive {
             self.set_note_sensitive(made, true)?;
         }
@@ -103,6 +104,17 @@ impl Workspace {
     /// it, at any depth.
     pub fn note_guarded(&self, id: &str) -> Result<bool> {
         Ok(self.store.note(id)?.guarded)
+    }
+
+    /// [`Workspace::note_guarded`] for a note that may be gone, deleted for
+    /// good since a conversation cited it (phase 20, 8b2): a gone note
+    /// guards nothing, and any other failure to read it is an error.
+    pub fn note_guarded_or_gone(&self, id: &str) -> Result<bool> {
+        match self.store.note(id) {
+            Ok(row) => Ok(row.guarded),
+            Err(qn_store::StoreError::NotFound(_)) => Ok(false),
+            Err(e) => Err(e.into()),
+        }
     }
 
     /// Whether attachment `id` belongs to a guarded note: a guarded note's

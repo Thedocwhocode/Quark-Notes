@@ -20,6 +20,7 @@ import { MemoryPanel } from "./MemoryPanel";
 import { CloudPanel } from "./CloudPanel";
 import { DownloadProgress, ModelFrame } from "./modelRows";
 import { usePolledStatus } from "../lib/polledStatus";
+import { useSensitiveOpen } from "../lib/sensitive";
 
 /** What a citation needs to show and open its note. */
 type Cited = Pick<AskSource, "n" | "note_id" | "title">;
@@ -35,6 +36,8 @@ export interface Turn {
   remembered?: string;
   /** Drawn from a note deleted since: the window says so where the answer was. */
   forgotten?: boolean;
+  /** Drawn from a sensitive note while those are closed: the window says so where the answer was. */
+  held?: boolean;
 }
 
 /** The turns of a kept conversation: each question with its answer. */
@@ -49,6 +52,7 @@ export function turnsOf(messages: ChatMessage[]): Turn[] {
       const turn: Turn = { question, text: m.text, sources: m.sources ?? [] };
       if (m.remembered !== undefined) turn.remembered = m.remembered;
       if (m.forgotten) turn.forgotten = true;
+      if (m.held) turn.held = true;
       out.push(turn);
       question = null;
     }
@@ -58,10 +62,11 @@ export function turnsOf(messages: ChatMessage[]): Turn[] {
 }
 
 /** What a kept turn shows where its answer goes: the memory it kept, a word that the
- * note it came from was deleted, or the answer itself. */
+ * note it came from was deleted or is sensitive and closed, or the answer itself. */
 export function answerShown(turn: Turn, t: (key: string, params?: Record<string, string>) => string): string {
   if (turn.remembered !== undefined) return t("ask:remembered", { fact: turn.remembered });
   if (turn.forgotten) return t("ask:forgotten");
+  if (turn.held) return t("ask:held");
   return turn.text;
 }
 
@@ -375,6 +380,26 @@ export function AskDialog({
       setActionError(errorText(e));
     }
   };
+
+  // The drawer of sensitive notes closing takes back what it let through
+  // (phase 20, 8b2): a running question stops, its pieces are dropped, and
+  // the conversation and the list are read again from Rust, which now holds
+  // every answer drawn from a guarded note.
+  const sensitiveOpen = useSensitiveOpen();
+  const drawerWas = useRef(sensitiveOpen);
+  useEffect(() => {
+    const shut = drawerWas.current && !sensitiveOpen;
+    drawerWas.current = sensitiveOpen;
+    if (!shut || !open) return;
+    if (asking) void api.askCancel().catch(() => undefined);
+    const fail = (e: unknown) => setActionError(errorText(e));
+    if (shown.current) void openConversation(shown.current).catch(fail);
+    else {
+      nextLoad();
+      clearLive();
+    }
+    if (conversations !== null) void loadConversations().catch(fail);
+  }, [api, sensitiveOpen, open, asking, conversations, openConversation, loadConversations, setActionError]);
 
   // Warm the model up while the question is typed.
   const prepared = useRef(false);

@@ -86,6 +86,16 @@ pub struct ChatMessage {
     /// place. Older versions read it as an empty answer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub forgotten: bool,
+    /// An answer drawn from a guarded note, read while the sensitive notes
+    /// are closed (phase 20, 8b2): its text and sources were taken out of
+    /// what the window gets. Set by the app as it hands the conversation
+    /// out, never kept: a stored value is not even read back.
+    #[serde(
+        default,
+        skip_deserializing,
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub held: bool,
     pub at: i64,
 }
 
@@ -102,6 +112,7 @@ impl ChatMessage {
             remembered: None,
             fact: None,
             forgotten: false,
+            held: false,
             at: now_ms(),
         }
     }

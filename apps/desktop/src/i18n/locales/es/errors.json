@@ -228,5 +228,6 @@
   "minutes_still_recording": "La reunión todavía se está grabando. Detén la grabación antes de resumirla.",
   "minutes_no_lines": "La reunión no tiene transcripción que resumir.",
   "minutes_nothing": "El modelo no encontró en la transcripción ningún punto, decisión o tarea con la hora de algo dicho. No se creó ninguna nota.",
-  "sensitive_locked": "Las notas sensibles están cerradas. Abre una de ellas con la contraseña e inténtalo de nuevo."
+  "sensitive_locked": "Las notas sensibles están cerradas. Abre una de ellas con la contraseña e inténtalo de nuevo.",
+  "sensitive_needs_local": "Esta nota es sensible y solo va al modelo de este equipo, nunca a la nube: {{cause}}"
 }

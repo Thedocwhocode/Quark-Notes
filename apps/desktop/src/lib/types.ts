@@ -1512,6 +1512,8 @@ export interface ChatMessage {
   remembered?: string;
   /** An answer drawn from a note deleted for good since: its text and that note's title are gone. */
   forgotten?: boolean;
+  /** An answer drawn from a sensitive note, read while those are closed: its text and sources were held back. */
+  held?: boolean;
   at: number;
 }
 

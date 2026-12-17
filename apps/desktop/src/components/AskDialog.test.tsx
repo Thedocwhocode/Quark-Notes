@@ -5,6 +5,7 @@ import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
 import type { AskAnswer, AskEvent, AskStatus, ChatMessage } from "../lib/types";
 import { AskDialog, answerShown, turnsOf } from "./AskDialog";
+import { SensitiveOpenContext } from "../lib/sensitive";
 import { t } from "../i18n";
 
 const GiB = 1024 ** 3;
@@ -50,9 +51,11 @@ function show(status: AskStatus, extra: Partial<Api> = {}, onOpenNote = vi.fn())
     },
     ...extra,
   } as unknown as Api;
-  const view = (open: boolean) => (
+  const view = (open: boolean, drawer = true) => (
     <ApiContext.Provider value={api}>
-      <AskDialog open={open} onClose={() => {}} onOpenNote={onOpenNote} />
+      <SensitiveOpenContext.Provider value={drawer}>
+        <AskDialog open={open} onClose={() => {}} onOpenNote={onOpenNote} />
+      </SensitiveOpenContext.Provider>
     </ApiContext.Provider>
   );
   const { rerender } = render(view(true));
@@ -61,6 +64,8 @@ function show(status: AskStatus, extra: Partial<Api> = {}, onOpenNote = vi.fn())
     emit: (e: AskEvent) => act(() => emit(e)),
     close: () => rerender(view(false)),
     reopen: () => rerender(view(true)),
+    /** The drawer of sensitive notes closes with the dialog open. */
+    shut: () => rerender(view(true, false)),
   };
 }
 
@@ -190,6 +195,42 @@ describe("ask dialog", () => {
     await screen.findByShadowRole("button", { name: "Parar" });
     close();
     await waitFor(() => expect(askCancel).toHaveBeenCalled());
+  });
+
+  it("stops a running question and reads the conversation again when the drawer closes", async () => {
+    const open: ChatMessage[] = [
+      { id: "1", role: "user", text: "E a pressão?", at: 1 },
+      { id: "2", role: "assistant", text: "180 por 110 [1].", at: 2 },
+    ];
+    const held: ChatMessage[] = [
+      { id: "1", role: "user", text: "E a pressão?", at: 1 },
+      { id: "2", role: "assistant", text: "", held: true, at: 2 },
+    ];
+    const askConversation = vi.fn().mockResolvedValueOnce(open).mockResolvedValue(held);
+    const askConversations = vi
+      .fn()
+      .mockResolvedValue([{ id: "c1", title: "E a pressão?", excerpt: "", created_at: 1, updated_at: 2 }]);
+    const askQuestion = vi.fn(() => new Promise<never>(() => {}));
+    const askCancel = vi.fn().mockResolvedValue(undefined);
+    const { emit, shut } = show(ready, { askConversations, askConversation, askQuestion, askCancel });
+    const log = await screen.findByShadowRole("log", { name: "Conversa" });
+    expect(within(log).getByShadowText("180 por 110", { exact: false })).toBeTruthy();
+
+    fireEvent.input(screen.getByShadowLabelText("Sua pergunta"), { target: { value: "E o exame?" } });
+    fireEvent.click(screen.getByShadowRole("button", { name: "Perguntar" }));
+    await screen.findByShadowRole("button", { name: "Parar" });
+    emit({ tipo: "texto", texto: "Silva tem" });
+    expect(await screen.findByShadowText("Silva tem", { exact: false })).toBeTruthy();
+
+    shut();
+    await waitFor(() => expect(askCancel).toHaveBeenCalled());
+    await waitFor(() => expect(askConversation).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByShadowText("180 por 110", { exact: false })).toBeNull());
+    expect(screen.queryByShadowText("Silva tem", { exact: false })).toBeNull();
+    expect(await screen.findByShadowText(t("ask:held"))).toBeTruthy();
+    // A piece still on its way is dropped.
+    emit({ tipo: "texto", texto: "Silva tem 180" });
+    expect(screen.queryByShadowText("Silva tem 180", { exact: false })).toBeNull();
   });
 
   it("asks through the cloud without a model on this computer, and says so", async () => {
@@ -627,5 +668,14 @@ describe("turnsOf", () => {
     expect(turns).toEqual([{ question: "E a consulta?", text: "", sources: [], forgotten: true }]);
     expect(answerShown(turns[0]!, t)).toBe(t("ask:forgotten"));
     expect(answerShown({ question: "q", text: "Em março.", sources: [] }, t)).toBe("Em março.");
+  });
+
+  it("marks an answer drawn from a sensitive note while they are closed, and says how to see it", () => {
+    const turns = turnsOf([
+      { id: "1", role: "user", text: "E a pressão?", at: 0 },
+      { id: "2", role: "assistant", text: "", held: true, at: 0 },
+    ]);
+    expect(turns).toEqual([{ question: "E a pressão?", text: "", sources: [], held: true }]);
+    expect(answerShown(turns[0]!, t)).toBe(t("ask:held"));
   });
 });
