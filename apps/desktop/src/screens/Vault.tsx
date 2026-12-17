@@ -124,7 +124,7 @@ export function CreateVault({ onDone, onLink }: { onDone: () => void; onLink?: (
 }
 
 /** Opens the vault with its password, with a way to "Esqueci a senha". */
-export function Unlock({ onDone, onRecover }: { onDone: () => void; onRecover: () => void }) {
+export function Unlock({ onDone, onRecover, notice = null }: { onDone: () => void; onRecover: () => void; notice?: string | null }) {
   const api = useApi();
   const { t } = useT();
   const [pw, setPw] = useState("");
@@ -152,6 +152,7 @@ export function Unlock({ onDone, onRecover }: { onDone: () => void; onRecover: (
     <Shell title={t("vault:unlock_title")} subtitle={t("vault:unlock_subtitle")}>
       <form onSubmit={submit}>
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          {notice && <Alert severity="info">{notice}</Alert>}
           <PasswordField label={t("password:label")} autoComplete="current-password" autoFocus value={pw} onValue={setPw} />
           {error != null && <Alert severity="error">{errorText(error)}</Alert>}
           <Button type="submit" variant="filled" disabled={!pw || busy}>

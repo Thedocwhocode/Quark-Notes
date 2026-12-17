@@ -303,6 +303,8 @@ pub struct Backend {
     /// closing the vault, or deleting that meeting, can cut a stop that is
     /// still waiting for a slow model without waiting for that lock first.
     pub(crate) meeting_cut: Mutex<crate::meeting::MeetingCut>,
+    /// The count of the time the vault sits unused (see `idle.rs`).
+    pub(crate) idle: Mutex<crate::idle::IdleState>,
 }
 
 impl Backend {
@@ -325,6 +327,7 @@ impl Backend {
             vault_open: Arc::default(),
             meetings_tidy_on: std::sync::atomic::AtomicBool::new(false),
             meeting_cut: Mutex::new(Default::default()),
+            idle: Mutex::new(Default::default()),
         }
     }
 
@@ -400,6 +403,7 @@ impl Backend {
         self.open_vault(ws);
         self.start_sync_if_enabled();
         self.start_meetings_tidy();
+        self.start_idle_watch();
         Ok(())
     }
 
@@ -411,6 +415,7 @@ impl Backend {
         self.open_vault(ws);
         self.start_sync_if_enabled();
         self.start_meetings_tidy();
+        self.start_idle_watch();
         Ok(())
     }
 
@@ -423,6 +428,8 @@ impl Backend {
             // The list, the start and the saving clean again before reading.
             eprintln!("reunioes-limpeza ao abrir: {e}");
         }
+        self.idle_opened(&ws);
+        self.notices_opened();
         let mut guard = self.lock_ws();
         *guard = Some(ws);
         self.vault_open
@@ -445,8 +452,23 @@ impl Backend {
         let _locking = self.meeting_locking();
         let mut voice = self.voice_state();
         let _ = self.meeting_end_under(&mut voice, crate::meeting::Ending::Cut);
+        self.close_under(voice);
+    }
+
+    /// Closes the vault while `voice`, the dictation lock, is held and no
+    /// meeting is left recording: the rest of [`Backend::lock`], also used
+    /// by the close for being unused, which checks under this same lock that
+    /// nothing is recording.
+    pub(crate) fn close_under(&self, voice: std::sync::MutexGuard<'_, crate::voice::VoiceState>) {
         self.stop_client();
         let mut ws = self.lock_ws();
+        // The times still due (reminders, the Pomodoro's end), kept so the
+        // closed vault can still say that something is due; read before the
+        // vault is dropped and before it reads as closed, so a round in
+        // between finds them.
+        if let Some(open) = ws.as_mut() {
+            self.notices_closing(open);
+        }
         // The model's memory may still hold passages of the notes. Ended
         // under the vault's lock: a question reads its passages under it
         // too, so it either finished reading before this (and is cut off
@@ -458,6 +480,7 @@ impl Backend {
         self.vault_open
             .store(false, std::sync::atomic::Ordering::SeqCst);
         self.semantic_release();
+        self.idle_closed();
         *ws = None;
         drop(ws);
         drop(voice);

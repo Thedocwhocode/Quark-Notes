@@ -30,6 +30,8 @@ export function App({ api }: { api: Api }) {
   const [status, setStatus] = useState<VaultStatus | null>(null);
   const [recovering, setRecovering] = useState(false);
   const [linking, setLinking] = useState(false);
+  // The vault closed by itself for being unused: the unlock screen says so.
+  const [closedIdle, setClosedIdle] = useState(false);
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? "dark" : "light";
@@ -58,10 +60,24 @@ export function App({ api }: { api: Api }) {
     screen = recovering ? (
       <Recover onDone={() => { setRecovering(false); setStatus("unlocked"); }} onCancel={() => setRecovering(false)} />
     ) : (
-      <Unlock onDone={() => setStatus("unlocked")} onRecover={() => setRecovering(true)} />
+      <Unlock
+        notice={closedIdle ? t("vault:closed_idle") : null}
+        onDone={() => {
+          setClosedIdle(false);
+          setStatus("unlocked");
+        }}
+        onRecover={() => setRecovering(true)}
+      />
     );
   } else {
-    screen = <WorkspaceScreen onLocked={() => setStatus("locked")} />;
+    screen = (
+      <WorkspaceScreen
+        onLocked={(idle) => {
+          setClosedIdle(!!idle);
+          setStatus("locked");
+        }}
+      />
+    );
   }
 
   return (

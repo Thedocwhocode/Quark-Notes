@@ -50,6 +50,8 @@ export interface SidebarProps {
   onExportSite?: (f: Folder) => void;
   onLock: () => void;
   onChangePassword?: () => void;
+  /** Opens "Segurança": this device's protections, such as the close when unused. */
+  onSecurity?: () => void;
   /** Changes the master key, the identity and the 24 words. */
   onRotateKeys?: () => void;
   onSemantic?: () => void;
@@ -88,7 +90,7 @@ function SyncIcon({ info }: { info: SyncInfo | null | undefined }) {
 
 /** The left column: search, all notes and the trash, the folder tree with each
  * folder's menu, and the menus for sync, the assistant's tools and the vault's security. */
-export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, onDeleteFolder, onFolderStyle, onImportReferences, onExportReferences, onExportSite, onAddPdf, onLock, onChangePassword, onRotateKeys, onSemantic, onAsk, onVoice, onMeeting, sync, inboxCount = 0, onSync, onInbox, pomodoro = null }: SidebarProps) {
+export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, onDeleteFolder, onFolderStyle, onImportReferences, onExportReferences, onExportSite, onAddPdf, onLock, onChangePassword, onSecurity, onRotateKeys, onSemantic, onAsk, onVoice, onMeeting, sync, inboxCount = 0, onSync, onInbox, pomodoro = null }: SidebarProps) {
   const { t, locale } = useT();
   const tree = useMemo(() => buildTree(folders, locale), [folders, locale]);
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -151,7 +153,7 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
     );
   };
 
-  const hasTools = Boolean(onSemantic || onAsk || onVoice || onMeeting || onChangePassword || onRotateKeys);
+  const hasTools = Boolean(onSemantic || onAsk || onVoice || onMeeting || onChangePassword || onSecurity || onRotateKeys);
 
   return (
     <div style={{ height: "100%", display: "flex", flexDirection: "column", background: "var(--qn-sidebar)", borderRight: "1px solid var(--md-sys-color-outline-variant)" }}>
@@ -190,6 +192,11 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
           {onChangePassword && (
             <Tooltip title={t("sidebar:change_password")}>
               <IconButton size="small" onClick={onChangePassword} label={t("sidebar:change_password")} icon="key" />
+            </Tooltip>
+          )}
+          {onSecurity && (
+            <Tooltip title={t("sidebar:security")}>
+              <IconButton size="small" onClick={onSecurity} label={t("sidebar:security")} icon="shield_lock" />
             </Tooltip>
           )}
           {onRotateKeys && (

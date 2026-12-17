@@ -5,6 +5,7 @@ pub mod ask;
 pub mod backend;
 pub mod citeid;
 pub mod cover;
+pub mod idle;
 pub mod keys;
 pub mod locale;
 pub mod meeting;
@@ -83,6 +84,24 @@ async fn vault_lock(b: B<'_>) -> CmdResult<()> {
         Ok(())
     })
     .await
+}
+/// The person did something in the window: the count to close the vault
+/// when unused starts again. Off the main thread: when the wait had already
+/// run out (a computer that just woke), the touch closes the vault itself.
+#[tauri::command]
+async fn vault_touch(b: B<'_>) -> CmdResult<()> {
+    b.idle_touch();
+    Ok(())
+}
+/// This device's wait in minutes before the vault closes by itself; 0 is never.
+#[tauri::command]
+async fn vault_idle_minutes(b: B<'_>) -> CmdResult<u32> {
+    blocking(&b, |b| b.idle_minutes()).await
+}
+/// Keeps this device's wait before the vault closes by itself.
+#[tauri::command]
+async fn vault_set_idle_minutes(b: B<'_>, minutes: u32) -> CmdResult<()> {
+    blocking(&b, move |b| b.set_idle_minutes(minutes)).await
 }
 /// Changes the vault's password; asks for the current one, and wrong answers count
 /// toward the same wait as at the door.
@@ -2018,6 +2037,11 @@ pub fn run() {
             );
             backend.start_notices();
             backend.start_meetings_tidy();
+            let handle = app.handle().clone();
+            backend.set_idle_notifier(move || {
+                let _ = handle.emit("cofre", "inatividade");
+            });
+            backend.start_idle_watch();
             // The keys are registered off the main thread: the plugin hands
             // the work to the main thread and waits, and setup runs there.
             let starting = Arc::clone(&backend);
@@ -2031,6 +2055,9 @@ pub fn run() {
             vault_unlock,
             vault_recover,
             vault_lock,
+            vault_touch,
+            vault_idle_minutes,
+            vault_set_idle_minutes,
             change_password,
             master_rotation_begin,
             master_rotation_pending,

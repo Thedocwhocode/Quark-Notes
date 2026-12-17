@@ -159,6 +159,17 @@ export const api = {
     vaultLocks.mark();
     return invoke<void>("vault_lock");
   },
+  /** The person did something in the window: Rust starts its count of
+   * the time unused again (see `idle.ts`). */
+  vaultTouch: () => invoke<void>("vault_touch"),
+  /** This device's wait in minutes before the vault closes by itself; 0 is never. */
+  vaultIdleMinutes: () => invoke<number>("vault_idle_minutes"),
+  vaultSetIdleMinutes: (minutes: number) =>
+    invoke<void>("vault_set_idle_minutes", { minutes }),
+  /** The vault was closed by Rust for being unused, pushed from Rust.
+   * Returns an unsubscribe function. */
+  onVaultClosed: async (cb: () => void): Promise<() => void> =>
+    listen<string>("cofre", () => cb()),
   changePassword: (currentPassword: string, newPassword: string) =>
     invoke<void>("change_password", { currentPassword, newPassword }),
   /** Starts a change of the master key; returns the new 24 words, which

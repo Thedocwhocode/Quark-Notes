@@ -633,25 +633,25 @@ fn the_pomodoro_shapes_the_window_reads() {
     assert_eq!(list["focus_min"], serde_json::json!({}));
 }
 
-/// The system notices (`notices.rs`): nothing before the window says its
-/// time zone, a reminder shows once when its moment comes, hidden texts stay
-/// hidden, turned off nothing shows, and the sample notice reports a refusal.
-#[test]
-fn the_notices_show_a_reminder_once_and_follow_the_choices() {
-    use qn_core::ReminderPrefs;
-    use qn_core::planner::{Reminder, Time};
-    use std::sync::{Arc, Mutex};
-    use std::time::Duration;
+/// The notices a test reads, and the switch that makes showing them fail.
+type NoticeList = (
+    std::sync::Arc<std::sync::Mutex<Vec<quark_notes_desktop::notices::Notice>>>,
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
+);
 
-    let tmp = tempfile::tempdir().unwrap();
-    let b = backend(tmp.path());
-    let shown: Arc<Mutex<Vec<quark_notes_desktop::notices::Notice>>> = Arc::default();
-    let refuse = Arc::new(std::sync::atomic::AtomicBool::new(false));
+/// Points the backend's system notices at a list the test reads (the window
+/// counts as never focused), with a switch that makes the sink refuse as a
+/// denied permission does, and writes the note the notices are about.
+fn notice_list(b: &quark_notes_desktop::backend::Backend) -> NoticeList {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let shown: Arc<std::sync::Mutex<Vec<quark_notes_desktop::notices::Notice>>> = Arc::default();
+    let refuse = Arc::new(AtomicBool::new(false));
     {
         let (shown, refuse) = (Arc::clone(&shown), Arc::clone(&refuse));
         b.set_notice_sink(
             move |n| {
-                if refuse.load(std::sync::atomic::Ordering::SeqCst) {
+                if refuse.load(Ordering::SeqCst) {
                     return Err("denied".into());
                 }
                 shown.lock().unwrap().push(n.clone());
@@ -662,6 +662,21 @@ fn the_notices_show_a_reminder_once_and_follow_the_choices() {
         );
     }
     b.create("pão de queijo às três da tarde").unwrap();
+    (shown, refuse)
+}
+
+/// The system notices (`notices.rs`): nothing before the window says its
+/// time zone, a reminder shows once when its moment comes, hidden texts stay
+/// hidden, turned off nothing shows, and the sample notice reports a refusal.
+#[test]
+fn the_notices_show_a_reminder_once_and_follow_the_choices() {
+    use qn_core::ReminderPrefs;
+    use qn_core::planner::{Reminder, Time};
+    use std::time::Duration;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let (shown, refuse) = notice_list(&b);
     let t = b
         .tasks_add(
             "Defesa",
@@ -754,6 +769,123 @@ fn the_notices_show_a_reminder_once_and_follow_the_choices() {
         Duration::from_secs(15)
     );
     assert_eq!(shown.lock().unwrap().len(), 3);
+}
+
+/// A closed vault still tells that something is due: as it locks it keeps
+/// the times of the reminders ahead and of the Pomodoro's end, and at each
+/// one shows a notice with no title, day or project. Once open again, the
+/// vault's own look fires the reminder with its text.
+#[test]
+fn a_locked_vault_still_tells_a_reminder_and_the_pomodoro_end_without_their_text() {
+    use qn_core::planner::pomodoro::Phase;
+    use qn_core::planner::{Date, Reminder, Time};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let (shown, _refuse) = notice_list(&b);
+    b.notices_zone(0, "pt-BR");
+    // The first look while open starts the vault's mark, as the thread's
+    // rounds do every few seconds.
+    let now = qn_core::now_ms();
+    b.notices_round(now);
+    // Real time: the lock reads the moments still ahead with the system
+    // clock. A reminder ten minutes from now, in UTC.
+    let at_ms = now + 10 * 60_000;
+    let day = Date::local(at_ms, 0);
+    let minute = u32::try_from(at_ms.rem_euclid(86_400_000) / 60_000).unwrap();
+    let moment = qn_core::planner::reminder::utc_ms(day, minute, 0);
+    let t = b
+        .tasks_add(
+            "Ligar para a banca",
+            &day.to_string(),
+            "pt-BR",
+            qn_core::NewTaskPlace::default(),
+        )
+        .unwrap();
+    let mut edited = t.clone();
+    edited.due = Some(day);
+    edited.at = Time::from_hm(minute / 60, minute % 60);
+    edited.remind = Some(Reminder::Before(0));
+    b.tasks_update(t, edited).unwrap();
+    // A focus of 25 minutes.
+    let focus = b.pomodoro_start(Phase::Focus, None, 0).unwrap();
+    assert!(focus.timer.is_some());
+    let focus_end = now + 25 * 60_000;
+
+    b.lock();
+    assert_eq!(b.status(), "locked");
+    // Before the moment nothing shows, and the thread wakes in time.
+    assert!(b.notices_round(moment - 3000) <= std::time::Duration::from_secs(3));
+    assert!(shown.lock().unwrap().is_empty());
+    // At the moment: a notice with nothing of the task.
+    b.notices_round(moment + 1000);
+    let told = shown.lock().unwrap().clone();
+    assert_eq!(
+        told,
+        vec![quark_notes_desktop::notices::Notice {
+            title: "Lembrete do Quark Notes".into(),
+            body: "Abra o cofre do Quark Notes para ver.".into()
+        }]
+    );
+    assert!(!format!("{told:?}").contains("Ligar"));
+    // Once.
+    b.notices_round(moment + 2000);
+    assert_eq!(shown.lock().unwrap().len(), 1);
+    // The focus's end, whatever the window's focus (the tab is not on
+    // screen with the vault closed); give a minute for the start's clock.
+    b.notices_round(focus_end + 60_000);
+    assert_eq!(shown.lock().unwrap()[1].title, "Foco concluído");
+    b.notices_round(focus_end + 61_000);
+    assert_eq!(shown.lock().unwrap().len(), 2);
+
+    // Open again, the vault's own look fires the reminder with its text.
+    b.unlock("pão de queijo às três da tarde").unwrap();
+    assert!(
+        b.pomodoro_end_told(),
+        "closing the told focus shows no second notice"
+    );
+    b.notices_round(moment + 3000);
+    let titles: Vec<String> = shown
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|n| n.title.clone())
+        .collect();
+    assert_eq!(titles[2], "Ligar para a banca");
+}
+
+/// A Pomodoro's end the system refused to show while the vault was closed
+/// is not taken as told: the open vault still tells it when it closes the
+/// phase. The end is kept even before the window said its time zone.
+#[test]
+fn a_refused_closed_notice_leaves_the_pomodoro_end_to_tell() {
+    use qn_core::planner::pomodoro::Phase;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let (shown, refuse) = notice_list(&b);
+    // Closed before the window said its zone: the end is kept and told.
+    b.pomodoro_start(Phase::Focus, None, 0).unwrap();
+    let focus_end = qn_core::now_ms() + 25 * 60_000;
+    b.lock();
+    b.notices_zone(0, "pt-BR");
+    b.notices_round(focus_end + 60_000);
+    assert_eq!(shown.lock().unwrap().len(), 1);
+    assert_eq!(shown.lock().unwrap()[0].title, "Foco concluído");
+    b.unlock("pão de queijo às três da tarde").unwrap();
+    assert!(b.pomodoro_end_told());
+
+    // A new focus whose closed notice the system refuses stays to tell.
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    b.pomodoro_stop(0).unwrap();
+    b.pomodoro_start(Phase::Focus, None, 0).unwrap();
+    let focus_end = qn_core::now_ms() + 25 * 60_000;
+    b.lock();
+    refuse.store(true, std::sync::atomic::Ordering::SeqCst);
+    b.notices_round(focus_end + 60_000);
+    assert_eq!(shown.lock().unwrap().len(), 1);
+    b.unlock("pão de queijo às três da tarde").unwrap();
+    assert!(!b.pomodoro_end_told());
 }
 
 #[test]

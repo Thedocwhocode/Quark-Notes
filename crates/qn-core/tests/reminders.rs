@@ -310,3 +310,50 @@ fn a_reminder_set_after_its_moment_never_fires_even_inside_the_look() {
     ws.update_task(task, edited).unwrap();
     assert!(ws.reminders_due(now + 1_000, 0).unwrap().due.is_empty());
 }
+
+#[test]
+fn the_pending_moments_are_what_the_next_look_would_fire_and_reading_them_changes_nothing() {
+    let (_d, mut ws) = fresh();
+    assert!(fired(&mut ws, T0).is_empty());
+    add(&mut ws, "Reunião hoje 10h", Reminder::Before(15));
+    add(&mut ws, "Correr amanhã 7h", Reminder::Before(0));
+    // No day: no moment.
+    add(&mut ws, "Ler", Reminder::Before(0));
+    let meeting = T0 + 45 * MIN;
+    // Tomorrow 07:00 in Brasília is 10:00 UTC, 22 hours after T0.
+    let run = T0 + 22 * 60 * MIN;
+    assert_eq!(
+        ws.reminders_pending(T0 + MIN, BRT).unwrap(),
+        vec![meeting, run]
+    );
+    // Reading them fired nothing: the look still fires the meeting once.
+    assert_eq!(fired(&mut ws, meeting), ["Reunião"]);
+    assert_eq!(ws.reminders_pending(meeting + MIN, BRT).unwrap(), vec![run]);
+    // A moment already past but not looked at yet still waits.
+    assert_eq!(
+        ws.reminders_pending(run + 60 * MIN, BRT).unwrap(),
+        vec![run]
+    );
+    // With the notices off, nothing waits.
+    ws.set_reminder_prefs(ReminderPrefs {
+        on: false,
+        private: false,
+    })
+    .unwrap();
+    assert!(ws.reminders_pending(meeting + MIN, BRT).unwrap().is_empty());
+}
+
+/// Two reminders at the same moment are two moments, so the closed vault's
+/// notice says "2 reminders", not one.
+#[test]
+fn two_reminders_at_one_moment_are_both_pending() {
+    let (_d, mut ws) = fresh();
+    assert!(fired(&mut ws, T0).is_empty());
+    add(&mut ws, "Reunião hoje 10h", Reminder::Before(15));
+    add(&mut ws, "Ligar hoje 10h", Reminder::Before(15));
+    let meeting = T0 + 45 * MIN;
+    assert_eq!(
+        ws.reminders_pending(T0 + MIN, BRT).unwrap(),
+        vec![meeting, meeting]
+    );
+}

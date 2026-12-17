@@ -1,0 +1,11 @@
+{
+  "title": "Seguridad",
+  "close": "Cerrar",
+  "idle_intro": "Cuando la computadora queda sin uso, la bóveda se cierra sola y las claves salen de la memoria; para volver hace falta la contraseña. La elección vale solo para este dispositivo.",
+  "idle_label": "Cerrar la bóveda sin uso después de",
+  "idle_never": "Nunca",
+  "idle_minutes_one": "{{count}} minuto",
+  "idle_minutes_other": "{{count}} minutos",
+  "idle_hint": "Cuenta como uso escribir, hacer clic, desplazarse o mover el puntero en esta ventana. Mientras una reunión o un dictado graba, la bóveda no se cierra. Con la computadora suspendida, el tiempo sigue contando. Con la bóveda cerrada, los recordatorios siguen avisando sin mostrar la tarea.",
+  "idle_never_warning": "Sin el cierre automático, quien se siente ante esta computadora con la bóveda abierta lee sus notas."
+}

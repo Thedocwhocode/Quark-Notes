@@ -9,6 +9,13 @@
 //! the window reports when it opens, every minute and when the person comes
 //! back to it; until then nothing fires.
 //!
+//! While the vault is closed (by hand or after a time without use) the
+//! thread cannot read the tasks. So as the vault locks, it keeps the times
+//! of the reminders still ahead and of the Pomodoro's end, times only,
+//! never a title; at each of those times it shows a notice that hides
+//! everything ("open the vault to see"). The vault's own look, once it is
+//! open again, fires those reminders with their text as usual.
+//!
 //! Like the rest of the backend this has no Tauri types: the app hands in
 //! a sink that shows a notice and a probe that says whether the window is
 //! in focus, so tests use fakes. The texts are written here, in the four
@@ -62,6 +69,24 @@ pub struct NoticeState {
     settled: Option<Arc<Settled>>,
     /// Whether the thread was started.
     worker: bool,
+    /// What still has a moment while the vault is closed; None while it is
+    /// open.
+    closed: Option<ClosedWatch>,
+    /// The end of the Pomodoro phase already told while the vault was
+    /// closed (the system took the notice), so whatever closes that phase
+    /// once the vault is open again does not tell it a second time.
+    told_end: Option<i64>,
+}
+
+/// The moments kept while the vault is closed: times only, so a notice
+/// can say that something is due without the vault's contents.
+#[derive(Debug)]
+struct ClosedWatch {
+    /// Reminder moments still to tell, in milliseconds since 1970, sorted,
+    /// one per reminder (two reminders at one moment are there twice).
+    reminders: Vec<i64>,
+    /// The Pomodoro phase running when the vault closed and its end.
+    pomodoro: Option<(Phase, i64)>,
 }
 
 /// The phrases of a notice, one per kind.
@@ -74,6 +99,8 @@ enum Phrase {
     Private,
     /// The body of a grouped notice that hides the tasks.
     OpenApp,
+    /// The body of a reminder told while the vault is closed.
+    OpenVault,
     FocusDone,
     FocusDoneBody,
     ShortDone,
@@ -108,6 +135,10 @@ fn phrase(lang: Lang, p: Phrase) -> &'static str {
         (En, OpenApp) => "Open Quark Notes to see them.",
         (Es, OpenApp) => "Abre Quark Notes para verlos.",
         (Zh, OpenApp) => "打开 Quark Notes 查看。",
+        (Pt, OpenVault) => "Abra o cofre do Quark Notes para ver.",
+        (En, OpenVault) => "Unlock your Quark Notes vault to see.",
+        (Es, OpenVault) => "Abre la bóveda de Quark Notes para ver.",
+        (Zh, OpenVault) => "解锁 Quark Notes 保险库即可查看。",
         (Pt, FocusDone) => "Foco concluído",
         (En, FocusDone) => "Focus done",
         (Es, FocusDone) => "Enfoque terminado",
@@ -246,6 +277,27 @@ fn phase_notice(lang: Lang, phase: Phase) -> Notice {
     }
 }
 
+/// The notice for `n` reminders told while the vault is closed: no title,
+/// no day, no project.
+fn closed_notice(lang: Lang, n: usize) -> Notice {
+    Notice {
+        title: if n == 1 {
+            phrase(lang, Phrase::Private).to_owned()
+        } else {
+            count_title(lang, n)
+        },
+        body: phrase(lang, Phrase::OpenVault).to_owned(),
+    }
+}
+
+/// How long to sleep until `next`, within [`SHORTEST`]..[`ROUND`].
+fn sleep_until(next: Option<i64>, now: i64) -> Duration {
+    next.map_or(ROUND, |n| {
+        Duration::from_millis(u64::try_from(n.saturating_sub(now)).unwrap_or(0))
+            .clamp(SHORTEST, ROUND)
+    })
+}
+
 impl Backend {
     /// The notices' state, behind its lock; a panic elsewhere never poisons it.
     fn notice_state(&self) -> MutexGuard<'_, NoticeState> {
@@ -330,15 +382,99 @@ impl Backend {
         let _ = self.show(&phase_notice(lang, phase));
     }
 
+    /// Called as the vault locks, with the vault still in hand: keeps the
+    /// moments of the reminders still to fire and of the Pomodoro's end, so
+    /// a closed vault still tells that something is due. Keeps no
+    /// reminders before the window has said its time zone (a reminder's
+    /// moment is a time of day there, and the open vault shows none
+    /// before that either), nor when the vault cannot be read; the
+    /// Pomodoro's end is a moment on the clock and is kept all the same.
+    /// The lock order is the vault's, then the notices'.
+    pub(crate) fn notices_closing(&self, ws: &mut qn_core::Workspace) {
+        let zone = self.notice_state().zone;
+        let now = now_ms();
+        let reminders = zone
+            .and_then(|(offset, _)| ws.reminders_pending(now, offset).ok())
+            .unwrap_or_default();
+        let on = ws.reminder_prefs().is_ok_and(|p| p.on);
+        let pomodoro = if on {
+            ws.pomodoro_end().ok().flatten()
+        } else {
+            None
+        };
+        self.notice_state().closed = Some(ClosedWatch {
+            reminders,
+            pomodoro,
+        });
+    }
+
+    /// Called as the vault opens: what the closed vault kept is dropped,
+    /// since the vault's own look takes over.
+    pub(crate) fn notices_opened(&self) {
+        self.notice_state().closed = None;
+    }
+
+    /// One round while the vault is closed: tells the reminders whose
+    /// moment came, all in one notice, and the Pomodoro's end, whatever the
+    /// window's focus (the tab is not on screen). Returns the next moment
+    /// still kept.
+    fn closed_round(&self, now: i64) -> Option<i64> {
+        let (lang, count, phase, next) = {
+            let mut st = self.notice_state();
+            let lang = st.zone.map_or(Lang::Pt, |(_, l)| l);
+            let watch = st.closed.as_mut()?;
+            let count = watch.reminders.partition_point(|m| *m <= now);
+            watch.reminders.drain(..count);
+            let ended = watch.pomodoro.filter(|(_, end)| *end <= now);
+            if ended.is_some() {
+                watch.pomodoro = None;
+            }
+            let next = [
+                watch.reminders.first().copied(),
+                watch.pomodoro.map(|(_, end)| end),
+            ]
+            .into_iter()
+            .flatten()
+            .min();
+            (lang, count, ended, next)
+        };
+        // Shown outside the lock: the sink takes its own.
+        if count > 0 {
+            let _ = self.show(&closed_notice(lang, count));
+        }
+        // Marked as told only once the system took the notice: one it
+        // refused is still told when the open vault closes the phase.
+        if let Some((phase, end)) = phase
+            && self.show(&phase_notice(lang, phase)).is_ok()
+        {
+            self.notice_state().told_end = Some(end);
+        }
+        next
+    }
+
+    /// Whether the Pomodoro phase in the vault is the one whose end was
+    /// already told while the vault was closed.
+    pub fn pomodoro_end_told(&self) -> bool {
+        let Some(told) = self.notice_state().told_end else {
+            return false;
+        };
+        matches!(self.with(|ws| ws.pomodoro_end()), Ok(Some((_, end))) if end == told)
+    }
+
     /// One round: shows the reminders that fell since the last look and,
     /// with the window out of focus, closes a Pomodoro phase that ended
     /// (which shows its notice through [`Self::after_pomodoro`]). Returns
-    /// how long to sleep before the next round. Does nothing while the
-    /// vault is locked or the window has not said its time zone.
+    /// how long to sleep before the next round. While the vault is locked
+    /// it tells only the moments kept as it closed (see
+    /// [`Self::notices_closing`]). Does nothing before the window has said
+    /// its time zone.
     pub fn notices_round(&self, now: i64) -> Duration {
         let Some((offset, lang)) = self.notice_state().zone else {
             return ROUND;
         };
+        if !self.vault_open.load(std::sync::atomic::Ordering::SeqCst) {
+            return sleep_until(self.closed_round(now), now);
+        }
         // Read and shown under the vault's lock, in one step: locking the
         // vault or changing the private choice waits for these notices, so
         // a title never shows once the vault is locked, and the batch is
@@ -359,7 +495,9 @@ impl Backend {
             } else if !self.window_focused() {
                 // The window's own timer may be slowed while it is hidden.
                 // The window is told, so its task list shows the focus just
-                // recorded without closing the phase a second time.
+                // recorded without closing the phase a second time. A phase
+                // whose end was already told while the vault was closed is
+                // closed without a second notice (see `settle`).
                 if let Ok(view) = self.pomodoro(offset)
                     && view.finished.is_some()
                 {
@@ -374,10 +512,7 @@ impl Backend {
                 next = Some(now + 1000);
             }
         }
-        next.map_or(ROUND, |n| {
-            Duration::from_millis(u64::try_from(n.saturating_sub(now)).unwrap_or(0))
-                .clamp(SHORTEST, ROUND)
-        })
+        sleep_until(next, now)
     }
 
     /// Starts the notices' thread once, for the life of the app.
