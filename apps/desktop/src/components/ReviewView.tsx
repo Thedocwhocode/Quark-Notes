@@ -128,6 +128,14 @@ export function ReviewView({ version, onOpen }: { version: number; onOpen: (card
         // A fresh queue: it stands for the read it overtook, if any.
         setQueue(next);
         setFailed(false);
+      } else {
+        // A read started while the answer was on its way (the drawer of
+        // sensitive notes closing, a sync) may have read the queue before
+        // the answer was kept, and shows the card just answered. The
+        // answer's own queue is older than that read (it may hold cards of
+        // guarded notes the drawer has since closed on), so the queue is
+        // read again now that the answer is kept.
+        load();
       }
     } catch (e) {
       if (mounted.current) setError(errorText(e));

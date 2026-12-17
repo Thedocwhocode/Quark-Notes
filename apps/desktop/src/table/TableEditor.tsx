@@ -84,6 +84,12 @@ export function TableEditor({
   const [shown, setShown] = useState(PAGE);
   const [editing, setEditing] = useState<{ row: string; col: string } | null>(null);
   const [menu, setMenu] = useState<{ col: string; el: HTMLElement } | null>(null);
+  // The table and its write permission as of the last drawing: a cell field
+  // taken off the screen reads them to tell whether its cell can still be
+  // written (see `CellField`). Set while drawing, before the fields of a
+  // vanished row or of a table turned read-only are taken off.
+  const live = useRef<{ view: TableView | null; readOnly: boolean }>({ view: null, readOnly });
+  live.current = { view, readOnly };
   // The row just added, scrolled into view once it is drawn, then forgotten.
   const reveal = useRef<string | null>(null);
   const tableRef = useRef<HTMLTableElement>(null);
@@ -210,6 +216,7 @@ export function TableEditor({
                       onEdit={(on) => setEditing(on ? { row: r.id, col: c.id } : null)}
                       onBad={() => setError(t("table:bad_value", { type: t(`table:type_${c.type}`) }))}
                       onCommit={(value) => write([{ op: "setCell", row: r.id, col: c.id, value }])}
+                      writable={() => cellWritable(live.current, r.id, c.id)}
                     />
                   ))}
                   {!readOnly && (
@@ -269,6 +276,7 @@ function Cell({
   onEdit,
   onBad,
   onCommit,
+  writable,
 }: {
   col: TableColumn;
   row: TableRow;
@@ -278,6 +286,8 @@ function Cell({
   onEdit: (on: boolean) => void;
   onBad: () => void;
   onCommit: (value: CellValue | null) => void;
+  /** Whether this cell can still be written, as the table now stands. */
+  writable: () => boolean;
 }) {
   const { t } = useT();
   const value = row.cells[col.id];
@@ -315,6 +325,7 @@ function Cell({
         col={col}
         value={value}
         label={label}
+        writable={writable}
         onDone={(text, stay) => {
           if (text === null) {
             onEdit(false);
@@ -336,18 +347,28 @@ function Cell({
   );
 }
 
+/** Whether cell (`row`, `col`) can be written in `table` as last drawn: the
+ * table is writable and still has that row and that column. */
+function cellWritable(table: { view: TableView | null; readOnly: boolean }, row: string, col: string): boolean {
+  const { view, readOnly } = table;
+  return !readOnly && !!view && view.rows.some((r) => r.id === row) && view.columns.some((c) => c.id === col);
+}
+
 /** The field that edits one cell. `onDone` gets the typed text, or `null` when the
  * edit was dropped (Escape); `stay` asks to keep the field open if the text does not
- * fit. It returns whether the edit ended. */
+ * fit. It returns whether the edit ended. `writable` says whether the cell can
+ * still be written when the field is taken off the screen. */
 function CellField({
   col,
   value,
   label,
+  writable,
   onDone,
 }: {
   col: TableColumn;
   value: CellValue | undefined;
   label: string;
+  writable: () => boolean;
   onDone: (text: string | null, stay: boolean) => boolean;
 }) {
   const { t } = useT();
@@ -361,14 +382,17 @@ function CellField({
   // sensitive drawer shut) gets no blur in every webview: what was typed is
   // kept as leaving it would. A layout cleanup runs before the table's
   // writer lets go, so the change still joins its queue. Unchanged text
-  // sends nothing (React's dev check mounts the field twice).
-  const typed = useRef({ draft, finish });
-  typed.current = { draft, finish };
+  // sends nothing (React's dev check mounts the field twice). A field taken
+  // off because its row or column went (another device's change) or the
+  // note turned read-only drops the text: Rust would refuse the change, and
+  // the refusal would stay on the table with nothing to clear it.
+  const typed = useRef({ draft, finish, writable });
+  typed.current = { draft, finish, writable };
   const initial = useRef(draft);
   useLayoutEffect(
     () => () => {
-      const { draft: now, finish: end } = typed.current;
-      if (col.type !== "select" && now !== initial.current) end(now);
+      const { draft: now, finish: end, writable: can } = typed.current;
+      if (col.type !== "select" && now !== initial.current && can()) end(now);
     },
     [col.type],
   );

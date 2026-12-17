@@ -21,7 +21,7 @@ Back to the [README](README.en.md).
 - **Taking the protection off needs the drawer open.** Unmarking a note or folder, or moving a note out of a marked folder, needs the sensitive notes opened with the password. With the drawer closed, the app asks for the password right there and finishes the change just after.
 - **Closing the drawer closes what shows the note.** A sensitive note's PDF reader and the "What the server sees" window close with it; its review cards and link passages leave the screen at once. What you were typing in a table cell or a mind map idea is kept.
 - **Switching accounts keeps the mark.** A sensitive note moved to the new account arrives there already marked.
-- **A limit with mixed versions.** If a device on an older version deletes a marked folder while another, which never received that folder, puts a note in it, the note may come out without the mark. So, as sync already asks, update every device together.
+- **A limit with mixed versions.** If a device on an older version deletes a marked folder while another puts a note in it, a device that never received that folder may see the note without the mark. This lasts until a device on this version that had the folder syncs, because it now records that the folder was guarded. So, as sync already asks, update every device together.
 
 Not yet: search, questions to the vault, cloud AI and export do not know about sensitive notes yet. That comes in the next version.
 

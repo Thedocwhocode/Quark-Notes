@@ -54,8 +54,13 @@ impl Workspace {
                 }
             }
             for n in notes.iter().filter(|n| n.sensitive) {
-                let Ok(mut row) = st.note(&n.id) else {
-                    continue;
+                // A note the manifest lists but this store lacks has nothing
+                // to mark; any other failure stops the copy, so the meta key
+                // is not set and the next opening tries again.
+                let mut row = match st.note(&n.id) {
+                    Ok(row) => row,
+                    Err(qn_store::StoreError::NotFound(_)) => continue,
+                    Err(e) => return Err(e),
                 };
                 if !row.sensitive {
                     row.sensitive = true;
@@ -424,6 +429,15 @@ mod tests {
         // B knew the folder was guarded, so its note keeps the guard.
         assert!(b.note_guarded(&n.id).unwrap());
         assert_eq!(b.store.note(&n.id).unwrap().folder_id, None);
+        // And keeps it past the next change from A, which projects the
+        // manifest again once the folder is gone from B's tables too.
+        a.create_folder("Outra", None).unwrap();
+        carry(&a, &mut b);
+        assert!(b.note_guarded(&n.id).unwrap(), "guard lost on reprojection");
+        // B said so in the manifest, so A learns it as well.
+        assert!(b.manifest.guarded_gone().contains(&top.id));
+        carry(&b, &mut a);
+        assert!(a.note_guarded(&n.id).unwrap());
     }
 
     #[test]
@@ -449,6 +463,31 @@ mod tests {
         let w = Workspace::unlock(d.path(), PASSWORD).unwrap();
         assert!(w.note_guarded(&n.id).unwrap());
         assert!(w.folder_guarded(&f.id).unwrap());
+    }
+
+    #[test]
+    fn a_note_that_cannot_be_read_stops_the_copy_of_the_marks_until_it_can() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let n = w.create_note(None, NoteKind::Doc).unwrap();
+        w.set_note_sensitive(&n.id, true).unwrap();
+        let mut row = w.store.note(&n.id).unwrap();
+        row.sensitive = false;
+        w.store.put_note(&row).unwrap();
+        w.store.delete_meta(super::MARKS_FROM_MANIFEST).unwrap();
+        // The row is there but cannot be read: a failure, not a missing note.
+        let pinned = |v: &str| format!("UPDATE notes SET pinned = {v} WHERE id = '{}'", n.id);
+        w.store.run_sql_for_tests(&pinned("'x'")).unwrap();
+        assert!(w.marks_from_manifest().is_err());
+        assert!(
+            w.store.meta(super::MARKS_FROM_MANIFEST).unwrap().is_none(),
+            "copy taken as done"
+        );
+
+        // Readable again, the next try copies the mark.
+        w.store.run_sql_for_tests(&pinned("0")).unwrap();
+        w.marks_from_manifest().unwrap();
+        assert!(w.note_guarded(&n.id).unwrap());
     }
 
     #[test]

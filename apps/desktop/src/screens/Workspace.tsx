@@ -263,14 +263,28 @@ export function WorkspaceScreen({ onLocked }: { onLocked: (idle?: boolean) => vo
   // is closed (taking a mark off, moving out of a marked folder): the
   // password box opens over the window, and the change is made once it
   // opens. Named by the note or folder it is about.
-  const [asking, setAsking] = useState<{ title: string; change: () => Promise<void> } | null>(null);
+  const [asking, setAsking] = useState<PendingChange | null>(null);
+  // The request the box asks for now, read after the password is checked:
+  // a box closed meanwhile (Escape, a click outside, the window going) or
+  // replaced by a newer one leaves its change undone.
+  const askingNow = useRef<PendingChange | null>(null);
+  const ask = (request: PendingChange | null) => {
+    askingNow.current = request;
+    setAsking(request);
+  };
+  useEffect(
+    () => () => {
+      askingNow.current = null;
+    },
+    [],
+  );
   /** Runs `change`; a closed drawer's refusal asks for the password and runs
    * it again after, any other error is shown. */
   const guardedChange = (title: string, change: () => Promise<void>): Promise<void> =>
     change().catch((e: unknown) => {
       if (!isSensitiveLocked(e)) return fail(e);
       gateRefused();
-      setAsking({ title, change });
+      ask({ title, change });
     });
 
   useEffect(() => {
@@ -706,9 +720,14 @@ export function WorkspaceScreen({ onLocked }: { onLocked: (idle?: boolean) => vo
     drawerWas.current = gate.open;
     if (!shut) return;
     const known = (id: string) => notes.find((n) => n.id === id) ?? (openNote?.id === id ? openNote : null);
+    // Guarded by Rust's last word on the note or by the marks seen here.
+    const hides = (n: NoteSummary) => n.guarded || isGuarded(n);
     const owner = reading?.owner ? known(reading.owner) : undefined;
-    if (owner === null || (owner && isGuarded(owner))) closeReader();
-    if (peeking && isGuarded(peeking)) setPeeking(null);
+    if (owner === null || (owner && hides(owner))) closeReader();
+    // The note as it stands now, not as it was when the look opened: a mark
+    // made since, here or on another device, closes the look as well.
+    const peeked = peeking ? known(peeking.id) : undefined;
+    if (peeked === null || (peeked && hides(peeked))) setPeeking(null);
   }, [gate.open, notes, openNote, reading, peeking, isGuarded, closeReader]);
 
   const editorFor = (n: NoteSummary) =>
@@ -1203,7 +1222,19 @@ export function WorkspaceScreen({ onLocked }: { onLocked: (idle?: boolean) => vo
         onConfirm={async () => {
           if (dialog?.kind !== "delete-folder") return;
           try {
-            await api.deleteFolder(dialog.folder.id);
+            const gone = dialog.folder.id;
+            await api.deleteFolder(gone);
+            // A note open from this folder but off the list shown (another
+            // folder was picked since) keeps a summary that names the folder.
+            // Rust moved it to the top level, carrying the folder's guard as
+            // its own mark: read that before the folder leaves the list, or
+            // the window would take the note as open and leave its text up
+            // when the drawer closes.
+            const left = openNote?.folder_id === gone ? openNote.id : null;
+            if (left) {
+              const [now] = await api.noteLinkTitles([left]);
+              setOpenNote((open) => (open?.id === left ? (now ?? null) : open));
+            }
             setFolders(await api.folders());
             if (place.kind === "folder" && place.id === dialog.folder.id)
               go({ kind: "all" });
@@ -1482,16 +1513,19 @@ export function WorkspaceScreen({ onLocked }: { onLocked: (idle?: boolean) => vo
           {error}
         </Alert>
       </Snackbar>
-      <Dialog open={asking !== null} onClose={() => setAsking(null)} aria-label={t("sensitive:lock_title")}>
+      <Dialog open={asking !== null} onClose={() => ask(null)} aria-label={t("sensitive:lock_title")}>
         {asking && (
           <SensitiveLock
             title={asking.title}
             intro={t("sensitive:change_intro")}
             unlock={async (password) => {
+              const request = asking;
               await gate.unlock(password);
-              const { title: named, change } = asking;
-              setAsking(null);
-              await guardedChange(named, change);
+              // Dismissed or replaced while the password was checked: the
+              // drawer is open, but the change waits for the person again.
+              if (askingNow.current !== request) return;
+              ask(null);
+              await guardedChange(request.title, request.change);
             }}
           />
         )}
@@ -1499,6 +1533,13 @@ export function WorkspaceScreen({ onLocked }: { onLocked: (idle?: boolean) => vo
     </div>
     </SensitiveOpenContext.Provider>
   );
+}
+
+/** A change Rust refused for a closed drawer, waiting for the password:
+ * named by the note or folder it is about. */
+interface PendingChange {
+  title: string;
+  change: () => Promise<void>;
 }
 
 /** `list` with the item of the same id as `changed` swapped for it, in place. */

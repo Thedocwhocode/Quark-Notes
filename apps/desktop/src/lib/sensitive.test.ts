@@ -65,8 +65,14 @@ describe("useSensitiveGate", () => {
         return Promise.resolve(unsubscribe);
       }),
     });
-    const hook = renderHook(() => useSensitiveGate(api));
-    return { api, unsubscribe, close: () => close(), ...hook };
+    // Every value the hook showed, render by render.
+    const shown: boolean[] = [];
+    const hook = renderHook(() => {
+      const g = useSensitiveGate(api);
+      shown.push(g.open);
+      return g;
+    });
+    return { api, unsubscribe, shown, close: () => close(), ...hook };
   }
 
   it("starts as Rust says, and opens only with the right password", async () => {
@@ -88,7 +94,7 @@ describe("useSensitiveGate", () => {
     await waitFor(() => expect(api.onSensitiveClosed).toHaveBeenCalled());
     await act(() => result.current.unlock("certa"));
     act(() => close());
-    expect(result.current.open).toBe(false);
+    await waitFor(() => expect(result.current.open).toBe(false));
 
     await act(() => result.current.unlock("certa"));
     await act(() => result.current.lock());
@@ -109,18 +115,26 @@ describe("useSensitiveGate", () => {
     expect(result.current.open).toBe(false);
   });
 
-  it("asks Rust again after a notice that came late, and a newer fact here wins", async () => {
-    const { result, close, api } = gate(Promise.resolve(false));
+  it("asks Rust before closing on a notice that came late, and a newer fact here wins", async () => {
+    const { result, close, api, shown } = gate(Promise.resolve(false));
     await waitFor(() => expect(api.onSensitiveClosed).toHaveBeenCalled());
     await act(() => result.current.unlock("certa"));
     // The drawer ran out and a password typed just after opened it again:
-    // the notice of the first close arrives last.
+    // the notice of the first close arrives last. The drawer never shows
+    // closed meanwhile, so nothing closes with it.
+    const before = shown.length;
     let answer: (open: boolean) => void = () => {};
     vi.mocked(api.sensitiveStatus).mockReturnValueOnce(new Promise<boolean>((r) => (answer = r)));
     act(() => close());
-    expect(result.current.open).toBe(false);
     await act(async () => answer(true));
     expect(result.current.open).toBe(true);
+    expect(shown.slice(before)).not.toContain(false);
+
+    // Rust cannot say: shown closed, as not knowing is.
+    vi.mocked(api.sensitiveStatus).mockReturnValueOnce(Promise.reject(new Error("ipc")));
+    act(() => close());
+    await waitFor(() => expect(result.current.open).toBe(false));
+    await act(() => result.current.unlock("certa"));
 
     // Closed by hand while the question was on its way: Rust's older
     // answer changes nothing.

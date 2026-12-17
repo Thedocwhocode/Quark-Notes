@@ -623,7 +623,14 @@ impl Workspace {
                 sensitive: entry.sensitive,
             },
         };
-        made.sensitive |= entry.sensitive;
+        // A folder deleted elsewhere while guarded passes its guard to the
+        // notes it held, as `Workspace::project_manifest` does for notes it
+        // projects: the note lands at the top level, so its own mark is all
+        // that is left to guard it.
+        let lost_guard = entry.folder.as_ref().is_some_and(|f| {
+            merged.guarded_gone().contains(f) && !merged.folders().iter().any(|m| &m.id == f)
+        });
+        made.sensitive |= entry.sensitive || lost_guard;
         let mut row = self.make_note_as(
             n.id.clone(),
             key,
@@ -841,19 +848,39 @@ mod tests {
     /// A note written on the old account (marked sensitive or not) whose
     /// text waits on a new device to be put back: the folders on disk, the
     /// note's id, the old account's listing and the new device.
+    /// A note of another vault waiting to be carried here: its id, the
+    /// manifest it is carried against and this vault. `sensitive` marks the
+    /// note itself; `guarded_folder_gone` puts it in a marked folder that a
+    /// third device deleted without holding the note (so the list still
+    /// names the folder, which no longer exists).
     fn waiting_note(
         text: &str,
         sensitive: bool,
+        guarded_folder_gone: bool,
     ) -> ([tempfile::TempDir; 2], String, Manifest, Workspace) {
         let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let mut other = vault(d1.path());
-        let id = other.create_note(None, NoteKind::Doc).unwrap().id;
+        let folder = if guarded_folder_gone {
+            let f = other.create_folder("Pacientes", None).unwrap();
+            other.set_folder_sensitive(&f.id, true).unwrap();
+            Some(f.id)
+        } else {
+            None
+        };
+        let id = other
+            .create_note(folder.as_deref(), NoteKind::Doc)
+            .unwrap()
+            .id;
         other.set_note_text(&id, text).unwrap();
         if sensitive {
             other.set_note_sensitive(&id, true).unwrap();
         }
         let snapshot = other.peek_doc(&id, NoteDoc::snapshot).unwrap().unwrap();
         let merged = listing_of(&other);
+        if let Some(f) = &folder {
+            merged.remove_folder(f).unwrap();
+            merged.mark_guarded_gone(f).unwrap();
+        }
         let w = vault(d2.path());
         w.store
             .set_meta(&format!("{CARRY_NOTE}{id}"), &snapshot)
@@ -973,7 +1000,7 @@ mod tests {
     /// puts it in the trash, here and in the manifest.
     #[test]
     fn a_mark_from_an_earlier_change_survives_a_failed_try() {
-        let (_dirs, id, merged, mut w) = waiting_note("# Na lixeira", false);
+        let (_dirs, id, merged, mut w) = waiting_note("# Na lixeira", false, false);
         let made_key = format!("{CARRY_MADE}{id}");
         let made = MadeHere {
             pinned: false,
@@ -1012,16 +1039,22 @@ mod tests {
     /// here or for the other devices, and its text stays behind the drawer.
     #[test]
     fn a_carried_note_keeps_its_sensitive_mark() {
-        let (_dirs, id, merged, mut w) = waiting_note("# Prontuário", true);
-        let n = CarriedNote {
-            id: id.clone(),
-            kind: NoteKind::Doc.as_str().into(),
-            received: false,
-        };
-        assert!(w.carry_note(&n, &merged, &HashSet::new()).unwrap());
-        assert!(w.store.note(&id).unwrap().sensitive, "marked here");
-        assert!(listed(&w, &id).sensitive, "marked for the others too");
-        assert!(w.note_guarded(&id).unwrap());
+        // Marked itself, or guarded by a marked folder deleted elsewhere by
+        // a device that did not hold it.
+        for (sensitive, gone) in [(true, false), (false, true)] {
+            let (_dirs, id, merged, mut w) = waiting_note("# Prontuário", sensitive, gone);
+            let n = CarriedNote {
+                id: id.clone(),
+                kind: NoteKind::Doc.as_str().into(),
+                received: false,
+            };
+            assert!(w.carry_note(&n, &merged, &HashSet::new()).unwrap());
+            let row = w.store.note(&id).unwrap();
+            assert!(row.sensitive, "marked here ({sensitive}, {gone})");
+            assert_eq!(row.folder_id, None);
+            assert!(listed(&w, &id).sensitive, "marked for the others too");
+            assert!(w.note_guarded(&id).unwrap());
+        }
     }
 
     /// A change of keys made on this device before a joining of new keys

@@ -905,6 +905,40 @@ mod tests {
     }
 
     #[test]
+    fn a_full_queue_of_guarded_cards_leaves_room_for_an_open_one() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut w, reference, file) = vault_with_pdf(d.path());
+        // A queue's worth of cards from the guarded note, due first.
+        for _ in 0..MAX_REVIEW_QUEUE {
+            let h = glicemia(&mut w, &file);
+            w.set_review(&file, &h.id, true, T0).unwrap();
+        }
+        w.set_note_sensitive(&reference.id, true).unwrap();
+        // One card from an open note, due after all of them.
+        let bytes = crate::attachment::tests::pdf("Outro artigo", None, "b");
+        let crate::PdfAdded::Kept { attachment, .. } =
+            w.add_pdf(None, "outro.pdf", &bytes).unwrap()
+        else {
+            panic!("the PDF was not kept")
+        };
+        let open_card = glicemia(&mut w, &attachment.id);
+        w.set_review(&attachment.id, &open_card.id, true, T0 + 1)
+            .unwrap();
+
+        // Shown, the guarded cards fill the queue and the open one is cut.
+        let all = w.review_queue(T0 + 10, false).unwrap();
+        assert_eq!(
+            (all.due_count, all.due.len()),
+            (MAX_REVIEW_QUEUE + 1, MAX_REVIEW_QUEUE)
+        );
+        assert!(all.due.iter().all(|c| c.attachment == file));
+        // Hidden, they are left out before the cut: the open card is there.
+        let hidden = w.review_queue(T0 + 10, true).unwrap();
+        assert_eq!((hidden.cards, hidden.due_count), (1, 1));
+        assert_eq!(hidden.due[0].attachment, attachment.id);
+    }
+
+    #[test]
     fn highlights_become_cards_that_come_back_on_schedule() {
         let d = tempfile::tempdir().unwrap();
         let (mut w, reference, file) = vault_with_pdf(d.path());

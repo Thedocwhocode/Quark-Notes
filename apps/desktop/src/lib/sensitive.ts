@@ -92,26 +92,31 @@ export function useSensitiveGate(api: Api): SensitiveGate {
     let gone = false;
     let off: (() => void) | null = null;
     /** Asks Rust whether the drawer is open; the answer counts only if
-     * nothing newer was learned while it was on its way. */
-    const ask = () => {
+     * nothing newer was learned while it was on its way. A failed question
+     * leaves it as it is (`failed`) or shows it closed. */
+    const ask = (failed: () => void) => {
       const mine = facts.current;
       api.sensitiveStatus().then(
         (now) => {
           if (!gone && mine === facts.current) setOpen(now);
         },
-        // Not knowing keeps it closed: the password box asks again.
-        () => {},
+        () => {
+          if (!gone && mine === facts.current) failed();
+        },
       );
     };
-    ask();
+    // Not knowing at the start keeps it closed: the password box asks.
+    ask(() => {});
     api
       .onSensitiveClosed(() => {
-        // Shown closed at once. The notice may be late (a password typed
-        // just after the drawer ran out opened it again), so Rust is asked
-        // once more and has the last word, unless something newer happens here.
+        // The notice may be late: a password typed just after the drawer ran
+        // out opened it again. So Rust is asked first and has the last word,
+        // and the drawer is shown closed only once Rust says so (or cannot
+        // say): closing on the notice alone would shut the PDF reader and
+        // the other views of a drawer the person has just opened. A newer
+        // fact here still wins over Rust's answer.
         facts.current += 1;
-        setOpen(false);
-        ask();
+        ask(() => setOpen(false));
       })
       .then(
         (unsubscribe) => {

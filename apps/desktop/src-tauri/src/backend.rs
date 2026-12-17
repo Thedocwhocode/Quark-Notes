@@ -967,11 +967,10 @@ impl Backend {
     ) -> CmdResult<qn_core::CommentsView> {
         self.change(|ws| {
             let mut view = ws.comments_apply(id, ops, at)?;
-            if self.sensitive_hidden(ws, id)? {
-                view.threads.clear();
-                view.suggestions.clear();
-                view.unread = true;
-            }
+            // The change is stored by now: a guard that cannot be read is
+            // not an error (that would offer the change again) but hides
+            // the view, which the window reads again.
+            crate::sensitive::hide_comments_unless_open(&mut view, self.sensitive_hidden(ws, id));
             Ok(view)
         })
     }

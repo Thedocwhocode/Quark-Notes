@@ -147,6 +147,26 @@ describe("ReviewView", () => {
     expect(screen.getByShadowText(/Tudo revisado por agora/)).toBeTruthy();
   });
 
+  it("reads the queue again after an answer that a read started meanwhile overtook", async () => {
+    let kept: (q: ReviewQueue) => void = () => undefined;
+    // The read started during the answer comes before it is kept, so it
+    // still lists the card; the one after the answer does not.
+    const reviewQueue = vi
+      .fn<() => Promise<ReviewQueue>>()
+      .mockResolvedValueOnce(due)
+      .mockResolvedValueOnce(due)
+      .mockResolvedValueOnce(done);
+    const reviewAnswer = vi.fn(() => new Promise<ReviewQueue | null>((ok) => (kept = ok)));
+    const { synced } = show({ reviewQueue, reviewAnswer });
+    fireEvent.click(await screen.findByShadowRole("button", { name: `Bom: volta ${waitText(3, "pt-BR")}` }));
+    await waitFor(() => expect(reviewAnswer).toHaveBeenCalled());
+    synced(1);
+    await waitFor(() => expect(reviewQueue).toHaveBeenCalledTimes(2));
+    await act(async () => kept(done));
+    expect(await screen.findByShadowText(/Tudo revisado por agora/)).toBeTruthy();
+    expect(reviewQueue).toHaveBeenCalledTimes(3);
+  });
+
   it("reads the queue again when the answer was kept but the queue was not read", async () => {
     const reviewQueue = vi.fn<() => Promise<ReviewQueue>>().mockResolvedValueOnce(due).mockResolvedValueOnce(done);
     show({ reviewQueue, reviewAnswer: vi.fn(async () => null) });

@@ -21,7 +21,7 @@ Volver al [README](README.es.md).
 - **Quitar la protección pide el cajón abierto.** Desmarcar una nota o carpeta, o mover una nota fuera de una carpeta marcada, requiere abrir las notas sensibles con la contraseña. Con el cajón cerrado, la app pide la contraseña ahí mismo y termina el cambio justo después.
 - **Cerrar el cajón cierra lo que muestra la nota.** El lector de PDF de una nota sensible y la ventana "Lo que ve el servidor" se cierran con él; sus tarjetas de repaso y pasajes de enlace salen de la pantalla al instante. Lo que escribías en una celda de tabla o en una idea del mapa mental se guarda.
 - **Cambiar de cuenta mantiene la marca.** Una nota sensible que pasa a la cuenta nueva llega ya marcada.
-- **Un límite con versiones mezcladas.** Si un dispositivo con una versión antigua borra una carpeta marcada mientras otro, que nunca recibió esa carpeta, pone una nota en ella, la nota puede salir sin la marca. Por eso, como ya pide la sincronización, actualiza todos los dispositivos a la vez.
+- **Un límite con versiones mezcladas.** Si un dispositivo con una versión antigua borra una carpeta marcada mientras otro pone una nota en ella, un dispositivo que nunca recibió esa carpeta puede ver la nota sin la marca. Esto dura hasta que sincroniza un dispositivo de esta versión que tenía la carpeta, porque ahora anota que estaba protegida. Por eso, como ya pide la sincronización, actualiza todos los dispositivos a la vez.
 
 Todavía no: la búsqueda, las preguntas a la bóveda, la IA en la nube y la exportación aún no conocen las notas sensibles. Eso llega en la próxima versión.
 

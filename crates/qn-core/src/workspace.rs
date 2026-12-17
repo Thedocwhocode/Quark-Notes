@@ -2062,8 +2062,29 @@ impl Workspace {
         self.write_manifest(|_, m| m.put_note(&n))
     }
 
+    /// Records in the manifest each folder guarded here that the manifest
+    /// no longer lists, unless the device that deleted it already did, so
+    /// the guard it gave its notes outlives the folder (phase 20, 8b).
+    fn keep_guards_of_folders_gone(
+        &mut self,
+        known: &std::collections::HashSet<String>,
+    ) -> Result<()> {
+        let said = self.manifest.guarded_gone();
+        let unsaid: Vec<String> = self
+            .store
+            .guarded_folders()?
+            .into_iter()
+            .filter(|id| !known.contains(id) && !said.contains(id))
+            .collect();
+        if unsaid.is_empty() {
+            return Ok(());
+        }
+        self.write_manifest(|_, m| unsaid.iter().try_for_each(|id| m.mark_guarded_gone(id)))
+    }
+
     /// Makes the local tables match the manifest after it changed on
-    /// another device. Nothing here is written back to the manifest.
+    /// another device. The one thing written back to the manifest is that
+    /// a folder deleted elsewhere was guarded here (see below).
     pub(crate) fn project_manifest(&mut self) -> Result<std::collections::BTreeSet<String>> {
         let folders = self.manifest.folders();
         let parents: HashMap<String, Option<String>> = sane_parents(&folders).into_iter().collect();
@@ -2073,15 +2094,17 @@ impl Workspace {
         // A note or folder put, on another device, in a guarded folder
         // deleted here meanwhile: it lands at the top level, and keeps the
         // guard by taking the mark itself. The folder counts as guarded if
-        // the device that deleted it said so, or if it was guarded here
-        // until now (a device on a version before the mark deletes it
-        // without saying so).
+        // the device that deleted it said so. A device on a version before
+        // the mark deletes it without saying so; then this device, which
+        // still has the folder guarded, says so in the manifest before the
+        // folder leaves its tables, so later projections (and the other
+        // devices) keep the guard instead of reading it only this once.
+        self.keep_guards_of_folders_gone(&known_folders)?;
         let gone = self.manifest.guarded_gone();
-        let guarded_here = self.store.guarded_folders()?;
         let lost_guard = |parent: &Option<String>| {
-            parent.as_ref().is_some_and(|p| {
-                !known_folders.contains(p) && (gone.contains(p) || guarded_here.contains(p))
-            })
+            parent
+                .as_ref()
+                .is_some_and(|p| !known_folders.contains(p) && gone.contains(p))
         };
         let local_folders = self.store.folders()?;
         let local_notes = self.store.all_note_ids()?;

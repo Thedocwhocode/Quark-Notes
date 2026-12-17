@@ -27,16 +27,26 @@ function show(extra: Partial<Api> = {}, readOnly = false, table: TableView = TAB
   const tableApply = vi.fn((_id: string, _ops: TableOp[]) => Promise.resolve(summary));
   const api = fakeApi({ tableRead: vi.fn(() => Promise.resolve(table)), tableApply, ...extra });
   const onSummary = vi.fn();
-  const { unmount } = render(
+  const at = (ro: boolean, remoteVersion = 0) => (
     <ApiContext.Provider value={api}>
-      <TableEditor noteId="t1" onSummary={onSummary} readOnly={readOnly} />
-    </ApiContext.Provider>,
+      <TableEditor noteId="t1" onSummary={onSummary} readOnly={ro} remoteVersion={remoteVersion} />
+    </ApiContext.Provider>
   );
-  return { api, tableApply, onSummary, unmount };
+  const { unmount, rerender } = render(at(readOnly));
+  /** Draws it again, read-only or not, after `remoteVersion` changes from other devices. */
+  const redraw = (ro: boolean, remoteVersion = 0) => rerender(at(ro, remoteVersion));
+  return { api, tableApply, onSummary, unmount, redraw };
 }
 
 /** The text shown in the first column, row by row. */
 const authors = () => screen.getAllByShadowRole("button", { name: /^Célula da coluna Autor/ }).map((b) => b.textContent);
+
+/** Opens Popper's author cell and types "Karl Popper" in it, not sent yet. */
+async function typeKarlPopper() {
+  fireEvent.click(await screen.findByShadowRole("button", { name: "Célula da coluna Autor: Popper" }));
+  const field = screen.getByShadowRole("textbox", { name: "Célula da coluna Autor" });
+  fireEvent.change(field, { target: { value: "Karl Popper" } });
+}
 
 describe("table note editor", () => {
   it("shows the cells by type and saves an edited cell", async () => {
@@ -56,14 +66,37 @@ describe("table note editor", () => {
 
   it("keeps the cell being typed when the table leaves the screen", async () => {
     const { tableApply, unmount } = show();
-    fireEvent.click(await screen.findByShadowRole("button", { name: "Célula da coluna Autor: Popper" }));
-    const field = screen.getByShadowRole("textbox", { name: "Célula da coluna Autor" });
-    fireEvent.change(field, { target: { value: "Karl Popper" } });
+    await typeKarlPopper();
     // Closed with no blur, as a sensitive drawer shutting does.
     unmount();
     await waitFor(() =>
       expect(tableApply).toHaveBeenCalledWith("t1", [{ op: "setCell", row: "r1", col: "a", value: "Karl Popper" }]),
     );
+  });
+
+  it("drops the cell being typed when its row goes or the note turns read-only", async () => {
+    /** Starts typing in Popper's cell, lets `change` take the field off, and
+     * checks nothing is sent. */
+    const typedThen = async (change: (redraw: (ro: boolean, v?: number) => void) => Promise<unknown>, extra: Partial<Api> = {}) => {
+      const { tableApply, redraw, unmount } = show(extra);
+      await typeKarlPopper();
+      await change(redraw);
+      expect(screen.queryByShadowRole("textbox", { name: "Célula da coluna Autor" })).toBeNull();
+      await new Promise((ok) => setTimeout(ok, 0));
+      expect(tableApply).not.toHaveBeenCalled();
+      unmount();
+    };
+    // Another device took the row out.
+    const without = { ...TABLE, rows: TABLE.rows.filter((r) => r.id !== "r1") };
+    await typedThen(
+      async (redraw) => {
+        redraw(false, 1);
+        await waitFor(() => expect(screen.queryByShadowText("Popper")).toBeNull());
+      },
+      { tableRead: vi.fn().mockResolvedValueOnce(TABLE).mockResolvedValue(without) },
+    );
+    // Shared with this vault to read only now.
+    await typedThen(async (redraw) => redraw(true));
   });
 
   it("keeps a value that does not fit open, and saves nothing", async () => {

@@ -243,6 +243,16 @@ impl Backend {
         }
     }
 
+    /// Takes the excerpts out of the guarded notes among a note's link
+    /// suggestions while the drawer is closed; see [`hide_guarded_excerpts`].
+    pub(crate) fn hide_guarded_suggestions(&self, found: &mut Option<qn_core::Related>) {
+        if !self.sensitive_open()
+            && let Some(found) = found
+        {
+            hide_guarded_excerpts(found);
+        }
+    }
+
     /// Marks note `id` sensitive, or takes its own mark off; taking a mark
     /// off a guarded note needs the drawer open.
     pub fn note_sensitive_set(&self, id: &str, on: bool) -> CmdResult<qn_core::NoteSummary> {
@@ -259,5 +269,88 @@ impl Backend {
             |ws| Ok(!on && ws.folder_guarded(id)?),
             |ws| ws.set_folder_sensitive(id, on).map(Into::into),
         )
+    }
+}
+
+/// Empties a comments view stored on note `id` and marks it unread, unless
+/// `hidden` says for sure the note may be read: a guard that could not be
+/// read hides it as a closed drawer does.
+pub(crate) fn hide_comments_unless_open(
+    view: &mut qn_core::CommentsView,
+    hidden: qn_core::Result<bool>,
+) {
+    if hidden.unwrap_or(true) {
+        view.threads.clear();
+        view.suggestions.clear();
+        view.unread = true;
+    }
+}
+
+/// Empties the excerpt of each guarded note among link suggestions: the
+/// note stays, by title, so the person can still open it with the
+/// password, but none of its words shows.
+pub(crate) fn hide_guarded_excerpts(found: &mut qn_core::Related) {
+    for r in found.notes.iter_mut().filter(|r| r.note.guarded) {
+        r.excerpt.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{hide_comments_unless_open, hide_guarded_excerpts};
+
+    /// A view of a change already stored: no threads to hand out here, so
+    /// `unread` alone tells whether it was hidden.
+    fn stored_view() -> qn_core::CommentsView {
+        qn_core::CommentsView {
+            my_name: "Ana".into(),
+            threads: Vec::new(),
+            suggestions: Vec::new(),
+            version: "v".into(),
+            unread: false,
+            text_changed: false,
+        }
+    }
+
+    #[test]
+    fn a_guard_that_cannot_be_read_hides_the_comments() {
+        let mut open = stored_view();
+        hide_comments_unless_open(&mut open, Ok(false));
+        assert!(!open.unread, "a note known to be readable shows them");
+        let mut failed = stored_view();
+        hide_comments_unless_open(
+            &mut failed,
+            Err(qn_core::CoreError::Invalid("guard unread".into())),
+        );
+        assert!(failed.unread, "an unknown guard hides them");
+    }
+
+    #[test]
+    fn a_guarded_suggestion_keeps_its_title_and_loses_its_words() {
+        let note = |id: &str, guarded: bool| qn_core::RelatedNote {
+            note: qn_core::NoteSummary {
+                id: id.into(),
+                folder_id: None,
+                kind: "doc",
+                title: format!("Nota {id}"),
+                excerpt: String::new(),
+                pinned: false,
+                created_at: 0,
+                updated_at: 0,
+                trashed: false,
+                sensitive: guarded,
+                guarded,
+            },
+            excerpt: format!("palavras de {id}"),
+        };
+        let mut found = qn_core::Related {
+            notes: vec![note("a", true), note("b", false)],
+            indexed: true,
+        };
+        hide_guarded_excerpts(&mut found);
+        assert_eq!(found.notes.len(), 2, "the guarded note stays listed");
+        assert_eq!(found.notes[0].note.title, "Nota a");
+        assert_eq!(found.notes[0].excerpt, "");
+        assert_eq!(found.notes[1].excerpt, "palavras de b");
     }
 }
