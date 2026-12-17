@@ -4,6 +4,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { IconButton, Progress, TextField } from "../ui";
 import { useApi } from "../lib/context";
+import { useAlive } from "../lib/alive";
 import type { PasswordCheck } from "../lib/types";
 import { messageText, useT, type Locale } from "../i18n";
 
@@ -159,11 +160,13 @@ export function NewPasswordField({
  * `send`: the box empties once `send` goes through, and a refusal is kept as
  * the error itself, put into words at render so it follows a change of
  * language. Shared by the vault's door and the drawer of sensitive notes.
+ * A success often closes the form, so nothing is set once it is gone.
  */
 export function usePasswordSubmit(send: (password: string) => Promise<void>) {
   const [pw, setPw] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const alive = useAlive();
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -171,11 +174,11 @@ export function usePasswordSubmit(send: (password: string) => Promise<void>) {
     setError(null);
     try {
       await send(pw);
-      setPw("");
+      if (alive.current) setPw("");
     } catch (err) {
-      setError(err);
+      if (alive.current) setError(err);
     } finally {
-      setBusy(false);
+      if (alive.current) setBusy(false);
     }
   }
 

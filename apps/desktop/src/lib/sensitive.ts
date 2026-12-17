@@ -5,6 +5,7 @@
 // box in place of a guarded note instead of a refusal.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Api } from "./api";
+import { useAlive } from "./alive";
 import { isAppMessage } from "../i18n";
 import type { Folder } from "./types";
 
@@ -73,6 +74,9 @@ export function useSensitiveGate(api: Api): SensitiveGate {
   // The answer to the first question may come after an unlock or a close
   // made here; a later fact wins over it.
   const learned = useRef(false);
+  // The window may close the drawer's screen while Rust still checks the
+  // password; nothing is set once it is gone.
+  const alive = useAlive();
 
   useEffect(() => {
     let gone = false;
@@ -107,9 +111,9 @@ export function useSensitiveGate(api: Api): SensitiveGate {
     async (password: string) => {
       await api.sensitiveUnlock(password);
       learned.current = true;
-      setOpen(true);
+      if (alive.current) setOpen(true);
     },
-    [api],
+    [api, alive],
   );
 
   const lock = useCallback(async () => {
