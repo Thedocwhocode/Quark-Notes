@@ -1066,6 +1066,9 @@ describe("a sensitive note in the workspace", () => {
     close();
     await waitFor(() => expect(screen.queryByShadowText("palavras do prontuário")).toBeNull());
     expect(search.mock.calls.length).toBeGreaterThan(asked);
+    // Asked as the window shows the drawer: closed, even if Rust's drawer
+    // were still open after a close that failed on its way.
+    expect(search).toHaveBeenLastCalledWith("prontuário", true);
   });
 
   it("takes a guarded note's row off a search when the drawer closes, and drops a search sent before", async () => {
@@ -1097,7 +1100,7 @@ describe("a sensitive note in the workspace", () => {
     expect(await screen.findByShadowText("farinha")).toBeTruthy();
     expect(screen.getAllByShadowText("Prontuário").length).toBeGreaterThan(0);
     fireEvent.input(box, { target: { value: "pressão de" } });
-    await waitFor(() => expect(search).toHaveBeenCalledWith("pressão de"));
+    await waitFor(() => expect(search).toHaveBeenCalledWith("pressão de", false));
 
     drawer = false;
     closedYet = true;
@@ -1269,5 +1272,53 @@ describe("a sensitive note in the workspace", () => {
     expect(lookAnswer).toHaveBeenCalledWith("ns");
     shut();
     await lookGone();
+  });
+
+  it("asks for a search as closed when closing fails and Rust's answer is lost too", async () => {
+    // The window can only show the drawer closed; Rust may still hold it
+    // open. Like a porter who could not hear whether the door locked: he
+    // hands out only what a locked door would let through.
+    const { api: base } = guardedVault();
+    let lost = false;
+    const search = vi.fn().mockResolvedValue([]);
+    const api = fakeApi({
+      ...base,
+      search,
+      sensitiveLock: vi.fn(() => Promise.reject({ code: "io", message: "x" })),
+      sensitiveStatus: () => (lost ? Promise.reject({ code: "io", message: "x" }) : Promise.resolve(false)),
+    });
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("Prontuário"));
+    await openDrawer(await screen.findByShadowRole("form", { name: "Abrir nota sensível" }));
+    fireEvent.input(await screen.findByShadowLabelText("Buscar notas"), { target: { value: "consulta" } });
+    await waitFor(() => expect(search).toHaveBeenLastCalledWith("consulta", false));
+    lost = true;
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Fechar agora" }));
+    expect(await screen.findByShadowRole("form", { name: "Abrir nota sensível" })).toBeTruthy();
+    await waitFor(() => expect(search).toHaveBeenLastCalledWith("consulta", true));
+  });
+
+  it("never shows an assistant draft of a guarded note that arrives after the drawer closed", async () => {
+    // The answer is written under the drawer's lock, but handed to the
+    // window after it; by then the note's screen is the password box, and
+    // the dialog that would have shown the draft is gone with it.
+    const { api: base } = guardedVault();
+    const [notice, shut] = closingNotice();
+    let finish: (v: { text: string; cut: boolean }) => void = () => {};
+    const noteTool = vi.fn(() => new Promise<{ text: string; cut: boolean }>((r) => (finish = r)));
+    const api = fakeApi({ ...base, ...notice, noteTool } as Partial<Api>);
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("Prontuário"));
+    await openDrawer(await screen.findByShadowRole("form", { name: "Abrir nota sensível" }));
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Assistente" }));
+    const go = await screen.findByShadowRole("button", { name: "Escrever" });
+    await waitFor(() => expect(go.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(go);
+    await waitFor(() => expect(noteTool).toHaveBeenCalledWith("ns", "summary", null, expect.any(Number)));
+    shut();
+    expect(await screen.findByShadowRole("form", { name: "Abrir nota sensível" })).toBeTruthy();
+    await act(async () => finish({ text: "Resumo da consulta guardada", cut: false }));
+    expect(screen.queryByShadowText("Resumo da consulta guardada")).toBeNull();
+    expect(screen.queryByShadowRole("button", { name: "Inserir na nota" })).toBeNull();
   });
 });

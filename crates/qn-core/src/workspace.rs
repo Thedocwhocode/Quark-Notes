@@ -894,6 +894,14 @@ impl Workspace {
         Ok(self.store.trashed()?.into_iter().map(Into::into).collect())
     }
 
+    /// Note `id`'s summary, read from its row alone. Unlike
+    /// [`Workspace::read_note`] it never sets the note's text right, so it
+    /// can be asked before the note's guard is checked (phase 20, 8b2):
+    /// looking at an envelope's label, not opening it.
+    pub fn note_info(&self, id: &str) -> Result<NoteSummary> {
+        Ok(self.store.note(id)?.into())
+    }
+
     /// A note's summary, its text and the version the editor sends back with
     /// its edits.
     ///

@@ -456,6 +456,40 @@ fn a_guarded_pdf_is_searched_only_while_the_drawer_is_open() {
     );
 }
 
+/// A search asked "as closed" by the window, whose drawer shows closed
+/// after a close that failed on its way, reads like a closed drawer even
+/// though Rust's is still open: titles only, and no guarded PDF.
+#[test]
+fn a_search_asked_as_closed_reads_like_a_closed_drawer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let secret = note(&b, "# Diário de Silva\n\nHipertensão grave.", true);
+    let pdf = article(&b);
+    indexed(&b);
+    b.sensitive_unlock(PW).unwrap();
+
+    let hits = b.search_as("hipertensão", true).unwrap();
+    assert!(hits.iter().all(|h| h.note.id != secret), "{hits:?}");
+    let hits = b.search_as("diário silva", true).unwrap();
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert_eq!(hits[0].snippet, "", "a word of the content showed");
+    assert!(b.search_pdfs_as("pressao", true).unwrap().is_empty());
+
+    // Asked as open, the same drawer gives what it holds.
+    assert!(
+        b.search_as("hipertensão", false)
+            .unwrap()
+            .iter()
+            .any(|h| h.note.id == secret)
+    );
+    assert!(
+        b.search_pdfs_as("pressao", false)
+            .unwrap()
+            .iter()
+            .any(|h| h.note_id == pdf)
+    );
+}
+
 /// A guarded article: a reference note with a PDF of `pages`, marked
 /// sensitive.
 fn guarded_article(b: &Backend, name: &str, pages: &[&[&str]]) -> String {
@@ -857,12 +891,19 @@ fn a_streaming_answer_stops_when_the_drawer_closes() {
     let tmp = tempfile::tempdir().unwrap();
     let b = backend(tmp.path());
     silva_and_coffee(&b);
+    let closer = Arc::clone(&b);
+    stopped_midway(&b, move || closer.sensitive_lock());
+}
+
+/// Asks about Silva's blood pressure with a model that streams one piece,
+/// runs `between`, then tries the next piece: the answer must be refused
+/// as sensitive and the second piece must not go on.
+fn stopped_midway(b: &Arc<Backend>, between: impl Fn() + Send + Sync + 'static) {
     let went_on = Arc::new(Mutex::new(None));
     let seen = Arc::clone(&went_on);
-    let closer = Arc::clone(&b);
     b.use_llm(Arc::new(model(move |_, sink, _| {
         let _ = sink("Silva tem ");
-        closer.sensitive_lock();
+        between();
         *seen.lock().unwrap() = Some(sink("180 por 110 [1].").is_continue());
         Ok(())
     })));
@@ -941,13 +982,7 @@ fn a_translation_follows_the_guard_its_note_had_or_has() {
     );
 
     let unmarked = note(&b, "Consulta de Costa\nVoltar em abril", true);
-    let unmarker = Arc::clone(&b);
-    let target = unmarked.clone();
-    b.use_llm(Arc::new(model(move |user, sink, _| {
-        unmarker.note_sensitive_set(&target, false).unwrap();
-        let _ = sink(&user.to_uppercase());
-        Ok(())
-    })));
+    unmarking_translator(&b, &unmarked);
     let out = b.note_translate(&unmarked, "en").unwrap();
     let made = b.read_note(&out.note_id).unwrap();
     assert!(made.note.sensitive, "a translation read guarded is open");
@@ -980,4 +1015,103 @@ fn an_answer_that_found_nothing_inherits_no_guard() {
         !shown[3].held,
         "an answer that read nothing is held: {shown:?}"
     );
+}
+
+/// What a job on an open note gave while the model marked that note as
+/// it answered `reply`: the guard the note has at the end is the one that
+/// counts. `make` makes the note; `open` leaves the drawer open.
+fn marked_while_read<T>(
+    open: bool,
+    reply: String,
+    make: impl Fn(&Backend) -> String,
+    job: impl Fn(&Arc<Backend>, &str) -> quark_notes_desktop::backend::CmdResult<T>,
+) -> Result<T, &'static str> {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let id = make(&b);
+    if open {
+        b.sensitive_unlock(PW).unwrap();
+    }
+    let marker = Arc::clone(&b);
+    let target = id.clone();
+    b.use_llm(Arc::new(model(move |_, sink, _| {
+        marker.note_sensitive_set(&target, true).unwrap();
+        let _ = sink(&reply);
+        Ok(())
+    })));
+    job(&b, &id).map_err(|e| e.code)
+}
+
+/// A note marked while a model writes from it is held as it now is: with
+/// the drawer closed, the diagram, the tool's text and the board's moves
+/// are all refused; with it open, they come back.
+#[test]
+fn a_note_marked_while_the_model_writes_holds_what_it_wrote() {
+    let record = |b: &Backend| note(b, RECORD, false);
+    for open in [false, true] {
+        let diagram = marked_while_read(open, fenced(FLOW), record, Backend::note_diagram);
+        let tool = marked_while_read(open, "Silva volta.".into(), record, |b, id| {
+            b.note_tool(id, "summary", None)
+        });
+        let arrange = marked_while_read(open, "connect 1 2".into(), board, |b, id| {
+            b.board_arrange(id, &shapes(), "ligue")
+        });
+        if open {
+            assert_eq!(diagram.unwrap().mermaid, FLOW);
+            assert_eq!(tool.unwrap().text, "Silva volta.");
+            assert_eq!(arrange.unwrap().actions, "connect 1 2");
+        } else {
+            assert_eq!(diagram.err(), Some("sensitive_locked"));
+            assert_eq!(tool.err(), Some("sensitive_locked"));
+            assert_eq!(arrange.err(), Some("sensitive_locked"));
+        }
+    }
+}
+
+/// An answer from an open note that is marked while the answer streams,
+/// with the drawer closed, stops at the next piece and is not kept.
+#[test]
+fn a_streaming_answer_stops_when_its_note_is_marked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let id = note(&b, "Pressão arterial de Silva: 180 por 110.", false);
+    indexed(&b);
+    assert!(!b.sensitive_open());
+    let marker = Arc::clone(&b);
+    stopped_midway(&b, move || {
+        marker.note_sensitive_set(&id, true).unwrap();
+    });
+    assert!(b.ask_conversations().unwrap().is_empty(), "it was kept");
+}
+
+/// A note with its own mark, in a marked folder, read for a translation
+/// while the model takes its own mark off: the translation keeps a mark
+/// of its own, so unmarking the folder later leaves it guarded.
+#[test]
+fn a_translation_keeps_the_own_mark_its_note_had() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let folder = b.create_folder("Pacientes", None).unwrap();
+    let id = note(&b, "Consulta de Silva\nVoltar em março", true);
+    b.move_note(&id, Some(&folder.id)).unwrap();
+    b.folder_sensitive_set(&folder.id, true).unwrap();
+    b.sensitive_unlock(PW).unwrap();
+    unmarking_translator(&b, &id);
+    let out = b.note_translate(&id, "en").unwrap();
+    b.folder_sensitive_set(&folder.id, false).unwrap();
+    let made = b.read_note(&out.note_id).unwrap();
+    assert!(made.note.sensitive, "the translation lost its note's mark");
+    assert!(made.note.guarded, "{:?}", made.note);
+}
+
+/// A model that takes the mark off `target` while it translates, then
+/// answers with the text in capitals.
+fn unmarking_translator(b: &Arc<Backend>, target: &str) {
+    let unmarker = Arc::clone(b);
+    let target = target.to_string();
+    b.use_llm(Arc::new(model(move |user, sink, _| {
+        unmarker.note_sensitive_set(&target, false).unwrap();
+        let _ = sink(&user.to_uppercase());
+        Ok(())
+    })));
 }

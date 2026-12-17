@@ -327,22 +327,32 @@ export function AskDialog({
   // Picks up the latest conversation where it stopped: on opening the
   // dialog, and again when the drawer closes before that first read came
   // back (its answer, read with the drawer open, is dropped). `resuming`
-  // stays true until the conversation itself lands, not only the list, so
-  // a close while either read is on its way knows to start over.
-  const resuming = useRef(false);
+  // holds the number of the resume still on its way, until the
+  // conversation itself lands, not only the list, so a close while either
+  // read is on its way knows to start over. A conversation picked or a
+  // question asked meanwhile takes over (`resuming` goes back to null), so
+  // a close then reads what the person chose, not the latest one again;
+  // and a resume that fails lets go only while it is still the one on its
+  // way, like a relay runner who hands the baton on and stops running.
+  const resuming = useRef<number | null>(null);
+  const resumes = useRef(0);
   const resume = useCallback(() => {
     const load = nextLoad();
-    resuming.current = true;
+    const mine = ++resumes.current;
+    resuming.current = mine;
+    const done = () => {
+      if (resuming.current === mine) resuming.current = null;
+    };
     void loadConversations()
       .then(async (list) => {
         if (load !== loads.current || list === null) return;
         if (list.length > 0) {
           // A read dropped for a newer one leaves `resuming` to whatever
           // replaced it (a new resume, a new conversation).
-          if (await openConversation(list[0].id)) resuming.current = false;
+          if (await openConversation(list[0].id)) done();
           return;
         }
-        resuming.current = false;
+        done();
         // Nothing left (perhaps deleted on another device): nothing shown.
         setConversation(null);
         setHistory([]);
@@ -351,7 +361,10 @@ export function AskDialog({
         setSources([]);
         setCited(null);
       })
-      .catch((e) => setActionError(errorText(e)));
+      .catch((e) => {
+        done();
+        setActionError(errorText(e));
+      });
   }, [nextLoad, loadConversations, openConversation, setActionError]);
 
   // Opening the dialog picks up the latest conversation where it stopped.
@@ -359,7 +372,7 @@ export function AskDialog({
   useEffect(() => {
     if (!open) {
       resumed.current = false;
-      resuming.current = false;
+      resuming.current = null;
       nextLoad();
       setView("ask");
       return;
@@ -370,7 +383,7 @@ export function AskDialog({
   }, [open, nextLoad, resume]);
 
   const newConversation = () => {
-    resuming.current = false;
+    resuming.current = null;
     nextLoad();
     setConversation(null);
     setHistory([]);
@@ -426,7 +439,7 @@ export function AskDialog({
     setHistory([]);
     setConversations((cs) => cs?.map((c) => ({ ...c, excerpt: "" })) ?? null);
     if (!open) return;
-    if (resuming.current) {
+    if (resuming.current !== null) {
       resume();
       return;
     }
@@ -484,6 +497,9 @@ export function AskDialog({
     }
     setLiveUnsaved(false);
     setLiveRemembered(false);
+    // Asked here, in the conversation shown: a resume still on its way
+    // no longer decides what a close of the drawer reads again.
+    resuming.current = null;
     const load = nextLoad();
     streaming.current = load;
     setQuestion("");
@@ -631,12 +647,14 @@ export function AskDialog({
                         key={c.id}
                         selected={c.id === conversation}
                         onClick={() => {
+                          // The person's pick takes over from a resume.
+                          resuming.current = null;
                           void openConversation(c.id)
                             .then((opened) => opened && setView("ask"))
                             .catch((e) => setActionError(errorText(e)));
                         }}
                         headline={c.title || t("ask:untitled_conversation")}
-                        supporting={c.excerpt}
+                        supporting={c.unreadable ? t("ask:conversation_unreadable") : c.excerpt}
                         end={
                           <IconButton
                             icon="delete"

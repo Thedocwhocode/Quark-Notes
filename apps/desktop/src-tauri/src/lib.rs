@@ -687,10 +687,11 @@ async fn note_purge(b: B<'_>, id: String) -> CmdResult<()> {
     blocking(&b, move |b| b.purge_note(&id)).await
 }
 /// The search bar: notes found by their words, and by meaning too once the
-/// semantic model is ready.
+/// semantic model is ready; `shut` when the window shows the sensitive
+/// notes closed.
 #[tauri::command]
-async fn search(b: B<'_>, query: String) -> CmdResult<Vec<SearchHit>> {
-    blocking(&b, move |b| b.search(&query)).await
+async fn search(b: B<'_>, query: String, shut: Option<bool>) -> CmdResult<Vec<SearchHit>> {
+    blocking(&b, move |b| b.search_as(&query, shut.unwrap_or(false))).await
 }
 /// The cover templates: the app's, then the account's.
 #[tauri::command]
@@ -759,10 +760,11 @@ async fn cover_preview(
     })
     .await
 }
-/// The library's search inside the PDFs of the notes.
+/// The library's search inside the PDFs of the notes; `shut` when the
+/// window shows the sensitive notes closed.
 #[tauri::command]
-async fn pdf_search(b: B<'_>, query: String) -> CmdResult<Vec<PdfHit>> {
-    blocking(&b, move |b| b.search_pdfs(&query)).await
+async fn pdf_search(b: B<'_>, query: String, shut: Option<bool>) -> CmdResult<Vec<PdfHit>> {
+    blocking(&b, move |b| b.search_pdfs_as(&query, shut.unwrap_or(false))).await
 }
 /// Where semantic search stands: model on disk, switched on, loaded, downloading,
 /// and how many notes and PDFs are indexed.

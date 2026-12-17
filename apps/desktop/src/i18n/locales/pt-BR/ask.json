@@ -27,6 +27,7 @@
   "no_conversations": "Nenhuma conversa guardada.",
   "delete_confirm": "Apagar “{{title}}”?",
   "untitled_conversation": "Conversa sem título",
+  "conversation_unreadable": "Não foi possível ler esta conversa agora",
   "delete_hint": "Some deste e dos seus outros aparelhos, para sempre.",
   "delete_conversation_label": "Apagar a conversa “{{title}}”",
   "delete_untitled_label": "Apagar a conversa “sem título”",

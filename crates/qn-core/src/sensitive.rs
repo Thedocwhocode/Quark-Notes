@@ -78,16 +78,27 @@ impl Workspace {
         self.change_note_row(id, |row| row.sensitive = on)
     }
 
-    /// Gives note `made`, a new note holding some of `source`'s text, a
-    /// mark of its own when `source` is guarded now and `made` is not:
-    /// without it a copy of a guarded note would open freely. A copy in a
-    /// marked folder is guarded already and gets no mark of its own; one
-    /// made in the folder a source has since left for a marked one does
-    /// (phase 20, 8b2), as a letter forwarded to a new address keeps its
-    /// "private" stamp. Also for the app, which makes such notes from a
-    /// model's work (a translation, a tool's draft).
+    /// Gives note `made`, a new note holding some of `source`'s text, the
+    /// guard `source` has now ([`Workspace::keep_mark`]): without it a copy
+    /// of a guarded note would open freely. Also for the app, which makes
+    /// such notes from a model's work (a translation, a tool's draft).
     pub fn mark_like(&mut self, source: &str, made: &str) -> Result<()> {
-        if self.note_guarded(source)? && !self.note_guarded(made)? {
+        let row = self.store.note(source)?;
+        self.keep_mark(made, row.sensitive, row.guarded)
+    }
+
+    /// Gives note `made`, made from a note that had a mark of its own
+    /// (`own`) or was guarded (`guarded`), a mark of its own (phase 20,
+    /// 8b2). A source's own mark always passes on, even to a copy that a
+    /// marked folder guards already, so taking the folder's mark off
+    /// leaves the copy guarded as the source stays; a source guarded only
+    /// by its folder passes nothing to a copy in that same guarded place,
+    /// and its mark to one made where nothing guards it (the folder the
+    /// source left for a marked one), as a letter forwarded to a new
+    /// address keeps its "private" stamp.
+    pub fn keep_mark(&mut self, made: &str, own: bool, guarded: bool) -> Result<()> {
+        let copy = self.store.note(made)?;
+        if !copy.sensitive && (own || (guarded && !copy.guarded)) {
             self.set_note_sensitive(made, true)?;
         }
         Ok(())
@@ -568,6 +579,18 @@ mod tests {
         let plain_copy = w.create_note(None, NoteKind::Doc).unwrap();
         w.mark_like(&plain.id, &plain_copy.id).unwrap();
         assert!(!w.note_guarded(&plain_copy.id).unwrap());
+
+        // A source with a mark of its own passes it on even inside the
+        // marked folder: unmarking the folder leaves both guarded.
+        let own = w.create_note(Some(&marked.id), NoteKind::Doc).unwrap();
+        w.set_note_sensitive(&own.id, true).unwrap();
+        let own_copy = w.create_note(Some(&marked.id), NoteKind::Doc).unwrap();
+        w.mark_like(&own.id, &own_copy.id).unwrap();
+        w.set_folder_sensitive(&marked.id, false).unwrap();
+        assert!(w.note_guarded(&own_copy.id).unwrap());
+        // The folder-only twin opens with its source, as before.
+        assert!(!w.note_guarded(&twin.id).unwrap());
+        assert!(!w.note_guarded(&inside.id).unwrap());
     }
 
     #[test]

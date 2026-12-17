@@ -77,6 +77,15 @@ pub struct ChatMessage {
     /// they said, so it is held, and forgotten, as they are.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inherited: Vec<String>,
+    /// Whether `inherited` was recorded as the answer was written (from
+    /// v0.10.20 on, phase 20, 8b2): an empty list then means it read no
+    /// earlier answer. An answer kept before, or by an older version on
+    /// another device, has no such record; read back, it inherits every
+    /// note the answers before it drew on ([`trace_untraced`]), as it may
+    /// repeat any of them, like an unlabelled jar kept with the poisons
+    /// until someone knows what is in it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub traced: bool,
     #[serde(default)]
     pub not_found: bool,
     /// This message saved a memory (its text, as saved).
@@ -114,6 +123,7 @@ impl ChatMessage {
             sources: Vec::new(),
             cited: Vec::new(),
             inherited: Vec::new(),
+            traced: false,
             not_found: false,
             remembered: None,
             fact: None,
@@ -132,10 +142,12 @@ impl ChatMessage {
             .chain(self.inherited.iter().map(String::as_str))
     }
 
-    /// A message the assistant wrote, stamped with the time now.
+    /// A message the assistant wrote, stamped with the time now: what it
+    /// read through earlier answers goes in `inherited` as it is kept.
     pub fn assistant(text: &str) -> Self {
         Self {
             role: Role::Assistant,
+            traced: true,
             ..Self::user(text)
         }
     }
@@ -150,6 +162,12 @@ pub struct ChatSummary {
     pub excerpt: String,
     pub created_at: i64,
     pub updated_at: i64,
+    /// Its messages could not be read to make the excerpt again while the
+    /// sensitive notes are closed (phase 20, 8b2): listed with no excerpt,
+    /// never the one kept in the vault, and the window says why. Set by
+    /// the app as it hands the list out.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unreadable: bool,
 }
 
 /// The excerpt a conversation's line shows for `messages`: its last
@@ -162,16 +180,47 @@ pub fn chat_excerpt(messages: &[ChatMessage]) -> String {
 }
 
 /// The messages of a conversation, oldest first. Values that do not read
-/// as a message (written by a newer version, say) are skipped.
+/// as a message (written by a newer version, say) are skipped. An answer
+/// kept with no record of what it read through earlier answers is given
+/// one ([`trace_untraced`]).
 pub(crate) fn chat_messages_of(doc: &NoteDoc) -> Vec<ChatMessage> {
-    doc.canvas_elements()
+    let mut messages: Vec<ChatMessage> = doc
+        .canvas_elements()
         .into_iter()
         .filter_map(|(id, json)| {
             let mut m: ChatMessage = serde_json::from_str(&json).ok()?;
             m.id = id;
             Some(m)
         })
-        .collect()
+        .collect();
+    trace_untraced(&mut messages);
+    messages
+}
+
+/// Gives each answer kept with no record of the notes it read through
+/// earlier answers ([`ChatMessage::traced`]) every note the answers before
+/// it drew on, cited or inherited (phase 20, 8b2): it may repeat any of
+/// them, so it is held, and forgotten, as they are. A memory kept on
+/// request is the person's own sentence, and a forgotten answer has no
+/// words left; neither is given any.
+fn trace_untraced(messages: &mut [ChatMessage]) {
+    let mut before: Vec<String> = Vec::new();
+    for m in messages.iter_mut().filter(|m| m.role == Role::Assistant) {
+        if !m.traced && m.remembered.is_none() && !m.forgotten {
+            for id in &before {
+                let cited = m.sources.iter().any(|s| &s.note_id == id);
+                if !cited && !m.inherited.contains(id) {
+                    m.inherited.push(id.clone());
+                }
+            }
+            m.traced = true;
+        }
+        for id in m.drawn_on() {
+            if !before.iter().any(|b| b == id) {
+                before.push(id.to_owned());
+            }
+        }
+    }
 }
 
 /// The meta value that lists what the conversations still have to forget:
@@ -480,6 +529,7 @@ impl Workspace {
                 excerpt: r.excerpt,
                 created_at: r.created_at,
                 updated_at: r.updated_at,
+                unreadable: false,
             })
             .collect())
     }
@@ -504,6 +554,7 @@ impl Workspace {
             excerpt: String::new(),
             created_at: note.created_at,
             updated_at: note.updated_at,
+            unreadable: false,
         })
     }
 
@@ -533,6 +584,7 @@ impl Workspace {
                     excerpt,
                     created_at: note.created_at,
                     updated_at: now_ms(),
+                    unreadable: false,
                 };
                 Ok((summary, added))
             }
@@ -1620,6 +1672,53 @@ pub(crate) mod tests {
         assert!(!msgs[3].forgotten);
         assert!(msgs[5].forgotten && msgs[5].text.is_empty() && msgs[5].inherited.is_empty());
         assert_eq!(msgs[5].sources, vec![source(1, &b)]);
+    }
+
+    /// An answer kept before v0.10.20 has no record of the notes it read
+    /// through earlier answers: read back, it inherits every note the
+    /// answers before it drew on, so marking or deleting one reaches it;
+    /// a recorded empty list stays empty, and the person's own memory
+    /// sentence inherits nothing.
+    #[test]
+    fn an_answer_kept_with_no_record_inherits_what_came_before() {
+        let (_d, mut ws) = ws();
+        let guarded = ws.create_note(None, Kind::Doc).unwrap().id;
+        let open = ws.create_note(None, Kind::Doc).unwrap().id;
+        let source = |note_id: &str| ChatSource {
+            n: 1,
+            note_id: note_id.into(),
+            title: "Título".into(),
+            seq: 0,
+        };
+        let mut first = ChatMessage::assistant("Segundo a nota [1].");
+        first.sources = vec![source(&guarded)];
+        // Kept by an older version: no record of what it read.
+        let mut old = ChatMessage::assistant("Como disse antes [1].");
+        old.sources = vec![source(&open)];
+        old.traced = false;
+        // Kept now, having read nothing earlier.
+        let mut recorded = ChatMessage::assistant("Outra coisa [1].");
+        recorded.sources = vec![source(&open)];
+        let mut memory = ChatMessage::assistant("Vou lembrar.");
+        memory.remembered = Some("Moro em Campinas".into());
+        memory.traced = false;
+        let (chat, _) = ws
+            .start_chat_with(&[
+                ChatMessage::user("Pergunta"),
+                first,
+                ChatMessage::user("E então?"),
+                old,
+                ChatMessage::user("Outra"),
+                recorded,
+                ChatMessage::user("Lembre"),
+                memory,
+            ])
+            .unwrap();
+        let msgs = ws.chat(&chat.id).unwrap();
+        assert_eq!(msgs[3].inherited, vec![guarded]);
+        assert!(msgs[3].traced);
+        assert!(msgs[5].inherited.is_empty(), "a recorded list was widened");
+        assert!(msgs[7].inherited.is_empty(), "a memory inherited notes");
     }
 
     #[test]

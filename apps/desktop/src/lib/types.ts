@@ -1491,6 +1491,10 @@ export interface ChatSummary {
   excerpt: string;
   created_at: number;
   updated_at: number;
+  /** Its messages could not be read to make the last line again while the
+   * sensitive notes are closed: listed with no last line, and the list
+   * says so (phase 20, 8b2). */
+  unreadable?: boolean;
 }
 
 /** A note an earlier answer cited: its title, not the passage. */

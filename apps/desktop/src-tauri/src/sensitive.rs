@@ -112,6 +112,28 @@ impl GuardedRead {
         }
         Ok(self.holding(ws.note_guarded(id).map_err(user_error)?))
     }
+
+    /// This read as it stands for the notes `ids` it drew on now: guarded
+    /// when it was, or when any of them is marked since, or gone (whether
+    /// a gone note was marked cannot be read any more). A mark put on while
+    /// the model worked reaches what it has not handed back yet, as a
+    /// letter stamped "confidential" before it leaves the desk. Under the
+    /// vault's lock.
+    pub(crate) fn now_for_any<'a>(
+        self,
+        ws: &Workspace,
+        ids: impl IntoIterator<Item = &'a str>,
+    ) -> CmdResult<Self> {
+        if self.guarded {
+            return Ok(self);
+        }
+        for id in ids {
+            if ws.note_guarded_or_gone(id).map_err(user_error)? {
+                return Ok(self.holding(true));
+            }
+        }
+        Ok(self)
+    }
 }
 
 /// The message for a guarded note asked for while the drawer is closed.
@@ -285,6 +307,39 @@ impl Backend {
         }
     }
 
+    /// [`Backend::sensitive_still`] for a job that drew on the notes `ids`,
+    /// as they stand now ([`GuardedRead::now_for_any`]): a note marked
+    /// while the model worked keeps back what was not handed over yet
+    /// when the drawer is closed, and a mark taken off meanwhile frees
+    /// nothing read guarded (phase 20, 8b2). Takes the vault's lock, so
+    /// it is not called under it.
+    pub(crate) fn sensitive_still_for<'a>(
+        &self,
+        read: GuardedRead,
+        ids: impl IntoIterator<Item = &'a str>,
+    ) -> CmdResult<()> {
+        self.sensitive_hand_over(read, ids, || ())
+    }
+
+    /// [`Backend::sensitive_still_for`] that also runs `hand` (showing a
+    /// piece of an answer, say) before the drawer can close or a note be
+    /// marked: the check and the hand-over happen under the same locks, the
+    /// vault's then the drawer's, as a clerk who checks the name and hands
+    /// the envelope over without turning away in between.
+    pub(crate) fn sensitive_hand_over<'a, T>(
+        &self,
+        read: GuardedRead,
+        ids: impl IntoIterator<Item = &'a str>,
+        hand: impl FnOnce() -> T,
+    ) -> CmdResult<T> {
+        let guard = (!read.guarded).then(|| self.lock_ws());
+        let read = match guard.as_ref() {
+            Some(g) => read.now_for_any(g.as_ref().ok_or_else(crate::backend::locked)?, ids)?,
+            None => read,
+        };
+        self.sensitive_commit(read, || Ok(hand()))
+    }
+
     /// Runs `write` only when [`Backend::sensitive_still`] lets `read`
     /// through, holding the drawer's lock until `write` is done: a close
     /// by hand or by the clock waits for the write, so either the drawer
@@ -324,12 +379,18 @@ impl Backend {
     /// note's place. A drawer closed while the search ran sends it again
     /// as closed: like a letter written before the move, it is not posted
     /// to the old address.
+    ///
+    /// `shut` is the window showing the drawer closed: it then gets the
+    /// closed answer even if Rust's drawer is still open (a close the
+    /// window asked for that failed on its way), so the screen never shows
+    /// more than it says.
     pub(crate) fn guarded_scope<T>(
         &self,
         closed: qn_core::Guarded,
+        shut: bool,
         search: impl Fn(qn_core::Guarded) -> CmdResult<T>,
     ) -> CmdResult<T> {
-        let open = self.sensitive_open();
+        let open = !shut && self.sensitive_open();
         let found = search(if open {
             qn_core::Guarded::Searched
         } else {

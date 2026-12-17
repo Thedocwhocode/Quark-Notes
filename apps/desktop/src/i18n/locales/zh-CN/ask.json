@@ -26,6 +26,7 @@
   "no_conversations": "没有保存的对话。",
   "delete_confirm": "删除“{{title}}”？",
   "untitled_conversation": "无标题对话",
+  "conversation_unreadable": "暂时无法读取此对话",
   "delete_hint": "将从此设备和你的其他设备上永久消失。",
   "delete_conversation_label": "删除对话“{{title}}”",
   "delete_untitled_label": "删除无标题对话",

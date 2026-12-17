@@ -27,6 +27,7 @@
   "no_conversations": "No saved conversations.",
   "delete_confirm": "Delete “{{title}}”?",
   "untitled_conversation": "Untitled conversation",
+  "conversation_unreadable": "This conversation could not be read just now",
   "delete_hint": "It disappears from this and your other devices, forever.",
   "delete_conversation_label": "Delete the conversation “{{title}}”",
   "delete_untitled_label": "Delete the untitled conversation",

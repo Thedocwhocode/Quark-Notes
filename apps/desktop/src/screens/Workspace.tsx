@@ -113,6 +113,9 @@ export function WorkspaceScreen({ onLocked }: { onLocked: (idle?: boolean) => vo
   useIdleLock(api, closedIdle);
   // The drawer of sensitive notes, opened with the password (phase 20, 8b).
   const gate = useSensitiveGate(api);
+  // The drawer as the search last knew it: a search asks Rust for the
+  // closed answer while the window shows it closed (phase 20, 8b2).
+  const drawerForSearch = useRef(gate.open);
   const gateRefused = gate.refused;
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
@@ -329,7 +332,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: (idle?: boolean) => vo
       if (at.kind === "tasks" || at.kind === "today" || at.kind === "pomodoro" || at.kind === "review" || at.kind === "qr" || at.kind === "graph") return show(() => setNotes([]));
       try {
         if (at.kind === "search") {
-          const hits = await api.search(at.query);
+          const hits = await api.search(at.query, !drawerForSearch.current);
           return show(() => {
             setNotes(hits.map((h) => h.note));
             setSnippets(
@@ -717,7 +720,6 @@ export function WorkspaceScreen({ onLocked }: { onLocked: (idle?: boolean) => vo
   // search showed (which may come from it). A search sent while the drawer
   // was open and answering only now is dropped, like a letter posted to
   // an old address: the new answer is the one that counts.
-  const drawerForSearch = useRef(gate.open);
   useEffect(() => {
     if (drawerForSearch.current === gate.open) return;
     drawerForSearch.current = gate.open;

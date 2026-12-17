@@ -396,6 +396,41 @@ describe("ask dialog", () => {
     expect(screen.queryByShadowText("180 por 110", { exact: false })).toBeNull();
   });
 
+  it("leaves the conversation picked over a resume on its way when the drawer closes", async () => {
+    // The latest conversation "c1" is still loading when the person picks
+    // "c2": the close reads "c2" again, not the resume it took over from.
+    const askConversation = vi
+      .fn()
+      .mockReturnValueOnce(new Promise<never>(() => {}))
+      .mockResolvedValue([]);
+    const askConversations = vi.fn().mockResolvedValue([
+      { id: "c1", title: "E a pressão?", excerpt: "", created_at: 1, updated_at: 2 },
+      { id: "c2", title: "Bolo", excerpt: "Cenoura", created_at: 0, updated_at: 0 },
+    ]);
+    const { shut } = show(ready, { askConversation, askConversations });
+    await waitFor(() => expect(askConversation).toHaveBeenCalledWith("c1"));
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Conversas" }));
+    const rows = await screen.findByShadowRole("list", { name: "Conversas" });
+    fireEvent.click(within(rows).getByShadowText("Bolo"));
+    await waitFor(() => expect(askConversation).toHaveBeenCalledTimes(2));
+    expect(askConversation).toHaveBeenLastCalledWith("c2");
+
+    shut();
+    await waitFor(() => expect(askConversation).toHaveBeenCalledTimes(3));
+    expect(askConversation).toHaveBeenLastCalledWith("c2");
+  });
+
+  it("says when a conversation could not be read, in place of its last line", async () => {
+    const askConversations = vi.fn().mockResolvedValue([
+      { id: "c1", title: "E a pressão?", excerpt: "", created_at: 1, updated_at: 2, unreadable: true },
+    ]);
+    show(ready, { askConversations });
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Conversas" }));
+    const rows = await screen.findByShadowRole("list", { name: "Conversas" });
+    expect(within(rows).getByShadowText(t("ask:conversation_unreadable"))).toBeTruthy();
+    expect(within(rows).getByShadowText("E a pressão?")).toBeTruthy();
+  });
+
   it("lists the conversations and deletes one only after asking", async () => {
     const list = [
       { id: "c1", title: "Quando volto?", excerpt: "Em março", created_at: 1, updated_at: 2 },

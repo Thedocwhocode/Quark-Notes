@@ -360,9 +360,12 @@ export const api = {
   trashNote: (id: string) => invoke<NoteSummary>("note_trash", { id }),
   restoreNote: (id: string) => invoke<NoteSummary>("note_restore", { id }),
   purgeNote: (id: string) => invoke<void>("note_purge", { id }),
-  search: (query: string) => invoke<SearchHit[]>("search", { query }),
-  /** The best passage of each note's PDFs for `query`, best first (the library's search). */
-  pdfSearch: (query: string) => invoke<PdfHit[]>("pdf_search", { query }),
+  /** The search bar's hits for `query`; `shut` asks for what a closed
+   * drawer of sensitive notes shows, as the window shows it closed. */
+  search: (query: string, shut = false) => invoke<SearchHit[]>("search", { query, shut }),
+  /** The best passage of each note's PDFs for `query`, best first (the
+   * library's search); `shut` as for `search`. */
+  pdfSearch: (query: string, shut = false) => invoke<PdfHit[]>("pdf_search", { query, shut }),
   /** The cover templates: the app's own and the ones written here or on another device. */
   coverTemplates: () => invoke<CoverTemplate[]>("cover_templates"),
   /** Keeps a template the person wrote; a new one without `id`. */

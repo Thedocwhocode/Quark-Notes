@@ -827,9 +827,15 @@ impl Backend {
     /// A guarded note's PDFs are searched only while the sensitive notes
     /// are open (phase 20, 8b2).
     pub fn search_pdfs(&self, query: &str) -> CmdResult<Vec<PdfHit>> {
+        self.search_pdfs_as(query, false)
+    }
+
+    /// [`Backend::search_pdfs`] for a window that shows the drawer closed
+    /// when `shut` ([`Backend::guarded_scope`]).
+    pub fn search_pdfs_as(&self, query: &str, shut: bool) -> CmdResult<Vec<PdfHit>> {
         let e = self.embedder();
         let qv = query_vector(e.as_ref(), query);
-        self.guarded_scope(Guarded::Left, |scope| {
+        self.guarded_scope(Guarded::Left, shut, |scope| {
             self.with(|ws| {
                 let meaning = e
                     .as_ref()
@@ -867,9 +873,15 @@ impl Backend {
     /// with nothing of its content (phase 20, 8b2): the title is what the
     /// notes list already shows.
     pub fn search(&self, query: &str) -> CmdResult<Vec<SearchHit>> {
+        self.search_as(query, false)
+    }
+
+    /// [`Backend::search`] for a window that shows the drawer closed when
+    /// `shut` ([`Backend::guarded_scope`]).
+    pub fn search_as(&self, query: &str, shut: bool) -> CmdResult<Vec<SearchHit>> {
         let e = self.embedder();
         let qv = query_vector(e.as_ref(), query);
-        self.guarded_scope(Guarded::ByTitle, |scope| {
+        self.guarded_scope(Guarded::ByTitle, shut, |scope| {
             self.with(|ws| match (&e, &qv) {
                 (Some(e), Some(v)) => {
                     ws.search_hybrid(query, Some(QueryVector::of(e.as_ref(), v)), scope)
