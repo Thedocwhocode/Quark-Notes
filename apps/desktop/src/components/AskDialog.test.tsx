@@ -66,6 +66,8 @@ function show(status: AskStatus, extra: Partial<Api> = {}, onOpenNote = vi.fn())
     reopen: () => rerender(view(true)),
     /** The drawer of sensitive notes closes with the dialog open. */
     shut: () => rerender(view(true, false)),
+    /** The dialog shown or hidden, with the drawer open or closed. */
+    set: (open: boolean, drawer: boolean) => rerender(view(open, drawer)),
   };
 }
 
@@ -105,6 +107,24 @@ const guardedTurn: ChatMessage[] = [
   { id: "1", role: "user", text: "E a pressão?", at: 1 },
   { id: "2", role: "assistant", text: "180 por 110 [1].", at: 2 },
 ];
+
+/**
+ * The dialog showing a guarded answer, ready for the drawer to close: the
+ * conversation is read once, and every read after it never comes back.
+ */
+async function showGuarded() {
+  const askConversation = vi
+    .fn()
+    .mockResolvedValueOnce(guardedTurn)
+    .mockReturnValue(new Promise<never>(() => {}));
+  const askConversations = vi
+    .fn()
+    .mockResolvedValue([{ id: "c1", title: "E a pressão?", excerpt: "", created_at: 1, updated_at: 2 }]);
+  const shown = show(ready, { askConversations, askConversation });
+  const log = await screen.findByShadowRole("log", { name: "Conversa" });
+  expect(within(log).getByShadowText("180 por 110", { exact: false })).toBeTruthy();
+  return { ...shown, askConversation };
+}
 
 describe("ask dialog", () => {
   it("first offers the models, marking the one this computer suits", async () => {
@@ -238,16 +258,7 @@ describe("ask dialog", () => {
 
   it("takes a guarded answer off the screen when the drawer closes, before the conversation is read again", async () => {
     // The second read never comes back: what was shown goes all the same.
-    const askConversation = vi
-      .fn()
-      .mockResolvedValueOnce(guardedTurn)
-      .mockReturnValue(new Promise<never>(() => {}));
-    const askConversations = vi
-      .fn()
-      .mockResolvedValue([{ id: "c1", title: "E a pressão?", excerpt: "", created_at: 1, updated_at: 2 }]);
-    const { shut } = show(ready, { askConversations, askConversation });
-    const log = await screen.findByShadowRole("log", { name: "Conversa" });
-    expect(within(log).getByShadowText("180 por 110", { exact: false })).toBeTruthy();
+    const { askConversation, shut } = await showGuarded();
 
     shut();
     await waitFor(() => expect(askConversation).toHaveBeenCalledTimes(2));
@@ -327,6 +338,39 @@ describe("ask dialog", () => {
     fireEvent.input(screen.getByShadowLabelText("Sua pergunta"), { target: { value: "Receita?" } });
     fireEvent.click(screen.getByShadowRole("button", { name: "Perguntar" }));
     await waitFor(() => expect(askQuestion).toHaveBeenLastCalledWith("Receita?", null));
+  });
+
+  it("drops a guarded answer when the drawer closes with the dialog hidden", async () => {
+    // Read again on reopening, the conversation never comes back: what the
+    // dialog kept from before the close must not show meanwhile.
+    const { askConversation, set } = await showGuarded();
+
+    set(false, true);
+    set(false, false);
+    set(true, false);
+    await waitFor(() => expect(askConversation).toHaveBeenCalledTimes(2));
+    expect(screen.queryByShadowText("180 por 110", { exact: false })).toBeNull();
+  });
+
+  it("drops a list read with the drawer open that lands after it closes", async () => {
+    let land: (list: unknown) => void = () => {};
+    const askConversations = vi
+      .fn()
+      .mockReturnValueOnce(new Promise((resolve) => (land = resolve)))
+      .mockReturnValue(new Promise<never>(() => {}));
+    const { shut } = show(ready, { askConversations });
+    await waitFor(() => expect(askConversations).toHaveBeenCalledTimes(1));
+
+    shut();
+    // The close reads the list again, held, and the first read lands late
+    // with the last line of a guarded answer.
+    await waitFor(() => expect(askConversations).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      land([{ id: "c1", title: "E a pressão?", excerpt: "180 por 110", created_at: 1, updated_at: 2 }]);
+    });
+    fireEvent.click(screen.getByShadowRole("button", { name: "Conversas" }));
+    await waitFor(() => expect(askConversations).toHaveBeenCalledTimes(3));
+    expect(screen.queryByShadowText("180 por 110", { exact: false })).toBeNull();
   });
 
   it("lists the conversations and deletes one only after asking", async () => {

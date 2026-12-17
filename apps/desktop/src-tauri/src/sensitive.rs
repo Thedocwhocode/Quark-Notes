@@ -59,6 +59,34 @@ impl SensitiveGate {
     }
 }
 
+/// What a model's job read, as the drawer stood then (phase 20, 8b2):
+/// whether it was guarded, and how many times the drawer had closed by
+/// then. A guarded read stays good only while the drawer stays open from
+/// then on: a close in between spoils it even when the drawer opened
+/// again, like a ticket for a show that was called off and set for
+/// another night.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct GuardedRead {
+    /// Whether the material read was guarded.
+    pub(crate) guarded: bool,
+    /// The drawer's close count when it was read.
+    closes: u64,
+}
+
+impl GuardedRead {
+    /// Material that is not guarded: no drawer to keep open.
+    pub(crate) const OPEN: Self = Self {
+        guarded: false,
+        closes: 0,
+    };
+
+    /// The same moment, for material that turned out guarded or not
+    /// later on (an answer's sources, known once it is written).
+    pub(crate) fn holding(self, guarded: bool) -> Self {
+        Self { guarded, ..self }
+    }
+}
+
 /// The message for a guarded note asked for while the drawer is closed.
 pub(crate) fn sensitive_locked() -> Msg {
     Msg::new("sensitive_locked")
@@ -173,27 +201,75 @@ impl Backend {
         Ok(())
     }
 
-    /// [`Backend::sensitive_pass_at`] now: for a model's job, which reads
-    /// guarded material as a person opening it would (phase 20, 8b2), and
-    /// again before it hands back what the model wrote from it. Called
+    /// [`Backend::sensitive_pass_at`] now: for a guarded thing asked for
+    /// outside a model's job, or one marked while the job ran. Called
     /// under the vault's lock or with no lock held.
     pub(crate) fn sensitive_pass(&self, guarded: bool) -> CmdResult<()> {
         self.sensitive_pass_at(guarded, IdleClock::now())
     }
 
-    /// [`Backend::sensitive_pass`] for a model job's write to note `id`,
-    /// made under the vault's lock (phase 20, 8b2): the note counts as
-    /// guarded when the job read it so (`known`) or when it was marked
-    /// while the model worked. A drawer closed by then keeps the write
+    /// [`Backend::sensitive_pass`] as a model's job reads its material
+    /// (phase 20, 8b2), as a person opening it would: gives the moment
+    /// back, for [`Backend::sensitive_still`] to check before the job
+    /// hands back or keeps what the model wrote from it.
+    pub(crate) fn sensitive_read(&self, guarded: bool) -> CmdResult<GuardedRead> {
+        let now = IdleClock::now();
+        let mut g = self.gate();
+        if guarded {
+            if !g.open_at(now) {
+                return Err(sensitive_locked());
+            }
+            g.last = Some(now);
+        }
+        Ok(GuardedRead {
+            guarded,
+            closes: g.closes,
+        })
+    }
+
+    /// Whether the drawer is open now, and the moment as a job that reads
+    /// nothing guarded yet sees it ([`GuardedRead::holding`] says later
+    /// whether it did).
+    pub(crate) fn sensitive_moment(&self) -> (bool, GuardedRead) {
+        let g = self.gate();
+        let moment = GuardedRead {
+            guarded: false,
+            closes: g.closes,
+        };
+        (g.open_at(IdleClock::now()), moment)
+    }
+
+    /// Lets a model's result through only when what it read was not
+    /// guarded, or the drawer has stayed open since it was read: a close
+    /// in between keeps it back even if the drawer opened again.
+    pub(crate) fn sensitive_still(&self, read: GuardedRead) -> CmdResult<()> {
+        if !read.guarded {
+            return Ok(());
+        }
+        let now = IdleClock::now();
+        let mut g = self.gate();
+        if !g.open_at(now) || g.closes != read.closes {
+            return Err(sensitive_locked());
+        }
+        g.last = Some(now);
+        Ok(())
+    }
+
+    /// [`Backend::sensitive_still`] for a model job's write to note `id`,
+    /// made under the vault's lock (phase 20, 8b2): a note read as guarded
+    /// needs the drawer open since then; one marked while the model
+    /// worked needs it open now. A drawer closed by then keeps the write
     /// back, as a door shut while you were out keeps the parcel outside.
     pub(crate) fn sensitive_pass_for(
         &self,
         ws: &Workspace,
         id: &str,
-        known: bool,
+        read: GuardedRead,
     ) -> CmdResult<()> {
-        let guarded = known || ws.note_guarded(id).map_err(user_error)?;
-        self.sensitive_pass(guarded)
+        if read.guarded {
+            return self.sensitive_still(read);
+        }
+        self.sensitive_pass(ws.note_guarded(id).map_err(user_error)?)
     }
 
     /// Runs `search` with the guarded notes searched while the drawer is
@@ -364,18 +440,33 @@ pub(crate) fn hold_guarded_answers(
 }
 
 /// The guarded notes `messages` drew on, cited or read through an earlier
-/// answer, each once: what an answer written from them inherits.
+/// answer, each once.
 pub(crate) fn guarded_notes_of(
     messages: &[qn_core::ChatMessage],
     guarded: impl Fn(&str) -> qn_core::Result<bool>,
 ) -> qn_core::Result<Vec<String>> {
     let mut found: Vec<String> = Vec::new();
-    for id in messages.iter().flat_map(qn_core::ChatMessage::drawn_on) {
-        if !found.iter().any(|f| f == id) && guarded(id)? {
-            found.push(id.to_owned());
+    for id in notes_of(messages) {
+        if guarded(&id)? {
+            found.push(id);
         }
     }
     Ok(found)
+}
+
+/// Every note `messages` drew on, cited or read through an earlier
+/// answer, each once, guarded or not: what an answer written from them
+/// inherits. Kept whatever the notes' marks are now, so a note marked
+/// later holds every answer that passed its words on, like a family tree
+/// that keeps every name and not only the famous ones.
+pub(crate) fn notes_of(messages: &[qn_core::ChatMessage]) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for id in messages.iter().flat_map(qn_core::ChatMessage::drawn_on) {
+        if !found.iter().any(|f| f == id) {
+            found.push(id.to_owned());
+        }
+    }
+    found
 }
 
 #[cfg(test)]

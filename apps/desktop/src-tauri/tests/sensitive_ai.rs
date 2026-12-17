@@ -632,3 +632,124 @@ fn a_guarded_pdf_goes_to_grobid_only_here_and_only_while_open() {
     assert_eq!(out.set, ["title"]);
     assert_eq!(*sent.lock().unwrap(), 1);
 }
+
+/// A model that closes the sensitive notes and opens them again as it
+/// answers, as the person would by hand while it writes, then answers
+/// `reply`.
+fn reopening(b: &Arc<Backend>, reply: String) -> impl qn_ask::Llm + use<> {
+    let closer = Arc::clone(b);
+    model(move |_, sink, _| {
+        closer.sensitive_lock();
+        closer.sensitive_unlock(PW).unwrap();
+        let _ = sink(&reply);
+        Ok(())
+    })
+}
+
+/// A drawer that closes while the model reads, even to open again before
+/// it ends, keeps the job's result back: the close is what counts, as a
+/// door closed and opened again still let no one stay inside.
+#[test]
+fn a_drawer_closed_and_opened_again_while_the_model_reads_keeps_it_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let secret = silva_and_coffee(&b);
+    b.use_llm(Arc::new(reopening(&b, "Silva tem 180 por 110 [1].".into())));
+    let err = b.ask_in("pressão arterial", None).unwrap_err();
+    assert_eq!(err.code, "sensitive_locked");
+    assert!(b.ask_conversations().unwrap().is_empty(), "it was kept");
+
+    b.use_llm(Arc::new(reopening(&b, fenced(FLOW))));
+    assert_eq!(
+        b.note_diagram(&secret).unwrap_err().code,
+        "sensitive_locked"
+    );
+    let notes = b.notes(None).unwrap().len();
+    b.use_llm(Arc::new(reopening(&b, "Silva's appointment.".into())));
+    assert_eq!(
+        b.note_translate(&secret, "en").unwrap_err().code,
+        "sensitive_locked"
+    );
+    assert_eq!(
+        b.notes(None).unwrap().len(),
+        notes,
+        "a translation was made"
+    );
+}
+
+/// An answer passes on every note its conversation read, open or not: a
+/// note marked sensitive later holds every answer that read it, directly
+/// or through an earlier answer, even one the cloud wrote.
+#[test]
+fn a_note_marked_later_holds_every_answer_that_read_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let cafe = note(&b, "Café: duas xícaras por dia.", false);
+    let cha = note(&b, "Chá verde: uma xícara à noite.", false);
+    indexed(&b);
+    b.use_llm(Arc::new(ScriptedLlm::new("Duas xícaras por dia [1].")));
+    let first = b.ask_in("café", None).unwrap();
+    assert!(first.answer.sources.iter().any(|s| s.note_id == cafe));
+    // The follow-up comes from the cloud and cites only the tea (the
+    // coffee note is in the bin meanwhile), but it read the earlier answer
+    // on coffee.
+    b.trash_note(&cafe).unwrap();
+    cloud_on(&b, "Uma xícara de chá verde [1].");
+    let second = b
+        .ask_in("e o chá verde à noite?", Some(&first.conversation))
+        .unwrap();
+    assert!(
+        second.answer.sources.iter().all(|s| s.note_id != cafe),
+        "{:?}",
+        second.answer.sources
+    );
+    assert!(second.answer.sources.iter().any(|s| s.note_id == cha));
+
+    b.restore_note(&cafe).unwrap();
+    b.note_sensitive_set(&cafe, true).unwrap();
+    b.sensitive_lock();
+    let shown = b.ask_conversation(&first.conversation).unwrap();
+    assert!(shown[1].held && shown[3].held, "{shown:?}");
+    assert!(
+        shown.iter().all(|m| !m.text.contains("xícara")),
+        "{shown:?}"
+    );
+}
+
+#[test]
+fn a_draft_is_not_saved_from_a_guarded_note_while_the_drawer_is_closed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let secret = note(&b, "Consulta de Silva\nVoltar em março", true);
+    let notes = b.notes(None).unwrap().len();
+    let err = b
+        .note_tool_save(&secret, "summary", "Silva volta em março.", "pt-BR")
+        .unwrap_err();
+    assert_eq!(err.code, "sensitive_locked");
+    b.sensitive_unlock(PW).unwrap();
+    assert_eq!(b.notes(None).unwrap().len(), notes, "a draft was made");
+}
+
+/// The article behind a matrix row may be marked while the model reads
+/// it: its guard is read again before the reading is written, though the
+/// matrix itself is not marked.
+#[test]
+fn an_article_marked_while_the_model_reads_it_keeps_the_matrix_unchanged() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let article = common::reference_note(&b, "trial.pdf", &common::pages_pdf(TRIAL));
+    let matrix = matrix_of(&b, &article);
+    let marker = Arc::clone(&b);
+    b.use_llm(Arc::new(model(move |_, sink, _| {
+        marker.note_sensitive_set(&article, true).unwrap();
+        marker.sensitive_lock();
+        let _ = sink(
+            r#"{"pop": {"text": "240 adults after ischaemic stroke", "page": 1,
+                        "quote": "We enrolled 240 adults after ischaemic stroke"}}"#,
+        );
+        Ok(())
+    })));
+    let err = b.matrix_fill_as(&matrix, "r1", None).unwrap_err();
+    assert_eq!(err.code, "sensitive_locked");
+    assert!(b.matrix_read(&matrix).unwrap().rows[0].cells.is_empty());
+}

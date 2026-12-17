@@ -152,6 +152,15 @@ pub struct ChatSummary {
     pub updated_at: i64,
 }
 
+/// The excerpt a conversation's line shows for `messages`: its last
+/// message with words, on one line. For a list made from messages some of
+/// which were held back (phase 20, 8b2), worked out from those messages
+/// and not taken from the line kept in the vault, which may come from an
+/// answer that is held now.
+pub fn chat_excerpt(messages: &[ChatMessage]) -> String {
+    crate::workspace::chat_title_and_excerpt(messages).1
+}
+
 /// The messages of a conversation, oldest first. Values that do not read
 /// as a message (written by a newer version, say) are skipped.
 pub(crate) fn chat_messages_of(doc: &NoteDoc) -> Vec<ChatMessage> {

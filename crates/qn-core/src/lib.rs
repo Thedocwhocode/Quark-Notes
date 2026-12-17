@@ -120,6 +120,7 @@ pub use meeting::{
 };
 pub use memory::{
     ChatMessage, ChatSource, ChatSummary, Fact, MAX_FACT_CHARS, MAX_FACTS, MAX_MESSAGE_CHARS, Role,
+    chat_excerpt,
 };
 pub use mindmap::{
     MAX_MINDMAP_DEPTH, MAX_MINDMAP_NODES, MAX_MINDMAP_OPS, MAX_NODE_TEXT, MINDMAP_ROOT, MindNode,

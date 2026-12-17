@@ -107,12 +107,16 @@ impl Workspace {
     }
 
     /// [`Workspace::note_guarded`] for a note that may be gone, deleted for
-    /// good since a conversation cited it (phase 20, 8b2): a gone note
-    /// guards nothing, and any other failure to read it is an error.
+    /// good since a conversation cited it (phase 20, 8b2). A gone note
+    /// counts as guarded: whether it was cannot be read any more, and an
+    /// answer still naming it was not rewritten yet (that rewrite can fail
+    /// and wait for later), so its words may still be the note's. Like a
+    /// letter from someone who moved away: it stays sealed until you know.
+    /// Any other failure to read it is an error.
     pub fn note_guarded_or_gone(&self, id: &str) -> Result<bool> {
         match self.store.note(id) {
             Ok(row) => Ok(row.guarded),
-            Err(qn_store::StoreError::NotFound(_)) => Ok(false),
+            Err(qn_store::StoreError::NotFound(_)) => Ok(true),
             Err(e) => Err(e.into()),
         }
     }
@@ -122,6 +126,17 @@ impl Workspace {
     pub fn attachment_guarded(&self, id: &str) -> Result<bool> {
         let row = self.store.attachment(id)?;
         self.note_guarded(&row.note_id)
+    }
+
+    /// [`Workspace::attachment_guarded`] for a file that may be gone since
+    /// a model read it (phase 20, 8b2): a gone file counts as guarded, as
+    /// a gone note does ([`Workspace::note_guarded_or_gone`]).
+    pub fn attachment_guarded_or_gone(&self, id: &str) -> Result<bool> {
+        match self.store.attachment(id) {
+            Ok(row) => self.note_guarded_or_gone(&row.note_id),
+            Err(qn_store::StoreError::NotFound(_)) => Ok(true),
+            Err(e) => Err(e.into()),
+        }
     }
 
     /// Whether folder `id` guards its notes: its own mark or a marked
@@ -390,9 +405,15 @@ mod tests {
             other => panic!("expected Kept, got {other:?}"),
         };
         assert!(!w.attachment_guarded(&id).unwrap());
+        assert!(!w.attachment_guarded_or_gone(&id).unwrap());
+        assert!(!w.note_guarded_or_gone(&n.id).unwrap());
         w.set_note_sensitive(&n.id, true).unwrap();
         assert!(w.attachment_guarded(&id).unwrap());
+        assert!(w.attachment_guarded_or_gone(&id).unwrap());
         assert!(w.attachment_guarded("nope").is_err());
+        // Gone, they count as guarded: whether they were cannot be read.
+        assert!(w.attachment_guarded_or_gone("nope").unwrap());
+        assert!(w.note_guarded_or_gone("nope").unwrap());
     }
 
     #[test]

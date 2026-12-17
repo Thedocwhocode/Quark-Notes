@@ -275,10 +275,10 @@ export function AskDialog({
   // comes back under an older number is out of date and is dropped.
   const loads = useRef(0);
   const loading = useRef<string | null>(null);
-  const nextLoad = () => {
+  const nextLoad = useCallback(() => {
     loading.current = null;
     return ++loads.current;
-  };
+  }, []);
   // The number of the question whose answer is arriving in pieces now.
   const streaming = useRef(-1);
   // Which conversation is being loaded, and which one is shown at the last
@@ -309,7 +309,7 @@ export function AskDialog({
       }
       return true;
     },
-    [api],
+    [api, nextLoad],
   );
 
   // The list of conversations takes its own numbers: only the latest read
@@ -324,21 +324,18 @@ export function AskDialog({
     return list;
   }, [api]);
 
-  // Opening the dialog picks up the latest conversation where it stopped.
-  const resumed = useRef(false);
-  useEffect(() => {
-    if (!open) {
-      resumed.current = false;
-      nextLoad();
-      setView("ask");
-      return;
-    }
-    if (resumed.current) return;
-    resumed.current = true;
+  // Picks up the latest conversation where it stopped: on opening the
+  // dialog, and again when the drawer closes before that first read came
+  // back (its answer, read with the drawer open, is dropped). `resuming`
+  // stays true until a read lands, so a close knows to start over.
+  const resuming = useRef(false);
+  const resume = useCallback(() => {
     const load = nextLoad();
+    resuming.current = true;
     void loadConversations()
       .then((list) => {
         if (load !== loads.current || list === null) return;
+        resuming.current = false;
         if (list.length > 0) return openConversation(list[0].id);
         // Nothing left (perhaps deleted on another device): nothing shown.
         setConversation(null);
@@ -349,9 +346,25 @@ export function AskDialog({
         setCited(null);
       })
       .catch((e) => setActionError(errorText(e)));
-  }, [open, loadConversations, openConversation, setActionError]);
+  }, [nextLoad, loadConversations, openConversation, setActionError]);
+
+  // Opening the dialog picks up the latest conversation where it stopped.
+  const resumed = useRef(false);
+  useEffect(() => {
+    if (!open) {
+      resumed.current = false;
+      resuming.current = false;
+      nextLoad();
+      setView("ask");
+      return;
+    }
+    if (resumed.current) return;
+    resumed.current = true;
+    resume();
+  }, [open, nextLoad, resume]);
 
   const newConversation = () => {
+    resuming.current = false;
     nextLoad();
     setConversation(null);
     setHistory([]);
@@ -384,26 +397,47 @@ export function AskDialog({
   // The drawer of sensitive notes closing takes back what it let through
   // (phase 20, 8b2): a running question stops, its pieces are dropped, and
   // the conversation and the list are read again from Rust, which now holds
-  // every answer drawn from a guarded note.
+  // every answer drawn from a guarded note. The dialog stays mounted while
+  // hidden, so this runs on every close: what it keeps is cleared then too,
+  // and only the reads wait for the dialog to be open (opening it reads
+  // everything again anyway).
   const sensitiveOpen = useSensitiveOpen();
   const drawerWas = useRef(sensitiveOpen);
   useEffect(() => {
     const shut = drawerWas.current && !sensitiveOpen;
     drawerWas.current = sensitiveOpen;
-    if (!shut || !open) return;
+    if (!shut) return;
     if (asking) void api.askCancel().catch(() => undefined);
     // What the guarded notes gave goes off the screen at once, before the
     // reads below come back: like turning a page face down, not waiting
-    // for the next one to cover it. The thread, the answer arriving, its
-    // sources and each conversation's last line are read again held.
+    // for the next one to cover it. Every read still on its way, of a
+    // conversation or of the list, was made with the drawer open and is
+    // dropped when it lands. The thread, the answer arriving, its sources
+    // and each conversation's last line are read again held.
     nextLoad();
+    lists.current++;
     clearLive();
     setHistory([]);
     setConversations((cs) => cs?.map((c) => ({ ...c, excerpt: "" })) ?? null);
+    if (!open) return;
+    if (resuming.current) {
+      resume();
+      return;
+    }
     const fail = (e: unknown) => setActionError(errorText(e));
     if (shown.current) void openConversation(shown.current).catch(fail);
-    if (conversations !== null) void loadConversations().catch(fail);
-  }, [api, sensitiveOpen, open, asking, conversations, openConversation, loadConversations, setActionError]);
+    void loadConversations().catch(fail);
+  }, [
+    api,
+    sensitiveOpen,
+    open,
+    asking,
+    nextLoad,
+    resume,
+    openConversation,
+    loadConversations,
+    setActionError,
+  ]);
 
   // Warm the model up while the question is typed.
   const prepared = useRef(false);

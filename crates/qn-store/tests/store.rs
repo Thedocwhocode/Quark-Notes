@@ -2072,3 +2072,39 @@ fn a_search_treats_the_guarded_notes_before_its_limit() {
     assert_eq!(guarded.len(), 7);
     assert!(!guarded.contains("open"));
 }
+
+/// Found by its title alone, a guarded note's place tells nothing of its
+/// text (phase 20, 8b2): it comes after the notes searched in full, in
+/// title order, and keeps that place when its text grows, as bm25 (which
+/// weighs a match by the length of the whole row) would not.
+#[test]
+fn a_guarded_note_found_by_its_title_keeps_its_place_whatever_its_text() {
+    let s = health_tree();
+    s.put_note(&note("b", Some("exames"), 1)).unwrap();
+    s.index_text("b", "Pressão B", "um dois três quatro cinco")
+        .unwrap();
+    s.put_note(&note("a", Some("exames"), 1)).unwrap();
+    s.index_text("a", "Pressão A", "um dois três quatro cinco")
+        .unwrap();
+    s.put_note(&note("open", None, 1)).unwrap();
+    s.index_text("open", "Receita", "a pressão da panela, pressão alta")
+        .unwrap();
+    let ids = || -> Vec<String> {
+        s.search_scoped("pressao", 10, Guarded::ByTitle)
+            .unwrap()
+            .into_iter()
+            .map(|h| h.0)
+            .collect()
+    };
+    // Recorded before the change, to compare with after it.
+    let before = ids();
+    assert_eq!(before, ["open", "a", "b"]);
+
+    s.index_text(
+        "a",
+        "Pressão A",
+        "um dois três quatro cinco seis sete oito nove dez",
+    )
+    .unwrap();
+    assert_eq!(ids(), before, "the guarded text moved its note");
+}
