@@ -17,7 +17,7 @@ const note = (id: string, title: string): NoteSummary => ({
   pinned: false,
   created_at: 0,
   updated_at: 0,
-  trashed: false,
+  trashed: false, sensitive: false, guarded: false,
 });
 
 /** A note that names the open one once, in a passage around `mark`. */

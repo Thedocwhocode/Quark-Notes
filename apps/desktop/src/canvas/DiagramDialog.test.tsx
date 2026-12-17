@@ -9,7 +9,7 @@ import { DiagramDialog, problemText, type InsertResult } from "./DiagramDialog";
 import { ready } from "../test/askStatus";
 
 function summary(id: string, kind: NoteKind, title: string): NoteSummary {
-  return { id, folder_id: null, kind, title, excerpt: "", pinned: false, created_at: 0, updated_at: 0, trashed: false };
+  return { id, folder_id: null, kind, title, excerpt: "", pinned: false, created_at: 0, updated_at: 0, trashed: false, sensitive: false, guarded: false };
 }
 
 const notes = [summary("board", "canvas", "Quadro"), summary("q2", "canvas", "Outro quadro"), summary("n1", "doc", "Consulta")];

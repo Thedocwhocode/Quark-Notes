@@ -70,6 +70,12 @@ pub struct NoteSummary {
     pub created_at: i64,
     pub updated_at: i64,
     pub trashed: bool,
+    /// The person marked this note sensitive (phase 20, deliverable 8b).
+    pub sensitive: bool,
+    /// Guarded: marked itself or in a marked folder at any depth. A guarded
+    /// note's summary carries no excerpt, so the list never shows its text,
+    /// and it opens only after the password is asked again.
+    pub guarded: bool,
 }
 
 impl From<NoteRow> for NoteSummary {
@@ -79,11 +85,15 @@ impl From<NoteRow> for NoteSummary {
             folder_id: r.folder_id,
             kind: r.kind.as_str(),
             title: r.title,
-            excerpt: r.excerpt,
+            // The one place a row becomes what the window lists: a guarded
+            // note's text stops here.
+            excerpt: if r.guarded { String::new() } else { r.excerpt },
             pinned: r.pinned,
             created_at: r.created_at,
             updated_at: r.updated_at,
             trashed: r.trashed_at.is_some(),
+            sensitive: r.sensitive,
+            guarded: r.guarded,
         }
     }
 }
@@ -505,11 +515,7 @@ impl Workspace {
     /// Callers that write hold `guard::turn()`, so nothing in this process
     /// writes between this read and their write.
     pub(crate) fn current_header(&self) -> Result<VaultHeader> {
-        let disk = read_header(&self.dir)?;
-        if disk.vault_id != self.header.vault_id || disk.generation < self.header.generation {
-            return Err(CoreError::StaleVault);
-        }
-        Ok(disk)
+        header_since(&self.dir, &self.header)
     }
 
     /// Sets the password without asking for the current one: for recover
@@ -603,6 +609,7 @@ impl Workspace {
             sort,
             icon: None,
             color: None,
+            sensitive: false,
         };
         self.save_folder(&f, None)?;
         Ok(f)
@@ -692,8 +699,12 @@ impl Workspace {
                     .unwrap_or(false)
             })
             .collect();
+        let guarded = self.store.guarded_folders()?.contains(id);
         self.store.delete_folder(id)?;
         self.write_manifest(|ws, m| {
+            if guarded {
+                m.mark_guarded_gone(id)?;
+            }
             for f in ws.store.folders()? {
                 if children.contains(&f.id) {
                     m.put_folder(&manifest_folder(&f))?;
@@ -710,7 +721,7 @@ impl Workspace {
     /// manifest cannot take it, the store goes back to `before` (a new
     /// folder is taken out), so this device never keeps a folder, a name,
     /// a place or a style the other devices will not hear of.
-    fn save_folder(&mut self, f: &Folder, before: Option<&Folder>) -> Result<()> {
+    pub(crate) fn save_folder(&mut self, f: &Folder, before: Option<&Folder>) -> Result<()> {
         self.store.put_folder(f)?;
         if let Err(e) = self.write_manifest(|_, m| m.put_folder(&manifest_folder(f))) {
             // The manifest's error is the one that matters; if the store
@@ -740,6 +751,7 @@ impl Workspace {
             sort: f.sort,
             icon: f.icon.clone(),
             color: f.color.clone(),
+            sensitive: f.sensitive,
         };
         self.save_folder(&folder, None)
     }
@@ -813,6 +825,12 @@ impl Workspace {
             self.require_folder(f)?;
         }
         let now = now_ms();
+        // A note made in a guarded folder is guarded from its first moment,
+        // so the summary handed back says so.
+        let guarded = match folder_id {
+            Some(f) => self.store.guarded_folders()?.contains(f),
+            None => false,
+        };
         let row = NoteRow {
             id: id.clone(),
             folder_id: folder_id.map(Into::into),
@@ -824,6 +842,8 @@ impl Workspace {
             updated_at: now,
             trashed_at: None,
             key_version: key.version,
+            sensitive: false,
+            guarded,
         };
         let wrapped = key.wrap(&self.mk, &id)?;
         let wrapped = serde_json::to_vec(&wrapped).map(|w| (wrapped.version, w))?;
@@ -1125,7 +1145,7 @@ impl Workspace {
     /// projection of the manifest would undo unseen). The manifest's error
     /// is the one given; if the store cannot go back either, that next
     /// projection puts the row back as the manifest has it.
-    fn change_note_row(
+    pub(crate) fn change_note_row(
         &mut self,
         id: &str,
         change: impl FnOnce(&mut NoteRow),
@@ -1138,7 +1158,18 @@ impl Workspace {
             let _ = self.store.put_note(&before);
             return Err(e);
         }
-        Ok(row.into())
+        // Read back: a new folder or mark changes the guard, which only a
+        // read works out. The change is made either way, so a read that
+        // fails hands back the row as written, counted as guarded when it
+        // may be (a mark, or any folder), so its excerpt stays out.
+        Ok(self
+            .store
+            .note(id)
+            .unwrap_or_else(|_| {
+                row.guarded |= row.sensitive || row.folder_id.is_some();
+                row
+            })
+            .into())
     }
 
     /// Deletes a note for good. Only notes already in the trash.
@@ -2003,6 +2034,7 @@ impl Workspace {
             kind: row.kind.as_str().into(),
             folder: row.folder_id,
             pinned: row.pinned,
+            sensitive: row.sensitive,
             trashed: row.trashed_at,
             created: row.created_at,
             key: String::from_utf8(key)
@@ -2037,6 +2069,15 @@ impl Workspace {
         let notes = self.manifest.notes();
         let known_folders: std::collections::HashSet<String> =
             folders.iter().map(|f| f.id.clone()).collect();
+        // A note or folder put, on another device, in a guarded folder
+        // deleted here meanwhile: it lands at the top level, and keeps the
+        // guard by taking the mark itself.
+        let gone = self.manifest.guarded_gone();
+        let lost_guard = |parent: &Option<String>| {
+            parent
+                .as_ref()
+                .is_some_and(|p| !known_folders.contains(p) && gone.contains(p))
+        };
         let local_folders = self.store.folders()?;
         let local_notes = self.store.all_note_ids()?;
         let manifest_notes: std::collections::HashSet<&str> =
@@ -2066,10 +2107,11 @@ impl Workspace {
                     .find(|l| l.id == f.id)
                     .and_then(|l| l.parent_id.clone())
                     .filter(|p| known_folders.contains(p));
-                st.put_folder(&folder_row(f, parent))?;
+                st.put_folder(&folder_row(f, parent, lost_guard(&f.parent)))?;
             }
             for f in &folders {
-                st.put_folder(&folder_row(f, parents.get(&f.id).cloned().flatten()))?;
+                let parent = parents.get(&f.id).cloned().flatten();
+                st.put_folder(&folder_row(f, parent, lost_guard(&f.parent)))?;
             }
             for l in &local_folders {
                 if !known_folders.contains(&l.id) {
@@ -2087,6 +2129,7 @@ impl Workspace {
                     Ok(mut row) => {
                         row.folder_id = folder;
                         row.pinned = n.pinned;
+                        row.sensitive = n.sensitive || lost_guard(&n.folder);
                         row.trashed_at = n.trashed;
                         row
                     }
@@ -2101,6 +2144,8 @@ impl Workspace {
                         updated_at: n.created,
                         trashed_at: n.trashed,
                         key_version: wrapped.version,
+                        sensitive: n.sensitive || lost_guard(&n.folder),
+                        guarded: false,
                     },
                 };
                 let mut row = row;
@@ -2356,6 +2401,8 @@ impl Workspace {
             updated_at: now,
             trashed_at: None,
             key_version: wrapped.version,
+            sensitive: false,
+            guarded: false,
         };
         // All or nothing: a note row without its owner would read as one of
         // our own notes, and a retry would find the row and skip this.
@@ -2427,12 +2474,14 @@ fn manifest_folder(f: &Folder) -> ManifestFolder {
         sort: f.sort,
         icon: f.icon.clone(),
         color: f.color.clone(),
+        sensitive: f.sensitive,
     }
 }
 
 /// The folder row for a manifest folder taken in as it is, under
 /// `parent_id`: an icon or color this version does not know is dropped.
-fn folder_row(f: &ManifestFolder, parent_id: Option<String>) -> Folder {
+/// `lost_guard` marks it when the guarded folder it was put in is gone.
+fn folder_row(f: &ManifestFolder, parent_id: Option<String>, lost_guard: bool) -> Folder {
     Folder {
         id: f.id.clone(),
         parent_id,
@@ -2440,6 +2489,7 @@ fn folder_row(f: &ManifestFolder, parent_id: Option<String>) -> Folder {
         sort: f.sort,
         icon: f.icon.clone().filter(|i| folder_style::valid_icon(i)),
         color: f.color.clone().filter(|c| folder_style::valid_color(c)),
+        sensitive: f.sensitive || lost_guard,
     }
 }
 
@@ -2721,6 +2771,16 @@ pub(crate) fn plain_line(line: &str) -> String {
         .filter(|w| !w.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// The header in `dir` now, when it is still the vault `known` came from
+/// and no older than it; [`CoreError::StaleVault`] otherwise.
+pub(crate) fn header_since(dir: &Path, known: &VaultHeader) -> Result<VaultHeader> {
+    let disk = read_header(dir)?;
+    if disk.vault_id != known.vault_id || disk.generation < known.generation {
+        return Err(CoreError::StaleVault);
+    }
+    Ok(disk)
 }
 
 /// Reads the vault header from `dir`, or [`CoreError::NoVault`] if there is none.

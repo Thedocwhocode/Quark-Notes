@@ -30,5 +30,8 @@
   "to_trash": "移到回收站",
   "restore": "恢复",
   "purge": "永久删除",
-  "no_folder": "无文件夹"
+  "no_folder": "无文件夹",
+  "sensitive": "敏感笔记",
+  "mark_sensitive": "标记为敏感",
+  "unmark_sensitive": "取消敏感标记"
 }

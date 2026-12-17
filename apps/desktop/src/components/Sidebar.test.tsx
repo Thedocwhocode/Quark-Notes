@@ -8,8 +8,8 @@ import { DarkContext } from "../ui";
 import { PALETTE } from "../lib/folderStyle";
 
 const folders: Folder[] = [
-  { id: "p", parent_id: null, name: "Pai", sort: 0, icon: null, color: null },
-  { id: "f", parent_id: "p", name: "Filha", sort: 0, icon: null, color: null },
+  { id: "p", parent_id: null, name: "Pai", sort: 0, icon: null, color: null, sensitive: false },
+  { id: "f", parent_id: "p", name: "Filha", sort: 0, icon: null, color: null, sensitive: false },
 ];
 
 function setup() {
@@ -85,9 +85,9 @@ describe("Sidebar header", () => {
 
 describe("Sidebar folder icon and color", () => {
   const styled: Folder[] = [
-    { id: "c", parent_id: null, name: "Cardio", sort: 0, icon: "tabler:heart", color: "red" },
-    { id: "o", parent_id: null, name: "Outra", sort: 1, icon: "tabler:no-such-icon", color: "#336699" },
-    { id: "n", parent_id: null, name: "Nova", sort: 2, icon: null, color: null },
+    { id: "c", parent_id: null, name: "Cardio", sort: 0, icon: "tabler:heart", color: "red", sensitive: false },
+    { id: "o", parent_id: null, name: "Outra", sort: 1, icon: "tabler:no-such-icon", color: "#336699", sensitive: false },
+    { id: "n", parent_id: null, name: "Nova", sort: 2, icon: null, color: null, sensitive: false },
   ];
   const draw = (dark: boolean, onFolderStyle = vi.fn()) =>
     render(
@@ -129,6 +129,38 @@ describe("Sidebar folder icon and color", () => {
     fireEvent.contextMenu(row("Nova"));
     fireEvent.click(await screen.findByShadowText("Ícone e cor…"));
     expect(onFolderStyle).toHaveBeenCalledWith(styled[2]);
+  });
+});
+
+describe("Sidebar sensitive folders", () => {
+  const list: Folder[] = [
+    { id: "s", parent_id: null, name: "Pacientes", sort: 0, icon: null, color: null, sensitive: true },
+    { id: "a", parent_id: null, name: "Aulas", sort: 1, icon: null, color: null, sensitive: false },
+  ];
+  const draw = (onFolderSensitive = vi.fn()) =>
+    render(<Sidebar folders={list} place={{ kind: "all" }} onPlace={vi.fn()} onNewFolder={vi.fn()} onRenameFolder={vi.fn()} onDeleteFolder={vi.fn()} onFolderSensitive={onFolderSensitive} onLock={vi.fn()} />);
+  const row = (name: string) => screen.getByRole("button", { name: new RegExp(name) });
+
+  it("puts a lock on a marked folder only", () => {
+    draw();
+    expect(row("Pacientes").querySelector('[aria-label="Pasta sensível"]')).not.toBeNull();
+    expect(row("Aulas").querySelector('[aria-label="Pasta sensível"]')).toBeNull();
+  });
+
+  it("marks a folder from the folder's menu", async () => {
+    const onFolderSensitive = vi.fn();
+    draw(onFolderSensitive);
+    fireEvent.contextMenu(row("Aulas"));
+    fireEvent.click(await screen.findByShadowText("Marcar como sensível"));
+    expect(onFolderSensitive).toHaveBeenCalledWith(list[1]);
+  });
+
+  it("takes a folder's mark off from its menu", async () => {
+    const onFolderSensitive = vi.fn();
+    draw(onFolderSensitive);
+    fireEvent.contextMenu(row("Pacientes"));
+    fireEvent.click(await screen.findByShadowText("Desmarcar como sensível"));
+    expect(onFolderSensitive).toHaveBeenCalledWith(list[0]);
   });
 });
 

@@ -5,7 +5,7 @@ import { Alert, Button, Checkbox, Icon, TextField } from "../ui";
 import { useApi } from "../lib/context";
 import { useT } from "../i18n";
 import { errorText } from "../lib/api";
-import { NewPasswordField, PasswordField, usePasswordCheck } from "../components/PasswordFields";
+import { NewPasswordField, PasswordField, usePasswordCheck, usePasswordSubmit } from "../components/PasswordFields";
 import { LanguageMenu } from "../components/LanguagePicker";
 
 /** The card every vault screen sits in: the app's name, the language menu, a title and
@@ -127,26 +127,12 @@ export function CreateVault({ onDone, onLink }: { onDone: () => void; onLink?: (
 export function Unlock({ onDone, onRecover, notice = null }: { onDone: () => void; onRecover: () => void; notice?: string | null }) {
   const api = useApi();
   const { t } = useT();
-  const [pw, setPw] = useState("");
-  const [busy, setBusy] = useState(false);
-  // The error itself, put into words at render, so it follows a change of
-  // language made with the picker on this same screen.
-  const [error, setError] = useState<unknown>(null);
-
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      await api.vaultUnlock(pw);
-      setPw("");
-      onDone();
-    } catch (err) {
-      setError(err);
-    } finally {
-      setBusy(false);
-    }
-  }
+  // A refusal stays under the box, in the language picked on this same
+  // screen; once the vault opens, `onDone` moves on to the notes.
+  const { pw, setPw, busy, error, submit } = usePasswordSubmit(async (password) => {
+    await api.vaultUnlock(password);
+    onDone();
+  });
 
   return (
     <Shell title={t("vault:unlock_title")} subtitle={t("vault:unlock_subtitle")}>

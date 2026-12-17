@@ -1,0 +1,9 @@
+{
+  "lock_title": "Open sensitive note",
+  "untitled": "Untitled",
+  "lock_intro": "This note is sensitive. Type the vault password to open the sensitive notes for a few minutes of use.",
+  "open": "Open",
+  "opening": "Opening…",
+  "open_notice": "Sensitive note: opened with the password. It closes by itself after a few minutes without use.",
+  "close_now": "Close now"
+}

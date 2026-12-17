@@ -41,6 +41,8 @@ export interface SidebarProps {
   onDeleteFolder: (f: Folder) => void;
   /** "Ícone e cor…" in a folder's menu. */
   onFolderStyle?: (f: Folder) => void;
+  /** "Marcar como sensível" in a folder's menu (phase 20, 8b). */
+  onFolderSensitive?: (f: Folder) => void;
   /** "Importar referências" and "Exportar referências" in a folder's menu. */
   onImportReferences?: (f: Folder) => void;
   /** "Adicionar PDF": an article's PDF on a reference note in the folder. */
@@ -90,7 +92,7 @@ function SyncIcon({ info }: { info: SyncInfo | null | undefined }) {
 
 /** The left column: search, all notes and the trash, the folder tree with each
  * folder's menu, and the menus for sync, the assistant's tools and the vault's security. */
-export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, onDeleteFolder, onFolderStyle, onImportReferences, onExportReferences, onExportSite, onAddPdf, onLock, onChangePassword, onSecurity, onRotateKeys, onSemantic, onAsk, onVoice, onMeeting, sync, inboxCount = 0, onSync, onInbox, pomodoro = null }: SidebarProps) {
+export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, onDeleteFolder, onFolderStyle, onFolderSensitive, onImportReferences, onExportReferences, onExportSite, onAddPdf, onLock, onChangePassword, onSecurity, onRotateKeys, onSemantic, onAsk, onVoice, onMeeting, sync, inboxCount = 0, onSync, onInbox, pomodoro = null }: SidebarProps) {
   const { t, locale } = useT();
   const tree = useMemo(() => buildTree(folders, locale), [folders, locale]);
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -147,6 +149,13 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
             </>
           }
           headline={node.folder.name}
+          end={
+            node.folder.sensitive ? (
+              <span role="img" aria-label={t("sidebar:sensitive")} title={t("sidebar:sensitive")} style={{ display: "inline-flex" }}>
+                <Icon name="lock" size={14} style={{ color: "var(--md-sys-color-on-surface-variant)" }} />
+              </span>
+            ) : undefined
+          }
         />
         {isOpen && node.children.map((c) => renderNode(c, depth + 1))}
       </div>
@@ -291,6 +300,16 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
             }}
           >
             {t("sidebar:folder_style")}
+          </MenuItem>
+        )}
+        {onFolderSensitive && (
+          <MenuItem
+            onClick={() => {
+              if (menu) onFolderSensitive(menu.folder);
+              setMenu(null);
+            }}
+          >
+            {menu?.folder.sensitive ? t("sidebar:unmark_sensitive") : t("sidebar:mark_sensitive")}
           </MenuItem>
         )}
         {onImportReferences && (

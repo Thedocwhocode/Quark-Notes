@@ -18,7 +18,7 @@ vi.mock("../lib/folderStyle", async (original) => {
   };
 });
 
-const base: Folder = { id: "f1", parent_id: null, name: "Cardiologia", sort: 0, icon: null, color: null };
+const base: Folder = { id: "f1", parent_id: null, name: "Cardiologia", sort: 0, icon: null, color: null, sensitive: false };
 
 describe("folder icon dialog while sets load", () => {
   it("still says it is loading after another set failed", async () => {

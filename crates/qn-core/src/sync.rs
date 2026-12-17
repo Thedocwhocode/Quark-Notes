@@ -14582,6 +14582,7 @@ mod stale_tests {
                 sort: 0,
                 icon: None,
                 color: None,
+                sensitive: false,
             })
         })
     }
@@ -14972,6 +14973,7 @@ mod stale_tests {
                 sort: 0,
                 icon: None,
                 color: None,
+                sensitive: false,
             })
         })
         .unwrap();

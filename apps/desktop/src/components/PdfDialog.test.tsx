@@ -7,7 +7,7 @@ import type { AttachmentInfo, Folder, NoteSummary, PdfAdded } from "../lib/types
 import { t } from "../i18n";
 import { MAX_PDF_BYTES, PdfDialog, pdfOutcome } from "./PdfDialog";
 
-const folder: Folder = { id: "f1", parent_id: null, name: "Artigos", sort: 0, icon: null, color: null };
+const folder: Folder = { id: "f1", parent_id: null, name: "Artigos", sort: 0, icon: null, color: null, sensitive: false };
 
 const note = (id: string, title = id): NoteSummary => ({
   id,
@@ -18,7 +18,7 @@ const note = (id: string, title = id): NoteSummary => ({
   pinned: false,
   created_at: 0,
   updated_at: 0,
-  trashed: false,
+  trashed: false, sensitive: false, guarded: false,
 });
 
 const attachment: AttachmentInfo = {

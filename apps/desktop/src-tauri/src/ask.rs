@@ -2264,7 +2264,7 @@ impl Backend {
 
     /// Note `id`'s article record, or none when the note has none.
     pub fn reference_get(&self, id: &str) -> CmdResult<Option<ReferenceView>> {
-        let r = self.with(|ws| ws.reference(id))?;
+        let r = self.with_note(id, |ws| ws.reference(id))?;
         Ok(r.as_ref().map(ReferenceView::of))
     }
 
@@ -2594,7 +2594,7 @@ pub struct SummaryMade {
 impl Backend {
     /// The structured summary of note `id`, if it has one.
     pub fn summary_get(&self, id: &str) -> CmdResult<Option<SummaryView>> {
-        let s = self.with(|ws| ws.summary(id))?;
+        let s = self.with_note(id, |ws| ws.summary(id))?;
         Ok(s.as_ref().map(SummaryView::of))
     }
 

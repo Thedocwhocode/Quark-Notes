@@ -38,10 +38,10 @@ const note: NoteSummary = {
   pinned: false,
   updated_at: 1,
   created_at: 1,
-  trashed: false,
+  trashed: false, sensitive: false, guarded: false,
 };
 const made: NoteSummary = { ...note, id: "n2", title: "Agenda" };
-const folderB: Folder = { id: "fb", parent_id: null, name: "Pasta B", sort: 0, icon: null, color: null };
+const folderB: Folder = { id: "fb", parent_id: null, name: "Pasta B", sort: 0, icon: null, color: null, sensitive: false };
 const inB: NoteSummary = { ...note, id: "nb", title: "Nota da pasta B", folder_id: "fb" };
 
 /** The calls every unlocked vault here answers the same way. */
@@ -399,7 +399,7 @@ describe("the library view in the workspace", () => {
       folders: () => Promise.resolve([folderB, folderC]),
       libraryList,
       readNote,
-      trashed: () => Promise.resolve([]),
+      trashed: () => Promise.resolve([]), sensitive: false, guarded: false,
     } as Partial<Api>);
     return { api, libraryList, readNote };
   }
@@ -949,5 +949,43 @@ describe("a meeting's minutes", () => {
     await act(async () => answer());
     await waitFor(() => expect(readNote).toHaveBeenCalledWith(target));
     expect(readNote).not.toHaveBeenCalledWith("n2");
+  });
+});
+
+describe("a sensitive note in the workspace", () => {
+  const secret: NoteSummary = { ...note, id: "ns", title: "Prontuário", sensitive: true, guarded: true };
+
+  function guardedVault() {
+    const readNote = vi.fn(() => Promise.resolve({ note: secret, body: "Consulta em março", version: "v0" }));
+    const sensitiveUnlock = vi.fn((pw: string) => (pw === "certa" ? Promise.resolve() : Promise.reject({ code: "wrong_password" })));
+    const sensitiveLock = vi.fn(() => Promise.resolve());
+    const api = fakeApi({
+      ...unlocked,
+      notes: () => Promise.resolve([secret]),
+      readNote,
+      sensitiveStatus: () => Promise.resolve(false),
+      onSensitiveClosed: () => Promise.resolve(() => undefined),
+      sensitiveUnlock,
+      sensitiveLock,
+    });
+    return { api, readNote, sensitiveUnlock, sensitiveLock };
+  }
+
+  it("asks for the password in place of the note, reads it only once open, and closes by hand", async () => {
+    const { api, readNote, sensitiveUnlock, sensitiveLock } = guardedVault();
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("Prontuário"));
+    const form = await screen.findByShadowRole("form", { name: "Abrir nota sensível" });
+    expect(readNote).not.toHaveBeenCalled();
+
+    const [pw] = await within(form).findAllByShadowLabelText(/senha/i, { selector: "input" });
+    fireEvent.input(pw, { target: { value: "certa" } });
+    fireEvent.click(within(form).getByShadowRole("button", { name: "Abrir" }));
+    await waitFor(() => expect(sensitiveUnlock).toHaveBeenCalledWith("certa"));
+    await waitFor(() => expect(readNote).toHaveBeenCalledWith("ns"));
+
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Fechar agora" }));
+    await waitFor(() => expect(sensitiveLock).toHaveBeenCalled());
+    expect(await screen.findByShadowRole("form", { name: "Abrir nota sensível" })).toBeTruthy();
   });
 });

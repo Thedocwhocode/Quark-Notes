@@ -538,7 +538,11 @@ impl Workspace {
         fill_or_trash(
             self,
             &note,
-            |ws, made| ws.set_note_text(made, &outline),
+            |ws, made| {
+                // Marked before the text goes in, so the copy is never open.
+                ws.mark_like(id, made)?;
+                ws.set_note_text(made, &outline)
+            },
             |ws, made| ws.trash_note(made).map(|_| ()),
         )
     }

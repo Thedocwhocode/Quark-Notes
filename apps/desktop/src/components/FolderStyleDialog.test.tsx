@@ -7,7 +7,7 @@ import type { Folder } from "../lib/types";
 import { t } from "../i18n";
 import { FolderStyleDialog } from "./FolderStyleDialog";
 
-const base: Folder = { id: "f1", parent_id: null, name: "Cardiologia", sort: 0, icon: null, color: null };
+const base: Folder = { id: "f1", parent_id: null, name: "Cardiologia", sort: 0, icon: null, color: null, sensitive: false };
 
 function show(api: Partial<Api>, folder: Folder = base) {
   const onSaved = vi.fn();

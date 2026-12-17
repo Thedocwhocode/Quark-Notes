@@ -82,7 +82,7 @@ describe("graph dots", () => {
   });
 
   it("colors a dot by its folder, steadily for a folder with no color", () => {
-    const folders: Folder[] = [{ id: "f1", parent_id: null, name: "Bio", sort: 0, icon: null, color: "red" }];
+    const folders: Folder[] = [{ id: "f1", parent_id: null, name: "Bio", sort: 0, icon: null, color: "red", sensitive: false }];
     const color = folderColors(folders, false);
     expect(color(null, "#root")).toBe("#root");
     const own = color("f1", "#root");

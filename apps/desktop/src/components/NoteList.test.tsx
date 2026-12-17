@@ -108,3 +108,46 @@ describe("a note found by a figure in its PDF", () => {
     expect(screen.queryByShadowRole("img")).toBeNull();
   });
 });
+
+describe("a sensitive note in the list", () => {
+  const guarded = { ...listedNote("s1", "Consulta"), excerpt: "texto que não deve sair", guarded: true };
+
+  it("shows its title and a lock, never a passage of its text", () => {
+    render(<NoteList {...listProps([guarded], { snippets: { s1: "trecho achado" } })} />);
+    expect(screen.getByShadowText("Consulta")).toBeTruthy();
+    expect(screen.getByShadowRole("img", { name: "Nota sensível" })).toBeTruthy();
+    expect(screen.queryByShadowText(/texto que não deve sair/)).toBeNull();
+    expect(screen.queryByShadowText(/trecho achado/)).toBeNull();
+  });
+
+  it("draws no cover for it, since a cover can show its words", () => {
+    const cover = (id: string) => ({
+      note_id: id,
+      template: "cientifica",
+      kind: "scientific" as const,
+      html: "<h1>Capa</h1>",
+      css: "",
+      diagnostics: [],
+    });
+    const plain = listedNote("p1", "Comum");
+    render(<NoteList {...listProps([guarded, plain], { covers: { s1: cover("s1"), p1: cover("p1") } })} />);
+    expect(screen.queryAllByShadowTestId("cover-page")).toHaveLength(1);
+  });
+
+  it("offers to mark a note", async () => {
+    const onSensitive = vi.fn();
+    render(<NoteList {...listProps([listedNote("p1", "Comum")], { onSensitive })} />);
+    fireEvent.contextMenu(screen.getByShadowText("Comum").closest<HTMLElement>("[draggable]")!);
+    fireEvent.click(await screen.findByShadowText("Marcar como sensível"));
+    expect(onSensitive).toHaveBeenCalledWith(expect.objectContaining({ id: "p1" }));
+  });
+
+  it("offers to take a note's own mark off", async () => {
+    const onSensitive = vi.fn();
+    const marked = { ...listedNote("m1", "Marcada"), sensitive: true, guarded: true };
+    render(<NoteList {...listProps([marked], { onSensitive })} />);
+    fireEvent.contextMenu(screen.getByShadowText("Marcada").closest<HTMLElement>("[draggable]")!);
+    fireEvent.click(await screen.findByShadowText("Desmarcar como sensível"));
+    expect(onSensitive).toHaveBeenCalledWith(marked);
+  });
+});

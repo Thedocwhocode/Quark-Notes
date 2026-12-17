@@ -136,6 +136,7 @@ mod tests {
                     sort: 1,
                     icon: Some("tabler:x\"/><script>".into()),
                     color: Some("url(javascript:x)".into()),
+                    sensitive: false,
                 })
             })
             .unwrap();

@@ -1,7 +1,7 @@
 // Password inputs shared by the vault doors and the change-password dialog.
 // The strength meter asks Rust (`password_check`), so what the meter calls
 // strong is exactly what the vault accepts: one rule, one implementation.
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { IconButton, Progress, TextField } from "../ui";
 import { useApi } from "../lib/context";
 import type { PasswordCheck } from "../lib/types";
@@ -152,4 +152,32 @@ export function NewPasswordField({
       )}
     </div>
   );
+}
+
+/**
+ * The state and submit of a form that asks for one password and hands it to
+ * `send`: the box empties once `send` goes through, and a refusal is kept as
+ * the error itself, put into words at render so it follows a change of
+ * language. Shared by the vault's door and the drawer of sensitive notes.
+ */
+export function usePasswordSubmit(send: (password: string) => Promise<void>) {
+  const [pw, setPw] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await send(pw);
+      setPw("");
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return { pw, setPw, busy, error, submit };
 }

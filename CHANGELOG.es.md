@@ -11,6 +11,17 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.10.19: notas y carpetas sensibles
+
+- **Notas y carpetas sensibles.** En el menú de una nota (clic derecho en la lista) o de una carpeta, "Marcar como sensible" le pone un candado. Una carpeta marcada protege todo lo que contiene, incluidas las subcarpetas. Es como el cajón con llave dentro de un consultorio ya abierto: la puerta de la bóveda sigue abierta, pero ese cajón vuelve a pedir la llave.
+- **La contraseña abre el cajón por unos minutos.** Al abrir una nota sensible, la app pide la contraseña de la bóveda en lugar del texto. Con la correcta, todas las notas sensibles quedan abiertas mientras usas la app; tras 5 minutos sin uso, al cerrar la bóveda o con "Cerrar ahora", el cajón se cierra y la nota en pantalla vuelve al candado. Lo que estabas escribiendo no se pierde.
+- **La lista no espía.** Una nota sensible aparece en la lista solo con el título y el candado, sin el comienzo del texto ni la portada.
+- **Nada se escapa por las rendijas.** Con el cajón cerrado, los enlaces de una nota sensible a otra aparecen solo por el título, sin el pasaje que los rodea; las tarjetas de repaso sacadas de sus PDF esperan a que el cajón se abra; y la nota que nace de un pasaje de su PDF, o de un mapa mental marcado, ya nace marcada.
+- **La marca llega a tus otros dispositivos.** Con la sincronización activada, la marca llega a los demás equipos; un dispositivo con una versión antigua no la borra. Si un dispositivo borra una carpeta marcada mientras otro pone una nota en ella, la nota sale de la carpeta ya marcada, en todos los dispositivos.
+- **Quitar la protección pide el cajón abierto.** Desmarcar una nota o carpeta, o mover una nota fuera de una carpeta marcada, requiere haber abierto antes las notas sensibles con la contraseña.
+
+Todavía no: la búsqueda, las preguntas a la bóveda, la IA en la nube y la exportación aún no conocen las notas sensibles. Eso llega en la próxima versión.
+
 ### v0.10.18: la bóveda se cierra sola cuando no se usa
 
 - **La bóveda se cierra sola cuando la computadora queda sin uso.** Tras 15 minutos sin que nadie escriba, haga clic o se desplace en la ventana, la bóveda se cierra y las claves salen de la memoria, como la puerta con resorte de un consultorio que se cierra cuando sale la última persona. La contraseña la vuelve a abrir, y la pantalla de apertura avisa que se cerró por falta de uso.

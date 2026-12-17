@@ -199,6 +199,23 @@ export const api = {
   setFolderStyle: (id: string, icon: string | null, color: string | null) =>
     invoke<Folder>("folder_set_style", { id, icon, color }),
   deleteFolder: (id: string) => invoke<void>("folder_delete", { id }),
+  /** Marks a folder sensitive or takes the mark off (phase 20, 8b). Taking
+   *  it off a guarded folder is refused while the sensitive notes are closed. */
+  setFolderSensitive: (id: string, on: boolean) =>
+    invoke<Folder>("folder_sensitive_set", { id, on }),
+  /** Marks a note sensitive or takes the mark off; same rule as folders. */
+  setNoteSensitive: (id: string, on: boolean) =>
+    invoke<NoteSummary>("note_sensitive_set", { id, on }),
+  /** Opens the sensitive notes for a few minutes with the vault password. */
+  sensitiveUnlock: (password: string) => invoke<void>("sensitive_unlock", { password }),
+  /** Whether the sensitive notes are open now. */
+  sensitiveStatus: () => invoke<boolean>("sensitive_status"),
+  /** Closes the sensitive notes at once. */
+  sensitiveLock: () => invoke<void>("sensitive_lock"),
+  /** The sensitive notes closed by themselves, pushed from Rust. Returns an
+   *  unsubscribe function. */
+  onSensitiveClosed: async (cb: () => void): Promise<() => void> =>
+    listen<string>("sensivel", () => cb()),
 
   notes: (folder: string | null) =>
     invoke<NoteSummary[]>("notes_list", { folder }),

@@ -15,6 +15,7 @@ pub mod msg;
 pub mod notices;
 pub mod retraction;
 pub mod semantic;
+pub mod sensitive;
 pub mod shortcut;
 pub mod site;
 pub mod sync;
@@ -178,6 +179,36 @@ async fn folder_set_style(
 #[tauri::command]
 async fn folder_delete(b: B<'_>, id: String) -> CmdResult<()> {
     blocking(&b, move |b| b.delete_folder(&id)).await
+}
+/// Marks a folder sensitive, or takes its mark off: every note in it, at
+/// any depth, opens only after the password is asked again. Taking a mark
+/// off a guarded folder needs those notes open.
+#[tauri::command]
+async fn folder_sensitive_set(b: B<'_>, id: String, on: bool) -> CmdResult<FolderDto> {
+    blocking(&b, move |b| b.folder_sensitive_set(&id, on)).await
+}
+/// Marks a note sensitive, or takes its own mark off; taking a mark off a
+/// guarded note needs the sensitive notes open.
+#[tauri::command]
+async fn note_sensitive_set(b: B<'_>, id: String, on: bool) -> CmdResult<NoteSummary> {
+    blocking(&b, move |b| b.note_sensitive_set(&id, on)).await
+}
+/// Opens the notes marked sensitive with the vault's password, for a few
+/// minutes of use; a wrong one counts toward the wait between tries.
+#[tauri::command]
+async fn sensitive_unlock(b: B<'_>, password: Secret) -> CmdResult<()> {
+    blocking(&b, move |b| b.sensitive_unlock(password.expose())).await
+}
+/// Whether the notes marked sensitive are open now.
+#[tauri::command]
+async fn sensitive_status(b: B<'_>) -> CmdResult<bool> {
+    Ok(b.sensitive_open())
+}
+/// Closes the notes marked sensitive now.
+#[tauri::command]
+async fn sensitive_lock(b: B<'_>) -> CmdResult<()> {
+    b.sensitive_lock();
+    Ok(())
 }
 /// The notes outside the trash: all of them with no `folder`, the ones in no folder
 /// with `Some("")`, otherwise the ones in that folder.
@@ -2041,6 +2072,10 @@ pub fn run() {
             backend.set_idle_notifier(move || {
                 let _ = handle.emit("cofre", "inatividade");
             });
+            let handle = app.handle().clone();
+            backend.set_sensitive_notifier(move || {
+                let _ = handle.emit("sensivel", "fechado");
+            });
             backend.start_idle_watch();
             // The keys are registered off the main thread: the plugin hands
             // the work to the main thread and waits, and setup runs there.
@@ -2057,6 +2092,11 @@ pub fn run() {
             vault_lock,
             vault_touch,
             vault_idle_minutes,
+            folder_sensitive_set,
+            note_sensitive_set,
+            sensitive_unlock,
+            sensitive_status,
+            sensitive_lock,
             vault_set_idle_minutes,
             change_password,
             master_rotation_begin,

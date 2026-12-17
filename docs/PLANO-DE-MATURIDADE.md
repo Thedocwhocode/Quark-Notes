@@ -2756,6 +2756,15 @@ for publicada, e fica registrado aqui desde já.
    minutos sem uso (de 5 minutos a 8 horas, ou nunca, escolhido em "Segurança" e
    guardado só neste aparelho); a contagem fica no Rust, vale o relógio que andou mais
    (o computador suspenso conta) e uma reunião ou um ditado gravando não deixa fechar.
+   *Nota sensível, primeira parte, feita na v0.10.19:* marca por nota ou pasta
+   (sincronizada, herdada pelas subpastas); uma nota marcada só abre depois da senha do
+   cofre, que abre todas as sensíveis por 5 minutos de uso; com a gaveta fechada, o
+   Rust recusa o conteúdo (nunca a escrita), a lista mostra só o título com um
+   cadeado, e tirar a marca ou mover a nota para fora da pasta marcada pede a gaveta
+   aberta; capas, trechos de ligações, cartões de revisão e comentários também ficam
+   fechados, e uma pasta protegida apagada num aparelho protege a nota que outro pôs
+   nela. Falta a segunda parte: IA de nuvem e MCP, busca, perguntas ao cofre,
+   painéis, quadros e manuscritos que citam a nota, e confirmação ao exportar.
 9. **Documento de conformidade** (`docs/CONFORMIDADE.md`): uma tabela que liga cada
    controle do código ao item de cada norma e à evidência que o prova (teste, log de CI,
    configuração), mais a lista do que só um auditor externo pode fazer.

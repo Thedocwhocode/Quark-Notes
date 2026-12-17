@@ -447,6 +447,13 @@ const MIGRATIONS: &[&str] = &[
         SELECT meeting_id, source, 0, name FROM meeting_speakers;
     DROP TABLE meeting_speakers;
     ALTER TABLE meeting_voices RENAME TO meeting_speakers",
+    // 24: a note or a folder the person marked sensitive (phase 20,
+    // deliverable 8b). A note is guarded when it carries the mark or sits
+    // in a folder that does, at any depth; a guarded note opens only after
+    // the password is asked again. The mark travels in the manifest, so it
+    // holds on every device of the account.
+    "ALTER TABLE notes ADD COLUMN sensitive INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE folders ADD COLUMN sensitive INTEGER NOT NULL DEFAULT 0",
 ];
 
 /// Runs the migrations this database has not had yet, each with its version bump in one

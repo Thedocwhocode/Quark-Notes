@@ -8,6 +8,7 @@
 use std::ops::ControlFlow;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use lopdf::content::{Content, Operation};
 use lopdf::{Dictionary, Document, Object, Stream, dictionary};
@@ -16,8 +17,17 @@ use qn_core::{KdfParams, PdfAdded};
 use qn_engine_client::EngineClient;
 use quark_notes_desktop::ask::BoardShape;
 use quark_notes_desktop::backend::{Backend, engine_path};
+use quark_notes_desktop::idle::IdleClock;
 use quark_notes_desktop::msg::Msg;
 use quark_notes_desktop::voice::{Block, Capture, Microphone};
+
+/// `at` moved on by `d` on both clocks, for the tests of waits.
+pub fn after(at: IdleClock, d: Duration) -> IdleClock {
+    IdleClock {
+        steady: at.steady + d,
+        wall_ms: at.wall_ms + i64::try_from(d.as_millis()).unwrap(),
+    }
+}
 
 /// The vault password of every test.
 pub const PW: &str = "pão de queijo às três da tarde";

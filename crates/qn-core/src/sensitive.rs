@@ -1,0 +1,390 @@
+//! Notes and folders marked sensitive (phase 20, deliverable 8b; HIPAA
+//! 164.502(b), the minimum necessary; ISO 27001 A.5.12).
+//!
+//! The person marks a note, or a folder, as sensitive. A note is *guarded*
+//! when it carries the mark itself or sits in a marked folder at any depth,
+//! the way a drawer with a lock keeps closed every folder put inside it.
+//! The mark is kept in the store and travels in the manifest, so it holds on
+//! every device of the account; the guard is worked out each time a note is
+//! read (see `qn_store::NoteRow::guarded`), so moving a note or a folder
+//! moves its guard with it.
+//!
+//! What a guard does lives in the app: a guarded note opens only after the
+//! password is asked again ([`Workspace::confirm_password`]), and its text
+//! never reaches the note list (`NoteSummary::from`). This module only says
+//! which notes are guarded and which changes would leave one open. (The
+//! app offers no way to move a folder; a future one would need its own
+//! check, as [`Workspace::move_opens`] is for a note.)
+
+use std::path::PathBuf;
+
+use qn_crypto::{Vault, VaultHeader};
+
+use crate::workspace::header_since;
+use crate::{CoreError, Folder, NoteSummary, Result, Workspace};
+
+impl Workspace {
+    /// Marks note `id` sensitive, or takes its own mark off. A note in a
+    /// marked folder stays guarded without its own mark.
+    pub fn set_note_sensitive(&mut self, id: &str, on: bool) -> Result<NoteSummary> {
+        self.change_note_row(id, |row| row.sensitive = on)
+    }
+
+    /// Gives note `made`, a new note in `source`'s folder holding some of
+    /// its text, `source`'s own mark: the folder's guard, if any, it has
+    /// already, and without the mark a copy of a note guarded by its own
+    /// mark would open freely.
+    pub(crate) fn mark_like(&mut self, source: &str, made: &str) -> Result<()> {
+        if self.store.note(source)?.sensitive {
+            self.set_note_sensitive(made, true)?;
+        }
+        Ok(())
+    }
+
+    /// Marks folder `id` sensitive, or takes its mark off: every note in
+    /// it, at any depth, is guarded while it holds the mark.
+    pub fn set_folder_sensitive(&mut self, id: &str, on: bool) -> Result<Folder> {
+        let before = self.require_folder(id)?;
+        let mut f = before.clone();
+        f.sensitive = on;
+        self.save_folder(&f, Some(&before))?;
+        Ok(f)
+    }
+
+    /// Whether note `id` is guarded: its own mark or a marked folder above
+    /// it, at any depth.
+    pub fn note_guarded(&self, id: &str) -> Result<bool> {
+        Ok(self.store.note(id)?.guarded)
+    }
+
+    /// Whether attachment `id` belongs to a guarded note: a guarded note's
+    /// files open under the same guard as its text.
+    pub fn attachment_guarded(&self, id: &str) -> Result<bool> {
+        let row = self.store.attachment(id)?;
+        self.note_guarded(&row.note_id)
+    }
+
+    /// Whether folder `id` guards its notes: its own mark or a marked
+    /// folder above it.
+    pub fn folder_guarded(&self, id: &str) -> Result<bool> {
+        Ok(self.store.guarded_folders()?.contains(id))
+    }
+
+    /// Whether moving note `id` into `folder` (`None` for the root) would
+    /// leave it open: it is guarded now, has no mark of its own, and the
+    /// folder it goes to guards nothing.
+    pub fn move_opens(&self, id: &str, folder: Option<&str>) -> Result<bool> {
+        let row = self.store.note(id)?;
+        if !row.guarded || row.sensitive {
+            return Ok(false);
+        }
+        let to = match folder {
+            Some(f) => self.store.guarded_folders()?.contains(f),
+            None => false,
+        };
+        Ok(!to)
+    }
+
+    /// Asks the vault's password again, as the door does (see
+    /// [`PasswordAsk::confirm`]).
+    pub fn confirm_password(&self, password: &str) -> Result<()> {
+        self.password_ask().confirm(password)
+    }
+
+    /// What asking the password again needs, taken from this open vault,
+    /// so the slow part can run after the vault is let go.
+    pub fn password_ask(&self) -> PasswordAsk {
+        PasswordAsk {
+            dir: self.dir.clone(),
+            header: self.header.clone(),
+        }
+    }
+}
+
+/// The vault's password asked again, apart from the open vault: deriving
+/// a key from a password takes a second or more, and the app must not
+/// hold every other command up meanwhile.
+pub struct PasswordAsk {
+    /// The vault's folder.
+    dir: PathBuf,
+    /// The header the open vault was unlocked with.
+    header: VaultHeader,
+}
+
+impl PasswordAsk {
+    /// Checks `password`: a wrong one counts toward the same wait as at the
+    /// door (see [`crate::wait_after`]) and, while that wait runs, every
+    /// try fails with [`CoreError::TooManyAttempts`] without deriving a
+    /// key. The key derived to check it is dropped (and wiped) at once.
+    pub fn confirm(&self, password: &str) -> Result<()> {
+        let _turn = crate::guard::turn();
+        crate::guard::check(&self.dir)?;
+        // The header on disk, not the open vault's copy: the password may
+        // have been changed through another handle on the same folder.
+        let header = header_since(&self.dir, &self.header)?;
+        crate::guard::guess(
+            &self.dir,
+            Vault::unlock(&header, password, 0),
+            CoreError::WrongPassword,
+        )
+        .map(drop)
+    }
+
+    /// Whether `ws` is the vault this was taken from: the one open may have
+    /// changed while the password was checked.
+    pub fn is_for(&self, ws: &Workspace) -> bool {
+        ws.dir == self.dir && ws.header.vault_id == self.header.vault_id
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::attachment::tests::{PASSWORD, ws};
+    use crate::{CoreError, NoteKind, Workspace};
+
+    /// Carries every change of `from`'s manifest to `to`, as a sync does.
+    fn carry(from: &Workspace, to: &mut Workspace) {
+        to.manifest
+            .import(&from.manifest.export_all().unwrap())
+            .unwrap();
+        to.project_manifest().unwrap();
+    }
+
+    #[test]
+    fn a_marked_note_is_guarded_and_its_text_stays_out_of_the_list() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let n = w
+            .create_text_note(None, "# Paciente\nexame alterado")
+            .unwrap();
+        assert!(!n.guarded);
+        let open = w.notes(None).unwrap();
+        assert!(!open[0].excerpt.is_empty(), "{open:?}");
+
+        let s = w.set_note_sensitive(&n.id, true).unwrap();
+        assert!(s.sensitive && s.guarded);
+        assert!(s.excerpt.is_empty());
+        assert!(w.note_guarded(&n.id).unwrap());
+        let listed = w.notes(None).unwrap();
+        assert_eq!(listed[0].excerpt, "", "{listed:?}");
+        // A change stored afterwards returns a summary without text too.
+        let edited = w.set_note_text(&n.id, "# Paciente\nnovo exame").unwrap();
+        assert!(edited.guarded && edited.excerpt.is_empty());
+
+        let off = w.set_note_sensitive(&n.id, false).unwrap();
+        assert!(!off.sensitive && !off.guarded);
+        assert!(!off.excerpt.is_empty());
+    }
+
+    #[test]
+    fn a_marked_folder_guards_every_note_below_it() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let top = w.create_folder("Pacientes", None).unwrap();
+        let mid = w.create_folder("2026", Some(&top.id)).unwrap();
+        let low = w.create_folder("Dezembro", Some(&mid.id)).unwrap();
+        let deep = w.create_note(Some(&low.id), NoteKind::Doc).unwrap();
+        let loose = w.create_note(None, NoteKind::Doc).unwrap();
+        assert!(!w.note_guarded(&deep.id).unwrap());
+
+        let f = w.set_folder_sensitive(&mid.id, true).unwrap();
+        assert!(f.sensitive);
+        assert!(w.note_guarded(&deep.id).unwrap());
+        assert!(!w.note_guarded(&loose.id).unwrap());
+        assert!(w.folder_guarded(&low.id).unwrap());
+        assert!(w.folder_guarded(&mid.id).unwrap());
+        assert!(!w.folder_guarded(&top.id).unwrap());
+        assert!(
+            w.folders()
+                .unwrap()
+                .iter()
+                .any(|x| x.id == mid.id && x.sensitive)
+        );
+
+        // Moving the note out takes the folder's guard away; moving it
+        // back brings it again.
+        w.rename_note_folder(&deep.id, None).unwrap();
+        assert!(!w.note_guarded(&deep.id).unwrap());
+        let back = w.rename_note_folder(&deep.id, Some(&low.id)).unwrap();
+        assert!(back.guarded && back.excerpt.is_empty());
+
+        // Moving the whole folder out of the marked one does the same.
+        w.move_folder(&low.id, None).unwrap();
+        assert!(!w.note_guarded(&deep.id).unwrap());
+        assert!(!w.folder_guarded(&low.id).unwrap());
+    }
+
+    #[test]
+    fn the_changes_that_would_leave_a_note_open_are_named() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let top = w.create_folder("Pacientes", None).unwrap();
+        let sub = w.create_folder("Exames", Some(&top.id)).unwrap();
+        let other = w.create_folder("Outra", None).unwrap();
+        let inside = w.create_note(Some(&sub.id), NoteKind::Doc).unwrap();
+        let own = w.create_note(Some(&sub.id), NoteKind::Doc).unwrap();
+        w.set_note_sensitive(&own.id, true).unwrap();
+
+        // Nothing is guarded by a folder yet.
+        assert!(!w.move_opens(&inside.id, None).unwrap());
+        w.set_folder_sensitive(&top.id, true).unwrap();
+
+        // A note guarded only by its folder opens when it leaves for an
+        // unguarded place, and not when it goes to another guarded one.
+        assert!(w.move_opens(&inside.id, None).unwrap());
+        assert!(w.move_opens(&inside.id, Some(&other.id)).unwrap());
+        assert!(!w.move_opens(&inside.id, Some(&top.id)).unwrap());
+        // A note with its own mark keeps it wherever it goes.
+        assert!(!w.move_opens(&own.id, None).unwrap());
+
+        assert!(w.move_opens("nope", None).is_err());
+    }
+
+    #[test]
+    fn deleting_a_guarded_folder_keeps_its_notes_guarded_on_every_device() {
+        let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (mut a, mut b) = (ws(da.path()), ws(db.path()));
+        let top = a.create_folder("Pacientes", None).unwrap();
+        let sub = a.create_folder("Exames", Some(&top.id)).unwrap();
+        let direct = a.create_note(Some(&top.id), NoteKind::Doc).unwrap();
+        let below = a.create_note(Some(&sub.id), NoteKind::Doc).unwrap();
+        a.set_folder_sensitive(&top.id, true).unwrap();
+        carry(&a, &mut b);
+        assert!(b.note_guarded(&direct.id).unwrap());
+        assert!(b.note_guarded(&below.id).unwrap());
+
+        a.delete_folder(&top.id).unwrap();
+        // The note that stood in the folder goes to the root with a mark
+        // of its own; the sub-folder moves up carrying the mark.
+        let moved = a.store.note(&direct.id).unwrap();
+        assert_eq!(moved.folder_id, None);
+        assert!(moved.sensitive && moved.guarded);
+        assert!(a.note_guarded(&below.id).unwrap());
+        assert!(
+            a.folders()
+                .unwrap()
+                .iter()
+                .any(|f| f.id == sub.id && f.sensitive)
+        );
+
+        carry(&a, &mut b);
+        assert!(b.note_guarded(&direct.id).unwrap());
+        assert!(b.note_guarded(&below.id).unwrap());
+        assert!(b.folders().unwrap().iter().all(|f| f.id != top.id));
+    }
+
+    #[test]
+    fn the_mark_reaches_another_device_and_comes_off_there_too() {
+        let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (mut a, mut b) = (ws(da.path()), ws(db.path()));
+        let f = a.create_folder("Pacientes", None).unwrap();
+        let n = a.create_note(None, NoteKind::Doc).unwrap();
+        a.set_note_sensitive(&n.id, true).unwrap();
+        a.set_folder_sensitive(&f.id, true).unwrap();
+        carry(&a, &mut b);
+        assert!(b.note_guarded(&n.id).unwrap());
+        assert!(
+            b.folders()
+                .unwrap()
+                .iter()
+                .any(|x| x.id == f.id && x.sensitive)
+        );
+
+        // A change of another field on the other device keeps the mark.
+        b.set_pinned(&n.id, true).unwrap();
+        carry(&b, &mut a);
+        assert!(a.note_guarded(&n.id).unwrap());
+
+        a.set_note_sensitive(&n.id, false).unwrap();
+        a.set_folder_sensitive(&f.id, false).unwrap();
+        carry(&a, &mut b);
+        assert!(!b.note_guarded(&n.id).unwrap());
+        assert!(
+            b.folders()
+                .unwrap()
+                .iter()
+                .any(|x| x.id == f.id && !x.sensitive)
+        );
+    }
+
+    #[test]
+    fn a_guarded_note_s_files_are_guarded_too() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let n = w.create_note(None, NoteKind::Doc).unwrap();
+        let png = qn_imagem::encode(&qn_imagem::Image::filled(4, 4, [9, 9, 9]).unwrap()).unwrap();
+        let id = match w.attach_image(&n.id, "exame.png", &png).unwrap() {
+            crate::PdfAdded::Kept { attachment, .. } => attachment.id,
+            other => panic!("expected Kept, got {other:?}"),
+        };
+        assert!(!w.attachment_guarded(&id).unwrap());
+        w.set_note_sensitive(&n.id, true).unwrap();
+        assert!(w.attachment_guarded(&id).unwrap());
+        assert!(w.attachment_guarded("nope").is_err());
+    }
+
+    #[test]
+    fn the_password_is_asked_again_and_a_wrong_one_is_refused() {
+        let d = tempfile::tempdir().unwrap();
+        let w = ws(d.path());
+        w.confirm_password(PASSWORD).unwrap();
+        assert!(matches!(
+            w.confirm_password("outra-senha-longa"),
+            Err(CoreError::WrongPassword)
+        ));
+    }
+
+    #[test]
+    fn a_note_put_in_a_guarded_folder_deleted_elsewhere_stays_guarded() {
+        let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (mut a, mut b) = (ws(da.path()), ws(db.path()));
+        let top = a.create_folder("Pacientes", None).unwrap();
+        a.set_folder_sensitive(&top.id, true).unwrap();
+        carry(&a, &mut b);
+        // Device B, offline, puts a note and a folder in it; device A
+        // deletes it meanwhile.
+        let n = b.create_note(Some(&top.id), NoteKind::Doc).unwrap();
+        let sub = b.create_folder("Novos", Some(&top.id)).unwrap();
+        let inner = b.create_note(Some(&sub.id), NoteKind::Doc).unwrap();
+        a.delete_folder(&top.id).unwrap();
+
+        carry(&a, &mut b);
+        carry(&b, &mut a);
+        for (side, w) in [("A", &a), ("B", &b)] {
+            for id in [&n.id, &inner.id] {
+                assert!(w.note_guarded(id).unwrap(), "{side}: {id} opened");
+            }
+            assert!(w.folder_guarded(&sub.id).unwrap(), "{side}: folder opened");
+            assert_eq!(w.store.note(&n.id).unwrap().folder_id, None, "{side}");
+        }
+    }
+
+    #[test]
+    fn an_outline_made_from_a_marked_map_is_marked() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let map = w.create_note(None, NoteKind::Mindmap).unwrap();
+        w.set_note_sensitive(&map.id, true).unwrap();
+        let copy = w.mindmap_to_note(&map.id).unwrap();
+        assert!(copy.sensitive && copy.guarded, "{copy:?}");
+        assert_eq!(copy.excerpt, "");
+
+        // An unmarked map makes an unmarked note, as before.
+        let plain = w.create_note(None, NoteKind::Mindmap).unwrap();
+        assert!(!w.mindmap_to_note(&plain.id).unwrap().sensitive);
+    }
+
+    #[test]
+    fn the_password_is_checked_apart_from_the_vault() {
+        let (d, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let w = ws(d.path());
+        let ask = w.password_ask();
+        assert!(matches!(
+            ask.confirm("outra-senha-longa"),
+            Err(CoreError::WrongPassword)
+        ));
+        ask.confirm(PASSWORD).unwrap();
+        assert!(ask.is_for(&w));
+        assert!(!ask.is_for(&ws(other.path())), "another vault is not it");
+    }
+}

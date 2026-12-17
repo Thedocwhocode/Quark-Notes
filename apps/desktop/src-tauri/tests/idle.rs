@@ -7,19 +7,11 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::{PW, RATE, RecordedMic, backend, tone};
+use common::{PW, RATE, RecordedMic, after, backend, tone};
 use quark_notes_desktop::idle::IdleClock;
 use quark_notes_desktop::meeting::MeetingStart;
 
 const MIN: Duration = Duration::from_secs(60);
-
-/// `at` moved on by `d` on both clocks.
-fn after(at: IdleClock, d: Duration) -> IdleClock {
-    IdleClock {
-        steady: at.steady + d,
-        wall_ms: at.wall_ms + i64::try_from(d.as_millis()).unwrap(),
-    }
-}
 
 #[test]
 fn a_vault_left_unused_closes_once_the_default_wait_passes() {

@@ -33,5 +33,8 @@
   "review": "复习",
   "graph": "关系图",
   "meeting": "会议",
-  "security": "安全"
+  "security": "安全",
+  "sensitive": "敏感文件夹",
+  "mark_sensitive": "标记为敏感",
+  "unmark_sensitive": "取消敏感标记"
 }

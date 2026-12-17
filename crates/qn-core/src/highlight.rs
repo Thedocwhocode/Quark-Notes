@@ -289,6 +289,8 @@ impl Workspace {
             self,
             &made,
             |ws, new| {
+                // Marked before the passage goes in, so it is never open.
+                ws.mark_like(&owner, new)?;
                 let note = ws.canvas_put_with_text(new, SOURCE_ELEMENT, &source, Some(&body))?;
                 ws.put_mark(&owner, &mark)?;
                 Ok(note)

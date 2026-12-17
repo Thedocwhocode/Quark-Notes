@@ -159,7 +159,7 @@ const OTHER = "22222222-2222-4222-8222-222222222222";
 const GONE = "33333333-3333-4333-8333-333333333333";
 const TRASHED = "44444444-4444-4444-8444-444444444444";
 function summary(id: string, title: string, kind: NoteSummary["kind"], trashed = false): NoteSummary {
-  return { id, folder_id: null, kind, title, excerpt: `Começo de ${title}`, pinned: false, created_at: 1, updated_at: 1, trashed };
+  return { id, folder_id: null, kind, title, excerpt: `Começo de ${title}`, pinned: false, created_at: 1, updated_at: 1, trashed, sensitive: false, guarded: false };
 }
 const vault = [
   summary(DOC, "Introdução", "doc"),

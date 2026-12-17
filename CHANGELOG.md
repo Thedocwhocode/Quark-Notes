@@ -9,6 +9,40 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.10.19] - 2026-12-17
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Notas e pastas sensíveis.** No menu de uma nota (clique com o botão direito na lista) ou de uma pasta, "Marcar como sensível" põe um cadeado nela. Uma pasta marcada protege tudo o que está dentro, inclusive as subpastas. É como a gaveta com chave dentro de um consultório que já está aberto: a porta do cofre continua aberta, mas aquela gaveta pede a chave outra vez.
+- **A senha abre a gaveta por alguns minutos.** Ao abrir uma nota sensível, o app pede a senha do cofre no lugar do texto. Com a senha certa, todas as notas sensíveis ficam abertas enquanto você usa o app; depois de 5 minutos sem uso, ao fechar o cofre ou ao tocar "Fechar agora", a gaveta se fecha e a nota na tela volta ao cadeado. O que você estava escrevendo não se perde.
+- **A lista não espia.** Uma nota sensível aparece na lista só com o título e o cadeado, sem o começo do texto e sem a capa.
+- **Nada sai pelas frestas.** Com a gaveta fechada, as ligações de uma nota sensível para outra aparecem só pelo título, sem o trecho em volta; os cartões de revisão tirados dos PDFs dela esperam a gaveta abrir; e a nota que nasce de um trecho de PDF ou de um mapa mental marcado já nasce marcada.
+- **A marca vai para os outros aparelhos.** Com a sincronização ligada, a marca chega aos outros computadores; um aparelho com versão antiga do app não a apaga. Se um aparelho apaga uma pasta marcada enquanto outro põe uma nota nela, a nota vai para fora da pasta já marcada, em todos os aparelhos.
+- **Tirar a proteção pede a gaveta aberta.** Para desmarcar uma nota ou pasta, ou mover uma nota para fora de uma pasta marcada, é preciso ter aberto as sensíveis com a senha antes: quem só passou pelo computador aberto não tira a proteção.
+
+Ainda não: a busca, as perguntas ao cofre, a IA de nuvem e a exportação ainda não sabem das notas sensíveis. Isso vem na próxima versão.
+
+### Adicionado
+
+- Migração 24 em `crates/qn-store/src/schema.rs`: coluna `sensitive` em `notes` e `folders`; `NoteRow.guarded` calculado na leitura pela CTE recursiva `guarded_folders!` (nota marcada ou numa pasta marcada a qualquer profundidade; `folder_id IS NOT NULL` antes do `IN`, porque `NULL IN (...)` é NULL); `Store::guarded_folders`; apagar uma pasta leva a marca para as subpastas e as notas que sobem para a raiz.
+- `crates/qn-core/src/manifest.rs`: campo `sensitive` em pastas e notas do manifesto, gravado campo a campo, de modo que uma versão que não o conhece não o apaga; ausente vale desmarcado.
+- `crates/qn-core/src/sensitive.rs`: `set_note_sensitive`, `set_folder_sensitive`, `note_guarded`, `attachment_guarded`, `folder_guarded`, `move_opens` e `confirm_password` (a mesma espera entre tentativas erradas da porta do cofre). `NoteSummary` ganha `sensitive` e `guarded`, e o resumo de uma nota protegida vem sem trecho.
+- `apps/desktop/src-tauri/src/sensitive.rs`: a gaveta (`SensitiveGate`), aberta pela senha por `SENSITIVE_WINDOW` (5 minutos) de uso, renovada por `idle_touch` e por leituras protegidas, fechada à mão, ao fechar o cofre ou pela linha `cofre-inatividade`, que avisa a janela pelo evento `sensivel`. `with_note` e `with_attachment` recusam com `sensitive_locked` o conteúdo de uma nota protegida com a gaveta fechada (leitura das notas e de todos os tipos, anexos, PDF de origem, marcas do PDF, resumo, exportações da matriz, da triagem e do manuscrito, comparação de versões, mapa mental virando nota); a escrita nunca é recusada. `change_guarded` exige a gaveta aberta para tirar uma marca ou mover uma nota para fora da proteção.
+- Comandos `note_sensitive_set`, `folder_sensitive_set`, `sensitive_unlock`, `sensitive_status` e `sensitive_lock`.
+- `apps/desktop/src/lib/sensitive.ts`: `useSensitiveGate` segue a gaveta (pergunta ao montar, ouve o evento, e uma recusa `sensitive_locked` a marca fechada); `guardedFolderIds` lê a proteção pela lista de pastas atual.
+- `apps/desktop/src/components/SensitiveLock.tsx`: a caixa de senha no lugar do editor; aviso com "Fechar agora" sobre a nota aberta.
+- `NoteList` e `Sidebar`: "Marcar como sensível" e "Desmarcar como sensível" nos menus; cadeado na nota e na pasta; nenhum trecho, capa nem miniatura de imagem de busca numa nota protegida.
+- Com a gaveta fechada: `comments_apply` grava, mas devolve a vista vazia e marcada `unread`; `linked_references` e `unlinked_mentions` tiram os trechos das notas protegidas (`hide_guarded_passages`); `review_queue` e `review_answer` deixam fora os cartões de PDFs de notas protegidas (`hide_guarded_cards`); `covers` pula notas protegidas e `cover_preview` e `reference_get` passam por `with_note`.
+- `Workspace::mark_like`: a nota feita por `mindmap_to_note` e por `add_pdf_highlight` leva a marca própria da nota de origem, posta antes do texto.
+- `Manifest::mark_guarded_gone` e `guarded_gone`: apagar uma pasta protegida deixa o registro no manifesto, e `project_manifest` marca a nota ou pasta que outro aparelho pôs nela enquanto isso (`folder_row` ganha `lost_guard`).
+- `PasswordAsk` (`Workspace::password_ask`): a senha da gaveta é conferida com o cofre solto, sem travar os outros comandos durante a derivação da chave; a gaveta só abre se o mesmo cofre continua aberto (`is_for`).
+
+### Mudado
+
+- `docs/PLANO-DE-MATURIDADE.md`: primeira parte da nota sensível (entrega 8 da fase 20) marcada como feita, com o que falta para a segunda.
+
 ## [v0.10.18] - 2026-12-16
 
 ### Em linguagem simples

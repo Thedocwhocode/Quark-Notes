@@ -28,6 +28,9 @@ pub struct FolderDto {
     pub sort: i64,
     pub icon: Option<String>,
     pub color: Option<String>,
+    /// Marked sensitive: every note in it, at any depth, is guarded
+    /// (phase 20, deliverable 8b).
+    pub sensitive: bool,
 }
 
 impl From<qn_core::Folder> for FolderDto {
@@ -39,6 +42,7 @@ impl From<qn_core::Folder> for FolderDto {
             sort: f.sort,
             icon: f.icon,
             color: f.color,
+            sensitive: f.sensitive,
         }
     }
 }
@@ -305,6 +309,8 @@ pub struct Backend {
     pub(crate) meeting_cut: Mutex<crate::meeting::MeetingCut>,
     /// The count of the time the vault sits unused (see `idle.rs`).
     pub(crate) idle: Mutex<crate::idle::IdleState>,
+    /// Whether the notes marked sensitive are open (see `sensitive.rs`).
+    pub(crate) sensitive: Mutex<crate::sensitive::SensitiveGate>,
 }
 
 impl Backend {
@@ -328,6 +334,7 @@ impl Backend {
             meetings_tidy_on: std::sync::atomic::AtomicBool::new(false),
             meeting_cut: Mutex::new(Default::default()),
             idle: Mutex::new(Default::default()),
+            sensitive: Mutex::new(Default::default()),
         }
     }
 
@@ -481,6 +488,7 @@ impl Backend {
             .store(false, std::sync::atomic::Ordering::SeqCst);
         self.semantic_release();
         self.idle_closed();
+        self.sensitive_closed();
         *ws = None;
         drop(ws);
         drop(voice);
@@ -564,13 +572,20 @@ impl Backend {
 
     /// The notes that link to note `id`, each with the passage around its
     /// links (see `qn_core`'s backlinks).
+    /// A guarded note among them is listed by title while the drawer is
+    /// closed, without its passages.
     pub fn linked_references(&self, id: &str) -> CmdResult<Referrers> {
-        self.with(|ws| ws.linked_references(id))
+        let mut found = self.with(|ws| ws.linked_references(id))?;
+        self.hide_guarded_passages(&mut found);
+        Ok(found)
     }
 
-    /// The text notes that name note `id` by its title without a link.
+    /// The text notes that name note `id` by its title without a link;
+    /// a guarded one without its passages while the drawer is closed.
     pub fn unlinked_mentions(&self, id: &str) -> CmdResult<Referrers> {
-        self.with(|ws| ws.unlinked_mentions(id))
+        let mut found = self.with(|ws| ws.unlinked_mentions(id))?;
+        self.hide_guarded_passages(&mut found);
+        Ok(found)
     }
 
     /// The whole-vault graph: the notes `filter` lets in and their links,
@@ -593,13 +608,13 @@ impl Backend {
 
     /// A note's summary, text and the version the editor sends back with its edits.
     pub fn read_note(&self, id: &str) -> CmdResult<NoteContent> {
-        self.with(|ws| ws.read_note(id))
+        self.with_note(id, |ws| ws.read_note(id))
     }
 
     /// Note `id` beside the blob the sync server would store for it, built
     /// and checked by the real sealing path; nothing is sent.
     pub fn playground(&self, id: &str) -> CmdResult<Playground> {
-        self.with(|ws| ws.playground(id))
+        self.with_note(id, |ws| ws.playground(id))
     }
 
     /// Applies editor edits with no base version, for the tests; the window uses
@@ -680,7 +695,7 @@ impl Backend {
 
     /// A note's attachments, oldest first.
     pub fn attachments(&self, note_id: &str) -> CmdResult<Vec<AttachmentInfo>> {
-        self.with(|ws| ws.attachments(note_id))
+        self.with_note(note_id, |ws| ws.attachments(note_id))
     }
 
     /// A note's files still on their way here, oldest first.
@@ -691,19 +706,21 @@ impl Backend {
     /// An attachment's details and the bytes of a copy to save: the clean
     /// copy unless `clean` is false (see `Workspace::attachment_copy`).
     pub fn attachment_copy(&self, id: &str, clean: bool) -> CmdResult<(AttachmentInfo, Vec<u8>)> {
-        self.with(|ws| ws.attachment_copy(id, clean))
+        self.with_attachment(id, |ws| ws.attachment_copy(id, clean))
     }
 
     /// The PDF the reader shows (phase 16, deliverable 1): always the
     /// clean copy, made in the isolated reader, so the webview never parses
     /// the file as it came, scripts, forms and embedded files included.
     pub fn attachment_view(&self, id: &str) -> CmdResult<Vec<u8>> {
-        self.with(|ws| ws.attachment_copy(id, true).map(|(_, bytes)| bytes))
+        self.with_attachment(id, |ws| {
+            ws.attachment_copy(id, true).map(|(_, bytes)| bytes)
+        })
     }
 
     /// The marks on attachment `attachment`, by page and from the top down.
     pub fn pdf_highlights(&self, attachment: &str) -> CmdResult<Vec<qn_core::Highlight>> {
-        self.with(|ws| ws.pdf_highlights(attachment))
+        self.with_attachment(attachment, |ws| ws.pdf_highlights(attachment))
     }
 
     /// Marks a passage of a PDF and makes a text note from it.
@@ -724,8 +741,14 @@ impl Backend {
 
     /// The review queue now: the cards due and what comes next (phase 16,
     /// deliverable 4a).
+    /// While the drawer is closed, the cards from guarded notes' files are
+    /// left out: each one shows a marked passage.
     pub fn review_queue(&self) -> CmdResult<qn_core::ReviewQueue> {
-        self.with(|ws| ws.review_queue(qn_core::now_ms()))
+        self.with(|ws| {
+            let mut queue = ws.review_queue(qn_core::now_ms())?;
+            self.hide_guarded_cards(ws, &mut queue)?;
+            Ok(queue)
+        })
     }
 
     /// Records an answer (1 again to 4 easy) to a review card, now, and
@@ -736,7 +759,11 @@ impl Backend {
         self.change(|ws| {
             let now = qn_core::now_ms();
             ws.review_answer(card, grade, now)?;
-            Ok(ws.review_queue(now).ok())
+            let mut queue = ws.review_queue(now).ok();
+            if let Some(q) = queue.as_mut() {
+                self.hide_guarded_cards(ws, q)?;
+            }
+            Ok(queue)
         })
     }
 
@@ -783,7 +810,7 @@ impl Backend {
 
     /// The file and page a note made from a mark came from.
     pub fn pdf_source(&self, note_id: &str) -> CmdResult<Option<qn_core::PdfSource>> {
-        self.with(|ws| ws.pdf_source(note_id))
+        self.with_note(note_id, |ws| ws.pdf_source(note_id))
     }
 
     /// Erases an attachment for good, here and on the account's other devices.
@@ -793,7 +820,11 @@ impl Backend {
 
     /// Moves a note to another folder, or out of any with `None`.
     pub fn move_note(&self, id: &str, folder_id: Option<&str>) -> CmdResult<NoteSummary> {
-        self.change(|ws| ws.rename_note_folder(id, folder_id))
+        // Out of a marked folder, a note guarded only by it would open.
+        self.change_guarded(
+            |ws| ws.move_opens(id, folder_id),
+            |ws| ws.rename_note_folder(id, folder_id),
+        )
     }
 
     /// Pins a note to the top of its list, or unpins it.
@@ -818,7 +849,7 @@ impl Backend {
 
     /// The elements of canvas note `id`, as `(id, json)` pairs.
     pub fn canvas_elements(&self, id: &str) -> CmdResult<Vec<CanvasElement>> {
-        self.with(|ws| {
+        self.with_note(id, |ws| {
             Ok(ws
                 .canvas_elements(id)?
                 .into_iter()
@@ -860,7 +891,7 @@ impl Backend {
     /// Table note `id` as the editor shows it: columns and rows in order,
     /// each cell read as its column's type.
     pub fn table_read(&self, id: &str) -> CmdResult<qn_core::TableView> {
-        self.with(|ws| ws.table_read(id))
+        self.with_note(id, |ws| ws.table_read(id))
     }
 
     /// Checks `ops` in order and saves them on table note `id` as one
@@ -872,7 +903,7 @@ impl Backend {
     /// Mind map note `id` as the editor shows it: the central idea first,
     /// then every node after its parent, siblings in their order.
     pub fn mindmap_read(&self, id: &str) -> CmdResult<qn_core::MindmapView> {
-        self.with(|ws| ws.mindmap_read(id))
+        self.with_note(id, |ws| ws.mindmap_read(id))
     }
 
     /// Checks `ops` in order and saves them on mind map note `id` as one
@@ -883,18 +914,20 @@ impl Backend {
 
     /// Mind map `id` as a Markdown outline, to copy.
     pub fn mindmap_outline(&self, id: &str) -> CmdResult<String> {
-        self.with(|ws| ws.mindmap_outline(id))
+        self.with_note(id, |ws| ws.mindmap_outline(id))
     }
 
     /// A new text note in the map's folder holding mind map `id` as an outline.
     pub fn mindmap_to_note(&self, id: &str) -> CmdResult<NoteSummary> {
-        self.change(|ws| ws.mindmap_to_note(id))
+        // The copy would hold the map's text outside its mark: refused
+        // while a guarded map is closed.
+        self.change_guarded(|ws| ws.note_guarded(id), |ws| ws.mindmap_to_note(id))
     }
 
     /// Dashboard note `id` as the editor shows it: its name and its blocks
     /// in reading order.
     pub fn dashboard_read(&self, id: &str) -> CmdResult<qn_core::DashboardView> {
-        self.with(|ws| ws.dashboard_read(id))
+        self.with_note(id, |ws| ws.dashboard_read(id))
     }
 
     /// Checks `ops` in order and saves them on dashboard note `id` as one
@@ -911,7 +944,7 @@ impl Backend {
     /// version its code edits are based on (they go through
     /// [`Backend::edit_note_at`], as a text note's do).
     pub fn code_read(&self, id: &str) -> CmdResult<qn_core::CodeView> {
-        self.with(|ws| ws.code_read(id))
+        self.with_note(id, |ws| ws.code_read(id))
     }
 
     /// Saves changes to code note `id`'s name and language as one change; a
@@ -923,25 +956,37 @@ impl Backend {
     /// Text note `id`'s comments (phase 17, deliverable 4a), each
     /// thread placed in the text at version `at`, the one the editor shows.
     pub fn comments_read(&self, id: &str, at: &str) -> CmdResult<qn_core::CommentsView> {
-        self.with(|ws| ws.comments_read(id, at))
+        self.with_note(id, |ws| ws.comments_read(id, at))
     }
 
     /// Saves changes to text note `id`'s comments as one change and gives
     /// them back as they now stand; a refused op saves none of them.
+    /// The change is kept even on a guarded note while its drawer is closed
+    /// (a write is never refused), but then the view comes back empty and
+    /// marked unread: it would otherwise hand out every thread and quoted
+    /// passage that `comments_read` refuses.
     pub fn comments_apply(
         &self,
         id: &str,
         ops: Vec<qn_core::CommentOp>,
         at: &str,
     ) -> CmdResult<qn_core::CommentsView> {
-        self.change(|ws| ws.comments_apply(id, ops, at))
+        self.change(|ws| {
+            let mut view = ws.comments_apply(id, ops, at)?;
+            if self.sensitive_hidden(ws, id)? {
+                view.threads.clear();
+                view.suggestions.clear();
+                view.unread = true;
+            }
+            Ok(view)
+        })
     }
 
     /// Extraction matrix `id` as the editor shows it (phase 16, deliverable
     /// 2): variables and rows in order, each row's article named, each cell
     /// with its page and words.
     pub fn matrix_read(&self, id: &str) -> CmdResult<qn_core::MatrixView> {
-        self.with(|ws| ws.matrix_read(id))
+        self.with_note(id, |ws| ws.matrix_read(id))
     }
 
     /// Checks `ops` in order and saves them on matrix note `id` as one
@@ -960,7 +1005,7 @@ impl Backend {
         format: qn_core::MatrixFormat,
         labels: &qn_core::MatrixLabels,
     ) -> CmdResult<PathBuf> {
-        let (title, bytes) = self.with(|ws| ws.matrix_export(id, format, labels))?;
+        let (title, bytes) = self.with_note(id, |ws| ws.matrix_export(id, format, labels))?;
         save_matrix(dir, &title, format, &bytes)
     }
 
@@ -968,7 +1013,7 @@ impl Backend {
     /// the searches, the reasons, each record with where it stands at both
     /// stages, and the PRISMA 2020 counts.
     pub fn screening_read(&self, id: &str) -> CmdResult<qn_core::ScreeningView> {
-        self.with(|ws| ws.screening_read(id))
+        self.with_note(id, |ws| ws.screening_read(id))
     }
 
     /// Checks `ops` in order and saves them on screening note `id` as one
@@ -1001,7 +1046,7 @@ impl Backend {
         id: &str,
         labels: &qn_core::PrismaLabels,
     ) -> CmdResult<PathBuf> {
-        let (title, svg) = self.with(|ws| ws.screening_prisma_svg(id, labels))?;
+        let (title, svg) = self.with_note(id, |ws| ws.screening_prisma_svg(id, labels))?;
         save_titled(dir, &title, "prisma", "svg", svg.as_bytes())
     }
 
@@ -1013,7 +1058,7 @@ impl Backend {
         id: &str,
         labels: &qn_core::ScreeningLabels,
     ) -> CmdResult<PathBuf> {
-        let (title, text) = self.with(|ws| ws.screening_csv(id, labels))?;
+        let (title, text) = self.with_note(id, |ws| ws.screening_csv(id, labels))?;
         save_titled(dir, &title, "triagem", "csv", text.as_bytes())
     }
 
@@ -1021,7 +1066,7 @@ impl Backend {
     /// its name, its word goal and its sections in order, each with its
     /// note's title, words and state.
     pub fn manuscript_read(&self, id: &str) -> CmdResult<qn_core::ManuscriptView> {
-        self.with(|ws| ws.manuscript_read(id))
+        self.with_note(id, |ws| ws.manuscript_read(id))
     }
 
     /// Checks `ops` in order and saves them on manuscript `id` as one
@@ -1058,7 +1103,7 @@ impl Backend {
         id: &str,
         version: Option<&str>,
     ) -> CmdResult<ManuscriptSaved> {
-        let out = self.with(|ws| match version {
+        let out = self.with_note(id, |ws| match version {
             Some(v) => ws.manuscript_export_version(id, v),
             None => ws.manuscript_export(id),
         })?;
@@ -1087,7 +1132,7 @@ impl Backend {
     /// the engine read with an error (or could not answer for) still goes
     /// out, without what failed, and is named in `section_errors`.
     fn thesis_read(&self, id: &str) -> CmdResult<ThesisRead> {
-        let source = self.with(|ws| ws.manuscript_thesis(id))?;
+        let source = self.with_note(id, |ws| ws.manuscript_thesis(id))?;
         let mut trees = Vec::with_capacity(source.sections.len());
         let mut section_errors = Vec::new();
         for section in &source.sections {
@@ -1181,7 +1226,7 @@ impl Backend {
         before: Option<&str>,
         after: Option<&str>,
     ) -> CmdResult<qn_core::Comparison> {
-        self.with(|ws| ws.manuscript_compare(id, before, after))
+        self.with_note(id, |ws| ws.manuscript_compare(id, before, after))
     }
 
     /// One request to the engine, as it is.

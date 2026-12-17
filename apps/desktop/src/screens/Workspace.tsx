@@ -8,7 +8,7 @@ import {
   Suspense,
   type ReactNode,
 } from "react";
-import { Alert, Progress, Snackbar } from "../ui";
+import { Alert, Button, Progress, Snackbar } from "../ui";
 import { useApi } from "../lib/context";
 import * as i18n from "../i18n";
 import { errorText } from "../lib/api";
@@ -56,6 +56,8 @@ import { TrustDialog } from "../components/TrustDialog";
 import { ChangePasswordDialog } from "../components/ChangePasswordDialog";
 import { SecurityDialog } from "../components/SecurityDialog";
 import { useIdleLock } from "../lib/idle";
+import { guardedFolderIds, isSensitiveLocked, useSensitiveGate } from "../lib/sensitive";
+import { SensitiveLock } from "../components/SensitiveLock";
 import { RotateKeysDialog } from "../components/RotateKeysDialog";
 import { RelinkDialog, carryNotice } from "../components/RelinkDialog";
 import { SemanticDialog } from "../components/SemanticDialog";
@@ -109,6 +111,9 @@ export function WorkspaceScreen({ onLocked }: { onLocked: (idle?: boolean) => vo
   // Rust closes the vault when it sits unused; this follows it to the unlock screen.
   const closedIdle = useCallback(() => onLocked(true), [onLocked]);
   useIdleLock(api, closedIdle);
+  // The drawer of sensitive notes, opened with the password (phase 20, 8b).
+  const gate = useSensitiveGate(api);
+  const gateRefused = gate.refused;
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
   const [place, setPlace] = useState<Place>({ kind: "all" });
@@ -246,7 +251,14 @@ export function WorkspaceScreen({ onLocked }: { onLocked: (idle?: boolean) => vo
   // its article record was filled), so its open editor reloads it.
   const [remote, setRemote] = useState<Record<string, number>>({});
 
-  const fail = useCallback((e: unknown) => setError(errorText(e)), []);
+  const fail = useCallback(
+    (e: unknown) => {
+      // A refusal for a closed drawer also means the window missed the close.
+      if (isSensitiveLocked(e)) gateRefused();
+      setError(errorText(e));
+    },
+    [gateRefused],
+  );
 
   useEffect(() => {
     if (sync?.account_closed && !relinkOffered.current) {
@@ -653,8 +665,29 @@ export function WorkspaceScreen({ onLocked }: { onLocked: (idle?: boolean) => vo
     }
   };
 
-  const editorFor = (n: NoteSummary) => (
+  // A note asks for the password by its own mark or by a marked folder
+  // above it, as the folder list stands now.
+  const guardedFolders = useMemo(() => guardedFolderIds(folders), [folders]);
+  // Worked out from the note's own mark and the folders as they stand now,
+  // not from the note's `guarded`, which goes stale when a folder's mark
+  // changes. Rust still decides what is read; this only chooses the screen.
+  const isGuarded = (n: NoteSummary) =>
+    n.sensitive || (n.folder_id !== null && guardedFolders.has(n.folder_id));
+
+  const editorFor = (n: NoteSummary) =>
+    isGuarded(n) && !gate.open ? (
+      // Keyed by the note, so the box starts empty for each one.
+      <SensitiveLock key={`lock:${n.id}`} title={n.title} unlock={gate.unlock} />
+    ) : (
     <>
+      {isGuarded(n) && (
+        <Alert style={{ borderRadius: 0 }} severity="info">
+          <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <span style={{ flex: 1 }}>{t("sensitive:open_notice")}</span>
+            <Button onClick={() => void gate.lock().catch(fail)}>{t("sensitive:close_now")}</Button>
+          </span>
+        </Alert>
+      )}
       {readOnly[n.id] && (
         <Alert style={{ borderRadius: 0 }} severity="info">
           {t("workspace:read_only")}
@@ -694,7 +727,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: (idle?: boolean) => vo
       )}
       {editorBody(n)}
     </>
-  );
+    );
 
   // Sharing needs sync; a note you may only read is not yours to share.
   const canShare = (n: NoteSummary) => !!sync?.enabled && !readOnly[n.id];
@@ -939,6 +972,12 @@ export function WorkspaceScreen({ onLocked }: { onLocked: (idle?: boolean) => vo
           setDialog({ kind: "delete-folder", folder })
         }
         onFolderStyle={setStyling}
+        onFolderSensitive={(f) =>
+          api.setFolderSensitive(f.id, !f.sensitive).then(async () => {
+            setFolders(await api.folders());
+            await loadNotes();
+          }, fail)
+        }
         onImportReferences={(folder) => setReferences({ mode: "import", folder })}
         onExportReferences={(folder) => setReferences({ mode: "export", folder })}
         onExportSite={setSiteFolder}
@@ -1005,8 +1044,20 @@ export function WorkspaceScreen({ onLocked }: { onLocked: (idle?: boolean) => vo
           api.pinNote(n.id, !n.pinned).then(() => loadNotes(), fail)
         }
         onShare={setSharing}
+        onSensitive={(n) =>
+          api.setNoteSensitive(n.id, !n.sensitive).then((changed) => {
+            // The open copy takes the new mark at once, even when the note
+            // was opened from outside the list.
+            setOpenNote((open) => (open?.id === changed.id ? changed : open));
+            return loadNotes();
+          }, fail)
+        }
         onMove={(n, folderId) =>
-          api.moveNote(n.id, folderId).then(() => loadNotes(), fail)
+          api.moveNote(n.id, folderId).then((moved) => {
+            // The open copy takes its new folder, so its guard follows it.
+            setOpenNote((open) => (open?.id === moved.id ? moved : open));
+            return loadNotes();
+          }, fail)
         }
         onTrash={(n) =>
           api.trashNote(n.id).then(() => {

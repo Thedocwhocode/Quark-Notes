@@ -23,8 +23,9 @@ use std::time::{Duration, Instant};
 
 use crate::backend::{Backend, CmdResult};
 
-/// How often the watcher looks at the count. The vault closes at most this
-/// long after its time ran out.
+/// How often the watcher looks at the count. The vault (and the notes
+/// marked sensitive, see `sensitive.rs`) closes at most this long after
+/// its time ran out.
 pub const IDLE_LOOK_EVERY: Duration = Duration::from_secs(10);
 
 /// Told when the vault was closed for being unused, so the window shows the
@@ -51,7 +52,7 @@ impl IdleClock {
     /// How long has passed since `then`: the longer of the two clocks'
     /// stretches. A wall clock set back gives nothing, so the steady clock
     /// counts alone then.
-    fn since(self, then: Self) -> Duration {
+    pub(crate) fn since(self, then: Self) -> Duration {
         let steady = self.steady.saturating_duration_since(then.steady);
         let wall = u64::try_from(self.wall_ms.saturating_sub(then.wall_ms))
             .map(Duration::from_millis)
@@ -103,6 +104,9 @@ impl Backend {
     /// watcher would. Does nothing while the vault is closed.
     pub fn idle_touch(&self) {
         let at = IdleClock::now();
+        // The notes marked sensitive stay open while the app is in use
+        // (see `sensitive.rs`).
+        self.sensitive_touch_at(at);
         if self.idle_touch_at(at) && self.idle_check(at) {
             self.idle_tell();
         }
@@ -234,8 +238,13 @@ impl Backend {
             .spawn(move || {
                 loop {
                     std::thread::sleep(IDLE_LOOK_EVERY);
-                    if b.idle_check(IdleClock::now()) {
+                    let at = IdleClock::now();
+                    if b.idle_check(at) {
                         b.idle_tell();
+                    } else if b.sensitive_expire_at(at) {
+                        // The vault stays open, but its sensitive notes
+                        // close: the window hides the one on screen.
+                        b.sensitive_tell();
                     }
                 }
             });

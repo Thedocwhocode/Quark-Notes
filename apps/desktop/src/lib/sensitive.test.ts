@@ -1,0 +1,119 @@
+import { describe, expect, it, vi } from "vitest";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { guardedFolderIds, isSensitiveLocked, useSensitiveGate } from "./sensitive";
+import { fakeApi } from "../test/app";
+import type { Folder } from "./types";
+
+const folder = (id: string, parent_id: string | null, sensitive = false): Folder => ({
+  id,
+  parent_id,
+  name: id,
+  sort: 0,
+  icon: null,
+  color: null,
+  sensitive,
+});
+
+describe("guardedFolderIds", () => {
+  it("covers a marked folder and every folder below it, and nothing beside it", () => {
+    const ids = guardedFolderIds([
+      folder("top", null, true),
+      folder("mid", "top"),
+      folder("deep", "mid"),
+      folder("side", null),
+      folder("under-side", "side"),
+    ]);
+    expect([...ids].sort()).toEqual(["deep", "mid", "top"]);
+  });
+
+  it("counts a folder whose parent is missing, or a loop of parents, only by its own mark", () => {
+    const ids = guardedFolderIds([
+      folder("orphan", "gone"),
+      folder("marked-orphan", "gone", true),
+      folder("a", "b"),
+      folder("b", "a"),
+    ]);
+    expect([...ids]).toEqual(["marked-orphan"]);
+  });
+
+  it("finds the mark on the right folder in any order of the list", () => {
+    const ids = guardedFolderIds([folder("deep", "mid"), folder("mid", "top"), folder("top", null, true)]);
+    expect(ids.size).toBe(3);
+  });
+});
+
+describe("isSensitiveLocked", () => {
+  it("knows the closed drawer's refusal from any other error", () => {
+    expect(isSensitiveLocked({ code: "sensitive_locked" })).toBe(true);
+    expect(isSensitiveLocked({ code: "vault_locked" })).toBe(false);
+    expect(isSensitiveLocked(new Error("sensitive_locked"))).toBe(false);
+    expect(isSensitiveLocked("sensitive_locked")).toBe(false);
+  });
+});
+
+describe("useSensitiveGate", () => {
+  /** The hook over a fake Rust that says `status` and can close the drawer. */
+  function gate(status: Promise<boolean>) {
+    let close: () => void = () => {};
+    const unsubscribe = vi.fn();
+    const api = fakeApi({
+      sensitiveStatus: vi.fn(() => status),
+      sensitiveUnlock: vi.fn((pw: string) => (pw === "certa" ? Promise.resolve() : Promise.reject({ code: "wrong_password" }))),
+      sensitiveLock: vi.fn(() => Promise.resolve()),
+      onSensitiveClosed: vi.fn((cb: () => void) => {
+        close = cb;
+        return Promise.resolve(unsubscribe);
+      }),
+    });
+    const hook = renderHook(() => useSensitiveGate(api));
+    return { api, unsubscribe, close: () => close(), ...hook };
+  }
+
+  it("starts as Rust says, and opens only with the right password", async () => {
+    const { result } = gate(Promise.resolve(false));
+    expect(result.current.open).toBe(false);
+    await expect(result.current.unlock("errada")).rejects.toEqual({ code: "wrong_password" });
+    expect(result.current.open).toBe(false);
+    await act(() => result.current.unlock("certa"));
+    expect(result.current.open).toBe(true);
+  });
+
+  it("follows an open drawer Rust already had", async () => {
+    const { result } = gate(Promise.resolve(true));
+    await waitFor(() => expect(result.current.open).toBe(true));
+  });
+
+  it("closes on Rust's notice, by hand, and on a refusal", async () => {
+    const { result, close, api } = gate(Promise.resolve(false));
+    await waitFor(() => expect(api.onSensitiveClosed).toHaveBeenCalled());
+    await act(() => result.current.unlock("certa"));
+    act(() => close());
+    expect(result.current.open).toBe(false);
+
+    await act(() => result.current.unlock("certa"));
+    await act(() => result.current.lock());
+    expect(result.current.open).toBe(false);
+    expect(api.sensitiveLock).toHaveBeenCalledTimes(1);
+
+    await act(() => result.current.unlock("certa"));
+    act(() => result.current.refused());
+    expect(result.current.open).toBe(false);
+  });
+
+  it("lets a later fact win over a first answer that comes late", async () => {
+    let answer: (open: boolean) => void = () => {};
+    const { result } = gate(new Promise<boolean>((r) => (answer = r)));
+    await act(() => result.current.unlock("certa"));
+    act(() => result.current.refused());
+    await act(async () => answer(true));
+    expect(result.current.open).toBe(false);
+  });
+
+  it("stops listening when the window goes", async () => {
+    const { unmount, unsubscribe, api } = gate(Promise.resolve(false));
+    await waitFor(() => expect(api.onSensitiveClosed).toHaveBeenCalled());
+    await waitFor(() => expect(unsubscribe).not.toHaveBeenCalled());
+    unmount();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+});

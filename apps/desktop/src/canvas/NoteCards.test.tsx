@@ -10,7 +10,7 @@ import type { NoteSummary } from "../lib/types";
 const words: CardWords = { untitled: "Sem título", missing: "Nota que você não tem", trashed: "Na lixeira", list: "Cartões" };
 
 function summary(id: string, title: string, trashed = false): NoteSummary {
-  return { id, folder_id: null, kind: "doc", title, excerpt: `Começo de ${title || "nada"}`, pinned: false, created_at: 0, updated_at: 0, trashed };
+  return { id, folder_id: null, kind: "doc", title, excerpt: `Começo de ${title || "nada"}`, pinned: false, created_at: 0, updated_at: 0, trashed, sensitive: false, guarded: false };
 }
 
 describe("NoteCards", () => {
