@@ -744,11 +744,7 @@ impl Backend {
     /// While the drawer is closed, the cards from guarded notes' files are
     /// left out: each one shows a marked passage.
     pub fn review_queue(&self) -> CmdResult<qn_core::ReviewQueue> {
-        self.with(|ws| {
-            let mut queue = ws.review_queue(qn_core::now_ms())?;
-            self.hide_guarded_cards(ws, &mut queue)?;
-            Ok(queue)
-        })
+        self.with(|ws| ws.review_queue(qn_core::now_ms(), !self.sensitive_open()))
     }
 
     /// Records an answer (1 again to 4 easy) to a review card, now, and
@@ -759,11 +755,9 @@ impl Backend {
         self.change(|ws| {
             let now = qn_core::now_ms();
             ws.review_answer(card, grade, now)?;
-            let mut queue = ws.review_queue(now).ok();
-            if let Some(q) = queue.as_mut() {
-                self.hide_guarded_cards(ws, q)?;
-            }
-            Ok(queue)
+            // Once the answer is kept, any failure to read what follows,
+            // the guard's check included, is a queue to read again.
+            Ok(ws.review_queue(now, !self.sensitive_open()).ok())
         })
     }
 

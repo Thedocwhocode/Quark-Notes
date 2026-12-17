@@ -540,9 +540,19 @@ impl Workspace {
     /// The review queue at moment `now` (milliseconds since 1970): the
     /// cards due, the longest due first and new cards in the order they
     /// were made, with the wait each answer would set.
-    pub fn review_queue(&mut self, now: i64) -> Result<ReviewQueue> {
+    ///
+    /// With `hide_guarded` (the sensitive notes are closed), the cards from
+    /// guarded notes' files are left out before the queue is cut to its
+    /// length and counted: hidden cards neither crowd out the others nor
+    /// show in the count or in when the next card comes.
+    pub fn review_queue(&mut self, now: i64, hide_guarded: bool) -> Result<ReviewQueue> {
         let mut read = self.read_review()?;
         let contents = self.card_contents(&read.cards);
+        let hidden = if hide_guarded {
+            self.guarded_owners(&contents)?
+        } else {
+            HashSet::new()
+        };
         let fsrs = scheduler(&read)?;
         let mut out = ReviewQueue::default();
         let mut due: Vec<(i64, String, Standing, &Content)> = Vec::new();
@@ -550,6 +560,9 @@ impl Workspace {
             let Some(content) = contents.get(mark) else {
                 continue;
             };
+            if hidden.contains(content.owner.as_str()) {
+                continue;
+            }
             out.cards += 1;
             let (standing, when) = standing(&mut read.logs, &fsrs, mark, *since);
             if when <= now {
@@ -576,6 +589,21 @@ impl Workspace {
             })
             .collect();
         Ok(out)
+    }
+
+    /// The notes, among the owners of `contents`, that are guarded now.
+    fn guarded_owners<'a>(
+        &self,
+        contents: &'a HashMap<String, Content>,
+    ) -> Result<HashSet<&'a str>> {
+        let owners: HashSet<&str> = contents.values().map(|c| c.owner.as_str()).collect();
+        let mut guarded = HashSet::new();
+        for owner in owners {
+            if self.note_guarded(owner)? {
+                guarded.insert(owner);
+            }
+        }
+        Ok(guarded)
     }
 
     /// The marks of file `attachment` that are cards.
@@ -782,6 +810,13 @@ mod tests {
     /// One day, in milliseconds.
     const DAY: i64 = 86_400_000;
 
+    /// Highlights "Glicemia de jejum." on page 2 of the test PDF.
+    fn glicemia(w: &mut crate::Workspace, file: &str) -> crate::highlight::Highlight {
+        w.add_pdf_highlight(file, 2, &[rect(0.1, 0.1, 0.5, 0.02)], "Glicemia de jejum.")
+            .unwrap()
+            .highlight
+    }
+
     /// The answers `(moment, grade)` as stored ones, with ids in order.
     fn answers(list: &[(i64, u8)]) -> Vec<Answer> {
         list.iter()
@@ -851,13 +886,29 @@ mod tests {
     }
 
     #[test]
+    fn cards_of_a_guarded_note_are_left_out_before_the_queue_is_cut() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut w, reference, file) = vault_with_pdf(d.path());
+        let a = glicemia(&mut w, &file);
+        w.set_review(&file, &a.id, true, T0).unwrap();
+        w.set_note_sensitive(&reference.id, true).unwrap();
+        // Hidden, the card is not in the queue, its count or its next time,
+        // so it can never fill the queue in place of an open card.
+        let hidden = w.review_queue(T0 + 10, true).unwrap();
+        assert_eq!(hidden, ReviewQueue::default());
+        // Open, it is there as before.
+        let open = w.review_queue(T0 + 10, false).unwrap();
+        assert_eq!((open.cards, open.due_count, open.due.len()), (1, 1, 1));
+        // A note no longer guarded shows its cards even when hiding.
+        w.set_note_sensitive(&reference.id, false).unwrap();
+        assert_eq!(w.review_queue(T0 + 10, true).unwrap(), open);
+    }
+
+    #[test]
     fn highlights_become_cards_that_come_back_on_schedule() {
         let d = tempfile::tempdir().unwrap();
         let (mut w, reference, file) = vault_with_pdf(d.path());
-        let a = w
-            .add_pdf_highlight(&file, 2, &[rect(0.1, 0.1, 0.5, 0.02)], "Glicemia de jejum.")
-            .unwrap()
-            .highlight;
+        let a = glicemia(&mut w, &file);
         let b = w
             .add_pdf_highlight(
                 &file,
@@ -867,7 +918,7 @@ mod tests {
             )
             .unwrap()
             .highlight;
-        assert_eq!(w.review_queue(T0).unwrap(), ReviewQueue::default());
+        assert_eq!(w.review_queue(T0, false).unwrap(), ReviewQueue::default());
 
         w.set_review(&file, &a.id, true, T0).unwrap();
         w.set_review(&file, &b.id, true, T0 + 1).unwrap();
@@ -880,7 +931,7 @@ mod tests {
         both.sort();
         assert_eq!(marks, both);
 
-        let q = w.review_queue(T0 + 10).unwrap();
+        let q = w.review_queue(T0 + 10, false).unwrap();
         assert_eq!((q.cards, q.due_count, q.next), (2, 2, None));
         let first = &q.due[0];
         assert_eq!(
@@ -897,7 +948,7 @@ mod tests {
 
         // Answering "good" sends the card days ahead; the other stays due.
         assert!(w.review_answer(&a.id, 3, T0 + 20).unwrap());
-        let q = w.review_queue(T0 + 20).unwrap();
+        let q = w.review_queue(T0 + 20, false).unwrap();
         assert_eq!((q.cards, q.due_count), (2, 1));
         assert_eq!(q.due[0].id, b.id);
         let next = q.next.unwrap();
@@ -907,13 +958,13 @@ mod tests {
         // A card answered again before it is due (a stale screen, a double
         // tap) keeps its one answer and its schedule.
         assert!(!w.review_answer(&a.id, 1, T0 + 30).unwrap());
-        assert_eq!(w.review_queue(T0 + 30).unwrap(), q);
+        assert_eq!(w.review_queue(T0 + 30, false).unwrap(), q);
 
         // Kept after the vault is locked and opened again, and due once
         // its time comes.
         drop(w);
         let mut w = Workspace::unlock(d.path(), "senha-de-teste-longa").unwrap();
-        let q = w.review_queue(next).unwrap();
+        let q = w.review_queue(next, false).unwrap();
         assert_eq!(q.due_count, 2);
         let again = q.due.iter().find(|c| c.id == a.id).unwrap();
         assert_eq!(again.reviews, 1);
@@ -921,7 +972,7 @@ mod tests {
         // Taking a card out drops its answers; removing a mark drops its card.
         w.set_review(&file, &a.id, false, T0).unwrap();
         w.remove_pdf_highlight(&file, &b.id).unwrap();
-        assert_eq!(w.review_queue(next).unwrap(), ReviewQueue::default());
+        assert_eq!(w.review_queue(next, false).unwrap(), ReviewQueue::default());
         assert!(w.review_marks(&file).unwrap().is_empty());
         let left: Vec<String> = {
             let list = w.home_task_list().unwrap();
@@ -1097,7 +1148,7 @@ mod tests {
             .unwrap()
             .highlight;
         w.set_review(&file, &a.id, true, T0).unwrap();
-        let before = w.review_queue(T0).unwrap().due[0].waits.clone();
+        let before = w.review_queue(T0, false).unwrap().due[0].waits.clone();
         let fresh = ReviewWeights {
             fitted_at: None,
             fitted_answers: 0,
@@ -1121,11 +1172,11 @@ mod tests {
             (fitted.fitted_at, fitted.fitted_answers),
             (Some(T0 + 5), 80)
         );
-        let after = w.review_queue(T0).unwrap().due[0].waits.clone();
+        let after = w.review_queue(T0, false).unwrap().due[0].waits.clone();
         assert!(after[2] > before[2], "{before:?} {after:?}");
         // The answer is scheduled with the same weights the queue shows.
         assert!(w.review_answer(&a.id, 3, T0).unwrap());
-        let next = w.review_queue(T0).unwrap().next.unwrap();
+        let next = w.review_queue(T0, false).unwrap().next.unwrap();
         let expected = T0 + (f64::from(after[2]) * DAY_MS) as i64;
         assert!((next - expected).abs() <= 1, "{next} {expected}");
 

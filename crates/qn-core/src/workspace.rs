@@ -461,6 +461,7 @@ impl Workspace {
         // A row an older version kept as a text note is set right here,
         // not only when the manifest next changes.
         ws.retype_from_manifest()?;
+        ws.marks_from_manifest()?;
         ws.drop_unlisted_memories();
         // A scrub owed from last time (one that failed or was cut short),
         // one the stored history needs (it held a scrubbed and a whole copy
@@ -2071,12 +2072,16 @@ impl Workspace {
             folders.iter().map(|f| f.id.clone()).collect();
         // A note or folder put, on another device, in a guarded folder
         // deleted here meanwhile: it lands at the top level, and keeps the
-        // guard by taking the mark itself.
+        // guard by taking the mark itself. The folder counts as guarded if
+        // the device that deleted it said so, or if it was guarded here
+        // until now (a device on a version before the mark deletes it
+        // without saying so).
         let gone = self.manifest.guarded_gone();
+        let guarded_here = self.store.guarded_folders()?;
         let lost_guard = |parent: &Option<String>| {
-            parent
-                .as_ref()
-                .is_some_and(|p| !known_folders.contains(p) && gone.contains(p))
+            parent.as_ref().is_some_and(|p| {
+                !known_folders.contains(p) && (gone.contains(p) || guarded_here.contains(p))
+            })
         };
         let local_folders = self.store.folders()?;
         let local_notes = self.store.all_note_ids()?;

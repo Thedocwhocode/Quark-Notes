@@ -171,6 +171,31 @@ fn closing_the_vault_closes_the_drawer() {
     assert_eq!(refused(b.read_note(&n.id)), "sensitive_locked");
 }
 
+/// The key is derived with the vault let go, so the drawer can close
+/// meanwhile (by hand, or by the vault closing and opening again): the
+/// password typed before that opens nothing.
+#[test]
+fn a_close_while_the_password_is_checked_wins() {
+    let (_tmp, b, n) = vault_with_marked_note();
+    assert!(
+        b.sensitive_unlock_then(PW, || b.sensitive_lock()).is_err(),
+        "closed by hand meanwhile"
+    );
+    assert!(!b.sensitive_open());
+    assert!(
+        b.sensitive_unlock_then(PW, || {
+            b.lock();
+            b.unlock(PW).unwrap();
+        })
+        .is_err(),
+        "the same vault closed and opened again meanwhile"
+    );
+    assert!(!b.sensitive_open());
+    assert_eq!(refused(b.read_note(&n.id)), "sensitive_locked");
+    b.sensitive_unlock(PW).unwrap();
+    assert!(b.sensitive_open(), "a fresh try opens it");
+}
+
 #[test]
 fn taking_a_mark_off_needs_the_drawer_open() {
     let tmp = tempfile::tempdir().unwrap();

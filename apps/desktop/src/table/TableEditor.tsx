@@ -11,7 +11,7 @@
 // Analogy: a spreadsheet on paper index cards. Editing a cell rewrites one
 // card; sorting or filtering only shuffles the cards in your hands, not in
 // the drawer.
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Button, Icon, IconButton, Popover, Tooltip } from "../ui";
 import { NoteLoading } from "../components/NoteLoading";
 import { useApi } from "../lib/context";
@@ -357,6 +357,21 @@ function CellField({
   const finish = (text: string | null, stay = false) => {
     if (!done.current) done.current = onDone(text, stay);
   };
+  // A field taken off the screen while typing (the note closed, or its
+  // sensitive drawer shut) gets no blur in every webview: what was typed is
+  // kept as leaving it would. A layout cleanup runs before the table's
+  // writer lets go, so the change still joins its queue. Unchanged text
+  // sends nothing (React's dev check mounts the field twice).
+  const typed = useRef({ draft, finish });
+  typed.current = { draft, finish };
+  const initial = useRef(draft);
+  useLayoutEffect(
+    () => () => {
+      const { draft: now, finish: end } = typed.current;
+      if (col.type !== "select" && now !== initial.current) end(now);
+    },
+    [col.type],
+  );
   const keys = (e: KeyboardEvent<HTMLElement>) => {
     if (e.key === "Enter") {
       e.preventDefault();

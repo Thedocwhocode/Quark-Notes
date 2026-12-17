@@ -27,12 +27,12 @@ function show(extra: Partial<Api> = {}, readOnly = false, table: TableView = TAB
   const tableApply = vi.fn((_id: string, _ops: TableOp[]) => Promise.resolve(summary));
   const api = fakeApi({ tableRead: vi.fn(() => Promise.resolve(table)), tableApply, ...extra });
   const onSummary = vi.fn();
-  render(
+  const { unmount } = render(
     <ApiContext.Provider value={api}>
       <TableEditor noteId="t1" onSummary={onSummary} readOnly={readOnly} />
     </ApiContext.Provider>,
   );
-  return { api, tableApply, onSummary };
+  return { api, tableApply, onSummary, unmount };
 }
 
 /** The text shown in the first column, row by row. */
@@ -52,6 +52,18 @@ describe("table note editor", () => {
     );
     expect(screen.getByShadowText("Karl Popper")).toBeTruthy();
     await waitFor(() => expect(onSummary).toHaveBeenCalledWith(summary));
+  });
+
+  it("keeps the cell being typed when the table leaves the screen", async () => {
+    const { tableApply, unmount } = show();
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Célula da coluna Autor: Popper" }));
+    const field = screen.getByShadowRole("textbox", { name: "Célula da coluna Autor" });
+    fireEvent.change(field, { target: { value: "Karl Popper" } });
+    // Closed with no blur, as a sensitive drawer shutting does.
+    unmount();
+    await waitFor(() =>
+      expect(tableApply).toHaveBeenCalledWith("t1", [{ op: "setCell", row: "r1", col: "a", value: "Karl Popper" }]),
+    );
   });
 
   it("keeps a value that does not fit open, and saves nothing", async () => {

@@ -3,7 +3,7 @@
 // of use and refuses the text of a guarded note while closed. This hook
 // only mirrors whether it is open, so the window can show the password
 // box in place of a guarded note instead of a refusal.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { Api } from "./api";
 import { useAlive } from "./alive";
 import { isAppMessage } from "../i18n";
@@ -66,14 +66,24 @@ export interface SensitiveGate {
   refused: () => void;
 }
 
+/** Whether the drawer is open, for the panels deep in the window that keep
+ * words of guarded notes read while it was open (the review cards, the
+ * passages that link to a note): they drop them when it closes. */
+export const SensitiveOpenContext = createContext(false);
+
+/** The drawer's state as the window last learned it. */
+export function useSensitiveOpen(): boolean {
+  return useContext(SensitiveOpenContext);
+}
+
 /** Follows the drawer of sensitive notes: asks Rust once on mount, listens
  * for Rust's notice that it closed by itself, and tracks unlocks and locks
  * made here. */
 export function useSensitiveGate(api: Api): SensitiveGate {
   const [open, setOpen] = useState(false);
-  // The answer to the first question may come after an unlock or a close
-  // made here; a later fact wins over it.
-  const learned = useRef(false);
+  // Numbers each fact learned (an answer from Rust, an unlock, a lock, a
+  // notice): an answer that left before a newer fact changes nothing.
+  const facts = useRef(0);
   // The window may close the drawer's screen while Rust still checks the
   // password; nothing is set once it is gone.
   const alive = useAlive();
@@ -81,17 +91,27 @@ export function useSensitiveGate(api: Api): SensitiveGate {
   useEffect(() => {
     let gone = false;
     let off: (() => void) | null = null;
-    api.sensitiveStatus().then(
-      (now) => {
-        if (!gone && !learned.current) setOpen(now);
-      },
-      // Not knowing keeps it closed: the password box asks again.
-      () => {},
-    );
+    /** Asks Rust whether the drawer is open; the answer counts only if
+     * nothing newer was learned while it was on its way. */
+    const ask = () => {
+      const mine = facts.current;
+      api.sensitiveStatus().then(
+        (now) => {
+          if (!gone && mine === facts.current) setOpen(now);
+        },
+        // Not knowing keeps it closed: the password box asks again.
+        () => {},
+      );
+    };
+    ask();
     api
       .onSensitiveClosed(() => {
-        learned.current = true;
+        // Shown closed at once. The notice may be late (a password typed
+        // just after the drawer ran out opened it again), so Rust is asked
+        // once more and has the last word, unless something newer happens here.
+        facts.current += 1;
         setOpen(false);
+        ask();
       })
       .then(
         (unsubscribe) => {
@@ -110,7 +130,7 @@ export function useSensitiveGate(api: Api): SensitiveGate {
   const unlock = useCallback(
     async (password: string) => {
       await api.sensitiveUnlock(password);
-      learned.current = true;
+      facts.current += 1;
       if (alive.current) setOpen(true);
     },
     [api, alive],
@@ -119,13 +139,13 @@ export function useSensitiveGate(api: Api): SensitiveGate {
   const lock = useCallback(async () => {
     // Shown closed at once: a lock that fails in Rust closes nothing there,
     // and the next guarded read still asks for the password.
-    learned.current = true;
+    facts.current += 1;
     setOpen(false);
     await api.sensitiveLock();
   }, [api]);
 
   const refused = useCallback(() => {
-    learned.current = true;
+    facts.current += 1;
     setOpen(false);
   }, []);
 

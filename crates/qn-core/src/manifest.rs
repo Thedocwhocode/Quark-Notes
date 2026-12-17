@@ -436,6 +436,13 @@ impl Manifest {
             .collect()
     }
 
+    /// Forgets that folder `id` was guarded when it went, as a device on a
+    /// version before the mark leaves it: for tests of that case.
+    #[cfg(test)]
+    pub(crate) fn forget_guarded_gone(&self, id: &str) -> Result<()> {
+        self.doc.get_map("guarded_gone").delete(id).map_err(crdt)
+    }
+
     /// Writes a note's entry, field by field, changing only what differs.
     pub fn put_note(&self, n: &ManifestNote) -> Result<()> {
         let m = self.entry("notes", &n.id)?;

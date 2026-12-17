@@ -8,7 +8,7 @@ import {
   Suspense,
   type ReactNode,
 } from "react";
-import { Alert, Button, Progress, Snackbar } from "../ui";
+import { Alert, Button, Dialog, Progress, Snackbar } from "../ui";
 import { useApi } from "../lib/context";
 import * as i18n from "../i18n";
 import { errorText } from "../lib/api";
@@ -56,7 +56,7 @@ import { TrustDialog } from "../components/TrustDialog";
 import { ChangePasswordDialog } from "../components/ChangePasswordDialog";
 import { SecurityDialog } from "../components/SecurityDialog";
 import { useIdleLock } from "../lib/idle";
-import { guardedFolderIds, isSensitiveLocked, useSensitiveGate } from "../lib/sensitive";
+import { guardedFolderIds, isSensitiveLocked, SensitiveOpenContext, useSensitiveGate } from "../lib/sensitive";
 import { SensitiveLock } from "../components/SensitiveLock";
 import { RotateKeysDialog } from "../components/RotateKeysDialog";
 import { RelinkDialog, carryNotice } from "../components/RelinkDialog";
@@ -259,6 +259,19 @@ export function WorkspaceScreen({ onLocked }: { onLocked: (idle?: boolean) => vo
     },
     [gateRefused],
   );
+  // A change to a mark or a move that Rust refused only because the drawer
+  // is closed (taking a mark off, moving out of a marked folder): the
+  // password box opens over the window, and the change is made once it
+  // opens. Named by the note or folder it is about.
+  const [asking, setAsking] = useState<{ title: string; change: () => Promise<void> } | null>(null);
+  /** Runs `change`; a closed drawer's refusal asks for the password and runs
+   * it again after, any other error is shown. */
+  const guardedChange = (title: string, change: () => Promise<void>): Promise<void> =>
+    change().catch((e: unknown) => {
+      if (!isSensitiveLocked(e)) return fail(e);
+      gateRefused();
+      setAsking({ title, change });
+    });
 
   useEffect(() => {
     if (sync?.account_closed && !relinkOffered.current) {
@@ -671,8 +684,32 @@ export function WorkspaceScreen({ onLocked }: { onLocked: (idle?: boolean) => vo
   // Worked out from the note's own mark and the folders as they stand now,
   // not from the note's `guarded`, which goes stale when a folder's mark
   // changes. Rust still decides what is read; this only chooses the screen.
-  const isGuarded = (n: NoteSummary) =>
-    n.sensitive || (n.folder_id !== null && guardedFolders.has(n.folder_id));
+  const isGuarded = useCallback(
+    (n: NoteSummary) => n.sensitive || (n.folder_id !== null && guardedFolders.has(n.folder_id)),
+    [guardedFolders],
+  );
+  // The list's rows hide a note's words by its `guarded`, from Rust; a mark
+  // made here since (on the note or a folder above it) hides them at once,
+  // before the list is read again.
+  const listed = useMemo(
+    () => notes.map((n) => (!n.guarded && isGuarded(n) ? { ...n, guarded: true } : n)),
+    [notes, isGuarded],
+  );
+  // When the drawer closes, what is open from a guarded note closes with it:
+  // the PDF reader and the look at what sync would send already hold its
+  // words. A PDF whose note is not on screen is closed too, since the window
+  // cannot tell whether that note is guarded. Only the close itself does
+  // this, so a PDF opened afterwards stays.
+  const drawerWas = useRef(gate.open);
+  useEffect(() => {
+    const shut = drawerWas.current && !gate.open;
+    drawerWas.current = gate.open;
+    if (!shut) return;
+    const known = (id: string) => notes.find((n) => n.id === id) ?? (openNote?.id === id ? openNote : null);
+    const owner = reading?.owner ? known(reading.owner) : undefined;
+    if (owner === null || (owner && isGuarded(owner))) closeReader();
+    if (peeking && isGuarded(peeking)) setPeeking(null);
+  }, [gate.open, notes, openNote, reading, peeking, isGuarded, closeReader]);
 
   const editorFor = (n: NoteSummary) =>
     isGuarded(n) && !gate.open ? (
@@ -959,6 +996,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: (idle?: boolean) => vo
   }
 
   return (
+    <SensitiveOpenContext.Provider value={gate.open}>
     <div style={{ height: "100%", display: "grid", gridTemplateColumns: "240px 300px minmax(0, 1fr)", gridTemplateRows: "minmax(0, 1fr)" }}>
       <Sidebar
         folders={folders}
@@ -973,10 +1011,14 @@ export function WorkspaceScreen({ onLocked }: { onLocked: (idle?: boolean) => vo
         }
         onFolderStyle={setStyling}
         onFolderSensitive={(f) =>
-          api.setFolderSensitive(f.id, !f.sensitive).then(async () => {
+          void guardedChange(f.name, async () => {
+            const changed = await api.setFolderSensitive(f.id, !f.sensitive);
+            // Shown at once, so the notes below hide their words before
+            // the reloads; a reload that fails is shown like the rest.
+            setFolders((all) => replaced(all, changed));
             setFolders(await api.folders());
             await loadNotes();
-          }, fail)
+          })
         }
         onImportReferences={(folder) => setReferences({ mode: "import", folder })}
         onExportReferences={(folder) => setReferences({ mode: "export", folder })}
@@ -1022,7 +1064,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: (idle?: boolean) => vo
       <>
       <NoteList
         title={title}
-        notes={notes}
+        notes={listed}
         covers={covers}
         snippets={snippets}
         byMeaning={byMeaning}
@@ -1045,19 +1087,24 @@ export function WorkspaceScreen({ onLocked }: { onLocked: (idle?: boolean) => vo
         }
         onShare={setSharing}
         onSensitive={(n) =>
-          api.setNoteSensitive(n.id, !n.sensitive).then((changed) => {
-            // The open copy takes the new mark at once, even when the note
-            // was opened from outside the list.
+          void guardedChange(n.title || t("sensitive:untitled"), async () => {
+            const changed = await api.setNoteSensitive(n.id, !n.sensitive);
+            // The open copy and the list's row take the new mark at once,
+            // even when the note was opened from outside the list.
             setOpenNote((open) => (open?.id === changed.id ? changed : open));
-            return loadNotes();
-          }, fail)
+            setNotes((list) => replaced(list, changed));
+            await loadNotes();
+          })
         }
         onMove={(n, folderId) =>
-          api.moveNote(n.id, folderId).then((moved) => {
-            // The open copy takes its new folder, so its guard follows it.
+          void guardedChange(n.title || t("sensitive:untitled"), async () => {
+            const moved = await api.moveNote(n.id, folderId);
+            // The open copy and the list's row take the new folder at once,
+            // so the guard follows it.
             setOpenNote((open) => (open?.id === moved.id ? moved : open));
-            return loadNotes();
-          }, fail)
+            setNotes((list) => replaced(list, moved));
+            await loadNotes();
+          })
         }
         onTrash={(n) =>
           api.trashNote(n.id).then(() => {
@@ -1435,8 +1482,28 @@ export function WorkspaceScreen({ onLocked }: { onLocked: (idle?: boolean) => vo
           {error}
         </Alert>
       </Snackbar>
+      <Dialog open={asking !== null} onClose={() => setAsking(null)} aria-label={t("sensitive:lock_title")}>
+        {asking && (
+          <SensitiveLock
+            title={asking.title}
+            intro={t("sensitive:change_intro")}
+            unlock={async (password) => {
+              await gate.unlock(password);
+              const { title: named, change } = asking;
+              setAsking(null);
+              await guardedChange(named, change);
+            }}
+          />
+        )}
+      </Dialog>
     </div>
+    </SensitiveOpenContext.Provider>
   );
+}
+
+/** `list` with the item of the same id as `changed` swapped for it, in place. */
+function replaced<T extends { id: string }>(list: T[], changed: T): T[] {
+  return list.map((x) => (x.id === changed.id ? changed : x));
 }
 
 /**

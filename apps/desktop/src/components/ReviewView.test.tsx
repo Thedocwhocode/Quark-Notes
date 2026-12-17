@@ -5,10 +5,11 @@
 // answered card back, an answer kept with a queue that could not be read
 // reads it again, and a failed read offers to try again until a read works.
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
 import { ReviewView, waitText } from "./ReviewView";
 import { ApiContext } from "../lib/context";
+import { SensitiveOpenContext } from "../lib/sensitive";
 import { fakeApi } from "../test/app";
 import type { Api } from "../lib/api";
 import type { ReviewCard, ReviewQueue } from "../lib/types";
@@ -209,5 +210,29 @@ describe("ReviewView", () => {
   it("shows the answers without waits when the schedule could not be worked out", async () => {
     show({ reviewQueue: vi.fn(async () => ({ ...due, due: [{ ...card, waits: [] }] })) });
     expect(await screen.findByShadowRole("button", { name: "Fácil" })).toBeTruthy();
+  });
+
+  it("drops the cards read with the sensitive drawer open as soon as it closes", async () => {
+    let answer: (q: ReviewQueue) => void = () => {};
+    const reviewQueue = vi
+      .fn<() => Promise<ReviewQueue>>()
+      .mockResolvedValueOnce(due)
+      .mockReturnValueOnce(new Promise<ReviewQueue>((r) => (answer = r)));
+    const api = fakeApi({ reviewQueue });
+    const at = (open: boolean) => (
+      <SensitiveOpenContext.Provider value={open}>
+        <ApiContext.Provider value={api}>
+          <ReviewView version={0} onOpen={vi.fn()} />
+        </ApiContext.Provider>
+      </SensitiveOpenContext.Provider>
+    );
+    const { rerender } = render(at(true));
+    expect(await screen.findByShadowText("A insulina reduziu a glicemia.")).toBeTruthy();
+    rerender(at(false));
+    // Gone before Rust answers again, which it does without the card.
+    expect(screen.queryByShadowText("A insulina reduziu a glicemia.")).toBeNull();
+    expect(reviewQueue).toHaveBeenCalledTimes(2);
+    await act(async () => answer({ due: [], due_count: 0, cards: 0, next: null }));
+    expect(screen.queryByShadowText("A insulina reduziu a glicemia.")).toBeNull();
   });
 });

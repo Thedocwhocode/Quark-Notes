@@ -18,7 +18,10 @@ Volver al [README](README.es.md).
 - **La lista no espía.** Una nota sensible aparece en la lista solo con el título y el candado, sin el comienzo del texto ni la portada.
 - **Nada se escapa por las rendijas.** Con el cajón cerrado, los enlaces de una nota sensible a otra aparecen solo por el título, sin el pasaje que los rodea; las tarjetas de repaso sacadas de sus PDF esperan a que el cajón se abra; y la nota que nace de un pasaje de su PDF, o de un mapa mental marcado, ya nace marcada.
 - **La marca llega a tus otros dispositivos.** Con la sincronización activada, la marca llega a los demás equipos; un dispositivo con una versión antigua no la borra. Si un dispositivo borra una carpeta marcada mientras otro pone una nota en ella, la nota sale de la carpeta ya marcada, en todos los dispositivos.
-- **Quitar la protección pide el cajón abierto.** Desmarcar una nota o carpeta, o mover una nota fuera de una carpeta marcada, requiere haber abierto antes las notas sensibles con la contraseña.
+- **Quitar la protección pide el cajón abierto.** Desmarcar una nota o carpeta, o mover una nota fuera de una carpeta marcada, requiere abrir las notas sensibles con la contraseña. Con el cajón cerrado, la app pide la contraseña ahí mismo y termina el cambio justo después.
+- **Cerrar el cajón cierra lo que muestra la nota.** El lector de PDF de una nota sensible y la ventana "Lo que ve el servidor" se cierran con él; sus tarjetas de repaso y pasajes de enlace salen de la pantalla al instante. Lo que escribías en una celda de tabla o en una idea del mapa mental se guarda.
+- **Cambiar de cuenta mantiene la marca.** Una nota sensible que pasa a la cuenta nueva llega ya marcada.
+- **Un límite con versiones mezcladas.** Si un dispositivo con una versión antigua borra una carpeta marcada mientras otro, que nunca recibió esa carpeta, pone una nota en ella, la nota puede salir sin la marca. Por eso, como ya pide la sincronización, actualiza todos los dispositivos a la vez.
 
 Todavía no: la búsqueda, las preguntas a la bóveda, la IA en la nube y la exportación aún no conocen las notas sensibles. Eso llega en la próxima versión.
 

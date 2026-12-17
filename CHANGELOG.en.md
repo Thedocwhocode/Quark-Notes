@@ -18,7 +18,10 @@ Back to the [README](README.en.md).
 - **The list does not peek.** A sensitive note shows in the list with its title and the lock only, without the start of its text or its cover.
 - **Nothing slips through the cracks.** With the drawer closed, a sensitive note's links to another note show by title only, without the passage around them; the review cards taken from its PDFs wait for the drawer to open; and a note made from a passage of its PDF, or from a marked mind map, is marked from the start.
 - **The mark travels to your other devices.** With sync on, the mark reaches the other computers; a device on an older version does not erase it. If one device deletes a marked folder while another puts a note in it, the note leaves the folder already marked, on every device.
-- **Taking the protection off needs the drawer open.** Unmarking a note or folder, or moving a note out of a marked folder, needs the sensitive notes opened with the password first.
+- **Taking the protection off needs the drawer open.** Unmarking a note or folder, or moving a note out of a marked folder, needs the sensitive notes opened with the password. With the drawer closed, the app asks for the password right there and finishes the change just after.
+- **Closing the drawer closes what shows the note.** A sensitive note's PDF reader and the "What the server sees" window close with it; its review cards and link passages leave the screen at once. What you were typing in a table cell or a mind map idea is kept.
+- **Switching accounts keeps the mark.** A sensitive note moved to the new account arrives there already marked.
+- **A limit with mixed versions.** If a device on an older version deletes a marked folder while another, which never received that folder, puts a note in it, the note may come out without the mark. So, as sync already asks, update every device together.
 
 Not yet: search, questions to the vault, cloud AI and export do not know about sensitive notes yet. That comes in the next version.
 

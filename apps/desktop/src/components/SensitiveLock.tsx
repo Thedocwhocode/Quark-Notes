@@ -8,8 +8,9 @@ import { errorText } from "../lib/api";
 import { PasswordField, usePasswordSubmit } from "./PasswordFields";
 
 /** Asks for the vault password to open the sensitive notes; `unlock`
- * rejects with Rust's error, shown under the box. */
-export function SensitiveLock({ title, unlock }: { title: string; unlock: (password: string) => Promise<void> }) {
+ * rejects with Rust's error, shown under the box. `intro` says why it is
+ * asked when it is not a note being opened. */
+export function SensitiveLock({ title, unlock, intro }: { title: string; unlock: (password: string) => Promise<void>; intro?: string }) {
   const { t } = useT();
   const { pw, setPw, busy, error, submit } = usePasswordSubmit(unlock);
 
@@ -24,7 +25,7 @@ export function SensitiveLock({ title, unlock }: { title: string; unlock: (passw
             </p>
           </div>
           <p className="qn-text qn-muted" style={{ fontSize: 14 }}>
-            {t("sensitive:lock_intro")}
+            {intro ?? t("sensitive:lock_intro")}
           </p>
           <PasswordField label={t("password:label")} autoComplete="current-password" autoFocus value={pw} onValue={setPw} />
           {error != null && <Alert severity="error">{errorText(error)}</Alert>}

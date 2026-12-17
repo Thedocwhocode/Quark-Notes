@@ -120,6 +120,14 @@ describe("a sensitive note in the list", () => {
     expect(screen.queryByShadowText(/trecho achado/)).toBeNull();
   });
 
+  it("never shows its excerpt, even with no passage found", () => {
+    // Without a search, the excerpt is what a row would show: a snippet in
+    // the case above hides it anyway, so this one goes without.
+    render(<NoteList {...listProps([guarded])} />);
+    expect(screen.getByShadowText("Consulta")).toBeTruthy();
+    expect(screen.queryByShadowText(/texto que não deve sair/)).toBeNull();
+  });
+
   it("draws no cover for it, since a cover can show its words", () => {
     const cover = (id: string) => ({
       note_id: id,

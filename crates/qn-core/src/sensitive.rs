@@ -23,7 +23,50 @@ use qn_crypto::{Vault, VaultHeader};
 use crate::workspace::header_since;
 use crate::{CoreError, Folder, NoteSummary, Result, Workspace};
 
+/// Store meta key: the marks the manifest held when this vault first opened
+/// with migration 24 were copied into the store.
+const MARKS_FROM_MANIFEST: &str = "sensitive_from_manifest";
+
 impl Workspace {
+    /// Copies into the store, once, the marks the manifest holds. A vault
+    /// an older version kept can already hold marks in its manifest, synced
+    /// from a newer device and left untouched by a version that did not
+    /// know them, while migration 24 starts every row unmarked: without
+    /// this, those notes would open freely here until the manifest next
+    /// changed. Only adds marks; a row the manifest leaves unmarked stays
+    /// as it is.
+    pub(crate) fn marks_from_manifest(&mut self) -> Result<()> {
+        if self.store.meta(MARKS_FROM_MANIFEST)?.is_some() {
+            return Ok(());
+        }
+        let folders = self.manifest.folders();
+        let notes = self.manifest.notes();
+        self.store.transaction(|st| {
+            let marked: std::collections::HashSet<&str> = folders
+                .iter()
+                .filter(|f| f.sensitive)
+                .map(|f| f.id.as_str())
+                .collect();
+            for mut row in st.folders()? {
+                if !row.sensitive && marked.contains(row.id.as_str()) {
+                    row.sensitive = true;
+                    st.put_folder(&row)?;
+                }
+            }
+            for n in notes.iter().filter(|n| n.sensitive) {
+                let Ok(mut row) = st.note(&n.id) else {
+                    continue;
+                };
+                if !row.sensitive {
+                    row.sensitive = true;
+                    st.put_note(&row)?;
+                }
+            }
+            Ok(())
+        })?;
+        Ok(self.store.set_meta(MARKS_FROM_MANIFEST, b"1")?)
+    }
+
     /// Marks note `id` sensitive, or takes its own mark off. A note in a
     /// marked folder stays guarded without its own mark.
     pub fn set_note_sensitive(&mut self, id: &str, on: bool) -> Result<NoteSummary> {
@@ -143,6 +186,18 @@ mod tests {
     use crate::{CoreError, NoteKind, Workspace};
 
     /// Carries every change of `from`'s manifest to `to`, as a sync does.
+    /// Two devices of one vault that both know a folder marked sensitive.
+    /// The folders on disk are returned so they live as long as the test.
+    fn two_devices_with_a_guarded_folder()
+    -> ([tempfile::TempDir; 2], Workspace, Workspace, crate::Folder) {
+        let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (mut a, mut b) = (ws(da.path()), ws(db.path()));
+        let top = a.create_folder("Pacientes", None).unwrap();
+        a.set_folder_sensitive(&top.id, true).unwrap();
+        carry(&a, &mut b);
+        ([da, db], a, b, top)
+    }
+
     fn carry(from: &Workspace, to: &mut Workspace) {
         to.manifest
             .import(&from.manifest.export_all().unwrap())
@@ -336,11 +391,7 @@ mod tests {
 
     #[test]
     fn a_note_put_in_a_guarded_folder_deleted_elsewhere_stays_guarded() {
-        let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let (mut a, mut b) = (ws(da.path()), ws(db.path()));
-        let top = a.create_folder("Pacientes", None).unwrap();
-        a.set_folder_sensitive(&top.id, true).unwrap();
-        carry(&a, &mut b);
+        let (_dirs, mut a, mut b, top) = two_devices_with_a_guarded_folder();
         // Device B, offline, puts a note and a folder in it; device A
         // deletes it meanwhile.
         let n = b.create_note(Some(&top.id), NoteKind::Doc).unwrap();
@@ -357,6 +408,47 @@ mod tests {
             assert!(w.folder_guarded(&sub.id).unwrap(), "{side}: folder opened");
             assert_eq!(w.store.note(&n.id).unwrap().folder_id, None, "{side}");
         }
+    }
+
+    #[test]
+    fn a_guarded_folder_deleted_by_an_older_version_keeps_its_notes_guarded() {
+        let (_dirs, mut a, mut b, top) = two_devices_with_a_guarded_folder();
+        let n = b.create_note(Some(&top.id), NoteKind::Doc).unwrap();
+        // Device A deletes it as a version before the mark would: without
+        // saying it was guarded.
+        a.delete_folder(&top.id).unwrap();
+        a.manifest.forget_guarded_gone(&top.id).unwrap();
+        assert!(!a.manifest.guarded_gone().contains(&top.id));
+
+        carry(&a, &mut b);
+        // B knew the folder was guarded, so its note keeps the guard.
+        assert!(b.note_guarded(&n.id).unwrap());
+        assert_eq!(b.store.note(&n.id).unwrap().folder_id, None);
+    }
+
+    #[test]
+    fn marks_kept_in_the_manifest_by_an_older_version_reach_the_store() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let f = w.create_folder("Pacientes", None).unwrap();
+        let n = w.create_note(None, NoteKind::Doc).unwrap();
+        w.set_note_sensitive(&n.id, true).unwrap();
+        w.set_folder_sensitive(&f.id, true).unwrap();
+        // As a vault an older version kept: the manifest holds the marks,
+        // the rows migration 24 added start without them.
+        let mut row = w.store.note(&n.id).unwrap();
+        row.sensitive = false;
+        w.store.put_note(&row).unwrap();
+        let mut folder = w.store.folders().unwrap().remove(0);
+        folder.sensitive = false;
+        w.store.put_folder(&folder).unwrap();
+        w.store.delete_meta(super::MARKS_FROM_MANIFEST).unwrap();
+        assert!(!w.note_guarded(&n.id).unwrap());
+        drop(w);
+
+        let w = Workspace::unlock(d.path(), PASSWORD).unwrap();
+        assert!(w.note_guarded(&n.id).unwrap());
+        assert!(w.folder_guarded(&f.id).unwrap());
     }
 
     #[test]

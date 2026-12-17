@@ -109,6 +109,28 @@ describe("useSensitiveGate", () => {
     expect(result.current.open).toBe(false);
   });
 
+  it("asks Rust again after a notice that came late, and a newer fact here wins", async () => {
+    const { result, close, api } = gate(Promise.resolve(false));
+    await waitFor(() => expect(api.onSensitiveClosed).toHaveBeenCalled());
+    await act(() => result.current.unlock("certa"));
+    // The drawer ran out and a password typed just after opened it again:
+    // the notice of the first close arrives last.
+    let answer: (open: boolean) => void = () => {};
+    vi.mocked(api.sensitiveStatus).mockReturnValueOnce(new Promise<boolean>((r) => (answer = r)));
+    act(() => close());
+    expect(result.current.open).toBe(false);
+    await act(async () => answer(true));
+    expect(result.current.open).toBe(true);
+
+    // Closed by hand while the question was on its way: Rust's older
+    // answer changes nothing.
+    vi.mocked(api.sensitiveStatus).mockReturnValueOnce(new Promise<boolean>((r) => (answer = r)));
+    act(() => close());
+    await act(() => result.current.lock());
+    await act(async () => answer(true));
+    expect(result.current.open).toBe(false);
+  });
+
   it("stops listening when the window goes", async () => {
     const { unmount, unsubscribe, api } = gate(Promise.resolve(false));
     await waitFor(() => expect(api.onSensitiveClosed).toHaveBeenCalled());

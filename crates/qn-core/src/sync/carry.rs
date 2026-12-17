@@ -91,6 +91,10 @@ struct CarriedFile {
 struct MadeHere {
     pinned: bool,
     trashed: bool,
+    /// Marked sensitive (phase 20, deliverable 8b). Kept by an earlier
+    /// version without it, it reads as unmarked and the list's mark counts.
+    #[serde(default)]
+    sensitive: bool,
 }
 
 /// What the carry still holds, for the screen.
@@ -611,23 +615,37 @@ impl Workspace {
         // Marks kept from an earlier change of keys win over the list's,
         // which may have been written before they were set.
         let inherited = self.store.meta(&made_key)?;
-        let made = match &inherited {
+        let mut made: MadeHere = match &inherited {
             Some(raw) => serde_json::from_slice(raw)?,
             None => MadeHere {
                 pinned: entry.pinned,
                 trashed: entry.trashed.is_some(),
+                sensitive: entry.sensitive,
             },
         };
-        let row = self.make_note_as(
+        made.sensitive |= entry.sensitive;
+        let mut row = self.make_note_as(
             n.id.clone(),
             key,
             entry.created,
             folder.as_deref(),
             NoteKind::parse(&n.kind),
         )?;
-        if let Err(e) = self.store.set_meta(&made_key, &serde_json::to_vec(&made)?) {
+        // The mark goes on before the note is first listed: the new
+        // account never sees it unmarked, and its text never opens freely.
+        row.sensitive = made.sensitive;
+        let kept = self
+            .store
+            .put_note(&row)
+            .map_err(CoreError::from)
+            .and_then(|()| {
+                Ok(self
+                    .store
+                    .set_meta(&made_key, &serde_json::to_vec(&made)?)?)
+            });
+        if let Err(e) = kept {
             self.drop_unlisted(&row.id);
-            return Err(e.into());
+            return Err(e);
         }
         if let Err(e) = self.mirror_note(&row.id) {
             self.drop_unlisted(&row.id);
@@ -653,6 +671,13 @@ impl Workspace {
             return Ok(());
         };
         let made: MadeHere = serde_json::from_slice(&raw)?;
+        if made.sensitive {
+            let mut row = self.store.note(id)?;
+            if !row.sensitive {
+                row.sensitive = true;
+                self.store.put_note(&row)?;
+            }
+        }
         if made.pinned {
             self.set_pinned(id, true)?;
         }
@@ -813,6 +838,29 @@ mod tests {
 
     /// What the device that changed the keys lists: the manifest a carry
     /// is decided against.
+    /// A note written on the old account (marked sensitive or not) whose
+    /// text waits on a new device to be put back: the folders on disk, the
+    /// note's id, the old account's listing and the new device.
+    fn waiting_note(
+        text: &str,
+        sensitive: bool,
+    ) -> ([tempfile::TempDir; 2], String, Manifest, Workspace) {
+        let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let mut other = vault(d1.path());
+        let id = other.create_note(None, NoteKind::Doc).unwrap().id;
+        other.set_note_text(&id, text).unwrap();
+        if sensitive {
+            other.set_note_sensitive(&id, true).unwrap();
+        }
+        let snapshot = other.peek_doc(&id, NoteDoc::snapshot).unwrap().unwrap();
+        let merged = listing_of(&other);
+        let w = vault(d2.path());
+        w.store
+            .set_meta(&format!("{CARRY_NOTE}{id}"), &snapshot)
+            .unwrap();
+        ([d1, d2], id, merged, w)
+    }
+
     fn listing_of(w: &Workspace) -> Manifest {
         Manifest::load(w.peer, Some(&w.manifest.snapshot().unwrap()), &[]).unwrap()
     }
@@ -925,20 +973,12 @@ mod tests {
     /// puts it in the trash, here and in the manifest.
     #[test]
     fn a_mark_from_an_earlier_change_survives_a_failed_try() {
-        let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let mut other = vault(d1.path());
-        let id = other.create_note(None, NoteKind::Doc).unwrap().id;
-        other.set_note_text(&id, "# Na lixeira").unwrap();
-        let snapshot = other.peek_doc(&id, NoteDoc::snapshot).unwrap().unwrap();
-        let merged = listing_of(&other);
-        let mut w = vault(d2.path());
-        w.store
-            .set_meta(&format!("{CARRY_NOTE}{id}"), &snapshot)
-            .unwrap();
+        let (_dirs, id, merged, mut w) = waiting_note("# Na lixeira", false);
         let made_key = format!("{CARRY_MADE}{id}");
         let made = MadeHere {
             pinned: false,
             trashed: true,
+            sensitive: false,
         };
         w.store
             .set_meta(&made_key, &serde_json::to_vec(&made).unwrap())
@@ -965,6 +1005,23 @@ mod tests {
             "in the trash for the others too"
         );
         assert_eq!(w.read_note(&id).unwrap().body, "# Na lixeira");
+    }
+
+    /// A note marked sensitive on the old account comes back marked
+    /// (phase 20, deliverable 8b): the new account never lists it free,
+    /// here or for the other devices, and its text stays behind the drawer.
+    #[test]
+    fn a_carried_note_keeps_its_sensitive_mark() {
+        let (_dirs, id, merged, mut w) = waiting_note("# Prontuário", true);
+        let n = CarriedNote {
+            id: id.clone(),
+            kind: NoteKind::Doc.as_str().into(),
+            received: false,
+        };
+        assert!(w.carry_note(&n, &merged, &HashSet::new()).unwrap());
+        assert!(w.store.note(&id).unwrap().sensitive, "marked here");
+        assert!(listed(&w, &id).sensitive, "marked for the others too");
+        assert!(w.note_guarded(&id).unwrap());
     }
 
     /// A change of keys made on this device before a joining of new keys
@@ -1020,6 +1077,7 @@ mod tests {
         let made = MadeHere {
             pinned: false,
             trashed: true,
+            sensitive: false,
         };
         w.store
             .set_meta(&key, &serde_json::to_vec(&made).unwrap())

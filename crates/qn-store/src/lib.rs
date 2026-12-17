@@ -795,8 +795,12 @@ impl Store {
 
     /// The note with this id, trashed or not; `NotFound` when there is none.
     pub fn note(&self, id: &str) -> Result<NoteRow> {
+        // Kept prepared: backlinks, mentions and search read notes one by
+        // one in a loop, and the guard's folder query is costly to parse
+        // each time (phase 20, deliverable 8b).
         self.conn
-            .query_row(&format!("{NOTE_SELECT} WHERE id = ?1"), [id], note_from_row)
+            .prepare_cached(&format!("{NOTE_SELECT} WHERE id = ?1"))?
+            .query_row([id], note_from_row)
             .optional()?
             .ok_or_else(|| StoreError::NotFound(id.to_owned()))
     }

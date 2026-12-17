@@ -38,11 +38,20 @@ pub(crate) struct SensitiveGate {
     /// The last time the person did something while it was open; none
     /// while it is closed.
     last: Option<IdleClock>,
+    /// Counts the closes: a password checked before one of them opens
+    /// nothing after it.
+    closes: u64,
     /// Told after it closed by itself.
     notifier: Option<SensitiveNotifier>,
 }
 
 impl SensitiveGate {
+    /// Closes it, and makes stale every password check still under way.
+    fn close(&mut self) {
+        self.last = None;
+        self.closes = self.closes.wrapping_add(1);
+    }
+
     /// Open at the moment `at`: opened and not yet run out.
     fn open_at(&self, at: IdleClock) -> bool {
         self.last
@@ -72,15 +81,27 @@ impl Backend {
     /// Opens the guarded notes with the vault's password. A wrong one
     /// counts toward the same wait as at the door, and opens nothing. The
     /// key is derived with the vault let go, so other commands go on; the
-    /// drawer then opens only if the same vault is still the one open.
+    /// drawer then opens only if the same vault is still the one open and
+    /// nothing closed the drawer meanwhile (the person's hand, the vault
+    /// closing, even if the same vault opened again).
     pub fn sensitive_unlock(&self, password: &str) -> CmdResult<()> {
-        let ask = self.with(|ws| Ok(ws.password_ask()))?;
+        self.sensitive_unlock_then(password, || ())
+    }
+
+    /// [`Backend::sensitive_unlock`], running `meanwhile` after the
+    /// password is checked and before the drawer opens: where tests put
+    /// what can happen while the key is being derived.
+    #[doc(hidden)]
+    pub fn sensitive_unlock_then(&self, password: &str, meanwhile: impl FnOnce()) -> CmdResult<()> {
+        let (ask, closes) = self.with(|ws| Ok((ws.password_ask(), self.gate().closes)))?;
         ask.confirm(password).map_err(user_error)?;
+        meanwhile();
         self.with(|ws| {
-            if !ask.is_for(ws) {
+            let mut g = self.gate();
+            if !ask.is_for(ws) || g.closes != closes {
                 return Err(qn_core::CoreError::StaleVault);
             }
-            self.gate().last = Some(IdleClock::now());
+            g.last = Some(IdleClock::now());
             Ok(())
         })
     }
@@ -92,7 +113,7 @@ impl Backend {
 
     /// Closes the guarded notes now, by the person's hand.
     pub fn sensitive_lock(&self) {
-        self.gate().last = None;
+        self.gate().close();
     }
 
     /// The person did something in the window at `at`: an open drawer
@@ -110,15 +131,23 @@ impl Backend {
     pub fn sensitive_expire_at(&self, at: IdleClock) -> bool {
         let mut g = self.gate();
         if g.last.is_some() && !g.open_at(at) {
-            g.last = None;
+            g.close();
             return true;
         }
         false
     }
 
-    /// Tells the window the guarded notes closed by themselves.
+    /// Tells the window the guarded notes closed by themselves, unless a
+    /// password opened them again since: a late notice would hide notes
+    /// the person just opened.
     pub(crate) fn sensitive_tell(&self) {
-        let notify = self.gate().notifier.clone();
+        let notify = {
+            let g = self.gate();
+            if g.last.is_some() {
+                return;
+            }
+            g.notifier.clone()
+        };
         if let Some(notify) = notify {
             notify();
         }
@@ -127,7 +156,7 @@ impl Backend {
     /// Closes the drawer as the vault closes: a vault opened again starts
     /// with the guarded notes closed.
     pub(crate) fn sensitive_closed(&self) {
-        self.gate().last = None;
+        self.gate().close();
     }
 
     /// Lets a guarded thing through at `at` only while the drawer is open,
@@ -212,28 +241,6 @@ impl Backend {
         for r in found.notes.iter_mut().filter(|r| r.note.guarded) {
             r.snippets.clear();
         }
-    }
-
-    /// Leaves out of a review queue, while the drawer is closed, the cards
-    /// marked in the files of guarded notes: a card shows its passage.
-    /// The count of cards due drops by as many.
-    pub(crate) fn hide_guarded_cards(
-        &self,
-        ws: &Workspace,
-        queue: &mut qn_core::ReviewQueue,
-    ) -> qn_core::Result<()> {
-        if self.sensitive_open() {
-            return Ok(());
-        }
-        let listed = std::mem::take(&mut queue.due);
-        let before = listed.len();
-        for card in listed {
-            if !ws.note_guarded(&card.owner)? {
-                queue.due.push(card);
-            }
-        }
-        queue.due_count = queue.due_count.saturating_sub(before - queue.due.len());
-        Ok(())
     }
 
     /// Marks note `id` sensitive, or takes its own mark off; taking a mark
