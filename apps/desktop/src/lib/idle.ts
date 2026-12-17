@@ -44,17 +44,18 @@ export function useIdleLock(api: Api, onClosed: () => void): void {
     let gone = false;
     let followed = false;
     let retry: ReturnType<typeof setInterval> | null = null;
+    const stopRetry = () => {
+      if (retry !== null) clearInterval(retry);
+      retry = null;
+    };
     // Follows Rust to the unlock screen once, whichever way the close is learned.
     const follow = () => {
       if (gone || followed) return;
       followed = true;
+      stopRetry();
       // Work started before the close drops its result, as after a lock by hand.
       vaultLocks.mark();
       closed.current();
-    };
-    const stopRetry = () => {
-      if (retry !== null) clearInterval(retry);
-      retry = null;
     };
     // Listens for Rust's notice of the close; true once listening.
     // A second listener that comes through (a retry overlapping a slow one)
@@ -75,24 +76,35 @@ export function useIdleLock(api: Api, onClosed: () => void): void {
         },
       );
     };
-    void listen().then((ok) => {
-      if (ok || gone) return;
-      // Without the notice the window would stay on the open vault after Rust
-      // closed it. Until listening works, ask Rust now and then whether the
-      // vault is still open, and try listening again.
+    // Asks Rust whether the vault is still open, and follows it if not. A
+    // close that came before the listener was in place sent its notice to
+    // nobody, so only an answer read after listening began can end the
+    // asking: `listening` says whether it began before this question.
+    const ask = (listening: boolean) =>
+      api.vaultStatus().then(
+        (status) => {
+          if (status !== "unlocked") follow();
+          else if (listening) stopRetry();
+          return true;
+        },
+        () => false,
+      );
+    // Until a listener is in place and Rust has said, after that, that the
+    // vault is open, ask now and then and try listening again.
+    const startRetry = () => {
+      if (gone || followed || retry !== null) return;
       retry = setInterval(() => {
-        if (followed) return stopRetry();
-        api.vaultStatus().then(
-          (status) => {
-            if (status !== "unlocked") follow();
-          },
-          () => {},
-        );
-        if (asking) return;
-        void listen().then((now) => {
-          if (now) stopRetry();
-        });
+        const listening = off !== null;
+        if (!listening && !asking) void listen();
+        void ask(listening);
       }, RETRY_MS);
+    };
+    void listen().then((ok) => {
+      if (gone) return;
+      if (!ok) return startRetry();
+      void ask(true).then((answered) => {
+        if (!answered) startRetry();
+      });
     });
     return () => {
       gone = true;
