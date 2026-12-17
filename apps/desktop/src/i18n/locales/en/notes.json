@@ -30,5 +30,8 @@
   "to_trash": "Move to trash",
   "restore": "Restore",
   "purge": "Delete forever",
-  "no_folder": "No folder"
+  "no_folder": "No folder",
+  "sensitive": "Sensitive note",
+  "mark_sensitive": "Mark as sensitive",
+  "unmark_sensitive": "Unmark as sensitive"
 }

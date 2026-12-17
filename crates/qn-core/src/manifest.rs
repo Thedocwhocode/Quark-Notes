@@ -31,6 +31,10 @@ pub struct ManifestFolder {
     pub icon: Option<String>,
     /// A palette name or `#rrggbb`.
     pub color: Option<String>,
+    /// Marked sensitive: the notes in it, at any depth, open only after the
+    /// password is asked again (phase 20, deliverable 8b). A version that
+    /// does not know the mark leaves it as it is when it writes the folder.
+    pub sensitive: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,6 +46,9 @@ pub struct ManifestNote {
     pub kind: String,
     pub folder: Option<String>,
     pub pinned: bool,
+    /// Marked sensitive (phase 20, deliverable 8b); kept, like the folder's
+    /// mark, by a version that does not know it.
+    pub sensitive: bool,
     pub trashed: Option<i64>,
     pub created: i64,
     /// The note key wrapped under the Master Key (JSON), latest version.
@@ -398,7 +405,8 @@ impl Manifest {
         set(&m, "parent", opt_str(&f.parent))?;
         set(&m, "sort", LoroValue::from(f.sort))?;
         set(&m, "icon", opt_str(&f.icon))?;
-        set(&m, "color", opt_str(&f.color))
+        set(&m, "color", opt_str(&f.color))?;
+        set(&m, "sensitive", LoroValue::from(f.sensitive))
     }
 
     /// Removes a folder's entry, if there is one.
@@ -410,12 +418,38 @@ impl Manifest {
         Ok(())
     }
 
+    /// Records that folder `id` was guarded (marked, or in a marked folder)
+    /// when it was deleted. A note or folder another device put in it
+    /// meanwhile arrives with a folder no one has; it takes the mark from
+    /// this, instead of landing at the top level open (see
+    /// `Workspace::project_manifest`). Never taken back: ids are not reused.
+    pub fn mark_guarded_gone(&self, id: &str) -> Result<()> {
+        set(&self.doc.get_map("guarded_gone"), id, LoroValue::from(true))
+    }
+
+    /// The deleted folders that were guarded when they went.
+    pub fn guarded_gone(&self) -> std::collections::HashSet<String> {
+        self.doc
+            .get_map("guarded_gone")
+            .keys()
+            .map(|k| k.to_string())
+            .collect()
+    }
+
+    /// Forgets that folder `id` was guarded when it went, as a device on a
+    /// version before the mark leaves it: for tests of that case.
+    #[cfg(test)]
+    pub(crate) fn forget_guarded_gone(&self, id: &str) -> Result<()> {
+        self.doc.get_map("guarded_gone").delete(id).map_err(crdt)
+    }
+
     /// Writes a note's entry, field by field, changing only what differs.
     pub fn put_note(&self, n: &ManifestNote) -> Result<()> {
         let m = self.entry("notes", &n.id)?;
         set(&m, "kind", LoroValue::from(n.kind.as_str()))?;
         set(&m, "folder", opt_str(&n.folder))?;
         set(&m, "pinned", LoroValue::from(n.pinned))?;
+        set(&m, "sensitive", LoroValue::from(n.sensitive))?;
         set(&m, "trashed", opt_i64(n.trashed))?;
         set(&m, "created", LoroValue::from(n.created))?;
         set(&m, "key", LoroValue::from(n.key.as_str()))?;
@@ -551,6 +585,7 @@ impl Manifest {
                     sort: field_i64(&f, "sort").unwrap_or(0),
                     icon: field_str(&f, "icon"),
                     color: field_str(&f, "color"),
+                    sensitive: field_bool(&f, "sensitive"),
                     id,
                 })
             })
@@ -567,6 +602,7 @@ impl Manifest {
                     kind: field_str(&f, "kind")?,
                     folder: field_str(&f, "folder"),
                     pinned: field_bool(&f, "pinned"),
+                    sensitive: field_bool(&f, "sensitive"),
                     trashed: field_i64(&f, "trashed"),
                     created: field_i64(&f, "created").unwrap_or(0),
                     key: field_str(&f, "key")?,
@@ -977,6 +1013,7 @@ mod tests {
             sort: 0,
             icon: None,
             color: None,
+            sensitive: false,
         }
     }
 
@@ -1010,12 +1047,60 @@ mod tests {
         assert_eq!(got.color.as_deref(), Some("teal"));
     }
 
+    #[test]
+    fn a_version_that_does_not_know_the_sensitive_mark_keeps_it() {
+        // Phase 20, deliverable 8b: a note or folder marked sensitive stays
+        // marked when a version from before the mark writes its entry.
+        let m = Manifest::load(1, None, &[]).unwrap();
+        let mut f = folder("a", None);
+        f.sensitive = true;
+        let n = ManifestNote {
+            sensitive: true,
+            ..note("n")
+        };
+        m.change(|m| {
+            m.put_folder(&f)?;
+            m.put_note(&n)
+        })
+        .unwrap();
+        let older = Manifest::load(2, Some(&m.snapshot().unwrap()), &[]).unwrap();
+        let up = older
+            .change(|o| {
+                let folders = o.doc.get_map("folders");
+                let fm = folders.ensure_mergeable_map("a").map_err(crdt)?;
+                set(&fm, "name", LoroValue::from("Renomeada"))?;
+                let notes = o.doc.get_map("notes");
+                let nm = notes.ensure_mergeable_map("n").map_err(crdt)?;
+                set(&nm, "pinned", LoroValue::from(true))?;
+                set(&nm, "folder", LoroValue::from("a"))
+            })
+            .unwrap()
+            .unwrap();
+        m.import(&up).unwrap();
+        assert!(m.folders()[0].sensitive);
+        let got = &m.notes()[0];
+        assert!(got.sensitive && got.pinned);
+
+        // An entry written before the mark existed has no field: unmarked.
+        let bare = Manifest::load(3, None, &[]).unwrap();
+        bare.change(|o| {
+            let notes = o.doc.get_map("notes");
+            let nm = notes.ensure_mergeable_map("old").map_err(crdt)?;
+            set(&nm, "kind", LoroValue::from("doc"))?;
+            set(&nm, "created", LoroValue::from(1))?;
+            set(&nm, "key", LoroValue::from("{}"))
+        })
+        .unwrap();
+        assert!(bare.notes().iter().all(|x| !x.sensitive));
+    }
+
     fn note(id: &str) -> ManifestNote {
         ManifestNote {
             id: id.into(),
             kind: "doc".into(),
             folder: None,
             pinned: false,
+            sensitive: false,
             trashed: None,
             created: 1,
             key: "{}".into(),

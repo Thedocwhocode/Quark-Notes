@@ -38,10 +38,10 @@ const note: NoteSummary = {
   pinned: false,
   updated_at: 1,
   created_at: 1,
-  trashed: false,
+  trashed: false, sensitive: false, guarded: false,
 };
 const made: NoteSummary = { ...note, id: "n2", title: "Agenda" };
-const folderB: Folder = { id: "fb", parent_id: null, name: "Pasta B", sort: 0, icon: null, color: null };
+const folderB: Folder = { id: "fb", parent_id: null, name: "Pasta B", sort: 0, icon: null, color: null, sensitive: false };
 const inB: NoteSummary = { ...note, id: "nb", title: "Nota da pasta B", folder_id: "fb" };
 
 /** The calls every unlocked vault here answers the same way. */
@@ -399,7 +399,7 @@ describe("the library view in the workspace", () => {
       folders: () => Promise.resolve([folderB, folderC]),
       libraryList,
       readNote,
-      trashed: () => Promise.resolve([]),
+      trashed: () => Promise.resolve([]), sensitive: false, guarded: false,
     } as Partial<Api>);
     return { api, libraryList, readNote };
   }
@@ -949,5 +949,255 @@ describe("a meeting's minutes", () => {
     await act(async () => answer());
     await waitFor(() => expect(readNote).toHaveBeenCalledWith(target));
     expect(readNote).not.toHaveBeenCalledWith("n2");
+  });
+});
+
+describe("a sensitive note in the workspace", () => {
+  const secret: NoteSummary = { ...note, id: "ns", title: "Prontuário", sensitive: true, guarded: true };
+
+  function guardedVault() {
+    const readNote = vi.fn(() => Promise.resolve({ note: secret, body: "Consulta em março", version: "v0" }));
+    const sensitiveUnlock = vi.fn((pw: string) => (pw === "certa" ? Promise.resolve() : Promise.reject({ code: "wrong_password" })));
+    const sensitiveLock = vi.fn(() => Promise.resolve());
+    const api = fakeApi({
+      ...unlocked,
+      notes: () => Promise.resolve([secret]),
+      readNote,
+      sensitiveStatus: () => Promise.resolve(false),
+      onSensitiveClosed: () => Promise.resolve(() => undefined),
+      sensitiveUnlock,
+      sensitiveLock,
+    });
+    return { api, readNote, sensitiveUnlock, sensitiveLock };
+  }
+
+  /** Types the vault password in the drawer's form and presses "Abrir". */
+  async function openDrawer(form: HTMLElement) {
+    const [pw] = await within(form).findAllByShadowLabelText(/senha/i, { selector: "input" });
+    fireEvent.input(pw, { target: { value: "certa" } });
+    fireEvent.click(within(form).getByShadowRole("button", { name: "Abrir" }));
+  }
+
+  it("asks for the password in place of the note, reads it only once open, and closes by hand", async () => {
+    const { api, readNote, sensitiveUnlock, sensitiveLock } = guardedVault();
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("Prontuário"));
+    const form = await screen.findByShadowRole("form", { name: "Abrir nota sensível" });
+    expect(readNote).not.toHaveBeenCalled();
+
+    await openDrawer(form);
+    await waitFor(() => expect(sensitiveUnlock).toHaveBeenCalledWith("certa"));
+    await waitFor(() => expect(readNote).toHaveBeenCalledWith("ns"));
+
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Fechar agora" }));
+    await waitFor(() => expect(sensitiveLock).toHaveBeenCalled());
+    expect(await screen.findByShadowRole("form", { name: "Abrir nota sensível" })).toBeTruthy();
+  });
+
+  /** The guarded vault with "Desmarcar como sensível" pressed on its note
+   * while the drawer is closed: Rust refuses until `opened()` is called,
+   * which the drawer's password answer does once `unlocked` settles. */
+  async function askedToTakeTheMarkOff(unlocked: () => Promise<void> = () => Promise.resolve()) {
+    const { api: base } = guardedVault();
+    const plain = { ...secret, sensitive: false, guarded: false };
+    let open = false;
+    const setNoteSensitive = vi.fn(() => (open ? Promise.resolve(plain) : Promise.reject({ code: "sensitive_locked" })));
+    const api = fakeApi({
+      ...base,
+      sensitiveUnlock: vi.fn(() =>
+        unlocked().then(() => {
+          open = true;
+        }),
+      ),
+      setNoteSensitive,
+    });
+    render(<App api={api} />);
+    fireEvent.contextMenu((await screen.findAllByShadowText("Prontuário"))[0]);
+    fireEvent.click(await screen.findByShadowText("Desmarcar como sensível"));
+    const form = await screen.findByShadowRole("form", { name: "Abrir nota sensível" });
+    return { setNoteSensitive, form };
+  }
+
+  it("asks for the password to take a mark off while the drawer is closed, then takes it off", async () => {
+    const { setNoteSensitive, form } = await askedToTakeTheMarkOff();
+    expect(within(form).getByShadowText(/pede a senha do cofre/)).toBeTruthy();
+    await openDrawer(form);
+    await waitFor(() => expect(setNoteSensitive).toHaveBeenCalledTimes(2));
+    expect(setNoteSensitive).toHaveBeenLastCalledWith("ns", false);
+    await waitFor(() => expect(screen.queryByShadowRole("form", { name: "Abrir nota sensível" })).toBeNull());
+  });
+
+  it("leaves the mark on when the password box is closed while the password is checked", async () => {
+    let checked: () => void = () => {};
+    const { setNoteSensitive, form } = await askedToTakeTheMarkOff(() => new Promise<void>((ok) => (checked = ok)));
+    await openDrawer(form);
+    // Escape on the box before the password's answer comes back.
+    const box = [...document.querySelectorAll("md-dialog")].find((d) => d.contains(form))!;
+    act(() => {
+      box.shadowRoot!.querySelector("dialog")!.dispatchEvent(new Event("cancel", { cancelable: true }));
+    });
+    await act(async () => checked());
+    await waitFor(() => expect(screen.queryByShadowRole("form", { name: "Abrir nota sensível" })).toBeNull());
+    expect(setNoteSensitive).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps an open note guarded after its marked folder is deleted while another folder is shown", async () => {
+    const folderA: Folder = { ...folderB, id: "fa", name: "Pasta A", sensitive: true };
+    const inA: NoteSummary = { ...note, id: "na", title: "Nota da pasta A", folder_id: "fa", guarded: true };
+    let drawer = false;
+    let folders = [folderA, folderB];
+    let closed: () => void = () => {};
+    const api = fakeApi({
+      ...unlocked,
+      notes: (folder: string | null) => Promise.resolve(folder === "fb" ? [inB] : [inA]),
+      folders: () => Promise.resolve(folders),
+      readNote: () => Promise.resolve({ note: inA, body: "Consulta em março", version: "v0" }),
+      sensitiveStatus: () => Promise.resolve(drawer),
+      sensitiveUnlock: () => {
+        drawer = true;
+        return Promise.resolve();
+      },
+      onSensitiveClosed: (cb: () => void) => {
+        closed = cb;
+        return Promise.resolve(() => undefined);
+      },
+      deleteFolder: () => {
+        folders = [folderB];
+        return Promise.resolve();
+      },
+      // Rust moved it to the top level with the folder's guard as its own mark.
+      noteLinkTitles: () => Promise.resolve([{ ...inA, folder_id: null, sensitive: true }]),
+    } as Partial<Api>);
+    render(<App api={api} />);
+    fireEvent.click((await screen.findAllByShadowText("Pasta A"))[0]);
+    fireEvent.click(await screen.findByShadowText("Nota da pasta A"));
+    await openDrawer(await screen.findByShadowRole("form", { name: "Abrir nota sensível" }));
+    expect(await screen.findByShadowRole("button", { name: "Fechar agora" })).toBeTruthy();
+    // Another folder is shown; the note stays open beside it, off its list.
+    fireEvent.click((await screen.findAllByShadowText("Pasta B"))[0]);
+    expect(await screen.findByShadowText("Nota da pasta B")).toBeTruthy();
+    fireEvent.contextMenu((await screen.findAllByShadowText("Pasta A"))[0]);
+    fireEvent.click(await screen.findByShadowText("Apagar pasta"));
+    const dialog = await findDialog();
+    fireEvent.click(await within(dialog).findByShadowRole("button", { name: "Apagar pasta" }));
+    await waitFor(() => expect(screen.queryAllByShadowText("Pasta A")).toHaveLength(0));
+    // The drawer runs out: the note's text goes with it.
+    drawer = false;
+    act(() => closed());
+    expect(await screen.findByShadowRole("form", { name: "Abrir nota sensível" })).toBeTruthy();
+  });
+
+  it("hides a note's words as soon as its folder is marked, before the list is read again", async () => {
+    const words = { ...inB, excerpt: "palavras da nota" };
+    let reads = 0;
+    const api = fakeApi({
+      ...unlocked,
+      // The list is read again after the mark only when the test lets it.
+      notes: () => (reads++ === 0 ? Promise.resolve([words]) : new Promise<NoteSummary[]>(() => {})),
+      folders: vi
+        .fn<() => Promise<Folder[]>>()
+        .mockResolvedValueOnce([folderB])
+        .mockReturnValue(new Promise<Folder[]>(() => {})),
+      setFolderSensitive: vi.fn(() => Promise.resolve({ ...folderB, sensitive: true })),
+      sensitiveStatus: () => Promise.resolve(false),
+      onSensitiveClosed: () => Promise.resolve(() => undefined),
+    });
+    render(<App api={api} />);
+    expect(await screen.findByShadowText("palavras da nota")).toBeTruthy();
+    fireEvent.contextMenu((await screen.findAllByShadowText("Pasta B"))[0]);
+    fireEvent.click(await screen.findByShadowText("Marcar como sensível"));
+    await waitFor(() => expect(screen.queryByShadowText("palavras da nota")).toBeNull());
+    expect(screen.getByShadowRole("img", { name: "Nota sensível" })).toBeTruthy();
+  });
+
+  /** The drawer's closing notice, sent from Rust when the test calls the
+   * second item: the first goes into the fake API. */
+  function closingNotice(): [Pick<Api, "onSensitiveClosed">, () => void] {
+    let closed: () => void = () => {};
+    const hook = {
+      onSensitiveClosed: (cb: () => void) => {
+        closed = cb;
+        return Promise.resolve(() => undefined);
+      },
+    };
+    return [hook, () => act(() => closed())];
+  }
+
+  /** The words "O que o servidor vê" shows for the note, loaded from Rust. */
+  const LOOK_WORDS = "Palavras carregadas na prévia";
+
+  /** Rust's answer for "O que o servidor vê" on note `ns`: the note's words, nothing sealed. */
+  const lookAnswer = vi.fn(() =>
+    Promise.resolve({
+      note_id: "ns",
+      title: "Prontuário",
+      body: LOOK_WORDS,
+      doc: "ab".repeat(16),
+      account: "cd".repeat(16),
+      held: null,
+      sealed: null,
+      checks: null,
+      sync_on: false,
+      cloud_on: false,
+    }),
+  );
+
+  /** Opens "O que o servidor vê" on the open note and waits for the note's words in it. */
+  async function openLook() {
+    fireEvent.click(await screen.findByShadowRole("button", { name: "O que o servidor vê" }));
+    expect(await findDialog("O que o servidor vê desta nota")).toBeTruthy();
+    expect(await screen.findByShadowText(LOOK_WORDS)).toBeTruthy();
+  }
+
+  /** Waits until "O que o servidor vê" is no longer open and its words are gone. */
+  async function lookGone() {
+    await waitFor(() =>
+      expect([...document.querySelectorAll("md-dialog[open]")].some((d) => d.textContent?.includes("servidor vê desta nota"))).toBe(false),
+    );
+    expect(screen.queryByShadowText(LOOK_WORDS)).toBeNull();
+  }
+
+  it("closes the look at what the server sees when its note was marked after it opened", async () => {
+    const plain = { ...secret, sensitive: false, guarded: false };
+    let listed = plain;
+    const setNoteSensitive = vi.fn(() => {
+      listed = { ...plain, sensitive: true, guarded: true };
+      return Promise.resolve(listed);
+    });
+    let drawer = true;
+    const [notice, shut] = closingNotice();
+    const api = fakeApi({
+      ...unlocked,
+      ...notice,
+      notes: () => Promise.resolve([listed]),
+      readNote: () => Promise.resolve({ note: plain, body: "Consulta em março", version: "v0" }),
+      notePlayground: lookAnswer,
+      setNoteSensitive,
+      sensitiveStatus: () => Promise.resolve(drawer),
+    });
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("Prontuário"));
+    await openLook();
+    // The look was opened on the unmarked note; the mark comes after.
+    fireEvent.contextMenu((await screen.findAllByShadowText("Prontuário"))[0]);
+    fireEvent.click(await screen.findByShadowText("Marcar como sensível"));
+    await waitFor(() => expect(setNoteSensitive).toHaveBeenCalledWith("ns", true));
+    expect(await screen.findByShadowRole("img", { name: "Nota sensível" })).toBeTruthy();
+    drawer = false;
+    shut();
+    await lookGone();
+  });
+
+  it("closes the look at what the server sees when the drawer closes by itself", async () => {
+    const { api: base } = guardedVault();
+    const [notice, shut] = closingNotice();
+    const api = fakeApi({ ...base, ...notice, notePlayground: lookAnswer });
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("Prontuário"));
+    await openDrawer(await screen.findByShadowRole("form", { name: "Abrir nota sensível" }));
+    await openLook();
+    expect(lookAnswer).toHaveBeenCalledWith("ns");
+    shut();
+    await lookGone();
   });
 });

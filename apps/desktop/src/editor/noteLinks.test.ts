@@ -15,14 +15,13 @@ import {
   redrawLinks,
   type NoteLinkDeps,
 } from "./noteLinks";
+import { listedNote } from "../test/noteList";
 
 const A = "0b8f2c1e-5d4a-4f3b-9c2d-7e6a5b4c3d2e";
 const B = "1c9e3d2f-6e5b-4a4c-8d3e-8f7b6c5d4e3f";
 const SELF = "2d0f4e3a-7f6c-4b5d-9e4f-9a8c7d6e5f4a";
 
-function summary(id: string, title: string): NoteSummary {
-  return { id, folder_id: null, kind: "doc", title, excerpt: "", pinned: false, created_at: 0, updated_at: 0, trashed: false };
-}
+const summary = listedNote;
 
 /** A title as the vault compares it for `[[` (lowercase, spaces collapsed). */
 const key = (title: string) => title.trim().replace(/\s+/g, " ").toLowerCase();

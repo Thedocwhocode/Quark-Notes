@@ -1,0 +1,10 @@
+{
+  "lock_title": "Abrir nota sensível",
+  "untitled": "Sem título",
+  "lock_intro": "Esta nota é sensível. Digite a senha do cofre para abrir as notas sensíveis por alguns minutos de uso.",
+  "change_intro": "Tirar a marca de sensível, ou levar uma nota para fora de uma pasta sensível, pede a senha do cofre. As notas sensíveis ficam abertas por alguns minutos de uso.",
+  "open": "Abrir",
+  "opening": "Abrindo…",
+  "open_notice": "Nota sensível: aberta com a senha. Fecha sozinha depois de alguns minutos sem uso.",
+  "close_now": "Fechar agora"
+}

@@ -34,5 +34,8 @@
   "review": "Review",
   "graph": "Graph",
   "meeting": "Meeting",
-  "security": "Security"
+  "security": "Security",
+  "sensitive": "Sensitive folder",
+  "mark_sensitive": "Mark as sensitive",
+  "unmark_sensitive": "Unmark as sensitive"
 }

@@ -64,7 +64,7 @@ const note: NoteSummary = {
   pinned: false,
   updated_at: 1,
   created_at: 1,
-  trashed: false,
+  trashed: false, sensitive: false, guarded: false,
 };
 
 /** An unlocked vault whose sync events the test can push. */

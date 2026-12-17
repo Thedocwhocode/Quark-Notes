@@ -4,6 +4,7 @@ import { screen, within } from "shadow-dom-testing-library";
 import { NoteBacklinks } from "./NoteBacklinks";
 import { fakeApi } from "../test/app";
 import { ApiContext } from "../lib/context";
+import { SensitiveOpenContext } from "../lib/sensitive";
 import type { Api } from "../lib/api";
 import type { NoteSummary, Referrer, Referrers, Related } from "../lib/types";
 
@@ -17,7 +18,7 @@ const note = (id: string, title: string): NoteSummary => ({
   pinned: false,
   created_at: 0,
   updated_at: 0,
-  trashed: false,
+  trashed: false, sensitive: false, guarded: false,
 });
 
 /** A note that names the open one once, in a passage around `mark`. */
@@ -81,6 +82,31 @@ describe("note references panel", () => {
     expect(screen.queryByShadowRole("button", { name: /Virar link/ })).toBeNull();
     fireEvent.click(screen.getByShadowRole("button", { name: "Abrir a nota \"Glicólise\"" }));
     expect(onOpenNote).toHaveBeenCalledWith("a");
+  });
+
+  it("drops the passages read with the sensitive drawer open as soon as it closes", async () => {
+    const passage = found([referrer("s", "Prontuário", "Ver ", "Alvo", " na consulta.")]);
+    let answer: (r: Referrers) => void = () => {};
+    const noteReferences = vi
+      .fn<() => Promise<Referrers>>()
+      // Read on show, and again as the panel opens.
+      .mockResolvedValueOnce(passage)
+      .mockResolvedValueOnce(passage)
+      .mockReturnValueOnce(new Promise<Referrers>((r) => (answer = r)));
+    const api = fakeApi({ noteRelated: vi.fn(() => Promise.resolve(null)), noteReferences, noteMentions: vi.fn(() => Promise.resolve(found([]))) });
+    const at = (open: boolean) => (
+      <SensitiveOpenContext.Provider value={open}>{panel(api, vi.fn())}</SensitiveOpenContext.Provider>
+    );
+    const { rerender } = render(at(true));
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Mostrar as referências" }));
+    expect(await screen.findByShadowText("Alvo")).toBeTruthy();
+    rerender(at(false));
+    // Gone before Rust answers again, which it does without the passage.
+    expect(screen.queryByShadowText(" na consulta.")).toBeNull();
+    expect(screen.queryByShadowText("Prontuário")).toBeNull();
+    await waitFor(() => expect(noteReferences).toHaveBeenCalledTimes(3));
+    await act(async () => answer(found([])));
+    expect(screen.queryByShadowText("Prontuário")).toBeNull();
   });
 
   it("turns a mention into a link and reads the lists again", async () => {

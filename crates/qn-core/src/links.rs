@@ -513,6 +513,8 @@ pub(crate) mod tests {
             updated_at: i as i64,
             trashed_at: None,
             key_version: 1,
+            sensitive: false,
+            guarded: false,
         }
     }
 

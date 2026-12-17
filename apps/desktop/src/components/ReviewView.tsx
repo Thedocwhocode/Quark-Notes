@@ -17,6 +17,7 @@ import { ReviewWeightsPanel } from "./ReviewWeightsPanel";
 import { errorText } from "../lib/api";
 import { useApi } from "../lib/context";
 import { useAlive } from "../lib/alive";
+import { useSensitiveOpen } from "../lib/sensitive";
 import type { ReviewCard, ReviewGrade, ReviewQueue } from "../lib/types";
 
 /** The four answers, from forgot to effortless, with their phrase keys. */
@@ -87,7 +88,17 @@ export function ReviewView({ version, onOpen }: { version: number; onOpen: (card
     );
   }, [api, mounted]);
 
-  useEffect(() => load(), [load, version]);
+  // The drawer of sensitive notes closing takes away the cards of guarded
+  // notes read while it was open: the queue on screen goes at once, and the
+  // new read (which drops any read on its way) brings the rest back.
+  // Opening it reads the queue again with those cards in.
+  const sensitiveOpen = useSensitiveOpen();
+  const shownOpen = useRef(sensitiveOpen);
+  useEffect(() => {
+    if (shownOpen.current && !sensitiveOpen) setQueue(null);
+    shownOpen.current = sensitiveOpen;
+    load();
+  }, [load, version, sensitiveOpen]);
 
   // When nothing is due, the queue is read again as the next card falls due,
   // so a card answered "again" comes back without leaving the tab.
@@ -117,6 +128,14 @@ export function ReviewView({ version, onOpen }: { version: number; onOpen: (card
         // A fresh queue: it stands for the read it overtook, if any.
         setQueue(next);
         setFailed(false);
+      } else {
+        // A read started while the answer was on its way (the drawer of
+        // sensitive notes closing, a sync) may have read the queue before
+        // the answer was kept, and shows the card just answered. The
+        // answer's own queue is older than that read (it may hold cards of
+        // guarded notes the drawer has since closed on), so the queue is
+        // read again now that the answer is kept.
+        load();
       }
     } catch (e) {
       if (mounted.current) setError(errorText(e));

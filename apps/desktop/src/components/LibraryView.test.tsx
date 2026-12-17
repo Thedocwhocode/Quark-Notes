@@ -19,7 +19,7 @@ function row(id: string, r: Partial<ReferenceView>, extra: { folder?: string | n
       pinned: false,
       created_at: 0,
       updated_at: 0,
-      trashed: false,
+      trashed: false, sensitive: false, guarded: false,
     },
     reference: {
       title: "",

@@ -942,9 +942,10 @@ pub(crate) mod tests {
     use lopdf::content::{Content, Operation};
     use lopdf::{Document, Object, Stream, dictionary};
 
-    const PASSWORD: &str = "senha-de-teste-longa";
+    pub(crate) const PASSWORD: &str = "senha-de-teste-longa";
 
-    fn ws(dir: &std::path::Path) -> Workspace {
+    /// A new vault in `dir`, made fast for tests.
+    pub(crate) fn ws(dir: &std::path::Path) -> Workspace {
         Workspace::create(dir, PASSWORD, KdfParams::insecure_fast())
             .unwrap()
             .0

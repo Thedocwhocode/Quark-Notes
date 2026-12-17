@@ -16,7 +16,7 @@ const made: NoteSummary = {
   pinned: false,
   created_at: 0,
   updated_at: 0,
-  trashed: false,
+  trashed: false, sensitive: false, guarded: false,
 };
 
 function show(

@@ -12,7 +12,7 @@
 // Analogy: a family tree on a corkboard. Pinning a card under another makes
 // it a child; sliding it beside one makes it a sibling; folding a branch
 // tucks its cards behind their parent without taking them off the board.
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { Alert, Icon, IconButton, Tooltip } from "../ui";
 import { NoteLoading } from "../components/NoteLoading";
 import { focusTarget } from "../ui/Feedback";
@@ -72,6 +72,13 @@ export function MindmapEditor({
   });
   const [chosen, setChosen] = useState(ROOT);
   const [editing, setEditing] = useState<{ id: string; draft: string } | null>(null);
+  // The map taken off the screen while an idea is being named (the note
+  // closed, or its sensitive drawer shut) gets no blur in every webview:
+  // the name typed is kept as leaving the field would. A layout cleanup
+  // runs before the map's writer lets go, so the change still joins its
+  // queue. Set to the newest `commit` below, on every render.
+  const commitRef = useRef<() => void>(() => {});
+  useLayoutEffect(() => () => commitRef.current(), []);
   const [notice, setNotice] = useState<string | null>(null);
   // Folds opened or closed on this screen only, when the map may only be read.
   const [peek, setPeek] = useState<Record<string, boolean>>({});
@@ -184,6 +191,7 @@ export function MindmapEditor({
     choose(editing.id);
     setEditing(null);
   };
+  commitRef.current = commit;
 
   const copyOutline = async () => {
     try {

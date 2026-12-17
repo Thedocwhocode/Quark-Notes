@@ -5,7 +5,7 @@ import type { NoteSummary } from "../lib/types";
 
 /** A text note titled `title`, with nothing else set. */
 export function listedNote(id: string, title: string): NoteSummary {
-  return { id, folder_id: null, kind: "doc", title, excerpt: "", pinned: false, created_at: 0, updated_at: 0, trashed: false };
+  return { id, folder_id: null, kind: "doc", title, excerpt: "", pinned: false, created_at: 0, updated_at: 0, trashed: false, sensitive: false, guarded: false };
 }
 
 /** A list called "Notas" of `notes`, outside the trash, with every action a no-op; `over` changes any of it. */

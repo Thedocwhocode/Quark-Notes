@@ -52,6 +52,20 @@ pub struct Folder {
     pub icon: Option<String>,
     /// The folder's color: a palette name or `#rrggbb`.
     pub color: Option<String>,
+    /// Marked sensitive by the person: every note in it, and in the
+    /// folders inside it, is guarded (see [`NoteRow::guarded`]).
+    pub sensitive: bool,
+}
+
+/// The folders that guard their notes, as a table `guarded_folders(id)`
+/// for the query that follows: each folder marked sensitive, then each
+/// folder inside one (`UNION` drops repeats, so a loop of parents ends).
+macro_rules! guarded_folders {
+    () => {
+        "WITH RECURSIVE guarded_folders(id) AS (
+            SELECT id FROM folders WHERE sensitive = 1
+            UNION SELECT f.id FROM folders f JOIN guarded_folders g ON f.parent_id = g.id) "
+    };
 }
 
 /// The kinds of the notes a person writes ([`NoteKind::is_note`]), as an SQL
@@ -182,6 +196,12 @@ pub struct NoteRow {
     pub updated_at: i64,
     pub trashed_at: Option<i64>,
     pub key_version: u32,
+    /// The person marked this note sensitive (phase 20, deliverable 8b).
+    pub sensitive: bool,
+    /// The note is guarded: it carries the mark itself or sits in a folder
+    /// that does, at any depth. Worked out when the row is read; writing a
+    /// row never stores it, so set it to anything on a new row.
+    pub guarded: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -668,11 +688,19 @@ impl Store {
     /// Writes a folder, replacing the one with the same id.
     pub fn put_folder(&self, f: &Folder) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO folders (id, parent_id, name, sort, icon, color)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            "INSERT INTO folders (id, parent_id, name, sort, icon, color, sensitive)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT(id) DO UPDATE SET parent_id = ?2, name = ?3, sort = ?4,
-                icon = ?5, color = ?6",
-            params![f.id, f.parent_id, f.name, f.sort, f.icon, f.color],
+                icon = ?5, color = ?6, sensitive = ?7",
+            params![
+                f.id,
+                f.parent_id,
+                f.name,
+                f.sort,
+                f.icon,
+                f.color,
+                f.sensitive
+            ],
         )?;
         Ok(())
     }
@@ -680,7 +708,7 @@ impl Store {
     /// Every folder, by its sort order and then by name.
     pub fn folders(&self) -> Result<Vec<Folder>> {
         let mut st = self.conn.prepare(
-            "SELECT id, parent_id, name, sort, icon, color FROM folders ORDER BY sort, name",
+            "SELECT id, parent_id, name, sort, icon, color, sensitive FROM folders ORDER BY sort, name",
         )?;
         let rows = st.query_map([], |r| {
             Ok(Folder {
@@ -690,28 +718,48 @@ impl Store {
                 sort: r.get(3)?,
                 icon: r.get(4)?,
                 color: r.get(5)?,
+                sensitive: r.get(6)?,
             })
         })?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
+    /// The folders that guard their notes: each one marked sensitive and
+    /// every folder inside one, at any depth.
+    pub fn guarded_folders(&self) -> Result<std::collections::HashSet<String>> {
+        let mut st = self.conn.prepare(concat!(
+            guarded_folders!(),
+            "SELECT id FROM guarded_folders"
+        ))?;
+        let rows = st.query_map([], |r| r.get::<_, String>(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
     /// Deletes a folder; its notes move to the root and its sub-folders move
     /// up to its parent, so nothing is ever lost by removing a folder.
+    ///
+    /// Nor is a guard (phase 20, deliverable 8b): the notes of a guarded
+    /// folder take the mark themselves as they go to the root, and the
+    /// sub-folders of one marked by itself take it as they move up, so no
+    /// note is left open by taking a folder away.
     pub fn delete_folder(&self, id: &str) -> Result<()> {
-        let parent: Option<String> = self
+        let (parent, marked): (Option<String>, bool) = self
             .conn
-            .query_row("SELECT parent_id FROM folders WHERE id = ?1", [id], |r| {
-                r.get(0)
-            })
+            .query_row(
+                "SELECT parent_id, sensitive FROM folders WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
             .optional()?
             .ok_or_else(|| StoreError::NotFound(id.to_owned()))?;
+        let guarded = self.guarded_folders()?.contains(id);
         self.conn.execute(
-            "UPDATE folders SET parent_id = ?2 WHERE parent_id = ?1",
-            params![id, parent],
+            "UPDATE folders SET parent_id = ?2, sensitive = (sensitive OR ?3) WHERE parent_id = ?1",
+            params![id, parent, marked],
         )?;
         self.conn.execute(
-            "UPDATE notes SET folder_id = NULL WHERE folder_id = ?1",
-            [id],
+            "UPDATE notes SET folder_id = NULL, sensitive = (sensitive OR ?2) WHERE folder_id = ?1",
+            params![id, guarded],
         )?;
         self.conn
             .execute("DELETE FROM folders WHERE id = ?1", [id])?;
@@ -724,10 +772,10 @@ impl Store {
     /// the first write.
     pub fn put_note(&self, n: &NoteRow) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO notes (id, folder_id, kind, title, excerpt, pinned, created_at, updated_at, trashed_at, key_version)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+            "INSERT INTO notes (id, folder_id, kind, title, excerpt, pinned, created_at, updated_at, trashed_at, key_version, sensitive)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
              ON CONFLICT(id) DO UPDATE SET folder_id = ?2, kind = ?3, title = ?4, excerpt = ?5,
-               pinned = ?6, updated_at = ?8, trashed_at = ?9, key_version = ?10",
+               pinned = ?6, updated_at = ?8, trashed_at = ?9, key_version = ?10, sensitive = ?11",
             params![
                 n.id,
                 n.folder_id,
@@ -738,7 +786,8 @@ impl Store {
                 n.created_at,
                 n.updated_at,
                 n.trashed_at,
-                n.key_version
+                n.key_version,
+                n.sensitive
             ],
         )?;
         Ok(())
@@ -746,8 +795,12 @@ impl Store {
 
     /// The note with this id, trashed or not; `NotFound` when there is none.
     pub fn note(&self, id: &str) -> Result<NoteRow> {
+        // Kept prepared: backlinks, mentions and search read notes one by
+        // one in a loop, and the guard's folder query is costly to parse
+        // each time (phase 20, deliverable 8b).
         self.conn
-            .query_row(&format!("{NOTE_SELECT} WHERE id = ?1"), [id], note_from_row)
+            .prepare_cached(&format!("{NOTE_SELECT} WHERE id = ?1"))?
+            .query_row([id], note_from_row)
             .optional()?
             .ok_or_else(|| StoreError::NotFound(id.to_owned()))
     }
@@ -3271,7 +3324,15 @@ fn upload_interrupted_key(attachment_id: &str) -> String {
     format!("upload_interrupted:{attachment_id}")
 }
 
-const NOTE_SELECT: &str = "SELECT id, folder_id, kind, title, excerpt, pinned, created_at, updated_at, trashed_at, key_version FROM notes";
+/// A note's columns, the last one whether it is guarded (its own mark or a
+/// guarded folder's). A note in no folder is tested apart: `NULL IN (...)`
+/// is `NULL`, not false, and would not read as a bool. Every `WHERE` and
+/// `ORDER BY` is added after it.
+const NOTE_SELECT: &str = concat!(
+    guarded_folders!(),
+    "SELECT id, folder_id, kind, title, excerpt, pinned, created_at, updated_at, trashed_at, key_version, sensitive, ",
+    "(sensitive = 1 OR (folder_id IS NOT NULL AND folder_id IN guarded_folders)) FROM notes"
+);
 const NOTE_ORDER: &str = "ORDER BY pinned DESC, updated_at DESC";
 /// Leaves out the assistant's conversations, memories and task list.
 const NOTES_ONLY: &str = concat!("kind IN ", note_kinds!());
@@ -3290,6 +3351,8 @@ fn note_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<NoteRow> {
         updated_at: r.get(7)?,
         trashed_at: r.get(8)?,
         key_version: r.get(9)?,
+        sensitive: r.get(10)?,
+        guarded: r.get(11)?,
     })
 }
 

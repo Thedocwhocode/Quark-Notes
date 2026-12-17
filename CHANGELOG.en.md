@@ -11,6 +11,20 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.10.19: sensitive notes and folders
+
+- **Sensitive notes and folders.** In a note's menu (right-click in the list) or a folder's menu, "Mark as sensitive" puts a lock on it. A marked folder protects everything inside, subfolders included. Think of a locked drawer inside a clinic that is already open: the vault's door stays open, but that drawer asks for the key again.
+- **The password opens the drawer for a few minutes.** Opening a sensitive note asks for the vault password in place of the text. With the right one, every sensitive note stays open while you use the app; after 5 minutes unused, when the vault closes or on "Close now", the drawer closes and the note on screen goes back to the lock. What you were writing is not lost.
+- **The list does not peek.** A sensitive note shows in the list with its title and the lock only, without the start of its text or its cover.
+- **Nothing slips through the cracks.** With the drawer closed, a sensitive note's links to another note show by title only, without the passage around them; the review cards taken from its PDFs wait for the drawer to open; and a note made from a passage of its PDF, or from a marked mind map, is marked from the start.
+- **The mark travels to your other devices.** With sync on, the mark reaches the other computers; a device on an older version does not erase it. If one device deletes a marked folder while another puts a note in it, the note leaves the folder already marked, on every device.
+- **Taking the protection off needs the drawer open.** Unmarking a note or folder, or moving a note out of a marked folder, needs the sensitive notes opened with the password. With the drawer closed, the app asks for the password right there and finishes the change just after.
+- **Closing the drawer closes what shows the note.** A sensitive note's PDF reader and the "What the server sees" window close with it; its review cards and link passages leave the screen at once. What you were typing in a table cell or a mind map idea is kept.
+- **Switching accounts keeps the mark.** A sensitive note moved to the new account arrives there already marked.
+- **A limit with mixed versions.** If a device on an older version deletes a marked folder while another puts a note in it, a device that never received that folder may see the note without the mark. This lasts until a device on this version that had the folder syncs, because it now records that the folder was guarded. So, as sync already asks, update every device together.
+
+Not yet: search, questions to the vault, cloud AI and export do not know about sensitive notes yet. That comes in the next version.
+
 ### v0.10.18: the vault closes by itself when unused
 
 - **The vault closes by itself when the computer sits unused.** After 15 minutes with nobody typing, clicking or scrolling in the window, the vault locks and the keys leave memory, like a clinic door on a spring that shuts after the last person leaves. The password brings it back, and the unlock screen says the vault closed for being unused.

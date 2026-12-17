@@ -64,7 +64,9 @@ impl Backend {
 
     /// The covers of `ids`, for the list. A note with no cover, one that is
     /// not a text note or one gone meanwhile is left out; so is a cover the
-    /// engine could not draw, which the list then shows without one.
+    /// engine could not draw, which the list then shows without one. A
+    /// guarded note is left out too: a cover can show its first line and
+    /// its excerpt.
     pub fn covers(&self, ids: &[String], ctx: &CoverContext) -> CmdResult<Vec<CoverRendered>> {
         if ids.len() > MAX_COVERS_PER_CALL {
             return Err(Msg::new("invalid_input").with("detail", "too many notes"));
@@ -74,9 +76,14 @@ impl Backend {
         let requests: Vec<(String, CoverRequest)> = self.with(|ws| {
             Ok(ids
                 .iter()
-                .filter_map(|id| match ws.cover_request(id, None, None, ctx) {
-                    Ok(Some(r)) => Some((id.clone(), r)),
-                    _ => None,
+                .filter_map(|id| {
+                    if !matches!(ws.note_guarded(id), Ok(false)) {
+                        return None;
+                    }
+                    match ws.cover_request(id, None, None, ctx) {
+                        Ok(Some(r)) => Some((id.clone(), r)),
+                        _ => None,
+                    }
                 })
                 .collect())
         })?;
@@ -96,7 +103,7 @@ impl Backend {
         source: Option<(&str, CoverKind)>,
         ctx: &CoverContext,
     ) -> CmdResult<Option<CoverRendered>> {
-        let request = self.with(|ws| ws.cover_request(id, template, source, ctx))?;
+        let request = self.with_note(id, |ws| ws.cover_request(id, template, source, ctx))?;
         request
             .map(|r| self.draw_cover(id.to_owned(), r))
             .transpose()

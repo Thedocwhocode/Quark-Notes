@@ -56,7 +56,7 @@ describe("note links", () => {
   const A = "0b8f2c1e-5d4a-4f3b-9c2d-7e6a5b4c3d2e";
   const B = "1c9e3d2f-6e5b-4a4c-8d3e-8f7b6c5d4e3f";
   const note = (id: string, title: string) => ({
-    id, folder_id: null, kind: "doc" as const, title, excerpt: "", pinned: false, created_at: 0, updated_at: 0, trashed: false,
+    id, folder_id: null, kind: "doc" as const, title, excerpt: "", pinned: false, created_at: 0, updated_at: 0, trashed: false, sensitive: false, guarded: false,
   });
 
   it("shows each link as its note's title, leaves code alone and marks a note you don't have", async () => {

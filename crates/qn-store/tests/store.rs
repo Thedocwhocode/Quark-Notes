@@ -18,6 +18,8 @@ fn note(id: &str, folder: Option<&str>, updated: i64) -> NoteRow {
         updated_at: updated,
         trashed_at: None,
         key_version: 1,
+        sensitive: false,
+        guarded: false,
     }
 }
 
@@ -163,6 +165,7 @@ fn deleting_a_folder_never_loses_notes() {
         sort: 0,
         icon: None,
         color: None,
+        sensitive: false,
     };
     s.put_folder(&f("work", None)).unwrap();
     s.put_folder(&f("proj", Some("work"))).unwrap();
@@ -719,6 +722,7 @@ fn a_folder_keeps_its_icon_and_color() {
         sort: 0,
         icon: Some("health:heart-organ".into()),
         color: Some("red".into()),
+        sensitive: false,
     };
     s.put_folder(&f).unwrap();
     assert_eq!(s.folders().unwrap(), vec![f.clone()]);
@@ -1514,6 +1518,8 @@ fn notes_naming_a_phrase_are_found_by_their_text() {
             updated_at: 1,
             trashed_at: trashed,
             key_version: 1,
+            sensitive: false,
+            guarded: false,
         })
         .unwrap();
         s.index_text(id, title, body).unwrap();
@@ -1877,4 +1883,101 @@ fn a_transcript_pending_when_the_app_stopped_is_closed_as_incomplete() {
     s.meetings_tidy(5_000, None).unwrap();
     assert!(!missing(&s, "live"));
     assert!(!s.meeting_transcript_pending("gone").unwrap());
+}
+
+/// A folder of this test's tree, marked sensitive or not.
+fn marked_folder(id: &str, parent: Option<&str>, sensitive: bool) -> Folder {
+    Folder {
+        id: id.into(),
+        parent_id: parent.map(Into::into),
+        name: id.into(),
+        sort: 0,
+        icon: None,
+        color: None,
+        sensitive,
+    }
+}
+
+/// A store with the marked folder "saude" and the folder "exames" inside it.
+fn health_tree() -> Store {
+    let s = mem();
+    s.put_folder(&marked_folder("saude", None, true)).unwrap();
+    s.put_folder(&marked_folder("exames", Some("saude"), false))
+        .unwrap();
+    s
+}
+
+/// A note is guarded by its own mark or by a marked folder at any depth
+/// above it, never by a folder beside or below it; the mark it carries is
+/// kept, and a guard that is only worked out is never written back.
+#[test]
+fn a_note_is_guarded_by_its_mark_or_a_marked_folder_above_it() {
+    let s = health_tree();
+    s.put_folder(&marked_folder("aulas", None, false)).unwrap();
+    s.put_note(&note("deep", Some("exames"), 1)).unwrap();
+    s.put_note(&note("open", Some("aulas"), 1)).unwrap();
+    let mut own = note("own", Some("aulas"), 1);
+    own.sensitive = true;
+    s.put_note(&own).unwrap();
+    let guard = |id: &str| s.note(id).unwrap().guarded;
+    assert!(guard("deep") && guard("own") && !guard("open"));
+    assert!(s.note("own").unwrap().sensitive && !s.note("deep").unwrap().sensitive);
+    let folders = s.guarded_folders().unwrap();
+    assert!(folders.contains("saude") && folders.contains("exames") && !folders.contains("aulas"));
+    // Every list reads the guard the same way.
+    let listed = s.notes(Some("exames")).unwrap();
+    assert!(listed[0].guarded);
+    // A row read back and written again does not turn its guard into a mark.
+    let mut row = s.note("deep").unwrap();
+    row.pinned = true;
+    s.put_note(&row).unwrap();
+    assert!(!s.note("deep").unwrap().sensitive);
+    s.put_folder(&marked_folder("saude", None, false)).unwrap();
+    assert!(!guard("deep") && guard("own"));
+}
+
+/// Deleting a guarded folder leaves nothing open: its notes take the mark
+/// as they go to the root, and the folders inside a marked one take it as
+/// they move up; a folder that only inherits its guard passes it on to its
+/// notes, while its sub-folders stay under the marked parent.
+#[test]
+fn deleting_a_guarded_folder_leaves_its_notes_guarded() {
+    let s = health_tree();
+    s.put_folder(&marked_folder("lab", Some("exames"), false))
+        .unwrap();
+    s.put_note(&note("n1", Some("exames"), 1)).unwrap();
+    s.put_note(&note("n2", Some("lab"), 1)).unwrap();
+    s.put_note(&note("n3", Some("saude"), 1)).unwrap();
+    s.delete_folder("exames").unwrap();
+    let n1 = s.note("n1").unwrap();
+    assert_eq!(
+        (n1.folder_id.as_deref(), n1.sensitive, n1.guarded),
+        (None, true, true)
+    );
+    let lab = s
+        .folders()
+        .unwrap()
+        .into_iter()
+        .find(|f| f.id == "lab")
+        .unwrap();
+    assert_eq!(
+        (lab.parent_id.as_deref(), lab.sensitive),
+        (Some("saude"), false)
+    );
+    assert!(s.note("n2").unwrap().guarded);
+    s.delete_folder("saude").unwrap();
+    let lab = s
+        .folders()
+        .unwrap()
+        .into_iter()
+        .find(|f| f.id == "lab")
+        .unwrap();
+    assert_eq!((lab.parent_id, lab.sensitive), (None, true));
+    assert!(s.note("n2").unwrap().guarded && s.note("n3").unwrap().sensitive);
+    // An unmarked folder takes nothing away and adds no mark.
+    s.put_folder(&marked_folder("aulas", None, false)).unwrap();
+    s.put_note(&note("n4", Some("aulas"), 1)).unwrap();
+    s.delete_folder("aulas").unwrap();
+    let n4 = s.note("n4").unwrap();
+    assert!(!n4.sensitive && !n4.guarded);
 }

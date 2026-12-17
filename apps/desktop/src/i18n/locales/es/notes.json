@@ -30,5 +30,8 @@
   "to_trash": "Mover a la papelera",
   "restore": "Restaurar",
   "purge": "Borrar para siempre",
-  "no_folder": "Sin carpeta"
+  "no_folder": "Sin carpeta",
+  "sensitive": "Nota sensible",
+  "mark_sensitive": "Marcar como sensible",
+  "unmark_sensitive": "Desmarcar como sensible"
 }

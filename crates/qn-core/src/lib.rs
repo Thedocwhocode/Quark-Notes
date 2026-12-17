@@ -48,6 +48,8 @@ mod rotation;
 mod screening;
 mod scrub_merge;
 mod semantic;
+mod sensitive;
+pub use sensitive::PasswordAsk;
 mod sheet;
 mod site;
 mod suggestions;

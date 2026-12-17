@@ -1,0 +1,10 @@
+{
+  "lock_title": "Abrir nota sensible",
+  "untitled": "Sin título",
+  "lock_intro": "Esta nota es sensible. Escribe la contraseña de la bóveda para abrir las notas sensibles durante unos minutos de uso.",
+  "change_intro": "Quitar la marca de sensible, o sacar una nota de una carpeta sensible, pide la contraseña de la bóveda. Las notas sensibles quedan abiertas durante unos minutos de uso.",
+  "open": "Abrir",
+  "opening": "Abriendo…",
+  "open_notice": "Nota sensible: abierta con la contraseña. Se cierra sola tras unos minutos sin uso.",
+  "close_now": "Cerrar ahora"
+}

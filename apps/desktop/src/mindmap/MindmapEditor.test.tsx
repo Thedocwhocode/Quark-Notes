@@ -80,6 +80,15 @@ describe("mind map note editor", () => {
     expect(sent(mindmapApply)).toHaveLength(2);
   });
 
+  it("keeps the name being typed when the map leaves the screen", async () => {
+    const { mindmapApply, unmount } = show();
+    fireEvent.keyDown(await screen.findByShadowRole("treeitem", { name: "Dados" }), { key: "F2" });
+    fireEvent.change(screen.getByShadowRole("textbox", { name: "Texto da ideia" }), { target: { value: "Dados abertos" } });
+    // Closed with no blur, as a sensitive drawer shutting does.
+    unmount();
+    await waitFor(() => expect(sent(mindmapApply)).toEqual([{ op: "setText", id: "d", text: "Dados abertos" }]));
+  });
+
   it("adds a sibling right after the chosen idea with Enter, and a child under the central idea", async () => {
     const { mindmapApply } = show();
     fireEvent.keyDown(await screen.findByShadowRole("treeitem", { name: "Método" }), { key: "Enter" });

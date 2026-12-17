@@ -15,6 +15,7 @@ const folder = (id: string, name: string, parent_id: string | null = null): Fold
   sort: 0,
   icon: null,
   color: null,
+  sensitive: false,
 });
 
 const empty: CitationCheck = {

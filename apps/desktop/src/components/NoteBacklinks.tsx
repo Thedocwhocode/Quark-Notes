@@ -19,6 +19,7 @@ import { errorText } from "../lib/api";
 import { useLatestRead } from "../lib/useLatestRead";
 import { useT } from "../i18n";
 import { linkText } from "../editor/noteLinks";
+import { useSensitiveOpen } from "../lib/sensitive";
 import type { NoteSummary, Referrer, Referrers, Related } from "../lib/types";
 
 /** The links and mentions of note `noteId`, read again when `version`
@@ -115,11 +116,24 @@ export function NoteBacklinks({
 
   // Opened again, the lists are read anew too: this note's title, or the
   // notes naming it, may have changed since.
+  // The drawer of sensitive notes closing takes away the passages of
+  // guarded notes read while it was open: the lists go at once, and are read
+  // again without them (a reading still on its way is dropped). Opening it
+  // reads them again with the passages.
+  const sensitiveOpen = useSensitiveOpen();
+  const shownOpen = useRef(sensitiveOpen);
   useEffect(() => {
+    const drawerShut = shownOpen.current && !sensitiveOpen;
+    shownOpen.current = sensitiveOpen;
+    if (drawerShut) {
+      setLinked(null);
+      setMentions(null);
+      setRelated(undefined);
+    }
     const closing = openNow.current && !open;
     openNow.current = open;
-    if (!closing) void load(open);
-  }, [load, version, noteTitle, open]);
+    if (!closing || drawerShut) void load(open);
+  }, [load, version, noteTitle, open, sensitiveOpen]);
 
   const toggle = () => setOpen((o) => !o);
 

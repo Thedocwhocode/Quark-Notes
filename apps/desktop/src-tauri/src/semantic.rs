@@ -843,8 +843,13 @@ impl Backend {
         let Some(e) = self.embedder() else {
             return Ok(None);
         };
-        self.with(|ws| ws.related_notes(id, e.model_id(), e.related_floor()))
-            .map(Some)
+        let mut found = self
+            .with(|ws| ws.related_notes(id, e.model_id(), e.related_floor()))
+            .map(Some)?;
+        // With the drawer closed, a guarded note is suggested by its title
+        // alone (phase 20, deliverable 8b).
+        self.hide_guarded_suggestions(&mut found);
+        Ok(found)
     }
 
     /// Stops suggesting note `other` as a link for note `id` on this device.

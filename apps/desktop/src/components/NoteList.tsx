@@ -90,6 +90,8 @@ export interface NoteListProps {
   onSelect: (id: string) => void;
   onCreate: (kind: NoteKind) => void;
   onPin: (n: NoteSummary) => void;
+  /** Marks the note sensitive or takes its own mark off (phase 20, 8b). */
+  onSensitive?: (n: NoteSummary) => void;
   onShare?: (n: NoteSummary) => void;
   onMove: (n: NoteSummary, folderId: string | null) => void;
   onTrash: (n: NoteSummary) => void;
@@ -155,8 +157,9 @@ export function NoteList(props: NoteListProps) {
             onDragStart={inTrash ? undefined : (e: DragEvent<HTMLElement>) => startNoteDrag(e, n.id)}
           >
             <div style={{ display: "flex", gap: 10, minWidth: 0 }}>
-              {covers?.[n.id] && <CoverThumb cover={covers[n.id]} width={38} />}
-              {images?.[n.id] && <ImageThumb id={images[n.id]} name={snippets?.[n.id] ?? ""} side={38} />}
+              {/* A cover can carry the note's words: none for a guarded one. */}
+              {!n.guarded && covers?.[n.id] && <CoverThumb cover={covers[n.id]} width={38} />}
+              {images?.[n.id] && !n.guarded && <ImageThumb id={images[n.id]} name={snippets?.[n.id] ?? ""} side={38} />}
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
                   {n.kind !== "doc" && (
@@ -165,6 +168,11 @@ export function NoteList(props: NoteListProps) {
                   <p className="qn-text" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: 650, fontSize: 14, flex: 1 }}>
                     {n.title || t("notes:untitled")}
                   </p>
+                  {n.guarded && (
+                    <span role="img" aria-label={t("notes:sensitive")} title={t("notes:sensitive")} style={{ display: "inline-flex" }}>
+                      <Icon name="lock" size={14} style={{ color: "var(--md-sys-color-on-surface-variant)" }} />
+                    </span>
+                  )}
                   {n.pinned && <Icon name="keep_fill" size={14} style={{ color: "var(--md-sys-color-primary)" }} />}
                 </div>
                 <p className="qn-text" style={{ fontSize: 13, color: "var(--md-sys-color-on-surface-variant)", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden", marginTop: 2 }}>
@@ -188,7 +196,8 @@ export function NoteList(props: NoteListProps) {
                       {t("notes:in_image")}
                     </span>
                   )}
-                  {snippets?.[n.id] ? <Snippet text={snippets[n.id]} /> : n.excerpt}
+                  {/* A sensitive note shows its title only: no passage of its text. */}
+                  {n.guarded ? null : snippets?.[n.id] ? <Snippet text={snippets[n.id]} /> : n.excerpt}
                 </p>
               </div>
             </div>
@@ -205,6 +214,13 @@ export function NoteList(props: NoteListProps) {
           <MenuItem key="pin" onClick={() => { props.onPin(menu.note); setMenu(null); }}>
             {menu.note.pinned ? t("notes:unpin") : t("notes:pin")}
           </MenuItem>,
+          ...(props.onSensitive
+            ? [
+                <MenuItem key="sensitive" onClick={() => { props.onSensitive?.(menu.note); setMenu(null); }}>
+                  {menu.note.sensitive ? t("notes:unmark_sensitive") : t("notes:mark_sensitive")}
+                </MenuItem>,
+              ]
+            : []),
           <MenuItem key="move" onClick={() => { setMoveMenu({ el: menu.el, note: menu.note }); setMenu(null); }}>
             {t("notes:move_to")}
           </MenuItem>,

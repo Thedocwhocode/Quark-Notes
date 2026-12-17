@@ -11,6 +11,9 @@ export interface Folder {
   icon: string | null;
   /** A palette name (`red`, `teal`…) or `#rrggbb`; null for the theme's color. */
   color: string | null;
+  /** Marked sensitive (phase 20, 8b): every note below it asks for the
+   *  password before it opens. */
+  sensitive: boolean;
 }
 
 export type NoteKind = "doc" | "canvas" | "table" | "mindmap" | "dashboard" | "code" | "matrix" | "screening" | "manuscript";
@@ -718,6 +721,11 @@ export interface NoteSummary {
   created_at: number;
   updated_at: number;
   trashed: boolean;
+  /** Marked sensitive by itself (phase 20, 8b). */
+  sensitive: boolean;
+  /** Sensitive by its own mark or a marked folder above it: it opens only
+   *  with the password, and its excerpt comes blank. */
+  guarded: boolean;
 }
 
 /** A passage of a note around one link or mention: `mark` is the link's

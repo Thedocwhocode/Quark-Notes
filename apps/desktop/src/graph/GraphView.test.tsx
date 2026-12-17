@@ -11,8 +11,8 @@ import type { Api } from "../lib/api";
 import type { Folder, Graph, GraphNode } from "../lib/types";
 
 const folders: Folder[] = [
-  { id: "f1", parent_id: null, name: "Bioquímica", sort: 0, icon: null, color: null },
-  { id: "f2", parent_id: "f1", name: "Ciclos", sort: 0, icon: null, color: "teal" },
+  { id: "f1", parent_id: null, name: "Bioquímica", sort: 0, icon: null, color: null, sensitive: false },
+  { id: "f2", parent_id: "f1", name: "Ciclos", sort: 0, icon: null, color: "teal", sensitive: false },
 ];
 
 const dot = (id: string, title: string, x: number, y: number, links: number): GraphNode => ({

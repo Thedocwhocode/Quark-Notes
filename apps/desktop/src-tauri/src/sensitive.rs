@@ -1,0 +1,356 @@
+//! The guard on notes marked sensitive (phase 20, deliverable 8b; HIPAA
+//! 164.502(b) and 164.312(d), ISO 27001 A.5.12 and A.8.5).
+//!
+//! A note the person marked sensitive, or one in a marked folder, opens
+//! only after the vault's password is asked again: like a drawer with its
+//! own key inside a house that is already unlocked. Once the password is
+//! given, every guarded note opens for a while; the drawer closes again
+//! after [`SENSITIVE_WINDOW`] with nothing done in the app, when the person
+//! closes it, or when the vault closes.
+//!
+//! The guard lives here, in the process that holds the keys: a command
+//! that would hand the window a guarded note's content refuses with the
+//! message `sensitive_locked` while the drawer is closed, whatever the
+//! window believes. Writing to a guarded note is never refused, so an edit
+//! in flight when the drawer closes is not lost; its answer carries no text.
+//!
+//! What qn-core says is guarded: see `qn_core`'s `sensitive` module.
+
+use std::sync::{Arc, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use qn_core::Workspace;
+
+use crate::backend::{Backend, CmdResult, user_error};
+use crate::idle::IdleClock;
+use crate::msg::Msg;
+
+/// How long the guarded notes stay open with nothing done in the app.
+pub const SENSITIVE_WINDOW: Duration = Duration::from_secs(5 * 60);
+
+/// Told when the guarded notes closed by themselves, so the window hides
+/// the one on screen.
+pub type SensitiveNotifier = Arc<dyn Fn() + Send + Sync>;
+
+/// The drawer's state, in the backend.
+#[derive(Default)]
+pub(crate) struct SensitiveGate {
+    /// The last time the person did something while it was open; none
+    /// while it is closed.
+    last: Option<IdleClock>,
+    /// Counts the closes: a password checked before one of them opens
+    /// nothing after it.
+    closes: u64,
+    /// Told after it closed by itself.
+    notifier: Option<SensitiveNotifier>,
+}
+
+impl SensitiveGate {
+    /// Closes it, and makes stale every password check still under way.
+    fn close(&mut self) {
+        self.last = None;
+        self.closes = self.closes.wrapping_add(1);
+    }
+
+    /// Open at the moment `at`: opened and not yet run out.
+    fn open_at(&self, at: IdleClock) -> bool {
+        self.last
+            .is_some_and(|last| at.since(last) < SENSITIVE_WINDOW)
+    }
+}
+
+/// The message for a guarded note asked for while the drawer is closed.
+pub(crate) fn sensitive_locked() -> Msg {
+    Msg::new("sensitive_locked")
+}
+
+impl Backend {
+    /// The drawer, behind its lock. A panic elsewhere never poisons it for
+    /// good. Taken after the vault's lock, never before it.
+    fn gate(&self) -> MutexGuard<'_, SensitiveGate> {
+        self.sensitive
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Sets who is told when the guarded notes closed by themselves.
+    pub fn set_sensitive_notifier(&self, notify: impl Fn() + Send + Sync + 'static) {
+        self.gate().notifier = Some(Arc::new(notify));
+    }
+
+    /// Opens the guarded notes with the vault's password. A wrong one
+    /// counts toward the same wait as at the door, and opens nothing. The
+    /// key is derived with the vault let go, so other commands go on; the
+    /// drawer then opens only if the same vault is still the one open and
+    /// nothing closed the drawer meanwhile (the person's hand, the vault
+    /// closing, even if the same vault opened again).
+    pub fn sensitive_unlock(&self, password: &str) -> CmdResult<()> {
+        self.sensitive_unlock_then(password, || ())
+    }
+
+    /// [`Backend::sensitive_unlock`], running `meanwhile` after the
+    /// password is checked and before the drawer opens: where tests put
+    /// what can happen while the key is being derived.
+    #[doc(hidden)]
+    pub fn sensitive_unlock_then(&self, password: &str, meanwhile: impl FnOnce()) -> CmdResult<()> {
+        let (ask, closes) = self.with(|ws| Ok((ws.password_ask(), self.gate().closes)))?;
+        ask.confirm(password).map_err(user_error)?;
+        meanwhile();
+        self.with(|ws| {
+            let mut g = self.gate();
+            if !ask.is_for(ws) || g.closes != closes {
+                return Err(qn_core::CoreError::StaleVault);
+            }
+            g.last = Some(IdleClock::now());
+            Ok(())
+        })
+    }
+
+    /// Whether the guarded notes are open now.
+    pub fn sensitive_open(&self) -> bool {
+        self.gate().open_at(IdleClock::now())
+    }
+
+    /// Closes the guarded notes now, by the person's hand.
+    pub fn sensitive_lock(&self) {
+        self.gate().close();
+    }
+
+    /// The person did something in the window at `at`: an open drawer
+    /// stays open from then on. One that already ran out stays as it is,
+    /// for the watcher (or the next read) to close.
+    pub fn sensitive_touch_at(&self, at: IdleClock) {
+        let mut g = self.gate();
+        if g.open_at(at) {
+            g.last = Some(at);
+        }
+    }
+
+    /// Looks at the drawer at `at` and closes it when its time ran out.
+    /// True when it closed it now (the caller tells the window).
+    pub fn sensitive_expire_at(&self, at: IdleClock) -> bool {
+        let mut g = self.gate();
+        if g.last.is_some() && !g.open_at(at) {
+            g.close();
+            return true;
+        }
+        false
+    }
+
+    /// Tells the window the guarded notes closed by themselves, unless a
+    /// password opened them again since: a late notice would hide notes
+    /// the person just opened.
+    pub(crate) fn sensitive_tell(&self) {
+        let notify = {
+            let g = self.gate();
+            if g.last.is_some() {
+                return;
+            }
+            g.notifier.clone()
+        };
+        if let Some(notify) = notify {
+            notify();
+        }
+    }
+
+    /// Closes the drawer as the vault closes: a vault opened again starts
+    /// with the guarded notes closed.
+    pub(crate) fn sensitive_closed(&self) {
+        self.gate().close();
+    }
+
+    /// Lets a guarded thing through at `at` only while the drawer is open,
+    /// and keeps it open from then on: reading a guarded note is using it.
+    fn sensitive_pass_at(&self, guarded: bool, at: IdleClock) -> CmdResult<()> {
+        if !guarded {
+            return Ok(());
+        }
+        let mut g = self.gate();
+        if !g.open_at(at) {
+            return Err(sensitive_locked());
+        }
+        g.last = Some(at);
+        Ok(())
+    }
+
+    /// Runs `f` on the open vault when note `id` is not guarded or the
+    /// drawer is open; else fails with `sensitive_locked`. For every
+    /// command that hands the window a note's content or writes it out.
+    pub(crate) fn with_note<T>(
+        &self,
+        id: &str,
+        f: impl FnOnce(&mut Workspace) -> qn_core::Result<T>,
+    ) -> CmdResult<T> {
+        self.with_guard(|ws| ws.note_guarded(id), f)
+    }
+
+    /// [`Backend::with_note`] for a note's file, by the file's id.
+    pub(crate) fn with_attachment<T>(
+        &self,
+        id: &str,
+        f: impl FnOnce(&mut Workspace) -> qn_core::Result<T>,
+    ) -> CmdResult<T> {
+        self.with_guard(|ws| ws.attachment_guarded(id), f)
+    }
+
+    /// Like [`Backend::with_note`], for a change that tells sync, which
+    /// would leave a guarded note open when `opens` says so (taking a mark
+    /// off, moving a note out of a marked folder): refused while the
+    /// drawer is closed, so only someone who could open the note can
+    /// unguard it.
+    pub(crate) fn change_guarded<T>(
+        &self,
+        opens: impl FnOnce(&Workspace) -> qn_core::Result<bool>,
+        f: impl FnOnce(&mut Workspace) -> qn_core::Result<T>,
+    ) -> CmdResult<T> {
+        let out = self.with_guard(opens, f);
+        self.poke();
+        out
+    }
+
+    /// The vault's lock, then the drawer's: `guarded` is read and `f` runs
+    /// under the same hold of the vault, so a mark set in between cannot
+    /// slip a note out unguarded.
+    fn with_guard<T>(
+        &self,
+        guarded: impl FnOnce(&Workspace) -> qn_core::Result<bool>,
+        f: impl FnOnce(&mut Workspace) -> qn_core::Result<T>,
+    ) -> CmdResult<T> {
+        let mut vault = self.lock_ws();
+        let ws = vault.as_mut().ok_or_else(crate::backend::locked)?;
+        let guarded = guarded(ws).map_err(user_error)?;
+        self.sensitive_pass_at(guarded, IdleClock::now())?;
+        f(ws).map_err(user_error)
+    }
+
+    /// Whether note `id`'s content is to be held back now: it is guarded
+    /// and the drawer is closed. For a command that hands out several
+    /// things and leaves out a guarded note's part instead of failing.
+    /// Called under the vault's lock (the drawer's comes after it).
+    pub(crate) fn sensitive_hidden(&self, ws: &Workspace, id: &str) -> qn_core::Result<bool> {
+        Ok(ws.note_guarded(id)? && !self.sensitive_open())
+    }
+
+    /// Takes the passages out of the guarded notes in a backlinks list
+    /// while the drawer is closed: each note stays, by title and count, so
+    /// the person knows it links here without reading it.
+    pub(crate) fn hide_guarded_passages(&self, found: &mut qn_core::Referrers) {
+        if self.sensitive_open() {
+            return;
+        }
+        for r in found.notes.iter_mut().filter(|r| r.note.guarded) {
+            r.snippets.clear();
+        }
+    }
+
+    /// Takes the excerpts out of the guarded notes among a note's link
+    /// suggestions while the drawer is closed; see [`hide_guarded_excerpts`].
+    pub(crate) fn hide_guarded_suggestions(&self, found: &mut Option<qn_core::Related>) {
+        if !self.sensitive_open()
+            && let Some(found) = found
+        {
+            hide_guarded_excerpts(found);
+        }
+    }
+
+    /// Marks note `id` sensitive, or takes its own mark off; taking a mark
+    /// off a guarded note needs the drawer open.
+    pub fn note_sensitive_set(&self, id: &str, on: bool) -> CmdResult<qn_core::NoteSummary> {
+        self.change_guarded(
+            |ws| Ok(!on && ws.note_guarded(id)?),
+            |ws| ws.set_note_sensitive(id, on),
+        )
+    }
+
+    /// Marks folder `id` sensitive, or takes its mark off; taking a mark
+    /// off a guarded folder needs the drawer open.
+    pub fn folder_sensitive_set(&self, id: &str, on: bool) -> CmdResult<crate::backend::FolderDto> {
+        self.change_guarded(
+            |ws| Ok(!on && ws.folder_guarded(id)?),
+            |ws| ws.set_folder_sensitive(id, on).map(Into::into),
+        )
+    }
+}
+
+/// Empties a comments view stored on note `id` and marks it unread, unless
+/// `hidden` says for sure the note may be read: a guard that could not be
+/// read hides it as a closed drawer does.
+pub(crate) fn hide_comments_unless_open(
+    view: &mut qn_core::CommentsView,
+    hidden: qn_core::Result<bool>,
+) {
+    if hidden.unwrap_or(true) {
+        view.threads.clear();
+        view.suggestions.clear();
+        view.unread = true;
+    }
+}
+
+/// Empties the excerpt of each guarded note among link suggestions: the
+/// note stays, by title, so the person can still open it with the
+/// password, but none of its words shows.
+pub(crate) fn hide_guarded_excerpts(found: &mut qn_core::Related) {
+    for r in found.notes.iter_mut().filter(|r| r.note.guarded) {
+        r.excerpt.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{hide_comments_unless_open, hide_guarded_excerpts};
+
+    /// A view of a change already stored: no threads to hand out here, so
+    /// `unread` alone tells whether it was hidden.
+    fn stored_view() -> qn_core::CommentsView {
+        qn_core::CommentsView {
+            my_name: "Ana".into(),
+            threads: Vec::new(),
+            suggestions: Vec::new(),
+            version: "v".into(),
+            unread: false,
+            text_changed: false,
+        }
+    }
+
+    #[test]
+    fn a_guard_that_cannot_be_read_hides_the_comments() {
+        let mut open = stored_view();
+        hide_comments_unless_open(&mut open, Ok(false));
+        assert!(!open.unread, "a note known to be readable shows them");
+        let mut failed = stored_view();
+        hide_comments_unless_open(
+            &mut failed,
+            Err(qn_core::CoreError::Invalid("guard unread".into())),
+        );
+        assert!(failed.unread, "an unknown guard hides them");
+    }
+
+    #[test]
+    fn a_guarded_suggestion_keeps_its_title_and_loses_its_words() {
+        let note = |id: &str, guarded: bool| qn_core::RelatedNote {
+            note: qn_core::NoteSummary {
+                id: id.into(),
+                folder_id: None,
+                kind: "doc",
+                title: format!("Nota {id}"),
+                excerpt: String::new(),
+                pinned: false,
+                created_at: 0,
+                updated_at: 0,
+                trashed: false,
+                sensitive: guarded,
+                guarded,
+            },
+            excerpt: format!("palavras de {id}"),
+        };
+        let mut found = qn_core::Related {
+            notes: vec![note("a", true), note("b", false)],
+            indexed: true,
+        };
+        hide_guarded_excerpts(&mut found);
+        assert_eq!(found.notes.len(), 2, "the guarded note stays listed");
+        assert_eq!(found.notes[0].note.title, "Nota a");
+        assert_eq!(found.notes[0].excerpt, "");
+        assert_eq!(found.notes[1].excerpt, "palavras de b");
+    }
+}

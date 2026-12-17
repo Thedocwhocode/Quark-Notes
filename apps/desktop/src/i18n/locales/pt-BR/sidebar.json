@@ -34,5 +34,8 @@
   "review": "Revisão",
   "graph": "Grafo",
   "meeting": "Reunião",
-  "security": "Segurança"
+  "security": "Segurança",
+  "sensitive": "Pasta sensível",
+  "mark_sensitive": "Marcar como sensível",
+  "unmark_sensitive": "Desmarcar como sensível"
 }
