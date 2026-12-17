@@ -11,8 +11,13 @@ use std::sync::{Arc, Mutex};
 use common::{PW, backend, board, model, shapes};
 use qn_ask::ScriptedLlm;
 use qn_semantic::HashEmbedder;
+use quark_notes_desktop::ask::AskReply;
 use quark_notes_desktop::backend::Backend;
+use quark_notes_desktop::idle::IdleClock;
+use quark_notes_desktop::sensitive::SENSITIVE_WINDOW;
 
+/// A patient record: the guarded note most tests here read.
+const RECORD: &str = "# Prontuário\n\nConsulta de Silva, depois retorno.";
 const KEY: &str = "sk-ant-api03-chave-de-teste-ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const FLOW: &str = "flowchart TD\n  A[Consulta] --> B{Exame normal?}\n  B -->|sim| C[Alta]\n  B -->|não| D[Retorno]";
 const CLOUD_FLOW: &str = "flowchart TD\n  N[Nuvem] --> M{Resposta?}\n  M -->|sim| O[Fim]";
@@ -87,11 +92,7 @@ fn a_guarded_note_goes_to_the_model_here_even_with_the_cloud_on() {
     let (here, heard_here) = hearing(fenced(FLOW));
     b.use_llm(Arc::new(here));
     let heard_cloud = cloud_on(&b, fenced(CLOUD_FLOW));
-    let secret = note(
-        &b,
-        "# Prontuário\n\nConsulta de Silva, depois retorno.",
-        true,
-    );
+    let secret = note(&b, RECORD, true);
     let open = note(&b, "# Protocolo\n\nConsulta e retorno.", false);
     b.sensitive_unlock(PW).unwrap();
 
@@ -130,11 +131,7 @@ fn with_the_drawer_closed_no_model_reads_a_guarded_note() {
     let b = backend(tmp.path());
     let (here, heard) = hearing("connect 1 2");
     b.use_llm(Arc::new(here));
-    let secret = note(
-        &b,
-        "# Prontuário\n\nConsulta de Silva, depois retorno.",
-        true,
-    );
+    let secret = note(&b, RECORD, true);
     let quadro = board(&b);
     b.note_sensitive_set(&quadro, true).unwrap();
     assert!(!b.sensitive_open());
@@ -164,25 +161,8 @@ fn with_the_drawer_closed_no_model_reads_a_guarded_note() {
 
 #[test]
 fn a_drawer_that_closes_while_the_model_reads_keeps_its_draft_back() {
-    let tmp = tempfile::tempdir().unwrap();
-    let b = backend(tmp.path());
-    let secret = note(
-        &b,
-        "# Prontuário\n\nConsulta de Silva, depois retorno.",
-        true,
-    );
-    b.sensitive_unlock(PW).unwrap();
-    let closer = Arc::clone(&b);
-    b.use_llm(Arc::new(model(move |_, sink, _| {
-        // The person closes the drawer while the model writes.
-        closer.sensitive_lock();
-        let _ = sink(&fenced(FLOW));
-        Ok(())
-    })));
-    assert_eq!(
-        b.note_diagram(&secret).unwrap_err().code,
-        "sensitive_locked"
-    );
+    // The person closes the drawer while the model writes.
+    let (_tmp, b, secret) = diagram_refused_while(Backend::sensitive_lock);
     b.sensitive_unlock(PW).unwrap();
     assert_eq!(
         b.note_tool(&secret, "summary", None).unwrap_err().code,
@@ -218,6 +198,15 @@ fn silva_and_coffee(b: &Backend) -> String {
     indexed(b);
     b.sensitive_unlock(PW).unwrap();
     secret
+}
+
+/// [`silva_and_coffee`], then a question whose answer reads the guarded
+/// note: its id and that answer, the first turn of a conversation.
+fn silva_asked(b: &Arc<Backend>) -> (String, AskReply) {
+    let secret = silva_and_coffee(b);
+    b.use_llm(Arc::new(ScriptedLlm::new("Silva tem 180 por 110 [1].")));
+    let first = b.ask_in("pressão arterial", None).unwrap();
+    (secret, first)
 }
 
 #[test]
@@ -369,9 +358,7 @@ fn guarded_notes_never_crowd_an_open_note_out_of_a_question() {
 fn an_answer_that_read_a_guarded_answer_is_held_as_that_answer_is() {
     let tmp = tempfile::tempdir().unwrap();
     let b = backend(tmp.path());
-    let secret = silva_and_coffee(&b);
-    b.use_llm(Arc::new(ScriptedLlm::new("Silva tem 180 por 110 [1].")));
-    let first = b.ask_in("pressão arterial", None).unwrap();
+    let (secret, first) = silva_asked(&b);
     // In the bin, the guarded note gives the follow-up no passage: its
     // answer repeats what it read in the earlier one, citing only coffee.
     b.trash_note(&secret).unwrap();
@@ -694,7 +681,7 @@ fn a_note_marked_later_holds_every_answer_that_read_it() {
     // coffee note is in the bin meanwhile), but it read the earlier answer
     // on coffee.
     b.trash_note(&cafe).unwrap();
-    cloud_on(&b, "Uma xícara de chá verde [1].");
+    let heard_cloud = cloud_on(&b, "Uma xícara de chá verde [1].");
     let second = b
         .ask_in("e o chá verde à noite?", Some(&first.conversation))
         .unwrap();
@@ -704,6 +691,12 @@ fn a_note_marked_later_holds_every_answer_that_read_it() {
         second.answer.sources
     );
     assert!(second.answer.sources.iter().any(|s| s.note_id == cha));
+    // The cloud read the earlier answer on coffee with the question.
+    assert!(
+        heard_cloud.lock().unwrap()[0].contains("Duas xícaras por dia"),
+        "{:?}",
+        heard_cloud.lock().unwrap()
+    );
 
     b.restore_note(&cafe).unwrap();
     b.note_sensitive_set(&cafe, true).unwrap();
@@ -735,14 +728,35 @@ fn a_draft_is_not_saved_from_a_guarded_note_while_the_drawer_is_closed() {
 /// matrix itself is not marked.
 #[test]
 fn an_article_marked_while_the_model_reads_it_keeps_the_matrix_unchanged() {
+    article_marked_while_read(false);
+}
+
+/// The article behind a matrix row marked, and the drawer closed and
+/// opened again, while the model reads it: the reading is not written,
+/// as the close in between counts.
+#[test]
+fn an_article_marked_and_the_drawer_reopened_keeps_the_matrix_unchanged() {
+    article_marked_while_read(true);
+}
+
+/// Fills a matrix row while the model marks its article and closes the
+/// drawer (opening it again when `reopen`): the fill is refused and the
+/// row stays empty either way.
+fn article_marked_while_read(reopen: bool) {
     let tmp = tempfile::tempdir().unwrap();
     let b = backend(tmp.path());
     let article = common::reference_note(&b, "trial.pdf", &common::pages_pdf(TRIAL));
     let matrix = matrix_of(&b, &article);
+    if reopen {
+        b.sensitive_unlock(PW).unwrap();
+    }
     let marker = Arc::clone(&b);
     b.use_llm(Arc::new(model(move |_, sink, _| {
         marker.note_sensitive_set(&article, true).unwrap();
         marker.sensitive_lock();
+        if reopen {
+            marker.sensitive_unlock(PW).unwrap();
+        }
         let _ = sink(
             r#"{"pop": {"text": "240 adults after ischaemic stroke", "page": 1,
                         "quote": "We enrolled 240 adults after ischaemic stroke"}}"#,
@@ -752,4 +766,218 @@ fn an_article_marked_while_the_model_reads_it_keeps_the_matrix_unchanged() {
     let err = b.matrix_fill_as(&matrix, "r1", None).unwrap_err();
     assert_eq!(err.code, "sensitive_locked");
     assert!(b.matrix_read(&matrix).unwrap().rows[0].cells.is_empty());
+}
+
+/// The reference record a guarded article already has whole is its
+/// content too: read again with the drawer closed, it is refused before
+/// anything is looked at, though no model would be woken for it.
+#[test]
+fn a_whole_record_of_a_guarded_article_is_refused_while_closed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let printed: &[&[&str]] = &[&[
+        "Statins after stroke: a randomised trial",
+        "Maria Silva",
+        "Journal of Vascular Tests 2021",
+        "We enrolled 240 adults after ischaemic stroke in four hospitals.",
+    ]];
+    let id = common::reference_note(&b, "trial.pdf", &common::pages_pdf(printed));
+    b.use_llm(Arc::new(ScriptedLlm::new(
+        r#"{"title": "Statins after stroke: a randomised trial",
+            "authors": [{"family": "Silva", "given": "Maria"}],
+            "journal": "Journal of Vascular Tests", "year": 2021,
+            "doi": null, "study_type": "intervention"}"#,
+    )));
+    b.reference_read_as(&id, None).unwrap();
+    b.reference_use_doi(&id, "10.5555/statins.2021").unwrap();
+    b.use_llm(Arc::new(common::never()));
+    // Whole: read again, the record comes back without a model.
+    assert!(b.reference_read_as(&id, None).unwrap().set.is_empty());
+
+    b.note_sensitive_set(&id, true).unwrap();
+    assert!(!b.sensitive_open());
+    assert_eq!(
+        b.reference_read_as(&id, None).unwrap_err().code,
+        "sensitive_locked"
+    );
+}
+
+/// Thirty short lines: more than a translation sends at once, so the
+/// model is asked at least twice.
+fn long_text() -> String {
+    (1..=30)
+        .map(|i| format!("Linha {i} do protocolo."))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A note marked while the cloud translates it: the next piece is not
+/// sent, and the person hears why, as a letter held back once the
+/// envelope is stamped confidential.
+#[test]
+fn a_note_marked_while_the_cloud_works_sends_it_nothing_more() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let id = note(&b, &long_text(), false);
+    let heard: Heard = Arc::new(Mutex::new(Vec::new()));
+    let kept = Arc::clone(&heard);
+    let marker = Arc::clone(&b);
+    let target = id.clone();
+    b.use_cloud_maker(move |_| {
+        let kept = Arc::clone(&kept);
+        let marker = Arc::clone(&marker);
+        let target = target.clone();
+        Arc::new(model(move |user, sink, _| {
+            kept.lock().unwrap().push(user.to_owned());
+            // The person marks the note while the first piece is out.
+            marker.note_sensitive_set(&target, true).unwrap();
+            let _ = sink(&user.to_uppercase());
+            Ok(())
+        }))
+    });
+    b.cloud_set_key(KEY.to_owned().into()).unwrap();
+    b.cloud_use(true).unwrap();
+    let notes = b.notes(None).unwrap().len();
+
+    let err = b.note_translate(&id, "en").unwrap_err();
+    assert_eq!(err.code, "sensitive_marked_meanwhile");
+    assert_eq!(heard.lock().unwrap().len(), 1, "more went to the cloud");
+    b.sensitive_unlock(PW).unwrap();
+    assert_eq!(
+        b.notes(None).unwrap().len(),
+        notes,
+        "a translation was made"
+    );
+}
+
+/// A drawer closed while a guarded answer streams stops it at the next
+/// piece: what was not yet shown is not shown.
+#[test]
+fn a_streaming_answer_stops_when_the_drawer_closes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    silva_and_coffee(&b);
+    let went_on = Arc::new(Mutex::new(None));
+    let seen = Arc::clone(&went_on);
+    let closer = Arc::clone(&b);
+    b.use_llm(Arc::new(model(move |_, sink, _| {
+        let _ = sink("Silva tem ");
+        closer.sensitive_lock();
+        *seen.lock().unwrap() = Some(sink("180 por 110 [1].").is_continue());
+        Ok(())
+    })));
+    let err = b.ask_in("pressão arterial", None).unwrap_err();
+    assert_eq!(err.code, "sensitive_locked");
+    assert_eq!(*went_on.lock().unwrap(), Some(false), "the answer went on");
+}
+
+/// A drawer whose time ran out with no one there to close it, then
+/// opened again while the model read a guarded note, keeps the job's
+/// result back: it had closed, even if nobody saw it close.
+#[test]
+fn an_unlock_after_a_silent_expiry_keeps_the_job_back() {
+    diagram_refused_while(|closer| {
+        // Last used a whole window ago by the wall clock: run out, though
+        // nothing has looked at it since.
+        let now = IdleClock::now();
+        let window = i64::try_from(SENSITIVE_WINDOW.as_millis()).unwrap();
+        closer.sensitive_touch_at(IdleClock {
+            steady: now.steady,
+            wall_ms: now.wall_ms - window - 1_000,
+        });
+        assert!(!closer.sensitive_open());
+        closer.sensitive_unlock(PW).unwrap();
+    });
+}
+
+/// Asks for the diagram of a guarded record with the drawer open, while
+/// the model does `meanwhile` to the drawer before it answers: the
+/// diagram is refused. The folder, backend and record, for what the test
+/// checks next.
+fn diagram_refused_while(
+    meanwhile: impl Fn(&Backend) + Send + Sync + 'static,
+) -> (tempfile::TempDir, Arc<Backend>, String) {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let secret = note(&b, RECORD, true);
+    b.sensitive_unlock(PW).unwrap();
+    let closer = Arc::clone(&b);
+    b.use_llm(Arc::new(model(move |_, sink, _| {
+        meanwhile(&closer);
+        let _ = sink(&fenced(FLOW));
+        Ok(())
+    })));
+    assert_eq!(
+        b.note_diagram(&secret).unwrap_err().code,
+        "sensitive_locked"
+    );
+    (tmp, b, secret)
+}
+
+/// A translation lands in the folder the note was in when it was read.
+/// The note moved meanwhile into a marked folder, or its own mark came
+/// off after it was read guarded: either way the translation is marked.
+#[test]
+fn a_translation_follows_the_guard_its_note_had_or_has() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let folder = b.create_folder("Pacientes", None).unwrap();
+    b.folder_sensitive_set(&folder.id, true).unwrap();
+    let moved = note(&b, "Consulta de Silva\nVoltar em março", false);
+    b.sensitive_unlock(PW).unwrap();
+    let mover = Arc::clone(&b);
+    let (target, into) = (moved.clone(), folder.id);
+    b.use_llm(Arc::new(model(move |user, sink, _| {
+        mover.move_note(&target, Some(&into)).unwrap();
+        let _ = sink(&user.to_uppercase());
+        Ok(())
+    })));
+    let out = b.note_translate(&moved, "en").unwrap();
+    let made = b.read_note(&out.note_id).unwrap();
+    assert!(made.note.folder_id.is_none(), "{:?}", made.note);
+    assert!(
+        made.note.sensitive,
+        "the translation of a note now guarded is open"
+    );
+
+    let unmarked = note(&b, "Consulta de Costa\nVoltar em abril", true);
+    let unmarker = Arc::clone(&b);
+    let target = unmarked.clone();
+    b.use_llm(Arc::new(model(move |user, sink, _| {
+        unmarker.note_sensitive_set(&target, false).unwrap();
+        let _ = sink(&user.to_uppercase());
+        Ok(())
+    })));
+    let out = b.note_translate(&unmarked, "en").unwrap();
+    let made = b.read_note(&out.note_id).unwrap();
+    assert!(made.note.sensitive, "a translation read guarded is open");
+}
+
+/// An answer that found nothing woke no model, so it read none of the
+/// earlier turns: a guarded note behind them does not hold it.
+#[test]
+fn an_answer_that_found_nothing_inherits_no_guard() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let (secret, first) = silva_asked(&b);
+    // Nothing left to find: every note in the bin.
+    let all: Vec<String> = b.notes(None).unwrap().into_iter().map(|n| n.id).collect();
+    for id in &all {
+        b.trash_note(id).unwrap();
+    }
+    b.use_llm(Arc::new(common::never()));
+    let second = b.ask_in("e amanhã?", Some(&first.conversation)).unwrap();
+    assert!(second.answer.sources.is_empty());
+    for id in &all {
+        b.restore_note(id).unwrap();
+    }
+    assert!(b.read_note(&secret).is_ok());
+
+    b.sensitive_lock();
+    let shown = b.ask_conversation(&first.conversation).unwrap();
+    assert!(shown[1].held, "{shown:?}");
+    assert!(
+        !shown[3].held,
+        "an answer that read nothing is held: {shown:?}"
+    );
 }

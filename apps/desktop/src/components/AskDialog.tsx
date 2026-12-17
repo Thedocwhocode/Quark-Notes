@@ -327,16 +327,22 @@ export function AskDialog({
   // Picks up the latest conversation where it stopped: on opening the
   // dialog, and again when the drawer closes before that first read came
   // back (its answer, read with the drawer open, is dropped). `resuming`
-  // stays true until a read lands, so a close knows to start over.
+  // stays true until the conversation itself lands, not only the list, so
+  // a close while either read is on its way knows to start over.
   const resuming = useRef(false);
   const resume = useCallback(() => {
     const load = nextLoad();
     resuming.current = true;
     void loadConversations()
-      .then((list) => {
+      .then(async (list) => {
         if (load !== loads.current || list === null) return;
+        if (list.length > 0) {
+          // A read dropped for a newer one leaves `resuming` to whatever
+          // replaced it (a new resume, a new conversation).
+          if (await openConversation(list[0].id)) resuming.current = false;
+          return;
+        }
         resuming.current = false;
-        if (list.length > 0) return openConversation(list[0].id);
         // Nothing left (perhaps deleted on another device): nothing shown.
         setConversation(null);
         setHistory([]);

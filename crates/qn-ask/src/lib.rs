@@ -99,6 +99,10 @@ pub enum CloudProblem {
     Unreachable,
     /// Anything else the API said that the app does not know.
     Unexpected,
+    /// Not sent: what the request would carry was marked sensitive after
+    /// the job began (phase 20, 8b2). Never said by the API; the app's
+    /// own check right before each request leaves the computer says it.
+    Guarded,
 }
 
 pub type Result<T> = std::result::Result<T, AskError>;

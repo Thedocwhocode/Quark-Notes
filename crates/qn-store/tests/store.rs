@@ -2080,11 +2080,17 @@ fn a_search_treats_the_guarded_notes_before_its_limit() {
 #[test]
 fn a_guarded_note_found_by_its_title_keeps_its_place_whatever_its_text() {
     let s = health_tree();
-    s.put_note(&note("b", Some("exames"), 1)).unwrap();
-    s.index_text("b", "Pressão B", "um dois três quatro cinco")
+    // Titles that sort opposite to the ids, so the order seen is the
+    // titles' and not the ids'.
+    let titled = |id: &str, title: &str| NoteRow {
+        title: title.into(),
+        ..note(id, Some("exames"), 1)
+    };
+    s.put_note(&titled("b", "Pressão A")).unwrap();
+    s.index_text("b", "Pressão A", "um dois três quatro cinco")
         .unwrap();
-    s.put_note(&note("a", Some("exames"), 1)).unwrap();
-    s.index_text("a", "Pressão A", "um dois três quatro cinco")
+    s.put_note(&titled("a", "Pressão B")).unwrap();
+    s.index_text("a", "Pressão B", "um dois três quatro cinco")
         .unwrap();
     s.put_note(&note("open", None, 1)).unwrap();
     s.index_text("open", "Receita", "a pressão da panela, pressão alta")
@@ -2098,10 +2104,10 @@ fn a_guarded_note_found_by_its_title_keeps_its_place_whatever_its_text() {
     };
     // Recorded before the change, to compare with after it.
     let before = ids();
-    assert_eq!(before, ["open", "a", "b"]);
+    assert_eq!(before, ["open", "b", "a"]);
 
     s.index_text(
-        "a",
+        "b",
         "Pressão A",
         "um dois três quatro cinco seis sete oito nove dez",
     )

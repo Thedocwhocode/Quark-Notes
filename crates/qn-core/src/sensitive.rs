@@ -78,13 +78,16 @@ impl Workspace {
         self.change_note_row(id, |row| row.sensitive = on)
     }
 
-    /// Gives note `made`, a new note in `source`'s folder holding some of
-    /// its text, `source`'s own mark: the folder's guard, if any, it has
-    /// already, and without the mark a copy of a note guarded by its own
-    /// mark would open freely. Also for the app, which makes such notes
-    /// from a model's work (a translation, a tool's draft).
+    /// Gives note `made`, a new note holding some of `source`'s text, a
+    /// mark of its own when `source` is guarded now and `made` is not:
+    /// without it a copy of a guarded note would open freely. A copy in a
+    /// marked folder is guarded already and gets no mark of its own; one
+    /// made in the folder a source has since left for a marked one does
+    /// (phase 20, 8b2), as a letter forwarded to a new address keeps its
+    /// "private" stamp. Also for the app, which makes such notes from a
+    /// model's work (a translation, a tool's draft).
     pub fn mark_like(&mut self, source: &str, made: &str) -> Result<()> {
-        if self.store.note(source)?.sensitive {
+        if self.note_guarded(source)? && !self.note_guarded(made)? {
             self.set_note_sensitive(made, true)?;
         }
         Ok(())
@@ -536,6 +539,35 @@ mod tests {
         // An unmarked map makes an unmarked note, as before.
         let plain = w.create_note(None, NoteKind::Mindmap).unwrap();
         assert!(!w.mindmap_to_note(&plain.id).unwrap().sensitive);
+    }
+
+    #[test]
+    fn a_copy_left_behind_by_a_note_moved_to_a_marked_folder_is_marked() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let marked = w.create_folder("Pacientes", None).unwrap();
+        w.set_folder_sensitive(&marked.id, true).unwrap();
+
+        // Same marked folder: guarded already, no mark of its own.
+        let inside = w.create_note(Some(&marked.id), NoteKind::Doc).unwrap();
+        let twin = w.create_note(Some(&marked.id), NoteKind::Doc).unwrap();
+        w.mark_like(&inside.id, &twin.id).unwrap();
+        assert!(w.note_guarded(&twin.id).unwrap());
+        assert!(!w.store.note(&twin.id).unwrap().sensitive);
+
+        // The source moved to the marked folder while its copy was made
+        // in the open one it left: the copy gets the mark.
+        let source = w.create_note(None, NoteKind::Doc).unwrap();
+        let copy = w.create_note(None, NoteKind::Doc).unwrap();
+        w.rename_note_folder(&source.id, Some(&marked.id)).unwrap();
+        w.mark_like(&source.id, &copy.id).unwrap();
+        assert!(w.note_guarded(&copy.id).unwrap());
+
+        // An open source makes an open copy, as before.
+        let plain = w.create_note(None, NoteKind::Doc).unwrap();
+        let plain_copy = w.create_note(None, NoteKind::Doc).unwrap();
+        w.mark_like(&plain.id, &plain_copy.id).unwrap();
+        assert!(!w.note_guarded(&plain_copy.id).unwrap());
     }
 
     #[test]

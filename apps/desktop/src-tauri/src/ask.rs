@@ -258,10 +258,14 @@ pub fn remember_request(question: &str) -> Option<String> {
     Some(first.to_uppercase().chain(chars).collect())
 }
 
-/// The turns of a conversation, as the model reads them: each question
-/// with the answer that followed it.
-fn turns_of(messages: &[ChatMessage]) -> Vec<Turn> {
-    let mut out: Vec<Turn> = Vec::new();
+/// The turns of a conversation the model reads: each question with the
+/// answer that followed it, the last [`qn_ask::prompt::HISTORY_TURNS`] of
+/// them, as the prompt holds no more; and every note those answers drew
+/// on, cited or read through an earlier answer, which an answer written
+/// from them inherits (phase 20, 8b2). A turn the model never reads
+/// passes nothing on, as a page left out of the copy carries no stamp.
+fn turns_of(messages: &[ChatMessage]) -> (Vec<Turn>, Vec<String>) {
+    let mut out: Vec<(Turn, &ChatMessage)> = Vec::new();
     let mut pending: Option<&str> = None;
     for m in messages {
         match m.role {
@@ -277,15 +281,20 @@ fn turns_of(messages: &[ChatMessage]) -> Vec<Turn> {
                     && !m.forgotten
                     && !m.held
                 {
-                    out.push(Turn {
-                        question: q.to_owned(),
-                        answer: m.text.clone(),
-                    });
+                    out.push((
+                        Turn {
+                            question: q.to_owned(),
+                            answer: m.text.clone(),
+                        },
+                        m,
+                    ));
                 }
             }
         }
     }
-    out
+    let sent = out.split_off(out.len().saturating_sub(qn_ask::prompt::HISTORY_TURNS));
+    let notes = crate::sensitive::notes_of(sent.iter().map(|(_, m)| *m));
+    (sent.into_iter().map(|(t, _)| t).collect(), notes)
 }
 
 /// Joins two rankings: the first one's passages, then the second's that
@@ -430,6 +439,78 @@ fn download_cause(e: AskError) -> Msg {
     }
 }
 
+/// Writes an [`Llm`] that hands both calls, the budget of
+/// [`Llm::complete_long`] included, to the model in field `$inner`, after
+/// `self.$check()` when one is named: the running server's client
+/// ([`Engine`]) and the cloud that looks again before each request
+/// ([`GuardedCloud`]) are the same relay, one with a look at the door.
+macro_rules! llm_through {
+    ($inner:ident $(, after $check:ident)?) => {
+        llm_through!(@call complete () -> (), $inner $(, $check)?);
+        llm_through!(@call complete_long (max_tokens: u64) -> qn_ask::Ended, $inner $(, $check)?);
+    };
+    (@call $name:ident ($($extra:ident: $ty:ty)?) -> $out:ty, $inner:ident $(, $check:ident)?) => {
+        /// The [`Llm`] call of this name on the inner model, every
+        /// argument passed on as it came.
+        fn $name(
+            &self,
+            $($extra: $ty,)?
+            system: &str,
+            user: &str,
+            sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
+            keep_going: &dyn Fn() -> bool,
+        ) -> qn_ask::Result<$out> {
+            $(self.$check()?;)?
+            self.$inner.$name($($extra,)? system, user, sink, keep_going)
+        }
+    };
+}
+
+/// The cloud model for a job whose material was open when it was read,
+/// looking again right before each request leaves the computer (phase
+/// 20, 8b2): a note or PDF marked since, or gone, stops the job with
+/// [`CloudProblem::Guarded`] and nothing more is sent, like a courier who
+/// reads the label again at the door. What the job read as guarded never
+/// gets here: [`Backend::engine_for`] keeps it on the local model.
+struct GuardedCloud {
+    /// The cloud model itself.
+    inner: Arc<dyn Llm>,
+    /// Whose vault holds the marks.
+    backend: Arc<Backend>,
+    /// The notes whose words the requests carry.
+    notes: Vec<String>,
+    /// The PDF whose pages they carry, if any.
+    pdf: Option<String>,
+}
+
+impl GuardedCloud {
+    /// Fails when any of the material is guarded now (or gone, or its mark
+    /// cannot be read), or the vault closed: nothing is to be sent then.
+    fn check(&self) -> qn_ask::Result<()> {
+        let guard = self.backend.lock_ws();
+        let Some(ws) = guard.as_ref() else {
+            return Err(AskError::Cancelled);
+        };
+        let marked = |r: qn_core::Result<bool>| r.unwrap_or(true);
+        let guarded = self
+            .notes
+            .iter()
+            .any(|id| marked(ws.note_guarded_or_gone(id)))
+            || self
+                .pdf
+                .as_deref()
+                .is_some_and(|p| marked(ws.attachment_guarded_or_gone(p)));
+        if guarded {
+            return Err(AskError::Cloud(CloudProblem::Guarded));
+        }
+        Ok(())
+    }
+}
+
+impl Llm for GuardedCloud {
+    llm_through!(inner, after check);
+}
+
 /// A model error as the message the window shows; the cloud's refusals each have their own.
 fn ask_error(e: AskError) -> Msg {
     match e {
@@ -447,6 +528,7 @@ fn ask_error(e: AskError) -> Msg {
             CloudProblem::Refused => "cloud_refused",
             CloudProblem::Unreachable => "cloud_unreachable",
             CloudProblem::Unexpected => "cloud_failed",
+            CloudProblem::Guarded => "sensitive_marked_meanwhile",
         }),
         other => Msg::internal(other),
     }
@@ -1142,19 +1224,30 @@ impl Backend {
         self.local_engine(keep_going, session, record)
     }
 
-    /// [`Backend::engine`] for a job whose material may be guarded (phase
-    /// 20, 8b2): a guarded note never leaves the computer, so with
-    /// `sensitive` it is the local model, whatever the cloud choice. With
-    /// no local model ready while the cloud is on, the person hears why
-    /// the cloud was passed over (`sensitive_needs_local`).
+    /// [`Backend::engine`] for a job whose material, note `note` and its
+    /// PDF `pdf` if any, may be guarded (phase 20, 8b2): a guarded note
+    /// never leaves the computer, so for one read as guarded it is the
+    /// local model, whatever the cloud choice. With no local model ready
+    /// while the cloud is on, the person hears why the cloud was passed
+    /// over (`sensitive_needs_local`). Material read as open goes to the
+    /// cloud only while it stays open: each request looks again before it
+    /// leaves ([`GuardedCloud`]).
     fn engine_for(
         self: &Arc<Self>,
         keep_going: &dyn Fn() -> bool,
         session: u64,
-        sensitive: bool,
+        read: GuardedRead,
+        note: &str,
+        pdf: Option<&str>,
     ) -> CmdResult<Arc<dyn Llm>> {
-        if !sensitive {
-            return self.engine(keep_going, session, false);
+        if !read.guarded {
+            if let Some(cloud) = self.cloud_llm()? {
+                if self.ask_state().session != session {
+                    return Err(Msg::new("vault_was_locked"));
+                }
+                return Ok(self.guarded_cloud(cloud, vec![note.to_owned()], pdf));
+            }
+            return self.local_engine(keep_going, session, false);
         }
         match self.local_engine(keep_going, session, false) {
             Err(e)
@@ -1165,6 +1258,22 @@ impl Backend {
             }
             other => other,
         }
+    }
+
+    /// `cloud`, looking again before each request that `notes` and `pdf`
+    /// are still open ([`GuardedCloud`]).
+    fn guarded_cloud(
+        self: &Arc<Self>,
+        cloud: Arc<dyn Llm>,
+        notes: Vec<String>,
+        pdf: Option<&str>,
+    ) -> Arc<dyn Llm> {
+        Arc::new(GuardedCloud {
+            inner: cloud,
+            backend: Arc::clone(self),
+            notes,
+            pdf: pdf.map(str::to_owned),
+        })
     }
 
     /// The model on this computer, whatever the cloud choice: for work
@@ -1393,10 +1502,10 @@ impl Backend {
         // guarded note is kept and handed back only if it stayed open
         // from here on ([`Backend::sensitive_still`]).
         let (open, moment) = self.sensitive_moment();
-        // The conversation so far and what to remember, read once; and
-        // every note the model reads through earlier answers, which its
-        // answer inherits.
-        let (history, facts, inherited) = {
+        // The turns the model reads and what to remember, read once; every
+        // note the model reads through those turns, which its answer
+        // inherits; and whether any of them was guarded as they were read.
+        let (turns, facts, inherited, history_guarded) = {
             let mut guard = self.lock_ws();
             let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
             if self.ask_state().session != session {
@@ -1417,17 +1526,22 @@ impl Backend {
                 })
                 .map_err(user_error)?;
             }
-            let inherited = crate::sensitive::notes_of(&history);
+            let (turns, inherited) = turns_of(&history);
+            let mut history_guarded = false;
+            for id in &inherited {
+                history_guarded =
+                    history_guarded || ws.note_guarded_or_gone(id).map_err(user_error)?;
+            }
             let facts: Vec<String> = ws
                 .facts()
                 .map_err(user_error)?
                 .into_iter()
                 .map(|f| f.text)
                 .collect();
-            (history, facts, inherited)
+            (turns, facts, inherited, history_guarded)
         };
 
-        let (answer, remembered) = if let Some(thing) = remember_request(question) {
+        let (answer, remembered, asked) = if let Some(thing) = remember_request(question) {
             // Kept without the model: it is the user's own sentence.
             // The session check and the write under one guard: a lock
             // between them could otherwise land the fact in the vault
@@ -1454,16 +1568,17 @@ impl Backend {
                 cited: Vec::new(),
                 not_found: false,
             };
-            (answer, Some(fact))
+            // Nothing was read: no model woke.
+            (answer, Some(fact), Asked::NOTHING)
         } else {
             let ctx = Context {
                 facts,
-                history: turns_of(&history),
+                history: turns,
             };
-            (
-                self.answer_question(question, &ctx, cloud, cancelled, session)?,
-                None,
-            )
+            let read = moment.holding(history_guarded);
+            let (answer, asked) =
+                self.answer_question(question, &ctx, &inherited, cloud, read, cancelled, session)?;
+            (answer, None, asked)
         };
 
         // Kept in the conversation, under the same session check. Keeping
@@ -1477,33 +1592,34 @@ impl Backend {
             if self.ask_state().session != session {
                 return Err(ended());
             }
-            // A memory kept on request is the person's own sentence: it
-            // read no earlier answer.
-            let inherited: &[String] = if remembered.is_some() {
-                &[]
-            } else {
-                &inherited
-            };
+            // A memory kept on request is the person's own sentence, and
+            // "not in your notes" said with no model awake read nothing:
+            // neither read an earlier answer.
+            let inherited: &[String] = if asked.woke { &inherited } else { &[] };
             // An answer drawn from a guarded note is that note's content:
             // if the drawer closed while the model wrote it, even to open
             // again, it is neither kept nor handed back (phase 20, 8b2).
-            let mut drew_guarded = false;
+            // Guarded as it was read, or as its notes stand now: a mark
+            // taken off meanwhile does not free it.
+            let mut drew_guarded = asked.read.guarded;
             for id in inherited
                 .iter()
                 .chain(answer.sources.iter().map(|s| &s.note_id))
             {
                 drew_guarded = drew_guarded || ws.note_guarded_or_gone(id).map_err(user_error)?;
             }
-            self.sensitive_still(moment.holding(drew_guarded))?;
-            keep_exchange(
-                ws,
-                conversation,
-                question,
-                &answer,
-                inherited,
-                remembered.as_ref(),
-            )
-            .unwrap_or_default()
+            // Kept with the drawer held open till it is written.
+            self.sensitive_commit(asked.read.holding(drew_guarded), || {
+                Ok(keep_exchange(
+                    ws,
+                    conversation,
+                    question,
+                    &answer,
+                    inherited,
+                    remembered.as_ref(),
+                )
+                .unwrap_or_default())
+            })?
         };
         self.poke();
         Ok(AskReply {
@@ -1512,6 +1628,35 @@ impl Backend {
             remembered,
         })
     }
+}
+
+/// What answering a question read, for keeping its answer (phase 20,
+/// 8b2).
+#[derive(Clone, Copy)]
+struct Asked {
+    /// Whether a model woke and read the passages and the earlier turns.
+    woke: bool,
+    /// What it read, as the drawer stood: guarded when any of it was.
+    read: GuardedRead,
+}
+
+impl Asked {
+    /// No model woke: nothing was read.
+    const NOTHING: Self = Self {
+        woke: false,
+        read: GuardedRead::OPEN,
+    };
+}
+
+/// Gives note `made` a mark of its own when `was_guarded` (it holds what a
+/// model read from a guarded note) and it is not guarded already: what
+/// was read as guarded stays guarded, even if the source's mark came off
+/// while the model worked.
+fn keep_guarded(ws: &mut qn_core::Workspace, made: &str, was_guarded: bool) -> qn_core::Result<()> {
+    if was_guarded && !ws.note_guarded(made)? {
+        ws.set_note_sensitive(made, true)?;
+    }
+    Ok(())
 }
 
 /// Adds a question and its answer to the conversation (or to a new one when
@@ -1561,14 +1706,24 @@ impl Backend {
     /// Finds the passages for `question` (with the previous question too, for a follow-up),
     /// shows them, and lets the model answer from them, piece by piece. With no passages the
     /// model is not woken: the answer says it is not in the notes.
+    ///
+    /// `read` is the drawer's moment as the question started, guarded when
+    /// the earlier turns sent (which drew on `inherited`) were. A guarded
+    /// passage makes it guarded too, and then each piece shown checks the
+    /// drawer is still open since: a close stops the answer where it is
+    /// (`sensitive_locked`), like a tap turned off mid-glass (phase 20,
+    /// 8b2). Gives back whether a model woke and what it read.
+    #[allow(clippy::too_many_arguments)]
     fn answer_question(
         self: &Arc<Self>,
         question: &str,
         ctx: &Context,
+        inherited: &[String],
         cloud: Option<Arc<dyn Llm>>,
+        read: GuardedRead,
         cancelled: &AtomicBool,
         session: u64,
-    ) -> CmdResult<Answer> {
+    ) -> CmdResult<(Answer, Asked)> {
         let keep_going = || !cancelled.load(Ordering::Relaxed);
         let ended = || Msg::new("vault_was_locked");
         // The passages first: a locked vault or empty notes answer
@@ -1602,28 +1757,47 @@ impl Backend {
                 .map_err(user_error)?;
             // A follow-up ("e o exame?") names little by itself: the
             // previous question, read with it, finds the notes it is about.
-            match ctx.history.last() {
+            let passages = match ctx.history.last() {
                 Some(t) => {
                     let joined = format!("{} {question}", t.question);
                     let before = ws.ask_passages(&joined, None, scope).map_err(user_error)?;
                     merge_passages(now, before, qn_core::MAX_PASSAGES)
                 }
                 None => now,
+            };
+            // Whether any passage is a guarded note's, as it is read.
+            let mut guarded = false;
+            for p in &passages {
+                guarded = guarded || ws.note_guarded_or_gone(&p.note_id).map_err(user_error)?;
             }
+            (passages, guarded)
         };
-        let llm: Arc<dyn Llm> = if passages.is_empty() {
+        let (passages, passages_guarded) = passages;
+        // A model reads the earlier turns only when it wakes for passages.
+        let woke = !passages.is_empty();
+        let read = read.holding(woke && (read.guarded || passages_guarded));
+        let llm: Arc<dyn Llm> = if !woke {
             // Not asked: `answer` says "not in your notes" by itself.
             Arc::new(qn_ask::ScriptedLlm::default())
         } else if let Some(cloud) = cloud {
             // The choice read before the passages: the ones it left in
-            // are the ones it may receive.
+            // are the ones it may receive, while they stay open; so are
+            // the notes the earlier turns sent drew on.
             if self.ask_state().session != session {
                 return Err(ended());
             }
-            cloud
+            let notes = passages
+                .iter()
+                .map(|p| p.note_id.clone())
+                .chain(inherited.iter().cloned())
+                .collect();
+            self.guarded_cloud(cloud, notes, None)
         } else {
             self.local_engine(&keep_going, session, false)?
         };
+        // Shown only while the drawer stayed open since the question
+        // started, when any of it is guarded.
+        self.sensitive_still(read)?;
         let shown = self.publish(
             session,
             AskEvent::Fontes {
@@ -1643,12 +1817,18 @@ impl Backend {
         if !shown {
             return Err(ended());
         }
+        let closed = std::cell::Cell::new(false);
         let answer = qn_ask::answer_with(
             question,
             passages,
             ctx,
             llm.as_ref(),
             |piece| {
+                // A drawer closed while a guarded answer streams stops it.
+                if self.sensitive_still(read).is_err() {
+                    closed.set(true);
+                    return std::ops::ControlFlow::Break(());
+                }
                 let texto = piece.to_owned();
                 if self.publish(session, AskEvent::Texto { texto }) {
                     std::ops::ControlFlow::Continue(())
@@ -1661,7 +1841,10 @@ impl Backend {
         if self.ask_state().session != session {
             return Err(ended());
         }
-        answer.map_err(ask_error)
+        if closed.get() {
+            return Err(crate::sensitive::sensitive_locked());
+        }
+        Ok((answer.map_err(ask_error)?, Asked { woke, read }))
     }
 
     // ------------------------------------------------- conversations, memories
@@ -1814,7 +1997,7 @@ impl Backend {
         if !qn_ask::translate::translatable(&note.body) {
             return Err(Msg::new("translate_nothing"));
         }
-        let llm = self.engine_for(&keep_going, session, sensitive.guarded)?;
+        let llm = self.engine_for(&keep_going, session, sensitive, id, None)?;
         let translated = qn_ask::translate::translate(
             llm.as_ref(),
             &note.body,
@@ -1851,31 +2034,37 @@ impl Backend {
         let made = {
             let mut guard = self.lock_ws();
             let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
-            // A drawer closed while the model translated a guarded note
-            // makes no note either (phase 20, 8b2).
-            self.sensitive_pass_for(ws, id, sensitive)?;
             // A stop that came before this makes no note.
             self.point_of_no_return(cancelled, session)?;
-            let made = ws
-                .create_note(note.note.folder_id.as_deref(), NoteKind::Doc)
-                .map_err(user_error)?;
-            // Marked like the original before its text goes in, so a
-            // translation of a sensitive note is never open (phase 20, 8b2).
-            if let Err(e) = ws
-                .mark_like(id, &made.id)
-                .and_then(|()| ws.set_note_text(&made.id, &body).map(drop))
-            {
-                // An empty note named after nothing would only confuse:
-                // it goes, through the trash, as a person would remove it.
-                // If that fails too, the note stays, and sync still hears
-                // of it below, as of any note that was made.
-                let _ = ws
-                    .trash_note(&made.id)
-                    .and_then(|_| ws.purge_note(&made.id));
-                Err(user_error(e))
-            } else {
-                Ok(made)
-            }
+            // A drawer closed while the model translated a guarded note
+            // makes no note either, and one that closes now waits until
+            // the note is made (phase 20, 8b2).
+            self.sensitive_commit_for(ws, id, sensitive, |ws| {
+                let made = ws
+                    .create_note(note.note.folder_id.as_deref(), NoteKind::Doc)
+                    .map_err(user_error)?;
+                // Marked like the original before its text goes in, so a
+                // translation of a sensitive note is never open (phase 20,
+                // 8b2); one read as guarded stays guarded even if its mark
+                // came off while the model worked.
+                if let Err(e) = ws
+                    .mark_like(id, &made.id)
+                    .and_then(|()| keep_guarded(ws, &made.id, sensitive.guarded))
+                    .and_then(|()| ws.set_note_text(&made.id, &body).map(drop))
+                {
+                    // An empty note named after nothing would only
+                    // confuse: it goes, through the trash, as a person
+                    // would remove it. If that fails too, the note stays,
+                    // and sync still hears of it below, as of any note
+                    // that was made.
+                    let _ = ws
+                        .trash_note(&made.id)
+                        .and_then(|_| ws.purge_note(&made.id));
+                    Err(user_error(e))
+                } else {
+                    Ok(made)
+                }
+            })
         };
         // Sync is nudged either way: a note was made, and kept, trashed or
         // erased; skipping the nudge on failure left other devices behind.
@@ -1938,7 +2127,7 @@ impl Backend {
         if !qn_ask::diagram::drawable(&note.body) {
             return Err(Msg::new("diagram_nothing"));
         }
-        let llm = self.engine_for(&keep_going, session, sensitive.guarded)?;
+        let llm = self.engine_for(&keep_going, session, sensitive, id, None)?;
         let check = |src: &str| {
             qn_canvas::mermaid::parse(src)
                 .map(|_| ())
@@ -2044,7 +2233,7 @@ impl Backend {
         // only to the model on this computer (phase 20, 8b2).
         let ((), sensitive) =
             self.in_session_guarded(session, |ws| ws.note_guarded(id), |_| Ok(()))?;
-        let llm = self.engine_for(&keep_going, session, sensitive.guarded)?;
+        let llm = self.engine_for(&keep_going, session, sensitive, id, None)?;
         let listed: Vec<qn_ask::board::Listed> = shapes
             .iter()
             .map(|s| qn_ask::board::Listed {
@@ -2262,7 +2451,7 @@ impl Backend {
         if !qn_ask::diagram::drawable(&note.body) {
             return Err(Msg::new("tools_nothing"));
         }
-        let llm = self.engine_for(&keep_going, session, sensitive.guarded)?;
+        let llm = self.engine_for(&keep_going, session, sensitive, id, None)?;
         // The title is the note's first line, already in the body.
         let writing =
             qn_ask::tools::write(llm.as_ref(), tool, "", &note.body, request, &keep_going);
@@ -2424,11 +2613,6 @@ impl Backend {
         let made = {
             let mut guard = self.lock_ws();
             let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
-            // A draft of a guarded note is kept apart only while the
-            // sensitive notes are open (phase 20, 8b2): the new note
-            // names the original and holds its content, and the window
-            // could otherwise ask for one with the drawer closed.
-            self.sensitive_pass_for(ws, id, GuardedRead::OPEN)?;
             let source = ws.read_note(id).map_err(user_error)?;
             // The window only offers the tools on an open text note; a
             // hand-made call is held to the same, so no draft lands beside
@@ -2445,25 +2629,31 @@ impl Backend {
                 tool.heading(locale, title),
                 qn_ask::tools::footer(locale, title),
             );
-            let made = ws
-                .create_note(source.note.folder_id.as_deref(), NoteKind::Doc)
-                .map_err(user_error)?;
-            // Marked like the original before the draft goes in: a draft of
-            // a sensitive note is that note's content (phase 20, 8b2).
-            match ws
-                .mark_like(id, &made.id)
-                .and_then(|()| ws.set_note_text(&made.id, &body))
-            {
-                Ok(summary) => Ok(summary),
-                Err(e) => {
-                    // An empty note would only confuse: it goes, as with a
-                    // translation that could not be written.
-                    let _ = ws
-                        .trash_note(&made.id)
-                        .and_then(|_| ws.purge_note(&made.id));
-                    Err(user_error(e))
+            // A draft of a guarded note is kept apart only while the
+            // sensitive notes are open (phase 20, 8b2): the new note
+            // names the original and holds its content, and the window
+            // could otherwise ask for one with the drawer closed.
+            self.sensitive_commit_for(ws, id, GuardedRead::OPEN, |ws| {
+                let made = ws
+                    .create_note(source.note.folder_id.as_deref(), NoteKind::Doc)
+                    .map_err(user_error)?;
+                // Marked like the original before the draft goes in: a
+                // draft of a sensitive note is that note's content.
+                match ws
+                    .mark_like(id, &made.id)
+                    .and_then(|()| ws.set_note_text(&made.id, &body))
+                {
+                    Ok(summary) => Ok(summary),
+                    Err(e) => {
+                        // An empty note would only confuse: it goes, as
+                        // with a translation that could not be written.
+                        let _ = ws
+                            .trash_note(&made.id)
+                            .and_then(|_| ws.purge_note(&made.id));
+                        Err(user_error(e))
+                    }
                 }
-            }
+            })
         };
         self.poke();
         made
@@ -2600,15 +2790,17 @@ impl Backend {
             if ws.read_note(id).map_err(user_error)?.note.trashed {
                 return Err(Msg::new("tools_in_trash"));
             }
-            self.sensitive_pass_for(ws, id, read)?;
-            if let Some(doi) = doi {
-                let now = ws.reference(id).map_err(user_error)?;
-                if now.and_then(|r| qn_cite::normalize_doi(&r.doi)).as_deref() != Some(doi) {
-                    return Err(Msg::new("reference_doi_changed"));
+            // Filled, and read back, with the drawer held open till done.
+            self.sensitive_commit_for(ws, id, read, |ws| {
+                if let Some(doi) = doi {
+                    let now = ws.reference(id).map_err(user_error)?;
+                    if now.and_then(|r| qn_cite::normalize_doi(&r.doi)).as_deref() != Some(doi) {
+                        return Err(Msg::new("reference_doi_changed"));
+                    }
                 }
-            }
-            let set = ws.fill_reference(id, found, study).map_err(user_error)?;
-            (set, ws.reference(id).map_err(user_error)?)
+                let set = ws.fill_reference(id, found, study).map_err(user_error)?;
+                Ok((set, ws.reference(id).map_err(user_error)?))
+            })?
         };
         if !set.is_empty() {
             self.poke();
@@ -2656,7 +2848,7 @@ impl Backend {
     /// now is another.
     pub fn reference_grobid(&self, id: &str, host: Option<&str>) -> CmdResult<ReferenceFilled> {
         use qn_ask::metadata;
-        let (server, bytes, moment) = {
+        let (server, bytes, moment, pdf) = {
             let mut guard = self.lock_ws();
             let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
             writable_tool_target(ws, id)?;
@@ -2689,7 +2881,7 @@ impl Backend {
                 });
             }
             let bytes = ws.attachment_file(&pdf.id).map_err(user_error)?.1;
-            (server, bytes, moment)
+            (server, bytes, moment, pdf.id)
         };
         let text = qn_leitor::first_pages_text(&bytes, metadata::PAGES, GROUND_CHARS);
         // A scan with no text layer: GROBID reads text too, so nothing is
@@ -2700,6 +2892,17 @@ impl Backend {
         let pages = qn_leitor::first_pages_pdf(&bytes, metadata::PAGES)
             .ok_or_else(|| Msg::new("reference_grobid_cannot_cut"))?;
         drop(bytes);
+        // A note or PDF marked while its pages were cut is not sent to
+        // another machine either: looked at again right before it leaves.
+        if !server.local {
+            let guard = self.lock_ws();
+            let ws = guard.as_ref().ok_or_else(crate::backend::locked)?;
+            if ws.note_guarded_or_gone(id).map_err(user_error)?
+                || ws.attachment_guarded_or_gone(&pdf).map_err(user_error)?
+            {
+                return Err(Msg::new("sensitive_grobid_remote").with("server", &server.host));
+            }
+        }
         // The vault stays usable while the server reads.
         let reader = self.ask_state().grobid.clone();
         let got = match reader {
@@ -2716,13 +2919,12 @@ impl Backend {
             .with("server", &server.host)
         })?;
         let found = metadata::ground(&got, &text);
-        // Written, and handed back, only while the sensitive notes stayed
+        // Written, and read back, only while the sensitive notes stayed
         // open since a guarded note's pages were read (phase 20, 8b2).
         let mut out = self.fill_for(id, &found.reference, None, found.dropped, None, moment)?;
         if out.reference.doi.trim().is_empty() || out.reference.doi_invalid {
             out.doi_to_check = found.printed_doi;
         }
-        self.sensitive_still(moment)?;
         Ok(out)
     }
 
@@ -2736,10 +2938,13 @@ impl Backend {
         id: &str,
         tag: Option<u64>,
     ) -> CmdResult<ReferenceFilled> {
-        // Known before the model is asked for.
+        // Known before the model is asked for. A guarded note's record is
+        // its content, handed back only while the sensitive notes are
+        // open (phase 20, 8b2), complete or not.
         let (record, pdf) = {
             let mut guard = self.lock_ws();
             let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
+            self.sensitive_pass(ws.note_guarded(id).map_err(user_error)?)?;
             let (record, pdf) = record_and_pdf(ws, id)?;
             (ReferenceView::of(&record), pdf)
         };
@@ -2777,7 +2982,7 @@ impl Backend {
         if qn_cite::fold(&text).is_empty() {
             return Err(Msg::new("reference_no_text"));
         }
-        let llm = self.engine_for(&keep_going, session, sensitive.guarded)?;
+        let llm = self.engine_for(&keep_going, session, sensitive, id, Some(pdf))?;
         let reading = metadata::read(llm.as_ref(), &text, &keep_going);
         // A stop pressed as the reply came in still counts: nothing is
         // written.
@@ -2785,8 +2990,9 @@ impl Backend {
         match reading.map_err(ask_error)? {
             Reading::Done(found) => {
                 let found = *found;
-                // Written only while the sensitive notes are still open
-                // (phase 20, 8b2), checked under the lock that fills.
+                // Written, and read back, only while the sensitive notes
+                // are still open (phase 20, 8b2), checked under the lock
+                // that fills.
                 let mut out = self.fill_for(
                     id,
                     &found.reference,
@@ -2798,8 +3004,6 @@ impl Backend {
                 if out.reference.doi.trim().is_empty() || out.reference.doi_invalid {
                     out.doi_to_check = found.printed_doi;
                 }
-                // And handed to the window only while they still are.
-                self.sensitive_still(sensitive)?;
                 Ok(out)
             }
             Reading::NoText => Err(Msg::new("reference_no_text")),
@@ -2926,7 +3130,7 @@ impl Backend {
         if pages.iter().all(|(_, t)| qn_cite::fold(t).is_empty()) {
             return Err(Msg::new("summary_no_text"));
         }
-        let llm = self.engine_for(&keep_going, session, sensitive.guarded)?;
+        let llm = self.engine_for(&keep_going, session, sensitive, id, Some(pdf))?;
         let mut classified = None;
         let outline = match outline {
             Some(o) => o,
@@ -2955,20 +3159,22 @@ impl Backend {
                 return Err(Msg::new("tools_in_trash"));
             }
             // A drawer closed while the model read a guarded note's PDF
-            // keeps the summary out of it (phase 20, 8b2).
-            self.sensitive_pass_for(ws, id, sensitive)?;
-            if let Some(study) = classified {
-                // The record's kind of study, when it has none yet; one the
-                // person set is kept, and then the window is not told of
-                // one the record does not show.
-                let set = ws
-                    .fill_reference(id, &qn_cite::Reference::default(), Some(study.code()))
-                    .map_err(user_error)?;
-                if !set.contains(&"study") {
-                    classified = None;
+            // keeps the summary out of it, and one that closes now waits
+            // until it is written (phase 20, 8b2).
+            self.sensitive_commit_for(ws, id, sensitive, |ws| {
+                if let Some(study) = classified {
+                    // The record's kind of study, when it has none yet; one
+                    // the person set is kept, and then the window is not
+                    // told of one the record does not show.
+                    let set = ws
+                        .fill_reference(id, &qn_cite::Reference::default(), Some(study.code()))
+                        .map_err(user_error)?;
+                    if !set.contains(&"study") {
+                        classified = None;
+                    }
                 }
-            }
-            ws.keep_summary(id, &read.summary).map_err(user_error)?
+                ws.keep_summary(id, &read.summary).map_err(user_error)
+            })?
         };
         self.poke();
         let kept_yours = kept
@@ -2984,9 +3190,6 @@ impl Backend {
             .into_iter()
             .filter(|k| kept.field(k).is_none_or(|f| !f.by_person))
             .collect();
-        // Handed to the window only while the sensitive notes are still
-        // open (phase 20, 8b2).
-        self.sensitive_still(sensitive)?;
         Ok(SummaryMade {
             summary: SummaryView::of(&kept),
             dropped,
@@ -3088,7 +3291,7 @@ impl Backend {
         if pages.iter().all(|(_, t)| qn_cite::fold(t).is_empty()) {
             return Err(Msg::new("matrix_no_text"));
         }
-        let llm = self.engine_for(&keep_going, session, sensitive.guarded)?;
+        let llm = self.engine_for(&keep_going, session, sensitive, id, Some(pdf))?;
         let reading = extract::read(llm.as_ref(), &pages, variables, &keep_going);
         // A stop pressed as the reply came in still counts: nothing is
         // written.
@@ -3140,13 +3343,21 @@ impl Backend {
             // mark of the article whose PDF it was, each as it stands now,
             // since either can be set while the model reads. A PDF gone
             // meanwhile counts as guarded.
-            self.sensitive_pass_for(ws, id, sensitive)?;
-            self.sensitive_pass(ws.attachment_guarded_or_gone(pdf).map_err(user_error)?)?;
+            // Either one marked meanwhile needs the drawer open since the
+            // job began, as one read guarded does: a close and a new
+            // opening in between keep the readings back.
+            let read = sensitive.now_for(ws, id)?;
+            let read = if read.guarded {
+                read
+            } else {
+                read.holding(ws.attachment_guarded_or_gone(pdf).map_err(user_error)?)
+            };
             // A stop pressed while the row was checked still keeps it back.
             self.point_of_no_return(cancelled, session)?;
-            let summary = if ops.is_empty() {
-                note
-            } else {
+            let summary = self.sensitive_commit(read, || {
+                if ops.is_empty() {
+                    return Ok(note);
+                }
                 // Done once stored: a title or search text that could not
                 // be remade stays owed and is remade later, so an error
                 // here means the readings were not written.
@@ -3154,8 +3365,8 @@ impl Backend {
                 // Written from here on: a note that can't be read back
                 // just now keeps the summary from before, and the fill
                 // still counts (and still goes to sync below).
-                ws.read_note(id).map_or(note, |n| n.note)
-            };
+                Ok(ws.read_note(id).map_or(note, |n| n.note))
+            })?;
             (summary, found)
         };
         // Readings were written exactly when some were found.
@@ -3174,28 +3385,7 @@ impl Backend {
 }
 
 impl Llm for Engine {
-    fn complete(
-        &self,
-        system: &str,
-        user: &str,
-        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
-        keep_going: &dyn Fn() -> bool,
-    ) -> qn_ask::Result<()> {
-        self.llm.complete(system, user, sink, keep_going)
-    }
-
-    fn complete_long(
-        &self,
-        max_tokens: u64,
-        system: &str,
-        user: &str,
-        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
-        keep_going: &dyn Fn() -> bool,
-    ) -> qn_ask::Result<qn_ask::Ended> {
-        // The diagram's larger budget goes through to the server.
-        self.llm
-            .complete_long(max_tokens, system, user, sink, keep_going)
-    }
+    llm_through!(llm);
 }
 
 #[cfg(test)]
@@ -3342,7 +3532,7 @@ mod tests {
         saved.remembered = Some("x".into());
         let mut forgotten = ChatMessage::assistant("");
         forgotten.forgotten = true;
-        let turns = turns_of(&[
+        let (turns, _) = turns_of(&[
             ChatMessage::user("lembre que x"),
             saved,
             ChatMessage::user("e a nota apagada?"),
@@ -3358,6 +3548,31 @@ mod tests {
                 answer: "a".into()
             }]
         );
+    }
+
+    #[test]
+    fn only_the_turns_the_model_reads_pass_their_notes_on() {
+        let answer = |text: &str, note: &str| {
+            let mut m = ChatMessage::assistant(text);
+            m.sources = vec![ChatSource {
+                n: 1,
+                note_id: note.into(),
+                title: note.into(),
+                seq: 0,
+            }];
+            m
+        };
+        let mut chat = Vec::new();
+        for (i, note) in ["velha", "a", "b", "c"].into_iter().enumerate() {
+            chat.push(ChatMessage::user(&format!("pergunta {i}")));
+            chat.push(answer(&format!("resposta {i}"), note));
+        }
+        // Read through an earlier answer, by the last turn sent.
+        chat[7].inherited = vec!["herdada".into()];
+        let (turns, notes) = turns_of(&chat);
+        assert_eq!(turns.len(), qn_ask::prompt::HISTORY_TURNS);
+        assert_eq!(turns[0].question, "pergunta 1");
+        assert_eq!(notes, ["a", "b", "c", "herdada"]);
     }
 
     #[test]

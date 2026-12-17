@@ -166,15 +166,31 @@ describe("useSensitiveGate", () => {
     expect(result.current.open).toBe(false);
   });
 
-  it("shows the drawer closed only once Rust has closed it, and even when that fails", async () => {
-    const { result, api, finish } = await lockOnItsWay();
+  it("shows the drawer closed only once Rust has closed it", async () => {
+    const { result, finish } = await lockOnItsWay();
     // Rust has not answered: what reacts to the close would still find it open.
     expect(result.current.open).toBe(true);
     await finish();
     expect(result.current.open).toBe(false);
+  });
 
+  it("after a failed lock shows what Rust says, closed when it cannot say", async () => {
+    const { result, api } = gate(Promise.resolve(false));
+    await act(() => result.current.unlock("certa"));
+    // Rust is still open: the window does not look closed.
+    vi.mocked(api.sensitiveLock).mockReturnValueOnce(Promise.reject(new Error("ipc")));
+    vi.mocked(api.sensitiveStatus).mockReturnValueOnce(Promise.resolve(true));
+    await act(() => expect(result.current.lock()).rejects.toThrow("ipc"));
+    expect(result.current.open).toBe(true);
+    // Rust closed after all.
+    vi.mocked(api.sensitiveLock).mockReturnValueOnce(Promise.reject(new Error("ipc")));
+    vi.mocked(api.sensitiveStatus).mockReturnValueOnce(Promise.resolve(false));
+    await act(() => expect(result.current.lock()).rejects.toThrow("ipc"));
+    expect(result.current.open).toBe(false);
+    // Rust cannot say: closed.
     await act(() => result.current.unlock("certa"));
     vi.mocked(api.sensitiveLock).mockReturnValueOnce(Promise.reject(new Error("ipc")));
+    vi.mocked(api.sensitiveStatus).mockReturnValueOnce(Promise.reject(new Error("ipc")));
     await act(() => expect(result.current.lock()).rejects.toThrow("ipc"));
     expect(result.current.open).toBe(false);
   });

@@ -277,7 +277,14 @@ impl Workspace {
             .map(|(id, source, _)| (id.to_owned(), source))
             .collect();
 
-        let word_ids: Vec<String> = words.iter().map(|w| w.0.clone()).collect();
+        // A guarded note found by its title comes after every ordinary
+        // hit, in title order as the words give it (phase 20, 8b2): fused
+        // with the rest, its one rank could put it above a note found by
+        // meaning, like a late guest seated before those already waiting.
+        let (guarded_words, word_ids): (Vec<String>, Vec<String>) = words
+            .iter()
+            .map(|w| w.0.clone())
+            .partition(|id| passed_over.contains(id));
         let meaning_ids: Vec<String> = best.iter().map(|b| b.0.clone()).collect();
         let snippets: HashMap<&str, &str> = words
             .iter()
@@ -285,7 +292,10 @@ impl Workspace {
             .collect();
         let pdf_ids: Vec<String> = pdf_hits.iter().map(|h| h.note_id.clone()).collect();
         let mut out = Vec::new();
-        for (id, _) in fusion::rrf(&[&word_ids, &meaning_ids, &pdf_ids]) {
+        let fused = fusion::rrf(&[&word_ids, &meaning_ids, &pdf_ids])
+            .into_iter()
+            .map(|(id, _)| id);
+        for id in fused.chain(guarded_words) {
             let Ok(row) = self.store.note(&id) else {
                 continue;
             };

@@ -57,6 +57,20 @@ impl SensitiveGate {
         self.last
             .is_some_and(|last| at.since(last) < SENSITIVE_WINDOW)
     }
+
+    /// Whether what `read` read may go out at `at`: it was not guarded,
+    /// or the drawer is open and, for a read with a moment, has not closed
+    /// since. A pass keeps the drawer open from then on.
+    fn still_at(&mut self, read: GuardedRead, at: IdleClock) -> bool {
+        if !read.guarded {
+            return true;
+        }
+        if !self.open_at(at) || read.closes.is_some_and(|c| c != self.closes) {
+            return false;
+        }
+        self.last = Some(at);
+        true
+    }
 }
 
 /// What a model's job read, as the drawer stood then (phase 20, 8b2):
@@ -69,21 +83,34 @@ impl SensitiveGate {
 pub(crate) struct GuardedRead {
     /// Whether the material read was guarded.
     pub(crate) guarded: bool,
-    /// The drawer's close count when it was read.
-    closes: u64,
+    /// The drawer's close count when it was read; none for material read
+    /// outside a model's job, which needs the drawer open only now.
+    closes: Option<u64>,
 }
 
 impl GuardedRead {
     /// Material that is not guarded: no drawer to keep open.
     pub(crate) const OPEN: Self = Self {
         guarded: false,
-        closes: 0,
+        closes: None,
     };
 
     /// The same moment, for material that turned out guarded or not
     /// later on (an answer's sources, known once it is written).
     pub(crate) fn holding(self, guarded: bool) -> Self {
         Self { guarded, ..self }
+    }
+
+    /// This read as it stands for note `id` now: guarded when it was, or
+    /// when the note was marked since. Such a note needs the drawer open
+    /// since the job began, so a close and a new opening in between keep
+    /// the job's work back even for a note marked while the model worked.
+    /// Under the vault's lock.
+    pub(crate) fn now_for(self, ws: &Workspace, id: &str) -> CmdResult<Self> {
+        if self.guarded {
+            return Ok(self);
+        }
+        Ok(self.holding(ws.note_guarded(id).map_err(user_error)?))
     }
 }
 
@@ -129,7 +156,15 @@ impl Backend {
             if !ask.is_for(ws) || g.closes != closes {
                 return Err(qn_core::CoreError::StaleVault);
             }
-            g.last = Some(IdleClock::now());
+            let now = IdleClock::now();
+            // A drawer that ran out with no one there to close it yet is
+            // closed first: a job that read a guarded note before it ran
+            // out then sees the close, and the new opening does not carry
+            // its old reading on (phase 20, 8b2).
+            if g.last.is_some() && !g.open_at(now) {
+                g.close();
+            }
+            g.last = Some(now);
             Ok(())
         })
     }
@@ -223,7 +258,7 @@ impl Backend {
         }
         Ok(GuardedRead {
             guarded,
-            closes: g.closes,
+            closes: Some(g.closes),
         })
     }
 
@@ -234,7 +269,7 @@ impl Backend {
         let g = self.gate();
         let moment = GuardedRead {
             guarded: false,
-            closes: g.closes,
+            closes: Some(g.closes),
         };
         (g.open_at(IdleClock::now()), moment)
     }
@@ -243,33 +278,44 @@ impl Backend {
     /// guarded, or the drawer has stayed open since it was read: a close
     /// in between keeps it back even if the drawer opened again.
     pub(crate) fn sensitive_still(&self, read: GuardedRead) -> CmdResult<()> {
-        if !read.guarded {
-            return Ok(());
+        if self.gate().still_at(read, IdleClock::now()) {
+            Ok(())
+        } else {
+            Err(sensitive_locked())
         }
-        let now = IdleClock::now();
-        let mut g = self.gate();
-        if !g.open_at(now) || g.closes != read.closes {
-            return Err(sensitive_locked());
-        }
-        g.last = Some(now);
-        Ok(())
     }
 
-    /// [`Backend::sensitive_still`] for a model job's write to note `id`,
-    /// made under the vault's lock (phase 20, 8b2): a note read as guarded
-    /// needs the drawer open since then; one marked while the model
-    /// worked needs it open now. A drawer closed by then keeps the write
-    /// back, as a door shut while you were out keeps the parcel outside.
-    pub(crate) fn sensitive_pass_for(
+    /// Runs `write` only when [`Backend::sensitive_still`] lets `read`
+    /// through, holding the drawer's lock until `write` is done: a close
+    /// by hand or by the clock waits for the write, so either the drawer
+    /// closed first and nothing is written, or the write and what it hands
+    /// back are made while it was open (phase 20, 8b2), as a door that
+    /// cannot shut while someone stands in it. Called under the vault's
+    /// lock; `write` must not look at the drawer again.
+    pub(crate) fn sensitive_commit<T>(
         &self,
-        ws: &Workspace,
+        read: GuardedRead,
+        write: impl FnOnce() -> CmdResult<T>,
+    ) -> CmdResult<T> {
+        let mut g = self.gate();
+        if !g.still_at(read, IdleClock::now()) {
+            return Err(sensitive_locked());
+        }
+        write()
+    }
+
+    /// [`Backend::sensitive_commit`] for a model job's write to note `id`
+    /// ([`GuardedRead::now_for`]): a drawer closed by then keeps the write
+    /// back, as a door shut while you were out keeps the parcel outside.
+    pub(crate) fn sensitive_commit_for<T>(
+        &self,
+        ws: &mut Workspace,
         id: &str,
         read: GuardedRead,
-    ) -> CmdResult<()> {
-        if read.guarded {
-            return self.sensitive_still(read);
-        }
-        self.sensitive_pass(ws.note_guarded(id).map_err(user_error)?)
+        write: impl FnOnce(&mut Workspace) -> CmdResult<T>,
+    ) -> CmdResult<T> {
+        let read = read.now_for(ws, id)?;
+        self.sensitive_commit(read, || write(ws))
     }
 
     /// Runs `search` with the guarded notes searched while the drawer is
@@ -427,8 +473,24 @@ pub(crate) fn hold_guarded_answers(
     messages: &mut [qn_core::ChatMessage],
     guarded: impl Fn(&str) -> qn_core::Result<bool>,
 ) -> qn_core::Result<()> {
+    // Each note's mark looked up once, however many answers drew on it.
+    let mut known = std::collections::HashMap::new();
     for m in messages.iter_mut() {
-        if !guarded_notes_of(std::slice::from_ref(m), &guarded)?.is_empty() {
+        let mut held = false;
+        for id in m.drawn_on() {
+            let marked = if let Some(&marked) = known.get(id) {
+                marked
+            } else {
+                let marked = guarded(id)?;
+                known.insert(id.to_owned(), marked);
+                marked
+            };
+            if marked {
+                held = true;
+                break;
+            }
+        }
+        if held {
             m.text.clear();
             m.sources.clear();
             m.cited.clear();
@@ -439,41 +501,26 @@ pub(crate) fn hold_guarded_answers(
     Ok(())
 }
 
-/// The guarded notes `messages` drew on, cited or read through an earlier
-/// answer, each once.
-pub(crate) fn guarded_notes_of(
-    messages: &[qn_core::ChatMessage],
-    guarded: impl Fn(&str) -> qn_core::Result<bool>,
-) -> qn_core::Result<Vec<String>> {
-    let mut found: Vec<String> = Vec::new();
-    for id in notes_of(messages) {
-        if guarded(&id)? {
-            found.push(id);
-        }
-    }
-    Ok(found)
-}
-
 /// Every note `messages` drew on, cited or read through an earlier
 /// answer, each once, guarded or not: what an answer written from them
 /// inherits. Kept whatever the notes' marks are now, so a note marked
 /// later holds every answer that passed its words on, like a family tree
 /// that keeps every name and not only the famous ones.
-pub(crate) fn notes_of(messages: &[qn_core::ChatMessage]) -> Vec<String> {
-    let mut found: Vec<String> = Vec::new();
-    for id in messages.iter().flat_map(qn_core::ChatMessage::drawn_on) {
-        if !found.iter().any(|f| f == id) {
-            found.push(id.to_owned());
-        }
-    }
-    found
+pub(crate) fn notes_of<'a>(
+    messages: impl IntoIterator<Item = &'a qn_core::ChatMessage>,
+) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    messages
+        .into_iter()
+        .flat_map(qn_core::ChatMessage::drawn_on)
+        .filter(|id| seen.insert(*id))
+        .map(str::to_owned)
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        guarded_notes_of, hide_comments_unless_open, hide_guarded_excerpts, hold_guarded_answers,
-    };
+    use super::{hide_comments_unless_open, hide_guarded_excerpts, hold_guarded_answers, notes_of};
 
     /// A view of a change already stored: no threads to hand out here, so
     /// `unread` alone tells whether it was hidden.
@@ -557,9 +604,16 @@ mod tests {
         let mut through = answer("aberta");
         through.inherited = vec!["guardada".into()];
         chat.push(through);
-        let read = |id: &str| Ok(id == "guardada");
-        assert_eq!(guarded_notes_of(&chat, read).unwrap(), ["guardada"]);
+        assert_eq!(notes_of(&chat), ["guardada", "aberta"]);
+        // Each note's mark is looked up once, though answers name them
+        // five times.
+        let lookups = std::cell::Cell::new(0);
+        let read = |id: &str| {
+            lookups.set(lookups.get() + 1);
+            Ok(id == "guardada")
+        };
         hold_guarded_answers(&mut chat, read).unwrap();
+        assert_eq!(lookups.get(), 2);
         assert_eq!(chat[0].text, "pergunta");
         assert!(!chat[0].held);
         assert!(chat[1].held && chat[1].text.is_empty());
@@ -572,7 +626,7 @@ mod tests {
         let mut open = vec![answer("aberta")];
         hold_guarded_answers(&mut open, |_| Ok(false)).unwrap();
         assert!(!open[0].held);
-        assert!(guarded_notes_of(&open, |_| Ok(false)).unwrap().is_empty());
+        assert_eq!(open[0].text, "Resposta de aberta [1].");
         let failed = hold_guarded_answers(&mut open, |_| {
             Err(qn_core::CoreError::Invalid("guard unread".into()))
         });

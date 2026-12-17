@@ -155,6 +155,7 @@ fn what_went_wrong_in_the_cloud_reaches_the_window_as_advice() {
         (CloudProblem::Refused, "cloud_refused"),
         (CloudProblem::Unreachable, "cloud_unreachable"),
         (CloudProblem::Unexpected, "cloud_failed"),
+        (CloudProblem::Guarded, "sensitive_marked_meanwhile"),
     ] {
         b.use_cloud_maker(move |_| Arc::new(fails(problem)));
         assert_eq!(

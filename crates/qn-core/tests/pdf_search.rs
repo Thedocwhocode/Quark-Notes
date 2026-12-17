@@ -283,3 +283,37 @@ fn a_guarded_note_is_found_by_its_title_alone_and_never_by_its_pdf() {
     assert_eq!(searched[0].note.id, n);
     assert!(searched[0].page.is_some() || !searched[0].snippet.is_empty());
 }
+
+/// With search by meaning on, a guarded note found by its title comes
+/// after every ordinary note, also those found by meaning alone (phase
+/// 20, 8b2): its rank among the words is not fused with theirs.
+#[test]
+fn a_guarded_title_hit_comes_after_the_notes_found_by_meaning() {
+    let (_d, mut ws) = fresh();
+    let e = HashEmbedder::default();
+    let g = note(&mut ws, "Sepse grave\nnada mais");
+    let a = note(&mut ws, "Choque séptico\nsepse e lactato");
+    let b = note(&mut ws, "Choque hemorrágico\nquadro grave e lactato");
+    index_notes(&mut ws, &e);
+    ws.set_note_sensitive(&g, true).unwrap();
+    let v = e.embed_query("sepse grave").unwrap();
+    let found = ws
+        .search_hybrid(
+            "sepse grave",
+            Some(QueryVector::of(&e, &v)),
+            Guarded::ByTitle,
+        )
+        .unwrap();
+    let ids: Vec<&str> = found.iter().map(|h| h.note.id.as_str()).collect();
+    // Both ordinary notes are found by meaning alone, and the guarded one
+    // by its title, last.
+    assert!(
+        ids.contains(&a.as_str()) && ids.contains(&b.as_str()),
+        "{ids:?}"
+    );
+    assert_eq!(ids.last(), Some(&g.as_str()), "{ids:?}");
+    assert!(
+        found.iter().all(|h| h.note.id == g || h.meaning),
+        "{found:?}"
+    );
+}

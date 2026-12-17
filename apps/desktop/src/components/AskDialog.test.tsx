@@ -373,6 +373,29 @@ describe("ask dialog", () => {
     expect(screen.queryByShadowText("180 por 110", { exact: false })).toBeNull();
   });
 
+  it("reads the conversation again when the drawer closes after the list but before it", async () => {
+    // The list has landed and the latest conversation is on its way: the
+    // close must start over and not leave it to the stale read.
+    let arrive: (messages: ChatMessage[]) => void = () => {};
+    const askConversation = vi
+      .fn()
+      .mockReturnValueOnce(new Promise((resolve) => (arrive = resolve)))
+      .mockResolvedValue([guardedTurn[0]]);
+    const { shut } = show(ready, {
+      askConversation,
+      askConversations: vi
+        .fn()
+        .mockResolvedValue([{ id: "c1", title: "E a pressão?", excerpt: "", created_at: 1, updated_at: 2 }]),
+    });
+    await waitFor(() => expect(askConversation).toHaveBeenCalledTimes(1));
+
+    shut();
+    await waitFor(() => expect(askConversation).toHaveBeenCalledTimes(2));
+    expect(askConversation).toHaveBeenLastCalledWith("c1");
+    await act(async () => arrive(guardedTurn));
+    expect(screen.queryByShadowText("180 por 110", { exact: false })).toBeNull();
+  });
+
   it("lists the conversations and deletes one only after asking", async () => {
     const list = [
       { id: "c1", title: "Quando volto?", excerpt: "Em março", created_at: 1, updated_at: 2 },
