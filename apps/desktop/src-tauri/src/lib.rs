@@ -1135,15 +1135,24 @@ async fn meeting_summarize(
     })
     .await
 }
-/// The assistant's conversations, most recent first.
+/// The assistant's conversations, most recent first; read as closed when
+/// the window shows the sensitive notes closed (`shut`).
 #[tauri::command]
-async fn ask_conversations(b: B<'_>) -> CmdResult<Vec<qn_core::ChatSummary>> {
-    blocking(&b, |b| b.ask_conversations()).await
+async fn ask_conversations(b: B<'_>, shut: Option<bool>) -> CmdResult<Vec<qn_core::ChatSummary>> {
+    blocking(&b, move |b| b.ask_conversations_as(shut.unwrap_or(false))).await
 }
-/// The messages of one conversation, oldest first.
+/// The messages of one conversation, oldest first; read as closed when
+/// the window shows the sensitive notes closed (`shut`).
 #[tauri::command]
-async fn ask_conversation(b: B<'_>, id: String) -> CmdResult<Vec<qn_core::ChatMessage>> {
-    blocking(&b, move |b| b.ask_conversation(&id)).await
+async fn ask_conversation(
+    b: B<'_>,
+    id: String,
+    shut: Option<bool>,
+) -> CmdResult<Vec<qn_core::ChatMessage>> {
+    blocking(&b, move |b| {
+        b.ask_conversation_as(&id, shut.unwrap_or(false))
+    })
+    .await
 }
 /// Erases a conversation for good.
 #[tauri::command]

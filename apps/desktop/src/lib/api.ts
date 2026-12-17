@@ -416,8 +416,9 @@ export const api = {
   /** Answers from the notes; the text also arrives as `texto` events. */
   askQuestion: (question: string, conversation: string | null) =>
     invoke<AskAnswer>("ask_question", { question, conversation }),
-  askConversations: () => invoke<ChatSummary[]>("ask_conversations"),
-  askConversation: (id: string) => invoke<ChatMessage[]>("ask_conversation", { id }),
+  // Read as closed when `shut`: the window shows the sensitive notes closed.
+  askConversations: (shut = false) => invoke<ChatSummary[]>("ask_conversations", { shut }),
+  askConversation: (id: string, shut = false) => invoke<ChatMessage[]>("ask_conversation", { id, shut }),
   askDeleteConversation: (id: string) => invoke<void>("ask_delete_conversation", { id }),
   /** What a quick-entry line means, read as it is typed; nothing is kept. */
   tasksParse: (line: string, today: string, lang: string) =>

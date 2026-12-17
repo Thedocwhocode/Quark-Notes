@@ -538,7 +538,9 @@ pub(crate) fn hold_guarded_answers(
     let mut known = std::collections::HashMap::new();
     for m in messages.iter_mut() {
         let mut held = false;
-        for id in m.drawn_on() {
+        // Recorded or guessed: an old answer that may repeat a guarded
+        // note is held as one that surely does.
+        for id in m.held_by() {
             let marked = if let Some(&marked) = known.get(id) {
                 marked
             } else {
@@ -556,6 +558,7 @@ pub(crate) fn hold_guarded_answers(
             m.sources.clear();
             m.cited.clear();
             m.inherited.clear();
+            m.guessed.clear();
             m.held = true;
         }
     }
@@ -665,6 +668,10 @@ mod tests {
         let mut through = answer("aberta");
         through.inherited = vec!["guardada".into()];
         chat.push(through);
+        // Only guessed to have read it, as an old answer is.
+        let mut guess = answer("aberta");
+        guess.guessed = vec!["guardada".into()];
+        chat.push(guess);
         assert_eq!(notes_of(&chat), ["guardada", "aberta"]);
         // Each note's mark is looked up once, though answers name them
         // five times.
@@ -682,6 +689,7 @@ mod tests {
         assert!(!chat[2].held);
         assert_eq!(chat[2].text, "Resposta de aberta [1].");
         assert!(chat[3].held && chat[3].text.is_empty() && chat[3].inherited.is_empty());
+        assert!(chat[4].held && chat[4].text.is_empty() && chat[4].guessed.is_empty());
 
         // Nothing guarded: nothing held, and a failed check is an error.
         let mut open = vec![answer("aberta")];

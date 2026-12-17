@@ -285,6 +285,14 @@ export function AskDialog({
   // render: a delete reads both when it ends, not when it started.
   const shown = useRef<string | null>(null);
   shown.current = conversation;
+  // The drawer of sensitive notes as this window shows it. Every read of a
+  // conversation or of the list asks Rust for it as closed while the window
+  // shows it closed, even when Rust's drawer is open (closing it failed and
+  // its answer was lost too): what the window says is closed is never
+  // handed over by a read (phase 20, 8b2).
+  const sensitiveOpen = useSensitiveOpen();
+  const drawerForReads = useRef(sensitiveOpen);
+  drawerForReads.current = sensitiveOpen;
 
   // Loads a kept conversation into the thread. With keepLive, an answer
   // shown below that the conversation does not hold (it could not be
@@ -294,7 +302,7 @@ export function AskDialog({
     async (id: string, keepLive = false) => {
       const load = nextLoad();
       loading.current = id;
-      const messages = await api.askConversation(id);
+      const messages = await api.askConversation(id, !drawerForReads.current);
       if (load !== loads.current) return false;
       loading.current = null;
       setConversation(id);
@@ -318,7 +326,7 @@ export function AskDialog({
   const lists = useRef(0);
   const loadConversations = useCallback(async () => {
     const read = ++lists.current;
-    const list = await api.askConversations();
+    const list = await api.askConversations(!drawerForReads.current);
     if (read !== lists.current) return null;
     setConversations(list);
     return list;
@@ -420,7 +428,6 @@ export function AskDialog({
   // hidden, so this runs on every close: what it keeps is cleared then too,
   // and only the reads wait for the dialog to be open (opening it reads
   // everything again anyway).
-  const sensitiveOpen = useSensitiveOpen();
   const drawerWas = useRef(sensitiveOpen);
   useEffect(() => {
     const shut = drawerWas.current && !sensitiveOpen;
@@ -432,7 +439,13 @@ export function AskDialog({
     // for the next one to cover it. Every read still on its way, of a
     // conversation or of the list, was made with the drawer open and is
     // dropped when it lands. The thread, the answer arriving, its sources
-    // and each conversation's last line are read again held.
+    // and each conversation's last line are read again held. The
+    // conversation read again is the one the person last chose, even when
+    // its read was still on its way: a slow read does not take the pick
+    // back to the conversation shown before it, and, once it lands, it is
+    // shown as the pick would have shown it.
+    const picked = loading.current;
+    const chosen = picked ?? shown.current;
     nextLoad();
     lists.current++;
     clearLive();
@@ -444,7 +457,10 @@ export function AskDialog({
       return;
     }
     const fail = (e: unknown) => setActionError(errorText(e));
-    if (shown.current) void openConversation(shown.current).catch(fail);
+    if (chosen)
+      void openConversation(chosen)
+        .then((opened) => opened && picked && setView("ask"))
+        .catch(fail);
     void loadConversations().catch(fail);
   }, [
     api,

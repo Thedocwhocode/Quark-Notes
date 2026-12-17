@@ -260,11 +260,13 @@ pub fn remember_request(question: &str) -> Option<String> {
 
 /// The turns of a conversation the model reads: each question with the
 /// answer that followed it, the last [`qn_ask::prompt::HISTORY_TURNS`] of
-/// them, as the prompt holds no more; and every note those answers drew
-/// on, cited or read through an earlier answer, which an answer written
-/// from them inherits (phase 20, 8b2). A turn the model never reads
-/// passes nothing on, as a page left out of the copy carries no stamp.
-fn turns_of(messages: &[ChatMessage]) -> (Vec<Turn>, Vec<String>) {
+/// them, as the prompt holds no more; every note those answers drew on,
+/// cited or read through an earlier answer, which an answer written from
+/// them inherits (phase 20, 8b2); and, apart, the notes they were only
+/// guessed to have read ([`ChatMessage::guessed`]), which it is guessed to
+/// have read too. A turn the model never reads passes nothing on, as a
+/// page left out of the copy carries no stamp.
+fn turns_of(messages: &[ChatMessage]) -> (Vec<Turn>, Vec<String>, Vec<String>) {
     let mut out: Vec<(Turn, &ChatMessage)> = Vec::new();
     let mut pending: Option<&str> = None;
     for m in messages {
@@ -294,7 +296,13 @@ fn turns_of(messages: &[ChatMessage]) -> (Vec<Turn>, Vec<String>) {
     }
     let sent = out.split_off(out.len().saturating_sub(qn_ask::prompt::HISTORY_TURNS));
     let notes = crate::sensitive::notes_of(sent.iter().map(|(_, m)| *m));
-    (sent.into_iter().map(|(t, _)| t).collect(), notes)
+    let mut guessed: Vec<String> = Vec::new();
+    for id in sent.iter().flat_map(|(_, m)| &m.guessed) {
+        if !notes.contains(id) && !guessed.contains(id) {
+            guessed.push(id.clone());
+        }
+    }
+    (sent.into_iter().map(|(t, _)| t).collect(), notes, guessed)
 }
 
 /// Joins two rankings: the first one's passages, then the second's that
@@ -1504,8 +1512,9 @@ impl Backend {
         let (open, moment) = self.sensitive_moment();
         // The turns the model reads and what to remember, read once; every
         // note the model reads through those turns, which its answer
-        // inherits; and whether any of them was guarded as they were read.
-        let (turns, facts, inherited, history_guarded) = {
+        // inherits, and the ones it is only guessed to read through them;
+        // and whether any of them was guarded as they were read.
+        let (turns, facts, inherited, guessed, history_guarded) = {
             let mut guard = self.lock_ws();
             let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
             if self.ask_state().session != session {
@@ -1526,9 +1535,9 @@ impl Backend {
                 })
                 .map_err(user_error)?;
             }
-            let (turns, inherited) = turns_of(&history);
+            let (turns, inherited, guessed) = turns_of(&history);
             let mut history_guarded = false;
-            for id in &inherited {
+            for id in inherited.iter().chain(&guessed) {
                 history_guarded =
                     history_guarded || ws.note_guarded_or_gone(id).map_err(user_error)?;
             }
@@ -1538,8 +1547,10 @@ impl Backend {
                 .into_iter()
                 .map(|f| f.text)
                 .collect();
-            (turns, facts, inherited, history_guarded)
+            (turns, facts, inherited, guessed, history_guarded)
         };
+        // What holds the answer while guarded: recorded or guessed alike.
+        let holds: Vec<String> = inherited.iter().chain(&guessed).cloned().collect();
 
         let (answer, remembered, asked) = if let Some(thing) = remember_request(question) {
             // Kept without the model: it is the user's own sentence.
@@ -1577,7 +1588,7 @@ impl Backend {
             };
             let read = moment.holding(history_guarded);
             let (answer, asked) =
-                self.answer_question(question, &ctx, &inherited, cloud, read, cancelled, session)?;
+                self.answer_question(question, &ctx, &holds, cloud, read, cancelled, session)?;
             (answer, None, asked)
         };
 
@@ -1595,7 +1606,11 @@ impl Backend {
             // A memory kept on request is the person's own sentence, and
             // "not in your notes" said with no model awake read nothing:
             // neither read an earlier answer.
-            let inherited: &[String] = if asked.woke { &inherited } else { &[] };
+            let (inherited, guessed): (&[String], &[String]) = if asked.woke {
+                (&inherited, &guessed)
+            } else {
+                (&[], &[])
+            };
             // An answer drawn from a guarded note is that note's content:
             // if the drawer closed while the model wrote it, even to open
             // again, it is neither kept nor handed back (phase 20, 8b2).
@@ -1605,6 +1620,7 @@ impl Backend {
                 ws,
                 inherited
                     .iter()
+                    .chain(guessed)
                     .chain(answer.sources.iter().map(|s| &s.note_id))
                     .map(String::as_str),
             )?;
@@ -1615,7 +1631,7 @@ impl Backend {
                     conversation,
                     question,
                     &answer,
-                    inherited,
+                    (inherited, guessed),
                     remembered.as_ref(),
                 )
                 .unwrap_or_default())
@@ -1685,7 +1701,7 @@ fn keep_exchange(
     conversation: Option<&str>,
     question: &str,
     answer: &Answer,
-    inherited: &[String],
+    (inherited, guessed): (&[String], &[String]),
     remembered: Option<&Fact>,
 ) -> qn_core::Result<String> {
     let existing = conversation.filter(|id| ws.chat(id).is_ok());
@@ -1704,6 +1720,8 @@ fn keep_exchange(
     // Every note it read through earlier answers: it is held as soon as
     // any of them is guarded, now or later (phase 20, 8b2).
     reply.inherited = inherited.to_vec();
+    // And the ones it was only guessed to read: held, never erased.
+    reply.guessed = guessed.to_vec();
     reply.not_found = answer.not_found;
     reply.remembered = remembered.map(|f| f.text.clone());
     // Names the memory, so the exchange goes when it is forgotten.
@@ -1888,9 +1906,17 @@ impl Backend {
     /// kept in the vault may be such an answer's start, even one before
     /// the last when keeping the list's line up to date failed.
     pub fn ask_conversations(&self) -> CmdResult<Vec<ChatSummary>> {
+        self.ask_conversations_as(false)
+    }
+
+    /// [`Self::ask_conversations`], read as closed when `shut`: the window
+    /// asks so whenever it shows the drawer closed, even while Rust's
+    /// drawer is open, as when closing it failed and its answer was lost
+    /// too, so the list never holds more than the window says.
+    pub fn ask_conversations_as(&self, shut: bool) -> CmdResult<Vec<ChatSummary>> {
         self.with(|ws| {
             let mut list = ws.chats()?;
-            if !self.sensitive_open() {
+            if shut || !self.sensitive_open() {
                 for c in &mut list {
                     let messages = ws.chat(&c.id);
                     excerpt_while_closed(c, messages, |id| ws.note_guarded_or_gone(id));
@@ -1904,9 +1930,15 @@ impl Backend {
     /// sensitive notes are closed, each answer drawn from a guarded note
     /// comes without its text and sources (phase 20, 8b2).
     pub fn ask_conversation(&self, id: &str) -> CmdResult<Vec<ChatMessage>> {
+        self.ask_conversation_as(id, false)
+    }
+
+    /// [`Self::ask_conversation`], read as closed when `shut`, as
+    /// [`Self::ask_conversations_as`] is.
+    pub fn ask_conversation_as(&self, id: &str, shut: bool) -> CmdResult<Vec<ChatMessage>> {
         self.with(|ws| {
             let mut messages = ws.chat(id)?;
-            if !self.sensitive_open() {
+            if shut || !self.sensitive_open() {
                 crate::sensitive::hold_guarded_answers(&mut messages, |id| {
                     ws.note_guarded_or_gone(id)
                 })?;
@@ -2074,7 +2106,9 @@ impl Backend {
                 // folder, whatever the drawer did meanwhile.
                 if let Err(e) = ws
                     .mark_like(id, &made.id)
-                    .and_then(|()| ws.keep_mark(&made.id, note.note.sensitive, sensitive.guarded))
+                    .and_then(|()| {
+                        ws.keep_mark(&made.id, id, note.note.sensitive, sensitive.guarded)
+                    })
                     .and_then(|()| ws.set_note_text(&made.id, &body).map(drop))
                 {
                     // An empty note named after nothing would only
@@ -3677,7 +3711,7 @@ mod tests {
         saved.remembered = Some("x".into());
         let mut forgotten = ChatMessage::assistant("");
         forgotten.forgotten = true;
-        let (turns, _) = turns_of(&[
+        let (turns, _, _) = turns_of(&[
             ChatMessage::user("lembre que x"),
             saved,
             ChatMessage::user("e a nota apagada?"),
@@ -3714,10 +3748,16 @@ mod tests {
         }
         // Read through an earlier answer, by the last turn sent.
         chat[7].inherited = vec!["herdada".into()];
-        let (turns, notes) = turns_of(&chat);
+        // Only guessed: kept apart, once, and never as a recorded note;
+        // a turn left out passes no guess on either.
+        chat[5].guessed = vec!["suposta".into(), "a".into()];
+        chat[7].guessed = vec!["suposta".into()];
+        chat[1].guessed = vec!["fora".into()];
+        let (turns, notes, guessed) = turns_of(&chat);
         assert_eq!(turns.len(), qn_ask::prompt::HISTORY_TURNS);
         assert_eq!(turns[0].question, "pergunta 1");
         assert_eq!(notes, ["a", "b", "c", "herdada"]);
+        assert_eq!(guessed, ["suposta"]);
     }
 
     #[test]

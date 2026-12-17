@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use common::{PW, backend, board, model, shapes};
 use qn_ask::ScriptedLlm;
 use qn_semantic::HashEmbedder;
-use quark_notes_desktop::ask::AskReply;
+use quark_notes_desktop::ask::{AskEvent, AskReply};
 use quark_notes_desktop::backend::Backend;
 use quark_notes_desktop::idle::IdleClock;
 use quark_notes_desktop::sensitive::SENSITIVE_WINDOW;
@@ -407,6 +407,19 @@ fn an_answer_from_a_guarded_note_is_held_while_the_drawer_is_closed() {
     assert!(!shown.last().unwrap().held);
     assert!(shown.last().unwrap().text.contains("Silva"));
     assert!(b.ask_conversations().unwrap()[0].excerpt.contains("Silva"));
+
+    // Asked as closed while the drawer is open, as the window does when it
+    // shows it closed: held, as if it were.
+    let shown = b.ask_conversation_as(&kept.conversation, true).unwrap();
+    let answer = shown.last().unwrap();
+    assert!(answer.held && answer.text.is_empty() && answer.sources.is_empty());
+    let listed = b.ask_conversations_as(true).unwrap();
+    assert_eq!(listed[0].excerpt, "", "{listed:?}");
+    assert!(
+        b.ask_conversations_as(false).unwrap()[0]
+            .excerpt
+            .contains("Silva")
+    );
 }
 
 #[test]
@@ -893,6 +906,97 @@ fn a_streaming_answer_stops_when_the_drawer_closes() {
     silva_and_coffee(&b);
     let closer = Arc::clone(&b);
     stopped_midway(&b, move || closer.sensitive_lock());
+}
+
+/// A close by hand that comes while the sources of a guarded answer are
+/// being handed to the window waits until they are handed over: it never
+/// lands between the check of the drawer and the handing over.
+#[test]
+fn a_close_waits_while_the_sources_are_handed_over() {
+    close_waits_while_handed(|e| matches!(e, AskEvent::Fontes { .. }));
+}
+
+/// The same for a piece of a guarded answer as it is handed over.
+#[test]
+fn a_close_waits_while_a_piece_is_handed_over() {
+    close_waits_while_handed(|e| matches!(e, AskEvent::Texto { .. }));
+}
+
+/// Asks about Silva's blood pressure; as the first event `which` picks
+/// reaches the window, another thread closes the drawer. The close must
+/// still be waiting when the window has the event (it waits for the
+/// handing over to end), and once it is done no more of the answer goes
+/// out. A close that slipped in between would finish while the window
+/// still held the event.
+fn close_waits_while_handed(which: fn(&AskEvent) -> bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    silva_and_coffee(&b);
+    // Set once the close was asked for; the model waits for the close to
+    // end before its next piece, so the order is the same on every run.
+    let closing = Arc::new(Mutex::new(false));
+    let (closed_tx, closed_rx) = std::sync::mpsc::channel::<()>();
+    let closed_rx = Arc::new(Mutex::new(Some(closed_rx)));
+    let (asked, wait) = (Arc::clone(&closing), Arc::clone(&closed_rx));
+    let after_close = move || {
+        if *asked.lock().unwrap()
+            && let Some(rx) = wait.lock().unwrap().take()
+        {
+            let _ = rx.recv_timeout(std::time::Duration::from_secs(30));
+        }
+    };
+    b.use_llm(Arc::new(model(move |_, sink, _| {
+        after_close();
+        let _ = sink("Silva tem ");
+        after_close();
+        let _ = sink("180 por 110 [1].");
+        Ok(())
+    })));
+    // Whether the close finished while the window still held the event,
+    // and every event handed over after the close was asked for.
+    let slipped = Arc::new(Mutex::new(None));
+    let after = Arc::new(Mutex::new(Vec::new()));
+    let (seen, later, asked) = (
+        Arc::clone(&slipped),
+        Arc::clone(&after),
+        Arc::clone(&closing),
+    );
+    let closer = Arc::clone(&b);
+    b.set_ask_notifier(move |e| {
+        if *asked.lock().unwrap() {
+            later.lock().unwrap().push(format!("{e:?}"));
+            return;
+        }
+        if !which(&e) {
+            return;
+        }
+        *asked.lock().unwrap() = true;
+        let (done, finished) = std::sync::mpsc::channel();
+        let (closer, closed_tx) = (Arc::clone(&closer), closed_tx.clone());
+        std::thread::spawn(move || {
+            closer.sensitive_lock();
+            let _ = done.send(());
+            let _ = closed_tx.send(());
+        });
+        // A close that does not wait finishes well within this.
+        let slipped_in = finished
+            .recv_timeout(std::time::Duration::from_millis(300))
+            .is_ok();
+        *seen.lock().unwrap() = Some(slipped_in);
+    });
+    let err = b.ask_in("pressão arterial", None).unwrap_err();
+    assert_eq!(err.code, "sensitive_locked");
+    assert_eq!(
+        *slipped.lock().unwrap(),
+        Some(false),
+        "the close slipped in"
+    );
+    assert!(
+        after.lock().unwrap().is_empty(),
+        "{:?}",
+        after.lock().unwrap()
+    );
+    assert!(!b.sensitive_open());
 }
 
 /// Asks about Silva's blood pressure with a model that streams one piece,
