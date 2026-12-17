@@ -1123,17 +1123,38 @@ describe("a sensitive note in the workspace", () => {
     return [hook, () => act(() => closed())];
   }
 
-  /** Opens "O que o servidor vê" on the open note. */
+  /** The words "O que o servidor vê" shows for the note, loaded from Rust. */
+  const LOOK_WORDS = "Palavras carregadas na prévia";
+
+  /** Rust's answer for "O que o servidor vê" on note `ns`: the note's words, nothing sealed. */
+  const lookAnswer = vi.fn(() =>
+    Promise.resolve({
+      note_id: "ns",
+      title: "Prontuário",
+      body: LOOK_WORDS,
+      doc: "ab".repeat(16),
+      account: "cd".repeat(16),
+      held: null,
+      sealed: null,
+      checks: null,
+      sync_on: false,
+      cloud_on: false,
+    }),
+  );
+
+  /** Opens "O que o servidor vê" on the open note and waits for the note's words in it. */
   async function openLook() {
     fireEvent.click(await screen.findByShadowRole("button", { name: "O que o servidor vê" }));
     expect(await findDialog("O que o servidor vê desta nota")).toBeTruthy();
+    expect(await screen.findByShadowText(LOOK_WORDS)).toBeTruthy();
   }
 
-  /** Waits until "O que o servidor vê" is no longer open. */
+  /** Waits until "O que o servidor vê" is no longer open and its words are gone. */
   async function lookGone() {
     await waitFor(() =>
       expect([...document.querySelectorAll("md-dialog[open]")].some((d) => d.textContent?.includes("servidor vê desta nota"))).toBe(false),
     );
+    expect(screen.queryByShadowText(LOOK_WORDS)).toBeNull();
   }
 
   it("closes the look at what the server sees when its note was marked after it opened", async () => {
@@ -1150,7 +1171,7 @@ describe("a sensitive note in the workspace", () => {
       ...notice,
       notes: () => Promise.resolve([listed]),
       readNote: () => Promise.resolve({ note: plain, body: "Consulta em março", version: "v0" }),
-      notePlayground: () => new Promise<never>(() => {}),
+      notePlayground: lookAnswer,
       setNoteSensitive,
       sensitiveStatus: () => Promise.resolve(drawer),
     });
@@ -1169,14 +1190,13 @@ describe("a sensitive note in the workspace", () => {
 
   it("closes the look at what the server sees when the drawer closes by itself", async () => {
     const { api: base } = guardedVault();
-    const notePlayground = vi.fn(() => new Promise<never>(() => {}));
     const [notice, shut] = closingNotice();
-    const api = fakeApi({ ...base, ...notice, notePlayground });
+    const api = fakeApi({ ...base, ...notice, notePlayground: lookAnswer });
     render(<App api={api} />);
     fireEvent.click(await screen.findByShadowText("Prontuário"));
     await openDrawer(await screen.findByShadowRole("form", { name: "Abrir nota sensível" }));
     await openLook();
-    await waitFor(() => expect(notePlayground).toHaveBeenCalledWith("ns"));
+    expect(lookAnswer).toHaveBeenCalledWith("ns");
     shut();
     await lookGone();
   });
