@@ -19,7 +19,7 @@ use serde::Serialize;
 use zeroize::Zeroizing;
 
 use crate::semantic::{QueryVector, excerpt_of};
-use crate::{CoreError, PDF_MIME, Result, Workspace};
+use crate::{CoreError, Guarded, PDF_MIME, Result, Workspace};
 
 /// The most pages of one PDF that are read for the index. A long article
 /// with its supplements has far fewer; a book is cut short here.
@@ -123,12 +123,16 @@ impl Workspace {
     /// The best passage of each note's PDFs for `query`, best note first:
     /// by words, and by meaning too when `meaning` gives the query's
     /// vector. At most `limit` notes come by meaning; every note whose
-    /// PDFs hold the words comes (up to the rows looked at).
+    /// PDFs hold the words comes (up to the rows looked at). A guarded
+    /// note's PDFs are searched only when `guarded` searches the guarded
+    /// notes, and left out before either limit otherwise (phase 20, 8b2):
+    /// a PDF has no title to be found by.
     pub fn search_pdfs(
         &mut self,
         query: &str,
         meaning: Option<QueryVector<'_>>,
         limit: usize,
+        guarded: Guarded,
     ) -> Result<Vec<PdfHit>> {
         if query.trim().is_empty() {
             return Ok(Vec::new());
@@ -136,7 +140,13 @@ impl Workspace {
         // Best word match for each note.
         let mut word_hits: Vec<PdfHit> = Vec::new();
         let mut seen = HashSet::new();
-        for (attachment_id, note_id, page, snippet) in self.store.pdf_word_hits(query, WORD_ROWS)? {
+        let inside = match guarded {
+            Guarded::Searched => Guarded::Searched,
+            Guarded::ByTitle | Guarded::Left => Guarded::Left,
+        };
+        for (attachment_id, note_id, page, snippet) in
+            self.store.pdf_word_hits(query, WORD_ROWS, inside)?
+        {
             if seen.insert(note_id.clone()) {
                 word_hits.push(PdfHit {
                     note_id,
@@ -148,7 +158,7 @@ impl Workspace {
             }
         }
         let meaning_hits = match meaning {
-            Some(qv) => self.pdf_meaning_hits(qv, limit)?,
+            Some(qv) => self.pdf_meaning_hits(qv, limit, inside)?,
             None => Vec::new(),
         };
         let word_ids: Vec<String> = word_hits.iter().map(|h| h.note_id.clone()).collect();
@@ -171,8 +181,14 @@ impl Workspace {
     /// The notes whose PDFs mean what the query means, best first, each
     /// with its best passage. Like the notes' own meaning search, only the
     /// notes within the model's window of the best one count.
-    fn pdf_meaning_hits(&mut self, qv: QueryVector<'_>, limit: usize) -> Result<Vec<PdfHit>> {
+    fn pdf_meaning_hits(
+        &mut self,
+        qv: QueryVector<'_>,
+        limit: usize,
+        guarded: Guarded,
+    ) -> Result<Vec<PdfHit>> {
         let pdfs = self.store.files_of(PDF_MIME)?;
+        let passed_over = self.passed_over(guarded)?;
         self.load_vectors(qv.model)?;
         let cache = self.vectors.as_mut().expect("loaded above");
         // A file erased since the vectors were read (here or by another
@@ -181,7 +197,7 @@ impl Workspace {
         cache.pdfs.retain(|id, _| kept.contains(id.as_str()));
         let note_of: HashMap<&str, &str> = pdfs
             .iter()
-            .filter(|p| !p.2)
+            .filter(|p| !p.2 && !passed_over.contains(&p.1))
             .map(|p| (p.0.as_str(), p.1.as_str()))
             .collect();
 

@@ -14,10 +14,13 @@ Back to the [README](README.en.md).
 ### v0.10.20: sensitive notes stay off the cloud
 
 - **A sensitive note never goes to the cloud.** Even with cloud AI (your Anthropic key) on, everything the app does with AI on a sensitive note (translate, summarize, draw the diagram, arrange the board, read the PDF, fill the matrix) uses only the model on this computer. Like a patient chart that never leaves the clinic: the outside colleague can help with the rest, but that folder stays in the room. If this computer has no model downloaded, the app says why it can't use the cloud here.
-- **And only with the drawer open.** With sensitive notes closed, none of those jobs starts on one of them; if the drawer closes while the model writes, the result is not shown.
+- **And only with the drawer open.** With sensitive notes closed, none of those jobs starts on one of them, nor does looking up the article's details by its DOI; if the drawer closes while the model writes, the result is not shown and nothing is saved to the note.
+- **GROBID stays home too.** A sensitive note's PDF only goes to a GROBID server on this computer; with an outside server, the app says so and sends nothing.
 - **What comes from it comes marked.** The translation of a sensitive note and the draft you save as a new note (summary, task list, passage) are born sensitive.
 - **Ask your notes.** With the drawer closed or the cloud on, questions use no passages from sensitive notes, nor earlier answers drawn from them. With the drawer closed, those earlier answers show a notice in place of the text, and come back when you open the drawer. If it closes while a question is being answered, the question stops and the conversation on screen is read again, already with the notice.
-- **Search doesn't peek.** With the drawer closed, a sensitive note only shows up in search if its title holds every word searched, and then without a passage of its text. Closing the drawer with a search on screen clears the passages at once and runs the search again.
+- **Search doesn't peek.** With the drawer closed, a sensitive note only shows up in search by its title, and without a passage of its text; its PDF doesn't show up in the library's search inside the PDFs. Closing the drawer with a search on screen takes the sensitive note and the passages off at once and runs the search again.
+- **Nor does it hide the rest.** Sensitive notes are taken out before the app picks the best results. Like a queue where patients from another ward never take a number, an ordinary note is never left out of a search or a question just because many sensitive ones spoke of the same thing.
+- **Answers that read other answers.** An answer written from an earlier answer drawn from a sensitive note is as protected as that one, even after you delete the original source from the conversation. When the drawer closes, those answers and the conversation's excerpt in the list leave the screen before the conversation is read again.
 
 Not yet: dashboards, boards and manuscripts that cite a sensitive note, matrices with protected articles, and the confirmation on export. Those come in the next version.
 

@@ -141,9 +141,43 @@ pub fn index_notes(ws: &mut Workspace, e: &dyn qn_semantic::Embedder) {
 /// The search bar with `e` reading images: the query's vector carries the
 /// image model, so pictures and figures compete with the passages.
 pub fn search(ws: &mut Workspace, e: &qn_semantic::HashEmbedder, q: &str) -> Vec<SearchHit> {
+    search_as(ws, e, q, qn_core::Guarded::Searched)
+}
+
+/// Marks note `n` sensitive and checks that "vermelho" finds it, as `shows`
+/// tells, only when the guarded notes are searched (phase 20, 8b2): left
+/// out, or found by title, its pictures and figures are never looked at.
+pub fn found_only_when_searched(
+    ws: &mut Workspace,
+    e: &qn_semantic::HashEmbedder,
+    n: &str,
+    shows: impl Fn(&SearchHit) -> bool,
+) {
+    use qn_core::Guarded;
+    ws.set_note_sensitive(n, true).unwrap();
+    let found = search_as(ws, e, "vermelho", Guarded::Searched);
+    assert!(
+        found.iter().any(|h| h.note.id == n && shows(h)),
+        "{found:?}"
+    );
+    for scope in [Guarded::Left, Guarded::ByTitle] {
+        let hits = search_as(ws, e, "vermelho", scope);
+        assert!(hits.iter().all(|h| h.note.id != n), "{scope:?}: {hits:?}");
+    }
+}
+
+/// [`search`], with the guarded notes treated as `guarded` says (phase 20,
+/// 8b2).
+pub fn search_as(
+    ws: &mut Workspace,
+    e: &qn_semantic::HashEmbedder,
+    q: &str,
+    guarded: qn_core::Guarded,
+) -> Vec<SearchHit> {
     use qn_semantic::Embedder;
     let v = e.embed_query(q).unwrap();
-    ws.search_hybrid(q, Some(QueryVector::of(e, &v))).unwrap()
+    ws.search_hybrid(q, Some(QueryVector::of(e, &v)), guarded)
+        .unwrap()
 }
 
 /// The same query's vector from `e`, but with no image model named: what
@@ -156,8 +190,12 @@ pub fn search_without_pictures(
     use qn_semantic::Embedder;
     let v = e.embed_query(q).unwrap();
     let plain = qn_semantic::HashEmbedder::default();
-    ws.search_hybrid(q, Some(QueryVector::of(&plain, &v)))
-        .unwrap()
+    ws.search_hybrid(
+        q,
+        Some(QueryVector::of(&plain, &v)),
+        qn_core::Guarded::Searched,
+    )
+    .unwrap()
 }
 
 /// Both `kept` and `gone` are found for "vermelho"; once `gone` goes to the

@@ -229,5 +229,6 @@
   "minutes_no_lines": "The meeting has no transcript to sum up.",
   "minutes_nothing": "The model found no point, decision or task in the transcript tied to the time of something said. No note was created.",
   "sensitive_locked": "The sensitive notes are closed. Open one of them with the password and try again.",
-  "sensitive_needs_local": "This note is sensitive and goes only to the model on this computer, never to the cloud: {{cause}}"
+  "sensitive_needs_local": "This note is sensitive and goes only to the model on this computer, never to the cloud: {{cause}}",
+  "sensitive_grobid_remote": "This note is sensitive, and its PDF goes only to a GROBID server on this computer, never to {{server}}. Nothing was sent."
 }

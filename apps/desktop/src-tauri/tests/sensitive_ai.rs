@@ -210,14 +210,21 @@ fn closing(b: &Arc<Backend>, reply: &'static str) -> impl qn_ask::Llm + use<> {
     })
 }
 
+/// A guarded note on Silva's blood pressure and an open one on coffee,
+/// both indexed, with the drawer left open: the guarded note's id.
+fn silva_and_coffee(b: &Backend) -> String {
+    let secret = note(b, "Pressão arterial de Silva: 180 por 110.", true);
+    note(b, "Café: duas xícaras por dia.", false);
+    indexed(b);
+    b.sensitive_unlock(PW).unwrap();
+    secret
+}
+
 #[test]
 fn an_answer_from_a_guarded_note_is_not_kept_if_the_drawer_closed_meanwhile() {
     let tmp = tempfile::tempdir().unwrap();
     let b = backend(tmp.path());
-    let secret = note(&b, "Pressão arterial de Silva: 180 por 110.", true);
-    note(&b, "Café: duas xícaras por dia.", false);
-    indexed(&b);
-    b.sensitive_unlock(PW).unwrap();
+    let secret = silva_and_coffee(&b);
 
     b.use_llm(Arc::new(closing(&b, "Silva tem 180 por 110 [1].")));
     let err = b.ask_in("pressão arterial", None).unwrap_err();
@@ -317,6 +324,76 @@ fn a_question_leaves_out_guarded_notes_for_the_cloud_and_while_closed() {
     assert!(asked.contains("protocolo"), "{asked}");
 }
 
+/// Many guarded notes on the question never crowd the open one out: they
+/// are left out before the best passages are picked (phase 20, 8b2).
+#[test]
+fn guarded_notes_never_crowd_an_open_note_out_of_a_question() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let (here, heard_here) = hearing("Pelo protocolo [1].");
+    b.use_llm(Arc::new(here));
+    for i in 0..22 {
+        note(
+            &b,
+            &format!("Diário {i}: pressão arterial alta, pressão arterial de Silva."),
+            true,
+        );
+    }
+    note(
+        &b,
+        "Protocolo: medir a pressão arterial no braço, sentado, depois de \
+         cinco minutos de repouso, com o manguito do tamanho certo.",
+        false,
+    );
+    indexed(&b);
+
+    // Closed, and then open with the cloud on: the open note is read.
+    let kept = b.ask_in("pressão arterial", None).unwrap();
+    let asked = heard_here.lock().unwrap().last().unwrap().clone();
+    assert!(
+        asked.contains("manguito") && !asked.contains("Silva"),
+        "{asked}"
+    );
+    assert!(!kept.answer.sources.is_empty());
+    b.sensitive_unlock(PW).unwrap();
+    let heard_cloud = cloud_on(&b, "Pela nuvem [1].");
+    b.ask_in("pressão arterial", None).unwrap();
+    let asked = heard_cloud.lock().unwrap().last().unwrap().clone();
+    assert!(
+        asked.contains("manguito") && !asked.contains("Silva"),
+        "{asked}"
+    );
+}
+
+#[test]
+fn an_answer_that_read_a_guarded_answer_is_held_as_that_answer_is() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let secret = silva_and_coffee(&b);
+    b.use_llm(Arc::new(ScriptedLlm::new("Silva tem 180 por 110 [1].")));
+    let first = b.ask_in("pressão arterial", None).unwrap();
+    // In the bin, the guarded note gives the follow-up no passage: its
+    // answer repeats what it read in the earlier one, citing only coffee.
+    b.trash_note(&secret).unwrap();
+    b.use_llm(Arc::new(ScriptedLlm::new(
+        "Silva segue com 180 por 110, e duas xícaras [1].",
+    )));
+    let second = b.ask_in("e o café?", Some(&first.conversation)).unwrap();
+    assert!(second.answer.sources.iter().all(|s| s.note_id != secret));
+
+    b.sensitive_lock();
+    let shown = b.ask_conversation(&first.conversation).unwrap();
+    assert!(shown[3].held && shown[3].text.is_empty(), "{shown:?}");
+    assert!(shown.iter().all(|m| !m.text.contains("Silva")));
+
+    // Nor does the cloud hear it with a later question.
+    b.sensitive_unlock(PW).unwrap();
+    let heard_cloud = cloud_on(&b, "Pela nuvem [1].");
+    b.ask_in("e o café?", Some(&first.conversation)).unwrap();
+    let asked = heard_cloud.lock().unwrap().last().unwrap().clone();
+    assert!(!asked.contains("Silva"), "{asked}");
+}
+
 #[test]
 fn an_answer_from_a_guarded_note_is_held_while_the_drawer_is_closed() {
     let tmp = tempfile::tempdir().unwrap();
@@ -368,21 +445,45 @@ fn search_finds_a_guarded_note_only_by_its_title_while_closed() {
     );
 }
 
-/// An article: a reference note with a one-page PDF.
-fn article(b: &Backend) -> String {
-    common::reference_note(
-        b,
-        "prontuario.pdf",
-        &common::pages_pdf(&[&["Silva: pressao 180 por 110."]]),
-    )
-}
-
+/// The library's search inside the PDFs, and the search bar, never find
+/// a guarded note by its PDF while the drawer is closed (phase 20, 8b2).
 #[test]
-fn with_the_drawer_closed_no_model_reads_a_guarded_pdf() {
+fn a_guarded_pdf_is_searched_only_while_the_drawer_is_open() {
     let tmp = tempfile::tempdir().unwrap();
     let b = backend(tmp.path());
     let secret = article(&b);
-    b.note_sensitive_set(&secret, true).unwrap();
+    indexed(&b);
+
+    assert!(b.search_pdfs("pressao").unwrap().is_empty());
+    let found = b.search("pressao").unwrap();
+    assert!(found.iter().all(|h| h.note.id != secret), "{found:?}");
+
+    b.sensitive_unlock(PW).unwrap();
+    let hits = b.search_pdfs("pressao").unwrap();
+    assert!(hits.iter().any(|h| h.note_id == secret), "{hits:?}");
+    let found = b.search("pressao").unwrap();
+    assert!(
+        found
+            .iter()
+            .any(|h| h.note.id == secret && h.page == Some(1))
+    );
+}
+
+/// A guarded article: a reference note with a PDF of `pages`, marked
+/// sensitive.
+fn guarded_article(b: &Backend, name: &str, pages: &[&[&str]]) -> String {
+    let id = common::reference_note(b, name, &common::pages_pdf(pages));
+    b.note_sensitive_set(&id, true).unwrap();
+    id
+}
+
+/// A guarded article whose one page holds Silva's blood pressure.
+fn article(b: &Backend) -> String {
+    guarded_article(b, "prontuario.pdf", &[&["Silva: pressao 180 por 110."]])
+}
+
+/// A matrix with one column and a row for the article `secret`: its id.
+fn matrix_of(b: &Backend, secret: &str) -> String {
     let matrix = b.create_note(None, "matrix").unwrap().id;
     let ops: Vec<qn_core::MatrixOp> = serde_json::from_value(serde_json::json!([
         {"op": "addColumn", "id": "pop", "name": "Amostra"},
@@ -390,6 +491,15 @@ fn with_the_drawer_closed_no_model_reads_a_guarded_pdf() {
     ]))
     .unwrap();
     b.matrix_apply(&matrix, ops).unwrap();
+    matrix
+}
+
+#[test]
+fn with_the_drawer_closed_no_model_reads_a_guarded_pdf() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let secret = article(&b);
+    let matrix = matrix_of(&b, &secret);
     b.use_llm(Arc::new(common::never()));
 
     assert_eq!(
@@ -405,4 +515,120 @@ fn with_the_drawer_closed_no_model_reads_a_guarded_pdf() {
         b.matrix_fill_as(&matrix, "r1", None).unwrap_err().code,
         "sensitive_locked"
     );
+}
+
+/// The trial's two pages, which the replies below quote.
+const TRIAL: &[&[&str]] = &[
+    &[
+        "Statins after stroke: a randomised trial",
+        "We enrolled 240 adults after ischaemic stroke in four hospitals.",
+    ],
+    &["The primary outcome was recurrent stroke at 12 months."],
+];
+
+/// A summary in the PICOT outline that the trial's pages back up.
+const PICOT: &str = r#"{
+  "population": {"text": "240 adults after ischaemic stroke", "page": 1,
+                 "quote": "We enrolled 240 adults after ischaemic stroke"},
+  "outcome": {"text": "Recurrent stroke at 12 months", "page": 2,
+              "quote": "The primary outcome was recurrent stroke at 12 months"}
+}"#;
+
+#[test]
+fn a_drawer_closed_while_the_model_reads_a_guarded_pdf_writes_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let secret = guarded_article(&b, "trial.pdf", TRIAL);
+    let matrix = matrix_of(&b, &secret);
+    b.sensitive_unlock(PW).unwrap();
+    let record = b.reference_get(&secret).unwrap();
+    let notes = b.notes(None).unwrap().len();
+
+    // The record: a title the page prints would have been kept.
+    b.use_llm(Arc::new(closing(
+        &b,
+        r#"{"title": "Statins after stroke: a randomised trial"}"#,
+    )));
+    let err = b.reference_read_as(&secret, None).unwrap_err();
+    assert_eq!(err.code, "sensitive_locked");
+
+    // The summary.
+    b.sensitive_unlock(PW).unwrap();
+    b.use_llm(Arc::new(closing(&b, PICOT)));
+    let err = b.summary_make_as(&secret, Some("picot"), None).unwrap_err();
+    assert_eq!(err.code, "sensitive_locked");
+
+    // The matrix's reading of the guarded article.
+    b.sensitive_unlock(PW).unwrap();
+    b.use_llm(Arc::new(closing(
+        &b,
+        r#"{"pop": {"text": "240 adults after ischaemic stroke", "page": 1,
+                    "quote": "We enrolled 240 adults after ischaemic stroke"}}"#,
+    )));
+    let err = b.matrix_fill_as(&matrix, "r1", None).unwrap_err();
+    assert_eq!(err.code, "sensitive_locked");
+
+    // The translation of a guarded note.
+    b.sensitive_unlock(PW).unwrap();
+    let text = note(&b, "Consulta de Silva.\n\nRetorno em maio.", true);
+    let notes = notes + 1;
+    b.use_llm(Arc::new(closing(&b, "Silva's appointment.")));
+    let err = b.note_translate(&text, "en").unwrap_err();
+    assert_eq!(err.code, "sensitive_locked");
+
+    // None of it reached the vault.
+    b.sensitive_unlock(PW).unwrap();
+    assert_eq!(b.reference_get(&secret).unwrap(), record);
+    assert_eq!(b.summary_get(&secret).unwrap(), None);
+    assert!(b.matrix_read(&matrix).unwrap().rows[0].cells.is_empty());
+    assert_eq!(
+        b.notes(None).unwrap().len(),
+        notes,
+        "a translation was made"
+    );
+}
+
+#[test]
+fn a_guarded_pdf_goes_to_grobid_only_here_and_only_while_open() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let secret = guarded_article(&b, "trial.pdf", TRIAL);
+    let sent = Arc::new(Mutex::new(0));
+    let count = Arc::clone(&sent);
+    b.use_grobid(move |_, _| {
+        *count.lock().unwrap() += 1;
+        Ok(qn_cite::Reference {
+            title: "Statins after stroke: a randomised trial".into(),
+            ..Default::default()
+        })
+    });
+
+    // Closed: neither GROBID nor a DOI service hears of it, and no DOI
+    // goes on its record.
+    b.grobid_set(Some("http://localhost:8070")).unwrap();
+    for err in [
+        b.reference_grobid(&secret, None).unwrap_err(),
+        b.reference_lookup(&secret, "crossref", "10.5555/statins.2021")
+            .unwrap_err(),
+        b.reference_use_doi(&secret, "10.5555/statins.2021")
+            .unwrap_err(),
+    ] {
+        assert_eq!(err.code, "sensitive_locked");
+    }
+    assert_eq!(*sent.lock().unwrap(), 0);
+
+    // Open, another machine is the cloud: nothing is sent there.
+    b.sensitive_unlock(PW).unwrap();
+    b.grobid_set(Some("https://grobid.example.org")).unwrap();
+    let err = b
+        .reference_grobid(&secret, Some("grobid.example.org"))
+        .unwrap_err();
+    assert_eq!(err.code, "sensitive_grobid_remote");
+    assert_eq!(*sent.lock().unwrap(), 0);
+
+    // The one on this computer reads it.
+    b.grobid_set(Some("http://localhost:8070")).unwrap();
+    let out = b.reference_grobid(&secret, None).unwrap();
+    assert_eq!(out.set, ["title"]);
+    assert_eq!(*sent.lock().unwrap(), 1);
 }

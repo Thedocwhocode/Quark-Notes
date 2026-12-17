@@ -618,7 +618,12 @@ fn a_vault_from_before_keeps_its_passages_under_their_model() {
         s.pdf_chunk("a1", "e5", 0).unwrap(),
         Some((2, "O lactato subiu".into()))
     );
-    assert_eq!(s.pdf_word_hits("lactato", 10).unwrap().len(), 1);
+    assert_eq!(
+        s.pdf_word_hits("lactato", 10, Guarded::Searched)
+            .unwrap()
+            .len(),
+        1
+    );
     // The triggers came back: a second model's passages are found by
     // their words too, and erasing the file leaves no words behind.
     let more = vec![(2, "O lactato subiu".to_string(), vec![0u8; 4])];
@@ -875,7 +880,7 @@ fn a_pdf_is_pending_until_indexed_and_its_words_are_found_with_their_page() {
         vec!["a1".to_string()]
     );
 
-    let hits = s.pdf_word_hits("lactato", 10).unwrap();
+    let hits = s.pdf_word_hits("lactato", 10, Guarded::Searched).unwrap();
     assert_eq!(hits.len(), 1);
     assert_eq!(
         (hits[0].0.as_str(), hits[0].1.as_str(), hits[0].2),
@@ -883,7 +888,12 @@ fn a_pdf_is_pending_until_indexed_and_its_words_are_found_with_their_page() {
     );
     assert!(hits[0].3.contains("[lactato]"));
     // Accents do not matter, and a word is matched as a prefix.
-    assert_eq!(s.pdf_word_hits("serico lact", 10).unwrap().len(), 1);
+    assert_eq!(
+        s.pdf_word_hits("serico lact", 10, Guarded::Searched)
+            .unwrap()
+            .len(),
+        1
+    );
     assert_eq!(
         s.pdf_chunk("a1", "m", 1).unwrap(),
         Some((3, "O lactato sérico subiu na sepse".into()))
@@ -893,7 +903,11 @@ fn a_pdf_is_pending_until_indexed_and_its_words_are_found_with_their_page() {
     // Saving again replaces the passages and their words.
     let again = vec![(2, "Só a dengue".to_string(), vec![2u8; 4])];
     assert!(s.save_pdf_chunks("a1", "m", &again).unwrap());
-    assert!(s.pdf_word_hits("lactato", 10).unwrap().is_empty());
+    assert!(
+        s.pdf_word_hits("lactato", 10, Guarded::Searched)
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(s.pdf_word_rows().unwrap(), 1);
     // A file erased meanwhile is not saved.
     assert!(!s.save_pdf_chunks("gone", "m", &again).unwrap());
@@ -923,7 +937,7 @@ fn the_limit_on_pdf_words_counts_notes_not_passages() {
     )];
     assert!(s.save_pdf_chunks("a3", "m", &once).unwrap());
 
-    let hits = s.pdf_word_hits("sepse", 3).unwrap();
+    let hits = s.pdf_word_hits("sepse", 3, Guarded::Searched).unwrap();
     let mut notes: Vec<&str> = hits.iter().map(|h| h.1.as_str()).collect();
     notes.sort();
     assert_eq!(notes, ["n1", "n2", "n3"]);
@@ -936,7 +950,12 @@ fn the_limit_on_pdf_words_counts_notes_not_passages() {
         third.3
     );
     assert_eq!(third.3.matches('[').count(), 1, "{}", third.3);
-    assert_eq!(s.pdf_word_hits("sepse", 1).unwrap().len(), 1);
+    assert_eq!(
+        s.pdf_word_hits("sepse", 1, Guarded::Searched)
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 #[test]
@@ -951,7 +970,11 @@ fn a_pdf_in_the_trash_is_neither_pending_nor_found() {
     assert_eq!(s.file_semantic_progress(PDF, "m").unwrap(), (0, 0));
     s.save_pdf_chunks("a1", "m", &[(1, "lactato".into(), vec![0u8; 4])])
         .unwrap();
-    assert!(s.pdf_word_hits("lactato", 10).unwrap().is_empty());
+    assert!(
+        s.pdf_word_hits("lactato", 10, Guarded::Searched)
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(
         s.files_of(PDF).unwrap(),
         vec![("a1".into(), "n1".into(), true)]
@@ -1980,4 +2003,72 @@ fn deleting_a_guarded_folder_leaves_its_notes_guarded() {
     s.delete_folder("aulas").unwrap();
     let n4 = s.note("n4").unwrap();
     assert!(!n4.sensitive && !n4.guarded);
+}
+
+/// A search decides on the guarded notes before its limit (phase 20, 8b2):
+/// left out, they never take an open note's place; found by their title
+/// alone, a word that only their text holds never finds them, nor does a
+/// word inside the title that does not start a word of it, and they come
+/// with no passage.
+#[test]
+fn a_search_treats_the_guarded_notes_before_its_limit() {
+    let s = health_tree();
+    // Five guarded notes whose text says the word over and over: by bm25
+    // they come before the open note that says it once.
+    for i in 0..5 {
+        let id = format!("g{i}");
+        s.put_note(&note(&id, Some("exames"), 1)).unwrap();
+        s.index_text(
+            &id,
+            &format!("Consulta {i}"),
+            "pressão pressão pressão de Silva",
+        )
+        .unwrap();
+    }
+    s.put_note(&note("titled", Some("exames"), 1)).unwrap();
+    s.index_text("titled", "Pressão arterial", "medidas da semana")
+        .unwrap();
+    s.put_note(&note("diario", Some("saude"), 1)).unwrap();
+    s.index_text("diario", "Diário", "Rio de Janeiro").unwrap();
+    s.put_note(&note("open", None, 1)).unwrap();
+    s.index_text("open", "Receita", "a pressão da panela")
+        .unwrap();
+    let ids = |q: &str, limit: u32, g: Guarded| -> Vec<String> {
+        s.search_scoped(q, limit, g)
+            .unwrap()
+            .into_iter()
+            .map(|h| h.0)
+            .collect()
+    };
+
+    // Open: the guarded notes fill the limit first.
+    assert!(!ids("pressao", 3, Guarded::Searched).contains(&"open".to_owned()));
+    // Left out before the limit: the open note is found.
+    assert_eq!(ids("pressao", 1, Guarded::Left), ["open"]);
+    // By title: a guarded note whose text alone holds the word takes no
+    // place; the one whose title holds it comes, with no passage.
+    let hits = s.search_scoped("pressao", 2, Guarded::ByTitle).unwrap();
+    let found: Vec<&str> = hits.iter().map(|h| h.0.as_str()).collect();
+    assert_eq!(found.len(), 2);
+    assert!(
+        found.contains(&"titled") && found.contains(&"open"),
+        "{found:?}"
+    );
+    let titled = hits.iter().find(|h| h.0 == "titled").unwrap();
+    assert!(titled.1.is_empty(), "{}", titled.1);
+    // "rio" is in Diário's text, and inside its title's word.
+    assert!(ids("rio", 10, Guarded::ByTitle).is_empty());
+    assert_eq!(ids("rio", 10, Guarded::Searched), ["diario"]);
+    assert_eq!(ids("diar", 10, Guarded::ByTitle), ["diario"]);
+    // The question's lookup leaves them out before its limit too.
+    let asked: Vec<String> = s
+        .search_question("qual a pressão", 1, Guarded::Left)
+        .unwrap()
+        .into_iter()
+        .map(|h| h.0)
+        .collect();
+    assert_eq!(asked, ["open"]);
+    let guarded = s.guarded_note_ids().unwrap();
+    assert_eq!(guarded.len(), 7);
+    assert!(!guarded.contains("open"));
 }

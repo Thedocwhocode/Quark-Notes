@@ -4,7 +4,10 @@
 
 mod common;
 
-use common::{fresh, index_notes, note, search, search_without_pictures, trash_drops_the_note};
+use common::{
+    found_only_when_searched, fresh, index_notes, note, search, search_without_pictures,
+    trash_drops_the_note,
+};
 use qn_core::*;
 use qn_semantic::{Embedder, HashEmbedder};
 
@@ -161,4 +164,16 @@ fn only_the_set_aside_images_that_still_wait_are_counted() {
     // Nor does one whose note went to the trash.
     ws.trash_note(&b).unwrap();
     assert_eq!(count(&ws), 0);
+}
+
+/// A guarded note's picture (phase 20, 8b2) is found only when the guarded
+/// notes are searched: left out, or found by title, it is never looked at.
+#[test]
+fn a_guarded_notes_picture_is_found_only_when_the_guarded_notes_are() {
+    let (_d, mut ws) = fresh();
+    let e = HashEmbedder::default().with_images();
+    let n = note(&mut ws, "Viagem\nAnotações do passeio");
+    attach(&mut ws, &n, "foto.png", [240, 20, 20]);
+    index(&mut ws, &e);
+    found_only_when_searched(&mut ws, &e, &n, |h| h.image.is_some());
 }

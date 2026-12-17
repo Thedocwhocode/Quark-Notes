@@ -229,5 +229,6 @@
   "minutes_no_lines": "A reunião não tem transcrição para resumir.",
   "minutes_nothing": "O modelo não achou na transcrição nenhum ponto, decisão ou tarefa com o horário de uma fala. Nenhuma nota foi criada.",
   "sensitive_locked": "As notas sensíveis estão fechadas. Abra uma delas com a senha e tente de novo.",
-  "sensitive_needs_local": "Esta nota é sensível e só vai ao modelo deste computador, nunca à nuvem: {{cause}}"
+  "sensitive_needs_local": "Esta nota é sensível e só vai ao modelo deste computador, nunca à nuvem: {{cause}}",
+  "sensitive_grobid_remote": "Esta nota é sensível, e o PDF dela só vai a um servidor GROBID deste computador, nunca a {{server}}. Nada foi enviado."
 }

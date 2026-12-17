@@ -2768,7 +2768,10 @@ for publicada, e fica registrado aqui desde já.
    aberta, e confere a gaveta de novo depois do modelo); tradução e rascunho salvos
    nascem marcados; as perguntas ao cofre deixam fora os trechos e as respostas
    antigas protegidas quando a nuvem está ligada ou a gaveta fechada; a busca com a
-   gaveta fechada só acha uma nota protegida pelo título, sem trecho. O MCP ainda não
+   gaveta fechada só acha uma nota protegida pelo título, sem trecho, e a busca dentro
+   dos PDFs da biblioteca deixa fora os PDFs dela; as protegidas saem antes do limite de
+   cada ranking (no SQL e nos vetores), para nunca tirarem o lugar de uma nota comum; o
+   PDF protegido só vai a um GROBID deste computador. O MCP ainda não
    existe; quando vier, nasce recusando nota protegida. Falta a metade b: painéis,
    quadros e manuscritos que citam a nota, matrizes com referências protegidas, e
    confirmação ao exportar.

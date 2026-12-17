@@ -392,12 +392,16 @@ export function AskDialog({
     drawerWas.current = sensitiveOpen;
     if (!shut || !open) return;
     if (asking) void api.askCancel().catch(() => undefined);
+    // What the guarded notes gave goes off the screen at once, before the
+    // reads below come back: like turning a page face down, not waiting
+    // for the next one to cover it. The thread, the answer arriving, its
+    // sources and each conversation's last line are read again held.
+    nextLoad();
+    clearLive();
+    setHistory([]);
+    setConversations((cs) => cs?.map((c) => ({ ...c, excerpt: "" })) ?? null);
     const fail = (e: unknown) => setActionError(errorText(e));
     if (shown.current) void openConversation(shown.current).catch(fail);
-    else {
-      nextLoad();
-      clearLive();
-    }
     if (conversations !== null) void loadConversations().catch(fail);
   }, [api, sensitiveOpen, open, asking, conversations, openConversation, loadConversations, setActionError]);
 

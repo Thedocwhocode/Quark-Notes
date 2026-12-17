@@ -99,6 +99,13 @@ async function throughTheMemories(askConversation: ReturnType<typeof vi.fn>) {
   expect(askConversation).toHaveBeenLastCalledWith("c1");
 }
 
+/** A conversation whose answer came from a guarded note, as Rust shows it
+ * while the drawer is open. */
+const guardedTurn: ChatMessage[] = [
+  { id: "1", role: "user", text: "E a pressão?", at: 1 },
+  { id: "2", role: "assistant", text: "180 por 110 [1].", at: 2 },
+];
+
 describe("ask dialog", () => {
   it("first offers the models, marking the one this computer suits", async () => {
     const askDownload = vi.fn().mockResolvedValue(undefined);
@@ -198,15 +205,11 @@ describe("ask dialog", () => {
   });
 
   it("stops a running question and reads the conversation again when the drawer closes", async () => {
-    const open: ChatMessage[] = [
-      { id: "1", role: "user", text: "E a pressão?", at: 1 },
-      { id: "2", role: "assistant", text: "180 por 110 [1].", at: 2 },
-    ];
     const held: ChatMessage[] = [
       { id: "1", role: "user", text: "E a pressão?", at: 1 },
       { id: "2", role: "assistant", text: "", held: true, at: 2 },
     ];
-    const askConversation = vi.fn().mockResolvedValueOnce(open).mockResolvedValue(held);
+    const askConversation = vi.fn().mockResolvedValueOnce(guardedTurn).mockResolvedValue(held);
     const askConversations = vi
       .fn()
       .mockResolvedValue([{ id: "c1", title: "E a pressão?", excerpt: "", created_at: 1, updated_at: 2 }]);
@@ -231,6 +234,24 @@ describe("ask dialog", () => {
     // A piece still on its way is dropped.
     emit({ tipo: "texto", texto: "Silva tem 180" });
     expect(screen.queryByShadowText("Silva tem 180", { exact: false })).toBeNull();
+  });
+
+  it("takes a guarded answer off the screen when the drawer closes, before the conversation is read again", async () => {
+    // The second read never comes back: what was shown goes all the same.
+    const askConversation = vi
+      .fn()
+      .mockResolvedValueOnce(guardedTurn)
+      .mockReturnValue(new Promise<never>(() => {}));
+    const askConversations = vi
+      .fn()
+      .mockResolvedValue([{ id: "c1", title: "E a pressão?", excerpt: "", created_at: 1, updated_at: 2 }]);
+    const { shut } = show(ready, { askConversations, askConversation });
+    const log = await screen.findByShadowRole("log", { name: "Conversa" });
+    expect(within(log).getByShadowText("180 por 110", { exact: false })).toBeTruthy();
+
+    shut();
+    await waitFor(() => expect(askConversation).toHaveBeenCalledTimes(2));
+    expect(screen.queryByShadowText("180 por 110", { exact: false })).toBeNull();
   });
 
   it("asks through the cloud without a model on this computer, and says so", async () => {

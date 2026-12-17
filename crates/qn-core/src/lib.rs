@@ -132,7 +132,7 @@ pub use pdf_search::{PDF_INDEX_CHARS, PDF_INDEX_PAGES, PdfHit, pdf_passages};
 pub use playground::{CIPHER_HEAD, Checks, Held, Playground, Sealed};
 pub use qn_crypto::{KdfParams, PublicIdentity, RecoveryPhrase};
 pub use qn_planner as planner;
-pub use qn_store::{Folder, NoteKind, StoreError};
+pub use qn_store::{Folder, Guarded, NoteKind, StoreError};
 pub use qn_sync_proto as proto;
 pub use refcheck::{
     CitationCheck, FormattedRef, FormattedRun, IncompleteRef, MAX_LINES_PER_KEY, RefNote,

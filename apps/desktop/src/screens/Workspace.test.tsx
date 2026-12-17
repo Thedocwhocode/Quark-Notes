@@ -1043,7 +1043,7 @@ describe("a sensitive note in the workspace", () => {
 
   it("asks for a search again when the drawer closes, and drops its passages at once", async () => {
     let drawer = true;
-    let closed: () => void = () => {};
+    const [notice, close] = closingNotice();
     const search = vi
       .fn()
       // Any hit's passage goes: the window cannot tell which came from a
@@ -1055,10 +1055,7 @@ describe("a sensitive note in the workspace", () => {
       ...unlocked,
       notes: () => Promise.resolve([note]),
       sensitiveStatus: () => Promise.resolve(drawer),
-      onSensitiveClosed: (cb: () => void) => {
-        closed = cb;
-        return Promise.resolve(() => undefined);
-      },
+      ...notice,
       search,
     } as Partial<Api>);
     render(<App api={api} />);
@@ -1066,9 +1063,52 @@ describe("a sensitive note in the workspace", () => {
     expect(await screen.findByShadowText("palavras do prontuário")).toBeTruthy();
     const asked = search.mock.calls.length;
     drawer = false;
-    act(() => closed());
+    close();
     await waitFor(() => expect(screen.queryByShadowText("palavras do prontuário")).toBeNull());
     expect(search.mock.calls.length).toBeGreaterThan(asked);
+  });
+
+  it("takes a guarded note's row off a search when the drawer closes, and drops a search sent before", async () => {
+    let drawer = true;
+    const [notice, close] = closingNotice();
+    let late: (hits: unknown) => void = () => {};
+    const plain: NoteSummary = { ...note, id: "np", title: "Receita de bolo" };
+    const first = [
+      { note: secret, snippet: "pressão de Silva", meaning: false, page: 2 },
+      { note: plain, snippet: "farinha", meaning: false },
+    ];
+    // The second query is sent while the drawer is open and answered only
+    // after it closed; what is asked after the close never answers.
+    const sentBefore = new Promise((ok) => (late = ok));
+    let closedYet = false;
+    const search = vi.fn((q: string) =>
+      closedYet ? new Promise(() => {}) : q === "pressão" ? Promise.resolve(first) : sentBefore,
+    );
+    const api = fakeApi({
+      ...unlocked,
+      notes: () => Promise.resolve([plain]),
+      sensitiveStatus: () => Promise.resolve(drawer),
+      ...notice,
+      search,
+    } as Partial<Api>);
+    render(<App api={api} />);
+    const box = await screen.findByShadowLabelText("Buscar notas");
+    fireEvent.input(box, { target: { value: "pressão" } });
+    expect(await screen.findByShadowText("farinha")).toBeTruthy();
+    expect(screen.getAllByShadowText("Prontuário").length).toBeGreaterThan(0);
+    fireEvent.input(box, { target: { value: "pressão de" } });
+    await waitFor(() => expect(search).toHaveBeenCalledWith("pressão de"));
+
+    drawer = false;
+    closedYet = true;
+    close();
+    await waitFor(() => expect(screen.queryByShadowText("Prontuário")).toBeNull());
+    expect(screen.getByShadowText("Receita de bolo")).toBeTruthy();
+    // The search sent before the close comes back with the guarded words:
+    // it is out of date, and nothing of it shows.
+    await act(async () => late([{ note: secret, snippet: "pressão de Silva, 180", meaning: false }]));
+    expect(screen.queryByShadowText("Prontuário")).toBeNull();
+    expect(screen.queryByShadowText("pressão de Silva, 180")).toBeNull();
   });
 
   it("keeps an open note guarded after its marked folder is deleted while another folder is shown", async () => {

@@ -23,7 +23,8 @@ fn index_all(ws: &mut Workspace, e: &dyn Embedder) {
 fn ask(ws: &mut Workspace, e: &dyn Embedder, q: &str) -> Vec<Passage> {
     let v = e.embed_query(q).unwrap();
     let qv = QueryVector::of(e, &v);
-    ws.ask_passages(q, Some(qv)).unwrap()
+    ws.ask_passages(q, Some(qv), qn_core::Guarded::Searched)
+        .unwrap()
 }
 
 #[test]
@@ -44,7 +45,9 @@ fn words_and_meaning_both_bring_passages_without_the_title_line() {
     );
 
     // Without the model, words still find it.
-    let words = ws.ask_passages("cardiologista", None).unwrap();
+    let words = ws
+        .ask_passages("cardiologista", None, qn_core::Guarded::Searched)
+        .unwrap();
     assert_eq!(words.len(), 1);
     assert_eq!(words[0].note_id, cardio);
 }
@@ -59,7 +62,9 @@ fn the_passage_with_the_question_words_is_the_one_taken_from_a_long_note() {
         filler[150..].join(" ")
     );
     let id = note(&mut ws, &text);
-    let p = ws.ask_passages("senha do wifi da praia", None).unwrap();
+    let p = ws
+        .ask_passages("senha do wifi da praia", None, qn_core::Guarded::Searched)
+        .unwrap();
     assert_eq!(p.len(), 1);
     assert_eq!(p[0].note_id, id);
     assert!(p[0].seq > 0, "not the first passage");
@@ -99,13 +104,21 @@ fn a_question_finds_its_note_by_words_it_does_not_all_share() {
     let list = note(&mut ws, "Lista do mercado\nArroz, feijão e ovos.");
     note(&mut ws, "Viagem\nVoo para Lisboa às 9h.");
     let p = ws
-        .ask_passages("Quantos ovos vão na massa do bolo?", None)
+        .ask_passages(
+            "Quantos ovos vão na massa do bolo?",
+            None,
+            qn_core::Guarded::Searched,
+        )
         .unwrap();
     assert_eq!(p[0].note_id, cake, "{p:?}");
     assert!(p.iter().any(|x| x.note_id == list));
     assert_eq!(p.len(), 2, "the trip shares no word: {p:?}");
     // Words of one or two letters alone match nothing.
-    assert!(ws.ask_passages("e o a de", None).unwrap().is_empty());
+    assert!(
+        ws.ask_passages("e o a de", None, qn_core::Guarded::Searched)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -121,7 +134,9 @@ fn the_passage_is_picked_by_the_question_words_accents_aside() {
         filler[150..].join(" ")
     );
     let id = note(&mut ws, &text);
-    let p = ws.ask_passages("onde tomo cafe", None).unwrap();
+    let p = ws
+        .ask_passages("onde tomo cafe", None, qn_core::Guarded::Searched)
+        .unwrap();
     assert_eq!(p.len(), 1, "{p:?}");
     assert_eq!(p[0].note_id, id);
     assert!(p[0].text.contains("café aberto"), "{p:?}");
@@ -149,7 +164,7 @@ fn nothing_relevant_gives_no_passages() {
     let (_d, mut ws) = fresh();
     note(&mut ws, "Bolo\nReceita de bolo");
     assert!(
-        ws.ask_passages("embarque aeroporto", None)
+        ws.ask_passages("embarque aeroporto", None, qn_core::Guarded::Searched)
             .unwrap()
             .is_empty()
     );
@@ -177,4 +192,42 @@ fn an_edited_note_is_not_quoted_from_its_old_passages() {
     index_all(&mut ws, &e);
     let p = ask(&mut ws, &e, "papel");
     assert!(p.iter().any(|x| x.text.contains("papel")));
+}
+
+/// Guarded notes left out of a question (phase 20, 8b2) are left out
+/// before the best passages are picked: however many of them speak of the
+/// question, they never push an open note out.
+#[test]
+fn guarded_notes_left_out_never_take_an_open_notes_place() {
+    let (_d, mut ws) = fresh();
+    let e = HashEmbedder::default();
+    // More than the word ranking keeps, so the open note falls off it.
+    for i in 0..22 {
+        let id = note(
+            &mut ws,
+            &format!("Diário {i}\nPressão arterial alta, pressão arterial de novo."),
+        );
+        ws.set_note_sensitive(&id, true).unwrap();
+    }
+    let open = note(
+        &mut ws,
+        "Protocolo\nComo medir a pressão arterial no braço, sentado, depois de \
+         cinco minutos de repouso, com o manguito do tamanho certo.",
+    );
+    index_all(&mut ws, &e);
+    let q = "pressão arterial";
+    let v = e.embed_query(q).unwrap();
+
+    let all = ws
+        .ask_passages(q, Some(QueryVector::of(&e, &v)), Guarded::Searched)
+        .unwrap();
+    assert!(
+        all.iter().all(|p| p.note_id != open),
+        "the open note ranks below"
+    );
+    for meaning in [Some(QueryVector::of(&e, &v)), None] {
+        let left = ws.ask_passages(q, meaning, Guarded::Left).unwrap();
+        assert!(!left.is_empty());
+        assert!(left.iter().all(|p| p.note_id == open), "{left:?}");
+    }
 }

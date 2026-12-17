@@ -72,6 +72,11 @@ pub struct ChatMessage {
     pub sources: Vec<ChatSource>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cited: Vec<usize>,
+    /// Guarded notes an answer drew on through the earlier answers it read,
+    /// apart from its numbered sources (phase 20, 8b2): it may repeat what
+    /// they said, so it is held, and forgotten, as they are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inherited: Vec<String>,
     #[serde(default)]
     pub not_found: bool,
     /// This message saved a memory (its text, as saved).
@@ -108,6 +113,7 @@ impl ChatMessage {
             text: text.to_owned(),
             sources: Vec::new(),
             cited: Vec::new(),
+            inherited: Vec::new(),
             not_found: false,
             remembered: None,
             fact: None,
@@ -115,6 +121,15 @@ impl ChatMessage {
             held: false,
             at: now_ms(),
         }
+    }
+
+    /// Every note this message drew on: its numbered sources, then the
+    /// guarded notes it read through earlier answers.
+    pub fn drawn_on(&self) -> impl Iterator<Item = &str> {
+        self.sources
+            .iter()
+            .map(|s| s.note_id.as_str())
+            .chain(self.inherited.iter().map(String::as_str))
     }
 
     /// A message the assistant wrote, stamped with the time now.
@@ -230,10 +245,11 @@ impl Gone {
 /// drew from stay, so they can still be opened. Returns whether anything
 /// changed: a message already forgotten is left as it is.
 fn forget_in_message(m: &mut ChatMessage, gone: &Gone) -> bool {
-    if !m.sources.iter().any(|s| gone.ids.contains(&s.note_id)) {
+    if !m.drawn_on().any(|id| gone.ids.contains(id)) {
         return false;
     }
     m.sources.retain(|s| !gone.ids.contains(&s.note_id));
+    m.inherited.retain(|id| !gone.ids.contains(id));
     if m.role == Role::Assistant {
         m.text.clear();
         m.cited.clear();
@@ -700,9 +716,9 @@ impl Workspace {
     fn forget_gone_sources(&self, messages: &mut [ChatMessage]) {
         let ids: BTreeSet<String> = messages
             .iter()
-            .flat_map(|m| &m.sources)
-            .filter(|s| !self.manifest.has_note(&s.note_id))
-            .map(|s| s.note_id.clone())
+            .flat_map(ChatMessage::drawn_on)
+            .filter(|id| !self.manifest.has_note(id))
+            .map(str::to_owned)
             .collect();
         if ids.is_empty() {
             return;
@@ -1574,12 +1590,18 @@ pub(crate) mod tests {
         answer.cited = vec![1, 2];
         let mut fine = ChatMessage::assistant("Só a outra [1].");
         fine.sources = vec![source(1, &b)];
+        // Drew on `a` only through an earlier answer: it goes too.
+        let mut through = ChatMessage::assistant("Como disse antes [1].");
+        through.sources = vec![source(1, &b)];
+        through.inherited = vec![a.clone()];
         let (chat, _) = ws
             .start_chat_with(&[
                 ChatMessage::user("Pergunta"),
                 answer,
                 ChatMessage::user("Outra"),
                 fine.clone(),
+                ChatMessage::user("E então?"),
+                through,
             ])
             .unwrap();
         let msgs = ws.chat(&chat.id).unwrap();
@@ -1587,6 +1609,8 @@ pub(crate) mod tests {
         assert_eq!(msgs[1].sources, vec![source(2, &b)]);
         assert_eq!(msgs[3].text, fine.text);
         assert!(!msgs[3].forgotten);
+        assert!(msgs[5].forgotten && msgs[5].text.is_empty() && msgs[5].inherited.is_empty());
+        assert_eq!(msgs[5].sources, vec![source(1, &b)]);
     }
 
     #[test]

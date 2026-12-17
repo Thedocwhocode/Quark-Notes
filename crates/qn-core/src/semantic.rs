@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 use qn_semantic::{Embedder, chunk, fusion, knn};
 
-use crate::{CoreError, Result, SearchHit, Workspace};
+use crate::{CoreError, Guarded, Result, SearchHit, Workspace};
 
 /// One note to index: its passages, and the fingerprint of the text they
 /// come from.
@@ -201,23 +201,34 @@ impl Workspace {
     /// picture among the first three for 15 of 16 questions on one list
     /// with the notes, so a picture and a passage share the ranking. The
     /// figures of the notes' PDFs join it the same way (deliverable 3d).
+    /// The guarded notes are treated as `guarded` says before any ranking
+    /// is cut (phase 20, 8b2): found by their title, they are found by the
+    /// words alone, since their text, PDFs and pictures are what is in them.
     pub fn search_hybrid(
         &mut self,
         query: &str,
         meaning: Option<QueryVector<'_>>,
+        guarded: Guarded,
     ) -> Result<Vec<SearchHit>> {
         let Some(qv) = meaning else {
-            return self.search(query);
+            return self.search_scoped(query, guarded);
         };
-        let words = self.store.search(query, 50)?;
-        let pdf_hits = self.search_pdfs(query, Some(qv), PDF_HITS)?;
-        let (pictures, figures) = match qv.images {
+        let words = self.store.search_scoped(query, 50, guarded)?;
+        let inside = match guarded {
+            Guarded::Searched => Guarded::Searched,
+            Guarded::ByTitle | Guarded::Left => Guarded::Left,
+        };
+        let pdf_hits = self.search_pdfs(query, Some(qv), PDF_HITS, inside)?;
+        let (mut pictures, mut figures) = match qv.images {
             Some(images) => (
                 self.image_meaning(images, qv.vector)?,
                 self.figure_meaning(images, qv.vector)?,
             ),
             None => (HashMap::new(), HashMap::new()),
         };
+        let passed_over = self.passed_over(guarded)?;
+        pictures.retain(|note, _| !passed_over.contains(note));
+        figures.retain(|note, _| !passed_over.contains(note));
         self.load_vectors(qv.model)?;
         let cache = self.vectors.as_ref().expect("loaded above");
 
@@ -228,7 +239,7 @@ impl Workspace {
         let mut per_note: HashMap<&str, (Source, f32)> = cache
             .by_note
             .iter()
-            .filter(|(id, _)| !trashed.contains(id.as_str()))
+            .filter(|(id, _)| !trashed.contains(id.as_str()) && !passed_over.contains(id.as_str()))
             .filter_map(|(id, passages)| {
                 passages
                     .iter()
@@ -405,7 +416,8 @@ mod tests {
             window: e.score_window(),
             images: None,
         };
-        ws.search_hybrid(query, Some(qv)).unwrap();
+        ws.search_hybrid(query, Some(qv), crate::Guarded::Searched)
+            .unwrap();
     }
 
     #[test]

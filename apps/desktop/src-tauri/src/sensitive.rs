@@ -181,13 +181,42 @@ impl Backend {
         self.sensitive_pass_at(guarded, IdleClock::now())
     }
 
-    /// Leaves out of the search bar's results, while the drawer is closed,
-    /// what a guarded note's content would give away; see
-    /// [`hide_guarded_hits`].
-    pub(crate) fn hide_guarded_search(&self, hits: &mut Vec<qn_core::SearchHit>, query: &str) {
-        if !self.sensitive_open() {
-            hide_guarded_hits(hits, query);
+    /// [`Backend::sensitive_pass`] for a model job's write to note `id`,
+    /// made under the vault's lock (phase 20, 8b2): the note counts as
+    /// guarded when the job read it so (`known`) or when it was marked
+    /// while the model worked. A drawer closed by then keeps the write
+    /// back, as a door shut while you were out keeps the parcel outside.
+    pub(crate) fn sensitive_pass_for(
+        &self,
+        ws: &Workspace,
+        id: &str,
+        known: bool,
+    ) -> CmdResult<()> {
+        let guarded = known || ws.note_guarded(id).map_err(user_error)?;
+        self.sensitive_pass(guarded)
+    }
+
+    /// Runs `search` with the guarded notes searched while the drawer is
+    /// open, and treated as `closed` says otherwise (phase 20, 8b2). The
+    /// store leaves them out before any limit, so they never take an open
+    /// note's place. A drawer closed while the search ran sends it again
+    /// as closed: like a letter written before the move, it is not posted
+    /// to the old address.
+    pub(crate) fn guarded_scope<T>(
+        &self,
+        closed: qn_core::Guarded,
+        search: impl Fn(qn_core::Guarded) -> CmdResult<T>,
+    ) -> CmdResult<T> {
+        let open = self.sensitive_open();
+        let found = search(if open {
+            qn_core::Guarded::Searched
+        } else {
+            closed
+        })?;
+        if open && !self.sensitive_open() {
+            return search(closed);
         }
+        Ok(found)
     }
 
     /// Runs `f` on the open vault when note `id` is not guarded or the
@@ -312,69 +341,47 @@ pub(crate) fn hide_guarded_excerpts(found: &mut qn_core::Related) {
     }
 }
 
-/// The search bar's results with the drawer closed (phase 20, 8b2). A
-/// guarded note found by its content would tell that its text holds the
-/// words asked for, so it stays only when its title alone holds every word
-/// of `query` (folded as titles are compared), and then with nothing of its
-/// content: no snippet, page, picture or figure. Else it is left out. The
-/// title is what the notes list already shows.
-pub(crate) fn hide_guarded_hits(hits: &mut Vec<qn_core::SearchHit>, query: &str) {
-    let words: Vec<String> = query
-        .split_whitespace()
-        .map(qn_cite::fold)
-        .filter(|w| !w.is_empty())
-        .collect();
-    hits.retain_mut(|h| {
-        if !h.note.guarded {
-            return true;
-        }
-        let title = qn_cite::fold(&h.note.title);
-        if words.is_empty() || !words.iter().all(|w| title.contains(w.as_str())) {
-            return false;
-        }
-        h.snippet.clear();
-        h.meaning = false;
-        h.page = None;
-        h.image = None;
-        h.figure = false;
-        true
-    });
-}
-
 /// Takes out of a conversation each answer drawn from a note that
-/// `guarded` says is guarded (phase 20, 8b2): its text, sources and
-/// citations go, and `held` tells the window why the answer is not there.
-/// For the window while the drawer is closed, and for the earlier turns a
-/// question sends with it when they must not reach the model. True when
-/// one was held.
+/// `guarded` says is guarded (phase 20, 8b2), cited or read through an
+/// earlier answer: its text, sources and citations go, and `held` tells
+/// the window why the answer is not there. For the window while the
+/// drawer is closed, and for the earlier turns a question sends with it
+/// when they must not reach the model.
 pub(crate) fn hold_guarded_answers(
     messages: &mut [qn_core::ChatMessage],
     guarded: impl Fn(&str) -> qn_core::Result<bool>,
-) -> qn_core::Result<bool> {
-    let mut any = false;
+) -> qn_core::Result<()> {
     for m in messages.iter_mut() {
-        let mut held = false;
-        for s in &m.sources {
-            if guarded(&s.note_id)? {
-                held = true;
-                break;
-            }
-        }
-        if held {
+        if !guarded_notes_of(std::slice::from_ref(m), &guarded)?.is_empty() {
             m.text.clear();
             m.sources.clear();
             m.cited.clear();
+            m.inherited.clear();
             m.held = true;
-            any = true;
         }
     }
-    Ok(any)
+    Ok(())
+}
+
+/// The guarded notes `messages` drew on, cited or read through an earlier
+/// answer, each once: what an answer written from them inherits.
+pub(crate) fn guarded_notes_of(
+    messages: &[qn_core::ChatMessage],
+    guarded: impl Fn(&str) -> qn_core::Result<bool>,
+) -> qn_core::Result<Vec<String>> {
+    let mut found: Vec<String> = Vec::new();
+    for id in messages.iter().flat_map(qn_core::ChatMessage::drawn_on) {
+        if !found.iter().any(|f| f == id) && guarded(id)? {
+            found.push(id.to_owned());
+        }
+    }
+    Ok(found)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        hide_comments_unless_open, hide_guarded_excerpts, hide_guarded_hits, hold_guarded_answers,
+        guarded_notes_of, hide_comments_unless_open, hide_guarded_excerpts, hold_guarded_answers,
     };
 
     /// A view of a change already stored: no threads to hand out here, so
@@ -437,46 +444,6 @@ mod tests {
         assert_eq!(found.notes[1].excerpt, "palavras de b");
     }
 
-    /// A search hit on note `id` with every part a hit can show.
-    fn hit(id: &str, title: &str, guarded: bool) -> qn_core::SearchHit {
-        qn_core::SearchHit {
-            note: summary(id, title, guarded),
-            snippet: format!("palavras de {id}"),
-            meaning: true,
-            page: Some(3),
-            image: Some("img".into()),
-            figure: true,
-        }
-    }
-
-    #[test]
-    fn a_guarded_hit_stays_only_when_its_title_holds_every_word() {
-        let mut hits = vec![
-            hit("a", "Diário de Sílvia", true),
-            hit("b", "Pressão arterial", true),
-            hit("c", "Protocolo", false),
-        ];
-        hide_guarded_hits(&mut hits, "  silvia   DIARIO ");
-        let ids: Vec<_> = hits.iter().map(|h| h.note.id.as_str()).collect();
-        assert_eq!(ids, ["a", "c"], "a guarded body match is dropped");
-        let a = &hits[0];
-        assert!(a.snippet.is_empty() && !a.meaning && !a.figure);
-        assert!(a.page.is_none() && a.image.is_none());
-        assert_eq!(
-            hits[1].snippet, "palavras de c",
-            "an open note is untouched"
-        );
-        assert!(hits[1].meaning && hits[1].figure);
-
-        // One word the title lacks drops it; no words at all drop it too.
-        let mut one_off = vec![hit("a", "Diário de Sílvia", true)];
-        hide_guarded_hits(&mut one_off, "diário hipertensão");
-        assert!(one_off.is_empty());
-        let mut blank = vec![hit("a", "Diário de Sílvia", true)];
-        hide_guarded_hits(&mut blank, "   ");
-        assert!(blank.is_empty());
-    }
-
     #[test]
     fn an_answer_drawn_from_a_guarded_note_is_held_and_the_rest_stay() {
         let answer = |note: &str| {
@@ -495,18 +462,26 @@ mod tests {
             answer("guardada"),
             answer("aberta"),
         ];
-        let any = hold_guarded_answers(&mut chat, |id| Ok(id == "guardada")).unwrap();
-        assert!(any);
+        // Drew on the guarded note only through an earlier answer.
+        let mut through = answer("aberta");
+        through.inherited = vec!["guardada".into()];
+        chat.push(through);
+        let read = |id: &str| Ok(id == "guardada");
+        assert_eq!(guarded_notes_of(&chat, read).unwrap(), ["guardada"]);
+        hold_guarded_answers(&mut chat, read).unwrap();
         assert_eq!(chat[0].text, "pergunta");
         assert!(!chat[0].held);
         assert!(chat[1].held && chat[1].text.is_empty());
         assert!(chat[1].sources.is_empty() && chat[1].cited.is_empty());
         assert!(!chat[2].held);
         assert_eq!(chat[2].text, "Resposta de aberta [1].");
+        assert!(chat[3].held && chat[3].text.is_empty() && chat[3].inherited.is_empty());
 
         // Nothing guarded: nothing held, and a failed check is an error.
         let mut open = vec![answer("aberta")];
-        assert!(!hold_guarded_answers(&mut open, |_| Ok(false)).unwrap());
+        hold_guarded_answers(&mut open, |_| Ok(false)).unwrap();
+        assert!(!open[0].held);
+        assert!(guarded_notes_of(&open, |_| Ok(false)).unwrap().is_empty());
         let failed = hold_guarded_answers(&mut open, |_| {
             Err(qn_core::CoreError::Invalid("guard unread".into()))
         });
