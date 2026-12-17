@@ -120,6 +120,7 @@ pub use meeting::{
 };
 pub use memory::{
     ChatMessage, ChatSource, ChatSummary, Fact, MAX_FACT_CHARS, MAX_FACTS, MAX_MESSAGE_CHARS, Role,
+    chat_excerpt,
 };
 pub use mindmap::{
     MAX_MINDMAP_DEPTH, MAX_MINDMAP_NODES, MAX_MINDMAP_OPS, MAX_NODE_TEXT, MINDMAP_ROOT, MindNode,
@@ -132,7 +133,7 @@ pub use pdf_search::{PDF_INDEX_CHARS, PDF_INDEX_PAGES, PdfHit, pdf_passages};
 pub use playground::{CIPHER_HEAD, Checks, Held, Playground, Sealed};
 pub use qn_crypto::{KdfParams, PublicIdentity, RecoveryPhrase};
 pub use qn_planner as planner;
-pub use qn_store::{Folder, NoteKind, StoreError};
+pub use qn_store::{Folder, Guarded, NoteKind, StoreError};
 pub use qn_sync_proto as proto;
 pub use refcheck::{
     CitationCheck, FormattedRef, FormattedRun, IncompleteRef, MAX_LINES_PER_KEY, RefNote,

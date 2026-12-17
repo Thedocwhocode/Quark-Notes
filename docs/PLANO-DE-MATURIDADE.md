@@ -2763,8 +2763,18 @@ for publicada, e fica registrado aqui desde já.
    cadeado, e tirar a marca ou mover a nota para fora da pasta marcada pede a gaveta
    aberta; capas, trechos de ligações, cartões de revisão e comentários também ficam
    fechados, e uma pasta protegida apagada num aparelho protege a nota que outro pôs
-   nela. Falta a segunda parte: IA de nuvem e MCP, busca, perguntas ao cofre,
-   painéis, quadros e manuscritos que citam a nota, e confirmação ao exportar.
+   nela. *Segunda parte, metade a, feita na v0.10.20:* uma nota protegida nunca vai à
+   IA de nuvem (todo trabalho de IA sobre ela usa o modelo local, só com a gaveta
+   aberta, e confere a gaveta de novo depois do modelo); tradução e rascunho salvos
+   nascem marcados; as perguntas ao cofre deixam fora os trechos e as respostas
+   antigas protegidas quando a nuvem está ligada ou a gaveta fechada; a busca com a
+   gaveta fechada só acha uma nota protegida pelo título, sem trecho, e a busca dentro
+   dos PDFs da biblioteca deixa fora os PDFs dela; as protegidas saem antes do limite de
+   cada ranking (no SQL e nos vetores), para nunca tirarem o lugar de uma nota comum; o
+   PDF protegido só vai a um GROBID deste computador. O MCP ainda não
+   existe; quando vier, nasce recusando nota protegida. Falta a metade b: painéis,
+   quadros e manuscritos que citam a nota, matrizes com referências protegidas, e
+   confirmação ao exportar.
 9. **Documento de conformidade** (`docs/CONFORMIDADE.md`): uma tabela que liga cada
    controle do código ao item de cada norma e à evidência que o prova (teste, log de CI,
    configuração), mais a lista do que só um auditor externo pode fazer.

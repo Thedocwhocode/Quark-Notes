@@ -113,6 +113,9 @@ export function WorkspaceScreen({ onLocked }: { onLocked: (idle?: boolean) => vo
   useIdleLock(api, closedIdle);
   // The drawer of sensitive notes, opened with the password (phase 20, 8b).
   const gate = useSensitiveGate(api);
+  // The drawer as the search last knew it: a search asks Rust for the
+  // closed answer while the window shows it closed (phase 20, 8b2).
+  const drawerForSearch = useRef(gate.open);
   const gateRefused = gate.refused;
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
@@ -329,7 +332,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: (idle?: boolean) => vo
       if (at.kind === "tasks" || at.kind === "today" || at.kind === "pomodoro" || at.kind === "review" || at.kind === "qr" || at.kind === "graph") return show(() => setNotes([]));
       try {
         if (at.kind === "search") {
-          const hits = await api.search(at.query);
+          const hits = await api.search(at.query, !drawerForSearch.current);
           return show(() => {
             setNotes(hits.map((h) => h.note));
             setSnippets(
@@ -709,6 +712,30 @@ export function WorkspaceScreen({ onLocked }: { onLocked: (idle?: boolean) => vo
     () => notes.map((n) => (!n.guarded && isGuarded(n) ? { ...n, guarded: true } : n)),
     [notes, isGuarded],
   );
+  // The search's results follow the drawer (phase 20, 8b2): with it closed,
+  // Rust leaves out what a sensitive note's content would give away, so
+  // they are asked for again each time it opens or closes. On a close,
+  // what is on screen from a sensitive note goes at once, before the new
+  // answer: its row, and every passage, page, figure and picture the
+  // search showed (which may come from it). A search sent while the drawer
+  // was open and answering only now is dropped, like a letter posted to
+  // an old address: the new answer is the one that counts.
+  useEffect(() => {
+    if (drawerForSearch.current === gate.open) return;
+    drawerForSearch.current = gate.open;
+    if (placeRef.current.kind !== "search") return;
+    if (!gate.open) {
+      shown.current = { read: ++reads.current, place: placeRef.current };
+      setNotes((ns) => ns.filter((n) => !(n.guarded || isGuarded(n))));
+      setSnippets({});
+      setByMeaning({});
+      setPdfPages({});
+      setImageHits({});
+      setFigureHits({});
+    }
+    void loadNotesRef.current();
+  }, [gate.open, isGuarded]);
+
   // When the drawer closes, what is open from a guarded note closes with it:
   // the PDF reader and the look at what sync would send already hold its
   // words. A PDF whose note is not on screen is closed too, since the window

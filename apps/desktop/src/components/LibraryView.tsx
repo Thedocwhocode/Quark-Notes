@@ -13,6 +13,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Icon, IconButton, Progress, Select, TextField, Tooltip } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
+import { useSensitiveOpen } from "../lib/sensitive";
 import { useT, type Locale, type Vars } from "../i18n";
 import type { Folder, LibraryRow, NoteSummary, PdfHit, StudyType } from "../lib/types";
 import { Snippet } from "./NoteList";
@@ -200,6 +201,13 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
   // search (the vault locked meanwhile) leaves the table as the words on
   // the references alone filter it.
   const query = filter.text.trim();
+  // With the drawer of sensitive notes closed, the search asks Rust for
+  // what a closed drawer shows, and the hits on screen go at once (phase
+  // 20, 8b2).
+  const drawer = useSensitiveOpen();
+  useEffect(() => {
+    if (!drawer) setPdf(null);
+  }, [drawer]);
   useEffect(() => {
     const read = ++pdfReads.current;
     if (!query) {
@@ -207,7 +215,7 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
       return;
     }
     const timer = setTimeout(() => {
-      api.pdfSearch(query).then(
+      api.pdfSearch(query, !drawer).then(
         (hits) => {
           if (read === pdfReads.current) setPdf({ query, hits: new Map(hits.map((h) => [h.note_id, h])) });
         },
@@ -221,7 +229,7 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
       // oxlint-disable-next-line react-hooks/exhaustive-deps -- a counter of searches: bumping it on cleanup is what voids the search
       pdfReads.current++;
     };
-  }, [api, query, version]);
+  }, [api, query, version, drawer]);
   // Hits for other words than those now typed are not shown.
   const pdfHits = pdf && pdf.query === query ? pdf.hits : null;
   const [byWords, byMeaning] = useMemo(() => {

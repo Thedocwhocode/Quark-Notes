@@ -17,7 +17,7 @@ use qn_planner::plain;
 use qn_semantic::{chunk, fusion, knn};
 use serde::Serialize;
 
-use crate::{QueryVector, Result, Workspace};
+use crate::{Guarded, QueryVector, Result, Workspace};
 
 /// Candidates taken from each ranking before fusion.
 pub const CANDIDATES: usize = 20;
@@ -86,14 +86,25 @@ fn body_of(passage: &str, title: &str, seq: u32) -> String {
 
 impl Workspace {
     /// The passages to answer `question` from, best first, at most
-    /// [`MAX_PASSAGES`] and [`MAX_WORDS`]. Trashed notes are never used.
-    /// Without `meaning` only the word ranking counts.
+    /// [`MAX_PASSAGES`] and [`MAX_WORDS`]. Trashed notes are never used,
+    /// nor the guarded ones unless `guarded` searches them (phase 20, 8b2):
+    /// left out before either ranking is cut, so they never take an open
+    /// note's place. Without `meaning` only the word ranking counts.
     pub fn ask_passages(
         &mut self,
         question: &str,
         meaning: Option<QueryVector<'_>>,
+        guarded: Guarded,
     ) -> Result<Vec<Passage>> {
-        let trashed: HashSet<String> = self.store.trashed()?.into_iter().map(|r| r.id).collect();
+        // A passage says what is in a note: a guarded one is used whole or
+        // not at all, never by its title.
+        let guarded = match guarded {
+            Guarded::Searched => Guarded::Searched,
+            Guarded::ByTitle | Guarded::Left => Guarded::Left,
+        };
+        let mut trashed: HashSet<String> =
+            self.store.trashed()?.into_iter().map(|r| r.id).collect();
+        trashed.extend(self.passed_over(guarded)?);
         // Passage text by key, filled by whichever ranking found it first.
         let mut texts: HashMap<String, (String, u32, String)> = HashMap::new();
 
@@ -102,7 +113,7 @@ impl Workspace {
         // each with the passage that holds the most of them.
         let words: Vec<String> = self
             .store
-            .search_question(question, CANDIDATES as u32)?
+            .search_question(question, CANDIDATES as u32, guarded)?
             .into_iter()
             .map(|(id, _)| id)
             .filter(|id| !trashed.contains(id))

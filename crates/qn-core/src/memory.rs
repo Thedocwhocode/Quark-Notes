@@ -72,6 +72,27 @@ pub struct ChatMessage {
     pub sources: Vec<ChatSource>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cited: Vec<usize>,
+    /// Guarded notes an answer drew on through the earlier answers it read,
+    /// apart from its numbered sources (phase 20, 8b2): it may repeat what
+    /// they said, so it is held, and forgotten, as they are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inherited: Vec<String>,
+    /// Notes an answer may have read through earlier answers, guessed and
+    /// not recorded (phase 20, 8b2): an answer kept with no record of what
+    /// it read ([`trace_untraced`]), or one that read such an answer. Held
+    /// while any of them is guarded, like an unlabelled jar kept with the
+    /// poisons until someone knows what is in it; never erased when one is
+    /// deleted, as a guess is no proof that it repeats that note.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guessed: Vec<String>,
+    /// Whether `inherited` was recorded as the answer was written (from
+    /// v0.10.20 on, phase 20, 8b2): an empty list then means it read no
+    /// earlier answer. An answer kept before, or by an older version on
+    /// another device, has no such record; read back, it is given every
+    /// note the answers before it drew on as `guessed`
+    /// ([`trace_untraced`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub traced: bool,
     #[serde(default)]
     pub not_found: bool,
     /// This message saved a memory (its text, as saved).
@@ -86,6 +107,16 @@ pub struct ChatMessage {
     /// place. Older versions read it as an empty answer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub forgotten: bool,
+    /// An answer drawn from a guarded note, read while the sensitive notes
+    /// are closed (phase 20, 8b2): its text and sources were taken out of
+    /// what the window gets. Set by the app as it hands the conversation
+    /// out, never kept: a stored value is not even read back.
+    #[serde(
+        default,
+        skip_deserializing,
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub held: bool,
     pub at: i64,
 }
 
@@ -98,18 +129,41 @@ impl ChatMessage {
             text: text.to_owned(),
             sources: Vec::new(),
             cited: Vec::new(),
+            inherited: Vec::new(),
+            guessed: Vec::new(),
+            traced: false,
             not_found: false,
             remembered: None,
             fact: None,
             forgotten: false,
+            held: false,
             at: now_ms(),
         }
     }
 
-    /// A message the assistant wrote, stamped with the time now.
+    /// Every note this message drew on: its numbered sources, then the
+    /// guarded notes it read through earlier answers.
+    pub fn drawn_on(&self) -> impl Iterator<Item = &str> {
+        self.sources
+            .iter()
+            .map(|s| s.note_id.as_str())
+            .chain(self.inherited.iter().map(String::as_str))
+    }
+
+    /// Every note that holds this message while it is guarded: the ones it
+    /// drew on ([`Self::drawn_on`]), then the ones it may have read
+    /// (`guessed`). Only the first erase it when one is deleted.
+    pub fn held_by(&self) -> impl Iterator<Item = &str> {
+        self.drawn_on()
+            .chain(self.guessed.iter().map(String::as_str))
+    }
+
+    /// A message the assistant wrote, stamped with the time now: what it
+    /// read through earlier answers goes in `inherited` as it is kept.
     pub fn assistant(text: &str) -> Self {
         Self {
             role: Role::Assistant,
+            traced: true,
             ..Self::user(text)
         }
     }
@@ -124,19 +178,65 @@ pub struct ChatSummary {
     pub excerpt: String,
     pub created_at: i64,
     pub updated_at: i64,
+    /// Its messages could not be read to make the excerpt again while the
+    /// sensitive notes are closed (phase 20, 8b2): listed with no excerpt,
+    /// never the one kept in the vault, and the window says why. Set by
+    /// the app as it hands the list out.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unreadable: bool,
+}
+
+/// The excerpt a conversation's line shows for `messages`: its last
+/// message with words, on one line. For a list made from messages some of
+/// which were held back (phase 20, 8b2), worked out from those messages
+/// and not taken from the line kept in the vault, which may come from an
+/// answer that is held now.
+pub fn chat_excerpt(messages: &[ChatMessage]) -> String {
+    crate::workspace::chat_title_and_excerpt(messages).1
 }
 
 /// The messages of a conversation, oldest first. Values that do not read
-/// as a message (written by a newer version, say) are skipped.
+/// as a message (written by a newer version, say) are skipped. An answer
+/// kept with no record of what it read through earlier answers is given
+/// one ([`trace_untraced`]).
 pub(crate) fn chat_messages_of(doc: &NoteDoc) -> Vec<ChatMessage> {
-    doc.canvas_elements()
+    let mut messages: Vec<ChatMessage> = doc
+        .canvas_elements()
         .into_iter()
         .filter_map(|(id, json)| {
             let mut m: ChatMessage = serde_json::from_str(&json).ok()?;
             m.id = id;
             Some(m)
         })
-        .collect()
+        .collect();
+    trace_untraced(&mut messages);
+    messages
+}
+
+/// Gives each answer kept with no record of the notes it read through
+/// earlier answers ([`ChatMessage::traced`]) every note the answers before
+/// it drew on or may have read, as `guessed` (phase 20, 8b2): it may
+/// repeat any of them, so it is held while they are guarded, but it is not
+/// erased when one is deleted, since it may as well have read none. A
+/// memory kept on request is the person's own sentence, and a forgotten
+/// answer has no words left; neither is given any.
+fn trace_untraced(messages: &mut [ChatMessage]) {
+    let mut before: Vec<String> = Vec::new();
+    for m in messages.iter_mut().filter(|m| m.role == Role::Assistant) {
+        if !m.traced && m.remembered.is_none() && !m.forgotten {
+            for id in &before {
+                if !m.held_by().any(|own| own == id) {
+                    m.guessed.push(id.clone());
+                }
+            }
+            m.traced = true;
+        }
+        for id in m.held_by() {
+            if !before.iter().any(|b| b == id) {
+                before.push(id.to_owned());
+            }
+        }
+    }
 }
 
 /// The meta value that lists what the conversations still have to forget:
@@ -216,13 +316,22 @@ impl Gone {
 /// Takes the notes in `gone` out of one message. An answer drawn from any
 /// of them loses its text (it may repeat what the note said, cited or
 /// not), its citations and the titles of those notes; the other notes it
-/// drew from stay, so they can still be opened. Returns whether anything
-/// changed: a message already forgotten is left as it is.
+/// drew from stay, so they can still be opened. A note it was only
+/// guessed to have read (`guessed`) is taken off the list and the text
+/// stays. Returns whether anything changed: a message already forgotten
+/// is left as it is.
 fn forget_in_message(m: &mut ChatMessage, gone: &Gone) -> bool {
-    if !m.sources.iter().any(|s| gone.ids.contains(&s.note_id)) {
+    let drew = m.drawn_on().any(|id| gone.ids.contains(id));
+    let guessed = m.guessed.iter().any(|id| gone.ids.contains(id));
+    if !drew && !guessed {
         return false;
     }
+    m.guessed.retain(|id| !gone.ids.contains(id));
+    if !drew {
+        return true;
+    }
     m.sources.retain(|s| !gone.ids.contains(&s.note_id));
+    m.inherited.retain(|id| !gone.ids.contains(id));
     if m.role == Role::Assistant {
         m.text.clear();
         m.cited.clear();
@@ -444,6 +553,7 @@ impl Workspace {
                 excerpt: r.excerpt,
                 created_at: r.created_at,
                 updated_at: r.updated_at,
+                unreadable: false,
             })
             .collect())
     }
@@ -468,6 +578,7 @@ impl Workspace {
             excerpt: String::new(),
             created_at: note.created_at,
             updated_at: note.updated_at,
+            unreadable: false,
         })
     }
 
@@ -497,6 +608,7 @@ impl Workspace {
                     excerpt,
                     created_at: note.created_at,
                     updated_at: now_ms(),
+                    unreadable: false,
                 };
                 Ok((summary, added))
             }
@@ -689,9 +801,9 @@ impl Workspace {
     fn forget_gone_sources(&self, messages: &mut [ChatMessage]) {
         let ids: BTreeSet<String> = messages
             .iter()
-            .flat_map(|m| &m.sources)
-            .filter(|s| !self.manifest.has_note(&s.note_id))
-            .map(|s| s.note_id.clone())
+            .flat_map(ChatMessage::drawn_on)
+            .filter(|id| !self.manifest.has_note(id))
+            .map(str::to_owned)
             .collect();
         if ids.is_empty() {
             return;
@@ -1563,12 +1675,18 @@ pub(crate) mod tests {
         answer.cited = vec![1, 2];
         let mut fine = ChatMessage::assistant("Só a outra [1].");
         fine.sources = vec![source(1, &b)];
+        // Drew on `a` only through an earlier answer: it goes too.
+        let mut through = ChatMessage::assistant("Como disse antes [1].");
+        through.sources = vec![source(1, &b)];
+        through.inherited = vec![a.clone()];
         let (chat, _) = ws
             .start_chat_with(&[
                 ChatMessage::user("Pergunta"),
                 answer,
                 ChatMessage::user("Outra"),
                 fine.clone(),
+                ChatMessage::user("E então?"),
+                through,
             ])
             .unwrap();
         let msgs = ws.chat(&chat.id).unwrap();
@@ -1576,6 +1694,110 @@ pub(crate) mod tests {
         assert_eq!(msgs[1].sources, vec![source(2, &b)]);
         assert_eq!(msgs[3].text, fine.text);
         assert!(!msgs[3].forgotten);
+        assert!(msgs[5].forgotten && msgs[5].text.is_empty() && msgs[5].inherited.is_empty());
+        assert_eq!(msgs[5].sources, vec![source(1, &b)]);
+    }
+
+    /// An answer kept before v0.10.20 has no record of the notes it read
+    /// through earlier answers: read back, it is guessed to have read every
+    /// note the answers before it drew on, so marking one holds it; a
+    /// recorded empty list stays empty, and the person's own memory
+    /// sentence is given nothing.
+    #[test]
+    fn an_answer_kept_with_no_record_is_guessed_to_read_what_came_before() {
+        let (_d, mut ws) = ws();
+        let guarded = ws.create_note(None, Kind::Doc).unwrap().id;
+        let open = ws.create_note(None, Kind::Doc).unwrap().id;
+        let source = |note_id: &str| ChatSource {
+            n: 1,
+            note_id: note_id.into(),
+            title: "Título".into(),
+            seq: 0,
+        };
+        let mut first = ChatMessage::assistant("Segundo a nota [1].");
+        first.sources = vec![source(&guarded)];
+        // Kept by an older version: no record of what it read.
+        let mut old = ChatMessage::assistant("Como disse antes [1].");
+        old.sources = vec![source(&open)];
+        old.traced = false;
+        // Kept now, having read nothing earlier.
+        let mut recorded = ChatMessage::assistant("Outra coisa [1].");
+        recorded.sources = vec![source(&open)];
+        let mut memory = ChatMessage::assistant("Vou lembrar.");
+        memory.remembered = Some("Moro em Campinas".into());
+        memory.traced = false;
+        let (chat, _) = ws
+            .start_chat_with(&[
+                ChatMessage::user("Pergunta"),
+                first,
+                ChatMessage::user("E então?"),
+                old,
+                ChatMessage::user("Outra"),
+                recorded,
+                ChatMessage::user("Lembre"),
+                memory,
+            ])
+            .unwrap();
+        let msgs = ws.chat(&chat.id).unwrap();
+        assert_eq!(msgs[3].guessed, vec![guarded.clone()]);
+        assert!(
+            msgs[3].inherited.is_empty(),
+            "a guess was taken as a record"
+        );
+        assert!(msgs[3].held_by().any(|id| id == guarded));
+        assert!(msgs[3].traced);
+        assert!(msgs[5].guessed.is_empty(), "a recorded list was widened");
+        assert!(msgs[7].guessed.is_empty(), "a memory was given notes");
+    }
+
+    /// A guess holds an answer and never erases it: deleting a note an old
+    /// answer was only guessed to have read takes the note off its list and
+    /// keeps its words, while the answer that cited it loses them; an answer
+    /// that read the old one is guessed to have read the same.
+    #[test]
+    fn deleting_a_note_only_guessed_keeps_the_old_answer() {
+        let (_d, mut ws) = ws();
+        let gone = ws.create_note(None, Kind::Doc).unwrap().id;
+        let open = ws.create_note(None, Kind::Doc).unwrap().id;
+        let source = |note_id: &str| ChatSource {
+            n: 1,
+            note_id: note_id.into(),
+            title: "Título".into(),
+            seq: 0,
+        };
+        let mut first = ChatMessage::assistant("Segundo a nota [1].");
+        first.sources = vec![source(&gone)];
+        // Kept by an older version, saying the notes did not have it.
+        let mut old = ChatMessage::assistant("Não está nas suas notas.");
+        old.not_found = true;
+        old.traced = false;
+        let (chat, _) = ws
+            .start_chat_with(&[
+                ChatMessage::user("Pergunta"),
+                first,
+                ChatMessage::user("Outra"),
+                old,
+            ])
+            .unwrap();
+        // Read back, it carries the guess, and an answer that read it is
+        // guessed to have read the same.
+        let mut read = ws.chat(&chat.id).unwrap();
+        assert_eq!(read[3].guessed, vec![gone.clone()]);
+        let mut next = ChatMessage::assistant("Como antes [1].");
+        next.sources = vec![source(&open)];
+        next.guessed.clone_from(&read[3].guessed);
+        ws.add_chat_messages(&chat.id, &[ChatMessage::user("E agora?"), next])
+            .unwrap();
+        ws.trash_note(&gone).unwrap();
+        ws.purge_note(&gone).unwrap();
+        read = ws.chat(&chat.id).unwrap();
+        assert!(read[1].forgotten && read[1].text.is_empty());
+        assert!(!read[3].forgotten, "a guess erased an answer");
+        assert_eq!(read[3].text, "Não está nas suas notas.");
+        assert!(read[3].guessed.is_empty(), "{:?}", read[3].guessed);
+        assert!(!read[5].forgotten && read[5].text == "Como antes [1].");
+        assert!(read[5].guessed.is_empty(), "{:?}", read[5].guessed);
+        assert!(ws.store().meta(CHAT_FORGETS).unwrap().is_none());
     }
 
     #[test]

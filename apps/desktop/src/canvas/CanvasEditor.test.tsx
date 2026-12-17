@@ -362,6 +362,7 @@ describe("CanvasEditor", () => {
     fireEvent.click(go);
     await waitFor(() => expect(api.canvasApply).toHaveBeenCalledTimes(1));
     expect(api.boardArrange).toHaveBeenCalledWith(
+      "n1",
       [
         { kind: "ellipse", label: "Coleta" },
         { kind: "box", label: "Análise" },

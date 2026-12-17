@@ -687,10 +687,11 @@ async fn note_purge(b: B<'_>, id: String) -> CmdResult<()> {
     blocking(&b, move |b| b.purge_note(&id)).await
 }
 /// The search bar: notes found by their words, and by meaning too once the
-/// semantic model is ready.
+/// semantic model is ready; `shut` when the window shows the sensitive
+/// notes closed.
 #[tauri::command]
-async fn search(b: B<'_>, query: String) -> CmdResult<Vec<SearchHit>> {
-    blocking(&b, move |b| b.search(&query)).await
+async fn search(b: B<'_>, query: String, shut: Option<bool>) -> CmdResult<Vec<SearchHit>> {
+    blocking(&b, move |b| b.search_as(&query, shut.unwrap_or(false))).await
 }
 /// The cover templates: the app's, then the account's.
 #[tauri::command]
@@ -759,10 +760,11 @@ async fn cover_preview(
     })
     .await
 }
-/// The library's search inside the PDFs of the notes.
+/// The library's search inside the PDFs of the notes; `shut` when the
+/// window shows the sensitive notes closed.
 #[tauri::command]
-async fn pdf_search(b: B<'_>, query: String) -> CmdResult<Vec<PdfHit>> {
-    blocking(&b, move |b| b.search_pdfs(&query)).await
+async fn pdf_search(b: B<'_>, query: String, shut: Option<bool>) -> CmdResult<Vec<PdfHit>> {
+    blocking(&b, move |b| b.search_pdfs_as(&query, shut.unwrap_or(false))).await
 }
 /// Where semantic search stands: model on disk, switched on, loaded, downloading,
 /// and how many notes and PDFs are indexed.
@@ -908,10 +910,11 @@ async fn note_diagram(b: B<'_>, id: String, job: Option<u64>) -> CmdResult<ask::
     blocking(&b, move |b| b.note_diagram_as(&id, job)).await
 }
 /// Turns `request` into checked board actions (connect, align, distribute, add) on
-/// `shapes` with the local model; the window carries them out. Nothing is written to the vault.
+/// `shapes` of board `id` with the local model; the window carries them out. Nothing is written to the vault.
 #[tauri::command]
 async fn board_arrange(
     b: B<'_>,
+    id: String,
     shapes: Vec<ask::BoardShape>,
     request: String,
     job: Option<u64>,
@@ -919,7 +922,7 @@ async fn board_arrange(
     // Only the list's kinds and words come in, and only checked actions go
     // back; the board carries them out through its own history. `job` is
     // the window's tag for this one, so its stop reaches nothing else.
-    blocking(&b, move |b| b.board_arrange_as(&shapes, &request, job)).await
+    blocking(&b, move |b| b.board_arrange_as(&id, &shapes, &request, job)).await
 }
 /// Writes a draft from note `id` with one of the text tools (`summary`, `tasks`,
 /// `passage`); nothing is written until the window keeps it.
@@ -1132,15 +1135,24 @@ async fn meeting_summarize(
     })
     .await
 }
-/// The assistant's conversations, most recent first.
+/// The assistant's conversations, most recent first; read as closed when
+/// the window shows the sensitive notes closed (`shut`).
 #[tauri::command]
-async fn ask_conversations(b: B<'_>) -> CmdResult<Vec<qn_core::ChatSummary>> {
-    blocking(&b, |b| b.ask_conversations()).await
+async fn ask_conversations(b: B<'_>, shut: Option<bool>) -> CmdResult<Vec<qn_core::ChatSummary>> {
+    blocking(&b, move |b| b.ask_conversations_as(shut.unwrap_or(false))).await
 }
-/// The messages of one conversation, oldest first.
+/// The messages of one conversation, oldest first; read as closed when
+/// the window shows the sensitive notes closed (`shut`).
 #[tauri::command]
-async fn ask_conversation(b: B<'_>, id: String) -> CmdResult<Vec<qn_core::ChatMessage>> {
-    blocking(&b, move |b| b.ask_conversation(&id)).await
+async fn ask_conversation(
+    b: B<'_>,
+    id: String,
+    shut: Option<bool>,
+) -> CmdResult<Vec<qn_core::ChatMessage>> {
+    blocking(&b, move |b| {
+        b.ask_conversation_as(&id, shut.unwrap_or(false))
+    })
+    .await
 }
 /// Erases a conversation for good.
 #[tauri::command]

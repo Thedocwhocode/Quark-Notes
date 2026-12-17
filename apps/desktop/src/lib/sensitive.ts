@@ -142,12 +142,26 @@ export function useSensitiveGate(api: Api): SensitiveGate {
   );
 
   const lock = useCallback(async () => {
-    // Shown closed at once: a lock that fails in Rust closes nothing there,
-    // and the next guarded read still asks for the password.
+    // Rust closes first, the window right after: what reacts to the close
+    // (a search sent again, a conversation read again) then finds Rust
+    // closed, and gets nothing a guarded note gave. Like locking the door
+    // before turning to leave, not after. A lock that failed on its way may
+    // have closed nothing: the window then shows what Rust says (closed when
+    // it cannot say), so it never looks closed while Rust is still open,
+    // which would send a search again that gets what a guarded note gave.
+    // A newer fact (the password typed again meanwhile) is not undone by
+    // this one.
     facts.current += 1;
-    setOpen(false);
-    await api.sensitiveLock();
-  }, [api]);
+    const mine = facts.current;
+    try {
+      await api.sensitiveLock();
+    } catch (e) {
+      const now = await api.sensitiveStatus().catch(() => false);
+      if (alive.current && mine === facts.current) setOpen(now);
+      throw e;
+    }
+    if (alive.current && mine === facts.current) setOpen(false);
+  }, [api, alive]);
 
   const refused = useCallback(() => {
     facts.current += 1;

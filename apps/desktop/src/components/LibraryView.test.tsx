@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
 import { ApiContext } from "../lib/context";
+import { SensitiveOpenContext } from "../lib/sensitive";
 import type { Api } from "../lib/api";
 import type { Folder, LibraryRow, PdfHit, ReferenceView, StudyType } from "../lib/types";
 import { t } from "../i18n";
@@ -138,17 +139,17 @@ function view(
   const onClose = vi.fn();
   const api = { libraryList, pdfSearch } as unknown as Api;
   const props = { title: "Sepse", folders: FOLDERS, onOpen, onClose };
-  const v = render(
+  // The drawer of sensitive notes is open unless a test closes it.
+  const shown = (f: string | null, ver: number, drawer: boolean) => (
     <ApiContext.Provider value={api}>
-      <LibraryView {...props} folder={folder} version={version} />
-    </ApiContext.Provider>,
+      <SensitiveOpenContext.Provider value={drawer}>
+        <LibraryView {...props} folder={f} version={ver} />
+      </SensitiveOpenContext.Provider>
+    </ApiContext.Provider>
   );
-  const again = (next: { folder?: string | null; version?: number }) =>
-    v.rerender(
-      <ApiContext.Provider value={api}>
-        <LibraryView {...props} folder={next.folder === undefined ? folder : next.folder} version={next.version ?? version} />
-      </ApiContext.Provider>,
-    );
+  const v = render(shown(folder, version, true));
+  const again = (next: { folder?: string | null; version?: number; drawer?: boolean }) =>
+    v.rerender(shown(next.folder === undefined ? folder : next.folder, next.version ?? version, next.drawer ?? true));
   return { ...v, onOpen, onClose, again };
 }
 
@@ -358,7 +359,7 @@ describe("library view, inside the PDFs", () => {
     // stays out while something holds the words, and a note outside this
     // folder adds no row.
     await waitFor(() => expect(titles()).toEqual(["Biomarcadores na sepse"]));
-    expect(pdfSearch).toHaveBeenCalledWith("lactato");
+    expect(pdfSearch).toHaveBeenCalledWith("lactato", false);
     expect(screen.getByRole("status").textContent).toBe("1 de 3 artigos");
     const lines = screen.getAllByTestId("library-pdf-hit").map((el) => el.textContent);
     expect(lines).toEqual(["no PDF, p. 3o lactato caiu em seis horas"]);
@@ -370,12 +371,28 @@ describe("library view, inside the PDFs", () => {
     expect(screen.queryAllByTestId("library-pdf-hit")).toEqual([]);
   });
 
+  it("drops the PDFs' passages when the drawer closes, and asks again as closed", async () => {
+    const pdfSearch = vi.fn((_q: string, shut?: boolean) =>
+      Promise.resolve(shut ? [] : [hit("c", 3, "o [lactato] caiu em seis horas")]),
+    );
+    const { again } = view(vi.fn().mockResolvedValue(ROWS), { pdfSearch });
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    fireEvent.input(await screen.findByShadowLabelText(FILTER), { target: { value: "lactato" } });
+    await waitFor(() => expect(screen.getAllByTestId("library-pdf-hit")).toHaveLength(1));
+
+    again({ drawer: false });
+    expect(screen.queryAllByTestId("library-pdf-hit")).toEqual([]);
+    await waitFor(() => expect(pdfSearch).toHaveBeenLastCalledWith("lactato", true));
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(screen.queryAllByTestId("library-pdf-hit")).toEqual([]);
+  });
+
   it("stays exact when a reference holds the words, though a PDF means something else", async () => {
     const pdfSearch = vi.fn().mockResolvedValue([hit("c", 2, "choque refratário", true)]);
     view(vi.fn().mockResolvedValue(ROWS), { pdfSearch });
     await waitFor(() => expect(titles()).toHaveLength(3));
     fireEvent.input(await screen.findByShadowLabelText(FILTER), { target: { value: "vasopressina" } });
-    await waitFor(() => expect(pdfSearch).toHaveBeenCalledWith("vasopressina"));
+    await waitFor(() => expect(pdfSearch).toHaveBeenCalledWith("vasopressina", false));
     await act(() => new Promise((r) => setTimeout(r, 50)));
     expect(titles()).toEqual(["Vasopressina precoce no choque"]);
     expect(screen.queryAllByTestId("library-pdf-hit")).toEqual([]);
@@ -410,11 +427,11 @@ describe("library view, inside the PDFs", () => {
     await key("la");
     await key("lac");
     await waitFor(() => expect(pdfSearch).toHaveBeenCalledTimes(1));
-    expect(pdfSearch).toHaveBeenCalledWith("lac");
+    expect(pdfSearch).toHaveBeenCalledWith("lac", false);
     // The search for "lac" ends after other words were typed.
     fireEvent.input(field, { target: { value: "sepse" } });
     await act(async () => finish([hit("a", 2, "[lac]tato")]));
-    await waitFor(() => expect(pdfSearch).toHaveBeenLastCalledWith("sepse"));
+    await waitFor(() => expect(pdfSearch).toHaveBeenLastCalledWith("sepse", false));
     expect(titles()).toEqual(["Biomarcadores na sepse"]);
     expect(screen.queryAllByTestId("library-pdf-hit")).toEqual([]);
   });

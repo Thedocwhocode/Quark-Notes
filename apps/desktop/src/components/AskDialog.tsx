@@ -20,6 +20,7 @@ import { MemoryPanel } from "./MemoryPanel";
 import { CloudPanel } from "./CloudPanel";
 import { DownloadProgress, ModelFrame } from "./modelRows";
 import { usePolledStatus } from "../lib/polledStatus";
+import { useSensitiveOpen } from "../lib/sensitive";
 
 /** What a citation needs to show and open its note. */
 type Cited = Pick<AskSource, "n" | "note_id" | "title">;
@@ -35,6 +36,8 @@ export interface Turn {
   remembered?: string;
   /** Drawn from a note deleted since: the window says so where the answer was. */
   forgotten?: boolean;
+  /** Drawn from a sensitive note while those are closed: the window says so where the answer was. */
+  held?: boolean;
 }
 
 /** The turns of a kept conversation: each question with its answer. */
@@ -49,6 +52,7 @@ export function turnsOf(messages: ChatMessage[]): Turn[] {
       const turn: Turn = { question, text: m.text, sources: m.sources ?? [] };
       if (m.remembered !== undefined) turn.remembered = m.remembered;
       if (m.forgotten) turn.forgotten = true;
+      if (m.held) turn.held = true;
       out.push(turn);
       question = null;
     }
@@ -58,10 +62,11 @@ export function turnsOf(messages: ChatMessage[]): Turn[] {
 }
 
 /** What a kept turn shows where its answer goes: the memory it kept, a word that the
- * note it came from was deleted, or the answer itself. */
+ * note it came from was deleted or is sensitive and closed, or the answer itself. */
 export function answerShown(turn: Turn, t: (key: string, params?: Record<string, string>) => string): string {
   if (turn.remembered !== undefined) return t("ask:remembered", { fact: turn.remembered });
   if (turn.forgotten) return t("ask:forgotten");
+  if (turn.held) return t("ask:held");
   return turn.text;
 }
 
@@ -270,16 +275,24 @@ export function AskDialog({
   // comes back under an older number is out of date and is dropped.
   const loads = useRef(0);
   const loading = useRef<string | null>(null);
-  const nextLoad = () => {
+  const nextLoad = useCallback(() => {
     loading.current = null;
     return ++loads.current;
-  };
+  }, []);
   // The number of the question whose answer is arriving in pieces now.
   const streaming = useRef(-1);
   // Which conversation is being loaded, and which one is shown at the last
   // render: a delete reads both when it ends, not when it started.
   const shown = useRef<string | null>(null);
   shown.current = conversation;
+  // The drawer of sensitive notes as this window shows it. Every read of a
+  // conversation or of the list asks Rust for it as closed while the window
+  // shows it closed, even when Rust's drawer is open (closing it failed and
+  // its answer was lost too): what the window says is closed is never
+  // handed over by a read (phase 20, 8b2).
+  const sensitiveOpen = useSensitiveOpen();
+  const drawerForReads = useRef(sensitiveOpen);
+  drawerForReads.current = sensitiveOpen;
 
   // Loads a kept conversation into the thread. With keepLive, an answer
   // shown below that the conversation does not hold (it could not be
@@ -289,7 +302,7 @@ export function AskDialog({
     async (id: string, keepLive = false) => {
       const load = nextLoad();
       loading.current = id;
-      const messages = await api.askConversation(id);
+      const messages = await api.askConversation(id, !drawerForReads.current);
       if (load !== loads.current) return false;
       loading.current = null;
       setConversation(id);
@@ -304,7 +317,7 @@ export function AskDialog({
       }
       return true;
     },
-    [api],
+    [api, nextLoad],
   );
 
   // The list of conversations takes its own numbers: only the latest read
@@ -313,28 +326,41 @@ export function AskDialog({
   const lists = useRef(0);
   const loadConversations = useCallback(async () => {
     const read = ++lists.current;
-    const list = await api.askConversations();
+    const list = await api.askConversations(!drawerForReads.current);
     if (read !== lists.current) return null;
     setConversations(list);
     return list;
   }, [api]);
 
-  // Opening the dialog picks up the latest conversation where it stopped.
-  const resumed = useRef(false);
-  useEffect(() => {
-    if (!open) {
-      resumed.current = false;
-      nextLoad();
-      setView("ask");
-      return;
-    }
-    if (resumed.current) return;
-    resumed.current = true;
+  // Picks up the latest conversation where it stopped: on opening the
+  // dialog, and again when the drawer closes before that first read came
+  // back (its answer, read with the drawer open, is dropped). `resuming`
+  // holds the number of the resume still on its way, until the
+  // conversation itself lands, not only the list, so a close while either
+  // read is on its way knows to start over. A conversation picked or a
+  // question asked meanwhile takes over (`resuming` goes back to null), so
+  // a close then reads what the person chose, not the latest one again;
+  // and a resume that fails lets go only while it is still the one on its
+  // way, like a relay runner who hands the baton on and stops running.
+  const resuming = useRef<number | null>(null);
+  const resumes = useRef(0);
+  const resume = useCallback(() => {
     const load = nextLoad();
+    const mine = ++resumes.current;
+    resuming.current = mine;
+    const done = () => {
+      if (resuming.current === mine) resuming.current = null;
+    };
     void loadConversations()
-      .then((list) => {
+      .then(async (list) => {
         if (load !== loads.current || list === null) return;
-        if (list.length > 0) return openConversation(list[0].id);
+        if (list.length > 0) {
+          // A read dropped for a newer one leaves `resuming` to whatever
+          // replaced it (a new resume, a new conversation).
+          if (await openConversation(list[0].id)) done();
+          return;
+        }
+        done();
         // Nothing left (perhaps deleted on another device): nothing shown.
         setConversation(null);
         setHistory([]);
@@ -343,10 +369,29 @@ export function AskDialog({
         setSources([]);
         setCited(null);
       })
-      .catch((e) => setActionError(errorText(e)));
-  }, [open, loadConversations, openConversation, setActionError]);
+      .catch((e) => {
+        done();
+        setActionError(errorText(e));
+      });
+  }, [nextLoad, loadConversations, openConversation, setActionError]);
+
+  // Opening the dialog picks up the latest conversation where it stopped.
+  const resumed = useRef(false);
+  useEffect(() => {
+    if (!open) {
+      resumed.current = false;
+      resuming.current = null;
+      nextLoad();
+      setView("ask");
+      return;
+    }
+    if (resumed.current) return;
+    resumed.current = true;
+    resume();
+  }, [open, nextLoad, resume]);
 
   const newConversation = () => {
+    resuming.current = null;
     nextLoad();
     setConversation(null);
     setHistory([]);
@@ -375,6 +420,59 @@ export function AskDialog({
       setActionError(errorText(e));
     }
   };
+
+  // The drawer of sensitive notes closing takes back what it let through
+  // (phase 20, 8b2): a running question stops, its pieces are dropped, and
+  // the conversation and the list are read again from Rust, which now holds
+  // every answer drawn from a guarded note. The dialog stays mounted while
+  // hidden, so this runs on every close: what it keeps is cleared then too,
+  // and only the reads wait for the dialog to be open (opening it reads
+  // everything again anyway).
+  const drawerWas = useRef(sensitiveOpen);
+  useEffect(() => {
+    const shut = drawerWas.current && !sensitiveOpen;
+    drawerWas.current = sensitiveOpen;
+    if (!shut) return;
+    if (asking) void api.askCancel().catch(() => undefined);
+    // What the guarded notes gave goes off the screen at once, before the
+    // reads below come back: like turning a page face down, not waiting
+    // for the next one to cover it. Every read still on its way, of a
+    // conversation or of the list, was made with the drawer open and is
+    // dropped when it lands. The thread, the answer arriving, its sources
+    // and each conversation's last line are read again held. The
+    // conversation read again is the one the person last chose, even when
+    // its read was still on its way: a slow read does not take the pick
+    // back to the conversation shown before it, and, once it lands, it is
+    // shown as the pick would have shown it.
+    const picked = loading.current;
+    const chosen = picked ?? shown.current;
+    nextLoad();
+    lists.current++;
+    clearLive();
+    setHistory([]);
+    setConversations((cs) => cs?.map((c) => ({ ...c, excerpt: "" })) ?? null);
+    if (!open) return;
+    if (resuming.current !== null) {
+      resume();
+      return;
+    }
+    const fail = (e: unknown) => setActionError(errorText(e));
+    if (chosen)
+      void openConversation(chosen)
+        .then((opened) => opened && picked && setView("ask"))
+        .catch(fail);
+    void loadConversations().catch(fail);
+  }, [
+    api,
+    sensitiveOpen,
+    open,
+    asking,
+    nextLoad,
+    resume,
+    openConversation,
+    loadConversations,
+    setActionError,
+  ]);
 
   // Warm the model up while the question is typed.
   const prepared = useRef(false);
@@ -415,6 +513,9 @@ export function AskDialog({
     }
     setLiveUnsaved(false);
     setLiveRemembered(false);
+    // Asked here, in the conversation shown: a resume still on its way
+    // no longer decides what a close of the drawer reads again.
+    resuming.current = null;
     const load = nextLoad();
     streaming.current = load;
     setQuestion("");
@@ -562,12 +663,14 @@ export function AskDialog({
                         key={c.id}
                         selected={c.id === conversation}
                         onClick={() => {
+                          // The person's pick takes over from a resume.
+                          resuming.current = null;
                           void openConversation(c.id)
                             .then((opened) => opened && setView("ask"))
                             .catch((e) => setActionError(errorText(e)));
                         }}
                         headline={c.title || t("ask:untitled_conversation")}
-                        supporting={c.excerpt}
+                        supporting={c.unreadable ? t("ask:conversation_unreadable") : c.excerpt}
                         end={
                           <IconButton
                             icon="delete"
