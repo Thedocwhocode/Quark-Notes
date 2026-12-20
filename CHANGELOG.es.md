@@ -11,6 +11,16 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.10.22: notas sensibles en los manuscritos
+
+- **El manuscrito respeta el cajón.** Con las notas sensibles cerradas, un capítulo que es una nota sensible sigue en el índice del manuscrito, por su título y con un candado, pero sin sus palabras, y el total de palabras no las cuenta. Al cerrar el cajón, el capítulo se cierra al instante.
+- **Exportar el manuscrito pregunta antes.** El archivo .md, el PDF y el Word de la tesis salen sin los capítulos sensibles y sin las referencias que solo existen en notas sensibles, y la app dice cuántos quedaron fuera. "Incluirlas de todos modos" exporta otra vez con ellos y pide la contraseña ahí mismo si el cajón está cerrado.
+- **Una versión lleva la marca.** Guardar una versión copia el texto de todos los capítulos dentro del manuscrito. Si uno es sensible, guardar la versión pide el cajón abierto, y el manuscrito pasa a ser sensible también, como la fotocopia de una historia clínica que va al mismo cajón que el original.
+- **Comparar sigue al cajón.** Con el cajón cerrado, "Comparar" con el texto de ahora deja fuera los capítulos sensibles, y la comparación hecha con el cajón abierto desaparece de la pantalla en cuanto se cierra.
+- **Cerrar el cajón lo cierra todo hasta la nueva lectura.** Una pantalla leída con el cajón abierto (manuscrito, matriz o cribado) no sabe de una marca puesta mientras estaba abierta. Al cerrar el cajón, oculta todos los capítulos, filas o registros por un instante, hasta que la bóveda responde de nuevo; si esa respuesta falla, todo queda oculto.
+
+Todavía no: el sitio exportado (próxima versión), tableros, tareas sacadas de una nota sensible y el compartir (la siguiente). También queda para la siguiente lo que se copió antes de la marca: una versión guardada antes de marcar el capítulo, o antes de esta versión de la app, no le dio la marca al manuscrito, y su texto todavía aparece en la búsqueda con el cajón cerrado. Exportar esa versión o compararla ya espera el cajón: una versión guarda el texto que tenían sus capítulos, así que basta con que uno de ellos sea sensible ahora, incluso uno quitado del manuscrito después.
+
 ### v0.10.21: notas sensibles en la biblioteca de referencias
 
 - **La biblioteca de referencias respeta el cajón.** Con las notas sensibles cerradas, el artículo de una nota sensible aparece en la biblioteca solo con el título de la nota, con un candado, sin autores, revista, año ni DOI. Como el lomo de una carpeta en la estantería: se ve que está ahí, pero no lo que tiene dentro.

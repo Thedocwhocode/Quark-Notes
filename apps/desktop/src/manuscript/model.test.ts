@@ -14,6 +14,7 @@ const section = (id: string, words: number, extra: Partial<ManuscriptSection> = 
   words,
   state: "ready",
   part: "texto",
+  guarded: false,
   ...extra,
 });
 const view = (): ManuscriptView => ({

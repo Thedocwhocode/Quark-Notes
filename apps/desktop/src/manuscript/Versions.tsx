@@ -13,12 +13,13 @@ import { Alert, Button, IconButton, Tooltip } from "../ui";
 import { useT } from "../i18n";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
+import { isSensitiveLocked } from "../lib/sensitive";
 import { newId } from "../lib/newId";
 import type { ManuscriptOp, ManuscriptVersion, NoteSummary } from "../lib/types";
 import { ConfirmDialog } from "../components/NameDialog";
 import { ExportNotice, exportStored, type ExportResult } from "../components/ExportNotice";
 import { NamingDialog } from "./Dialogs";
-import { CompareDialog, NOW, type Sides } from "./Compare";
+import { CompareDialog, NOW, versionErrorText, type Sides } from "./Compare";
 import { MAX_VERSIONS, MAX_VERSION_NAME } from "./model";
 
 /** The versions panel of manuscript `noteId`. `stored` stores every change
@@ -71,7 +72,9 @@ export function Versions({
       onSummary(r.summary);
       setSkipped(r.skipped);
     } catch (e) {
-      return errorText(e);
+      // A sensitive chapter's text would go into the version (phase 20,
+      // 8b2b): said plainly, since the drawer is what is missing.
+      return isSensitiveLocked(e) ? t("manuscript:version_sensitive") : errorText(e);
     }
     await reload();
     return null;
@@ -85,7 +88,14 @@ export function Versions({
       await exportStored(
         async () => true,
         "",
-        async () => (await api.manuscriptSave(noteId, v.id)).path,
+        async () => {
+          try {
+            return (await api.manuscriptSave(noteId, v.id)).path;
+          } catch (e) {
+            // Said plainly when the drawer is what is missing.
+            throw new Error(versionErrorText(e, t));
+          }
+        },
       ),
     );
   };

@@ -38,7 +38,19 @@ function totalWords(sections: ManuscriptSection[]): number {
 
 /** A section for note `note` before the vault has read the note. */
 function newSection(id: string, note: string, depth: number): ManuscriptSection {
-  return { id, note, depth, goal: 0, title: "", words: 0, state: "ready", part: "texto" };
+  return { id, note, depth, goal: 0, title: "", words: 0, state: "ready", part: "texto", guarded: false };
+}
+
+/** The manuscript as a closed drawer shows it (phase 20, 8b2b): each
+ * sensitive section keeps its place and its note's title but none of its
+ * words, and reads as held. For the moment between the drawer closing and
+ * the vault's own answer for a closed drawer. `all`: every section is
+ * held, for a view read open, which may miss a mark made since. */
+export function heldManuscript(v: ManuscriptView, all = false): ManuscriptView {
+  const hold = (s: ManuscriptSection) => (all || s.guarded) && s.state === "ready";
+  if (!v.sections.some(hold)) return v;
+  const sections = v.sections.map((s): ManuscriptSection => (hold(s) ? { ...s, words: 0, state: "held" } : s));
+  return { ...v, sections, words: totalWords(sections) };
 }
 
 /** The manuscript after one change, as the vault will keep it. */

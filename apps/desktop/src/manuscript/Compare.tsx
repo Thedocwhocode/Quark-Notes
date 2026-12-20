@@ -13,6 +13,7 @@ import { Alert, Button, Dialog, Select } from "../ui";
 import { useT } from "../i18n";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
+import { isSensitiveLocked, useSensitiveOpen } from "../lib/sensitive";
 import type { CompareParagraph, Comparison, ManuscriptVersion } from "../lib/types";
 import { compareRows } from "./model";
 
@@ -20,6 +21,13 @@ import { compareRows } from "./model";
  * the manuscript puts together now. Version ids are 12 lowercase letters
  * and digits, so this one can never be taken for one. */
 export const NOW = "@now";
+
+/** Why a saved version could not be read, in words: a version keeps the
+ * text its chapters had, so it waits for the drawer while one of them is
+ * sensitive now (phase 20, 8b2b), and the person is told so plainly. */
+export function versionErrorText(e: unknown, t: (key: string) => string): string {
+  return isSensitiveLocked(e) ? t("manuscript:version_locked") : errorText(e);
+}
 
 /** The two sides compared: version ids, or `NOW`. */
 export interface Sides {
@@ -49,7 +57,13 @@ export function CompareDialog({
 }) {
   const api = useApi();
   const { t, locale } = useT();
-  const [result, setResult] = useState<Comparison | null>(null);
+  // The comparison and whether the drawer was open when it was asked for:
+  // the text now leaves the sensitive chapters out while the drawer is
+  // closed (phase 20, 8b2b), so one asked open goes from the screen the
+  // moment it closes, and the comparison is asked again.
+  const drawer = useSensitiveOpen();
+  const [compared, setResult] = useState<{ result: Comparison; open: boolean } | null>(null);
+  const result = compared && compared.open === drawer ? compared.result : null;
   const [failed, setFailed] = useState<string | null>(null);
   // The comparison asked for last: an earlier answer that lands after a
   // later pick is dropped, so the screen always shows the sides picked.
@@ -68,16 +82,16 @@ export function CompareDialog({
           if (asked.current === mine) setFailed(blocked);
           return;
         }
-        const r = await api.manuscriptCompare(noteId, before === NOW ? null : before, after === NOW ? null : after);
-        if (asked.current === mine) setResult(r);
+        const r = await api.manuscriptCompare(noteId, before === NOW ? null : before, after === NOW ? null : after, !drawer);
+        if (asked.current === mine) setResult({ result: r, open: drawer });
       } catch (e) {
-        if (asked.current === mine) setFailed(errorText(e));
+        if (asked.current === mine) setFailed(versionErrorText(e, t));
       }
     })();
     // `stored` changes identity between renders; the comparison
-    // depends only on the note and the two sides.
+    // depends only on the note, the two sides and the drawer.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, noteId, before, after]);
+  }, [api, noteId, before, after, drawer]);
 
   if (!sides) return <Dialog open={false} />;
   const options = [

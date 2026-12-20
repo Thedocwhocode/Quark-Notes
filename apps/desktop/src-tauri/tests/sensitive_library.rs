@@ -9,7 +9,7 @@ mod common;
 
 use std::path::Path;
 
-use common::{PW, backend, finder};
+use common::{PW, backend, finder, only_file};
 use quark_notes_desktop::backend::Backend;
 
 /// Two articles in CSL-JSON: Lima's is the one each test marks.
@@ -94,16 +94,6 @@ fn screening_labels() -> qn_core::ScreeningLabels {
         "pending",
         "yes",
     ])
-}
-
-/// The text of the one file in `dir`.
-fn only_file(dir: &Path) -> String {
-    let files: Vec<_> = std::fs::read_dir(dir)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .collect();
-    assert_eq!(files.len(), 1, "{files:?}");
-    std::fs::read_to_string(&files[0]).unwrap()
 }
 
 #[test]

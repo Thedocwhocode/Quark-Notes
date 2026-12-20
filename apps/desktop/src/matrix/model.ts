@@ -149,13 +149,15 @@ export function addRows(v: MatrixView, notes: string[], newId: () => string): Ma
  * sensitive article keeps its place but none of its record or cells, and
  * reads as held. For the moment between the drawer closing and the vault's
  * own answer for a closed drawer, which then names the row by its note's
- * title: what the screen showed of the record goes at once. */
-export function heldView(v: MatrixView): MatrixView {
-  if (!v.rows.some((r) => r.article.guarded && !r.article.held)) return v;
+ * title: what the screen showed of the record goes at once. `all`: every
+ * row is held, for a view read open, which may miss a mark made since. */
+export function heldView(v: MatrixView, all = false): MatrixView {
+  const hold = (r: MatrixView["rows"][number]) => (all || r.article.guarded) && !r.article.held;
+  if (!v.rows.some(hold)) return v;
   return {
     ...v,
     rows: v.rows.map((r) =>
-      r.article.guarded && !r.article.held
+      hold(r)
         ? { ...r, cells: {}, article: { ...r.article, title: "", key: "", year: null, doi: "", held: true } }
         : r,
     ),

@@ -2784,11 +2784,22 @@ for publicada, e fica registrado aqui desde já.
    Ao exportar referências e matriz, o que vem de nota protegida fica de fora; na
    triagem, a linha fica com o título da nota, as buscas e as decisões, sem os dados
    do artigo; o app diz quantos; "Incluir mesmo assim" exporta de
-   novo com eles, pedindo a senha no lugar se a gaveta estiver fechada. Falta:
-   manuscritos e o site exportado (segunda parte), quadros, tarefas tiradas da nota e
-   o compartilhamento (terceira parte), e, na terceira parte também, o texto de busca
+   novo com eles, pedindo a senha no lugar se a gaveta estiver fechada. *Metade b,
+   segunda parte, manuscritos feitos na v0.10.22:* com a gaveta fechada, um capítulo
+   protegido fica no sumário pelo título, sem as palavras (o total também as deixa
+   fora); o .md, o PDF e o Word da tese deixam fora os capítulos protegidos e as obras
+   que só notas protegidas têm na lista de referências, dizem quantos e oferecem
+   "Incluir mesmo assim"; guardar uma versão com um capítulo protegido pede a gaveta e
+   dá ao manuscrito a marca dele, porque a versão copia o texto; comparar com o texto de
+   agora deixa os protegidos fora enquanto a gaveta está fechada. Falta: o site
+   exportado (segunda parte, a seguir), quadros, tarefas tiradas da nota e o
+   compartilhamento (terceira parte), e, na terceira parte também, o texto de busca
    do que deriva de uma nota marcada depois de pronto (a matriz preenchida antes de o
-   artigo ser marcado, o quadro com o diagrama dela), que hoje ainda é indexado.
+   artigo ser marcado, o quadro com o diagrama dela, a versão de manuscrito guardada
+   antes de o capítulo ser marcado), que hoje ainda é indexado. Exportar ou comparar
+   uma versão já espera a gaveta quando uma nota que é ou foi capítulo do manuscrito é
+   protegida agora. Uma tela lida com a gaveta aberta (manuscrito, matriz, triagem)
+   esconde tudo ao fechar a gaveta, até o cofre responder fechado.
 9. **Documento de conformidade** (`docs/CONFORMIDADE.md`): uma tabela que liga cada
    controle do código ao item de cada norma e à evidência que o prova (teste, log de CI,
    configuração), mais a lista do que só um auditor externo pode fazer.

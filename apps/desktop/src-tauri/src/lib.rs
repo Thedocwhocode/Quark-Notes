@@ -1677,10 +1677,19 @@ async fn screening_save_csv(
     })
     .await
 }
-/// Manuscript `id` as the editor shows it (phase 17, deliverable 1).
+/// Manuscript `id` as the editor shows it (phase 17, deliverable 1); `shut`
+/// when the window shows the drawer closed, so a sensitive section comes by
+/// its title alone (phase 20, 8b2b).
 #[tauri::command]
-async fn manuscript_read(b: B<'_>, id: String) -> CmdResult<qn_core::ManuscriptView> {
-    blocking(&b, move |b| b.manuscript_read(&id)).await
+async fn manuscript_read(
+    b: B<'_>,
+    id: String,
+    shut: Option<bool>,
+) -> CmdResult<qn_core::ManuscriptView> {
+    blocking(&b, move |b| {
+        b.manuscript_read_as(&id, shut.unwrap_or(false))
+    })
+    .await
 }
 /// Saves the editor's changes to manuscript `id`, in order, as one change, and tells
 /// sync to push.
@@ -1710,43 +1719,59 @@ async fn manuscript_add_chapter(
 }
 /// Saves manuscript `id` as a Markdown file in the Downloads folder, under a name
 /// not taken there: put together now, or the text of version `version`; says where
-/// and how many sections were left out.
+/// and how many sections were left out. `guarded`: the person's yes to the
+/// sensitive sections (phase 20, 8b2b).
 #[tauri::command]
 async fn manuscript_save(
     app: tauri::AppHandle,
     b: B<'_>,
     id: String,
     version: Option<String>,
+    guarded: Option<bool>,
 ) -> CmdResult<backend::ManuscriptSaved> {
     let dir = downloads(&app)?;
     blocking(&b, move |b| {
-        b.manuscript_save(&dir, &id, version.as_deref())
+        b.manuscript_save(&dir, &id, version.as_deref(), guarded.unwrap_or(false))
     })
     .await
 }
 /// Saves manuscript `id` as a thesis PDF laid out by the ABNT rules (phase 17,
 /// deliverable 2) in the Downloads folder, under a name not taken there; says
-/// where and what it left out.
+/// where and what it left out. `guarded`: the person's yes to the sensitive
+/// sections and works (phase 20, 8b2b).
 #[tauri::command]
 async fn manuscript_pdf(
     app: tauri::AppHandle,
     b: B<'_>,
     id: String,
+    guarded: Option<bool>,
 ) -> CmdResult<backend::ThesisSaved> {
-    let dir = downloads(&app)?;
-    blocking(&b, move |b| b.manuscript_pdf(&dir, &id)).await
+    thesis_file(app, b, id, guarded, Backend::manuscript_pdf).await
 }
 /// Saves manuscript `id` as a Word document laid out by the ABNT rules (phase
 /// 17, deliverable 3) in the Downloads folder, under a name not taken there;
-/// says where and what it left out.
+/// says where and what it left out. `guarded` as for the PDF.
 #[tauri::command]
 async fn manuscript_docx(
     app: tauri::AppHandle,
     b: B<'_>,
     id: String,
+    guarded: Option<bool>,
+) -> CmdResult<backend::ThesisSaved> {
+    thesis_file(app, b, id, guarded, Backend::manuscript_docx).await
+}
+/// A thesis file of manuscript `id` written by `make` (the PDF or the Word
+/// document) into the Downloads folder; `guarded`: the person's yes to the
+/// sensitive sections and works (phase 20, 8b2b).
+async fn thesis_file(
+    app: tauri::AppHandle,
+    b: B<'_>,
+    id: String,
+    guarded: Option<bool>,
+    make: fn(&Backend, &std::path::Path, &str, bool) -> CmdResult<backend::ThesisSaved>,
 ) -> CmdResult<backend::ThesisSaved> {
     let dir = downloads(&app)?;
-    blocking(&b, move |b| b.manuscript_docx(&dir, &id)).await
+    blocking(&b, move |b| make(b, &dir, &id, guarded.unwrap_or(false))).await
 }
 /// Keeps the text manuscript `id` puts together now as version `version` named
 /// `name` (phase 17, deliverable 1b), and tells sync to push.
@@ -1760,16 +1785,23 @@ async fn manuscript_save_version(
     blocking(&b, move |b| b.manuscript_save_version(&id, &version, &name)).await
 }
 /// Two texts of manuscript `id` compared by paragraph and by word: version
-/// `before` with version `after`, either absent for the text now.
+/// `before` with version `after`, either absent for the text now, which
+/// leaves the sensitive sections out when `shut` (phase 20, 8b2b).
 #[tauri::command]
 async fn manuscript_compare(
     b: B<'_>,
     id: String,
     before: Option<String>,
     after: Option<String>,
+    shut: Option<bool>,
 ) -> CmdResult<qn_core::Comparison> {
     blocking(&b, move |b| {
-        b.manuscript_compare(&id, before.as_deref(), after.as_deref())
+        b.manuscript_compare(
+            &id,
+            before.as_deref(),
+            after.as_deref(),
+            shut.unwrap_or(false),
+        )
     })
     .await
 }

@@ -650,7 +650,7 @@ export const api = {
   screeningSaveCsv: (id: string, labels: ScreeningLabels, guarded = false) =>
     invoke<SavedExport>("screening_save_csv", { id, labels, guarded }),
   /** Manuscript `id` as the editor shows it (phase 17): sections in order with their words. */
-  manuscriptRead: (id: string) => invoke<ManuscriptView>("manuscript_read", { id }),
+  manuscriptRead: (id: string, shut?: boolean) => invoke<ManuscriptView>("manuscript_read", { id, shut: shut ?? false }),
   /** Saves `ops` on manuscript `id` in order, as one change; a refused op saves none. */
   manuscriptApply: (id: string, ops: ManuscriptOp[]) => invoke<NoteSummary>("manuscript_apply", { id, ops }),
   /** Writes a new chapter titled `title` (a text note in the manuscript's
@@ -660,23 +660,23 @@ export const api = {
     invoke<NoteSummary>("manuscript_add_chapter", { id, section, title, depth }),
   /** Saves manuscript `id` as Markdown in the Downloads folder: put
    * together now or, with `version`, the text that version keeps. */
-  manuscriptSave: (id: string, version?: string) =>
-    invoke<ManuscriptSaved>("manuscript_save", { id, version: version ?? null }),
+  manuscriptSave: (id: string, version?: string, guarded?: boolean) =>
+    invoke<ManuscriptSaved>("manuscript_save", { id, version: version ?? null, guarded: guarded ?? false }),
   /** Saves manuscript `id` as a thesis PDF laid out by the ABNT rules in the
    * Downloads folder (phase 17, deliverable 2); says where and what it left out. */
-  manuscriptPdf: (id: string) => invoke<ThesisSaved>("manuscript_pdf", { id }),
+  manuscriptPdf: (id: string, guarded?: boolean) => invoke<ThesisSaved>("manuscript_pdf", { id, guarded: guarded ?? false }),
   /** Saves manuscript `id` as a Word document laid out by the ABNT rules in
    * the Downloads folder (phase 17, deliverable 3); says where and what it
    * left out. */
-  manuscriptDocx: (id: string) => invoke<ThesisSaved>("manuscript_docx", { id }),
+  manuscriptDocx: (id: string, guarded?: boolean) => invoke<ThesisSaved>("manuscript_docx", { id, guarded: guarded ?? false }),
   /** Keeps the text manuscript `id` puts together now as version `version`
    * named `name` (phase 17, deliverable 1b). */
   manuscriptSaveVersion: (id: string, version: string, name: string) =>
     invoke<VersionSaved>("manuscript_save_version", { id, version, name }),
   /** Manuscript `id`'s version `before` compared with version `after`, by
    * paragraph and by word; `null` stands for the text now. */
-  manuscriptCompare: (id: string, before: string | null, after: string | null) =>
-    invoke<Comparison>("manuscript_compare", { id, before, after }),
+  manuscriptCompare: (id: string, before: string | null, after: string | null, shut?: boolean) =>
+    invoke<Comparison>("manuscript_compare", { id, before, after, shut: shut ?? false }),
   /** Code note `id`: its name, language and code (phase 11). */
   codeRead: (id: string) => invoke<CodeView>("code_read", { id }),
   /** Saves `ops` on code note `id`'s name and language in order, as one

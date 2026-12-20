@@ -371,7 +371,9 @@ export interface ScreeningLabels {
 /** How a manuscript section's note stands (phase 17): readable, in the
  * trash, gone from this device, or not a text note. Only a ready section
  * goes into the export. */
-type SectionState = "ready" | "trashed" | "missing" | "notText";
+/** "held": a sensitive note read while the drawer is closed (phase 20,
+ * 8b2b), named by its title alone. */
+type SectionState = "ready" | "trashed" | "missing" | "notText" | "held";
 
 /** One section of a manuscript: the text note it is, its level (1 is a
  * chapter, up to 3), its word goal (0: none) and, read from the note, its
@@ -386,6 +388,9 @@ export interface ManuscriptSection {
   state: SectionState;
   /** The part it plays in the thesis PDF (phase 17, deliverable 2). */
   part: ThesisPart;
+  /** Its note is sensitive (phase 20, 8b2b): held the moment the drawer
+   * closes, before the vault answers for the closed drawer. */
+  guarded: boolean;
 }
 
 /** The part a section plays in the thesis PDF, in the order the parts are
@@ -439,6 +444,10 @@ export interface ThesisDetails {
 export interface ThesisSaved {
   path: string;
   skipped: number;
+  /** Sensitive sections left out, and keys only a sensitive note's work
+   * has (phase 20, 8b2b): the person has not said yes to them. */
+  leftOut: number;
+  leftOutKeys: string[];
   imagesLeftOut: number;
   unknownKeys: string[];
   sharedKeys: string[];
@@ -526,6 +535,8 @@ export interface Comparison {
 export interface ManuscriptSaved {
   path: string;
   skipped: number;
+  /** Sensitive sections left out (phase 20, 8b2b). */
+  leftOut: number;
 }
 
 /** One node of a mind map; `parent` is null only for the central idea. */

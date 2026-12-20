@@ -989,7 +989,7 @@ pub(crate) mod tests {
         let (_d, mut w) = ws();
         let target = note(&mut w, "# Método\n");
         let section = note(&mut w, &format!("# Introdução\nComo em [[qn:{target}]]."));
-        let (_, _, text) = w.section_note(&section);
+        let (_, _, text) = w.section_note_as(&section, false);
         assert_eq!(text.unwrap(), "# Introdução\nComo em Método.");
     }
 
@@ -1004,7 +1004,7 @@ pub(crate) mod tests {
             &mut w,
             &format!("# Seção\nComo em {link}, escrito `{link}`.\n```\n{link}\n```\n"),
         );
-        let (_, _, text) = w.section_note(&section);
+        let (_, _, text) = w.section_note_as(&section, false);
         assert_eq!(
             text.unwrap(),
             format!(

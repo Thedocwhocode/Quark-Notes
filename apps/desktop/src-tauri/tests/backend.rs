@@ -914,7 +914,7 @@ fn a_manuscript_reads_writes_chapters_and_saves_in_the_shape_the_window_reads() 
 
     let out = tmp.path().join("saida");
     std::fs::create_dir(&out).unwrap();
-    let saved = b.manuscript_save(&out, &n.id, None).unwrap();
+    let saved = b.manuscript_save(&out, &n.id, None, false).unwrap();
     assert!(saved.path.ends_with("Tese.md"), "{}", saved.path);
     assert_eq!(saved.skipped, 0);
     assert_eq!(
@@ -923,7 +923,7 @@ fn a_manuscript_reads_writes_chapters_and_saves_in_the_shape_the_window_reads() 
     );
     // A chapter in the trash is left out and counted; the file is new.
     b.trash_note(&first.id).unwrap();
-    let again = b.manuscript_save(&out, &n.id, None).unwrap();
+    let again = b.manuscript_save(&out, &n.id, None, false).unwrap();
     assert_ne!(again.path, saved.path);
     assert_eq!(again.skipped, 1);
     let shape = serde_json::to_value(b.manuscript_read(&n.id).unwrap()).unwrap();
@@ -965,7 +965,7 @@ fn a_manuscript_goes_out_as_an_abnt_pdf_saying_what_it_left_out() {
 
     let out = tmp.path().join("saida");
     std::fs::create_dir(&out).unwrap();
-    let saved = serde_json::to_value(b.manuscript_pdf(&out, &n.id).unwrap()).unwrap();
+    let saved = serde_json::to_value(b.manuscript_pdf(&out, &n.id, false).unwrap()).unwrap();
     let path = saved["path"].as_str().unwrap();
     assert!(path.ends_with(".pdf"), "{path}");
     assert!(std::fs::read(path).unwrap().starts_with(b"%PDF-"));
@@ -980,7 +980,7 @@ fn a_manuscript_goes_out_as_an_abnt_pdf_saying_what_it_left_out() {
 
     // The same manuscript as a Word document: the same notices, and the
     // parts inside a zip Word reads.
-    let docx = serde_json::to_value(b.manuscript_docx(&out, &n.id).unwrap()).unwrap();
+    let docx = serde_json::to_value(b.manuscript_docx(&out, &n.id, false).unwrap()).unwrap();
     let path = docx["path"].as_str().unwrap();
     assert!(path.ends_with("Tese do sono.docx"), "{path}");
     let files = qn_ooxml::read_stored(&std::fs::read(path).unwrap()).unwrap();
@@ -1009,7 +1009,7 @@ fn a_manuscript_goes_out_as_an_abnt_pdf_saying_what_it_left_out() {
     );
     // A chapter in the trash is left out and counted.
     b.trash_note(&appendix.id).unwrap();
-    let again = serde_json::to_value(b.manuscript_pdf(&out, &n.id).unwrap()).unwrap();
+    let again = serde_json::to_value(b.manuscript_pdf(&out, &n.id, false).unwrap()).unwrap();
     assert_eq!(again["skipped"], 1);
 }
 
@@ -1037,7 +1037,11 @@ fn a_manuscript_version_is_kept_compared_and_saved_in_the_shape_the_window_reads
         "# Sono\n\nO sono fragmentado piora a memória.\n",
     )
     .unwrap();
-    let cmp = serde_json::to_value(b.manuscript_compare(&n.id, Some("v1"), None).unwrap()).unwrap();
+    let cmp = serde_json::to_value(
+        b.manuscript_compare(&n.id, Some("v1"), None, false)
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(
         (cmp["addedWords"].as_u64(), cmp["removedWords"].as_u64()),
         (Some(1), Some(1))
@@ -1054,7 +1058,7 @@ fn a_manuscript_version_is_kept_compared_and_saved_in_the_shape_the_window_reads
 
     let out = tmp.path().join("saida");
     std::fs::create_dir(&out).unwrap();
-    let saved = b.manuscript_save(&out, &n.id, Some("v1")).unwrap();
+    let saved = b.manuscript_save(&out, &n.id, Some("v1"), false).unwrap();
     assert!(saved.path.ends_with("Orientador.md"), "{}", saved.path);
     assert_eq!(
         std::fs::read_to_string(&saved.path).unwrap(),

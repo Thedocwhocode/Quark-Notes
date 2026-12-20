@@ -310,7 +310,7 @@ describe("a manuscript open while one of its chapters is trashed", () => {
         title: "Tese",
         goal: 0,
         words: 3,
-        sections: [{ ...section, state: listed.includes(chapter) ? "ready" : "trashed", part: "texto" }],
+        sections: [{ ...section, state: listed.includes(chapter) ? "ready" : "trashed", part: "texto", guarded: false }],
         versions: [],
         thesis: NO_THESIS,
       }),

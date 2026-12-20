@@ -10,7 +10,7 @@
 // stored, renamed, deleted after a confirmation, exported, and compared
 // with the text now, the unchanged paragraphs folded.
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen, within } from "shadow-dom-testing-library";
 import { ManuscriptEditor } from "./ManuscriptEditor";
 import { NO_THESIS } from "./model";
@@ -18,6 +18,7 @@ import { pickSelect } from "../test/select";
 import { fakeApi } from "../test/app";
 import { findDialog } from "../test/dialog";
 import { ApiContext } from "../lib/context";
+import { SensitiveOpenContext } from "../lib/sensitive";
 import type { Api } from "../lib/api";
 import type { Comparison, ManuscriptOp, ManuscriptView, NoteSummary, ThesisSaved } from "../lib/types";
 import { noteSaves } from "../lib/noteSaves";
@@ -29,9 +30,9 @@ const THESIS: ManuscriptView = {
   goal: 1000,
   words: 250,
   sections: [
-    { id: "s1", note: "n1", depth: 1, goal: 400, title: "Introdução", words: 200, state: "ready", part: "texto" },
-    { id: "s2", note: "n2", depth: 2, goal: 0, title: "Objetivos", words: 50, state: "ready", part: "texto" },
-    { id: "s3", note: "n3", depth: 1, goal: 0, title: "Métodos", words: 90, state: "trashed", part: "texto" },
+    { id: "s1", note: "n1", depth: 1, goal: 400, title: "Introdução", words: 200, state: "ready", part: "texto", guarded: false },
+    { id: "s2", note: "n2", depth: 2, goal: 0, title: "Objetivos", words: 50, state: "ready", part: "texto", guarded: false },
+    { id: "s3", note: "n3", depth: 1, goal: 0, title: "Métodos", words: 90, state: "trashed", part: "texto", guarded: false },
   ],
   versions: [],
   thesis: NO_THESIS,
@@ -268,12 +269,12 @@ describe("manuscript note editor", () => {
   });
 
   it("exports the chapters and says which were left out", async () => {
-    const manuscriptSave = vi.fn(() => Promise.resolve({ path: "/home/ana/Downloads/Tese do sono.md", skipped: 1 }));
+    const manuscriptSave = vi.fn(() => Promise.resolve({ path: "/home/ana/Downloads/Tese do sono.md", skipped: 1, leftOut: 0 }));
     show({ manuscriptSave });
     await press("Exportar .md");
     expect(await screen.findByShadowText("Salvo em /home/ana/Downloads/Tese do sono.md")).toBeTruthy();
     expect(screen.getByShadowText(/1 seção ficou de fora do arquivo/)).toBeTruthy();
-    expect(manuscriptSave).toHaveBeenCalledWith("m1");
+    expect(manuscriptSave).toHaveBeenCalledWith("m1", undefined, false);
   });
 
   it("fills in the thesis details, keeping lists and lines as the vault takes them", async () => {
@@ -327,6 +328,8 @@ describe("manuscript note editor", () => {
       Promise.resolve({
         path: "/home/ana/Downloads/Tese do sono.pdf",
         skipped: 1,
+        leftOut: 0,
+        leftOutKeys: [],
         imagesLeftOut: 2,
         unknownKeys: ["silva2020"],
         sharedKeys: [],
@@ -336,11 +339,11 @@ describe("manuscript note editor", () => {
         equationsAsText: 0,
       }),
     );
-    const manuscriptSave = vi.fn(() => Promise.resolve({ path: "/tmp/Tese.md", skipped: 0 }));
+    const manuscriptSave = vi.fn(() => Promise.resolve({ path: "/tmp/Tese.md", skipped: 0, leftOut: 0 }));
     show({ manuscriptPdf, manuscriptSave });
     await press("Exportar PDF");
     expect(await screen.findByShadowText("Salvo em /home/ana/Downloads/Tese do sono.pdf")).toBeTruthy();
-    expect(manuscriptPdf).toHaveBeenCalledWith("m1");
+    expect(manuscriptPdf).toHaveBeenCalledWith("m1", false);
     expect(screen.getByShadowText(/1 seção ficou de fora do arquivo/)).toBeTruthy();
     expect(screen.getByShadowText(/2 imagens ficaram de fora do PDF/)).toBeTruthy();
     expect(screen.getByShadowText(/não estão na sua biblioteca e saíram como estão escritas: silva2020/)).toBeTruthy();
@@ -359,6 +362,8 @@ describe("manuscript note editor", () => {
       Promise.resolve({
         path: "/home/ana/Downloads/Tese do sono.docx",
         skipped: 0,
+        leftOut: 0,
+        leftOutKeys: [],
         imagesLeftOut: 1,
         unknownKeys: [],
         sharedKeys: [],
@@ -371,7 +376,7 @@ describe("manuscript note editor", () => {
     show({ manuscriptDocx });
     await press("Exportar DOCX");
     expect(await screen.findByShadowText("Salvo em /home/ana/Downloads/Tese do sono.docx")).toBeTruthy();
-    expect(manuscriptDocx).toHaveBeenCalledWith("m1");
+    expect(manuscriptDocx).toHaveBeenCalledWith("m1", false);
     expect(screen.getByShadowText(/responda Sim, e o sumário e as listas ganham os números de página/)).toBeTruthy();
     expect(screen.getByShadowText(/1 imagem ficou de fora do DOCX/)).toBeTruthy();
     expect(screen.getByShadowText(/3 fórmulas foram escritas como texto LaTeX no DOCX/)).toBeTruthy();
@@ -382,7 +387,7 @@ describe("manuscript note editor", () => {
 
   it("shows each section's part but lets none change when read-only, and still makes the PDF", async () => {
     const manuscriptPdf = vi.fn(() =>
-      Promise.resolve({ path: "/tmp/Tese.pdf", skipped: 0, imagesLeftOut: 0, unknownKeys: [], sharedKeys: [], formatError: null, fontFound: true, sectionErrors: [], equationsAsText: 0 }),
+      Promise.resolve({ path: "/tmp/Tese.pdf", skipped: 0, leftOut: 0, leftOutKeys: [], imagesLeftOut: 0, unknownKeys: [], sharedKeys: [], formatError: null, fontFound: true, sectionErrors: [], equationsAsText: 0 }),
     );
     const resumo = { ...THESIS, sections: THESIS.sections.map((x) => (x.id === "s2" ? { ...x, part: "resumo" as const } : x)) };
     show({ manuscriptPdf }, true, resumo);
@@ -398,7 +403,7 @@ describe("manuscript note editor", () => {
   it("runs one export at a time, so a PDF's notices never sit beside another file", async () => {
     let finish: (v: ThesisSaved) => void = () => {};
     const manuscriptPdf = vi.fn(() => new Promise<ThesisSaved>((resolve) => (finish = resolve)));
-    const manuscriptSave = vi.fn(() => Promise.resolve({ path: "/tmp/Tese.md", skipped: 0 }));
+    const manuscriptSave = vi.fn(() => Promise.resolve({ path: "/tmp/Tese.md", skipped: 0, leftOut: 0 }));
     show({ manuscriptPdf, manuscriptSave });
     await press("Exportar PDF");
     await waitFor(() => expect(manuscriptPdf).toHaveBeenCalled());
@@ -407,7 +412,7 @@ describe("manuscript note editor", () => {
     expect(md.hasAttribute("disabled")).toBe(true);
     fireEvent.click(md);
     expect(manuscriptSave).not.toHaveBeenCalled();
-    finish({ path: "/tmp/Tese.pdf", skipped: 0, imagesLeftOut: 1, unknownKeys: [], sharedKeys: [], formatError: null, fontFound: true, sectionErrors: [], equationsAsText: 0 });
+    finish({ path: "/tmp/Tese.pdf", skipped: 0, leftOut: 0, leftOutKeys: [], imagesLeftOut: 1, unknownKeys: [], sharedKeys: [], formatError: null, fontFound: true, sectionErrors: [], equationsAsText: 0 });
     expect(await screen.findByShadowText("Salvo em /tmp/Tese.pdf")).toBeTruthy();
     expect(screen.getByShadowText(/1 imagem ficou de fora do PDF/)).toBeTruthy();
   });
@@ -420,7 +425,7 @@ describe("manuscript note editor", () => {
   });
 
   it("changes nothing when read-only, but still exports and opens", async () => {
-    const manuscriptSave = vi.fn(() => Promise.resolve({ path: "/tmp/Tese.md", skipped: 0 }));
+    const manuscriptSave = vi.fn(() => Promise.resolve({ path: "/tmp/Tese.md", skipped: 0, leftOut: 0 }));
     const { onOpenNote } = show({ manuscriptSave }, true);
     await press("Abrir Introdução");
     expect(onOpenNote).toHaveBeenCalledWith("n1");
@@ -440,7 +445,7 @@ describe("manuscript note editor", () => {
   });
 
   it("keeps a version under the name typed once the changes are stored, and reads the manuscript again", async () => {
-    const manuscriptSaveVersion = vi.fn(() => Promise.resolve({ summary, skipped: 1 }));
+    const manuscriptSaveVersion = vi.fn(() => Promise.resolve({ summary, skipped: 1, leftOut: 0 }));
     const { manuscriptRead } = show({ manuscriptSaveVersion });
     expect(await screen.findByShadowText(/Nenhuma versão guardada/)).toBeTruthy();
     await press("Guardar versão");
@@ -467,7 +472,7 @@ describe("manuscript note editor", () => {
   });
 
   it("waits for a chapter's typing still on its way before keeping a version", async () => {
-    const manuscriptSaveVersion = vi.fn(() => Promise.resolve({ summary, skipped: 0 }));
+    const manuscriptSaveVersion = vi.fn(() => Promise.resolve({ summary, skipped: 0, leftOut: 0 }));
     // An editor closed on chapter "n1" left its last typing saving.
     let land: () => void = () => {};
     const landed = new Promise<void>((resolve) => (land = resolve));
@@ -485,8 +490,8 @@ describe("manuscript note editor", () => {
   });
 
   it("keeps no version or export while a chapter's typing was refused, until its notice is closed", async () => {
-    const manuscriptSaveVersion = vi.fn(() => Promise.resolve({ summary, skipped: 0 }));
-    const manuscriptSave = vi.fn(() => Promise.resolve({ path: "/tmp/Tese.md", skipped: 0 }));
+    const manuscriptSaveVersion = vi.fn(() => Promise.resolve({ summary, skipped: 0, leftOut: 0 }));
+    const manuscriptSave = vi.fn(() => Promise.resolve({ path: "/tmp/Tese.md", skipped: 0, leftOut: 0 }));
     // The chapter's editor is long closed: only the logbook remembers.
     noteSaves.refuse("n1");
     show({ manuscriptSaveVersion, manuscriptSave });
@@ -510,7 +515,7 @@ describe("manuscript note editor", () => {
 
   it("checks the chapters the vault holds at export, not only the ones on screen", async () => {
     const manuscriptDocx = vi.fn(() =>
-      Promise.resolve({ path: "/tmp/Tese.docx", skipped: 0, imagesLeftOut: 0, unknownKeys: [], sharedKeys: [], formatError: null, fontFound: true, sectionErrors: [], equationsAsText: 0 }),
+      Promise.resolve({ path: "/tmp/Tese.docx", skipped: 0, leftOut: 0, leftOutKeys: [], imagesLeftOut: 0, unknownKeys: [], sharedKeys: [], formatError: null, fontFound: true, sectionErrors: [], equationsAsText: 0 }),
     );
     // Another device added chapter n9, whose typing here was refused; the
     // view on screen was drawn before, without it.
@@ -524,7 +529,7 @@ describe("manuscript note editor", () => {
   });
 
   it("keeps no version while a change on screen is refused", async () => {
-    const manuscriptSaveVersion = vi.fn(() => Promise.resolve({ summary, skipped: 0 }));
+    const manuscriptSaveVersion = vi.fn(() => Promise.resolve({ summary, skipped: 0, leftOut: 0 }));
     show({ manuscriptSaveVersion, manuscriptApply: vi.fn(() => Promise.reject(new Error("refused"))) });
     await press("Tirar Métodos do manuscrito (a nota continua)");
     await press("Guardar versão");
@@ -565,7 +570,7 @@ describe("manuscript note editor", () => {
   });
 
   it("exports a version's own text", async () => {
-    const manuscriptSave = vi.fn(() => Promise.resolve({ path: "/tmp/Tese - Depois da banca.md", skipped: 0 }));
+    const manuscriptSave = vi.fn(() => Promise.resolve({ path: "/tmp/Tese - Depois da banca.md", skipped: 0, leftOut: 0 }));
     show({ manuscriptSave }, false, KEPT);
     await press("Exportar Depois da banca como .md");
     expect(await screen.findByShadowText("Salvo em /tmp/Tese - Depois da banca.md")).toBeTruthy();
@@ -598,7 +603,7 @@ describe("manuscript note editor", () => {
     await press("Comparar Enviada ao orientador com o texto de agora");
     const dialog = await findDialog("Comparar versões");
     expect(await within(dialog).findByShadowText("+4 palavras · −1 palavras")).toBeTruthy();
-    expect(manuscriptCompare).toHaveBeenCalledWith("m1", "v1", null);
+    expect(manuscriptCompare).toHaveBeenCalledWith("m1", "v1", null, true);
     expect(within(dialog).getByShadowText("curto").tagName).toBe("DEL");
     expect(within(dialog).getByShadowText("fragmentado").tagName).toBe("INS");
     expect(within(dialog).getByShadowText("Parágrafo novo da revisão.").tagName).toBe("INS");
@@ -623,5 +628,151 @@ describe("manuscript note editor", () => {
     }
     expect(screen.getByShadowRole("button", { name: "Comparar Depois da banca com o texto de agora" })).toBeTruthy();
     expect(screen.getByShadowRole("button", { name: "Exportar Depois da banca como .md" })).toBeTruthy();
+  });
+});
+
+/** The thesis with its introduction sensitive, read with the drawer open. */
+const GUARDED: ManuscriptView = {
+  ...THESIS,
+  sections: THESIS.sections.map((s) => (s.id === "s1" ? { ...s, guarded: true } : s)),
+};
+
+/** Shows manuscript "m1" with the drawer `open`; `drawer` changes it later. */
+function showDrawer(open: boolean, extra: Partial<Api> = {}) {
+  const manuscriptRead = vi.fn((_id: string, _shut?: boolean) => Promise.resolve(GUARDED));
+  const api = fakeApi({ manuscriptRead, notes: vi.fn(() => Promise.resolve(NOTES)), ...extra });
+  const ui = (now: boolean) => (
+    <ApiContext.Provider value={api}>
+      <SensitiveOpenContext.Provider value={now}>
+        <ManuscriptEditor noteId="m1" onSummary={vi.fn()} readOnly={false} onOpenNote={vi.fn()} />
+      </SensitiveOpenContext.Provider>
+    </ApiContext.Provider>
+  );
+  const { rerender } = render(ui(open));
+  return { manuscriptRead, drawer: (now: boolean) => rerender(ui(now)) };
+}
+
+describe("manuscript with a sensitive chapter", () => {
+  it("holds the chapter back the moment the drawer closes, and reads it again", async () => {
+    const { manuscriptRead, drawer } = showDrawer(true);
+    expect(await screen.findByShadowText(/200 palavras · meta de 400/)).toBeTruthy();
+    expect(manuscriptRead).toHaveBeenLastCalledWith("m1", false);
+    drawer(false);
+    // At once, before the vault answers again: no words, a lock, on every
+    // chapter, since a mark made while it was open would not be in the view.
+    expect(screen.queryByShadowText(/200 palavras/)).toBeNull();
+    expect(screen.queryByShadowText("50 palavras")).toBeNull();
+    expect(screen.getAllByShadowText(/^Sensível: abra a gaveta/)).toHaveLength(2);
+    expect(screen.getByShadowRole("button", { name: "Abrir Introdução" })).toBeTruthy();
+    await waitFor(() => expect(manuscriptRead).toHaveBeenLastCalledWith("m1", true));
+    // The vault's closed answer: the other chapter comes back as it was.
+    expect(await screen.findByShadowText("50 palavras")).toBeTruthy();
+    expect(screen.getAllByShadowText(/^Sensível: abra a gaveta/)).toHaveLength(1);
+  });
+
+  it("holds every chapter of a view read open until the closed read lands", async () => {
+    // Read open before "Objetivos" was marked: the mark is not in the view,
+    // and the closed read is slow to come.
+    let answer: (v: ManuscriptView) => void = () => {};
+    const manuscriptRead = vi.fn((_id: string, shut?: boolean) =>
+      shut ? new Promise<ManuscriptView>((done) => (answer = done)) : Promise.resolve(THESIS),
+    );
+    const { drawer } = showDrawer(true, { manuscriptRead });
+    expect(await screen.findByShadowText("50 palavras")).toBeTruthy();
+    drawer(false);
+    expect(screen.queryByShadowText("50 palavras")).toBeNull();
+    expect(screen.queryByShadowText(/200 palavras/)).toBeNull();
+    // The vault's own answer: "Objetivos" held, "Introdução" not sensitive.
+    const marked: ManuscriptView = {
+      ...THESIS,
+      words: 200,
+      sections: THESIS.sections.map((x) => (x.id === "s2" ? { ...x, words: 0, state: "held", guarded: true } : x)),
+    };
+    await waitFor(() => expect(manuscriptRead).toHaveBeenLastCalledWith("m1", true));
+    act(() => answer(marked));
+    expect(await screen.findByShadowText(/200 palavras · meta de 400/)).toBeTruthy();
+    expect(screen.queryByShadowText("50 palavras")).toBeNull();
+  });
+
+  it("puts the sensitive chapters in the file only when asked", async () => {
+    const manuscriptSave = vi
+      .fn()
+      .mockResolvedValueOnce({ path: "/home/ana/Downloads/Tese do sono.md", skipped: 0, leftOut: 1 })
+      .mockResolvedValueOnce({ path: "/home/ana/Downloads/Tese do sono (2).md", skipped: 0, leftOut: 0 });
+    showDrawer(true, { manuscriptSave });
+    await press("Exportar .md");
+    expect(await screen.findByShadowText(/1 seção ou referência de nota sensível ficou de fora do arquivo\./)).toBeTruthy();
+    expect(manuscriptSave).toHaveBeenLastCalledWith("m1", undefined, false);
+    const include = screen.getByShadowRole("button", { name: "Incluir mesmo assim" });
+    await waitFor(() => expect(include.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(include);
+    await waitFor(() => expect(manuscriptSave).toHaveBeenLastCalledWith("m1", undefined, true));
+    expect(await screen.findByShadowText("Salvo em /home/ana/Downloads/Tese do sono (2).md")).toBeTruthy();
+    expect(screen.queryByShadowText(/ficou de fora do arquivo/)).toBeNull();
+  });
+
+  it("counts a sensitive work of the reference list with the chapters the PDF left out", async () => {
+    const thesis = (leftOut: number, leftOutKeys: string[]): ThesisSaved => ({
+      path: "/home/ana/Downloads/Tese do sono.pdf",
+      skipped: 0,
+      leftOut,
+      leftOutKeys,
+      imagesLeftOut: 0,
+      unknownKeys: [],
+      sharedKeys: [],
+      formatError: null,
+      fontFound: true,
+      sectionErrors: [],
+      equationsAsText: 0,
+    });
+    const manuscriptPdf = vi.fn().mockResolvedValueOnce(thesis(1, ["lima2023"])).mockResolvedValueOnce(thesis(0, []));
+    showDrawer(true, { manuscriptPdf });
+    await press("Exportar PDF");
+    expect(await screen.findByShadowText(/2 seções ou referências de notas sensíveis ficaram de fora do arquivo\./)).toBeTruthy();
+    const include = screen.getByShadowRole("button", { name: "Incluir mesmo assim" });
+    await waitFor(() => expect(include.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(include);
+    await waitFor(() => expect(manuscriptPdf).toHaveBeenLastCalledWith("m1", true));
+  });
+
+  it("says why a version waits for the drawer", async () => {
+    const manuscriptSaveVersion = vi.fn(() => Promise.reject({ code: "sensitive_locked", message: "" }));
+    showDrawer(false, { manuscriptSaveVersion });
+    await press("Guardar versão");
+    const dialog = await findDialog("Guardar versão");
+    type(dialog, "Nome da versão", "Antes da banca");
+    fireEvent.click(within(dialog).getByShadowRole("button", { name: "Guardar" }));
+    expect(await within(dialog).findByShadowText(/Um capítulo é sensível: abra a gaveta para guardar a versão/)).toBeTruthy();
+  });
+
+  it("says a version waits for the drawer while one of its chapters is sensitive", async () => {
+    const locked = () => Promise.reject({ code: "sensitive_locked", message: "" });
+    const manuscriptCompare = vi.fn(locked);
+    const manuscriptSave = vi.fn(locked);
+    const manuscriptRead = vi.fn(() => Promise.resolve({ ...GUARDED, versions: KEPT.versions }));
+    showDrawer(false, { manuscriptCompare, manuscriptSave, manuscriptRead });
+    await press("Exportar Enviada ao orientador como .md");
+    expect(await screen.findByShadowText(/^Um capítulo deste manuscrito é sensível/)).toBeTruthy();
+    expect(manuscriptSave).toHaveBeenLastCalledWith("m1", "v1");
+    await press("Comparar Enviada ao orientador com o texto de agora");
+    const dialog = await findDialog("Comparar versões");
+    expect(await within(dialog).findByShadowText(/^Um capítulo deste manuscrito é sensível/)).toBeTruthy();
+  });
+
+  it("compares again without the sensitive chapters the moment the drawer closes", async () => {
+    const changed = (text: string): Comparison => ({ paragraphs: [{ kind: "added", text }], addedWords: 1, removedWords: 0 });
+    const manuscriptCompare = vi.fn((_id: string, _b: string | null, _a: string | null, shut?: boolean) =>
+      Promise.resolve(changed(shut ? "Só o público." : "Paciente de 54 anos.")),
+    );
+    const manuscriptRead = vi.fn(() => Promise.resolve({ ...GUARDED, versions: KEPT.versions }));
+    const { drawer } = showDrawer(true, { manuscriptCompare, manuscriptRead });
+    await press("Comparar Enviada ao orientador com o texto de agora");
+    const dialog = await findDialog("Comparar versões");
+    expect(await within(dialog).findByShadowText("Paciente de 54 anos.")).toBeTruthy();
+    drawer(false);
+    // Gone in the render the drawer closes in, then asked again as closed.
+    expect(within(dialog).queryByShadowText("Paciente de 54 anos.")).toBeNull();
+    expect(await within(dialog).findByShadowText("Só o público.")).toBeTruthy();
+    expect(manuscriptCompare).toHaveBeenLastCalledWith("m1", "v1", null, true);
   });
 });
