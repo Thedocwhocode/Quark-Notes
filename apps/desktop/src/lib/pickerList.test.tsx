@@ -95,6 +95,20 @@ describe("the article picker and the drawer", () => {
     expect((within(dialog).getByShadowRole("checkbox", { name: "Alfa" }) as HTMLInputElement).checked).toBe(true);
   });
 
+  it("drops the failure of the first read once the drawer's reload works", async () => {
+    const libraryList = vi
+      .fn()
+      .mockRejectedValueOnce({ code: "io", message: "disco indisponível" })
+      .mockResolvedValue([row("a", "Alfa")]);
+    const at = withDrawer(fakeApi({ libraryList }));
+    const { rerender } = render(at(false));
+    const dialog = await findDialog("Artigos da biblioteca");
+    await waitFor(() => expect(within(dialog).queryByShadowRole("alert")).not.toBeNull());
+    rerender(at(true));
+    expect(await within(dialog).findByShadowRole("checkbox", { name: "Alfa" })).toBeTruthy();
+    expect(within(dialog).queryByShadowRole("alert")).toBeNull();
+  });
+
   it("keeps the open-drawer list when the earlier closed-drawer read comes back last", async () => {
     // Each read waits until the test answers it, so the answers can arrive
     // in the order that once let the older list win.

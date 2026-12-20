@@ -3495,8 +3495,12 @@ impl Backend {
                 }
                 if article_guarded {
                     // An article gone meanwhile counts as marked itself: its
-                    // mark can no longer be read.
-                    let own = ws.note_info(&article).map_or(true, |n| n.sensitive);
+                    // mark can no longer be read. So does one guarded when
+                    // its PDF was read and by nothing now: a folder that
+                    // guards the matrix shares no guard with it any more,
+                    // and the readings would lose theirs with that folder's.
+                    let own = ws.note_info(&article).map_or(true, |n| n.sensitive)
+                        || !ws.note_guarded_or_gone(&article).map_err(user_error)?;
                     ws.keep_mark(id, &article, own, true).map_err(user_error)?;
                 }
                 // Done once stored: a title or search text that could not

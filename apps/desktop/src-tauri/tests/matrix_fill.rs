@@ -276,19 +276,37 @@ fn a_pdf_removed_meanwhile_marks_nothing() {
 #[test]
 fn a_reading_from_a_pdf_guarded_when_read_marks_the_matrix() {
     let (_tmp, b, note, id) = vault();
+    fill_while_unmarked(&b, note, &id);
+    let summary = summary_of(&b, &id);
+    assert!(summary.sensitive);
+}
+
+/// A matrix guarded by its folder alone still takes a mark of its own when
+/// the article whose PDF the model read was guarded then and is guarded by
+/// nothing now: unmarking the folder must not bare the readings.
+#[test]
+fn a_folder_guarded_matrix_keeps_a_mark_for_an_article_unmarked_while_read() {
+    let (_tmp, b, note, id) = vault();
+    let folder = b.create_folder("Pacientes", None).unwrap();
+    b.folder_sensitive_set(&folder.id, true).unwrap();
+    b.move_note(&id, Some(&folder.id)).unwrap();
+    fill_while_unmarked(&b, note, &id);
+    assert!(summary_of(&b, &id).sensitive);
+}
+
+/// Marks article `note`, opens the drawer and fills row "r1" of matrix `id`
+/// with a model that takes the article's mark off while it reads.
+fn fill_while_unmarked(b: &Arc<Backend>, note: String, id: &str) {
     b.note_sensitive_set(&note, true).unwrap();
     b.sensitive_unlock(common::PW).unwrap();
-    let marker = Arc::clone(&b);
-    let article = note;
+    let marker = Arc::clone(b);
     b.use_llm(Arc::new(common::model(move |_, sink, _| {
-        marker.note_sensitive_set(&article, false).unwrap();
+        marker.note_sensitive_set(&note, false).unwrap();
         let _ = sink(ANSWER);
         Ok(())
     })));
-    let out = b.matrix_fill_as(&id, "r1", None).unwrap();
+    let out = b.matrix_fill_as(id, "r1", None).unwrap();
     assert_eq!(out.found, ["pop"]);
-    let summary = summary_of(&b, &id);
-    assert!(summary.sensitive);
 }
 
 /// Note `id` as the note list shows it: its marks.

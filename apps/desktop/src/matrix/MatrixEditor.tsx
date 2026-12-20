@@ -91,6 +91,16 @@ export function MatrixEditor({
   const articleName = (r: MatrixRow) =>
     r.article.title || (r.article.held ? t("matrix:article_sensitive") : t("matrix:article_untitled"));
   const model = useMatrixFill({ noteId, readOnly, models, flush, reload, onSummary, name: articleName });
+  // With the drawer closed, what the fill names of an article guarded then
+  // or now stays hidden: a mark set after the fill began (on the note or
+  // its folder) counts as soon as the matrix's rows show it. An article
+  // no longer in the matrix counts as guarded, since its mark can't be read.
+  const guardedNow = (note: string) => {
+    const row = view?.rows.find((r) => r.note === note);
+    return !row || row.article.guarded || row.article.held;
+  };
+  const readingHidden = !drawer && (model.readingGuarded || (model.readingNote !== null && guardedNow(model.readingNote)));
+  const reportHidden = !drawer && !!model.report && (model.report.guarded || model.report.notes.some(guardedNow));
 
   // A cell whose row a closed drawer holds back is forgotten, so opening
   // the drawer again does not bring its dialog back.
@@ -216,7 +226,7 @@ export function MatrixEditor({
           <span>
             {model.loading
               ? t("reference:loading_model")
-              : t("matrix:fill_reading", { article: model.readingGuarded && !drawer ? t("matrix:article_sensitive") : model.reading })}
+              : t("matrix:fill_reading", { article: readingHidden ? t("matrix:article_sensitive") : model.reading })}
           </span>
           <Button variant="text" onClick={model.stop}>
             {t("reference:stop")}
@@ -224,7 +234,7 @@ export function MatrixEditor({
         </div>
       )}
       {/* A report naming a sensitive article waits while the drawer is closed. */}
-      {model.report && (drawer || !model.report.guarded) && (
+      {model.report && !reportHidden && (
         <Alert severity={model.report.kind} onClose={model.clearReport}>
           {model.report.lines.map((line) => (
             <p key={line} className="qn-mx-fill-line">

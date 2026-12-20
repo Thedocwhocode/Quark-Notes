@@ -267,12 +267,16 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
   // Hits for other words than those now typed, or asked for with the
   // drawer as it no longer is, are not shown.
   const pdfHits = pdf && pdf.query === query && pdf.open === drawer ? pdf.hits : null;
+  // A row held now (its note marked since the search ran) lets none of its
+  // PDF through: the hit from before is dropped as soon as the list holds
+  // the row, not when the next search lands.
   const [byWords, byMeaning] = useMemo(() => {
+    const held = new Set((rows ?? []).filter((r) => r.held).map((r) => r.note.id));
     const words = new Set<string>();
     const meaning = new Set<string>();
-    for (const h of pdfHits?.values() ?? []) (h.meaning ? meaning : words).add(h.note_id);
+    for (const h of pdfHits?.values() ?? []) if (!held.has(h.note_id)) (h.meaning ? meaning : words).add(h.note_id);
     return [words, meaning];
-  }, [pdfHits]);
+  }, [pdfHits, rows]);
 
   // Another place starts with the whole table again, not a filter it
   // would hide behind.
@@ -425,7 +429,7 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
                       >
                         {r.title || note.title || t("notes:untitled")}
                       </button>
-                      {pdfHits?.has(note.id) && (meaningOnly || byWords.has(note.id)) && <PdfHitLine hit={pdfHits.get(note.id) as PdfHit} t={t} />}
+                      {!held && pdfHits?.has(note.id) && (meaningOnly || byWords.has(note.id)) && <PdfHitLine hit={pdfHits.get(note.id) as PdfHit} t={t} />}
                     </td>
                     <td className="qn-text" style={{ ...cell, overflowWrap: "anywhere" }} title={r.authors.join("; ")}>
                       {authorsText(r.authors, t)}

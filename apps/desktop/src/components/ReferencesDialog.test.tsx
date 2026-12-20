@@ -218,7 +218,9 @@ describe("references dialog", () => {
     fireEvent.click(screen.getByShadowText(t("references:copy")));
     expect(await screen.findByShadowText(/2 referências de notas sensíveis ficaram de fora\./)).toBeTruthy();
     expect(exportReferences).toHaveBeenLastCalledWith("f1", "bibtex", false);
-    fireEvent.click(screen.getByShadowText("Incluir mesmo assim"));
+    const include = screen.getByShadowRole("button", { name: "Incluir mesmo assim" });
+    await waitFor(() => expect(include.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(include);
     await waitFor(() => expect(exportReferences).toHaveBeenLastCalledWith("f1", "bibtex", true));
     await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("@article{a}\n@article{b}"));
     expect(screen.queryByShadowText(/ficaram de fora/)).toBeNull();
@@ -243,7 +245,10 @@ describe("references dialog", () => {
     );
     const { rerender } = render(ui(true));
     fireEvent.click(screen.getByShadowText(t("references:copy")));
-    fireEvent.click(await screen.findByShadowText("Incluir mesmo assim"));
+    // The button waits while the copy is still on its way.
+    const include = await screen.findByShadowRole("button", { name: "Incluir mesmo assim" });
+    await waitFor(() => expect(include.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(include);
     const input = (await screen.findAllByShadowLabelText(/senha/i, { selector: "input" }))[0];
     fireEvent.input(input, { target: { value: "certa" } });
     fireEvent.click(screen.getByShadowRole("button", { name: "Abrir" }));

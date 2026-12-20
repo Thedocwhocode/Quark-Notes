@@ -453,6 +453,12 @@ function showDrawer(open: boolean, extra: Partial<Api> = {}) {
   return { matrixRead, matrixSave, drawer: (now: boolean) => rerender(ui(now)) };
 }
 
+/** The matrix with "Sono e pressão" guarded too. */
+const guardedSleep: MatrixView = {
+  ...MATRIX,
+  rows: MATRIX.rows.map((r) => (r.id === "r2" ? { ...r, article: { ...r.article, guarded: true } } : r)),
+};
+
 describe("matrix with a sensitive article", () => {
   it("holds the row back the moment the drawer closes, and reads it again", async () => {
     const { matrixRead, drawer } = showDrawer(true);
@@ -507,16 +513,28 @@ describe("matrix with a sensitive article", () => {
   });
 
   it("hides a fill notice naming a sensitive article while the drawer is closed", async () => {
-    const guardedSleep: MatrixView = {
-      ...MATRIX,
-      rows: MATRIX.rows.map((r) => (r.id === "r2" ? { ...r, article: { ...r.article, guarded: true } } : r)),
-    };
     const matrixFill = vi.fn((): Promise<MatrixFilled> => Promise.reject({ code: "matrix_no_pdf", params: {} }));
     const { drawer } = showDrawer(true, withModel({ matrixFill, matrixRead: vi.fn(() => Promise.resolve(guardedSleep)) }));
     fireEvent.click(await fillAll());
     expect(await screen.findByShadowText(/^Sono e pressão: /)).toBeTruthy();
     drawer(false);
     expect(screen.queryByShadowText(/^Sono e pressão: /)).toBeNull();
+    drawer(true);
+    expect(await screen.findByShadowText(/^Sono e pressão: /)).toBeTruthy();
+  });
+
+  it("hides a fill notice once its article is marked after the fill", async () => {
+    // Public when filled; its folder is marked afterwards, which the next
+    // read of the matrix shows.
+    let marked = false;
+    const matrixRead = vi.fn(() => Promise.resolve(marked ? guardedSleep : MATRIX));
+    const matrixFill = vi.fn((): Promise<MatrixFilled> => Promise.reject({ code: "matrix_no_pdf", params: {} }));
+    const { drawer } = showDrawer(true, withModel({ matrixFill, matrixRead }));
+    fireEvent.click(await fillAll());
+    expect(await screen.findByShadowText(/^Sono e pressão: /)).toBeTruthy();
+    marked = true;
+    drawer(false);
+    await waitFor(() => expect(screen.queryByShadowText(/^Sono e pressão: /)).toBeNull());
     drawer(true);
     expect(await screen.findByShadowText(/^Sono e pressão: /)).toBeTruthy();
   });

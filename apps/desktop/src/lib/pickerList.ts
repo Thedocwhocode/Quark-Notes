@@ -47,7 +47,12 @@ export function usePickerList<T>(open: boolean, load: () => Promise<T[]>, reset:
     const mine = ++generation.current;
     const current = () => mine === generation.current && alive.current;
     return latest.current.load().then(
-      (all) => current() && setItems(all),
+      (all) => {
+        if (!current()) return;
+        // A reload that works takes away the failure of the read before it.
+        setItems(all);
+        setError(null);
+      },
       (e: unknown) => current() && setError(errorText(e)),
     );
   }, [alive]);
