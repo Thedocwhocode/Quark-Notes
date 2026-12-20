@@ -1039,6 +1039,10 @@ pub struct SyncSession {
     /// subscription a newer one replaced (see
     /// [`SyncSession::subscription_answered`]).
     subscribing: HashMap<DocId, VecDeque<Subscribing>>,
+    /// Notes followed again from the start of their log (older keys came
+    /// in), until that subscription is answered: a live update before then
+    /// was sent to the subscription before it.
+    rereading: HashSet<DocId>,
     /// How many times parked documents were followed again.
     unparks: u64,
     /// Documents whose log this session has read up to the head the server
@@ -1346,6 +1350,7 @@ impl SyncSession {
             pieces: HashMap::new(),
             parked: HashSet::new(),
             subscribing: HashMap::new(),
+            rereading: HashSet::new(),
             unparks: 0,
             caught_up: HashSet::new(),
             awaiting_key: HashMap::new(),
@@ -2316,7 +2321,7 @@ impl Workspace {
                 }
                 Ok(out)
             }
-            ServerMsg::Updates { doc, items, .. } => {
+            ServerMsg::Updates { doc, items, live } => {
                 // A log to be read again from the start (older keys came
                 // in): what the subscription before brings would step its
                 // cursor, put back to the start, over what it skipped. The
@@ -2330,6 +2335,15 @@ impl Workspace {
                 // catch-up, and the newer one brings all of it again from
                 // the place it asked for, which the cursor has not passed.
                 if s.subscribing.get(&doc).is_some_and(|sent| sent.len() > 1) {
+                    return Ok(vec![]);
+                }
+                // A live update for a note followed again from the start,
+                // before that subscription is answered, was sent to the one
+                // before it (the server queued it before it took the new
+                // one): the new catch-up, read after that, brings it, and
+                // taken now it would step the cursor over what the catch-up
+                // has to bring first.
+                if live && s.rereading.contains(&doc) {
                     return Ok(vec![]);
                 }
                 let Some(target) = s.targets.get(&doc).cloned() else {
@@ -2402,6 +2416,9 @@ impl Workspace {
                 if self.reread_wanted.contains(&doc) {
                     return Ok(vec![]);
                 }
+                // The answer to the subscription that reads it again from
+                // the start: live updates count again from here.
+                s.rereading.remove(&doc);
                 // A log that ends before what this device had read when it
                 // asked to follow it: the server lost data (see
                 // `Workspace::log_shorter`). Compared with that place, not
@@ -3277,6 +3294,7 @@ impl Workspace {
             s.targets.remove(&doc);
             s.parked.remove(&doc);
             s.caught_up.remove(&doc);
+            s.rereading.insert(doc);
         }
         // Removals whose key change is queued, not yet in the manifest. A
         // failed write does not hold up the rest of the poll (edits, grants,
@@ -8024,10 +8042,36 @@ mod stale_tests {
         w.sync_handle(&mut s, subscribed.clone()).unwrap();
         assert_eq!(w.store.cursor(&doc.0).unwrap(), 0);
         assert!(w.store.note_awaiting(&note_id).unwrap());
-        // Once the poll has followed it again, its answer counts.
-        w.reread_wanted.clear();
+        // The poll follows it again from the start; a live update the
+        // server had queued for the subscription before still comes first,
+        // and is left for the new catch-up.
+        w.sync_poll(&mut s).unwrap();
+        assert!(s.subscribing.contains_key(&doc));
+        let queued = ServerMsg::Updates {
+            doc,
+            items: vec![Item {
+                seq: 7,
+                data: ByteBuf::from(b"x".to_vec()),
+                kind: ItemKind::Data,
+            }],
+            live: true,
+        };
+        w.sync_handle(&mut s, queued).unwrap();
+        assert_eq!(w.store.cursor(&doc.0).unwrap(), 0);
+        // Its answer counts, and live updates after it do too.
         w.sync_handle(&mut s, subscribed).unwrap();
         assert!(!w.store.note_awaiting(&note_id).unwrap());
+        let live = ServerMsg::Updates {
+            doc,
+            items: vec![Item {
+                seq: 12,
+                data: ByteBuf::from(b"x".to_vec()),
+                kind: ItemKind::Data,
+            }],
+            live: true,
+        };
+        w.sync_handle(&mut s, live).unwrap();
+        assert_eq!(w.store.cursor(&doc.0).unwrap(), 12);
     }
 
     #[test]
