@@ -167,6 +167,11 @@ impl Workspace {
         }
         let mut by_note: HashMap<String, Vec<(u32, Vec<f32>)>> = HashMap::new();
         for (id, seq, bytes) in self.store.chunk_vectors(model)? {
+            // A matrix held out of the search keeps its old vectors in the
+            // store when taking them out failed: they stay unread.
+            if self.search_withheld.contains(&id) {
+                continue;
+            }
             by_note
                 .entry(id)
                 .or_default()
@@ -213,7 +218,7 @@ impl Workspace {
         let Some(qv) = meaning else {
             return self.search_scoped(query, guarded);
         };
-        let words = self.store.search_scoped(query, 50, guarded)?;
+        let words = self.words_found(query, guarded)?;
         let inside = match guarded {
             Guarded::Searched => Guarded::Searched,
             Guarded::ByTitle | Guarded::Left => Guarded::Left,

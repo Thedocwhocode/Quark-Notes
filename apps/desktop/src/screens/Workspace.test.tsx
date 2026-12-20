@@ -1306,6 +1306,58 @@ describe("a sensitive note in the workspace", () => {
     await lookGone();
   });
 
+  it("locks a note opened from a folder inside this one once a save marks it and the drawer closes", async () => {
+    // Opened from folder B's library, the dashboard lives in folder C: the
+    // list beside it never shows it, so only the open note can carry the
+    // mark its save gave it (as a sketch gives its board one).
+    const board: NoteSummary = { ...note, id: "nc", title: "Painel da subpasta", kind: "dashboard", folder_id: "fc" };
+    const folderC: Folder = { ...folderB, id: "fc", parent_id: "fb", name: "Pasta C" };
+    const reference = {
+      title: "Painel da subpasta",
+      title_from_file: false,
+      authors: [],
+      journal: "",
+      year: null,
+      doi: "",
+      doi_invalid: false,
+      study: null,
+      volume: "",
+      issue: "",
+      pages: "",
+      publisher: "",
+    };
+    let drawer = true;
+    const [notice, shut] = closingNotice();
+    const dashboardApply = vi.fn(() => Promise.resolve({ ...board, title: "Novo", sensitive: true, guarded: true }));
+    const api = fakeApi({
+      ...unlocked,
+      ...notice,
+      folders: () => Promise.resolve([folderB, folderC]),
+      notes: (folder: string | null) => Promise.resolve(folder === "fb" ? [inB] : [note]),
+      libraryList: () => Promise.resolve([{ note: board, reference, pdfs: 0, held: false }]),
+      readNote: (id: string) => Promise.resolve({ note: id === "nc" ? board : note, body: "", version: "v0" }),
+      dashboardRead: () => Promise.resolve({ title: "Painel da subpasta", blocks: [] }),
+      dashboardApply,
+      tasksList: () => Promise.resolve({ tasks: [], projects: [], day: { start: "08:00", end: "18:00" }, focus_min: {} } as never),
+      trashed: () => Promise.resolve([]),
+      sensitiveStatus: () => Promise.resolve(drawer),
+    } as Partial<Api>);
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("Pasta B"));
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Ver como biblioteca" }));
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Painel da subpasta" }));
+    const name = await screen.findByShadowLabelText("Nome do painel");
+    fireEvent.focus(name);
+    fireEvent.change(name, { target: { value: "Novo" } });
+    fireEvent.blur(name);
+    await waitFor(() => expect(dashboardApply).toHaveBeenCalled());
+    expect(screen.queryByShadowRole("form", { name: "Abrir nota sensível" })).toBeNull();
+    drawer = false;
+    shut();
+    expect(await screen.findByShadowRole("form", { name: "Abrir nota sensível" })).toBeTruthy();
+    expect(screen.queryByShadowLabelText("Nome do painel")).toBeNull();
+  });
+
   it("asks for a search as closed when closing fails and Rust's answer is lost too", async () => {
     // The window can only show the drawer closed; Rust may still hold it
     // open. Like a porter who could not hear whether the door locked: he

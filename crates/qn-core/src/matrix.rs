@@ -770,12 +770,26 @@ impl Workspace {
                 self.docs.remove(&id);
                 // Its old text may hold a guarded article's cells: out of
                 // the search until it is remade, like a binder taken off
-                // the shelf until its index is redone.
-                let _ = self.store.unindex(&id);
+                // the shelf until its index is redone. Held out in memory
+                // first, so a failed removal from the store still leaves
+                // it unfound; the removal keeps it out after a restart
+                // too, and is tried again then if it failed.
+                self.search_withheld.insert(id.clone());
+                let _ = self.unindex_matrix(&id);
                 self.forget_vectors(&id);
             }
             self.mark_owed(&id, made.is_err());
         }
+    }
+
+    /// Takes matrix `id`'s text, passages and vectors out of the store's
+    /// search.
+    fn unindex_matrix(&mut self, id: &str) -> Result<()> {
+        #[cfg(test)]
+        if std::mem::take(&mut self.fail_unindex) {
+            return Err(CoreError::Invalid("test: unindex".into()));
+        }
+        Ok(self.store.unindex(id)?)
     }
 
     /// Whether matrix `id`'s stored search text is the one its cells and
@@ -1573,5 +1587,92 @@ mod tests {
         let w = Workspace::unlock(d.path(), "senha-de-teste-longa").unwrap();
         assert!(by_title(&w));
         assert!(!found_by_its_cell(&w, &id));
+    }
+
+    /// The same when taking its old text out of the store fails too: held
+    /// out of every search and question until it is remade.
+    #[test]
+    fn a_matrix_whose_old_text_stays_in_the_store_is_still_not_found() {
+        let (d, mut w, id) = vault_with_a_matrix();
+        w.matrix_apply(&id, &[sample_reading()]).unwrap();
+        let article = w.matrix_read(&id).unwrap().rows[0].note.clone();
+        let asked = |w: &mut Workspace| {
+            w.ask_passages("incluídos", None, crate::Guarded::Searched)
+                .unwrap()
+                .iter()
+                .any(|p| p.note_id == id)
+        };
+        // By meaning too: its passages are read into vectors, not loaded
+        // into memory yet, so only the store holds them. A text note with
+        // the same words has it among its link suggestions.
+        let model = qn_semantic::HashEmbedder::ID;
+        let embedder = qn_semantic::HashEmbedder::default();
+        let twin = w.create_note(None, NoteKind::Doc).unwrap().id;
+        w.set_note_text(&twin, "Revisão\nforam incluídos 84 adultos")
+            .unwrap();
+        for job in w.semantic_jobs(model, 8).unwrap() {
+            let v = qn_semantic::Embedder::embed_passages(&embedder, &job.chunks).unwrap();
+            w.semantic_save(model, &job, v).unwrap();
+        }
+        let query = qn_semantic::Embedder::embed_query(&embedder, "incluídos").unwrap();
+        let by_meaning = |w: &mut Workspace| {
+            let qv = crate::QueryVector {
+                model,
+                vector: &query,
+                window: qn_semantic::Embedder::score_window(&embedder),
+                images: None,
+            };
+            let passages = w
+                .ask_passages("incluídos", Some(qv), crate::Guarded::Searched)
+                .unwrap();
+            let hits = w
+                .search_hybrid("incluídos", Some(qv), crate::Guarded::Searched)
+                .unwrap();
+            passages.iter().any(|p| p.note_id == id) || hits.iter().any(|h| h.note.id == id)
+        };
+        let suggested = |w: &mut Workspace| {
+            let floor = qn_semantic::Embedder::related_floor(&embedder);
+            let related = w.related_notes(&twin, model, floor).unwrap();
+            related.notes.iter().any(|r| r.note.id == id)
+        };
+        assert!(found_by_its_cell(&w, &id));
+        assert!(asked(&mut w));
+        assert!(by_meaning(&mut w));
+        assert!(suggested(&mut w));
+        w.vectors = None;
+        w.fail_summarize_of = Some(id.clone());
+        w.fail_unindex = true;
+        w.set_note_sensitive(&article, true).unwrap();
+        assert!(!w.fail_unindex, "taking the text out was tried");
+        let in_store = w.store.search("incluídos", 50).unwrap();
+        assert!(
+            in_store.iter().any(|(n, _)| *n == id),
+            "the old text is still in the store"
+        );
+        assert!(!found_by_its_cell(&w, &id));
+        assert!(!asked(&mut w));
+        assert!(!by_meaning(&mut w));
+        assert!(!suggested(&mut w));
+        let by_title = |w: &Workspace| w.search("Revisão").unwrap().iter().any(|h| h.note.id == id);
+        assert!(!by_title(&w), "found by its title beside its old text");
+        // Remade at its next save: found again by what it may show.
+        w.matrix_apply(&id, &[sample_reading()]).unwrap();
+        assert!(w.search_withheld.is_empty());
+        assert!(by_title(&w));
+        assert!(!found_by_its_cell(&w, &id));
+        assert!(!asked(&mut w));
+        // And at the next open, when it could not be remade before.
+        w.fail_summarize_of = Some(id.clone());
+        w.fail_unindex = true;
+        w.set_note_sensitive(&article, false).unwrap();
+        assert!(!w.fail_unindex, "taking the text out was tried");
+        drop(w);
+        let w = Workspace::unlock(d.path(), "senha-de-teste-longa").unwrap();
+        assert!(by_title(&w));
+        assert!(
+            found_by_its_cell(&w, &id),
+            "an article no longer marked shows again"
+        );
+        assert!(w.search_withheld.is_empty());
     }
 }

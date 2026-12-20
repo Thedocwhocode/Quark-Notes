@@ -655,8 +655,13 @@ export function WorkspaceScreen({ onLocked }: { onLocked: (idle?: boolean) => vo
   }, [api, openId, ownerId, readOnly]);
 
   // Keep the list in step with edits (title, excerpt, order) without reloading it.
+  // The open note too, which the list may not show (one opened from the
+  // library of a folder inside this one): its editor is chosen by it, so a
+  // mark a sketch gave its board must reach it, or closing the drawer would
+  // leave the board on screen.
   const onSummary = useCallback((n: NoteSummary) => {
     setNotes((list) => withSummary(list, n));
+    setOpenNote((open) => (open?.id === n.id ? n : open));
   }, []);
 
   const title =
