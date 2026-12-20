@@ -19,14 +19,17 @@ fn kind(code: &str) -> CmdResult<CiteId> {
 
 impl Backend {
     /// The library's reference with this DOI or PMID, if any. Nothing
-    /// leaves the computer.
+    /// leaves the computer. A guarded reference is found only while the
+    /// drawer is open; closed, the answer is `sensitive_locked`, not "none",
+    /// so the window never offers to look a work up online that the
+    /// library already holds, and never makes it twice (phase 20, 8b2b).
     pub fn reference_find_id(
         &self,
         kind_code: &str,
         id: &str,
     ) -> CmdResult<Option<CitedReference>> {
         let kind = kind(kind_code)?;
-        self.with(|ws| ws.reference_by_id(kind, id))
+        self.with_found(|ws| ws.reference_by_id(kind, id), cited_note)
     }
 
     /// The reference to cite for `id`: the library's when it has the work
@@ -48,12 +51,23 @@ impl Backend {
             .normalize(id)
             .ok_or_else(|| Msg::new("invalid_input").with("detail", kind_code))?;
         // Made meanwhile (another tab, sync): cited without asking anyone.
-        if let Some(known) = self.with(|ws| ws.reference_by_id(kind, &id))? {
+        if let Some(known) = self.with_found(|ws| ws.reference_by_id(kind, &id), cited_note)? {
             return Ok(known);
         }
         let found = self.find_online(service, &id)?;
         // Checked again under the lock: a work made meanwhile is cited, not
-        // made twice.
-        self.change(|ws| ws.cite_reference(kind, &id, found))
+        // made twice. The library's own work, found by its title, year and
+        // first author, passes as [`Backend::reference_find_id`]'s does.
+        let cited = self.with_found(
+            |ws| ws.cite_reference(kind, &id, found),
+            |r| Some(r.note_id.as_str()),
+        );
+        self.poke();
+        cited
     }
+}
+
+/// The reference note a find names, for the drawer's check.
+fn cited_note(found: &Option<CitedReference>) -> Option<&str> {
+    found.as_ref().map(|r| r.note_id.as_str())
 }

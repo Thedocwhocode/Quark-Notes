@@ -2339,10 +2339,13 @@ pub struct LibraryRow {
     pub note: qn_core::NoteSummary,
     pub reference: ReferenceView,
     pub pdfs: usize,
+    /// The note is guarded and the drawer is closed: the record is held
+    /// back, only the note's title shows (phase 20, 8b2b).
+    pub held: bool,
 }
 
 /// A note's article record, as the reference panel shows it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct ReferenceView {
     pub title: String,
     /// The title is only the PDF's file name, waiting for the real one.
@@ -2725,15 +2728,41 @@ impl Backend {
     /// The library view of `folder` and the folders inside it (`Some("")`
     /// for the notes outside any folder, `None` for the whole vault).
     pub fn library_list(&self, folder: Option<&str>) -> CmdResult<Vec<LibraryRow>> {
-        let rows = self.with(|ws| ws.library(folder))?;
-        Ok(rows
-            .into_iter()
-            .map(|e| LibraryRow {
-                reference: ReferenceView::of(&e.reference),
-                note: e.note,
-                pdfs: e.pdfs,
-            })
-            .collect())
+        self.library_list_as(folder, false)
+    }
+
+    /// [`Self::library_list`], with each guarded article's record held
+    /// back while the drawer is closed, or while the window shows it closed
+    /// (`shut`): the row keeps the note's title, which the note list shows
+    /// anyway, and how many PDFs it has, but none of the record (authors,
+    /// journal, DOI…), like a folder spine read from the shelf without
+    /// opening it. Read under the vault's lock, so a drawer that closes
+    /// meanwhile is seen.
+    pub fn library_list_as(&self, folder: Option<&str>, shut: bool) -> CmdResult<Vec<LibraryRow>> {
+        self.with(|ws| {
+            let rows = ws.library(folder)?;
+            let closed = shut || !self.sensitive_open();
+            Ok(rows
+                .into_iter()
+                .map(|e| {
+                    let held = closed && e.note.guarded;
+                    let reference = if held {
+                        ReferenceView {
+                            title: e.note.title.clone(),
+                            ..ReferenceView::default()
+                        }
+                    } else {
+                        ReferenceView::of(&e.reference)
+                    };
+                    LibraryRow {
+                        reference,
+                        note: e.note,
+                        pdfs: e.pdfs,
+                        held,
+                    }
+                })
+                .collect())
+        })
     }
 
     /// Note `id`'s article record, or none when the note has none.
@@ -3127,7 +3156,9 @@ impl Backend {
         Ok(s.as_ref().map(SummaryView::of))
     }
 
-    /// The person's correction of one field of note `id`'s summary.
+    /// The person's correction of one field of note `id`'s summary. The
+    /// whole summary comes back, so a guarded note's needs the drawer open,
+    /// as reading it does (phase 20, 8b2b).
     pub fn summary_correct(&self, id: &str, key: &str, text: &str) -> CmdResult<SummaryView> {
         if text.len() > DRAFT_BYTES {
             return Err(Msg::new("invalid_input").with("detail", "text"));
@@ -3138,6 +3169,7 @@ impl Backend {
             if ws.note_info(id).map_err(user_error)?.trashed {
                 return Err(Msg::new("tools_in_trash"));
             }
+            self.sensitive_pass(ws.note_guarded(id).map_err(user_error)?)?;
             match ws.correct_summary(id, key, text) {
                 Err(qn_core::CoreError::NotFound(_)) => return Err(Msg::new("summary_none")),
                 r => r.map_err(user_error)?,
@@ -3362,7 +3394,17 @@ impl Backend {
         let keep_going = || !cancelled.load(Ordering::Relaxed);
         // The matrix's questions and the article's pages both go to the
         // model: either guarded keeps it on this computer (phase 20, 8b2).
-        let (bytes, sensitive) = self.pdf_for_model(session, id, pdf)?;
+        // The PDF's own guard as read is kept apart: the readings carry it
+        // to the matrix even if the article's mark comes off meanwhile.
+        let mut pdf_was_guarded = false;
+        let ((_, bytes), sensitive) = self.in_session_guarded(
+            session,
+            |ws| {
+                pdf_was_guarded = ws.attachment_guarded(pdf)?;
+                Ok(pdf_was_guarded || ws.note_guarded(id)?)
+            },
+            |ws| ws.attachment_file(pdf),
+        )?;
         let pages = qn_leitor::first_pages_texts(&bytes, PAGES, TEXT_CHARS);
         drop(bytes);
         // A scan with no text layer: the model is not started for it.
@@ -3391,9 +3433,14 @@ impl Backend {
                 return Err(Msg::new("tools_in_trash"));
             }
             let view = ws.matrix_read(id).map_err(user_error)?;
-            if !view.rows.iter().any(|r| r.id == row) {
+            let Some(article) = view
+                .rows
+                .iter()
+                .find(|r| r.id == row)
+                .map(|r| r.note.clone())
+            else {
                 return Err(Msg::new("matrix_row_gone"));
-            }
+            };
             // A variable removed, renamed or asked another way while the
             // model read was not what the model answered: its answer is
             // left out, as if the column had never been asked.
@@ -3427,16 +3474,34 @@ impl Backend {
             // job began, as one read guarded does: a close and a new
             // opening in between keep the readings back.
             let read = sensitive.now_for(ws, id)?;
-            let read = if read.guarded {
-                read
-            } else {
-                read.holding(ws.attachment_guarded_or_gone(pdf).map_err(user_error)?)
-            };
+            // The readings quote the article's PDF: when it is guarded, so
+            // are they, and the matrix takes the article's mark before they
+            // land in it, as a translation does (phase 20, 8b2b). Without
+            // it, the matrix's search text would hold them for anyone.
+            // The article's guard, now or when its PDF was read, gives the
+            // matrix its mark; a PDF gone meanwhile only asks for the drawer,
+            // as its owner may have been guarded, but marks nothing: the
+            // article still says whether it is.
+            let article_guarded =
+                pdf_was_guarded || ws.note_guarded_or_gone(&article).map_err(user_error)?;
+            let from_guarded =
+                article_guarded || ws.attachment_guarded_or_gone(pdf).map_err(user_error)?;
+            let read = read.holding(read.guarded || from_guarded);
             // A stop pressed while the row was checked still keeps it back.
             self.point_of_no_return(cancelled, session)?;
             let summary = self.sensitive_commit(read, || {
                 if ops.is_empty() {
                     return Ok(note);
+                }
+                if article_guarded {
+                    // An article gone meanwhile counts as marked itself: its
+                    // mark can no longer be read. So does one guarded when
+                    // its PDF was read and by nothing now: a folder that
+                    // guards the matrix shares no guard with it any more,
+                    // and the readings would lose theirs with that folder's.
+                    let own = ws.note_info(&article).map_or(true, |n| n.sensitive)
+                        || !ws.note_guarded_or_gone(&article).map_err(user_error)?;
+                    ws.keep_mark(id, &article, own, true).map_err(user_error)?;
                 }
                 // Done once stored: a title or search text that could not
                 // be remade stays owed and is remade later, so an error

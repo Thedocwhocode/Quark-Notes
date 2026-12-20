@@ -21,5 +21,6 @@
   "link_untitled": "无标题",
   "link_create": "新建笔记“{{title}}”",
   "link_missing": "你没有的笔记",
-  "link_failed": "无法创建链接的笔记（{{error}}）。"
+  "link_failed": "无法创建链接的笔记（{{error}}）。",
+  "cite_sensitive": "它在一条敏感笔记中：打开抽屉后才能引用"
 }

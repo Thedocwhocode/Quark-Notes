@@ -56,7 +56,13 @@ import { TrustDialog } from "../components/TrustDialog";
 import { ChangePasswordDialog } from "../components/ChangePasswordDialog";
 import { SecurityDialog } from "../components/SecurityDialog";
 import { useIdleLock } from "../lib/idle";
-import { guardedFolderIds, isSensitiveLocked, SensitiveOpenContext, useSensitiveGate } from "../lib/sensitive";
+import {
+  guardedFolderIds,
+  isSensitiveLocked,
+  SensitiveOpenContext,
+  SensitiveUnlockContext,
+  useSensitiveGate,
+} from "../lib/sensitive";
 import { SensitiveLock } from "../components/SensitiveLock";
 import { RotateKeysDialog } from "../components/RotateKeysDialog";
 import { RelinkDialog, carryNotice } from "../components/RelinkDialog";
@@ -1043,6 +1049,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: (idle?: boolean) => vo
 
   return (
     <SensitiveOpenContext.Provider value={gate.open}>
+    <SensitiveUnlockContext.Provider value={gate.unlock}>
     <div style={{ height: "100%", display: "grid", gridTemplateColumns: "240px 300px minmax(0, 1fr)", gridTemplateRows: "minmax(0, 1fr)" }}>
       <Sidebar
         folders={folders}
@@ -1558,6 +1565,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: (idle?: boolean) => vo
         )}
       </Dialog>
     </div>
+    </SensitiveUnlockContext.Provider>
     </SensitiveOpenContext.Provider>
   );
 }

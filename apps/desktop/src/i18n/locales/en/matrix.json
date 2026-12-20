@@ -89,5 +89,9 @@
   "fill_dropped": "{{article}}: the page didn't back up {{variables}}; those cells stay empty.",
   "fill_absent": "{{article}}: the pages read don't mention {{variables}}; those cells stay empty.",
   "fill_failed": "{{article}}: the model didn't give a readable answer for {{variables}}.",
-  "fill_error": "{{article}}: {{error}}"
+  "fill_error": "{{article}}: {{error}}",
+  "left_out_guarded_one": "{{count}} article from a sensitive note was left out of the file.",
+  "left_out_guarded_other": "{{count}} articles from sensitive notes were left out of the file.",
+  "article_sensitive": "Sensitive article",
+  "article_held": "Sensitive: open the drawer to see it"
 }

@@ -129,6 +129,36 @@ export function sortRows(
     .map((x) => x.row);
 }
 
+/** The rows as a closed drawer shows them (phase 20, 8b2b): a sensitive
+ * article keeps its row and its PDFs' count, named by its note's title,
+ * without its record. For the moment before the closed list is read. */
+export function heldRows(rows: LibraryRow[]): LibraryRow[] {
+  if (!rows.some((r) => r.note.guarded && !r.held)) return rows;
+  return rows.map((r) =>
+    r.note.guarded && !r.held
+      ? {
+          ...r,
+          held: true,
+          reference: {
+            ...r.reference,
+            title: r.note.title,
+            title_from_file: false,
+            authors: [],
+            journal: "",
+            year: null,
+            doi: "",
+            doi_invalid: false,
+            study: null,
+            volume: "",
+            issue: "",
+            pages: "",
+            publisher: "",
+          },
+        }
+      : r,
+  );
+}
+
 /** "Ana Silva", "Ana Silva e Bruno Costa" or "Ana Silva et al.", with the names as the record writes them. */
 export function authorsText(authors: string[], t: (k: string, o?: Vars) => string): string {
   if (authors.length === 0) return "";
@@ -168,19 +198,27 @@ export interface LibraryViewProps {
 export function LibraryView({ title, folder, folders, version, onOpen, onClose }: LibraryViewProps) {
   const api = useApi();
   const { t, locale } = useT();
-  const [rows, setRows] = useState<LibraryRow[] | null>(null);
+  const [stored, setRows] = useState<LibraryRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<LibraryFilter>({ text: "", study: "all", from: "", to: "" });
   const [sort, setSort] = useState<LibrarySort>({ key: "year", dir: -1 });
   // Each read is numbered, so one that ends late never replaces a newer one.
   const reads = useRef(0);
   // What the PDFs hold for the words typed, with the words it answers.
-  const [pdf, setPdf] = useState<{ query: string; hits: Map<string, PdfHit> } | null>(null);
+  // `open`: whether the drawer was open when the search was asked for.
+  const [pdf, setPdf] = useState<{ query: string; open: boolean; hits: Map<string, PdfHit> } | null>(null);
   const pdfReads = useRef(0);
 
+  // With the drawer of sensitive notes closed, the list is read as a closed
+  // drawer shows it (phase 20, 8b2b): a sensitive article keeps its row,
+  // by its note's title, but none of its record. Read again when the
+  // drawer opens or closes; closed, the record on screen goes at once.
+  const drawer = useSensitiveOpen();
+  // Masked in the very render the drawer closes, before the closed read lands.
+  const rows = useMemo(() => (stored && !drawer ? heldRows(stored) : stored), [stored, drawer]);
   useEffect(() => {
     const read = ++reads.current;
-    api.libraryList(folder).then(
+    api.libraryList(folder, !drawer).then(
       (list) => {
         if (read !== reads.current) return;
         setRows(list);
@@ -195,7 +233,7 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
       // oxlint-disable-next-line react-hooks/exhaustive-deps -- a counter of reads: bumping it on cleanup is what voids the read
       reads.current++;
     };
-  }, [api, folder, version]);
+  }, [api, folder, version, drawer]);
 
   // The PDFs are searched once typing stops, not at every key. A failed
   // search (the vault locked meanwhile) leaves the table as the words on
@@ -203,11 +241,7 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
   const query = filter.text.trim();
   // With the drawer of sensitive notes closed, the search asks Rust for
   // what a closed drawer shows, and the hits on screen go at once (phase
-  // 20, 8b2).
-  const drawer = useSensitiveOpen();
-  useEffect(() => {
-    if (!drawer) setPdf(null);
-  }, [drawer]);
+  // 20, 8b2): in the very render the drawer changes, see `pdfHits`.
   useEffect(() => {
     const read = ++pdfReads.current;
     if (!query) {
@@ -217,7 +251,7 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
     const timer = setTimeout(() => {
       api.pdfSearch(query, !drawer).then(
         (hits) => {
-          if (read === pdfReads.current) setPdf({ query, hits: new Map(hits.map((h) => [h.note_id, h])) });
+          if (read === pdfReads.current) setPdf({ query, open: drawer, hits: new Map(hits.map((h) => [h.note_id, h])) });
         },
         () => {
           if (read === pdfReads.current) setPdf(null);
@@ -230,14 +264,19 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
       pdfReads.current++;
     };
   }, [api, query, version, drawer]);
-  // Hits for other words than those now typed are not shown.
-  const pdfHits = pdf && pdf.query === query ? pdf.hits : null;
+  // Hits for other words than those now typed, or asked for with the
+  // drawer as it no longer is, are not shown.
+  const pdfHits = pdf && pdf.query === query && pdf.open === drawer ? pdf.hits : null;
+  // A row held now (its note marked since the search ran) lets none of its
+  // PDF through: the hit from before is dropped as soon as the list holds
+  // the row, not when the next search lands.
   const [byWords, byMeaning] = useMemo(() => {
+    const held = new Set((rows ?? []).filter((r) => r.held).map((r) => r.note.id));
     const words = new Set<string>();
     const meaning = new Set<string>();
-    for (const h of pdfHits?.values() ?? []) (h.meaning ? meaning : words).add(h.note_id);
+    for (const h of pdfHits?.values() ?? []) if (!held.has(h.note_id)) (h.meaning ? meaning : words).add(h.note_id);
     return [words, meaning];
-  }, [pdfHits]);
+  }, [pdfHits, rows]);
 
   // Another place starts with the whole table again, not a filter it
   // would hide behind.
@@ -374,9 +413,14 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
                 </tr>
               </thead>
               <tbody>
-                {shown.map(({ note, reference: r, pdfs }) => (
+                {shown.map(({ note, reference: r, pdfs, held }) => (
                   <tr key={note.id} data-testid="library-row">
                     <td style={cell}>
+                      {held && (
+                        <span role="img" aria-label={t("library:held")} title={t("library:held")}>
+                          <Icon name="lock" size={14} style={{ marginRight: 4, verticalAlign: "middle" }} />
+                        </span>
+                      )}
                       <button
                         type="button"
                         className="qn-text"
@@ -385,7 +429,7 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
                       >
                         {r.title || note.title || t("notes:untitled")}
                       </button>
-                      {pdfHits?.has(note.id) && (meaningOnly || byWords.has(note.id)) && <PdfHitLine hit={pdfHits.get(note.id) as PdfHit} t={t} />}
+                      {!held && pdfHits?.has(note.id) && (meaningOnly || byWords.has(note.id)) && <PdfHitLine hit={pdfHits.get(note.id) as PdfHit} t={t} />}
                     </td>
                     <td className="qn-text" style={{ ...cell, overflowWrap: "anywhere" }} title={r.authors.join("; ")}>
                       {authorsText(r.authors, t)}

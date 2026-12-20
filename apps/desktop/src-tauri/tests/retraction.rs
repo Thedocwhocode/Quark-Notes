@@ -93,7 +93,7 @@ fn the_database_is_kept_used_and_forgotten() {
     // Before the person's yes: no database, nothing flagged, no request.
     let status = b.retraction_status();
     assert!(status.base.is_none() && status.downloading.is_none());
-    let check = b.check_citations(text, None).unwrap();
+    let check = b.check_citations(text, None, false).unwrap();
     assert!(check.retracted.is_empty());
     assert_eq!(check.retraction_base, None);
 
@@ -119,7 +119,7 @@ fn the_database_is_kept_used_and_forgotten() {
     assert!(saved.is_file());
     assert!(!tmp.path().join("vault/retratacoes").exists());
 
-    let check = b.check_citations(text, None).unwrap();
+    let check = b.check_citations(text, None, false).unwrap();
     assert_eq!(check.retraction_base.as_deref(), Some("2026-12-11"));
     // The check says which revision it used, so the screen can tell it apart
     // from a newer database of the same day.
@@ -151,12 +151,17 @@ fn the_database_is_kept_used_and_forgotten() {
     // The first window sees the delete too, without a restart.
     let status = b.retraction_status();
     assert!(status.base.is_none() && status.revision > revision);
-    assert!(b.check_citations(text, None).unwrap().retracted.is_empty());
+    assert!(
+        b.check_citations(text, None, false)
+            .unwrap()
+            .retracted
+            .is_empty()
+    );
     assert!(again.retraction_status().base.is_none());
     assert!(again.retraction_notices(&note).unwrap().is_empty());
     assert!(
         again
-            .check_citations(text, None)
+            .check_citations(text, None, false)
             .unwrap()
             .retracted
             .is_empty()
@@ -268,4 +273,49 @@ fn one_download_at_a_time_and_cancel_or_forget_stop_it() {
     b.retraction_forget().unwrap();
     let status = b.retraction_status();
     assert!(status.base.is_none() && status.downloading.is_none());
+}
+
+/// A guarded article's retraction stays in the vault while the drawer is
+/// closed (phase 20, 8b2b): its card's notices are refused, and the check
+/// counts the citation as known without listing the retraction; open,
+/// both show it as before.
+#[test]
+fn a_guarded_article_s_retraction_shows_only_while_open() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let note = b
+        .import_references(
+            None,
+            "@article{silva2021, title={Sono e exercício}, author={Silva, Ana}, \
+             journal={Revista}, year={2021}, doi={10.5555/ABC}}",
+        )
+        .unwrap()
+        .added[0]
+        .id
+        .clone();
+    b.note_sensitive_set(&note, true).unwrap();
+    b.use_retraction_source(&serve(vec![csv(5)]), 3);
+    b.retraction_download("2026-12-11").unwrap();
+    assert!(wait_done(&b).error.is_none());
+    let text = "Como mostrou .cite {silva2021}.";
+
+    assert_eq!(
+        b.retraction_notices(&note).unwrap_err().code,
+        "sensitive_locked"
+    );
+    let check = b.check_citations(text, None, false).unwrap();
+    assert!(check.retracted.is_empty() && check.unknown.is_empty());
+    assert_eq!(check.held, 1);
+
+    b.sensitive_unlock(common::PW).unwrap();
+    assert_eq!(b.retraction_notices(&note).unwrap().len(), 1);
+    let check = b.check_citations(text, None, false).unwrap();
+    assert_eq!((check.retracted.len(), check.held), (1, 0));
+    // The window still shows the drawer closed: checked as closed.
+    assert!(
+        b.check_citations(text, None, true)
+            .unwrap()
+            .retracted
+            .is_empty()
+    );
 }

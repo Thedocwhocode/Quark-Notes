@@ -157,5 +157,7 @@
   "settle": "Resolver…",
   "settle_undo": "Desfazer a resolução",
   "settle_for": "Resolver a divergência de {{title}}",
-  "prisma_blind": "Triagem às cegas: as contagens incluem só o que já se revelou; o resto conta como a decidir."
+  "prisma_blind": "Triagem às cegas: as contagens incluem só o que já se revelou; o resto conta como a decidir.",
+  "left_out_guarded_one": "{{count}} artigo de nota sensível saiu no arquivo sem os dados dele: a linha fica com o título da nota, as buscas e as decisões.",
+  "left_out_guarded_other": "{{count}} artigos de notas sensíveis saíram no arquivo sem os dados deles: cada linha fica com o título da nota, as buscas e as decisões."
 }

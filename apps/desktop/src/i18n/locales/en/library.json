@@ -27,5 +27,6 @@
   "et_al": "{{first}} et al.",
   "in_pdf_page": "in the PDF, p. {{page}}",
   "by_meaning": "by meaning",
-  "meaning_only": "none has these words; these speak of it in their PDFs"
+  "meaning_only": "none has these words; these speak of it in their PDFs",
+  "held": "Sensitive note: the record stays put away until you open the drawer"
 }

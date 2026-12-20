@@ -2772,9 +2772,23 @@ for publicada, e fica registrado aqui desde já.
    dos PDFs da biblioteca deixa fora os PDFs dela; as protegidas saem antes do limite de
    cada ranking (no SQL e nos vetores), para nunca tirarem o lugar de uma nota comum; o
    PDF protegido só vai a um GROBID deste computador. O MCP ainda não
-   existe; quando vier, nasce recusando nota protegida. Falta a metade b: painéis,
-   quadros e manuscritos que citam a nota, matrizes com referências protegidas, e
-   confirmação ao exportar.
+   existe; quando vier, nasce recusando nota protegida. *Metade b, primeira parte,
+   feita na v0.10.21:* na biblioteca de referências, com a gaveta fechada, um artigo
+   protegido aparece só pelo título da nota, sem o registro (autores, DOI…); na matriz
+   e na triagem, a linha dele fica no lugar, sem as células nem o registro; citar por
+   DOI ou PMID um artigo protegido espera a gaveta, e nunca consulta o serviço de fora
+   por uma obra que o cofre já tem; "Conferir referências" conta as citações
+   protegidas sem listá-las; corrigir o resumo e ver os avisos de retratação de um
+   artigo protegido pedem a gaveta aberta; a leitura do modelo tirada de um PDF
+   protegido marca a matriz; um artigo apagado deste aparelho conta como protegido.
+   Ao exportar referências e matriz, o que vem de nota protegida fica de fora; na
+   triagem, a linha fica com o título da nota, as buscas e as decisões, sem os dados
+   do artigo; o app diz quantos; "Incluir mesmo assim" exporta de
+   novo com eles, pedindo a senha no lugar se a gaveta estiver fechada. Falta:
+   manuscritos e o site exportado (segunda parte), quadros, tarefas tiradas da nota e
+   o compartilhamento (terceira parte), e, na terceira parte também, o texto de busca
+   do que deriva de uma nota marcada depois de pronto (a matriz preenchida antes de o
+   artigo ser marcado, o quadro com o diagrama dela), que hoje ainda é indexado.
 9. **Documento de conformidade** (`docs/CONFORMIDADE.md`): uma tabela que liga cada
    controle do código ao item de cada norma e à evidência que o prova (teste, log de CI,
    configuração), mais a lista do que só um auditor externo pode fazer.

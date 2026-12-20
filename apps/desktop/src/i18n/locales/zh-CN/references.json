@@ -34,5 +34,6 @@
   "zotero_updated_other": "{{count}} 条记录已按 Zotero 中的改动更新。",
   "zotero_unchanged_other": "{{count}} 条已是最新。",
   "zotero_read_only_other": "{{count}} 条在 Zotero 中有改动，但对应笔记是以只读方式共享给你的，保持不变。",
-  "zotero_nothing": "所选集合中没有可引用的条目。"
+  "zotero_nothing": "所选集合中没有可引用的条目。",
+  "left_out_guarded_other": "有 {{count}} 条来自敏感笔记的参考文献未包含在内。"
 }

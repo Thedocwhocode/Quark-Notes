@@ -157,5 +157,7 @@
   "settle": "Resolver…",
   "settle_undo": "Deshacer la resolución",
   "settle_for": "Resolver la discrepancia de {{title}}",
-  "prisma_blind": "Cribado a ciegas: los conteos incluyen solo lo ya revelado; el resto cuenta como por decidir."
+  "prisma_blind": "Cribado a ciegas: los conteos incluyen solo lo ya revelado; el resto cuenta como por decidir.",
+  "left_out_guarded_one": "{{count}} artículo de una nota sensible salió en el archivo sin sus datos: su fila conserva el título de la nota, las búsquedas y las decisiones.",
+  "left_out_guarded_other": "{{count}} artículos de notas sensibles salieron en el archivo sin sus datos: cada fila conserva el título de la nota, las búsquedas y las decisiones."
 }

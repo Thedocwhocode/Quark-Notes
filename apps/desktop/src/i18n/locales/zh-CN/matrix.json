@@ -84,5 +84,8 @@
   "fill_dropped": "{{article}}：页面无法证实 {{variables}}，这些单元格保持为空。",
   "fill_absent": "{{article}}：读过的页面没有提到 {{variables}}，这些单元格保持为空。",
   "fill_failed": "{{article}}：模型没有给出 {{variables}} 的可读回答。",
-  "fill_error": "{{article}}：{{error}}"
+  "fill_error": "{{article}}：{{error}}",
+  "left_out_guarded_other": "有 {{count}} 篇来自敏感笔记的文章未写入文件。",
+  "article_sensitive": "敏感文章",
+  "article_held": "敏感：打开抽屉后可见"
 }

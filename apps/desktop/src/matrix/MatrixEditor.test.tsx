@@ -16,10 +16,11 @@ import { fakeApi } from "../test/app";
 import { findDialog } from "../test/dialog";
 import { ready } from "../test/askStatus";
 import { ApiContext } from "../lib/context";
+import { SensitiveOpenContext } from "../lib/sensitive";
 import type { Api } from "../lib/api";
 import type { AskStatus, LibraryRow, MatrixFilled, MatrixOp, MatrixView, NoteSummary, ReferenceView } from "../lib/types";
 
-const article = (title: string, key: string, year: number) => ({ title, key, year, doi: "", missing: false });
+const article = (title: string, key: string, year: number) => ({ title, key, year, doi: "", missing: false, guarded: false, held: false });
 
 /** Two variables and two articles: one answer typed with its page, one a
  * reading filled, one "not in the article". */
@@ -54,6 +55,7 @@ const lib = (id: string, title: string, year: number): LibraryRow => ({
   note: { id, title, kind: "doc", trashed: false } as NoteSummary,
   reference: ref(title, year),
   pdfs: 0,
+  held: false,
 });
 const LIBRARY = [lib("n1", "Caminhada e glicemia", 2023), lib("n3", "Café e atenção", 2024), lib("n4", "Ansiedade e sono", 2022)];
 
@@ -63,7 +65,7 @@ const summary = { id: "m1", title: "Revisão do sono", kind: "matrix" } as NoteS
 function show(extra: Partial<Api> = {}, readOnly = false, matrix: MatrixView = MATRIX) {
   const matrixApply = vi.fn((_id: string, _ops: MatrixOp[]) => Promise.resolve(summary));
   const matrixRead = vi.fn(() => Promise.resolve(matrix));
-  const matrixSave = vi.fn(() => Promise.resolve("/home/ana/Downloads/Revisão do sono.xlsx"));
+  const matrixSave = vi.fn(() => Promise.resolve({ path: "/home/ana/Downloads/Revisão do sono.xlsx", leftOut: 0 }));
   const api = fakeApi({
     matrixRead,
     matrixApply,
@@ -300,7 +302,7 @@ describe("matrix note editor", () => {
       page: "página",
       quote: "trecho",
       none: "Não consta",
-    });
+    }, false);
   });
 
   it("changes nothing when read-only, though it still exports", async () => {
@@ -426,5 +428,114 @@ describe("matrix note editor", () => {
   it("starts empty with a hint", async () => {
     show({}, false, { title: "", columns: [], rows: [] });
     expect(await screen.findByShadowText(/Matriz vazia\. Crie as variáveis/)).toBeTruthy();
+  });
+});
+
+/** The matrix with Lima's article guarded: read open, it comes whole. */
+const GUARDED: MatrixView = {
+  ...MATRIX,
+  rows: MATRIX.rows.map((r) => (r.id === "r1" ? { ...r, article: { ...r.article, guarded: true } } : r)),
+};
+
+/** Shows matrix "m1" with the drawer `open`; `drawer` changes it later. */
+function showDrawer(open: boolean, extra: Partial<Api> = {}) {
+  const matrixRead = vi.fn((_id: string, _shut?: boolean) => Promise.resolve(GUARDED));
+  const matrixSave = vi.fn(() => Promise.resolve({ path: "/home/ana/Downloads/Revisão do sono.csv", leftOut: 0 }));
+  const api = fakeApi({ matrixRead, matrixSave, libraryList: vi.fn(() => Promise.resolve(LIBRARY)), ...extra });
+  const ui = (now: boolean) => (
+    <ApiContext.Provider value={api}>
+      <SensitiveOpenContext.Provider value={now}>
+        <MatrixEditor noteId="m1" onSummary={() => {}} readOnly={false} onOpenNote={() => {}} remoteVersion={0} models={0} />
+      </SensitiveOpenContext.Provider>
+    </ApiContext.Provider>
+  );
+  const { rerender } = render(ui(open));
+  return { matrixRead, matrixSave, drawer: (now: boolean) => rerender(ui(now)) };
+}
+
+/** The matrix with "Sono e pressão" guarded too. */
+const guardedSleep: MatrixView = {
+  ...MATRIX,
+  rows: MATRIX.rows.map((r) => (r.id === "r2" ? { ...r, article: { ...r.article, guarded: true } } : r)),
+};
+
+describe("matrix with a sensitive article", () => {
+  it("holds the row back the moment the drawer closes, and reads it again", async () => {
+    const { matrixRead, drawer } = showDrawer(true);
+    expect(await screen.findByShadowText("84 adultos")).toBeTruthy();
+    expect(matrixRead).toHaveBeenLastCalledWith("m1", false);
+    drawer(false);
+    // At once, before the vault answers again.
+    expect(screen.queryByShadowText("84 adultos")).toBeNull();
+    expect(screen.getByShadowText("Sensível: abra a gaveta para ver")).toBeTruthy();
+    expect(screen.queryByShadowText("@lima2023 · 2023")).toBeNull();
+    // The other article stays as it was.
+    expect(screen.getByShadowRole("button", { name: "Abrir Sono e pressão" })).toBeTruthy();
+    await waitFor(() => expect(matrixRead).toHaveBeenLastCalledWith("m1", true));
+  });
+
+  it("puts the left-out articles in the file only when asked", async () => {
+    const matrixSave = vi
+      .fn()
+      .mockResolvedValueOnce({ path: "/home/ana/Downloads/Revisão do sono.csv", leftOut: 1 })
+      .mockResolvedValueOnce({ path: "/home/ana/Downloads/Revisão do sono (2).csv", leftOut: 0 });
+    showDrawer(true, { matrixSave });
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Exportar" }));
+    fireEvent.click(await screen.findByShadowRole("menuitem", { name: /CSV/ }));
+    expect(await screen.findByShadowText(/1 artigo de nota sensível ficou de fora do arquivo\./)).toBeTruthy();
+    expect(matrixSave).toHaveBeenLastCalledWith("m1", "csv", expect.anything(), false);
+    fireEvent.click(screen.getByShadowText("Incluir mesmo assim"));
+    await waitFor(() => expect(matrixSave).toHaveBeenLastCalledWith("m1", "csv", expect.anything(), true));
+    expect(await screen.findByShadowText("Salvo em /home/ana/Downloads/Revisão do sono (2).csv")).toBeTruthy();
+    expect(screen.queryByShadowText(/ficou de fora/)).toBeNull();
+  });
+
+  it("asks before removing a held row, whose answers are not on screen", async () => {
+    const matrixApply = vi.fn((_id: string, _ops: MatrixOp[]) => Promise.resolve(summary));
+    showDrawer(false, { matrixApply });
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Tirar Artigo sensível da matriz" }));
+    expect(await screen.findByShadowText(/saem junto com ele/)).toBeTruthy();
+    expect(matrixApply).not.toHaveBeenCalled();
+  });
+
+  it("closes a sensitive article's open cell when the drawer closes, for good", async () => {
+    const { drawer } = showDrawer(true);
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Amostra em Caminhada e glicemia: 84 adultos (p. 2)" }));
+    await findDialog("Amostra");
+    const openDialogs = () => document.querySelectorAll("md-dialog[open]").length;
+    drawer(false);
+    // Gone in the render the drawer closes in, before any effect runs.
+    expect(openDialogs()).toBe(0);
+    // Opening the drawer again does not bring the dialog back.
+    drawer(true);
+    await screen.findByShadowText("84 adultos");
+    expect(openDialogs()).toBe(0);
+  });
+
+  it("hides a fill notice naming a sensitive article while the drawer is closed", async () => {
+    const matrixFill = vi.fn((): Promise<MatrixFilled> => Promise.reject({ code: "matrix_no_pdf", params: {} }));
+    const { drawer } = showDrawer(true, withModel({ matrixFill, matrixRead: vi.fn(() => Promise.resolve(guardedSleep)) }));
+    fireEvent.click(await fillAll());
+    expect(await screen.findByShadowText(/^Sono e pressão: /)).toBeTruthy();
+    drawer(false);
+    expect(screen.queryByShadowText(/^Sono e pressão: /)).toBeNull();
+    drawer(true);
+    expect(await screen.findByShadowText(/^Sono e pressão: /)).toBeTruthy();
+  });
+
+  it("hides a fill notice once its article is marked after the fill", async () => {
+    // Public when filled; its folder is marked afterwards, which the next
+    // read of the matrix shows.
+    let marked = false;
+    const matrixRead = vi.fn(() => Promise.resolve(marked ? guardedSleep : MATRIX));
+    const matrixFill = vi.fn((): Promise<MatrixFilled> => Promise.reject({ code: "matrix_no_pdf", params: {} }));
+    const { drawer } = showDrawer(true, withModel({ matrixFill, matrixRead }));
+    fireEvent.click(await fillAll());
+    expect(await screen.findByShadowText(/^Sono e pressão: /)).toBeTruthy();
+    marked = true;
+    drawer(false);
+    await waitFor(() => expect(screen.queryByShadowText(/^Sono e pressão: /)).toBeNull());
+    drawer(true);
+    expect(await screen.findByShadowText(/^Sono e pressão: /)).toBeTruthy();
   });
 });

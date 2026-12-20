@@ -7,9 +7,9 @@
 // settled disagreements listed with the others, and the bands of kappa.
 import { describe, expect, it } from "vitest";
 import type { ScreeningRecord, ScreeningStageState, ScreeningView } from "../lib/types";
-import { applyOp, kappaBand, listed, needsReload, reviewerNames, shiftReason, validDay } from "./model";
+import { applyOp, heldScreening, kappaBand, listed, needsReload, reviewerNames, shiftReason, validDay } from "./model";
 
-const article = { title: "Sono", key: "rocha2025", year: 2025, doi: "", missing: false };
+const article = { title: "Sono", key: "rocha2025", year: 2025, doi: "", missing: false, guarded: false, held: false };
 const stage = (over: Partial<ScreeningStageState> = {}): ScreeningStageState => ({
   mine: null,
   outcome: "pending",
@@ -260,5 +260,18 @@ describe("screening model", () => {
   it("takes only real days for a search, as the vault does", () => {
     for (const ok of ["", "2026-03-02", "2024-02-29"]) expect(validDay(ok)).toBe(true);
     for (const bad of ["2026-02-31", "2026-13-01", "2025-02-29", "2026-3-2", "ontem"]) expect(validDay(bad)).toBe(false);
+  });
+});
+
+describe("heldScreening", () => {
+  it("names a guarded article's record by nothing of its record while the drawer is closed", () => {
+    const first = VIEW.records[0];
+    const v: ScreeningView = { ...VIEW, records: VIEW.records.map((r) => (r === first ? { ...r, article: { ...r.article, guarded: true } } : r)) };
+    const held = heldScreening(v);
+    expect(at(held, first.id).article).toMatchObject({ title: "", key: "", year: null, doi: "", held: true });
+    // Where it stands in the screening stays: only the record is held back.
+    expect(at(held, first.id).ta).toEqual(first.ta);
+    expect(held.records.slice(1)).toEqual(v.records.slice(1));
+    expect(heldScreening(VIEW)).toBe(VIEW);
   });
 });

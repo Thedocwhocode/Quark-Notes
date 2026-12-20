@@ -159,7 +159,7 @@ function RecordRow({
 }) {
   const { t } = useT();
   const s = (stage === "ta" ? r.ta : r.ft) ?? r.ta;
-  const name = r.article.title || t("matrix:article_untitled");
+  const name = r.article.title || (r.article.held ? t("matrix:article_sensitive") : t("matrix:article_untitled"));
   const meta = [r.article.key && `@${r.article.key}`, r.article.year, r.article.doi].filter(Boolean).join(" · ");
   const decide = (verdict?: ScreeningVerdict, reason = "") => {
     onExcluding(false);

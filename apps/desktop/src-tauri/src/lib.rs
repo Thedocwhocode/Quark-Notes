@@ -342,23 +342,38 @@ async fn references_import(
     })
     .await
 }
-/// The references of `folder` (or of the whole vault) as text in `format`.
+/// The references of `folder` (or of the whole vault) as text in `format`;
+/// a guarded note's record goes in only with `guarded`, the person's yes.
 #[tauri::command]
-async fn references_export(b: B<'_>, folder: Option<String>, format: String) -> CmdResult<String> {
-    blocking(&b, move |b| b.export_references(folder.as_deref(), &format)).await
+async fn references_export(
+    b: B<'_>,
+    folder: Option<String>,
+    format: String,
+    guarded: Option<bool>,
+) -> CmdResult<backend::ReferencesText> {
+    blocking(&b, move |b| {
+        b.export_references(folder.as_deref(), &format, guarded.unwrap_or(false))
+    })
+    .await
 }
 /// "Conferir referências": the `.cite` calls of a note's text checked
-/// against the library, with the references of `folder` never cited.
+/// against the library, with the references of `folder` never cited;
+/// `shut` when the window shows the sensitive notes closed.
 #[tauri::command]
 async fn references_check(
     b: B<'_>,
     text: String,
     folder: Option<String>,
+    shut: Option<bool>,
 ) -> CmdResult<qn_core::CitationCheck> {
-    blocking(&b, move |b| b.check_citations(&text, folder.as_deref())).await
+    blocking(&b, move |b| {
+        b.check_citations(&text, folder.as_deref(), shut.unwrap_or(false))
+    })
+    .await
 }
 /// Saves the export as a file in the Downloads folder, under a name not
-/// taken there, and says where it went.
+/// taken there, and says where it went and how many guarded notes' records
+/// it left out; they go in only with `guarded`, the person's yes.
 #[tauri::command]
 async fn references_save(
     app: tauri::AppHandle,
@@ -366,11 +381,16 @@ async fn references_save(
     folder: Option<String>,
     format: String,
     name: String,
-) -> CmdResult<String> {
+    guarded: Option<bool>,
+) -> CmdResult<backend::SavedExport> {
     let dir = downloads(&app)?;
     blocking(&b, move |b| {
-        let text = b.export_references(folder.as_deref(), &format)?;
-        backend::save_export(&dir, &name, &text).map(|p| p.display().to_string())
+        let out = b.export_references(folder.as_deref(), &format, guarded.unwrap_or(false))?;
+        let path = backend::save_export(&dir, &name, &out.text)?;
+        Ok(backend::SavedExport {
+            path: path.display().to_string(),
+            left_out: out.left_out,
+        })
     })
     .await
 }
@@ -942,10 +962,18 @@ async fn note_tool(
     })
     .await
 }
-/// The articles of the library view, with the folders inside `folder`.
+/// The articles of the library view, with the folders inside `folder`;
+/// `shut` when the window shows the sensitive notes closed.
 #[tauri::command]
-async fn library_list(b: B<'_>, folder: Option<String>) -> CmdResult<Vec<ask::LibraryRow>> {
-    blocking(&b, move |b| b.library_list(folder.as_deref())).await
+async fn library_list(
+    b: B<'_>,
+    folder: Option<String>,
+    shut: Option<bool>,
+) -> CmdResult<Vec<ask::LibraryRow>> {
+    blocking(&b, move |b| {
+        b.library_list_as(folder.as_deref(), shut.unwrap_or(false))
+    })
+    .await
 }
 /// The article record of a reference note, for the panel beside its PDF.
 #[tauri::command]
@@ -1554,10 +1582,11 @@ async fn dashboard_apply(
 ) -> CmdResult<NoteSummary> {
     blocking(&b, move |b| b.dashboard_apply(&id, ops)).await
 }
-/// Extraction matrix `id` as the editor shows it (phase 16, deliverable 2).
+/// Extraction matrix `id` as the editor shows it (phase 16, deliverable 2);
+/// `shut` when the window shows the sensitive notes closed.
 #[tauri::command]
-async fn matrix_read(b: B<'_>, id: String) -> CmdResult<qn_core::MatrixView> {
-    blocking(&b, move |b| b.matrix_read(&id)).await
+async fn matrix_read(b: B<'_>, id: String, shut: Option<bool>) -> CmdResult<qn_core::MatrixView> {
+    blocking(&b, move |b| b.matrix_read_as(&id, shut.unwrap_or(false))).await
 }
 /// Saves the editor's changes to matrix note `id`, in order, as one change, and tells
 /// sync to push.
@@ -1567,6 +1596,7 @@ async fn matrix_apply(b: B<'_>, id: String, ops: Vec<qn_core::MatrixOp>) -> CmdR
 }
 /// Saves matrix `id` as a CSV or spreadsheet file in the Downloads folder, with the
 /// headings in the window's language, under a name not taken there, and says where.
+/// The rows of guarded articles go in only with `guarded`, the person's yes.
 #[tauri::command]
 async fn matrix_save(
     app: tauri::AppHandle,
@@ -1574,18 +1604,23 @@ async fn matrix_save(
     id: String,
     format: qn_core::MatrixFormat,
     labels: qn_core::MatrixLabels,
-) -> CmdResult<String> {
+    guarded: Option<bool>,
+) -> CmdResult<backend::SavedExport> {
     let dir = downloads(&app)?;
     blocking(&b, move |b| {
-        b.matrix_save(&dir, &id, format, &labels)
-            .map(|p| p.display().to_string())
+        b.matrix_save(&dir, &id, format, &labels, guarded.unwrap_or(false))
     })
     .await
 }
-/// Screening `id` as the editor shows it (phase 16, deliverable 3).
+/// Screening `id` as the editor shows it (phase 16, deliverable 3); `shut`
+/// when the window shows the sensitive notes closed.
 #[tauri::command]
-async fn screening_read(b: B<'_>, id: String) -> CmdResult<qn_core::ScreeningView> {
-    blocking(&b, move |b| b.screening_read(&id)).await
+async fn screening_read(
+    b: B<'_>,
+    id: String,
+    shut: Option<bool>,
+) -> CmdResult<qn_core::ScreeningView> {
+    blocking(&b, move |b| b.screening_read_as(&id, shut.unwrap_or(false))).await
 }
 /// Saves the editor's changes to screening note `id`, in order, as one change, and
 /// tells sync to push.
@@ -1626,18 +1661,19 @@ async fn screening_save_prisma(
     .await
 }
 /// Saves screening `id` as a CSV file in the Downloads folder, with the headings in
-/// the window's language, under a name not taken there, and says where.
+/// the window's language, under a name not taken there, and says where. A guarded
+/// article's record goes in only with `guarded`, the person's yes.
 #[tauri::command]
 async fn screening_save_csv(
     app: tauri::AppHandle,
     b: B<'_>,
     id: String,
     labels: qn_core::ScreeningLabels,
-) -> CmdResult<String> {
+    guarded: Option<bool>,
+) -> CmdResult<backend::SavedExport> {
     let dir = downloads(&app)?;
     blocking(&b, move |b| {
-        b.screening_save_csv(&dir, &id, &labels)
-            .map(|p| p.display().to_string())
+        b.screening_save_csv(&dir, &id, &labels, guarded.unwrap_or(false))
     })
     .await
 }

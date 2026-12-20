@@ -76,6 +76,16 @@ export function useSensitiveOpen(): boolean {
   return useContext(SensitiveOpenContext);
 }
 
+/** Opens the drawer with the vault password, for a panel deep in the
+ * window that asks for it in place (an export that would leave sensitive
+ * articles out, phase 20, 8b2b); null where no drawer is set up. */
+export const SensitiveUnlockContext = createContext<((password: string) => Promise<void>) | null>(null);
+
+/** The drawer's password check, or null where there is none. */
+export function useSensitiveUnlock(): ((password: string) => Promise<void>) | null {
+  return useContext(SensitiveUnlockContext);
+}
+
 /** Follows the drawer of sensitive notes: asks Rust once on mount, listens
  * for Rust's notice that it closed by itself, and tracks unlocks and locks
  * made here. */

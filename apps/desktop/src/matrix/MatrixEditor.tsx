@@ -16,21 +16,22 @@
 // of pigeonholes; each slip holds the answer with the photocopied line and
 // its page clipped on, so the committee can check any answer at its
 // source.
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, Button, Dialog, Icon, IconButton, Menu, MenuItem, Progress, Tooltip } from "../ui";
 import { NoteLoading } from "../components/NoteLoading";
 import { KeyedNotices } from "../components/KeyedNotices";
 import { KeyedBar } from "../components/KeyedBar";
-import { ExportNotice, exportStored, type ExportResult } from "../components/ExportNotice";
+import { ExportNotice, exportStored, useOneExport, type ExportResult } from "../components/ExportNotice";
 import { useApi } from "../lib/context";
 import { newId } from "../lib/newId";
-import { useOrderedView, type KeyedEditorProps } from "../lib/useOrderedView";
+import { type KeyedEditorProps } from "../lib/useOrderedView";
+import { useGuardedView } from "../lib/useGuardedView";
 import { useT } from "../i18n";
 import type { MatrixFormat, MatrixOp, MatrixRow, MatrixView } from "../lib/types";
 import { ArticlePicker } from "./ArticlePicker";
 import { CellDialog, type OpenCell } from "./CellDialog";
 import { ColumnDialog, type ColumnTarget } from "./ColumnDialog";
-import { MAX_COLUMNS, MAX_ROWS, MAX_TITLE, addRows, applyOp, needsReload, shiftColumn, shiftRow } from "./model";
+import { MAX_COLUMNS, MAX_ROWS, MAX_TITLE, addRows, applyOp, heldView, needsReload, shiftColumn, shiftRow } from "./model";
 import { fillable, useMatrixFill } from "./useMatrixFill";
 
 
@@ -53,11 +54,16 @@ export function MatrixEditor({
 }) {
   const api = useApi();
   const { t } = useT();
-  const read = useCallback((id: string) => api.matrixRead(id), [api]);
+  // With the drawer of sensitive notes closed, the matrix is read as a
+  // closed drawer shows it: each sensitive article's row keeps its place,
+  // named by its note's title, without its record or cells (phase 20,
+  // 8b2b).
+  const read = useCallback((id: string, shut: boolean) => api.matrixRead(id, shut), [api]);
   const apply = useCallback((id: string, ops: MatrixOp[]) => api.matrixApply(id, ops), [api]);
-  const { view, error, setError, write, flush, refused, discard, reload, stale } = useOrderedView<MatrixView, MatrixOp>({
+  const { view, error, setError, write, flush, refused, discard, reload, stale, drawer } = useGuardedView<MatrixView, MatrixOp>({
     noteId,
     read,
+    held: heldView,
     apply,
     applyOp,
     onSummary,
@@ -74,12 +80,34 @@ export function MatrixEditor({
   const [picking, setPicking] = useState(false);
   const [exporting, setExporting] = useState<HTMLElement | null>(null);
   const [saved, setSaved] = useState<ExportResult | null>(null);
+  // The format of the last export, for writing it again with the sensitive
+  // articles once the person says so.
+  const [lastFormat, setLastFormat] = useState<MatrixFormat | null>(null);
+  const [oneExport, savingNow] = useOneExport();
   // The row whose removal waits for a yes: it has answers, which go with it.
   const [removing, setRemoving] = useState<string | null>(null);
 
   const have = useMemo(() => new Set(view?.rows.map((r) => r.note)), [view]);
-  const articleName = (r: MatrixRow) => r.article.title || t("matrix:article_untitled");
+  const articleName = (r: MatrixRow) =>
+    r.article.title || (r.article.held ? t("matrix:article_sensitive") : t("matrix:article_untitled"));
   const model = useMatrixFill({ noteId, readOnly, models, flush, reload, onSummary, name: articleName });
+  // With the drawer closed, what the fill names of an article guarded then
+  // or now stays hidden: a mark set after the fill began (on the note or
+  // its folder) counts as soon as the matrix's rows show it. An article
+  // no longer in the matrix counts as guarded, since its mark can't be read.
+  const guardedNow = (note: string) => {
+    const row = view?.rows.find((r) => r.note === note);
+    return !row || row.article.guarded || row.article.held;
+  };
+  const readingHidden = !drawer && (model.readingGuarded || (model.readingNote !== null && guardedNow(model.readingNote)));
+  const reportHidden = !drawer && !!model.report && (model.report.guarded || model.report.notes.some(guardedNow));
+
+  // A cell whose row a closed drawer holds back is forgotten, so opening
+  // the drawer again does not bring its dialog back.
+  const heldOpen = !!cell && !!view?.rows.some((r) => (r.id === cell.row || r.note === cell.note) && r.article.held);
+  useEffect(() => {
+    if (heldOpen) setCell(null);
+  }, [heldOpen]);
 
   if (!view) return <NoteLoading error={error} label={t("matrix:loading")} />;
 
@@ -96,8 +124,9 @@ export function MatrixEditor({
     column === "" ? { kind: "new" } : at >= 0 ? { kind: "edit", column: view.columns[at], first: at === 0, last: at === view.columns.length - 1 } : null;
   const openRow = cell && (view.rows.find((r) => r.id === cell.row) ?? view.rows.find((r) => r.note === cell.note));
   const openCol = cell && view.columns.find((c) => c.id === cell.col);
+  // A row held back by a closed drawer closes its cell: the answer is not on screen.
   const openCell: OpenCell | null =
-    openRow && openCol
+    openRow && openCol && !openRow.article.held
       ? { row: openRow.id, note: openRow.note, column: openCol, article: articleName(openRow), cell: openRow.cells[openCol.id] }
       : null;
 
@@ -117,10 +146,13 @@ export function MatrixEditor({
 
   /** Writes the matrix to the Downloads folder once every change is
    * stored; a refused change not yet discarded stops it, since the file
-   * would miss what the person believes kept. */
-  const exportAs = async (format: MatrixFormat) => {
+   * would miss what the person believes kept. The rows of sensitive
+   * articles go in only with `guarded`, the person's yes after the
+   * notice said they were left out. */
+  const exportAs = async (format: MatrixFormat, guarded = false) => {
     setExporting(null);
     setSaved(null);
+    setLastFormat(format);
     const labels = {
       article: t("matrix:col_article"),
       key: t("matrix:col_key"),
@@ -130,7 +162,7 @@ export function MatrixEditor({
       quote: t("matrix:col_quote"),
       none: t("matrix:not_found"),
     };
-    setSaved(await exportStored(flush, t("matrix:export_refused"), () => api.matrixSave(noteId, format, labels)));
+    setSaved(await exportStored(flush, t("matrix:export_refused"), () => api.matrixSave(noteId, format, labels, guarded)));
   };
 
   return (
@@ -158,7 +190,12 @@ export function MatrixEditor({
               </Button>
             </Tooltip>
             <Tooltip title={fillHint}>
-              <Button variant="tonal" icon="wand_stars" disabled={!canFill(view.rows)} onClick={() => void model.fill(view.rows, view.columns)}>
+              <Button
+                variant="tonal"
+                icon="wand_stars"
+                disabled={!canFill(view.rows.filter((r) => !r.article.held))}
+                onClick={() => void model.fill(view.rows.filter((r) => !r.article.held), view.columns)}
+              >
                 {t("matrix:fill_all")}
               </Button>
             </Tooltip>
@@ -169,10 +206,10 @@ export function MatrixEditor({
         </Button>
       </KeyedBar>
       <Menu anchor={exporting} open={!!exporting} onClose={() => setExporting(null)} aria-label={t("matrix:export")}>
-        <MenuItem icon="description" supporting={t("matrix:export_csv_hint")} onClick={() => void exportAs("csv")}>
+        <MenuItem icon="description" supporting={t("matrix:export_csv_hint")} onClick={() => void oneExport(() => exportAs("csv"))}>
           {t("matrix:export_csv")}
         </MenuItem>
-        <MenuItem icon="table" supporting={t("matrix:export_xlsx_hint")} onClick={() => void exportAs("xlsx")}>
+        <MenuItem icon="table" supporting={t("matrix:export_xlsx_hint")} onClick={() => void oneExport(() => exportAs("xlsx"))}>
           {t("matrix:export_xlsx")}
         </MenuItem>
       </Menu>
@@ -186,13 +223,18 @@ export function MatrixEditor({
       {model.reading !== null && (
         <div className="qn-mx-filling" role="status">
           <Progress kind="circular" size={18} aria-label={t("matrix:fill_running")} />
-          <span>{model.loading ? t("reference:loading_model") : t("matrix:fill_reading", { article: model.reading })}</span>
+          <span>
+            {model.loading
+              ? t("reference:loading_model")
+              : t("matrix:fill_reading", { article: readingHidden ? t("matrix:article_sensitive") : model.reading })}
+          </span>
           <Button variant="text" onClick={model.stop}>
             {t("reference:stop")}
           </Button>
         </div>
       )}
-      {model.report && (
+      {/* A report naming a sensitive article waits while the drawer is closed. */}
+      {model.report && !reportHidden && (
         <Alert severity={model.report.kind} onClose={model.clearReport}>
           {model.report.lines.map((line) => (
             <p key={line} className="qn-mx-fill-line">
@@ -201,7 +243,13 @@ export function MatrixEditor({
           ))}
         </Alert>
       )}
-      <ExportNotice result={saved} onClose={() => setSaved(null)} />
+      <ExportNotice
+        result={saved}
+        onClose={() => setSaved(null)}
+        leftOutText={(count) => t("matrix:left_out_guarded", { count })}
+        onInclude={lastFormat ? () => void oneExport(() => exportAs(lastFormat, true)) : undefined}
+        busy={savingNow}
+      />
       <div className="qn-mx-scroll">
         {view.columns.length === 0 && view.rows.length === 0 ? (
           <p className="qn-mx-empty">{readOnly ? t("matrix:empty_read_only") : t("matrix:empty")}</p>
@@ -242,10 +290,13 @@ export function MatrixEditor({
                       last={i === view.rows.length - 1}
                       onOpen={onOpenNote && !r.article.missing ? () => onOpenNote(r.note) : undefined}
                       onShift={(by) => run(shiftRow(view, r.id, by))}
-                      onFill={canFill([r]) ? () => void model.fill([r], view.columns) : undefined}
+                      onFill={!r.article.held && canFill([r]) ? () => void model.fill([r], view.columns) : undefined}
                       fillHint={fillHint}
                       onRemove={() =>
-                        Object.keys(r.cells).length > 0 ? setRemoving(r.id) : write([{ op: "removeRow", id: r.id }])
+                        // A held row's answers are not on screen, so it may have some: ask.
+                        r.article.held || Object.keys(r.cells).length > 0
+                          ? setRemoving(r.id)
+                          : write([{ op: "removeRow", id: r.id }])
                       }
                     />
                   </th>
@@ -255,7 +306,7 @@ export function MatrixEditor({
                         row={r}
                         col={c.id}
                         label={t("matrix:cell_label", { variable: c.name || t("matrix:variable_untitled"), article: articleName(r) })}
-                        readOnly={readOnly}
+                        readOnly={readOnly || r.article.held}
                         onOpen={() => setCell({ row: r.id, note: r.note, col: c.id })}
                       />
                     </td>
@@ -377,8 +428,14 @@ function ArticleHead({
       ) : (
         <span className="qn-mx-article-title">{name}</span>
       )}
-      {(meta || r.article.missing) && (
+      {(meta || r.article.missing || r.article.held) && (
         <span className="qn-mx-article-meta">
+          {r.article.held && (
+            <span className="qn-mx-missing">
+              <Icon name="lock" size={14} />
+              {t("matrix:article_held")}
+            </span>
+          )}
           {r.article.missing && (
             <span className="qn-mx-missing">
               <Icon name="warning" size={14} />

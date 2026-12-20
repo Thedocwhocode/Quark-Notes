@@ -25,5 +25,6 @@
   "et_al": "{{first}} 等",
   "in_pdf_page": "PDF 第 {{page}} 页",
   "by_meaning": "按语义",
-  "meaning_only": "没有文章包含这些词；这些文章的 PDF 谈到了相关内容"
+  "meaning_only": "没有文章包含这些词；这些文章的 PDF 谈到了相关内容",
+  "held": "敏感笔记：打开抽屉前，其记录保持隐藏"
 }

@@ -9,6 +9,47 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.10.21] - 2026-12-20
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **A biblioteca de referências respeita a gaveta.** Com as notas sensíveis fechadas, o artigo de uma nota sensível aparece na biblioteca só pelo título da nota, com um cadeado, sem autores, revista, ano nem DOI. É como a lombada de uma pasta na estante: dá para ver que ela está ali, mas não o que tem dentro.
+- **Matriz e triagem também.** Na matriz de extração e na triagem, a linha de um artigo sensível continua no lugar, mas sem as respostas e sem os dados do artigo até você abrir a gaveta. Ao fechar a gaveta, a linha se fecha na hora, antes mesmo de o app reler a nota.
+- **Exportar pergunta antes.** Ao copiar ou salvar as referências, a matriz ou as decisões da triagem, o que vem de notas sensíveis fica de fora e o app diz quantos ficaram (na triagem, a linha continua no arquivo com o título da nota, as buscas e as decisões, mas sem os dados do artigo). Se você quiser, "Incluir mesmo assim" exporta de novo com eles; com a gaveta fechada, a senha do cofre é pedida ali mesmo. Um arquivo que sai do computador não volta para o cofre, por isso a escolha é sua, a cada vez.
+- **Citar por DOI ou PMID não vaza.** Se o cofre já tem a obra numa nota sensível e a gaveta está fechada, o app avisa que ela está numa nota sensível, em vez de oferecer a busca na Crossref, na OpenAlex ou no PubMed. Assim o identificador não sai do computador por uma obra que você já tem.
+- **"Conferir referências" conta sem mostrar.** Uma citação de nota sensível conta como conhecida, mas não entra na lista, na conferência dos campos da ABNT nem no aviso de retratação até você abrir a gaveta; o app diz quantas ficaram assim.
+- **O que o modelo leu leva a marca.** Quando o modelo preenche a matriz lendo o PDF de um artigo sensível, a matriz passa a ser sensível também, porque agora guarda palavras dele.
+- **Corrigir o resumo e ver retratações pedem a gaveta.** Os dois mostram o conteúdo do artigo, então, para uma nota sensível, só funcionam com a gaveta aberta.
+- **Quando não dá para saber, protege.** Um artigo apagado de vez (ou que não está neste aparelho) conta como sensível na matriz e na triagem, porque o app já não sabe se ele era. E ao fechar a gaveta, o que estava na tela (a célula aberta da matriz, o aviso do preenchimento, a conferência de referências) some no mesmo instante.
+
+Ainda não: manuscritos e o site exportado (próxima versão), quadros, tarefas tiradas de uma nota sensível e o compartilhamento (a seguinte). Também fica para a seguinte a busca na matriz preenchida antes de o artigo ser marcado: o texto dela ainda é achado pela busca com a gaveta fechada.
+
+### Adicionado
+
+- `qn-core`: `MatrixArticle.guarded` e `held`; `matrix_article(note, hold)` devolve, para uma nota protegida lida com a gaveta fechada, só o título da nota. `matrix_read_held` e `screening_read_held` esvaziam as células e o registro das linhas seguradas. `MatrixExport` e `ScreeningExport` (reexportados) dizem quantos artigos protegidos ficaram de fora (`left_out`); `matrix_export(…, guarded)` tira as linhas protegidas sem o sim, e `screening_csv(…, guarded)` nomeia o artigo só pelo título da nota.
+- `qn-core/src/refcheck.rs`: `RefNote.held` e `CitationCheck.held`; `check_citations(…, hold)` conta as chaves de notas protegidas como conhecidas e as deixa fora da lista ABNT, dos campos faltando, das retratações e das não citadas (estas só pelo título).
+- `apps/desktop/src-tauri/src/sensitive.rs`: `with_found` confere a marca da nota que a busca achou, no mesmo lock em que achou.
+- `apps/desktop/src-tauri/src/backend.rs`: `ReferencesText` e `SavedExport` (`text`/`path` e `left_out`); `matrix_read_as` e `screening_read_as` recebem `shut` (a janela mostra a gaveta fechada).
+- Janela: `GuardedLeftOut` (o aviso "ficou de fora" com "Incluir mesmo assim" e a senha no lugar), `SensitiveUnlockContext` e `useSensitiveUnlock` (`lib/sensitive.ts`), `heldView` (`matrix/model.ts`), `heldScreening` (`screening/model.ts`) e `heldRows` (`LibraryView.tsx`), que fecham a tela na hora em que a gaveta fecha.
+- Chaves novas nas quatro línguas: `sensitive:include`, `include_title`, `include_intro`; `references:left_out_guarded`; `matrix:left_out_guarded`, `article_sensitive`, `article_held`; `screening:left_out_guarded`; `library:held`; `citecheck:held`; `editor:cite_sensitive`.
+- Testes: `apps/desktop/src-tauri/tests/sensitive_library.rs` (7 testes: biblioteca, DOI/PMID, exportar referências, matriz, triagem, conferir referências e resumo), `matrix_fill.rs` (a leitura de um PDF protegido marca a matriz; uma leitura que não guardou nada não marca), `retraction.rs` (retratação de artigo protegido só com a gaveta aberta), `qn-core/tests/matrix.rs`; na janela, `GuardedLeftOut.test.tsx`, a matriz que se fecha com a gaveta e exporta com "Incluir", a triagem, as referências copiadas sem e com as protegidas, a conferência que conta as protegidas, a citação por identificador que não oferece busca e `heldView`/`heldScreening`. As guardas novas foram conferidas por mutação.
+
+### Mudado
+
+- `library_list` (`library_list_as(folder, shut)`), `matrix_read`, `screening_read` e `references_check` recebem `shut` da janela; `LibraryRow.held`.
+- `matrix_save`, `screening_save_csv`, `references_export` e `references_save` recebem `guarded` (o sim da pessoa, que pede a gaveta aberta) e devolvem quantos ficaram de fora; `ExportNotice` e `exportStored` aceitam esse número.
+- `reference_find_id` e `reference_cite_id` respondem `sensitive_locked`, e não "nenhuma", para uma obra de nota protegida com a gaveta fechada; `citeById` mostra `editor:cite_sensitive` no lugar da oferta de busca.
+- `summary_correct` e `retraction_notices` conferem a gaveta para nota protegida.
+- O preenchimento da matriz (`matrix_fill`) segura a leitura se o artigo ou o PDF for protegido e dá à matriz a marca do artigo (`keep_mark`) antes de gravar.
+- `MatrixEditor`, `ScreeningEditor`, `ArticlePicker`, `LibraryView` e `CiteCheckDialog` leem como fechada enquanto a janela mostra a gaveta fechada e releem quando ela muda; numa linha segurada, a matriz não oferece preencher nem editar, e tirar a linha pede confirmação, porque as respostas dela não estão na tela. Matriz e triagem usam o gancho novo `useGuardedView` (`lib/useGuardedView.ts`), e o `ArticlePicker` fecha os registros na hora em que a gaveta fecha (`heldRows`).
+- "Conferir referências" não sugere, para uma chave desconhecida, a chave de uma nota protegida com a gaveta fechada: a chave diz o autor e o ano.
+- O preenchimento da matriz só dá a marca quando o artigo é protegido, agora ou quando o PDF foi lido (tirar a marca no meio não solta a leitura). Apagar o PDF no meio não marca a matriz por si só: pede a gaveta, e a marca vem só da proteção que o artigo tinha quando o PDF foi lido, ou tem agora. Um artigo protegido na leitura e por nada agora dá à matriz marca própria, mesmo quando uma pasta protegida guarda a matriz: tirar a marca da pasta não solta as leituras.
+- `matrix_article`: um artigo que já não está neste aparelho conta como protegido, como em `note_guarded_or_gone`; `Cite::name` (`screening.rs`) não dá nome tirado da cópia a um artigo segurado. "Conferir referências" conta as notas protegidas de uma chave dividida.
+- Na janela, o que estava na tela some no mesmo desenho em que a gaveta fecha: a lista da biblioteca, a conferência de referências, o diálogo da célula da matriz e os avisos do preenchimento que citam um artigo sensível. Um pedido de "Incluir mesmo assim" cujo aviso sumiu enquanto a senha era digitada não exporta nada. O seletor de artigos relê a lista quando a gaveta muda (`usePickerList(…, reloadOn)`); só a leitura mais nova grava, e uma releitura que dá certo tira o erro da anterior. O aviso "ficaram de fora" das referências some no instante em que o diálogo fecha. Os avisos do preenchimento guardam as notas que citam e somem, com a gaveta fechada, quando uma delas passa a ser protegida depois; a biblioteca não mostra o trecho de PDF de uma linha segurada.
+- `useOneExport` (`ExportNotice.tsx`): matriz e triagem gravam um arquivo de cada vez, e "Incluir mesmo assim" espera; sem como pedir a senha ali, o botão não aparece. `ReferencesDialog` junta copiar e salvar em `exportOnce`.
+
 ## [v0.10.20] - 2026-12-17
 
 ### Em linguagem simples

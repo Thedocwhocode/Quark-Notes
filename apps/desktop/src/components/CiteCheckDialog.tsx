@@ -20,6 +20,7 @@ import { Alert, Button, Dialog, List, ListItem, ListRow, Progress, Select } from
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import { useT, type I18n } from "../i18n";
+import { useSensitiveOpen } from "../lib/sensitive";
 import { RetractionSection } from "./RetractionSection";
 import type { CitationCheck, CiteField, CiteRef, Folder, FormattedRef, FormattedRun } from "../lib/types";
 
@@ -172,7 +173,8 @@ export function CiteCheckDialog({
   const { t } = useT();
   const [folders, setFolders] = useState<Folder[]>([]);
   const [folder, setFolder] = useState(NO_FOLDER);
-  const [check, setCheck] = useState<CitationCheck | null>(null);
+  // The last check and whether the drawer was open when it was asked for.
+  const [checked, setCheck] = useState<{ check: CitationCheck; open: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Whether the folders could not be read, and a counter to read them again.
   const [foldersFailed, setFoldersFailed] = useState(false);
@@ -202,21 +204,28 @@ export function CiteCheckDialog({
     };
   }, [api, open, foldersTry]);
 
-  // The check, at each opening and for each folder chosen. The text is read
+  // The check, at each opening, for each folder chosen and each time the
+  // drawer of sensitive notes opens or closes: closed, a sensitive
+  // reference still counts as known but shows nothing of its record (phase
+  // 20, 8b2b), and the result on screen goes at once. The text is read
   // when the check starts: what was typed up to the click.
+  const drawer = useSensitiveOpen();
+  // A check made with the drawer as it is now: one made open is gone in
+  // the very render the drawer closes, before the new check is asked for.
+  const check = checked && checked.open === drawer ? checked.check : null;
   useEffect(() => {
     if (!open) return;
     const run = ++runs.current;
     setCheck(null);
     setError(null);
-    api.checkCitations(readText(), folder === NO_FOLDER ? null : folder).then(
-      (c) => run === runs.current && setCheck(c),
+    api.checkCitations(readText(), folder === NO_FOLDER ? null : folder, !drawer).then(
+      (c) => run === runs.current && setCheck({ check: c, open: drawer }),
       (e: unknown) => run === runs.current && setError(errorText(e)),
     );
     // `readText` reads the editor at call time; a new function each render
     // would only start the same check again.
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- see above
-  }, [api, open, folder, again]);
+  }, [api, open, folder, again, drawer]);
 
   // A closed dialog starts afresh the next time: no folder chosen, no old
   // result shown while the new check runs, and a late answer dropped.
@@ -259,7 +268,8 @@ export function CiteCheckDialog({
       check.shared.length +
       check.incomplete.length +
       check.uncited.length +
-      check.retracted.length ===
+      check.retracted.length +
+      check.held ===
       0;
 
   return (
@@ -303,6 +313,11 @@ export function CiteCheckDialog({
           {clean && (
             <Alert severity="success" style={{ marginTop: 8 }}>
               {t("citecheck:clean")}
+            </Alert>
+          )}
+          {check.held > 0 && (
+            <Alert severity="info" style={{ marginTop: 8 }}>
+              {t("citecheck:held", { count: check.held })}
             </Alert>
           )}
           {check.unknown.length > 0 && (

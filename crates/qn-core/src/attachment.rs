@@ -2278,7 +2278,7 @@ pub(crate) mod tests {
         let d = tempfile::tempdir().unwrap();
         let mut w = ws(d.path());
         kept(w.add_pdf(None, "scan.pdf", &pdf("", None, "s")).unwrap());
-        let csl = w.export_references(None, "csl-json").unwrap();
+        let csl = w.export_references(None, "csl-json", false).unwrap().0;
         assert!(csl.contains("\"scan\""), "{csl}");
         assert!(!csl.contains(crate::TITLE_FROM_FILE), "{csl}");
     }

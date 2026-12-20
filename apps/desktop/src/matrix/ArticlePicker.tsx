@@ -11,7 +11,8 @@ import { PickerShell } from "../components/PickerShell";
 import { useApi } from "../lib/context";
 import { stillToAdd, usePickerList, type PickerProps } from "../lib/pickerList";
 import { useT } from "../i18n";
-import { fold } from "../components/LibraryView";
+import { useSensitiveOpen } from "../lib/sensitive";
+import { fold, heldRows } from "../components/LibraryView";
 import { MAX_ROWS } from "./model";
 
 /** The picker of articles for a matrix: `have` are the article notes it
@@ -21,8 +22,18 @@ export function ArticlePicker({ open, have, room, onClose, onAdd }: PickerProps)
   const { t } = useT();
   const api = useApi();
   const [picked, setPicked] = useState<Set<string>>(new Set());
+  // A sensitive article is listed by its note's title alone while the
+  // drawer is closed (phase 20, 8b2b).
+  const drawer = useSensitiveOpen();
   // Each opening reads the library afresh and starts with nothing ticked.
-  const { items: rows, error, filter, setFilter } = usePickerList(open, () => api.libraryList(null), () => setPicked(new Set()));
+  const { items: read, error, filter, setFilter } = usePickerList(
+    open,
+    () => api.libraryList(null, !drawer),
+    () => setPicked(new Set()),
+    drawer,
+  );
+  // A drawer that closes while the picker is open hides the records at once.
+  const rows = read && !drawer ? heldRows(read) : read;
 
   // Every article that can be picked (title, authors and year), sorted by
   // title; the filter only narrows what is shown, so a ticked article the

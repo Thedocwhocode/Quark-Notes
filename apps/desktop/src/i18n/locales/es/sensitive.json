@@ -6,5 +6,8 @@
   "open": "Abrir",
   "opening": "Abriendo…",
   "open_notice": "Nota sensible: abierta con la contraseña. Se cierra sola tras unos minutos sin uso.",
-  "close_now": "Cerrar ahora"
+  "close_now": "Cerrar ahora",
+  "include": "Incluirlas de todos modos",
+  "include_title": "Incluir notas sensibles",
+  "include_intro": "Lo que exportas sale de la bóveda. Para incluir lo que viene de notas sensibles, escribe la contraseña de la bóveda; quedan abiertas durante unos minutos de uso."
 }

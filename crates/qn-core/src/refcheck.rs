@@ -36,6 +36,10 @@ pub struct RefNote {
     /// The key a `.cite` uses for it.
     pub key: String,
     pub title: String,
+    /// The note is guarded and the check was asked with the drawer closed
+    /// (phase 20, 8b2b): `title` is the note's own, `key` is empty, and
+    /// nothing of the record is told.
+    pub held: bool,
 }
 
 /// A key the text cites that no reference of the vault has.
@@ -147,6 +151,10 @@ pub struct CitationCheck {
     /// them; set by the app (the library leaves it `None`), so the screen
     /// can tell a check made before a same-day update.
     pub retraction_revision: Option<u64>,
+    /// How many cited references were left out of the list, the missing
+    /// fields and the retractions because their note is guarded and the
+    /// drawer is closed (phase 20, 8b2b). Their keys still count as known.
+    pub held: usize,
 }
 
 impl Workspace {
@@ -155,11 +163,18 @@ impl Workspace {
     /// outside any folder), also lists the references there, and in the
     /// folders inside it, that the text never cites. With `retractions`,
     /// also flags the cited works that database lists. Reads only.
+    ///
+    /// With `hold` (the drawer is closed, phase 20, 8b2b), a reference
+    /// whose note is guarded still answers for its key, so the text is not
+    /// told its citation is unknown, but none of its record is checked or
+    /// listed: it is named by its note's title, which the note list shows
+    /// anyway, and counted in `held` when cited.
     pub fn check_citations(
         &mut self,
         text: &str,
         folder: Option<&str>,
         retractions: Option<&qn_cite::Retractions>,
+        hold: bool,
     ) -> Result<CitationCheck> {
         // Each key, in the order first cited, with the lines it is on and
         // how many times it is cited.
@@ -183,15 +198,40 @@ impl Workspace {
         // A reference with no key BibTeX can read gets a made-up one on
         // export, which no text can cite yet: it only counts as uncited.
         let mut keyless: Vec<(String, Reference)> = Vec::new();
-        for (note, r) in self.references(None)? {
+        let refs = self.references(None)?;
+        // The guarded references' notes, by their own titles, when their
+        // records are to be held back.
+        let mut held: HashMap<String, String> = HashMap::new();
+        if hold {
+            let guarded = self.store.guarded_note_ids()?;
+            for (note, _) in refs.iter().filter(|(n, _)| guarded.contains(n)) {
+                held.insert(note.clone(), self.store.note(note)?.title);
+            }
+        }
+        // How the result names a reference: by its record, or held back.
+        let name = |note: &str, r: &Reference| match held.get(note) {
+            Some(title) => RefNote {
+                note: note.to_owned(),
+                key: String::new(),
+                title: title.clone(),
+                held: true,
+            },
+            None => ref_note(note, r),
+        };
+        for (note, r) in refs {
             match r.usable_key() {
                 Some(key) => by_key.entry(key.to_owned()).or_default().push((note, r)),
                 None => keyless.push((note, r)),
             }
         }
-        // Keys folded (no case, no accents), to suggest the one meant.
+        // Keys folded (no case, no accents), to suggest the one meant. A key
+        // only held notes carry is never suggested: it names their author
+        // and year, which the hold keeps back.
         let mut folded: HashMap<String, Vec<&str>> = HashMap::new();
-        for key in by_key.keys() {
+        for (key, notes) in &by_key {
+            if notes.iter().all(|(note, _)| held.contains_key(note)) {
+                continue;
+            }
             folded.entry(qn_cite::fold_key(key)).or_default().push(key);
         }
 
@@ -218,6 +258,7 @@ impl Workspace {
                         suggestion,
                     });
                 }
+                Some([(note, _)]) if held.contains_key(note) => out.held += 1,
                 Some([(note, r)]) => {
                     let missing: Vec<_> = qn_cite::missing_fields(r)
                         .into_iter()
@@ -234,16 +275,18 @@ impl Workspace {
                     out.retracted.extend(retracted(retractions, note, r, false));
                 }
                 Some(many) => {
+                    // The held candidates are counted, as a single one is.
+                    out.held += many.iter().filter(|(n, _)| held.contains_key(n)).count();
                     // Each candidate the database lists is shown, marked as
                     // only one of the works the key may mean.
-                    for (note, r) in many {
+                    for (note, r) in many.iter().filter(|(n, _)| !held.contains_key(n)) {
                         out.retracted.extend(retracted(retractions, note, r, true));
                     }
                     out.shared.push(SharedKey {
                         key: key.clone(),
                         lines: shown,
                         uses: *n,
-                        notes: many.iter().map(|(n, r)| ref_note(n, r)).collect(),
+                        notes: many.iter().map(|(n, r)| name(n, r)).collect(),
                     });
                 }
             }
@@ -255,7 +298,9 @@ impl Workspace {
         let cited: Vec<(&str, &str, &Reference)> = order
             .iter()
             .filter_map(|key| match by_key.get(key).map(Vec::as_slice) {
-                Some([(note, r)]) => Some((key.as_str(), note.as_str(), r)),
+                Some([(note, r)]) if !held.contains_key(note) => {
+                    Some((key.as_str(), note.as_str(), r))
+                }
                 _ => None,
             })
             .collect();
@@ -278,7 +323,7 @@ impl Workspace {
                 .flat_map(|(_, refs)| refs)
                 .chain(&keyless);
             for (note, r) in never.filter(|(n, _)| inside.contains(n)) {
-                out.uncited.push(ref_note(note, r));
+                out.uncited.push(name(note, r));
             }
         }
         Ok(out)
@@ -351,6 +396,7 @@ fn ref_note(note: &str, r: &Reference) -> RefNote {
         note: note.to_owned(),
         key: r.usable_key().unwrap_or_default().to_owned(),
         title: r.title.clone(),
+        held: false,
     }
 }
 
@@ -423,7 +469,7 @@ De novo .cite {silva2021}.
             .unwrap();
 
         let check = ws
-            .check_citations(MANUSCRIPT, Some(&folder.id), None)
+            .check_citations(MANUSCRIPT, Some(&folder.id), None, false)
             .unwrap();
         assert_eq!(check.uses, 12);
         assert_eq!(check.keys, 11);
@@ -468,7 +514,7 @@ De novo .cite {silva2021}.
         ws.import_references(None, LIBRARY).unwrap();
         let text = "Ver .cite {silva2021}, .cite {lima2019} e .cite {silva2021}; \
                     .cite {faltando} fica de fora.";
-        let check = ws.check_citations(text, None, None).unwrap();
+        let check = ws.check_citations(text, None, None, false).unwrap();
         assert_eq!(check.format_error, None);
         let keys: Vec<_> = check.formatted.iter().map(|f| f.key.as_str()).collect();
         // Sorted by author, as the style says, each cited work once.
@@ -500,7 +546,7 @@ De novo .cite {silva2021}.
         let (_d, mut ws) = ws();
         ws.import_references(None, LIBRARY).unwrap();
         let text = (1..=30).map(|_| ".cite {faltando}\n").collect::<String>();
-        let check = ws.check_citations(&text, None, None).unwrap();
+        let check = ws.check_citations(&text, None, None, false).unwrap();
         assert!(check.uncited.is_empty());
         assert_eq!(check.unknown.len(), 1);
         assert_eq!(check.unknown[0].uses, 30);
@@ -508,21 +554,30 @@ De novo .cite {silva2021}.
         assert_eq!(check.unknown[0].lines[..3], [1, 2, 3]);
     }
 
-    #[test]
-    fn a_key_two_references_share_is_reported_with_both_notes() {
-        let (_d, mut ws) = ws();
+    /// A library whose two first references share the key "silva2021", as
+    /// a second device could make it: the second one's set by hand as the
+    /// CSL "citation-key", which a `.cite` reads first. The added notes
+    /// come back in order.
+    fn shared_silva() -> (tempfile::TempDir, Workspace, Vec<String>) {
+        let (d, mut ws) = ws();
         let report = ws.import_references(None, LIBRARY).unwrap();
-        // A second device could give another reference the same key; set
-        // one by hand as the CSL "citation-key", which a `.cite` reads first.
-        let other = &report.added[1].id;
+        let added: Vec<String> = report.added.into_iter().map(|n| n.id).collect();
+        let other = &added[1];
         let mut r = ws.reference(other).unwrap().unwrap();
         r.extra
             .insert("citation-key".into(), serde_json::json!("silva2021"));
         ws.canvas_put(other, CSL_ELEMENT, &qn_cite::to_csl_item(&r))
             .unwrap();
+        (d, ws, added)
+    }
+
+    #[test]
+    fn a_key_two_references_share_is_reported_with_both_notes() {
+        let (_d, mut ws, added) = shared_silva();
+        let other = &added[1];
 
         let check = ws
-            .check_citations("Ver .cite {silva2021}.", None, None)
+            .check_citations("Ver .cite {silva2021}.", None, None, false)
             .unwrap();
         assert!(check.unknown.is_empty());
         assert!(check.incomplete.is_empty());
@@ -533,7 +588,7 @@ De novo .cite {silva2021}.
             .map(|n| n.note.as_str())
             .collect();
         assert_eq!(notes.len(), 2);
-        assert!(notes.contains(&report.added[0].id.as_str()));
+        assert!(notes.contains(&added[0].as_str()));
         assert!(notes.contains(&other.as_str()));
 
         // A candidate the retraction database lists is shown, marked as one
@@ -542,12 +597,12 @@ De novo .cite {silva2021}.
 1,3/4/2023 0:00,,10.5555/abc,,Retraction,+Plagiarism;\n";
         let db = qn_cite::Retractions::read_csv(csv.as_bytes(), "2026-12-11").unwrap();
         let check = ws
-            .check_citations("Ver .cite {silva2021}.", None, Some(&db))
+            .check_citations("Ver .cite {silva2021}.", None, Some(&db), false)
             .unwrap();
         assert_eq!(check.shared.len(), 1);
         assert_eq!(check.retracted.len(), 1);
         assert!(check.retracted[0].shared);
-        assert_eq!(check.retracted[0].reference.note, report.added[0].id);
+        assert_eq!(check.retracted[0].reference.note, added[0]);
     }
 
     #[test]
@@ -559,6 +614,7 @@ De novo .cite {silva2021}.
                 ".cite {Sílva2021} .cite {Sílva2021}\n.cite {silva-2021}",
                 None,
                 None,
+                false,
             )
             .unwrap();
         let unknown: Vec<_> = check
@@ -583,6 +639,46 @@ De novo .cite {silva2021}.
     }
 
     #[test]
+    fn a_shared_key_counts_its_held_candidates() {
+        let (_d, mut ws, added) = shared_silva();
+        for note in &added[..2] {
+            ws.set_note_sensitive(note, true).unwrap();
+        }
+        let check = |ws: &mut Workspace, hold| {
+            ws.check_citations("Ver .cite {silva2021}.", None, None, hold)
+                .unwrap()
+        };
+        // Still a shared key, and both its works were held back.
+        let closed = check(&mut ws, true);
+        assert_eq!((closed.shared.len(), closed.held), (1, 2));
+        assert_eq!(check(&mut ws, false).held, 0);
+    }
+
+    #[test]
+    fn a_held_key_is_never_suggested() {
+        let (_d, mut ws) = ws();
+        let report = ws.import_references(None, LIBRARY).unwrap();
+        let silva = report
+            .added
+            .iter()
+            .find(|n| ws.reference(&n.id).unwrap().unwrap().id == "silva2021")
+            .unwrap()
+            .id
+            .clone();
+        ws.set_note_sensitive(&silva, true).unwrap();
+        let suggest = |ws: &mut Workspace, hold| {
+            ws.check_citations(".cite {Sílva2021}", None, None, hold)
+                .unwrap()
+                .unknown[0]
+                .suggestion
+                .clone()
+        };
+        // The key names the author and year the closed drawer keeps back.
+        assert_eq!(suggest(&mut ws, true), None);
+        assert_eq!(suggest(&mut ws, false).as_deref(), Some("silva2021"));
+    }
+
+    #[test]
     fn keys_are_read_as_the_export_writes_them() {
         let (_d, mut ws) = ws();
         let folder = ws.create_folder("Tese", None).unwrap();
@@ -596,11 +692,13 @@ De novo .cite {silva2021}.
             .insert("citation-key".into(), serde_json::json!("não pode"));
         ws.canvas_put(first, CSL_ELEMENT, &qn_cite::to_csl_item(&r))
             .unwrap();
-        let bib = ws.export_references(None, "bibtex").unwrap();
+        let bib = ws.export_references(None, "bibtex", false).unwrap().0;
         assert!(bib.contains("{silva2021,"), "{bib}");
         let all = ".cite {silva2021, lima2019, rocha2020, alves2018, sempaginas2022, \
 semeditora2017, pagina2024, doiruim2016, nunca2015}";
-        let check = ws.check_citations(all, Some(&folder.id), None).unwrap();
+        let check = ws
+            .check_citations(all, Some(&folder.id), None, false)
+            .unwrap();
         assert!(check.unknown.is_empty(), "{check:?}");
         assert!(check.uncited.is_empty(), "{check:?}");
 
@@ -612,7 +710,7 @@ semeditora2017, pagina2024, doiruim2016, nunca2015}";
         ws.canvas_put(second, CSL_ELEMENT, &qn_cite::to_csl_item(&r))
             .unwrap();
         let check = ws
-            .check_citations(".cite {lima2019}", Some(&folder.id), None)
+            .check_citations(".cite {lima2019}", Some(&folder.id), None, false)
             .unwrap();
         assert_eq!(check.unknown[0].key, "lima2019");
         assert!(
@@ -629,10 +727,13 @@ semeditora2017, pagina2024, doiruim2016, nunca2015}";
         let (_d, mut ws) = ws();
         let report = ws.import_references(None, LIBRARY).unwrap();
         ws.trash_note(&report.added[0].id).unwrap();
-        let check = ws.check_citations(".cite {silva2021}", None, None).unwrap();
+        let check = ws
+            .check_citations(".cite {silva2021}", None, None, false)
+            .unwrap();
         assert_eq!(check.unknown.len(), 1);
         assert_eq!(
-            ws.check_citations("Nada citado.", None, None).unwrap(),
+            ws.check_citations("Nada citado.", None, None, false)
+                .unwrap(),
             CitationCheck::default()
         );
     }
@@ -650,7 +751,7 @@ semeditora2017, pagina2024, doiruim2016, nunca2015}";
         let db = qn_cite::Retractions::read_csv(csv.as_bytes(), "2026-12-11").unwrap();
         let text = ".cite {silva2021} e .cite {lima2019} e .cite {silva2012}";
 
-        let check = ws.check_citations(text, None, Some(&db)).unwrap();
+        let check = ws.check_citations(text, None, Some(&db), false).unwrap();
         assert_eq!(check.retraction_base.as_deref(), Some("2026-12-11"));
         assert_eq!(check.retracted.len(), 1);
         let flagged = &check.retracted[0];
@@ -667,7 +768,7 @@ semeditora2017, pagina2024, doiruim2016, nunca2015}";
         );
 
         // Without the database nothing is flagged and no day is given.
-        let check = ws.check_citations(text, None, None).unwrap();
+        let check = ws.check_citations(text, None, None, false).unwrap();
         assert!(check.retracted.is_empty());
         assert_eq!(check.retraction_base, None);
     }

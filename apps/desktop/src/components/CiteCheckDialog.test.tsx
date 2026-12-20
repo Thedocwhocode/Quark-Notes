@@ -5,6 +5,7 @@ import { CiteCheckDialog, copyList, folderPaths } from "./CiteCheckDialog";
 import { fakeApi } from "../test/app";
 import { pickSelect } from "../test/select";
 import { ApiContext } from "../lib/context";
+import { SensitiveOpenContext } from "../lib/sensitive";
 import type { Api } from "../lib/api";
 import type { CitationCheck, Folder, FormattedRef } from "../lib/types";
 
@@ -30,6 +31,7 @@ const empty: CitationCheck = {
   retracted: [],
   retraction_base: null,
   retraction_revision: null,
+  held: 0,
 };
 
 const found: CitationCheck = {
@@ -42,13 +44,13 @@ const found: CitationCheck = {
       lines: [9],
       uses: 1,
       notes: [
-        { note: "n-a", key: "dup", title: "Primeiro" },
-        { note: "n-b", key: "dup", title: "Segundo" },
+        { note: "n-a", key: "dup", title: "Primeiro", held: false },
+        { note: "n-b", key: "dup", title: "Segundo", held: false },
       ],
     },
   ],
   incomplete: [
-    { note: "n-c", key: "silva2021", title: "Sono e exercício", missing: ["pages", "accessed"], bad_doi: true },
+    { note: "n-c", key: "silva2021", title: "Sono e exercício", held: false, missing: ["pages", "accessed"], bad_doi: true },
   ],
   uncited: [],
   formatted: [],
@@ -56,6 +58,7 @@ const found: CitationCheck = {
   retracted: [],
   retraction_base: null,
   retraction_revision: null,
+  held: 0,
 };
 
 /** The dialog over a fake library whose check answers with `answer`. */
@@ -92,7 +95,7 @@ describe("folder paths", () => {
 describe("check references dialog", () => {
   it("checks the editor's text against the whole library at first", async () => {
     const { checkCitations } = show(() => Promise.resolve(found));
-    await waitFor(() => expect(checkCitations).toHaveBeenCalledWith("texto .cite {x}", null));
+    await waitFor(() => expect(checkCitations).toHaveBeenCalledWith("texto .cite {x}", null, true));
     expect(await screen.findByShadowText("5 citações, 4 chaves diferentes.")).toBeTruthy();
     expect(screen.getByShadowText("Lima2019")).toBeTruthy();
     expect(screen.getByShadowText("linhas 3, 7 e mais 2 vezes · talvez lima2019")).toBeTruthy();
@@ -144,12 +147,12 @@ describe("check references dialog", () => {
       (f) =>
         f === null
           ? new Promise<CitationCheck>((resolve) => (slow = resolve))
-          : Promise.resolve({ ...empty, uses: 1, keys: 1, uncited: [{ note: "n-z", key: "nunca", title: "Nunca citado" }] }),
+          : Promise.resolve({ ...empty, uses: 1, keys: 1, uncited: [{ note: "n-z", key: "nunca", title: "Nunca citado", held: false }] }),
       [folder("t", "Tese")],
     );
     await waitFor(() => expect(view.container.ownerDocument.querySelectorAll("md-select-option")).toHaveLength(3));
     await pickSelect(view.container.ownerDocument.body, "t");
-    await waitFor(() => expect(checkCitations).toHaveBeenLastCalledWith("texto .cite {x}", "t"));
+    await waitFor(() => expect(checkCitations).toHaveBeenLastCalledWith("texto .cite {x}", "t", true));
     expect(await screen.findByShadowText("Nunca citado")).toBeTruthy();
     // The first check, for no folder, ends late: it changes nothing shown.
     slow(found);
@@ -304,5 +307,36 @@ describe("ABNT reference list", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("drops a check made open in the very render the drawer closes", async () => {
+    // Open, the whole check; closed, an answer that has not come yet.
+    const checkCitations = vi.fn((_t: string, _f: string | null, shut: boolean) =>
+      shut ? new Promise<CitationCheck>(() => {}) : Promise.resolve(found),
+    );
+    const api = fakeApi({ checkCitations, folders: vi.fn(() => Promise.resolve([])) } as Partial<Api>);
+    const ui = (open: boolean) => (
+      <ApiContext.Provider value={api}>
+        <SensitiveOpenContext.Provider value={open}>
+          <CiteCheckDialog open onClose={() => {}} readText={() => "texto"} onOpenNote={() => {}} />
+        </SensitiveOpenContext.Provider>
+      </ApiContext.Provider>
+    );
+    const { rerender } = render(ui(true));
+    expect(await screen.findByShadowRole("button", { name: "Abrir Sono e exercício" })).toBeTruthy();
+    rerender(ui(false));
+    expect(screen.queryByShadowRole("button", { name: "Abrir Sono e exercício" })).toBeNull();
+    await waitFor(() => expect(checkCitations).toHaveBeenLastCalledWith("texto", null, true));
+  });
+
+  it("counts the cited references in sensitive notes without listing them", async () => {
+    show(() => Promise.resolve({ ...empty, uses: 2, keys: 2, held: 2 }));
+    expect(
+      await screen.findByShadowText(
+        "2 referências citadas estão em notas sensíveis: elas contam como conhecidas, mas não são conferidas nem entram na lista até você abrir a gaveta.",
+      ),
+    ).toBeTruthy();
+    // Not "all right": two were not checked.
+    expect(screen.queryByShadowText(/^Tudo certo/)).toBeNull();
   });
 });

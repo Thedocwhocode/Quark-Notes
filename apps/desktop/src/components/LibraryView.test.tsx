@@ -38,6 +38,7 @@ function row(id: string, r: Partial<ReferenceView>, extra: { folder?: string | n
       ...r,
     },
     pdfs: extra.pdfs ?? 0,
+    held: false,
   };
 }
 
@@ -156,12 +157,22 @@ function view(
 const titles = () => screen.queryAllByTestId("library-row").map((tr) => tr.querySelector("button")?.textContent);
 
 
+/** Shows the library, types "lactato" and waits for its one PDF passage;
+ * gives back how to show it again with other props. */
+async function searchLactato(libraryList: Api["libraryList"], pdfSearch: Api["pdfSearch"]) {
+  const { again } = view(libraryList, { pdfSearch });
+  await waitFor(() => expect(titles()).toHaveLength(3));
+  fireEvent.input(await screen.findByShadowLabelText(FILTER), { target: { value: "lactato" } });
+  await waitFor(() => expect(screen.getAllByTestId("library-pdf-hit")).toHaveLength(1));
+  return again;
+}
+
 describe("library view", () => {
   it("lists the folder's articles, newest first, and opens one by its title", async () => {
     const libraryList = vi.fn().mockResolvedValue(ROWS);
     const v = view(libraryList);
     await waitFor(() => expect(titles()).toHaveLength(3));
-    expect(libraryList).toHaveBeenCalledWith("f1");
+    expect(libraryList).toHaveBeenCalledWith("f1", false);
     expect(titles()).toEqual(["Vasopressina precoce no choque", "Ação da telessaúde rural", "Biomarcadores na sepse"]);
     expect(screen.getByRole("heading").textContent).toBe("Biblioteca: Sepse");
     expect(screen.getByRole("status").textContent).toBe("3 artigos");
@@ -317,7 +328,7 @@ describe("library view", () => {
     fireEvent.input(await screen.findByShadowLabelText(FILTER), { target: { value: "sepse" } });
     await waitFor(() => expect(titles()).toHaveLength(1));
     v.again({ folder: "f2" });
-    await waitFor(() => expect(libraryList).toHaveBeenLastCalledWith("f2"));
+    await waitFor(() => expect(libraryList).toHaveBeenLastCalledWith("f2", false));
     await waitFor(() => expect(titles()).toHaveLength(3));
   });
 
@@ -375,16 +386,29 @@ describe("library view, inside the PDFs", () => {
     const pdfSearch = vi.fn((_q: string, shut?: boolean) =>
       Promise.resolve(shut ? [] : [hit("c", 3, "o [lactato] caiu em seis horas")]),
     );
-    const { again } = view(vi.fn().mockResolvedValue(ROWS), { pdfSearch });
-    await waitFor(() => expect(titles()).toHaveLength(3));
-    fireEvent.input(await screen.findByShadowLabelText(FILTER), { target: { value: "lactato" } });
-    await waitFor(() => expect(screen.getAllByTestId("library-pdf-hit")).toHaveLength(1));
+    const again = await searchLactato(vi.fn().mockResolvedValue(ROWS), pdfSearch);
 
     again({ drawer: false });
     expect(screen.queryAllByTestId("library-pdf-hit")).toEqual([]);
     await waitFor(() => expect(pdfSearch).toHaveBeenLastCalledWith("lactato", true));
     await act(() => new Promise((r) => setTimeout(r, 50)));
     expect(screen.queryAllByTestId("library-pdf-hit")).toEqual([]);
+  });
+
+  it("drops a PDF's passage once its article is held, before the next search lands", async () => {
+    // The first search finds the passage; the one after the mark never ends.
+    const pdfSearch = vi
+      .fn()
+      .mockResolvedValueOnce([hit("c", 3, "o [lactato] caiu em seis horas")])
+      .mockReturnValue(new Promise(() => {}));
+    const held = ROWS.map((r) => (r.note.id === "c" ? { ...r, held: true } : r));
+    const libraryList = vi.fn().mockResolvedValueOnce(ROWS).mockResolvedValue(held);
+    const again = await searchLactato(libraryList, pdfSearch);
+    // The article is marked: the notes change, and the list now holds it.
+    again({ version: 1 });
+    await waitFor(() => expect(libraryList).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryAllByTestId("library-pdf-hit")).toEqual([]));
+    expect(titles()).toEqual([]);
   });
 
   it("stays exact when a reference holds the words, though a PDF means something else", async () => {

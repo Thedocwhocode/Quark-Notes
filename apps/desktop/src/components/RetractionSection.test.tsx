@@ -31,6 +31,7 @@ const check = (over: Partial<CitationCheck> = {}): CitationCheck => ({
   retracted: [],
   retraction_base: null,
   retraction_revision: null,
+  held: 0,
   ...over,
 });
 
@@ -90,8 +91,8 @@ describe("retraction section of the checker", () => {
     const c = check({
       retraction_base: "2026-12-11",
       retracted: [
-        { note: "n1", key: "silva2021", title: "Sono e exercício", notices: [notice], shared: false },
-        { note: "n2", key: "lima2019", title: "Manual", notices: [notice], shared: true },
+        { note: "n1", key: "silva2021", title: "Sono e exercício", held: false, notices: [notice], shared: false },
+        { note: "n2", key: "lima2019", title: "Manual", held: false, notices: [notice], shared: true },
       ],
     });
     const { onOpen, onBaseChanged } = show(c, () => withBase);

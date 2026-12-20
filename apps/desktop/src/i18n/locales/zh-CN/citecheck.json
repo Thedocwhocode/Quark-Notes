@@ -63,5 +63,6 @@
   "retraction_download": "下载撤稿数据库",
   "retraction_forget": "删除数据库",
   "retraction_status_failed": "无法读取这台电脑上的撤稿数据库。",
-  "retraction_card": "这篇文章出现在 Retraction Watch 数据库中："
+  "retraction_card": "这篇文章出现在 Retraction Watch 数据库中：",
+  "held_other": "有 {{count}} 条被引用的参考文献在敏感笔记中：它们算作已知，但在你打开抽屉前不会被检查，也不会列出。"
 }

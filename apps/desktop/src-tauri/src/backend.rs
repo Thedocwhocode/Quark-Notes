@@ -644,9 +644,23 @@ impl Backend {
         self.change(|ws| ws.import_references(folder_id, text))
     }
 
-    /// The references of `folder` (all of them with `None`) as text in `format`.
-    pub fn export_references(&self, folder: Option<&str>, format: &str) -> CmdResult<String> {
-        self.with(|ws| ws.export_references(folder, format))
+    /// The references of `folder` (all of them with `None`) as text in
+    /// `format`, and how many guarded notes' records it left out. They go
+    /// in only with `guarded`, the person's yes, which needs the drawer
+    /// open (phase 20, 8b2b): the text is copied or saved out of the vault.
+    pub fn export_references(
+        &self,
+        folder: Option<&str>,
+        format: &str,
+        guarded: bool,
+    ) -> CmdResult<ReferencesText> {
+        let mut vault = self.lock_ws();
+        let ws = vault.as_mut().ok_or_else(locked)?;
+        self.sensitive_pass(guarded)?;
+        let (text, left_out) = ws
+            .export_references(folder, format, guarded)
+            .map_err(user_error)?;
+        Ok(ReferencesText { text, left_out })
     }
 
     /// The `.cite` calls of `text` checked against the library: unknown and
@@ -654,15 +668,23 @@ impl Backend {
     /// references there the text never cites, and, once the person has
     /// downloaded it, the cited works the retraction database lists.
     /// Reads only.
+    ///
+    /// While the drawer is closed, or while the window shows it closed
+    /// (`shut`), a guarded note's record is held back: its key still counts
+    /// as known, but nothing of it is listed (phase 20, 8b2b).
     pub fn check_citations(
         &self,
         text: &str,
         folder: Option<&str>,
+        shut: bool,
     ) -> CmdResult<qn_core::CitationCheck> {
         // Read before the vault is taken, so the two locks are never held
         // together.
         let (retractions, revision) = self.retractions();
-        let mut check = self.with(|ws| ws.check_citations(text, folder, retractions.as_deref()))?;
+        let mut check = self.with(|ws| {
+            let hold = shut || !self.sensitive_open();
+            ws.check_citations(text, folder, retractions.as_deref(), hold)
+        })?;
         // The screen compares this with the database's current revision to
         // know whether the check is stale, even after a same-day update.
         check.retraction_revision = Some(revision);
@@ -979,7 +1001,18 @@ impl Backend {
     /// 2): variables and rows in order, each row's article named, each cell
     /// with its page and words.
     pub fn matrix_read(&self, id: &str) -> CmdResult<qn_core::MatrixView> {
-        self.with_note(id, |ws| ws.matrix_read(id))
+        self.matrix_read_as(id, false)
+    }
+
+    /// [`Backend::matrix_read`], with the rows of guarded articles held
+    /// back while the drawer is closed, or while the window shows it closed
+    /// (`shut`), phase 20, 8b2b. The drawer is read under the same hold of
+    /// the vault as the matrix.
+    pub fn matrix_read_as(&self, id: &str, shut: bool) -> CmdResult<qn_core::MatrixView> {
+        self.with_note(id, |ws| {
+            let hold = shut || !self.sensitive_open();
+            ws.matrix_read_held(id, hold)
+        })
     }
 
     /// Checks `ops` in order and saves them on matrix note `id` as one
@@ -990,23 +1023,48 @@ impl Backend {
 
     /// Writes matrix `id` in `format` into `dir`, named after its title
     /// ("matriz" when it has none) under a name not taken there, with the
-    /// headings in `labels`; says where it went.
+    /// headings in `labels`; says where it went and how many rows of
+    /// guarded articles it left out. They go in only with `guarded`, which
+    /// the window sends once the person said yes, and which needs the
+    /// drawer open (phase 20, 8b2b): a file leaves the vault for good.
     pub fn matrix_save(
         &self,
         dir: &Path,
         id: &str,
         format: qn_core::MatrixFormat,
         labels: &qn_core::MatrixLabels,
-    ) -> CmdResult<PathBuf> {
-        let (title, bytes) = self.with_note(id, |ws| ws.matrix_export(id, format, labels))?;
-        save_matrix(dir, &title, format, &bytes)
+        guarded: bool,
+    ) -> CmdResult<SavedExport> {
+        let out = {
+            let mut vault = self.lock_ws();
+            let ws = vault.as_mut().ok_or_else(locked)?;
+            // The matrix's own mark, then the rows', under one hold.
+            self.sensitive_pass(guarded || ws.note_guarded(id).map_err(user_error)?)?;
+            ws.matrix_export(id, format, labels, guarded)
+                .map_err(user_error)?
+        };
+        let path = save_matrix(dir, &out.title, format, &out.bytes)?;
+        Ok(SavedExport {
+            path: path.display().to_string(),
+            left_out: out.left_out,
+        })
     }
 
     /// Screening `id` as the editor shows it (phase 16, deliverable 3):
     /// the searches, the reasons, each record with where it stands at both
     /// stages, and the PRISMA 2020 counts.
     pub fn screening_read(&self, id: &str) -> CmdResult<qn_core::ScreeningView> {
-        self.with_note(id, |ws| ws.screening_read(id))
+        self.screening_read_as(id, false)
+    }
+
+    /// [`Backend::screening_read`], with each guarded article named by its
+    /// note's title alone while the drawer is closed, or while the window
+    /// shows it closed (`shut`), phase 20, 8b2b.
+    pub fn screening_read_as(&self, id: &str, shut: bool) -> CmdResult<qn_core::ScreeningView> {
+        self.with_note(id, |ws| {
+            let hold = shut || !self.sensitive_open();
+            ws.screening_read_held(id, hold)
+        })
     }
 
     /// Checks `ops` in order and saves them on screening note `id` as one
@@ -1044,15 +1102,28 @@ impl Backend {
     }
 
     /// Writes screening `id` as a CSV file into `dir`, named after its
-    /// title, with the headings in `labels`; says where it went.
+    /// title, with the headings in `labels`; says where it went and how many
+    /// records named a guarded article by its note's title alone. The
+    /// article's record goes in only with `guarded`, the person's yes,
+    /// which needs the drawer open (phase 20, 8b2b).
     pub fn screening_save_csv(
         &self,
         dir: &Path,
         id: &str,
         labels: &qn_core::ScreeningLabels,
-    ) -> CmdResult<PathBuf> {
-        let (title, text) = self.with_note(id, |ws| ws.screening_csv(id, labels))?;
-        save_titled(dir, &title, "triagem", "csv", text.as_bytes())
+        guarded: bool,
+    ) -> CmdResult<SavedExport> {
+        let out = {
+            let mut vault = self.lock_ws();
+            let ws = vault.as_mut().ok_or_else(locked)?;
+            self.sensitive_pass(guarded || ws.note_guarded(id).map_err(user_error)?)?;
+            ws.screening_csv(id, labels, guarded).map_err(user_error)?
+        };
+        let path = save_titled(dir, &out.title, "triagem", "csv", out.text.as_bytes())?;
+        Ok(SavedExport {
+            path: path.display().to_string(),
+            left_out: out.left_out,
+        })
     }
 
     /// Manuscript `id` as the editor shows it (phase 17, deliverable 1):
@@ -1398,6 +1469,26 @@ pub(crate) fn save_titled_with(
         fallback.clone()
     };
     save_export_with(dir, &name, &fallback, write)
+}
+
+/// The library's references as text, and how many guarded notes' records
+/// it left out (phase 20, 8b2b).
+#[derive(Serialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReferencesText {
+    pub text: String,
+    pub left_out: usize,
+}
+
+/// Where an exported matrix or screening went, and how many of its rows
+/// were for a guarded article the person did not say to put in (phase 20,
+/// 8b2b): a matrix leaves those rows out, a screening names their article
+/// by its note's title alone.
+#[derive(Serialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedExport {
+    pub path: String,
+    pub left_out: usize,
 }
 
 /// Where an exported manuscript went, and how many of its sections were

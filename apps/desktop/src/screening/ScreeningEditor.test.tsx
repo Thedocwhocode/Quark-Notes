@@ -34,7 +34,7 @@ const stage = (over: Partial<ScreeningStageState> = {}): ScreeningStageState => 
 const record = (id: string, title: string, over: Partial<ScreeningRecord> = {}): ScreeningRecord => ({
   id,
   note: `n-${id}`,
-  article: { title, key: "", year: 2025, doi: "", missing: false },
+  article: { title, key: "", year: 2025, doi: "", missing: false, guarded: false, held: false },
   sources: ["s1"],
   duplicate: false,
   same_as: null,
@@ -290,6 +290,22 @@ describe("screening note editor", () => {
     fireEvent.click(await screen.findByShadowText("Diagrama PRISMA (SVG)"));
     await waitFor(() => expect(screeningSavePrisma).toHaveBeenCalledTimes(1));
     expect(screeningSavePrisma.mock.calls[0]).toEqual(["t1", expect.objectContaining({ duplicates: "Duplicados" })]);
+  });
+
+  it("saves the decisions naming a sensitive article by its title, and its record only when asked", async () => {
+    const screeningSaveCsv = vi
+      .fn()
+      .mockResolvedValueOnce({ path: "/home/ana/Downloads/Revisão do sono.csv", leftOut: 1 })
+      .mockResolvedValueOnce({ path: "/home/ana/Downloads/Revisão do sono (2).csv", leftOut: 0 });
+    show({ screeningSaveCsv });
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Exportar" }));
+    fireEvent.click(await screen.findByShadowText("Decisões (CSV)"));
+    expect(await screen.findByShadowText(/1 artigo de nota sensível saiu no arquivo sem os dados dele: a linha fica com o título da nota, as buscas e as decisões\./)).toBeTruthy();
+    expect(screeningSaveCsv).toHaveBeenLastCalledWith("t1", expect.anything(), false);
+    // No provider: the drawer reads as closed and there is no way to ask
+    // for the password here, so no button offers what it cannot do.
+    expect(screen.queryByShadowText("Incluir mesmo assim")).toBeNull();
+    expect(screeningSaveCsv).toHaveBeenCalledTimes(1);
   });
 
   it("hides a blind stage's outcomes and finishes it on the reviewer's word", async () => {
