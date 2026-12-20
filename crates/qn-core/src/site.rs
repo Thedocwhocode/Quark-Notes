@@ -72,7 +72,8 @@ impl Workspace {
     /// to a note left out reads as, and `untitled` the title of a note with
     /// none. Refuses a note that is not a text note, or is in the trash.
     /// A sensitive note gets a page only when `guarded` (the person's yes);
-    /// else it is listed in `left_out` and never read.
+    /// else it is listed in `left_out` and its text is never read (only
+    /// its store row, to learn its kind and mark).
     pub fn site_sources(
         &mut self,
         ids: &[String],
@@ -103,7 +104,7 @@ impl Workspace {
                     "só notas de texto fora da lixeira viram páginas".into(),
                 ));
             }
-            // Not read at all: its text and title stay in the vault, and a
+            // Its text is not read: text and title stay in the vault, and a
             // link to it reads as one to any other note left out.
             if row.guarded && !guarded {
                 left_out.push(id.clone());

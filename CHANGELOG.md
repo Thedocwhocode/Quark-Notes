@@ -21,7 +21,7 @@ Ainda não: quadros, tarefas tiradas de uma nota sensível e o compartilhamento 
 
 ### Adicionado
 
-- `qn-core/src/site.rs`: `site_sources(ids, unpublished, untitled, guarded)` devolve `SiteSources { pages, left_out }`: sem `guarded`, uma nota protegida não é lida, não vira página e entra em `left_out` (pela ordem pedida); o link para ela vira `unpublished`, como o de qualquer nota não escolhida.
+- `qn-core/src/site.rs`: `site_sources(ids, unpublished, untitled, guarded)` devolve `SiteSources { pages, left_out }`: sem `guarded`, o texto de uma nota protegida não é lido, ela não vira página e entra em `left_out` (pela ordem pedida); o link para ela vira `unpublished`, como o de qualquer nota não escolhida.
 - `apps/desktop/src-tauri/src/site.rs`: `site_pages(…, guarded)` devolve `SitePages { pages, leftOut }`; `sensitive.rs`: `export_asked(guarded, f)`, a gaveta das exportações de várias notas. O comando `site_pages` recebe `guarded: Option<bool>`.
 - Janela: `SiteDialog` diz quantas notas da pasta são sensíveis, mostra `GuardedLeftOut` com "Incluir mesmo assim" e não salva site quando só notas sensíveis foram escolhidas. Chaves novas nas quatro línguas: `site:sensitive_hint`, `site:left_out_guarded`.
 - Testes: `qn-core/tests/site.rs` (nota sensível e nota em pasta marcada fora do site, sem texto, título nem id; incluídas quando pedidas; só sensíveis, nenhuma página), `apps/desktop/src-tauri/tests/site.rs` (incluir pede a gaveta), `SiteDialog.test.tsx` (aviso, "Incluir mesmo assim", nenhum site só com sensíveis). As guardas novas foram conferidas por mutação.

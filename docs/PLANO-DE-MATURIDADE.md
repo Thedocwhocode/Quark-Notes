@@ -2792,7 +2792,7 @@ for publicada, e fica registrado aqui desde já.
    "Incluir mesmo assim"; guardar uma versão com um capítulo protegido pede a gaveta e
    dá ao manuscrito a marca dele, porque a versão copia o texto; comparar com o texto de
    agora deixa os protegidos fora enquanto a gaveta está fechada. *Segunda parte,
-   site exportado feito na v0.10.23:* uma nota protegida não vira página nem é lida,
+   site exportado feito na v0.10.23:* uma nota protegida não vira página e o texto dela não é lido nem exportado,
    o link para ela vira "uma nota não publicada", o diálogo avisa antes quantas notas
    da pasta são protegidas e oferece "Incluir mesmo assim" depois da exportação. Falta:
    quadros, tarefas tiradas da nota e o compartilhamento (terceira parte), e, na
