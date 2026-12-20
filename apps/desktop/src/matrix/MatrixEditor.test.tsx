@@ -465,13 +465,17 @@ describe("matrix with a sensitive article", () => {
     expect(await screen.findByShadowText("84 adultos")).toBeTruthy();
     expect(matrixRead).toHaveBeenLastCalledWith("m1", false);
     drawer(false);
-    // At once, before the vault answers again.
+    // At once, before the vault answers again, every row: a mark made while
+    // the drawer was open would not be in this view.
     expect(screen.queryByShadowText("84 adultos")).toBeNull();
-    expect(screen.getByShadowText("Sensível: abra a gaveta para ver")).toBeTruthy();
+    expect(screen.getAllByShadowText("Sensível: abra a gaveta para ver")).toHaveLength(2);
     expect(screen.queryByShadowText("@lima2023 · 2023")).toBeNull();
-    // The other article stays as it was.
-    expect(screen.getByShadowRole("button", { name: "Abrir Sono e pressão" })).toBeTruthy();
+    expect(screen.queryByShadowRole("button", { name: "Abrir Sono e pressão" })).toBeNull();
     await waitFor(() => expect(matrixRead).toHaveBeenLastCalledWith("m1", true));
+    // The vault's closed answer: the other article comes back as it was.
+    expect(await screen.findByShadowRole("button", { name: "Abrir Sono e pressão" })).toBeTruthy();
+    expect(screen.getAllByShadowText("Sensível: abra a gaveta para ver")).toHaveLength(1);
+    expect(screen.queryByShadowText("84 adultos")).toBeNull();
   });
 
   it("puts the left-out articles in the file only when asked", async () => {

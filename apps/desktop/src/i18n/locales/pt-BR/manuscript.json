@@ -158,5 +158,6 @@
   "state_held": "Sensível: abra a gaveta para ver o texto e as palavras",
   "left_out_guarded_one": "{{count}} seção ou referência de nota sensível ficou de fora do arquivo.",
   "left_out_guarded_other": "{{count}} seções ou referências de notas sensíveis ficaram de fora do arquivo.",
-  "version_sensitive": "Um capítulo é sensível: abra a gaveta para guardar a versão. A versão leva o texto dele, e o manuscrito passa a ser sensível também."
+  "version_sensitive": "Um capítulo é sensível: abra a gaveta para guardar a versão. A versão leva o texto dele, e o manuscrito passa a ser sensível também.",
+  "version_locked": "Um capítulo deste manuscrito é sensível, e uma versão guarda o texto que os capítulos tinham: abra a gaveta para exportá-la ou compará-la."
 }

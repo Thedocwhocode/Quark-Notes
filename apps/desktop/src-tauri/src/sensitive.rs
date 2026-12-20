@@ -454,7 +454,7 @@ impl Backend {
         opens: impl FnOnce(&Workspace) -> qn_core::Result<bool>,
         f: impl FnOnce(&mut Workspace) -> qn_core::Result<T>,
     ) -> CmdResult<T> {
-        let out = self.with_guard(opens, f);
+        let out = self.with_guard(|ws| opens(ws), f);
         self.poke();
         out
     }
@@ -472,17 +472,51 @@ impl Backend {
         self.with_guard(|ws| Ok(guarded || ws.note_guarded(id)?), f)
     }
 
+    /// A saved version of manuscript `id` (phase 20, 8b2b): `f` runs once
+    /// the drawer lets it, which it must be open for when the manuscript,
+    /// or a note that is or was one of its chapters, is guarded now. A
+    /// version keeps the chapters' text as it was kept, so a chapter marked
+    /// after the version was kept guards it too. `shut`: the window shows
+    /// the drawer closed, so such a version is refused even while the
+    /// drawer here has not closed yet.
+    pub(crate) fn version_guarded<T>(
+        &self,
+        id: &str,
+        shut: bool,
+        f: impl FnOnce(&mut Workspace) -> qn_core::Result<T>,
+    ) -> CmdResult<T> {
+        self.guard_as(
+            shut,
+            |ws| Ok(ws.note_guarded(id)? || ws.manuscript_chapters_guarded(id)?),
+            f,
+        )
+    }
+
     /// The vault's lock, then the drawer's: `guarded` is read and `f` runs
     /// under the same hold of the vault, so a mark set in between cannot
     /// slip a note out unguarded.
     fn with_guard<T>(
         &self,
-        guarded: impl FnOnce(&Workspace) -> qn_core::Result<bool>,
+        guarded: impl FnOnce(&mut Workspace) -> qn_core::Result<bool>,
+        f: impl FnOnce(&mut Workspace) -> qn_core::Result<T>,
+    ) -> CmdResult<T> {
+        self.guard_as(false, guarded, f)
+    }
+
+    /// [`Backend::with_guard`], refusing a guarded thing outright when the
+    /// window shows the drawer closed (`shut`).
+    fn guard_as<T>(
+        &self,
+        shut: bool,
+        guarded: impl FnOnce(&mut Workspace) -> qn_core::Result<bool>,
         f: impl FnOnce(&mut Workspace) -> qn_core::Result<T>,
     ) -> CmdResult<T> {
         let mut vault = self.lock_ws();
         let ws = vault.as_mut().ok_or_else(crate::backend::locked)?;
         let guarded = guarded(ws).map_err(user_error)?;
+        if guarded && shut {
+            return Err(sensitive_locked());
+        }
         self.sensitive_pass_at(guarded, IdleClock::now())?;
         f(ws).map_err(user_error)
     }

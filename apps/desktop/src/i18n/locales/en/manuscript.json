@@ -157,5 +157,6 @@
   "state_held": "Sensitive: open the drawer to see its text and words",
   "left_out_guarded_one": "{{count}} section or reference from a sensitive note was left out of the file.",
   "left_out_guarded_other": "{{count}} sections or references from sensitive notes were left out of the file.",
-  "version_sensitive": "A chapter is sensitive: open the drawer to keep the version. The version holds its text, and the manuscript becomes sensitive too."
+  "version_sensitive": "A chapter is sensitive: open the drawer to keep the version. The version holds its text, and the manuscript becomes sensitive too.",
+  "version_locked": "A chapter of this manuscript is sensitive, and a version keeps the text its chapters had: open the drawer to export or compare it."
 }

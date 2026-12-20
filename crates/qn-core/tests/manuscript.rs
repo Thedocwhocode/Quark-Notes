@@ -273,6 +273,34 @@ fn a_version_with_a_sensitive_chapter_gives_the_manuscript_its_mark() {
     let kept = ws.manuscript_save_version(&other, "v1", "Antes").unwrap();
     assert!(!kept.summary.sensitive);
     assert!(ws.note_guarded(&other).unwrap());
+
+    // A chapter marked itself in that same folder passes its own mark on:
+    // taking the folder's mark off leaves the version guarded, as the
+    // chapter stays.
+    let (third, own, _) = thesis(&mut ws);
+    ws.rename_note_folder(&third, Some(&folder)).unwrap();
+    ws.rename_note_folder(&own, Some(&folder)).unwrap();
+    ws.set_note_sensitive(&own, true).unwrap();
+    let kept = ws.manuscript_save_version(&third, "v1", "Antes").unwrap();
+    assert!(kept.summary.sensitive);
+    ws.set_folder_sensitive(&folder, false).unwrap();
+    assert!(ws.note_guarded(&own).unwrap());
+    assert!(ws.note_guarded(&third).unwrap());
+}
+
+/// A sensitive chapter in the trash reads as trashed, not held: no drawer
+/// would bring it into an export, so it is counted as skipped, not as left
+/// out, and the editor does not offer to open it.
+#[test]
+fn a_trashed_sensitive_chapter_reads_as_trashed() {
+    let (_d, mut ws) = fresh();
+    let (id, intro, _) = thesis(&mut ws);
+    ws.set_note_sensitive(&intro, true).unwrap();
+    ws.trash_note(&intro).unwrap();
+    let held = ws.manuscript_read_as(&id, true).unwrap();
+    assert_eq!(held.sections[0].state, SectionState::Trashed);
+    let out = ws.manuscript_export_as(&id, false).unwrap();
+    assert_eq!((out.left_out, out.skipped), (0, 1));
 }
 
 /// The thesis is made without a sensitive chapter unless asked for, and
@@ -287,4 +315,29 @@ fn the_thesis_leaves_a_sensitive_chapter_out_unless_asked_for() {
     assert_eq!(out.sections[0].title, "Métodos");
     let asked = ws.manuscript_thesis_as(&id, true).unwrap();
     assert_eq!((asked.sections.len(), asked.left_out), (2, 0));
+}
+
+/// A version keeps the chapters' text as it was kept, so a chapter marked
+/// afterwards, even one taken out of the manuscript since, still guards
+/// the manuscript's versions (phase 20, 8b2b).
+#[test]
+fn a_chapter_marked_after_a_version_still_guards_the_versions() {
+    let (_d, mut ws) = fresh();
+    let (id, intro, methods) = thesis(&mut ws);
+    ws.manuscript_save_version(&id, "v1", "Antes").unwrap();
+    assert!(!ws.manuscript_chapters_guarded(&id).unwrap());
+    // Taken out, then marked: the version still holds its words.
+    ws.manuscript_apply(&id, &changes(json!([{"op": "removeSection", "id": "a"}])))
+        .unwrap();
+    ws.set_note_sensitive(&intro, true).unwrap();
+    assert!(ws.manuscript_chapters_guarded(&id).unwrap());
+    assert!(!ws.note_guarded(&id).unwrap());
+    // A chapter guarded by its folder counts too.
+    let (other, chapter, _) = thesis(&mut ws);
+    let folder = ws.create_folder("Pacientes", None).unwrap().id;
+    ws.set_folder_sensitive(&folder, true).unwrap();
+    ws.rename_note_folder(&chapter, Some(&folder)).unwrap();
+    assert!(ws.manuscript_chapters_guarded(&other).unwrap());
+    // Only a manuscript answers.
+    assert!(ws.manuscript_chapters_guarded(&methods).is_err());
 }

@@ -227,13 +227,15 @@ export function kappaBand(k: number): KappaBand {
  * whose article is sensitive keeps its searches and decisions, which are
  * the screening's own, but none of the library's record of the article.
  * For the moment between the drawer closing and the vault's own answer,
- * which then names it by its note's title. */
-export function heldScreening(v: ScreeningView): ScreeningView {
-  if (!v.records.some((r) => r.article.guarded && !r.article.held)) return v;
+ * which then names it by its note's title. `all`: every record is held,
+ * for a view read open, which may miss a mark made since. */
+export function heldScreening(v: ScreeningView, all = false): ScreeningView {
+  const hold = (r: ScreeningView["records"][number]) => (all || r.article.guarded) && !r.article.held;
+  if (!v.records.some(hold)) return v;
   return {
     ...v,
     records: v.records.map((r) =>
-      r.article.guarded && !r.article.held
+      hold(r)
         ? { ...r, article: { ...r.article, title: "", key: "", year: null, doi: "", held: true } }
         : r,
     ),

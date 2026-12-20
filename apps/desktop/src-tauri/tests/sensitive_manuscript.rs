@@ -118,3 +118,45 @@ fn the_word_document_leaves_a_sensitive_chapter_out_until_asked_for() {
     b.sensitive_unlock(PW).unwrap();
     assert_eq!(b.manuscript_docx(&out, &id, true).unwrap().left_out, 0);
 }
+
+/// A version kept before its chapter was marked still holds the chapter's
+/// words, so exporting it or comparing with it waits for the drawer, even
+/// though the manuscript itself carries no mark; and while the window
+/// shows the drawer closed, the comparison is refused even with it open.
+#[test]
+fn a_version_kept_before_its_chapter_was_marked_waits_for_the_drawer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let chapter = b.create_note(None, "doc").unwrap().id;
+    b.set_note_text(&chapter, "# Casos\n\nPaciente de 54 anos.\n")
+        .unwrap();
+    let id = b.create_note(None, "manuscript").unwrap().id;
+    let ops: Vec<qn_core::ManuscriptOp> = serde_json::from_value(serde_json::json!([
+        {"op": "addSection", "id": "a", "note": chapter},
+    ]))
+    .unwrap();
+    b.manuscript_apply(&id, ops).unwrap();
+    b.manuscript_save_version(&id, "v1", "Antes").unwrap();
+    b.note_sensitive_set(&chapter, true).unwrap();
+    assert!(!b.sensitive_open());
+
+    let out = folder(&tmp, "versao");
+    let err = b.manuscript_save(&out, &id, Some("v1"), false).unwrap_err();
+    assert_eq!(err.code, "sensitive_locked");
+    let err = b
+        .manuscript_compare(&id, Some("v1"), None, true)
+        .unwrap_err();
+    assert_eq!(err.code, "sensitive_locked");
+    // The text now alone holds the chapter back instead.
+    assert!(b.manuscript_compare(&id, None, None, true).is_ok());
+
+    b.sensitive_unlock(PW).unwrap();
+    // Open here, but shown closed in the window: still refused.
+    let err = b
+        .manuscript_compare(&id, Some("v1"), None, true)
+        .unwrap_err();
+    assert_eq!(err.code, "sensitive_locked");
+    assert!(b.manuscript_compare(&id, Some("v1"), None, false).is_ok());
+    b.manuscript_save(&out, &id, Some("v1"), false).unwrap();
+    assert!(only_file(&out).contains("Paciente"));
+}

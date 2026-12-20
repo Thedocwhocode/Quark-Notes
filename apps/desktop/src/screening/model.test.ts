@@ -274,4 +274,10 @@ describe("heldScreening", () => {
     expect(held.records.slice(1)).toEqual(v.records.slice(1));
     expect(heldScreening(VIEW)).toBe(VIEW);
   });
+
+  it("holds every record of a view read open, which may miss a mark made since", () => {
+    const held = heldScreening(VIEW, true);
+    expect(held.records.every((r) => r.article.held && r.article.title === "")).toBe(true);
+    expect(held.records.map((r) => r.ta)).toEqual(VIEW.records.map((r) => r.ta));
+  });
 });

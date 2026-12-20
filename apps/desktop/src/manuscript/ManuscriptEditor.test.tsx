@@ -10,7 +10,7 @@
 // stored, renamed, deleted after a confirmation, exported, and compared
 // with the text now, the unchanged paragraphs folded.
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen, within } from "shadow-dom-testing-library";
 import { ManuscriptEditor } from "./ManuscriptEditor";
 import { NO_THESIS } from "./model";
@@ -658,11 +658,40 @@ describe("manuscript with a sensitive chapter", () => {
     expect(await screen.findByShadowText(/200 palavras · meta de 400/)).toBeTruthy();
     expect(manuscriptRead).toHaveBeenLastCalledWith("m1", false);
     drawer(false);
-    // At once, before the vault answers again: no words, a lock.
+    // At once, before the vault answers again: no words, a lock, on every
+    // chapter, since a mark made while it was open would not be in the view.
     expect(screen.queryByShadowText(/200 palavras/)).toBeNull();
-    expect(screen.getByShadowText(/^Sensível: abra a gaveta/)).toBeTruthy();
+    expect(screen.queryByShadowText("50 palavras")).toBeNull();
+    expect(screen.getAllByShadowText(/^Sensível: abra a gaveta/)).toHaveLength(2);
     expect(screen.getByShadowRole("button", { name: "Abrir Introdução" })).toBeTruthy();
     await waitFor(() => expect(manuscriptRead).toHaveBeenLastCalledWith("m1", true));
+    // The vault's closed answer: the other chapter comes back as it was.
+    expect(await screen.findByShadowText("50 palavras")).toBeTruthy();
+    expect(screen.getAllByShadowText(/^Sensível: abra a gaveta/)).toHaveLength(1);
+  });
+
+  it("holds every chapter of a view read open until the closed read lands", async () => {
+    // Read open before "Objetivos" was marked: the mark is not in the view,
+    // and the closed read is slow to come.
+    let answer: (v: ManuscriptView) => void = () => {};
+    const manuscriptRead = vi.fn((_id: string, shut?: boolean) =>
+      shut ? new Promise<ManuscriptView>((done) => (answer = done)) : Promise.resolve(THESIS),
+    );
+    const { drawer } = showDrawer(true, { manuscriptRead });
+    expect(await screen.findByShadowText("50 palavras")).toBeTruthy();
+    drawer(false);
+    expect(screen.queryByShadowText("50 palavras")).toBeNull();
+    expect(screen.queryByShadowText(/200 palavras/)).toBeNull();
+    // The vault's own answer: "Objetivos" held, "Introdução" not sensitive.
+    const marked: ManuscriptView = {
+      ...THESIS,
+      words: 200,
+      sections: THESIS.sections.map((x) => (x.id === "s2" ? { ...x, words: 0, state: "held", guarded: true } : x)),
+    };
+    await waitFor(() => expect(manuscriptRead).toHaveBeenLastCalledWith("m1", true));
+    act(() => answer(marked));
+    expect(await screen.findByShadowText(/200 palavras · meta de 400/)).toBeTruthy();
+    expect(screen.queryByShadowText("50 palavras")).toBeNull();
   });
 
   it("puts the sensitive chapters in the file only when asked", async () => {
@@ -714,6 +743,20 @@ describe("manuscript with a sensitive chapter", () => {
     type(dialog, "Nome da versão", "Antes da banca");
     fireEvent.click(within(dialog).getByShadowRole("button", { name: "Guardar" }));
     expect(await within(dialog).findByShadowText(/Um capítulo é sensível: abra a gaveta para guardar a versão/)).toBeTruthy();
+  });
+
+  it("says a version waits for the drawer while one of its chapters is sensitive", async () => {
+    const locked = () => Promise.reject({ code: "sensitive_locked", message: "" });
+    const manuscriptCompare = vi.fn(locked);
+    const manuscriptSave = vi.fn(locked);
+    const manuscriptRead = vi.fn(() => Promise.resolve({ ...GUARDED, versions: KEPT.versions }));
+    showDrawer(false, { manuscriptCompare, manuscriptSave, manuscriptRead });
+    await press("Exportar Enviada ao orientador como .md");
+    expect(await screen.findByShadowText(/^Um capítulo deste manuscrito é sensível/)).toBeTruthy();
+    expect(manuscriptSave).toHaveBeenLastCalledWith("m1", "v1");
+    await press("Comparar Enviada ao orientador com o texto de agora");
+    const dialog = await findDialog("Comparar versões");
+    expect(await within(dialog).findByShadowText(/^Um capítulo deste manuscrito é sensível/)).toBeTruthy();
   });
 
   it("compares again without the sensitive chapters the moment the drawer closes", async () => {

@@ -157,5 +157,6 @@
   "state_held": "Sensible: abre el cajón para ver el texto y las palabras",
   "left_out_guarded_one": "{{count}} sección o referencia de nota sensible quedó fuera del archivo.",
   "left_out_guarded_other": "{{count}} secciones o referencias de notas sensibles quedaron fuera del archivo.",
-  "version_sensitive": "Un capítulo es sensible: abre el cajón para guardar la versión. La versión lleva su texto, y el manuscrito pasa a ser sensible también."
+  "version_sensitive": "Un capítulo es sensible: abre el cajón para guardar la versión. La versión lleva su texto, y el manuscrito pasa a ser sensible también.",
+  "version_locked": "Un capítulo de este manuscrito es sensible, y una versión guarda el texto que tenían sus capítulos: abre el cajón para exportarla o compararla."
 }

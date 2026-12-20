@@ -13,7 +13,7 @@ import { Alert, Button, Dialog, Select } from "../ui";
 import { useT } from "../i18n";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
-import { useSensitiveOpen } from "../lib/sensitive";
+import { isSensitiveLocked, useSensitiveOpen } from "../lib/sensitive";
 import type { CompareParagraph, Comparison, ManuscriptVersion } from "../lib/types";
 import { compareRows } from "./model";
 
@@ -21,6 +21,13 @@ import { compareRows } from "./model";
  * the manuscript puts together now. Version ids are 12 lowercase letters
  * and digits, so this one can never be taken for one. */
 export const NOW = "@now";
+
+/** Why a saved version could not be read, in words: a version keeps the
+ * text its chapters had, so it waits for the drawer while one of them is
+ * sensitive now (phase 20, 8b2b), and the person is told so plainly. */
+export function versionErrorText(e: unknown, t: (key: string) => string): string {
+  return isSensitiveLocked(e) ? t("manuscript:version_locked") : errorText(e);
+}
 
 /** The two sides compared: version ids, or `NOW`. */
 export interface Sides {
@@ -78,7 +85,7 @@ export function CompareDialog({
         const r = await api.manuscriptCompare(noteId, before === NOW ? null : before, after === NOW ? null : after, !drawer);
         if (asked.current === mine) setResult({ result: r, open: drawer });
       } catch (e) {
-        if (asked.current === mine) setFailed(errorText(e));
+        if (asked.current === mine) setFailed(versionErrorText(e, t));
       }
     })();
     // `stored` changes identity between renders; the comparison

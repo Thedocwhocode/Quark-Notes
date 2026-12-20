@@ -1173,10 +1173,12 @@ impl Backend {
         version: Option<&str>,
         guarded: bool,
     ) -> CmdResult<ManuscriptSaved> {
-        let out = self.export_guarded(id, guarded, |ws| match version {
-            Some(v) => ws.manuscript_export_version(id, v),
-            None => ws.manuscript_export_as(id, guarded),
-        })?;
+        // A version is written whole, as it was kept: it waits for the
+        // drawer whenever a chapter it may hold words of is guarded now.
+        let out = match version {
+            Some(v) => self.version_guarded(id, false, |ws| ws.manuscript_export_version(id, v))?,
+            None => self.export_guarded(id, guarded, |ws| ws.manuscript_export_as(id, guarded))?,
+        };
         let path = save_titled(dir, &out.title, "manuscrito", "md", out.text.as_bytes())?;
         Ok(ManuscriptSaved {
             path: path.display().to_string(),
@@ -1320,10 +1322,18 @@ impl Backend {
         after: Option<&str>,
         shut: bool,
     ) -> CmdResult<qn_core::Comparison> {
-        self.with_note(id, |ws| {
+        let run = |ws: &mut Workspace| {
             let hold = shut || !self.sensitive_open();
             ws.manuscript_compare_as(id, before, after, hold)
-        })
+        };
+        // The text now leaves a guarded chapter out while held; a version
+        // keeps it as it was kept, so a side that is a version waits for
+        // the drawer instead.
+        if before.is_some() || after.is_some() {
+            self.version_guarded(id, shut, run)
+        } else {
+            self.with_note(id, run)
+        }
     }
 
     /// One request to the engine, as it is.

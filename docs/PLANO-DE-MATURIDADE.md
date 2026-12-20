@@ -2796,7 +2796,10 @@ for publicada, e fica registrado aqui desde já.
    compartilhamento (terceira parte), e, na terceira parte também, o texto de busca
    do que deriva de uma nota marcada depois de pronto (a matriz preenchida antes de o
    artigo ser marcado, o quadro com o diagrama dela, a versão de manuscrito guardada
-   antes de o capítulo ser marcado), que hoje ainda é indexado.
+   antes de o capítulo ser marcado), que hoje ainda é indexado. Exportar ou comparar
+   uma versão já espera a gaveta quando uma nota que é ou foi capítulo do manuscrito é
+   protegida agora. Uma tela lida com a gaveta aberta (manuscrito, matriz, triagem)
+   esconde tudo ao fechar a gaveta, até o cofre responder fechado.
 9. **Documento de conformidade** (`docs/CONFORMIDADE.md`): uma tabela que liga cada
    controle do código ao item de cada norma e à evidência que o prova (teste, log de CI,
    configuração), mais a lista do que só um auditor externo pode fazer.

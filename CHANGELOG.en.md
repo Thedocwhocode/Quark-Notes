@@ -17,8 +17,9 @@ Back to the [README](README.en.md).
 - **Exporting the manuscript asks first.** The .md file, the thesis PDF and the Word document leave out the sensitive chapters and the references that only exist in sensitive notes, and the app says how many. "Include them anyway" exports again with them, asking for the password right there if the drawer is closed.
 - **A version carries the mark.** Keeping a version copies every chapter's text into the manuscript. If one of them is sensitive, keeping the version needs the drawer open, and the manuscript becomes sensitive too, like a photocopy of a medical record going into the same drawer as the original.
 - **Compare follows the drawer.** With the drawer closed, "Compare" with the text now leaves the sensitive chapters out, and a comparison made with the drawer open leaves the screen the moment it closes.
+- **Closing the drawer closes everything until the next read.** A screen read with the drawer open (manuscript, matrix or screening) doesn't know about a mark made while it was open. When the drawer closes, it hides every chapter, row or record for a moment, until the vault answers again; if that answer fails, everything stays hidden.
 
-Not yet: the exported site (next version), boards, tasks made from a sensitive note, and sharing (the one after). Also for the one after: what was copied before the mark. A version kept before the chapter was marked, or before this version of the app, did not give the manuscript the mark, and its text can still be found in search with the drawer closed.
+Not yet: the exported site (next version), boards, tasks made from a sensitive note, and sharing (the one after). Also for the one after: what was copied before the mark. A version kept before the chapter was marked, or before this version of the app, did not give the manuscript the mark, and its text can still be found in search with the drawer closed. Exporting or comparing that version already waits for the drawer: a version keeps the text its chapters had, so one of its chapters being sensitive now is enough, even one taken out of the manuscript since.
 
 ### v0.10.21: sensitive notes in the reference library
 

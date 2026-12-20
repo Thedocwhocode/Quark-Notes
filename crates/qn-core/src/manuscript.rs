@@ -957,14 +957,18 @@ impl Workspace {
         let Ok(row) = self.store.note(note) else {
             return (SectionState::Missing, String::new(), None);
         };
-        if hold && row.guarded {
-            return (SectionState::Held, row.title, None);
-        }
+        // The trash and the kind come first: a trashed or non-text note
+        // gives no text either way, and reads as what it is, so an export
+        // counts it as skipped (opening the drawer would not bring it in)
+        // and the editor keeps it from opening as a held chapter.
         if row.trashed_at.is_some() {
             return (SectionState::Trashed, row.title, None);
         }
         if row.kind != NoteKind::Doc {
             return (SectionState::NotText, row.title, None);
+        }
+        if hold && row.guarded {
+            return (SectionState::Held, row.title, None);
         }
         match self.doc(note) {
             // Links read as the titles they point to, so an export never
@@ -1150,9 +1154,13 @@ impl Workspace {
             body: export.text,
         };
         // The marks go first: a version kept unmarked for a moment would
-        // already be in the search text and on its way to sync.
+        // already be in the search text and on its way to sync. Each
+        // chapter passes on its own mark as it stands (`mark_like`): one
+        // marked itself marks the manuscript even when a marked folder
+        // guards both, so taking that folder's mark off leaves the copy
+        // guarded as the chapter stays.
         for note in &guarded {
-            self.keep_mark(id, note, false, true)?;
+            self.mark_like(note, id)?;
         }
         // Kept once stored: a title that could not be remade stays owed,
         // and the version is reported kept, since it is.
@@ -1353,6 +1361,24 @@ impl Workspace {
             skipped,
             left_out,
         })
+    }
+
+    /// Whether a note that is, or ever was, a section of manuscript `id`
+    /// is guarded now (phase 20, 8b2b). A saved version keeps the text its
+    /// sections had when it was kept, and a section taken out keeps its
+    /// note in the map (only its tombstone is written), so this covers
+    /// every note a version can hold words of, one marked after the
+    /// version was kept included. A note deleted for good is no longer
+    /// known here and counts as not guarded.
+    pub fn manuscript_chapters_guarded(&mut self, id: &str) -> Result<bool> {
+        self.ensure_kind(id, Model::KIND)?;
+        let notes = self
+            .doc(id)?
+            .canvas_elements_where(|k| k.starts_with("s:") && k.ends_with(":note"));
+        Ok(notes.iter().any(|(_, json)| {
+            serde_json::from_str::<String>(json)
+                .is_ok_and(|note| self.store.note(&note).is_ok_and(|n| n.guarded))
+        }))
     }
 
     /// The notes of manuscript `id`'s sections that are sensitive now and
