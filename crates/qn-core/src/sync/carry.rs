@@ -696,6 +696,9 @@ impl Workspace {
         // other devices see the note pinned or in the trash too.
         self.mirror_note(id)?;
         self.store.delete_meta(&key)?;
+        // A note put back may be an article a matrix cites, whose cells a
+        // summary made while it was missing left out (phase 20, 8b2b3).
+        self.matrices_follow_guards();
         Ok(())
     }
 
@@ -1055,6 +1058,44 @@ mod tests {
             assert!(listed(&w, &id).sensitive, "marked for the others too");
             assert!(w.note_guarded(&id).unwrap());
         }
+    }
+
+    /// A carried note brings the matrices in step with the marks (phase
+    /// 20, 8b2b3): a matrix whose search text no longer fits them, as one
+    /// summed up while a cited article was missing, is remade.
+    #[test]
+    fn a_carried_note_brings_the_matrices_in_step_with_the_marks() {
+        let (_dirs, id, merged, mut w) = waiting_note("# Artigo", false, false);
+        let bib = "@article{lima2023,\n  title = {Caminhada},\n  author = {Lima, Clara},\n  year = {2023}\n}";
+        let article = w.import_references(None, bib).unwrap().added[0].id.clone();
+        let m = w.create_note(None, NoteKind::Matrix).unwrap().id;
+        let ops: Vec<crate::MatrixOp> = serde_json::from_value(serde_json::json!([
+            {"op": "addColumn", "id": "pop", "name": "Amostra"},
+            {"op": "addRow", "id": "a", "note": article},
+            {"op": "setCell", "row": "a", "col": "pop", "text": "84 adultos",
+             "page": 2, "quote": "foram incluídos"},
+        ]))
+        .unwrap();
+        w.matrix_apply(&m, &ops).unwrap();
+        let found = |w: &Workspace| {
+            w.search("incluídos")
+                .unwrap()
+                .iter()
+                .any(|h| h.note.id == m)
+        };
+        assert!(found(&w));
+        // A mark that reached the store past the matrices.
+        let mut row = w.store.note(&article).unwrap();
+        row.sensitive = true;
+        w.store.put_note(&row).unwrap();
+        assert!(found(&w));
+        let n = CarriedNote {
+            id,
+            kind: NoteKind::Doc.as_str().into(),
+            received: false,
+        };
+        assert!(w.carry_note(&n, &merged, &HashSet::new()).unwrap());
+        assert!(!found(&w), "the matrix kept the guarded cells");
     }
 
     /// A change of keys made on this device before a joining of new keys

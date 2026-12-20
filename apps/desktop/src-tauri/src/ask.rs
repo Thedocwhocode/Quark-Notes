@@ -2151,13 +2151,18 @@ impl Backend {
 
 /// What the window gets back when a diagram is sketched: Mermaid text the
 /// canvas reader has already accepted, which the window puts on the board
-/// (through the drawing's own history, so Ctrl+Z takes it back). Nothing is
-/// written to the vault here.
+/// (through the drawing's own history, so Ctrl+Z takes it back). The
+/// sketch itself is not written to the vault here; only the board's mark.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct DiagramOutcome {
     pub mermaid: String,
     /// The model read only the start of a long note.
     pub cut: bool,
+    /// The board the sketch goes to, as it stands after taking the note's
+    /// mark (phase 20, 8b2b3): the window guards it from this answer, not
+    /// from a later save of the shapes that may fail. None when no board
+    /// was named.
+    pub board: Option<NoteSummary>,
 }
 
 impl Backend {
@@ -2233,40 +2238,52 @@ impl Backend {
             qn_ask::diagram::Drawing::Done { mermaid, cut } => (mermaid, cut),
             qn_ask::diagram::Drawing::Failed { .. } => return Err(Msg::new("diagram_failed")),
         };
-        if let Some(board) = board {
-            self.board_takes_mark(id, &note.note, board, sensitive, session)?;
-        }
-        Ok(DiagramOutcome { mermaid, cut })
+        let board = match board {
+            Some(board) => {
+                Some(self.board_takes_mark(id, &note.note, board, sensitive, cancelled, session)?)
+            }
+            None => None,
+        };
+        Ok(DiagramOutcome {
+            mermaid,
+            cut,
+            board,
+        })
     }
 
     /// Gives drawing `board` the mark of note `source`, read as `note`
     /// when its sketch was made (`read`), before the sketch goes to the
-    /// board. Done under the vault's hold and the drawer's, so a drawer
-    /// that closed since keeps the sketch back and the board unmarked
-    /// (`sensitive_locked`), and a vault locked since writes nothing.
+    /// board; hands back the board as it then stands. Done under the
+    /// vault's hold and the drawer's, so a drawer that closed since keeps
+    /// the sketch back and the board unmarked (`sensitive_locked`), and a
+    /// vault locked or a stop pressed since writes nothing (the point of
+    /// no return is taken under the same hold).
     fn board_takes_mark(
         &self,
         source: &str,
         note: &NoteSummary,
         board: &str,
         read: GuardedRead,
+        cancelled: &AtomicBool,
         session: u64,
-    ) -> CmdResult<()> {
+    ) -> CmdResult<NoteSummary> {
         if board == source {
             return Err(Msg::new("diagram_only_text"));
         }
-        self.in_vault_of(session, |ws| {
+        let marked = self.in_vault_of(session, |ws| {
+            self.point_of_no_return(cancelled, session)?;
             self.sensitive_commit_for(ws, source, read, |ws| {
                 // As read, and as marked since: one read guarded stays
                 // guarded even if its mark came off while the model worked.
                 ws.mark_like(source, board)
                     .and_then(|()| ws.keep_mark(board, source, note.sensitive, read.guarded))
+                    .and_then(|()| ws.note_info(board))
                     .map_err(user_error)
             })
         })?;
         // A mark is a change other devices hear of.
         self.poke();
-        Ok(())
+        Ok(marked)
     }
 }
 

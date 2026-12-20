@@ -236,10 +236,20 @@ impl Workspace {
         // so a trashed note or a long note never pushes another note out.
         let trashed: std::collections::HashSet<String> =
             self.store.trashed()?.into_iter().map(|r| r.id).collect();
+        // Passages of a text the note no longer has (edited, or a matrix
+        // whose guarded article's cells left its text, phase 20, 8b2b3)
+        // are not read as if they were current, as a question leaves them
+        // out too.
+        let stale: std::collections::HashSet<String> =
+            self.store.semantic_stale(qv.model)?.into_iter().collect();
         let mut per_note: HashMap<&str, (Source, f32)> = cache
             .by_note
             .iter()
-            .filter(|(id, _)| !trashed.contains(id.as_str()) && !passed_over.contains(id.as_str()))
+            .filter(|(id, _)| {
+                !trashed.contains(id.as_str())
+                    && !passed_over.contains(id.as_str())
+                    && !stale.contains(id.as_str())
+            })
             .filter_map(|(id, passages)| {
                 passages
                     .iter()

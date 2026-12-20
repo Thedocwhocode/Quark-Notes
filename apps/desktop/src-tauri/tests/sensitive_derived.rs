@@ -36,25 +36,20 @@ fn a_diagram_of_a_sensitive_note_gives_the_board_its_mark() {
     let quadro = board(&b);
 
     // An open note's sketch leaves the board as it was.
-    assert_eq!(
-        b.note_diagram_for(&open, Some(&quadro), None)
-            .unwrap()
-            .mermaid,
-        FLOW
-    );
+    let out = b.note_diagram_for(&open, Some(&quadro), None).unwrap();
+    assert_eq!(out.mermaid, FLOW);
     let plain = b.read_note(&quadro).unwrap().note;
     assert!(!plain.sensitive && !plain.guarded);
+    assert_eq!(out.board.as_ref(), Some(&plain));
 
-    // A sensitive one's marks the board before the sketch comes back.
+    // A sensitive one's marks the board before the sketch comes back, and
+    // the answer says so, for the window to guard the board at once.
     b.sensitive_unlock(PW).unwrap();
-    assert_eq!(
-        b.note_diagram_for(&secret, Some(&quadro), None)
-            .unwrap()
-            .mermaid,
-        FLOW
-    );
+    let out = b.note_diagram_for(&secret, Some(&quadro), None).unwrap();
+    assert_eq!(out.mermaid, FLOW);
     let marked = b.read_note(&quadro).unwrap().note;
     assert!(marked.sensitive && marked.guarded, "{marked:?}");
+    assert_eq!(out.board.as_ref(), Some(&marked));
     b.sensitive_lock();
     assert_eq!(b.read_note(&quadro).unwrap_err().code, "sensitive_locked");
     // A note is never its own board.

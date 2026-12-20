@@ -630,4 +630,33 @@ describe("CanvasEditor", () => {
     drawerTo(false);
     await locked(panel);
   });
+
+  it("keeps a card's note locked after the drawer closes until a fresh read says it is open", async () => {
+    const { api, board, drawerTo } = await setup(true);
+    const panel = await docPanel(board);
+    // The read on the close fails: the note stays locked.
+    api.noteLinkTitles.mockRejectedValueOnce(new Error("vault busy"));
+    drawerTo(false);
+    await locked(panel);
+    drawerTo(true);
+    expect(await within(panel).findByShadowText(`editor ${DOC} rw`)).toBeTruthy();
+    // It reads as open, under a title from before a save: the editor comes
+    // back and the panel keeps the title it has.
+    api.noteLinkTitles.mockImplementationOnce(async (ids: string[]) =>
+      vault.filter((n) => ids.includes(n.id)).map((n) => ({ ...n, title: "Título antigo" })),
+    );
+    drawerTo(false);
+    await waitFor(() => expect(within(panel).getByShadowText(`editor ${DOC} rw`)).toBeTruthy());
+    expect(screen.getByShadowRole("dialog", { name: "Nota Introdução ao lado do quadro" })).toBeTruthy();
+  });
+
+  it("locks a card's note beside the board when a sync marks it while the drawer is closed", async () => {
+    const { api, board, synced } = await setup(false);
+    const panel = await docPanel(board);
+    expect(within(panel).getByShadowText(`editor ${DOC} rw`)).toBeTruthy();
+    // Another device marks it: the vault changed, the drawer stays closed.
+    markDoc(api);
+    synced(1);
+    await locked(panel);
+  });
 });

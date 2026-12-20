@@ -751,9 +751,11 @@ impl Workspace {
     /// a note moved into or out of a marked folder, an article erased, or
     /// any of these arriving from another device changes what the matrices
     /// may be found by. Called after each of those; a matrix whose text
-    /// already fits is left alone. Best effort: the change that called it
-    /// is kept either way, and a matrix that cannot be remade now stays
-    /// owed, remade when the vault next opens.
+    /// already fits is left alone. The change that called it is kept
+    /// either way; a matrix that cannot be remade now leaves the search
+    /// whole (its words, passages and vectors), so its old text is never
+    /// found meanwhile, and stays owed, remade at its next save or when
+    /// the vault next opens.
     pub(crate) fn matrices_follow_guards(&mut self) {
         let Ok(ids) = self.store.note_ids_of_kind(NoteKind::Matrix) else {
             return;
@@ -766,6 +768,11 @@ impl Workspace {
             if made.is_err() {
                 // A failed load must not be cached as if it were the note.
                 self.docs.remove(&id);
+                // Its old text may hold a guarded article's cells: out of
+                // the search until it is remade, like a binder taken off
+                // the shelf until its index is redone.
+                let _ = self.store.unindex(&id);
+                self.forget_vectors(&id);
             }
             self.mark_owed(&id, made.is_err());
         }
@@ -1545,5 +1552,26 @@ mod tests {
         assert!(!found_by_its_cell(&w, &id));
         mark(&mut w, false);
         assert!(found_by_its_cell(&w, &id));
+    }
+
+    /// A matrix that cannot be remade when its article is marked leaves
+    /// the search until it is: its old text holds the article's cells.
+    #[test]
+    fn a_matrix_not_remade_after_a_mark_leaves_the_search_until_it_is() {
+        let (d, mut w, id) = vault_with_a_matrix();
+        w.matrix_apply(&id, &[sample_reading()]).unwrap();
+        let article = w.matrix_read(&id).unwrap().rows[0].note.clone();
+        w.fail_summarize_of = Some(id.clone());
+        w.set_note_sensitive(&article, true).unwrap();
+        assert_eq!(w.fail_summarize_of, None, "the matrix was tried");
+        assert!(w.summaries_owed.contains(&id));
+        assert!(!found_by_its_cell(&w, &id));
+        let by_title = |w: &Workspace| w.search("Revisão").unwrap().iter().any(|h| h.note.id == id);
+        assert!(!by_title(&w), "the old text stayed in the search");
+        // Remade at the next open: found again by what it may show.
+        drop(w);
+        let w = Workspace::unlock(d.path(), "senha-de-teste-longa").unwrap();
+        assert!(by_title(&w));
+        assert!(!found_by_its_cell(&w, &id));
     }
 }

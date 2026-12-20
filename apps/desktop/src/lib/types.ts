@@ -1591,6 +1591,8 @@ export interface DiagramOutcome {
   mermaid: string;
   /** The model read only the start of a long note. */
   cut: boolean;
+  /** The board after taking a sensitive note's mark, when one was named. */
+  board?: NoteSummary | null;
 }
 
 /** One of the text tools of "Assistente". */

@@ -41,6 +41,7 @@ export function DiagramDialog({
   onClose,
   onInsert,
   onDone,
+  onBoard,
 }: {
   open: boolean;
   /** The drawing itself, left out of the notes to pick from. */
@@ -50,6 +51,8 @@ export function DiagramDialog({
   onInsert: (mermaid: string) => InsertResult;
   /** Called once a diagram is on the board; `cut` says the model read only the start of the note. */
   onDone: (count: number, cut: boolean) => void;
+  /** The board as it stands after taking a sensitive note's mark, told before the sketch goes on it. */
+  onBoard?: (board: NoteSummary) => void;
 }) {
   const api = useApi();
   const { t } = useT();
@@ -95,6 +98,9 @@ export function DiagramDialog({
       // The board takes a sensitive note's mark before the sketch comes back.
       (tag) => api.noteDiagram(picked, boardId, tag),
       (out) => {
+        // The window guards the board from Rust's answer, not from a later
+        // save of the shapes that may fail (phase 20, 8b2b3).
+        if (out.board) onBoard?.(out.board);
         if (!place(out.mermaid, out.cut)) {
           // Shown as text, so it can be fixed by hand and tried again.
           cut.current = out.cut;

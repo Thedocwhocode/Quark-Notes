@@ -341,3 +341,18 @@ fn a_chapter_marked_after_a_version_still_guards_the_versions() {
     // Only a manuscript answers.
     assert!(ws.manuscript_chapters_guarded(&methods).is_err());
 }
+
+/// A chapter deleted for good after a version was kept counts as guarded
+/// (phase 20, 8b2b3): whether it was marked can no longer be told, and the
+/// version still holds its words.
+#[test]
+fn a_chapter_deleted_for_good_still_guards_the_versions() {
+    let (_d, mut ws) = fresh();
+    let (id, intro, _) = thesis(&mut ws);
+    ws.manuscript_save_version(&id, "v1", "Antes").unwrap();
+    assert!(!ws.manuscript_chapters_guarded(&id).unwrap());
+    ws.set_note_sensitive(&intro, true).unwrap();
+    ws.trash_note(&intro).unwrap();
+    ws.purge_note(&intro).unwrap();
+    assert!(ws.manuscript_chapters_guarded(&id).unwrap());
+}
