@@ -9,6 +9,28 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.10.22] - 2026-12-20
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **O manuscrito respeita a gaveta.** Com as notas sensíveis fechadas, um capítulo que é uma nota sensível continua no sumário do manuscrito, pelo título e com um cadeado, mas sem as palavras dele, e o total de palavras não conta as dele. Ao fechar a gaveta, o capítulo se fecha na hora.
+- **Exportar o manuscrito pergunta antes.** O arquivo .md, o PDF e o Word da tese saem sem os capítulos sensíveis e sem as referências que só existem em notas sensíveis, e o app diz quantos ficaram de fora. "Incluir mesmo assim" exporta de novo com eles, pedindo a senha ali mesmo se a gaveta estiver fechada.
+- **Uma versão leva a marca.** Guardar uma versão copia o texto de todos os capítulos para dentro do manuscrito. Se um deles é sensível, guardar a versão pede a gaveta aberta, e o manuscrito passa a ser sensível também, como uma fotocópia de um prontuário que vai para a mesma gaveta do original.
+- **Comparar segue a gaveta.** Com a gaveta fechada, "Comparar" com o texto de agora deixa os capítulos sensíveis de fora, e a comparação feita com a gaveta aberta some da tela no instante em que ela fecha.
+
+Ainda não: o site exportado (próxima versão), quadros, tarefas tiradas de uma nota sensível e o compartilhamento (a seguinte). Também fica para a seguinte o que foi copiado antes da marca: uma versão guardada antes de o capítulo ser marcado, ou antes desta versão do app, não deu a marca ao manuscrito, e o texto dela ainda é achado pela busca com a gaveta fechada.
+
+### Adicionado
+
+- `qn-core/src/manuscript.rs`: `SectionState::Held` e `ManuscriptSection.guarded`; `section_note_as(note, hold)`; `manuscript_read_as(id, hold)` (o total sem as palavras das seções seguradas); `manuscript_export_as(id, guarded)` e `ManuscriptExport.left_out`; `manuscript_compare_as(…, hold)`; `manuscript_guarded_sections(id)`. `manuscript_save_version` dá ao manuscrito a marca de cada seção sensível que copia (`keep_mark`) antes de guardar a versão.
+- `qn-core/src/thesis.rs`: `manuscript_thesis_as(id, guarded)` e `ThesisSource.left_out`; `thesis_citations_as(groups, guarded)` e `ThesisCitations.left_out`: uma chave que só uma obra de nota sensível tem fica fora da lista e sai como a chave; uma chave que ela divide com outra obra continua dividida.
+- `apps/desktop/src-tauri/src/backend.rs`: `manuscript_read_as` e `manuscript_compare` recebem `shut`; `manuscript_save`, `manuscript_pdf` e `manuscript_docx` recebem `guarded` (o sim da pessoa, que pede a gaveta aberta) e devolvem `left_out` (e `left_out_keys` na tese); `manuscript_save_version` pede a gaveta quando uma seção é sensível, no mesmo lock em que guarda.
+- Janela: o manuscrito usa `useGuardedView` e `heldManuscript` (`manuscript/model.ts`); o capítulo segurado mostra um cadeado e ainda abre (a nota pede a senha); .md, PDF e Word usam o aviso `GuardedLeftOut`; `CompareDialog` compara de novo quando a gaveta muda; guardar versão com a gaveta fechada explica por quê.
+- Chaves novas nas quatro línguas: `manuscript:state_held`, `left_out_guarded`, `version_sensitive`.
+- Testes: `qn-core/tests/manuscript.rs` (capítulo segurado, exportação, versão que marca, a tese), `thesis.rs` (obra sensível fora da lista; chave dividida), `apps/desktop/src-tauri/tests/sensitive_manuscript.rs` (4 testes: leitura, .md, versão e Word); na janela, o capítulo que se fecha com a gaveta, o .md e o PDF com "Incluir mesmo assim", a versão que espera a gaveta e a comparação que segue a gaveta. As guardas novas foram conferidas por mutação.
+
 ## [v0.10.21] - 2026-12-20
 
 ### Em linguagem simples

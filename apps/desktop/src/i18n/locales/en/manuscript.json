@@ -153,5 +153,9 @@
   "docx_equations_one": "{{count}} formula was written as LaTeX text in the DOCX. Redo it in Word's equation editor if you want it drawn.",
   "docx_equations_other": "{{count}} formulas were written as LaTeX text in the DOCX. Redo them in Word's equation editor if you want them drawn.",
   "docx_format": "The citation style failed: the citations came out as written and the reference list was left out of the DOCX. Detail: {{detail}}",
-  "docx_sections": "These sections had an error and went into the DOCX without the part that failed (or empty): {{names}}. Open each one to see the error."
+  "docx_sections": "These sections had an error and went into the DOCX without the part that failed (or empty): {{names}}. Open each one to see the error.",
+  "state_held": "Sensitive: open the drawer to see its text and words",
+  "left_out_guarded_one": "{{count}} section or reference from a sensitive note was left out of the file.",
+  "left_out_guarded_other": "{{count}} sections or references from sensitive notes were left out of the file.",
+  "version_sensitive": "A chapter is sensitive: open the drawer to keep the version. The version holds its text, and the manuscript becomes sensitive too."
 }

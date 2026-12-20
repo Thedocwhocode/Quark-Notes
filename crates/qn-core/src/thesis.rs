@@ -307,6 +307,9 @@ pub struct ThesisSource {
     pub details: Details,
     pub sections: Vec<ThesisSection>,
     pub skipped: usize,
+    /// Sections left out because their note is sensitive and the person
+    /// did not ask for them (phase 20, 8b2b).
+    pub left_out: usize,
 }
 
 /// The citations of a thesis formatted in ABNT: each mark by its group of
@@ -322,6 +325,10 @@ pub struct ThesisCitations {
     pub shared: Vec<String>,
     /// Why the formatter refused, if it did: then no mark is formatted.
     pub error: Option<String>,
+    /// Keys whose only work is a sensitive note's, left out of the list
+    /// because the person did not ask for them (phase 20, 8b2b): their
+    /// marks show as the keys, as an unknown key's do.
+    pub left_out: Vec<String>,
 }
 
 /// One run of formatted text as the layout takes it. A link is not kept:
@@ -340,13 +347,16 @@ fn styled(run: qn_cite::Run) -> Styled {
 
 impl Workspace {
     /// What manuscript `id`'s PDF is made from: its details and each
-    /// readable section's text with its part and level.
-    pub fn manuscript_thesis(&mut self, id: &str) -> Result<ThesisSource> {
+    /// readable section's text with its part and level. The sensitive
+    /// sections are left out and counted unless `guarded`: the person
+    /// asked for them (phase 20, 8b2b).
+    pub fn manuscript_thesis_as(&mut self, id: &str, guarded: bool) -> Result<ThesisSource> {
         let (title, thesis, order) = self.manuscript_parts(id)?;
         let mut sections = Vec::with_capacity(order.len());
         let mut skipped = 0;
+        let mut left_out = 0;
         for (note, depth, part) in order {
-            let (_, note_title, text) = self.section_note(&note);
+            let (state, note_title, text) = self.section_note_as(&note, !guarded);
             match text {
                 Some(text) => sections.push(ThesisSection {
                     part,
@@ -354,6 +364,7 @@ impl Workspace {
                     depth: u64::from(depth.saturating_sub(1)),
                     text,
                 }),
+                None if state == crate::SectionState::Held => left_out += 1,
                 None => skipped += 1,
             }
         }
@@ -361,6 +372,7 @@ impl Workspace {
             details: thesis.for_layout(&title),
             sections,
             skipped,
+            left_out,
         })
     }
 
@@ -372,9 +384,28 @@ impl Workspace {
     /// works it does name still go in the list. `groups` come once each, as
     /// `qn_tese::cite_groups` gives them.
     pub fn thesis_citations(&mut self, groups: &[Vec<String>]) -> Result<ThesisCitations> {
+        self.thesis_citations_as(groups, true)
+    }
+
+    /// [`Self::thesis_citations`], with the works of sensitive notes left
+    /// out unless `guarded`: the person asked for them (phase 20, 8b2b). A
+    /// key only such works have is listed in `left_out` and its marks show
+    /// as the key; a key a sensitive work shares with others still counts
+    /// as shared, so which work is meant stays unclear, as it is.
+    pub fn thesis_citations_as(
+        &mut self,
+        groups: &[Vec<String>],
+        guarded: bool,
+    ) -> Result<ThesisCitations> {
         let mut by_key: BTreeMap<String, Vec<Reference>> = BTreeMap::new();
-        for (_, r) in self.references(None)? {
+        // Keys some sensitive note's work has, kept out of the list.
+        let mut held: BTreeMap<String, usize> = BTreeMap::new();
+        for (note, r) in self.references(None)? {
             if let Some(key) = r.usable_key().map(str::to_owned) {
+                if !guarded && self.note_guarded_or_gone(&note)? {
+                    *held.entry(key).or_default() += 1;
+                    continue;
+                }
                 // Keyed by the cite key, so the list's entries and the marks
                 // name the same work whatever its stored id is.
                 by_key
@@ -393,8 +424,25 @@ impl Workspace {
         for group in groups {
             let mut refs = Vec::with_capacity(group.len());
             for key in group {
+                let held_here = held.get(key).copied().unwrap_or(0);
                 match by_key.get(key).map(Vec::as_slice) {
+                    // Another work has the key too: still unclear which.
+                    Some([_]) if held_here > 0 => {
+                        if !out.shared.contains(key) {
+                            out.shared.push(key.clone());
+                        }
+                    }
                     Some([one]) => refs.push(one),
+                    Some([]) | None if held_here > 1 => {
+                        if !out.shared.contains(key) {
+                            out.shared.push(key.clone());
+                        }
+                    }
+                    Some([]) | None if held_here == 1 => {
+                        if !out.left_out.contains(key) {
+                            out.left_out.push(key.clone());
+                        }
+                    }
                     Some([]) | None => {
                         if !out.unknown.contains(key) {
                             out.unknown.push(key.clone());
@@ -535,17 +583,23 @@ mod tests {
         assert!(check_part("capa").is_err());
     }
 
-    /// A citation with one key that names no work is not formatted, but the
-    /// work it does name still reaches the reference list.
-    #[test]
-    fn a_partly_known_citation_keeps_its_known_work_in_the_list() {
-        let (_d, mut ws) = crate::library::tests::ws();
+    /// A vault with two works in its references: Silva 2021 and Lima 2019.
+    fn two_works() -> (tempfile::TempDir, Workspace) {
+        let (d, mut ws) = crate::library::tests::ws();
         ws.import_references(
             None,
             "@book{silva2021, author = {Silva, Ana}, title = {Sono}, year = {2021}}\n\
              @book{lima2019, author = {Lima, Pedro}, title = {Manual}, year = {2019}}\n",
         )
         .unwrap();
+        (d, ws)
+    }
+
+    /// A citation with one key that names no work is not formatted, but the
+    /// work it does name still reaches the reference list.
+    #[test]
+    fn a_partly_known_citation_keeps_its_known_work_in_the_list() {
+        let (_d, mut ws) = two_works();
         let groups = vec![
             vec!["lima2019".to_owned()],
             vec!["silva2021".to_owned(), "typo".to_owned()],
@@ -566,5 +620,52 @@ mod tests {
         // A citation whose only key is unknown adds nothing.
         let none = ws.thesis_citations(&[vec!["typo".to_owned()]]).unwrap();
         assert!(none.references.is_empty() && none.marks.is_empty());
+    }
+
+    /// The works of sensitive notes stay out of the list unless asked for
+    /// (phase 20, 8b2b): a key only they have shows as the key and is
+    /// counted; a key a sensitive work shares with another stays unclear.
+    #[test]
+    fn a_sensitive_work_stays_out_of_the_list_unless_asked_for() {
+        let (_d, mut ws) = two_works();
+        let note_of = |ws: &mut Workspace, key: &str| {
+            let refs = ws.references(None).unwrap();
+            refs.into_iter()
+                .find(|(_, r)| r.usable_key() == Some(key))
+                .unwrap()
+                .0
+        };
+        let silva = note_of(&mut ws, "silva2021");
+        ws.set_note_sensitive(&silva, true).unwrap();
+        let groups = vec![vec!["silva2021".to_owned()], vec!["lima2019".to_owned()]];
+        let texts = |out: &ThesisCitations| -> Vec<String> {
+            out.references
+                .iter()
+                .map(|runs| runs.iter().map(|r| r.text.as_str()).collect())
+                .collect()
+        };
+        let out = ws.thesis_citations_as(&groups, false).unwrap();
+        assert_eq!(out.left_out, ["silva2021"]);
+        assert!(out.unknown.is_empty() && out.shared.is_empty());
+        assert_eq!(out.marks.len(), 1);
+        assert!(
+            texts(&out).iter().all(|e| !e.contains("SILVA")),
+            "{:?}",
+            texts(&out)
+        );
+        // Asked for, it is in the list like any other.
+        let all = ws.thesis_citations_as(&groups, true).unwrap();
+        assert!(all.left_out.is_empty());
+        assert!(texts(&all).iter().any(|e| e.contains("SILVA")));
+        // A public work with the same key: which one is meant is unclear.
+        let lima = note_of(&mut ws, "lima2019");
+        let mut r = ws.reference(&lima).unwrap().unwrap();
+        r.extra
+            .insert("citation-key".into(), serde_json::json!("silva2021"));
+        ws.canvas_put(&lima, crate::CSL_ELEMENT, &qn_cite::to_csl_item(&r))
+            .unwrap();
+        let shared = ws.thesis_citations_as(&groups, false).unwrap();
+        assert_eq!(shared.shared, ["silva2021"]);
+        assert!(shared.left_out.is_empty());
     }
 }

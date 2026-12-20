@@ -131,6 +131,9 @@ pub enum SectionState {
     Missing,
     /// Not a text note (only another device could link one): left out.
     NotText,
+    /// A sensitive note read while the drawer is closed (phase 20, 8b2b):
+    /// named by its title alone, without its words or its count.
+    Held,
 }
 
 /// One section as the editor shows it.
@@ -150,6 +153,9 @@ pub struct ManuscriptSection {
     pub state: SectionState,
     /// The part it plays in the thesis PDF ("texto", "resumo", "apendice"...).
     pub part: &'static str,
+    /// Its note is sensitive (phase 20, 8b2b): the window holds it back the
+    /// moment the drawer closes, before the vault's closed answer comes.
+    pub guarded: bool,
 }
 
 /// One version as the editor lists it; its text stays in the vault until
@@ -196,6 +202,9 @@ pub struct ManuscriptExport {
     pub title: String,
     pub text: String,
     pub skipped: usize,
+    /// Sections left out because their note is sensitive and the person
+    /// did not ask for them (phase 20, 8b2b).
+    pub left_out: usize,
 }
 
 /// A manuscript's sections in order, as (note, level, part).
@@ -937,11 +946,20 @@ fn paragraphs(text: &str) -> Vec<&str> {
 
 impl Workspace {
     /// How note `note` stands as a section, with its title and text when
-    /// it can be read.
-    pub(crate) fn section_note(&mut self, note: &str) -> (SectionState, String, Option<String>) {
+    /// it can be read. When `hold`, a sensitive note is `Held` (its title,
+    /// no text), phase 20, 8b2b: while the drawer is closed, or for an
+    /// export the person did not ask to carry sensitive notes.
+    pub(crate) fn section_note_as(
+        &mut self,
+        note: &str,
+        hold: bool,
+    ) -> (SectionState, String, Option<String>) {
         let Ok(row) = self.store.note(note) else {
             return (SectionState::Missing, String::new(), None);
         };
+        if hold && row.guarded {
+            return (SectionState::Held, row.title, None);
+        }
         if row.trashed_at.is_some() {
             return (SectionState::Trashed, row.title, None);
         }
@@ -966,11 +984,19 @@ impl Workspace {
     /// A manuscript note as the editor shows it: its name, its goal and
     /// its sections in order, each with its note's title, words and state.
     pub fn manuscript_read(&mut self, id: &str) -> Result<ManuscriptView> {
+        self.manuscript_read_as(id, false)
+    }
+
+    /// [`Self::manuscript_read`], with each sensitive section held (its
+    /// title, no words) when `hold`: the drawer is closed (phase 20, 8b2b).
+    /// The total leaves their words out too, so it says nothing of them.
+    pub fn manuscript_read_as(&mut self, id: &str, hold: bool) -> Result<ManuscriptView> {
         let model = self.read_keyed::<Model>(id)?;
         let mut words = 0;
         let mut sections = Vec::with_capacity(model.sections.len());
         for (sid, s) in model.in_order() {
-            let (state, title, text) = self.section_note(&s.note);
+            let (state, title, text) = self.section_note_as(&s.note, hold);
+            let guarded = self.store.note(&s.note).is_ok_and(|n| n.guarded);
             let count = text.as_deref().map_or(0, word_count);
             words += count;
             sections.push(ManuscriptSection {
@@ -982,6 +1008,7 @@ impl Workspace {
                 words: count,
                 state,
                 part: s.part.code(),
+                guarded,
             });
         }
         Ok(ManuscriptView {
@@ -1102,7 +1129,13 @@ impl Workspace {
         version: &str,
         name: &str,
     ) -> Result<VersionSaved> {
+        // A version keeps the whole text, sensitive sections too: it stays
+        // in the vault, inside the manuscript note. So the manuscript takes
+        // the mark of each sensitive section it copies (see below), as a
+        // translation does: otherwise its search text, its sync copy and
+        // its exports would carry their words unguarded.
         let export = self.manuscript_export(id)?;
+        let guarded = self.manuscript_guarded_sections(id)?;
         let name = name.trim();
         // The limits a version is held to are checked first, so a refusal
         // names the one passed; the check is made again with the change.
@@ -1116,6 +1149,11 @@ impl Workspace {
             at: crate::now_ms(),
             body: export.text,
         };
+        // The marks go first: a version kept unmarked for a moment would
+        // already be in the search text and on its way to sync.
+        for note in &guarded {
+            self.keep_mark(id, note, false, true)?;
+        }
         // Kept once stored: a title that could not be remade stays owed,
         // and the version is reported kept, since it is.
         let made = self.apply_keyed_kept::<Model>(id, std::slice::from_ref(&op))?;
@@ -1147,10 +1185,23 @@ impl Workspace {
         before: Option<&str>,
         after: Option<&str>,
     ) -> Result<Comparison> {
+        self.manuscript_compare_as(id, before, after, false)
+    }
+
+    /// [`Self::manuscript_compare`], with the sensitive sections left out
+    /// of the text the sections make now when `hold`: the drawer is closed
+    /// (phase 20, 8b2b).
+    pub fn manuscript_compare_as(
+        &mut self,
+        id: &str,
+        before: Option<&str>,
+        after: Option<&str>,
+        hold: bool,
+    ) -> Result<Comparison> {
         let model = self.read_keyed::<Model>(id)?;
         let mut side = |v: Option<&str>| match v {
             Some(v) => self.version_body(id, &model, v),
-            None => Ok(self.manuscript_export(id)?.text),
+            None => Ok(self.manuscript_export_as(id, !hold)?.text),
         };
         let (a, b) = (side(before)?, side(after)?);
         Ok(crate::compare::compare(
@@ -1179,6 +1230,7 @@ impl Workspace {
             title,
             text,
             skipped: 0,
+            left_out: 0,
         })
     }
 
@@ -1262,13 +1314,25 @@ impl Workspace {
     /// becomes "## Title"), with a blank line between sections. A section
     /// whose note cannot be read is left out and counted.
     pub fn manuscript_export(&mut self, id: &str) -> Result<ManuscriptExport> {
+        self.manuscript_export_as(id, true)
+    }
+
+    /// [`Self::manuscript_export`], with the sensitive sections left out
+    /// and counted unless `guarded`: the person asked for them (phase 20,
+    /// 8b2b). A file leaves the vault for good, so they go in only then.
+    pub fn manuscript_export_as(&mut self, id: &str, guarded: bool) -> Result<ManuscriptExport> {
         let model = self.read_keyed::<Model>(id)?;
         let mut text = String::new();
         let mut skipped = 0;
+        let mut left_out = 0;
         for (_, s) in model.in_order() {
-            let (_, _, body) = self.section_note(&s.note);
+            let (state, _, body) = self.section_note_as(&s.note, !guarded);
             let Some(body) = body else {
-                skipped += 1;
+                if state == SectionState::Held {
+                    left_out += 1;
+                } else {
+                    skipped += 1;
+                }
                 continue;
             };
             let part = deepen_headings(body.trim_end(), usize::from(s.depth - 1));
@@ -1287,7 +1351,28 @@ impl Workspace {
             title: model.title,
             text,
             skipped,
+            left_out,
         })
+    }
+
+    /// The notes of manuscript `id`'s sections that are sensitive now and
+    /// whose text goes into what is made from it, in reading order (phase
+    /// 20, 8b2b). A section gone, in the trash or not a text note adds no
+    /// text, so it is not one.
+    pub fn manuscript_guarded_sections(&mut self, id: &str) -> Result<Vec<String>> {
+        let model = self.read_keyed::<Model>(id)?;
+        let mut out = Vec::new();
+        for (_, s) in model.in_order() {
+            // Only a section whose text goes in: a text note out of the trash.
+            let copied = self
+                .store
+                .note(&s.note)
+                .is_ok_and(|n| n.guarded && n.trashed_at.is_none() && n.kind == NoteKind::Doc);
+            if copied {
+                out.push(s.note.clone());
+            }
+        }
+        Ok(out)
     }
 }
 

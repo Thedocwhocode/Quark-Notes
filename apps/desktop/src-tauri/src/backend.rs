@@ -1035,14 +1035,10 @@ impl Backend {
         labels: &qn_core::MatrixLabels,
         guarded: bool,
     ) -> CmdResult<SavedExport> {
-        let out = {
-            let mut vault = self.lock_ws();
-            let ws = vault.as_mut().ok_or_else(locked)?;
-            // The matrix's own mark, then the rows', under one hold.
-            self.sensitive_pass(guarded || ws.note_guarded(id).map_err(user_error)?)?;
+        // The matrix's own mark, then the rows', under one hold.
+        let out = self.export_guarded(id, guarded, |ws| {
             ws.matrix_export(id, format, labels, guarded)
-                .map_err(user_error)?
-        };
+        })?;
         let path = save_matrix(dir, &out.title, format, &out.bytes)?;
         Ok(SavedExport {
             path: path.display().to_string(),
@@ -1113,12 +1109,7 @@ impl Backend {
         labels: &qn_core::ScreeningLabels,
         guarded: bool,
     ) -> CmdResult<SavedExport> {
-        let out = {
-            let mut vault = self.lock_ws();
-            let ws = vault.as_mut().ok_or_else(locked)?;
-            self.sensitive_pass(guarded || ws.note_guarded(id).map_err(user_error)?)?;
-            ws.screening_csv(id, labels, guarded).map_err(user_error)?
-        };
+        let out = self.export_guarded(id, guarded, |ws| ws.screening_csv(id, labels, guarded))?;
         let path = save_titled(dir, &out.title, "triagem", "csv", out.text.as_bytes())?;
         Ok(SavedExport {
             path: path.display().to_string(),
@@ -1130,7 +1121,17 @@ impl Backend {
     /// its name, its word goal and its sections in order, each with its
     /// note's title, words and state.
     pub fn manuscript_read(&self, id: &str) -> CmdResult<qn_core::ManuscriptView> {
-        self.with_note(id, |ws| ws.manuscript_read(id))
+        self.manuscript_read_as(id, false)
+    }
+
+    /// [`Backend::manuscript_read`], with each sensitive section named by
+    /// its title alone while the drawer is closed, or while the window
+    /// shows it closed (`shut`), phase 20, 8b2b.
+    pub fn manuscript_read_as(&self, id: &str, shut: bool) -> CmdResult<qn_core::ManuscriptView> {
+        self.with_note(id, |ws| {
+            let hold = shut || !self.sensitive_open();
+            ws.manuscript_read_as(id, hold)
+        })
     }
 
     /// Checks `ops` in order and saves them on manuscript `id` as one
@@ -1161,33 +1162,56 @@ impl Backend {
     /// the title ("manuscrito" when it has none); says where it went and
     /// how many sections were left out because their note could not be
     /// read (none for a version).
+    /// The text now leaves the sensitive sections out unless `guarded`,
+    /// the person's yes, which needs the drawer open (phase 20, 8b2b); a
+    /// version keeps them, and its manuscript their mark, so it is read
+    /// under the manuscript's own guard.
     pub fn manuscript_save(
         &self,
         dir: &Path,
         id: &str,
         version: Option<&str>,
+        guarded: bool,
     ) -> CmdResult<ManuscriptSaved> {
-        let out = self.with_note(id, |ws| match version {
+        let out = self.export_guarded(id, guarded, |ws| match version {
             Some(v) => ws.manuscript_export_version(id, v),
-            None => ws.manuscript_export(id),
+            None => ws.manuscript_export_as(id, guarded),
         })?;
         let path = save_titled(dir, &out.title, "manuscrito", "md", out.text.as_bytes())?;
         Ok(ManuscriptSaved {
             path: path.display().to_string(),
             skipped: out.skipped,
+            left_out: out.left_out,
         })
     }
 
     /// Keeps the text manuscript `id` puts together now as version
     /// `version` named `name` (phase 17, deliverable 1b); says how many
     /// sections it left out.
+    /// A version copies the sensitive sections' text into the manuscript,
+    /// which takes their mark (phase 20, 8b2b): with one among them, the
+    /// drawer must be open, as for reading them.
     pub fn manuscript_save_version(
         &self,
         id: &str,
         version: &str,
         name: &str,
     ) -> CmdResult<qn_core::VersionSaved> {
-        self.change(|ws| ws.manuscript_save_version(id, version, name))
+        let out = {
+            let mut vault = self.lock_ws();
+            let ws = vault.as_mut().ok_or_else(locked)?;
+            // Read and kept under one hold of the vault: a mark set in
+            // between cannot slip a section's text in unguarded.
+            let guarded = !ws
+                .manuscript_guarded_sections(id)
+                .map_err(user_error)?
+                .is_empty();
+            self.sensitive_pass(guarded)?;
+            ws.manuscript_save_version(id, version, name)
+                .map_err(user_error)
+        };
+        self.poke();
+        out
     }
 
     /// Manuscript `id` read for the thesis (phase 17, deliverables 2 and
@@ -1195,8 +1219,11 @@ impl Backend {
     /// and its citations formatted from the vault's references. A section
     /// the engine read with an error (or could not answer for) still goes
     /// out, without what failed, and is named in `section_errors`.
-    fn thesis_read(&self, id: &str) -> CmdResult<ThesisRead> {
-        let source = self.with_note(id, |ws| ws.manuscript_thesis(id))?;
+    /// The sensitive sections, and the works of sensitive notes, stay out
+    /// unless `guarded`, the person's yes, which needs the drawer open
+    /// (phase 20, 8b2b).
+    fn thesis_read(&self, id: &str, guarded: bool) -> CmdResult<ThesisRead> {
+        let source = self.export_guarded(id, guarded, |ws| ws.manuscript_thesis_as(id, guarded))?;
         let mut trees = Vec::with_capacity(source.sections.len());
         let mut section_errors = Vec::new();
         for section in &source.sections {
@@ -1223,7 +1250,7 @@ impl Backend {
         for nodes in &trees {
             qn_tese::tree::cite_groups(nodes, &mut groups);
         }
-        let cites = self.with(|ws| ws.thesis_citations(&groups))?;
+        let cites = self.with(|ws| ws.thesis_citations_as(&groups, guarded))?;
         Ok(ThesisRead {
             source,
             trees,
@@ -1239,8 +1266,8 @@ impl Backend {
     /// Named after the title ("tese" when it has none); says where it went
     /// and what the person should know (sections, images or citations left
     /// out).
-    pub fn manuscript_pdf(&self, dir: &Path, id: &str) -> CmdResult<ThesisSaved> {
-        let read = self.thesis_read(id)?;
+    pub fn manuscript_pdf(&self, dir: &Path, id: &str, guarded: bool) -> CmdResult<ThesisSaved> {
+        let read = self.thesis_read(id, guarded)?;
         let built = qn_tese::abnt::build(
             &read.source.details,
             &read.sections(),
@@ -1264,8 +1291,8 @@ impl Backend {
     /// when the file opens. Nothing is typeset here and no font is needed:
     /// the file names the family and the program that opens it finds it.
     /// Named after the title ("tese" when it has none).
-    pub fn manuscript_docx(&self, dir: &Path, id: &str) -> CmdResult<ThesisSaved> {
-        let read = self.thesis_read(id)?;
+    pub fn manuscript_docx(&self, dir: &Path, id: &str, guarded: bool) -> CmdResult<ThesisSaved> {
+        let read = self.thesis_read(id, guarded)?;
         let built = qn_tese::docx::build(
             &read.source.details,
             &read.sections(),
@@ -1284,13 +1311,19 @@ impl Backend {
 
     /// Two texts of manuscript `id` compared by paragraph and by word:
     /// version `before` with version `after`, `None` for the text now.
+    /// The text now leaves the sensitive sections out while the drawer is
+    /// closed, or while the window shows it closed (`shut`), phase 20, 8b2b.
     pub fn manuscript_compare(
         &self,
         id: &str,
         before: Option<&str>,
         after: Option<&str>,
+        shut: bool,
     ) -> CmdResult<qn_core::Comparison> {
-        self.with_note(id, |ws| ws.manuscript_compare(id, before, after))
+        self.with_note(id, |ws| {
+            let hold = shut || !self.sensitive_open();
+            ws.manuscript_compare_as(id, before, after, hold)
+        })
     }
 
     /// One request to the engine, as it is.
@@ -1494,9 +1527,12 @@ pub struct SavedExport {
 /// Where an exported manuscript went, and how many of its sections were
 /// left out because their note could not be read (in the trash, deleted).
 #[derive(Serialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct ManuscriptSaved {
     pub path: String,
     pub skipped: usize,
+    /// Sensitive sections left out (phase 20, 8b2b).
+    pub left_out: usize,
 }
 
 /// Where a thesis PDF went, and what it left out that the person should
@@ -1507,6 +1543,10 @@ pub struct ThesisSaved {
     pub path: String,
     /// Sections whose note could not be read (in the trash, deleted).
     pub skipped: usize,
+    /// Sensitive sections left out, and keys whose only work is a
+    /// sensitive note's (phase 20, 8b2b): the person said no to them yet.
+    pub left_out: usize,
+    pub left_out_keys: Vec<String>,
     /// Images, which this version does not carry into the PDF.
     pub images_left_out: usize,
     /// Citation keys no reference has, and keys several references share:
@@ -1559,6 +1599,8 @@ impl ThesisRead {
         ThesisSaved {
             path: path.display().to_string(),
             skipped: self.source.skipped,
+            left_out: self.source.left_out,
+            left_out_keys: self.cites.left_out,
             images_left_out: notes.images_left_out,
             unknown_keys: self.cites.unknown,
             shared_keys: self.cites.shared,

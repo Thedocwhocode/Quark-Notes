@@ -154,5 +154,9 @@
   "docx_equations_one": "{{count}} fórmula foi escrita como texto LaTeX no DOCX. Refaça-a no editor de equações do Word, se quiser a fórmula desenhada.",
   "docx_equations_other": "{{count}} fórmulas foram escritas como texto LaTeX no DOCX. Refaça-as no editor de equações do Word, se quiser as fórmulas desenhadas.",
   "docx_format": "O estilo de citação falhou: as citações saíram como estão escritas e a lista de referências ficou de fora do DOCX. Detalhe: {{detail}}",
-  "docx_sections": "Estas seções tiveram um erro e saíram no DOCX sem a parte que falhou (ou vazias): {{names}}. Abra cada uma para ver o erro."
+  "docx_sections": "Estas seções tiveram um erro e saíram no DOCX sem a parte que falhou (ou vazias): {{names}}. Abra cada uma para ver o erro.",
+  "state_held": "Sensível: abra a gaveta para ver o texto e as palavras",
+  "left_out_guarded_one": "{{count}} seção ou referência de nota sensível ficou de fora do arquivo.",
+  "left_out_guarded_other": "{{count}} seções ou referências de notas sensíveis ficaram de fora do arquivo.",
+  "version_sensitive": "Um capítulo é sensível: abra a gaveta para guardar a versão. A versão leva o texto dele, e o manuscrito passa a ser sensível também."
 }

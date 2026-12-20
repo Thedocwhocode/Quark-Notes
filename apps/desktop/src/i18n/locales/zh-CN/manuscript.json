@@ -142,5 +142,8 @@
   "docx_images_other": "{{count}} 张图片未放入 DOCX：原位置显示一条带说明的提示。请在 Word 中插入图片。",
   "docx_equations_other": "{{count}} 个公式在 DOCX 中以 LaTeX 文本写出。如需显示为公式，请在 Word 的公式编辑器中重新输入。",
   "docx_format": "引用样式出错：引用按原文输出，DOCX 中也没有参考文献列表。详情：{{detail}}",
-  "docx_sections": "这些章节出现错误，放入 DOCX 时略去了出错的部分（或为空）：{{names}}。请逐一打开查看错误。"
+  "docx_sections": "这些章节出现错误，放入 DOCX 时略去了出错的部分（或为空）：{{names}}。请逐一打开查看错误。",
+  "state_held": "敏感：打开抽屉才能看到正文和字数",
+  "left_out_guarded_other": "{{count}} 个来自敏感笔记的章节或参考文献未放进文件。",
+  "version_sensitive": "有一章是敏感笔记：请先打开抽屉再保存版本。版本会包含它的正文，手稿也会因此变为敏感。"
 }

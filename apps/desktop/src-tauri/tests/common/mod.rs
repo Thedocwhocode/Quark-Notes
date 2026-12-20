@@ -339,3 +339,13 @@ impl Microphone for BrokenMic {
         Err(Msg::new("mic_none"))
     }
 }
+
+/// The text of the one file in `dir`.
+pub fn only_file(dir: &std::path::Path) -> String {
+    let files: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(files.len(), 1, "{files:?}");
+    std::fs::read_to_string(&files[0]).unwrap()
+}

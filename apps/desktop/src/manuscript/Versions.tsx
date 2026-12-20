@@ -13,6 +13,7 @@ import { Alert, Button, IconButton, Tooltip } from "../ui";
 import { useT } from "../i18n";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
+import { isSensitiveLocked } from "../lib/sensitive";
 import { newId } from "../lib/newId";
 import type { ManuscriptOp, ManuscriptVersion, NoteSummary } from "../lib/types";
 import { ConfirmDialog } from "../components/NameDialog";
@@ -71,7 +72,9 @@ export function Versions({
       onSummary(r.summary);
       setSkipped(r.skipped);
     } catch (e) {
-      return errorText(e);
+      // A sensitive chapter's text would go into the version (phase 20,
+      // 8b2b): said plainly, since the drawer is what is missing.
+      return isSensitiveLocked(e) ? t("manuscript:version_sensitive") : errorText(e);
     }
     await reload();
     return null;

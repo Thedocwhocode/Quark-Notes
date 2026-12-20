@@ -30,7 +30,8 @@ import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import { noteSaves } from "../lib/noteSaves";
 import { newId } from "../lib/newId";
-import { useOrderedView, type KeyedEditorProps } from "../lib/useOrderedView";
+import { type KeyedEditorProps } from "../lib/useOrderedView";
+import { useGuardedView } from "../lib/useGuardedView";
 import { THESIS_PARTS, type ManuscriptOp, type ManuscriptSection, type ManuscriptView, type ThesisPart, type ThesisSaved } from "../lib/types";
 import { KeyedBar } from "../components/KeyedBar";
 import { KeyedNotices } from "../components/KeyedNotices";
@@ -40,7 +41,7 @@ import { ChapterDialog, GoalDialog, type GoalTarget } from "./Dialogs";
 import { NotePicker } from "./NotePicker";
 import { ThesisDialog } from "./Thesis";
 import { Versions } from "./Versions";
-import { MAX_DEPTH, MAX_SECTIONS, MAX_TITLE, addSections, applyOp, needsReload, reached, shiftDepth, shiftSection } from "./model";
+import { MAX_DEPTH, MAX_SECTIONS, MAX_TITLE, addSections, applyOp, heldManuscript, needsReload, reached, shiftDepth, shiftSection } from "./model";
 
 /** The errors of a chapter whose note was made but not linked. */
 const LEFT = new Set(["chapter_left", "chapter_left_trash_here"]);
@@ -62,11 +63,14 @@ export function ManuscriptEditor({
 }: KeyedEditorProps & { onOpenNote?: (id: string) => void; onChapterMade?: () => void }) {
   const api = useApi();
   const { t } = useT();
-  const read = useCallback((id: string) => api.manuscriptRead(id), [api]);
+  const read = useCallback((id: string, shut: boolean) => api.manuscriptRead(id, shut), [api]);
   const apply = useCallback((id: string, ops: ManuscriptOp[]) => api.manuscriptApply(id, ops), [api]);
-  const { view, error, setError, write, flush, refused, discard, reload, stale } = useOrderedView<ManuscriptView, ManuscriptOp>({
+  // Read as the drawer of sensitive notes stands, and held back on screen
+  // the moment it closes (phase 20, 8b2b).
+  const { view, error, setError, write, flush, refused, discard, reload, stale } = useGuardedView<ManuscriptView, ManuscriptOp>({
     noteId,
     read,
+    held: heldManuscript,
     apply,
     applyOp,
     onSummary,
@@ -80,6 +84,9 @@ export function ManuscriptEditor({
   const [picking, setPicking] = useState(false);
   const [saved, setSaved] = useState<ExportResult | null>(null);
   const [skipped, setSkipped] = useState(0);
+  // The last export again with the sensitive chapters, for "Incluir mesmo
+  // assim" (phase 20, 8b2b).
+  const [again, setAgain] = useState<(() => void) | null>(null);
   // The thesis details dialog, the last thesis file's report (PDF or Word)
   // and which file is being made (a PDF takes a few seconds; the button
   // waits).
@@ -154,7 +161,8 @@ export function ManuscriptEditor({
    * which gives back the file's path and how many sections it left out; a
    * refused change not yet discarded, here or in a chapter, stops it. */
   const exportWith = async (
-    save: () => Promise<{ path: string; skipped: number; pdf?: { format: ThesisFormat; saved: ThesisSaved } }>,
+    save: () => Promise<{ path: string; skipped: number; leftOut: number; pdf?: { format: ThesisFormat; saved: ThesisSaved } }>,
+    withGuarded: () => void,
   ) => {
     if (exportBusy.current) return;
     exportBusy.current = true;
@@ -162,6 +170,7 @@ export function ManuscriptEditor({
     setSaved(null);
     setSkipped(0);
     setPdf(null);
+    setAgain(() => withGuarded);
     try {
       const blocked = await stored();
       if (blocked) {
@@ -175,7 +184,7 @@ export function ManuscriptEditor({
         const r = await save();
         setSkipped(r.skipped);
         report.pdf = r.pdf ?? null;
-        return r.path;
+        return { path: r.path, leftOut: r.leftOut };
       });
       setSaved(result);
       setPdf(result.kind === "saved" ? report.pdf : null);
@@ -184,16 +193,27 @@ export function ManuscriptEditor({
       setExportingNow(false);
     }
   };
-  const exportMd = () => exportWith(() => api.manuscriptSave(noteId));
-  /** The thesis laid out by the ABNT rules, as a PDF or a Word document. */
-  const exportThesis = async (format: ThesisFormat) => {
+  /** The Markdown file; `guarded`: with the sensitive chapters, the
+   * person's yes (phase 20, 8b2b). */
+  const exportMd = (guarded = false): Promise<void> =>
+    exportWith(
+      () => api.manuscriptSave(noteId, undefined, guarded),
+      () => void exportMd(true),
+    );
+  /** The thesis laid out by the ABNT rules, as a PDF or a Word document;
+   * `guarded` as for the Markdown file, which here covers the works of
+   * sensitive notes in the reference list too. */
+  const exportThesis = async (format: ThesisFormat, guarded = false) => {
     if (exportBusy.current) return;
     setMaking(format);
     try {
-      await exportWith(async () => {
-        const r = await (format === "pdf" ? api.manuscriptPdf(noteId) : api.manuscriptDocx(noteId));
-        return { ...r, pdf: { format, saved: r } };
-      });
+      await exportWith(
+        async () => {
+          const r = await (format === "pdf" ? api.manuscriptPdf(noteId, guarded) : api.manuscriptDocx(noteId, guarded));
+          return { ...r, leftOut: r.leftOut + r.leftOutKeys.length, pdf: { format, saved: r } };
+        },
+        () => void exportThesis(format, true),
+      );
     } finally {
       setMaking(null);
     }
@@ -278,7 +298,13 @@ export function ManuscriptEditor({
           })}
         </Alert>
       )}
-      <ExportNotice result={saved} onClose={() => setSaved(null)} />
+      <ExportNotice
+        result={saved}
+        onClose={() => setSaved(null)}
+        leftOutText={(count) => t("manuscript:left_out_guarded", { count })}
+        onInclude={again ?? undefined}
+        busy={exportingNow}
+      />
       {saved?.kind === "saved" && skipped > 0 && (
         <Alert severity="warning" onClose={() => setSkipped(0)}>
           {t("manuscript:skipped", { count: skipped })}
@@ -299,7 +325,7 @@ export function ManuscriptEditor({
                 readOnly={readOnly}
                 first={i === 0}
                 last={i === view.sections.length - 1}
-                onOpen={onOpenNote && (s.state === "ready" || s.state === "notText") ? () => onOpenNote(s.note) : undefined}
+                onOpen={onOpenNote && (s.state === "ready" || s.state === "notText" || s.state === "held") ? () => onOpenNote(s.note) : undefined}
                 onShift={(by) => run(shiftSection(view, s.id, by))}
                 onDepth={(by) => run(shiftDepth(s, by))}
                 onGoal={() => setGoal({ kind: "section", id: s.id, title: name(s), goal: s.goal })}
@@ -439,7 +465,8 @@ function SectionRow({
       )}
       {s.state !== "ready" && (
         <span className="qn-mx-missing">
-          <Icon name="warning" size={14} />
+          {/* A sensitive chapter while the drawer is closed (phase 20, 8b2b). */}
+          <Icon name={s.state === "held" ? "lock" : "warning"} size={14} />
           {t(`manuscript:state_${s.state}`)}
         </span>
       )}

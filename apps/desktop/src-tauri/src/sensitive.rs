@@ -459,6 +459,19 @@ impl Backend {
         out
     }
 
+    /// An export of note `id` (phase 20, 8b2b): `f` runs under the vault's
+    /// lock once the drawer lets it, which it must be open for when the
+    /// note itself is guarded or the person asked to put its sensitive
+    /// parts in (`guarded`).
+    pub(crate) fn export_guarded<T>(
+        &self,
+        id: &str,
+        guarded: bool,
+        f: impl FnOnce(&mut Workspace) -> qn_core::Result<T>,
+    ) -> CmdResult<T> {
+        self.with_guard(|ws| Ok(guarded || ws.note_guarded(id)?), f)
+    }
+
     /// The vault's lock, then the drawer's: `guarded` is read and `f` runs
     /// under the same hold of the vault, so a mark set in between cannot
     /// slip a note out unguarded.
