@@ -274,9 +274,10 @@ impl Backend {
         })))
     }
 
-    /// [`write_note`], with the drawer asked again first for a note that
-    /// counted as guarded: closed since it was read, nothing of it is
-    /// written. What is being written when the drawer closes finishes.
+    /// [`write_note`], with the drawer asked again for a note that counted
+    /// as guarded before each of its files: closed since it was read,
+    /// nothing of it is written; closed while one of its files is being
+    /// written, that file finishes and the next is not written.
     fn write_taken(
         &self,
         root: &Path,
@@ -285,8 +286,8 @@ impl Backend {
         taken: &Taken,
         unread: &mut Vec<Unread>,
     ) -> CmdResult<Listed> {
-        self.sensitive_pass(taken.guarded)?;
-        write_note(root, notes_dir, files_dir, taken, unread)
+        let pass = || self.sensitive_pass(taken.guarded);
+        write_note(root, notes_dir, files_dir, taken, unread, &pass)
     }
 
     /// Note `id`'s line in the access diary, once per export: the drawer
@@ -339,14 +340,19 @@ impl Backend {
 /// Writes one note taken from the vault: its JSON file and its text file
 /// in its folder's place under `notes_dir`, its files in a folder of their
 /// own under `files_dir`. Says where each went, relative to `root`; a file
-/// that could not be read goes to `unread`.
+/// that could not be read goes to `unread`. `pass` is asked before anything
+/// is written and again before each file after the first: its refusal
+/// stops the note there, like a guard who checks the badge at every door,
+/// not only at the gate.
 fn write_note(
     root: &Path,
     notes_dir: &Path,
     files_dir: &Path,
     taken: &Taken,
     unread: &mut Vec<Unread>,
+    pass: &dyn Fn() -> CmdResult<()>,
 ) -> CmdResult<Listed> {
+    pass()?;
     let Taken { note, files, .. } = taken;
     // A file still on its way here is named as not read, like one that
     // could not be read.
@@ -363,7 +369,10 @@ fn write_note(
     let base = format!("{} [{}]", short(&note.title, "nota"), id_start(&note.id));
     let json = save_export(&dir, &format!("{base}.json"), &note.json)?;
     let text = match &note.text {
-        Some((ext, body)) => Some(save_export(&dir, &format!("{base}.{ext}"), body)?),
+        Some((ext, body)) => {
+            pass()?;
+            Some(save_export(&dir, &format!("{base}.{ext}"), body)?)
+        }
         None => None,
     };
     let mut saved = Vec::new();
@@ -372,6 +381,7 @@ fn write_note(
         for file in files {
             match file {
                 Ok((info, bytes)) => {
+                    pass()?;
                     saved.push(save_attachment(
                         &own,
                         &info.name,
@@ -535,6 +545,17 @@ mod tests {
         (tmp, b, secret)
     }
 
+    /// Note `id` read for the export with the drawer opened first, as
+    /// "Include them anyway" does.
+    fn read_open(b: &Backend, id: &str) -> Box<Taken> {
+        b.sensitive_unlock(crate::backend::TEST_PW).unwrap();
+        let mut logged = std::collections::HashSet::new();
+        let Took::Note(taken) = b.take(id, true, &mut logged).unwrap() else {
+            panic!("the note was not read");
+        };
+        taken
+    }
+
     #[test]
     fn names_are_cleaned_cut_and_never_a_device() {
         assert_eq!(short("a/b:c", "x"), "abc");
@@ -668,11 +689,7 @@ mod tests {
     #[test]
     fn a_guarded_note_read_is_not_written_once_the_drawer_closes() {
         let (tmp, b, secret) = with_a_secret();
-        b.sensitive_unlock(crate::backend::TEST_PW).unwrap();
-        let mut logged = std::collections::HashSet::new();
-        let Took::Note(taken) = b.take(&secret, true, &mut logged).unwrap() else {
-            panic!("the note was not read");
-        };
+        let taken = read_open(&b, &secret);
         b.sensitive_lock();
         let out = tmp.path().join("baixados");
         std::fs::create_dir(&out).unwrap();
@@ -682,6 +699,49 @@ mod tests {
             .unwrap_err();
         assert_eq!(refused.code, "sensitive_locked");
         assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
+    }
+
+    /// The drawer closing while a guarded note is being written stops it at
+    /// the next file: what was written stays for the cleanup to take away,
+    /// the rest is never written.
+    #[test]
+    fn a_guarded_note_stops_at_the_next_file_once_the_drawer_closes() {
+        let (tmp, b, secret) = with_a_secret();
+        // Two different pictures: the same bytes twice would be one file.
+        for (name, shade) in [("a.png", 9), ("b.png", 90)] {
+            let png = qn_imagem::Image::filled(4, 4, [shade; 3]).unwrap();
+            let png = qn_imagem::encode(&png).unwrap();
+            b.attach_image(&secret, name, &png).unwrap();
+        }
+        let taken = read_open(&b, &secret);
+        assert!(taken.note.text.is_some());
+        assert_eq!(taken.files.len(), 2);
+        let out = tmp.path().join("baixados");
+        std::fs::create_dir(&out).unwrap();
+        // Open for the JSON, the text and the first picture, closed after.
+        let left = std::cell::Cell::new(3);
+        let pass = || {
+            if left.get() == 0 {
+                return Err(crate::sensitive::sensitive_locked());
+            }
+            left.set(left.get() - 1);
+            Ok(())
+        };
+        let refused = write_note(&out, &out, &out, &taken, &mut Vec::new(), &pass).unwrap_err();
+        assert_eq!(refused.code, "sensitive_locked");
+        fn count(dir: &Path, ending: &str) -> usize {
+            std::fs::read_dir(dir)
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .map(|p| match p.is_dir() {
+                    true => count(&p, ending),
+                    false => usize::from(p.to_string_lossy().ends_with(ending)),
+                })
+                .sum()
+        }
+        assert_eq!(count(&out, ".json"), 1);
+        assert_eq!(count(&out, ".md"), 1);
+        assert_eq!(count(&out, ".png"), 1);
     }
 
     /// A failed export's folder goes with its notice last: when something
