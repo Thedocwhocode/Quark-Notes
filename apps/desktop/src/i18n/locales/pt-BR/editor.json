@@ -21,5 +21,6 @@
   "link_untitled": "Sem título",
   "link_create": "Criar nota “{{title}}”",
   "link_missing": "nota que você não tem",
-  "link_failed": "Não consegui criar a nota do link ({{error}})."
+  "link_failed": "Não consegui criar a nota do link ({{error}}).",
+  "cite_sensitive": "Está numa nota sensível: abra a gaveta para citar"
 }

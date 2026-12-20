@@ -70,5 +70,7 @@
   "retraction_download": "Descargar la base de retractaciones",
   "retraction_forget": "Borrar la base",
   "retraction_status_failed": "No se pudo leer la base de retractaciones de este ordenador.",
-  "retraction_card": "Este artículo aparece en la base de Retraction Watch:"
+  "retraction_card": "Este artículo aparece en la base de Retraction Watch:",
+  "held_one": "{{count}} referencia citada está en una nota sensible: cuenta como conocida, pero no se revisa ni entra en la lista hasta que abras el cajón.",
+  "held_other": "{{count}} referencias citadas están en notas sensibles: cuentan como conocidas, pero no se revisan ni entran en la lista hasta que abras el cajón."
 }

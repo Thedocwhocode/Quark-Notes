@@ -91,6 +91,14 @@ pub struct MatrixArticle {
     pub doi: String,
     /// The note is in the trash or no longer on this device.
     pub missing: bool,
+    /// The article's note is guarded, marked itself or in a marked folder
+    /// (phase 20, 8b2b): the row shows a lock, and an export leaves it out
+    /// unless the person says to put it in.
+    pub guarded: bool,
+    /// Held back: guarded and read while the drawer is closed. Only the
+    /// note's own title shows, which the note list shows anyway; the
+    /// record's details and the row's cells are not sent.
+    pub held: bool,
 }
 
 impl MatrixArticle {
@@ -731,6 +739,16 @@ impl KeyedNote for Model {
     }
 }
 
+/// A matrix written as a file: the matrix's title (empty when it has none)
+/// for naming the file, the file's bytes, and how many rows of guarded
+/// articles were left out of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MatrixExport {
+    pub title: String,
+    pub bytes: Vec<u8>,
+    pub left_out: usize,
+}
+
 /// The file formats a matrix exports to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -806,14 +824,25 @@ fn grid(view: &MatrixView, labels: &MatrixLabels) -> Vec<Vec<Cell>> {
 impl Workspace {
     /// How a row names its article: the record's title, key, year and DOI,
     /// or the note's title when it has no record. A note in the trash or
-    /// gone from this device is named "missing".
-    pub(crate) fn matrix_article(&mut self, note: &str) -> MatrixArticle {
+    /// gone from this device is named "missing". With `hold`, a guarded
+    /// article is named by its note's title alone and marked held, its
+    /// record not even read.
+    pub(crate) fn matrix_article(&mut self, note: &str, hold: bool) -> MatrixArticle {
         let Ok(row) = self.store.note(note) else {
             return MatrixArticle {
                 missing: true,
                 ..MatrixArticle::default()
             };
         };
+        if hold && row.guarded {
+            return MatrixArticle {
+                title: row.title,
+                missing: row.trashed_at.is_some(),
+                guarded: true,
+                held: true,
+                ..MatrixArticle::default()
+            };
+        }
         let reference = self.reference(note).ok().flatten();
         let title = reference
             .as_ref()
@@ -829,6 +858,8 @@ impl Workspace {
             year: reference.as_ref().and_then(|r| r.issued.map(|d| d.year)),
             doi: reference.map(|r| r.doi).unwrap_or_default(),
             missing: row.trashed_at.is_some(),
+            guarded: row.guarded,
+            held: false,
         }
     }
 
@@ -836,8 +867,21 @@ impl Workspace {
     /// each row with its article named, each cell the person's entry over
     /// the reading.
     pub fn matrix_read(&mut self, id: &str) -> Result<MatrixView> {
+        self.matrix_read_held(id, false)
+    }
+
+    /// [`Workspace::matrix_read`], with each guarded article's row held
+    /// back when `hold` (the drawer is closed, phase 20, 8b2b): the row
+    /// stays, named by its note's title, so the person sees the matrix has
+    /// it, but its record and its cells (the readings quote the article's
+    /// PDF) stay in the vault, like a page of a binder turned face down.
+    pub fn matrix_read_held(&mut self, id: &str, hold: bool) -> Result<MatrixView> {
         let model = self.read_keyed::<Model>(id)?;
-        Ok(model.view(|note| self.matrix_article(note)))
+        let mut view = model.view(|note| self.matrix_article(note, hold));
+        for row in view.rows.iter_mut().filter(|r| r.article.held) {
+            row.cells.clear();
+        }
+        Ok(view)
     }
 
     /// Checks `ops` in order against the matrix and saves them all as one
@@ -879,21 +923,33 @@ impl Workspace {
         Ok(())
     }
 
-    /// The matrix as a file in `format`, with the headings in `labels`,
-    /// and the matrix's title (empty when it has none) for naming the file.
+    /// The matrix as a file in `format`, with the headings in `labels`.
+    /// The rows of guarded articles go in only with `guarded`, which the
+    /// person says yes to (phase 20, 8b2b): without it they are left out,
+    /// and the count left out comes back so the window can say so.
     pub fn matrix_export(
         &mut self,
         id: &str,
         format: MatrixFormat,
         labels: &MatrixLabels,
-    ) -> Result<(String, Vec<u8>)> {
-        let view = self.matrix_read(id)?;
+        guarded: bool,
+    ) -> Result<MatrixExport> {
+        let mut view = self.matrix_read(id)?;
+        let before = view.rows.len();
+        if !guarded {
+            view.rows.retain(|r| !r.article.guarded);
+        }
+        let left_out = before - view.rows.len();
         let rows = grid(&view, labels);
         let bytes = match format {
             MatrixFormat::Csv => csv(&rows).into_bytes(),
             MatrixFormat::Xlsx => xlsx(&view.title, &rows),
         };
-        Ok((view.title, bytes))
+        Ok(MatrixExport {
+            title: view.title,
+            bytes,
+            left_out,
+        })
     }
 }
 

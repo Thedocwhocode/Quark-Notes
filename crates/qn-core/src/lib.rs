@@ -110,8 +110,8 @@ pub use manuscript::{
 };
 pub use matrix::{
     MAX_MATRIX_CELL, MAX_MATRIX_COLUMNS, MAX_MATRIX_OPS, MAX_MATRIX_ROWS, MAX_MATRIX_TITLE,
-    MAX_VARIABLE_ASK, MAX_VARIABLE_NAME, MatrixArticle, MatrixCell, MatrixColumn, MatrixFormat,
-    MatrixLabels, MatrixOp, MatrixRow, MatrixView,
+    MAX_VARIABLE_ASK, MAX_VARIABLE_NAME, MatrixArticle, MatrixCell, MatrixColumn, MatrixExport,
+    MatrixFormat, MatrixLabels, MatrixOp, MatrixRow, MatrixView,
 };
 pub use meeting::{
     MAX_CONSENT_BYTES, MAX_KEEP_DAYS, MAX_LINE_BYTES, MAX_MEETING_SECONDS, MAX_SPEAKER_CHARS,
@@ -143,8 +143,9 @@ pub use related::{MAX_RELATED, Related, RelatedNote};
 pub use screening::{
     MAX_REASON_LABEL, MAX_SCREENING_OPS, MAX_SCREENING_REASONS, MAX_SCREENING_RECORDS,
     MAX_SCREENING_SOURCES, MAX_SCREENING_TITLE, MAX_SOURCE_NAME, Outcome, Prisma, PrismaLabels,
-    PrismaReason, PrismaSource, ScreeningImport, ScreeningLabels, ScreeningOp, ScreeningReason,
-    ScreeningRecord, ScreeningSource, ScreeningView, Stage, StageState, Verdict, Vote, prisma_svg,
+    PrismaReason, PrismaSource, ScreeningExport, ScreeningImport, ScreeningLabels, ScreeningOp,
+    ScreeningReason, ScreeningRecord, ScreeningSource, ScreeningView, Stage, StageState, Verdict,
+    Vote, prisma_svg,
 };
 pub use semantic::{QueryVector, SemanticJob};
 pub use site::{MAX_SITE_NOTES, SiteSource};

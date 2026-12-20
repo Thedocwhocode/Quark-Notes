@@ -89,5 +89,9 @@
   "fill_dropped": "{{article}}: la página no confirmó {{variables}}; esas celdas quedaron vacías.",
   "fill_absent": "{{article}}: las páginas leídas no mencionan {{variables}}; esas celdas quedaron vacías.",
   "fill_failed": "{{article}}: el modelo no dio una respuesta legible para {{variables}}.",
-  "fill_error": "{{article}}: {{error}}"
+  "fill_error": "{{article}}: {{error}}",
+  "left_out_guarded_one": "{{count}} artículo de una nota sensible quedó fuera del archivo.",
+  "left_out_guarded_other": "{{count}} artículos de notas sensibles quedaron fuera del archivo.",
+  "article_sensitive": "Artículo sensible",
+  "article_held": "Sensible: abre el cajón para verlo"
 }

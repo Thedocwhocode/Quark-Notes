@@ -218,3 +218,69 @@ fn a_variable_asked_another_way_while_the_model_read_keeps_no_answer() {
     let view = b.matrix_read(&id).unwrap();
     assert!(!view.rows[0].cells.contains_key("pop"));
 }
+
+/// A reading from a guarded article's pages makes the matrix as guarded
+/// as the article (phase 20, 8b2b): the cell holds words of the PDF, and an
+/// unmarked matrix would show them with the drawer closed.
+#[test]
+fn a_reading_from_a_guarded_article_marks_the_matrix() {
+    let (_tmp, b, note, id) = vault();
+    b.note_sensitive_set(&note, true).unwrap();
+    b.sensitive_unlock(common::PW).unwrap();
+    b.use_llm(Arc::new(ScriptedReplies::new(&[ANSWER])));
+    let out = b.matrix_fill_as(&id, "r1", None).unwrap();
+    assert_eq!(out.found, ["pop"]);
+    let summary = b
+        .notes(None)
+        .unwrap()
+        .into_iter()
+        .find(|n| n.id == id)
+        .unwrap();
+    assert!(summary.sensitive && summary.guarded);
+
+    // Closed, the row's article and its cells are held back.
+    b.sensitive_lock();
+    assert_eq!(b.matrix_read(&id).unwrap_err().code, "sensitive_locked");
+}
+
+/// A fill that found nothing on a guarded article's pages wrote nothing,
+/// so the matrix keeps no mark it did not have.
+#[test]
+fn a_reading_that_kept_nothing_leaves_the_matrix_unmarked() {
+    let (_tmp, b, note, id) = vault();
+    b.note_sensitive_set(&note, true).unwrap();
+    b.sensitive_unlock(common::PW).unwrap();
+    b.use_llm(Arc::new(ScriptedReplies::new(&[
+        r#"{"v2": {"text": "x", "page": 1, "quote": "nada disso"}}"#,
+    ])));
+    let out = b.matrix_fill_as(&id, "r1", None).unwrap();
+    assert!(out.found.is_empty());
+    let summary = b
+        .notes(None)
+        .unwrap()
+        .into_iter()
+        .find(|n| n.id == id)
+        .unwrap();
+    assert!(!summary.sensitive);
+}
+
+/// A PDF removed while the model reads it asks for the drawer, as its
+/// article might have been guarded, but an unmarked article passes no mark
+/// to the matrix: only the article says whether it is guarded.
+#[test]
+fn a_pdf_removed_meanwhile_marks_nothing() {
+    let (_tmp, b, note, id) = vault();
+    b.sensitive_unlock(common::PW).unwrap();
+    let pdf = b.attachments(&note).unwrap()[0].id.clone();
+    let (filling, go) = fill_held(&b, &id);
+    b.remove_attachment(&pdf).unwrap();
+    go.send(()).unwrap();
+    let _ = filling.join().unwrap();
+    let summary = b
+        .notes(None)
+        .unwrap()
+        .into_iter()
+        .find(|n| n.id == id)
+        .unwrap();
+    assert!(!summary.sensitive && !summary.guarded);
+}

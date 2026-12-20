@@ -20,13 +20,14 @@ import { useCallback, useMemo, useState } from "react";
 import { Alert, Button, Menu, MenuItem, Tabs, Tooltip } from "../ui";
 import { NoteLoading } from "../components/NoteLoading";
 import { KeyedNotices } from "../components/KeyedNotices";
-import { KeyedBar } from "../components/KeyedBar";
-import { ExportNotice, exportStored, type ExportResult } from "../components/ExportNotice";
-import { useApi } from "../lib/context";
-import { useOrderedView, type KeyedEditorProps } from "../lib/useOrderedView";
 import { useT } from "../i18n";
+import { KeyedBar } from "../components/KeyedBar";
+import { ExportNotice, exportStored, useOneExport, type ExportResult } from "../components/ExportNotice";
+import { useApi } from "../lib/context";
+import type { KeyedEditorProps } from "../lib/useOrderedView";
+import { useGuardedView } from "../lib/useGuardedView";
 import type { ScreeningImport, ScreeningOp, ScreeningView } from "../lib/types";
-import { MAX_SOURCES, MAX_TITLE, applyOp, needsReload } from "./model";
+import { MAX_SOURCES, MAX_TITLE, applyOp, heldScreening, needsReload } from "./model";
 import { csvLabels, prismaLabels } from "./labels";
 import { PrismaFlow } from "./PrismaFlow";
 import { RecordList } from "./RecordList";
@@ -62,11 +63,14 @@ export function ScreeningEditor({
 }) {
   const api = useApi();
   const { t } = useT();
-  const read = useCallback((id: string) => api.screeningRead(id), [api]);
+  // With the drawer of sensitive notes closed, a sensitive article is named
+  // by its note's title alone (phase 20, 8b2b).
+  const read = useCallback((id: string, shut: boolean) => api.screeningRead(id, shut), [api]);
   const apply = useCallback((id: string, ops: ScreeningOp[]) => api.screeningApply(id, ops), [api]);
-  const { view, error, setError, write, flush, refused, discard, reload, stale } = useOrderedView<ScreeningView, ScreeningOp>({
+  const { view, error, setError, write, flush, refused, discard, reload, stale } = useGuardedView<ScreeningView, ScreeningOp>({
     noteId,
     read,
+    held: heldScreening,
     apply,
     applyOp,
     onSummary,
@@ -76,6 +80,7 @@ export function ScreeningEditor({
   const [tab, setTab] = useState<Tab>("ta");
   const [source, setSource] = useState<SourceTarget | null>(null);
   const [exporting, setExporting] = useState<HTMLElement | null>(null);
+  const [oneExport, exportingNow] = useOneExport();
   // What the last export and the last import came to, under the toolbar.
   const [exported, setExported] = useState<ExportResult | null>(null);
   const [imported, setImported] = useState<ScreeningImport | null>(null);
@@ -104,10 +109,11 @@ export function ScreeningEditor({
   /** Writes the diagram or the CSV to the Downloads folder once every
    * change is stored; a refused change not yet discarded stops it, since
    * the file would miss what the person believes kept. */
-  const exportAs = async (what: "prisma" | "csv") => {
+  const exportAs = async (what: "prisma" | "csv", guarded = false) => {
     setExporting(null);
     setExported(null);
-    const save = () => (what === "prisma" ? api.screeningSavePrisma(noteId, labels) : api.screeningSaveCsv(noteId, csvLabels(t)));
+    const save = () =>
+      what === "prisma" ? api.screeningSavePrisma(noteId, labels) : api.screeningSaveCsv(noteId, csvLabels(t), guarded);
     setExported(await exportStored(flush, t("screening:export_refused"), save));
   };
 
@@ -140,10 +146,10 @@ export function ScreeningEditor({
         </Button>
       </KeyedBar>
       <Menu anchor={exporting} open={!!exporting} onClose={() => setExporting(null)} aria-label={t("screening:export")}>
-        <MenuItem icon="account_tree" supporting={t("screening:export_prisma_hint")} onClick={() => void exportAs("prisma")}>
+        <MenuItem icon="account_tree" supporting={t("screening:export_prisma_hint")} onClick={() => void oneExport(() => exportAs("prisma"))}>
           {t("screening:export_prisma")}
         </MenuItem>
-        <MenuItem icon="description" supporting={t("screening:export_csv_hint")} onClick={() => void exportAs("csv")}>
+        <MenuItem icon="description" supporting={t("screening:export_csv_hint")} onClick={() => void oneExport(() => exportAs("csv"))}>
           {t("screening:export_csv")}
         </MenuItem>
       </Menu>
@@ -154,7 +160,13 @@ export function ScreeningEditor({
         refusedText={t("screening:refused")}
         onDiscard={() => void discard()}
        stale={stale} onReload={() => void reload()} />
-      <ExportNotice result={exported} onClose={() => setExported(null)} />
+      <ExportNotice
+        result={exported}
+        onClose={() => setExported(null)}
+        leftOutText={(count) => t("screening:left_out_guarded", { count })}
+        onInclude={() => void oneExport(() => exportAs("csv", true))}
+        busy={exportingNow}
+      />
       {imported && (
         <Alert severity={imported.added > 0 ? "success" : "info"} onClose={() => setImported(null)}>
           {t("screening:imported", { count: imported.added, found: imported.found })}

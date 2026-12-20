@@ -70,5 +70,7 @@
   "retraction_download": "Download the retraction database",
   "retraction_forget": "Delete the database",
   "retraction_status_failed": "The retraction database on this computer could not be read.",
-  "retraction_card": "This article appears in the Retraction Watch database:"
+  "retraction_card": "This article appears in the Retraction Watch database:",
+  "held_one": "{{count}} cited reference is in a sensitive note: it counts as known, but it is not checked or listed until you open the drawer.",
+  "held_other": "{{count}} cited references are in sensitive notes: they count as known, but they are not checked or listed until you open the drawer."
 }

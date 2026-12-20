@@ -157,5 +157,7 @@
   "settle": "Settle…",
   "settle_undo": "Take the settlement back",
   "settle_for": "Settle the disagreement on {{title}}",
-  "prisma_blind": "Blind screening: the counts include only what already shows; the rest counts as to decide."
+  "prisma_blind": "Blind screening: the counts include only what already shows; the rest counts as to decide.",
+  "left_out_guarded_one": "{{count}} article from a sensitive note went into the file with the note’s title only.",
+  "left_out_guarded_other": "{{count}} articles from sensitive notes went into the file with the note’s title only."
 }

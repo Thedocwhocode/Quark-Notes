@@ -88,6 +88,10 @@ interface MatrixArticle {
   doi: string;
   /** The article note is in the trash or not on this device. */
   missing: boolean;
+  /** The article's note is sensitive (marked itself or in a marked folder). */
+  guarded: boolean;
+  /** Held back while the drawer is closed: only the note's title, no record, no cells. */
+  held: boolean;
 }
 
 /** One row of a matrix: the article note it is for and its filled cells, by variable id. */
@@ -1011,6 +1015,8 @@ export interface CiteRef {
   /** The key a `.cite` uses for it. */
   key: string;
   title: string;
+  /** A sensitive note read with the drawer closed: the note's title, no key, nothing of the record. */
+  held: boolean;
 }
 
 /** A field the ABNT asks for, as the checker names it. */
@@ -1053,6 +1059,8 @@ export interface CitationCheck {
   retraction_base: string | null;
   /** The database revision the check used (see RetractionStatus.revision). */
   retraction_revision: number | null;
+  /** Cited references held back because their note is sensitive and the drawer is closed. */
+  held: number;
 }
 
 /** What a Retraction Watch notice says about an article. */
@@ -1647,6 +1655,21 @@ export interface LibraryRow {
   note: NoteSummary;
   reference: ReferenceView;
   pdfs: number;
+  /** A sensitive note with the drawer closed: the record is held back, only the note's title shows. */
+  held: boolean;
+}
+
+/** Where an exported file went, and how many sensitive articles or references it left out
+ * (or, for a screening, named by title only) because the person did not say to put them in. */
+export interface SavedExport {
+  path: string;
+  leftOut: number;
+}
+
+/** The library's references as text, and how many sensitive notes' records it left out. */
+export interface ReferencesText {
+  text: string;
+  leftOut: number;
 }
 
 /** What filling the record did. */

@@ -13,6 +13,7 @@ import type { Folder, ImportReport, ReferenceFormat } from "../lib/types";
 import { REFERENCE_ACCEPT, readReferenceFile } from "../lib/referenceFile";
 import { ZoteroImport } from "./ZoteroImport";
 import { LeftNotes, type LeftNote } from "./LeftNotes";
+import { GuardedLeftOut } from "./GuardedLeftOut";
 
 
 const EXTENSION: Record<ReferenceFormat, string> = { bibtex: "bib", ris: "ris", "csl-json": "json" };
@@ -75,6 +76,9 @@ export function ReferencesDialog({
   const [format, setFormat] = useState<ReferenceFormat>("bibtex");
   const [copied, setCopied] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
+  // How many sensitive notes' records the last export left out, and how to
+  // export again with them, once the person says so (phase 20, 8b2b).
+  const [leftOut, setLeftOut] = useState<{ count: number; again: () => void } | null>(null);
   // What an import or export started in an earlier opening reports after
   // the dialog closed is not shown in the next one.
   const opening = useRef(0);
@@ -88,6 +92,7 @@ export function ReferencesDialog({
     setReport(null);
     setCopied(false);
     setSaved(null);
+    setLeftOut(null);
   }, [open, mode]);
 
   async function importFile(f: File | undefined) {
@@ -121,49 +126,63 @@ export function ReferencesDialog({
     }
   }
 
-  // The copy holds the dialog busy until the text reaches the clipboard,
-  // so a save or another format cannot start in between.
-  async function copy() {
+  // One export at a time, a copy or a save: `get` asks Rust for it, `handOn`
+  // hands it on (says whether that worked), and `again` repeats it with the
+  // sensitive notes' records in, once the person says yes. A copy holds
+  // the dialog busy until the text reaches the clipboard, so a save or
+  // another format cannot start in between.
+  async function exportOnce<T extends { leftOut: number }>(
+    get: (f: Folder) => Promise<T>,
+    handOn: (out: T, current: () => boolean) => Promise<boolean>,
+    again: () => void,
+  ) {
     if (!folder) return;
     const mine = opening.current;
+    const current = () => mine === opening.current;
     setBusy(true);
     setError(null);
     setCopied(false);
     setSaved(null);
+    setLeftOut(null);
     try {
-      const text = await api.exportReferences(folder.id, format);
-      if (mine !== opening.current) return;
-      try {
-        await navigator.clipboard.writeText(text);
-        if (mine === opening.current) setCopied(true);
-      } catch {
-        if (mine === opening.current) setError(t("references:copy_failed"));
-      }
+      const out = await get(folder);
+      if (!current()) return;
+      if ((await handOn(out, current)) && current() && out.leftOut > 0) setLeftOut({ count: out.leftOut, again });
     } catch (e) {
-      if (mine === opening.current) setError(errorText(e));
+      if (current()) setError(errorText(e));
     } finally {
-      if (mine === opening.current) setBusy(false);
+      if (current()) setBusy(false);
     }
   }
 
+  // Copies the export; `guarded` puts in the sensitive notes' records.
+  const copy = (guarded = false): Promise<void> =>
+    exportOnce(
+      (f) => api.exportReferences(f.id, format, guarded),
+      async (out, current) => {
+        try {
+          await navigator.clipboard.writeText(out.text);
+        } catch {
+          if (current()) setError(t("references:copy_failed"));
+          return false;
+        }
+        if (current()) setCopied(true);
+        return true;
+      },
+      () => void copy(true),
+    );
+
   // The window cannot save a file on its own in every system, so Rust
   // writes it to the Downloads folder, under a name not taken there.
-  async function save() {
-    if (!folder) return;
-    const mine = opening.current;
-    setBusy(true);
-    setError(null);
-    setCopied(false);
-    setSaved(null);
-    try {
-      const path = await api.saveReferences(folder.id, format, exportName(folder.name, format));
-      if (mine === opening.current) setSaved(path);
-    } catch (e) {
-      if (mine === opening.current) setError(errorText(e));
-    } finally {
-      if (mine === opening.current) setBusy(false);
-    }
-  }
+  const save = (guarded = false): Promise<void> =>
+    exportOnce(
+      (f) => api.saveReferences(f.id, format, exportName(f.name, format), guarded),
+      async (out) => {
+        setSaved(out.path);
+        return true;
+      },
+      () => void save(true),
+    );
 
   const title = mode === "import" ? t("references:import_title") : t("references:export_title");
   return (
@@ -237,6 +256,7 @@ export function ReferencesDialog({
               setFormat(f);
               setCopied(false);
               setSaved(null);
+              setLeftOut(null);
             }}
             options={[
               // i18n-ignore: the formats' own names
@@ -249,6 +269,13 @@ export function ReferencesDialog({
           />
           {copied && <Alert severity="success">{t("references:copied")}</Alert>}
           {saved && <Alert severity="success">{t("references:saved", { path: saved })}</Alert>}
+          {leftOut && (
+            <GuardedLeftOut
+              text={t("references:left_out_guarded", { count: leftOut.count })}
+              onInclude={leftOut.again}
+              busy={busy}
+            />
+          )}
         </>
       )}
       {error && <Alert severity="error">{error}</Alert>}

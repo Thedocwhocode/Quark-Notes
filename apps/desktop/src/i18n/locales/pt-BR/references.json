@@ -44,5 +44,7 @@
   "zotero_unchanged_other": "{{count}} já estavam em dia.",
   "zotero_read_only_one": "{{count}} mudou no Zotero, mas a nota foi compartilhada só para leitura e ficou como estava.",
   "zotero_read_only_other": "{{count}} mudaram no Zotero, mas as notas foram compartilhadas só para leitura e ficaram como estavam.",
-  "zotero_nothing": "As coleções escolhidas não têm itens para citar."
+  "zotero_nothing": "As coleções escolhidas não têm itens para citar.",
+  "left_out_guarded_one": "{{count}} referência de nota sensível ficou de fora.",
+  "left_out_guarded_other": "{{count}} referências de notas sensíveis ficaram de fora."
 }

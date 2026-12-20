@@ -185,14 +185,28 @@ impl Workspace {
 
     /// Writes the references in `folder` (or in the whole vault, for
     /// `None`) in the format asked for, in the order the notes were made.
-    pub fn export_references(&mut self, folder: Option<&str>, format: &str) -> Result<String> {
+    /// A guarded note's record goes in only with `guarded`, the person's
+    /// yes (phase 20, 8b2b); how many were left out comes back with the
+    /// text.
+    pub fn export_references(
+        &mut self,
+        folder: Option<&str>,
+        format: &str,
+        guarded: bool,
+    ) -> Result<(String, usize)> {
         let format =
             Format::parse(format).ok_or_else(|| ImportError::UnknownExportFormat(format.into()))?;
         if let Some(f) = folder.filter(|f| !f.is_empty()) {
             self.require_folder(f)?;
         }
-        let refs: Vec<Reference> = self
-            .references(folder)?
+        let mut found = self.references(folder)?;
+        let before = found.len();
+        if !guarded {
+            let marked = self.store.guarded_note_ids()?;
+            found.retain(|(note, _)| !marked.contains(note));
+        }
+        let left_out = before - found.len();
+        let refs: Vec<Reference> = found
             .into_iter()
             .map(|(_, mut r)| {
                 // The app's own bookkeeping, not part of the work.
@@ -202,7 +216,7 @@ impl Workspace {
                 r
             })
             .collect();
-        Ok(qn_cite::write(&refs, format))
+        Ok((qn_cite::write(&refs, format), left_out))
     }
 
     /// The notes that hold a reference record, with the record, in
@@ -731,7 +745,10 @@ pub(crate) mod tests {
         ws.import_references(None, "@misc{fora, title={Fora da pasta}}")
             .unwrap();
         for format in ["bibtex", "ris", "csl-json"] {
-            let out = ws.export_references(Some(&folder.id), format).unwrap();
+            let out = ws
+                .export_references(Some(&folder.id), format, false)
+                .unwrap()
+                .0;
             let back = qn_cite::read(&out).unwrap();
             let titles: Vec<_> = back.iter().map(|r| r.title.as_str()).collect();
             assert_eq!(titles.len(), 2, "{format}: {out}");
@@ -739,13 +756,14 @@ pub(crate) mod tests {
             assert!(!titles.contains(&"Fora da pasta"));
         }
         assert_eq!(
-            ws.export_references(None, "ris")
+            ws.export_references(None, "ris", false)
                 .unwrap()
+                .0
                 .matches("TY  -")
                 .count(),
             3
         );
-        assert!(ws.export_references(None, "docx").is_err());
+        assert!(ws.export_references(None, "docx", false).is_err());
     }
 
     #[test]
@@ -868,7 +886,7 @@ pub(crate) mod tests {
         )
         .unwrap();
         let key = |ws: &mut Workspace, f: &str| {
-            let out = ws.export_references(Some(f), "bibtex").unwrap();
+            let out = ws.export_references(Some(f), "bibtex", false).unwrap().0;
             qn_cite::from_bibtex(&out).unwrap()[0].id.clone()
         };
         let (ka, kb) = (key(&mut ws, &a.id), key(&mut ws, &b.id));
@@ -892,7 +910,7 @@ pub(crate) mod tests {
         ws.import_references(Some(&b.id), r#"[{"id":"b 2","title":"Alpha two"}]"#)
             .unwrap();
         let key = |ws: &mut Workspace, f: &str| {
-            let out = ws.export_references(Some(f), "bibtex").unwrap();
+            let out = ws.export_references(Some(f), "bibtex", false).unwrap().0;
             qn_cite::from_bibtex(&out).unwrap()[0].id.clone()
         };
         let (ka, kb) = (key(&mut ws, &a.id), key(&mut ws, &b.id));

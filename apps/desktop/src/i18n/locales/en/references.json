@@ -44,5 +44,7 @@
   "zotero_unchanged_other": "{{count}} were already up to date.",
   "zotero_read_only_one": "{{count}} changed in Zotero, but its note was shared with you to read only and stayed as it was.",
   "zotero_read_only_other": "{{count}} changed in Zotero, but their notes were shared with you to read only and stayed as they were.",
-  "zotero_nothing": "The chosen collections have no items to cite."
+  "zotero_nothing": "The chosen collections have no items to cite.",
+  "left_out_guarded_one": "{{count}} reference from a sensitive note was left out.",
+  "left_out_guarded_other": "{{count}} references from sensitive notes were left out."
 }

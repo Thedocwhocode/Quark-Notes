@@ -222,3 +222,20 @@ export function kappaBand(k: number): KappaBand {
   const bands: KappaBand[] = ["slight", "fair", "moderate", "substantial", "perfect"];
   return bands[Math.min(4, Math.max(0, Math.ceil(k * 5) - 1))];
 }
+
+/** The screening as a closed drawer shows it (phase 20, 8b2b): a record
+ * whose article is sensitive keeps its searches and decisions, which are
+ * the screening's own, but none of the library's record of the article.
+ * For the moment between the drawer closing and the vault's own answer,
+ * which then names it by its note's title. */
+export function heldScreening(v: ScreeningView): ScreeningView {
+  if (!v.records.some((r) => r.article.guarded && !r.article.held)) return v;
+  return {
+    ...v,
+    records: v.records.map((r) =>
+      r.article.guarded && !r.article.held
+        ? { ...r, article: { ...r.article, title: "", key: "", year: null, doi: "", held: true } }
+        : r,
+    ),
+  };
+}

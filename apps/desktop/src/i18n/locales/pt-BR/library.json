@@ -27,5 +27,6 @@
   "et_al": "{{first}} et al.",
   "in_pdf_page": "no PDF, p. {{page}}",
   "by_meaning": "por sentido",
-  "meaning_only": "nenhum tem essas palavras; estes falam do assunto nos PDFs"
+  "meaning_only": "nenhum tem essas palavras; estes falam do assunto nos PDFs",
+  "held": "Nota sensível: o registro fica guardado até você abrir a gaveta"
 }

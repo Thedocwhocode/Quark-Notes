@@ -358,12 +358,13 @@ impl Backend {
     }
 
     /// The notices the saved database has about the reference in `note`,
-    /// for its card; empty when it has none or there is no database.
+    /// for its card; empty when it has none or there is no database. A
+    /// guarded note's card is read only with the drawer open, so is this.
     pub fn retraction_notices(&self, note: &str) -> CmdResult<Vec<Notice>> {
         let (Some(db), _) = self.retractions() else {
             return Ok(Vec::new());
         };
-        let r = self.with(|ws| ws.reference(note))?;
+        let r = self.with_note(note, |ws| ws.reference(note))?;
         Ok(
             r.map(|r| db.for_reference(&r).into_iter().cloned().collect())
                 .unwrap_or_default(),

@@ -129,6 +129,36 @@ export function sortRows(
     .map((x) => x.row);
 }
 
+/** The rows as a closed drawer shows them (phase 20, 8b2b): a sensitive
+ * article keeps its row and its PDFs' count, named by its note's title,
+ * without its record. For the moment before the closed list is read. */
+export function heldRows(rows: LibraryRow[]): LibraryRow[] {
+  if (!rows.some((r) => r.note.guarded && !r.held)) return rows;
+  return rows.map((r) =>
+    r.note.guarded && !r.held
+      ? {
+          ...r,
+          held: true,
+          reference: {
+            ...r.reference,
+            title: r.note.title,
+            title_from_file: false,
+            authors: [],
+            journal: "",
+            year: null,
+            doi: "",
+            doi_invalid: false,
+            study: null,
+            volume: "",
+            issue: "",
+            pages: "",
+            publisher: "",
+          },
+        }
+      : r,
+  );
+}
+
 /** "Ana Silva", "Ana Silva e Bruno Costa" or "Ana Silva et al.", with the names as the record writes them. */
 export function authorsText(authors: string[], t: (k: string, o?: Vars) => string): string {
   if (authors.length === 0) return "";
@@ -178,9 +208,17 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
   const [pdf, setPdf] = useState<{ query: string; hits: Map<string, PdfHit> } | null>(null);
   const pdfReads = useRef(0);
 
+  // With the drawer of sensitive notes closed, the list is read as a closed
+  // drawer shows it (phase 20, 8b2b): a sensitive article keeps its row,
+  // by its note's title, but none of its record. Read again when the
+  // drawer opens or closes; closed, the record on screen goes at once.
+  const drawer = useSensitiveOpen();
+  useEffect(() => {
+    if (!drawer) setRows((rs) => rs && heldRows(rs));
+  }, [drawer]);
   useEffect(() => {
     const read = ++reads.current;
-    api.libraryList(folder).then(
+    api.libraryList(folder, !drawer).then(
       (list) => {
         if (read !== reads.current) return;
         setRows(list);
@@ -195,7 +233,7 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
       // oxlint-disable-next-line react-hooks/exhaustive-deps -- a counter of reads: bumping it on cleanup is what voids the read
       reads.current++;
     };
-  }, [api, folder, version]);
+  }, [api, folder, version, drawer]);
 
   // The PDFs are searched once typing stops, not at every key. A failed
   // search (the vault locked meanwhile) leaves the table as the words on
@@ -204,7 +242,6 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
   // With the drawer of sensitive notes closed, the search asks Rust for
   // what a closed drawer shows, and the hits on screen go at once (phase
   // 20, 8b2).
-  const drawer = useSensitiveOpen();
   useEffect(() => {
     if (!drawer) setPdf(null);
   }, [drawer]);
@@ -374,9 +411,14 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
                 </tr>
               </thead>
               <tbody>
-                {shown.map(({ note, reference: r, pdfs }) => (
+                {shown.map(({ note, reference: r, pdfs, held }) => (
                   <tr key={note.id} data-testid="library-row">
                     <td style={cell}>
+                      {held && (
+                        <span role="img" aria-label={t("library:held")} title={t("library:held")}>
+                          <Icon name="lock" size={14} style={{ marginRight: 4, verticalAlign: "middle" }} />
+                        </span>
+                      )}
                       <button
                         type="button"
                         className="qn-text"

@@ -151,5 +151,6 @@
   "settle": "裁定…",
   "settle_undo": "撤销裁定",
   "settle_for": "裁定《{{title}}》的分歧",
-  "prisma_blind": "盲法筛选：计数只包含已显示的部分；其余计为待判定。"
+  "prisma_blind": "盲法筛选：计数只包含已显示的部分；其余计为待判定。",
+  "left_out_guarded_other": "有 {{count}} 篇来自敏感笔记的文章在文件中只写了笔记标题。"
 }

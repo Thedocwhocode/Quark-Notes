@@ -3,8 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
 import { ApiContext } from "../lib/context";
+import { SensitiveOpenContext } from "../lib/sensitive";
 import type { Api } from "../lib/api";
-import type { Folder, ImportReport } from "../lib/types";
+import type { Folder, ImportReport, ReferencesText } from "../lib/types";
 import { t } from "../i18n";
 import { articles as folder, madeNote as note } from "../test/references";
 import { ReferencesDialog, exportName } from "./ReferencesDialog";
@@ -137,14 +138,14 @@ describe("references dialog", () => {
   });
 
   it("exports in the chosen format and copies it", async () => {
-    const exportReferences = vi.fn().mockResolvedValue("TY  - JOUR\r\nER  - \r\n");
+    const exportReferences = vi.fn().mockResolvedValue({ text: "TY  - JOUR\r\nER  - \r\n", leftOut: 0 });
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     show("export", { exportReferences });
     fireEvent.click(screen.getByShadowRole("button", { name: "RIS" }));
     fireEvent.click(screen.getByShadowText(t("references:copy")));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("TY  - JOUR\r\nER  - \r\n"));
-    expect(exportReferences).toHaveBeenCalledWith("f1", "ris");
+    expect(exportReferences).toHaveBeenCalledWith("f1", "ris", false);
     expect(await screen.findByShadowText(t("references:copied"))).toBeTruthy();
   });
 
@@ -152,7 +153,7 @@ describe("references dialog", () => {
     let finish: () => void = () => {};
     const writeText = vi.fn(() => new Promise<void>((r) => (finish = r)));
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
-    const exportReferences = vi.fn().mockResolvedValue("@article{a}");
+    const exportReferences = vi.fn().mockResolvedValue({ text: "@article{a}", leftOut: 0 });
     const api = { exportReferences } as unknown as Api;
     const view = (f: Folder | null) => (
       <ApiContext.Provider value={api}>
@@ -174,8 +175,8 @@ describe("references dialog", () => {
     let finish: () => void = () => {};
     const writeText = vi.fn(() => new Promise<void>((r) => (finish = r)));
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
-    const saveReferences = vi.fn().mockResolvedValue("/tmp/Artigos.bib");
-    show("export", { exportReferences: vi.fn().mockResolvedValue("@article{a}"), saveReferences });
+    const saveReferences = vi.fn().mockResolvedValue({ path: "/tmp/Artigos.bib", leftOut: 0 });
+    show("export", { exportReferences: vi.fn().mockResolvedValue({ text: "@article{a}", leftOut: 0 }), saveReferences });
     fireEvent.click(screen.getByShadowText(t("references:copy")));
     await waitFor(() => expect(writeText).toHaveBeenCalled());
     const save = screen.getByShadowRole("button", { name: t("references:save") });
@@ -185,27 +186,50 @@ describe("references dialog", () => {
   });
 
   it("does not change the format while an export is on its way", async () => {
-    let finish: (text: string) => void = () => {};
-    const exportReferences = vi.fn(() => new Promise<string>((r) => (finish = r)));
+    let finish: (out: ReferencesText) => void = () => {};
+    const exportReferences = vi.fn(() => new Promise<ReferencesText>((r) => (finish = r)));
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     show("export", { exportReferences });
     fireEvent.click(screen.getByShadowText(t("references:copy")));
-    await waitFor(() => expect(exportReferences).toHaveBeenCalledWith("f1", "bibtex"));
+    await waitFor(() => expect(exportReferences).toHaveBeenCalledWith("f1", "bibtex", false));
     const ris = screen.getByShadowRole("button", { name: "RIS" }) as HTMLButtonElement;
     expect(ris.disabled).toBe(true);
     fireEvent.click(ris);
-    finish("@article{a}");
+    finish({ text: "@article{a}", leftOut: 0 });
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("@article{a}"));
     expect(screen.getByShadowRole("button", { name: "BibTeX" }).getAttribute("aria-pressed")).toBe("true");
   });
 
+  it("copies without the sensitive notes' references, and puts them in only when asked", async () => {
+    const exportReferences = vi
+      .fn()
+      .mockResolvedValueOnce({ text: "@article{a}", leftOut: 2 })
+      .mockResolvedValueOnce({ text: "@article{a}\n@article{b}", leftOut: 0 });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    render(
+      <ApiContext.Provider value={{ exportReferences } as unknown as Api}>
+        <SensitiveOpenContext.Provider value={true}>
+          <ReferencesDialog mode="export" folder={folder} onClose={() => {}} onImported={() => {}} />
+        </SensitiveOpenContext.Provider>
+      </ApiContext.Provider>,
+    );
+    fireEvent.click(screen.getByShadowText(t("references:copy")));
+    expect(await screen.findByShadowText(/2 referências de notas sensíveis ficaram de fora\./)).toBeTruthy();
+    expect(exportReferences).toHaveBeenLastCalledWith("f1", "bibtex", false);
+    fireEvent.click(screen.getByShadowText("Incluir mesmo assim"));
+    await waitFor(() => expect(exportReferences).toHaveBeenLastCalledWith("f1", "bibtex", true));
+    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("@article{a}\n@article{b}"));
+    expect(screen.queryByShadowText(/ficaram de fora/)).toBeNull();
+  });
+
   it("saves the export to Downloads and says where", async () => {
-    const saveReferences = vi.fn().mockResolvedValue("/home/ana/Downloads/Artigos (2).json");
+    const saveReferences = vi.fn().mockResolvedValue({ path: "/home/ana/Downloads/Artigos (2).json", leftOut: 0 });
     show("export", { saveReferences });
     fireEvent.click(screen.getByShadowRole("button", { name: "CSL-JSON" }));
     fireEvent.click(screen.getByShadowText(t("references:save")));
-    await waitFor(() => expect(saveReferences).toHaveBeenCalledWith("f1", "csl-json", "Artigos.json"));
+    await waitFor(() => expect(saveReferences).toHaveBeenCalledWith("f1", "csl-json", "Artigos.json", false));
     expect(await screen.findByShadowText(/Artigos \(2\)\.json/)).toBeTruthy();
   });
 

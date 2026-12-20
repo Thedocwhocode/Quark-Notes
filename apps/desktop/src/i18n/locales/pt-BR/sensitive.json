@@ -6,5 +6,8 @@
   "open": "Abrir",
   "opening": "Abrindo…",
   "open_notice": "Nota sensível: aberta com a senha. Fecha sozinha depois de alguns minutos sem uso.",
-  "close_now": "Fechar agora"
+  "close_now": "Fechar agora",
+  "include": "Incluir mesmo assim",
+  "include_title": "Incluir notas sensíveis",
+  "include_intro": "O que você exporta sai do cofre. Para incluir o que vem de notas sensíveis, digite a senha do cofre; elas ficam abertas por alguns minutos de uso."
 }

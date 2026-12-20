@@ -390,7 +390,7 @@ describe("the library view in the workspace", () => {
 
   function library() {
     const { api: base } = vault(() => Promise.resolve([note]));
-    const libraryList = vi.fn(() => Promise.resolve([{ note: inside, reference, pdfs: 1 }]));
+    const libraryList = vi.fn(() => Promise.resolve([{ note: inside, reference, pdfs: 1, held: false }]));
     const readNote = vi.fn((id: string) =>
       Promise.resolve({ note: id === "nc" ? inside : note, body: "", version: "v0" }),
     );
@@ -412,7 +412,8 @@ describe("the library view in the workspace", () => {
     const toggle = await screen.findByShadowRole("button", { name: "Ver como biblioteca" });
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
     fireEvent.click(toggle);
-    await waitFor(() => expect(libraryList).toHaveBeenCalledWith("fb"));
+    // The sensitive notes are closed: the list is read as a closed drawer shows it.
+    await waitFor(() => expect(libraryList).toHaveBeenCalledWith("fb", true));
     expect(await screen.findByShadowText("Biblioteca: Pasta B")).toBeTruthy();
     expect(screen.getByShadowRole("button", { name: "Ver como biblioteca" }).getAttribute("aria-pressed")).toBe("true");
 

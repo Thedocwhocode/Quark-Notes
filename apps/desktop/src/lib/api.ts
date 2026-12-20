@@ -56,6 +56,8 @@ import type {
   GrobidView,
   ReferenceView,
   LibraryRow,
+  ReferencesText,
+  SavedExport,
   Outline,
   SummaryMade,
   SummaryView,
@@ -263,12 +265,12 @@ export const api = {
   zoteroImport: (folderId: string | null, keys: string[]) =>
     invoke<ZoteroReport>("zotero_import", { folderId, keys }),
   /** The folder's references in a format, as text. */
-  exportReferences: (folder: string | null, format: ReferenceFormat) =>
-    invoke<string>("references_export", { folder, format }),
+  exportReferences: (folder: string | null, format: ReferenceFormat, guarded = false) =>
+    invoke<ReferencesText>("references_export", { folder, format, guarded }),
   /** The `.cite` calls of `text` checked against the library; with `folder`
    * ("" for the notes outside any folder), also its references never cited. */
-  checkCitations: (text: string, folder: string | null) =>
-    invoke<CitationCheck>("references_check", { text, folder }),
+  checkCitations: (text: string, folder: string | null, shut = false) =>
+    invoke<CitationCheck>("references_check", { text, folder, shut }),
   /** The retraction database saved on this computer and its download. */
   retractionStatus: () => invoke<RetractionStatus>("retraction_status"),
   /** Downloads the Retraction Watch database (one public file), only
@@ -281,8 +283,8 @@ export const api = {
   /** The notices the saved database has about a reference note. */
   retractionNotices: (id: string) => invoke<RetractionNotice[]>("retraction_notices", { id }),
   /** Saves the export in the Downloads folder; resolves to the file's path. */
-  saveReferences: (folder: string | null, format: ReferenceFormat, name: string) =>
-    invoke<string>("references_save", { folder, format, name }),
+  saveReferences: (folder: string | null, format: ReferenceFormat, name: string, guarded = false) =>
+    invoke<SavedExport>("references_save", { folder, format, name, guarded }),
   /** "Exportar como site" (phase 19, deliverable 2): the text notes `ids`
    *  rendered as pages, links between them rewritten and links to any other
    *  note read as `unpublished`; the window cleans and builds them. */
@@ -494,7 +496,7 @@ export const api = {
    * and in the folders inside it ("" for the notes outside any folder,
    * null for the whole vault).
    */
-  libraryList: (folder: string | null) => invoke<LibraryRow[]>("library_list", { folder }),
+  libraryList: (folder: string | null, shut = false) => invoke<LibraryRow[]>("library_list", { folder, shut }),
   /** The note's article record, or null when it has none. */
   referenceGet: (id: string) => invoke<ReferenceView | null>("reference_get", { id }),
   /**
@@ -617,7 +619,7 @@ export const api = {
   /** Saves `ops` on dashboard note `id` in order, as one change; a refused op saves none. */
   dashboardApply: (id: string, ops: DashboardOp[]) => invoke<NoteSummary>("dashboard_apply", { id, ops }),
   /** Extraction matrix `id` as the editor shows it (phase 16). */
-  matrixRead: (id: string) => invoke<MatrixView>("matrix_read", { id }),
+  matrixRead: (id: string, shut = false) => invoke<MatrixView>("matrix_read", { id, shut }),
   /** Saves `ops` on matrix note `id` in order, as one change; a refused op saves none. */
   matrixApply: (id: string, ops: MatrixOp[]) => invoke<NoteSummary>("matrix_apply", { id, ops }),
   /**
@@ -628,11 +630,12 @@ export const api = {
    */
   matrixFill: (id: string, row: string, job?: number) =>
     invoke<MatrixFilled>("matrix_fill", { id, row, job: job ?? null }),
-  /** Saves matrix `id` as CSV or spreadsheet in the Downloads folder; returns where. */
-  matrixSave: (id: string, format: MatrixFormat, labels: MatrixLabels) =>
-    invoke<string>("matrix_save", { id, format, labels }),
+  /** Saves matrix `id` as CSV or spreadsheet in the Downloads folder; returns where,
+   * and how many rows of sensitive articles it left out (`guarded`: the person said to put them in). */
+  matrixSave: (id: string, format: MatrixFormat, labels: MatrixLabels, guarded = false) =>
+    invoke<SavedExport>("matrix_save", { id, format, labels, guarded }),
   /** Screening `id` as the editor shows it (phase 16), the PRISMA counts included. */
-  screeningRead: (id: string) => invoke<ScreeningView>("screening_read", { id }),
+  screeningRead: (id: string, shut = false) => invoke<ScreeningView>("screening_read", { id, shut }),
   /** Saves `ops` on screening note `id` in order, as one change; a refused op saves none. */
   screeningApply: (id: string, ops: ScreeningOp[]) => invoke<NoteSummary>("screening_apply", { id, ops }),
   /** Brings a search's file (RIS, BibTeX or CSL-JSON) into screening `id`
@@ -642,8 +645,10 @@ export const api = {
     invoke<ScreeningImport>("screening_import", { id, name, date, text }),
   /** Saves screening `id`'s PRISMA 2020 diagram (SVG) in the Downloads folder; returns where. */
   screeningSavePrisma: (id: string, labels: PrismaLabels) => invoke<string>("screening_save_prisma", { id, labels }),
-  /** Saves screening `id`'s decisions as CSV in the Downloads folder; returns where. */
-  screeningSaveCsv: (id: string, labels: ScreeningLabels) => invoke<string>("screening_save_csv", { id, labels }),
+  /** Saves screening `id`'s decisions as CSV in the Downloads folder; returns where, and how many
+   * sensitive articles it named by title only (`guarded`: the person said to put them in whole). */
+  screeningSaveCsv: (id: string, labels: ScreeningLabels, guarded = false) =>
+    invoke<SavedExport>("screening_save_csv", { id, labels, guarded }),
   /** Manuscript `id` as the editor shows it (phase 17): sections in order with their words. */
   manuscriptRead: (id: string) => invoke<ManuscriptView>("manuscript_read", { id }),
   /** Saves `ops` on manuscript `id` in order, as one change; a refused op saves none. */

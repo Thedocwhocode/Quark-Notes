@@ -11,6 +11,18 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.10.21: notas sensibles en la biblioteca de referencias
+
+- **La biblioteca de referencias respeta el cajón.** Con las notas sensibles cerradas, el artículo de una nota sensible aparece en la biblioteca solo con el título de la nota, con un candado, sin autores, revista, año ni DOI. Como el lomo de una carpeta en la estantería: se ve que está ahí, pero no lo que tiene dentro.
+- **La matriz y el cribado también.** En la matriz de extracción y en el cribado, la fila de un artículo sensible sigue en su sitio, pero sin las respuestas ni los datos del artículo hasta que abras el cajón. Al cerrar el cajón, la fila se cierra al instante, antes incluso de que la app vuelva a leer la nota.
+- **Exportar pregunta antes.** Al copiar o guardar las referencias, la matriz o las decisiones del cribado, lo que viene de notas sensibles queda fuera y la app dice cuántos. Si quieres, "Incluirlas de todos modos" exporta de nuevo con ellos; con el cajón cerrado, la contraseña de la bóveda se pide ahí mismo. Un archivo que sale del ordenador no vuelve a la bóveda, así que la decisión es tuya, cada vez.
+- **Citar por DOI o PMID no filtra nada.** Si la bóveda ya tiene la obra en una nota sensible y el cajón está cerrado, la app avisa de que está en una nota sensible en lugar de ofrecer buscarla en Crossref, OpenAlex o PubMed, así el identificador no sale del ordenador por una obra que ya tienes.
+- **"Revisar referencias" cuenta sin mostrar.** Una cita de una nota sensible cuenta como conocida, pero no entra en la lista, en la revisión de los campos ABNT ni en el aviso de retractación hasta que abras el cajón; la app dice cuántas quedaron así.
+- **Lo que el modelo leyó lleva la marca.** Cuando el modelo rellena la matriz leyendo el PDF de un artículo sensible, la matriz pasa a ser sensible también, porque ahora guarda sus palabras.
+- **Corregir el resumen y ver retractaciones piden el cajón.** Ambos muestran el contenido del artículo, así que, para una nota sensible, solo funcionan con el cajón abierto.
+
+Todavía no: manuscritos y el sitio exportado (próxima versión), tableros, tareas sacadas de una nota sensible y compartir (la siguiente). También queda para la siguiente la búsqueda en una matriz rellenada antes de que su artículo se marcara: su texto todavía aparece en la búsqueda con el cajón cerrado.
+
 ### v0.10.20: las notas sensibles no van a la nube
 
 - **Una nota sensible nunca va a la nube.** Aunque la IA en la nube (tu clave de Anthropic) esté activada, todo lo que la app hace con IA sobre una nota sensible (traducir, resumir, dibujar el diagrama, ordenar el tablero, leer el PDF, rellenar la matriz) usa solo el modelo de este ordenador. Como la historia clínica que no sale del consultorio: el colega de fuera puede ayudar con lo demás, pero esa carpeta se queda en la sala. Si este ordenador no tiene un modelo descargado, la app explica por qué no puede usar la nube en este caso.

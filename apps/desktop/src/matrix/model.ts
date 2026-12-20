@@ -49,7 +49,7 @@ export function readPage(s: string): number | null | undefined {
 
 /** A row for article note `note` before the vault has named the article. */
 function newRow(id: string, note: string): MatrixRow {
-  return { id, note, article: { title: "", key: "", year: null, doi: "", missing: false }, cells: {} };
+  return { id, note, article: { title: "", key: "", year: null, doi: "", missing: false, guarded: false, held: false }, cells: {} };
 }
 
 /** Row `r` with the cell of variable `col` set to `cell` (removed when `null`). */
@@ -143,4 +143,21 @@ export function addRows(v: MatrixView, notes: string[], newId: () => string): Ma
     after = id;
   }
   return ops;
+}
+
+/** The matrix as a closed drawer shows it (phase 20, 8b2b): each row of a
+ * sensitive article keeps its place but none of its record or cells, and
+ * reads as held. For the moment between the drawer closing and the vault's
+ * own answer for a closed drawer, which then names the row by its note's
+ * title: what the screen showed of the record goes at once. */
+export function heldView(v: MatrixView): MatrixView {
+  if (!v.rows.some((r) => r.article.guarded && !r.article.held)) return v;
+  return {
+    ...v,
+    rows: v.rows.map((r) =>
+      r.article.guarded && !r.article.held
+        ? { ...r, cells: {}, article: { ...r.article, title: "", key: "", year: null, doi: "", held: true } }
+        : r,
+    ),
+  };
 }

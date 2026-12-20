@@ -413,6 +413,28 @@ impl Backend {
         self.with_guard(|ws| ws.note_guarded(id), f)
     }
 
+    /// Runs `f` on the open vault, then lets its answer through only when
+    /// the note that `owner` names in it is not guarded or the drawer is
+    /// open; else fails with `sensitive_locked`. For a command that finds a
+    /// note by something else (a reference by its DOI) and hands the window
+    /// a part of it: the mark is read under the same hold of the vault as
+    /// the find, so a note marked meanwhile cannot slip out.
+    pub(crate) fn with_found<T>(
+        &self,
+        f: impl FnOnce(&mut Workspace) -> qn_core::Result<T>,
+        owner: impl FnOnce(&T) -> Option<&str>,
+    ) -> CmdResult<T> {
+        let mut vault = self.lock_ws();
+        let ws = vault.as_mut().ok_or_else(crate::backend::locked)?;
+        let found = f(ws).map_err(user_error)?;
+        let guarded = match owner(&found) {
+            Some(id) => ws.note_guarded(id).map_err(user_error)?,
+            None => false,
+        };
+        self.sensitive_pass(guarded)?;
+        Ok(found)
+    }
+
     /// [`Backend::with_note`] for a note's file, by the file's id.
     pub(crate) fn with_attachment<T>(
         &self,

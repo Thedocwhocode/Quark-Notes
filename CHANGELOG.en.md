@@ -11,6 +11,18 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.10.21: sensitive notes in the reference library
+
+- **The reference library respects the drawer.** With sensitive notes closed, the article of a sensitive note shows in the library by the note's title alone, with a lock, and no authors, journal, year or DOI. Like a folder's spine on the shelf: you can see it is there, but not what is inside.
+- **The matrix and screening too.** In the extraction matrix and in screening, a sensitive article's row keeps its place, but without the answers or the article's details until you open the drawer. When the drawer closes, the row closes at once, before the app even reads the note again.
+- **Exporting asks first.** When you copy or save references, the matrix or the screening decisions, whatever comes from sensitive notes is left out, and the app says how many. If you want, "Include them anyway" exports again with them; with the drawer closed, the vault password is asked right there. A file that leaves the computer never comes back to the vault, so the choice is yours, each time.
+- **Citing by DOI or PMID doesn't leak.** If the vault already holds the work in a sensitive note and the drawer is closed, the app says it is in a sensitive note instead of offering to look it up on Crossref, OpenAlex or PubMed, so the identifier never leaves the computer for a work you already have.
+- **"Check references" counts without showing.** A citation of a sensitive note counts as known, but stays out of the list, the ABNT field check and the retraction notice until you open the drawer; the app says how many were held back.
+- **What the model read carries the mark.** When the model fills the matrix by reading a sensitive article's PDF, the matrix becomes sensitive too, since it now holds its words.
+- **Correcting the summary and seeing retractions need the drawer.** Both show the article's content, so for a sensitive note they work only with the drawer open.
+
+Not yet: manuscripts and the exported site (next version), boards, tasks made from a sensitive note, and sharing (the one after). Also for the one after: a matrix filled before its article was marked can still be found by its text in search with the drawer closed.
+
 ### v0.10.20: sensitive notes stay off the cloud
 
 - **A sensitive note never goes to the cloud.** Even with cloud AI (your Anthropic key) on, everything the app does with AI on a sensitive note (translate, summarize, draw the diagram, arrange the board, read the PDF, fill the matrix) uses only the model on this computer. Like a patient chart that never leaves the clinic: the outside colleague can help with the rest, but that folder stays in the room. If this computer has no model downloaded, the app says why it can't use the cloud here.

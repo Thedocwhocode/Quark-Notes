@@ -29,6 +29,7 @@ const row = (id: string, title: string): LibraryRow => ({
   note: doc(id, title),
   reference: { title, authors: ["Ana Souza"], year: 2024, doi: "", journal: "" } as unknown as ReferenceView,
   pdfs: 0,
+  held: false,
 });
 
 // Each picker, its dialog's title and how its add button and warning read.

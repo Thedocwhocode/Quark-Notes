@@ -482,7 +482,9 @@ fn the_diagram_and_the_file_carry_every_count_and_escape_names() {
         pending: "Pendente".into(),
         yes: "Sim".into(),
     };
-    let (_, csv) = ws.screening_csv(&id, &labels).unwrap();
+    let out = ws.screening_csv(&id, &labels, false).unwrap();
+    assert_eq!(out.left_out, 0);
+    let csv = out.text;
     let lines: Vec<&str> = csv.split("\r\n").filter(|l| !l.is_empty()).collect();
     assert_eq!(lines.len(), 7);
     assert!(lines[0].starts_with("Artigo,Chave,Ano,DOI,Buscas,Duplicado,Título e resumo,Motivo"));

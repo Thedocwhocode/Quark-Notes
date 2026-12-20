@@ -16,6 +16,7 @@ import type { Completion, CompletionContext, CompletionResult } from "@codemirro
 import { StateEffect, StateField, type EditorState } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import type { CiteIdKind, CitedReference, IdService } from "../lib/types";
+import { isSensitiveLocked } from "../lib/sensitive";
 
 /** The services that can look up each kind of identifier, in the order offered. */
 const ID_SERVICES: Record<CiteIdKind, IdService[]> = {
@@ -182,7 +183,18 @@ export function citeIdSource(deps: CiteIdDeps) {
     let found: CitedReference | null;
     try {
       found = await deps.find(kind, id);
-    } catch {
+    } catch (e) {
+      // The library holds the work in a sensitive note and the drawer is
+      // closed (phase 20, 8b2b): it says so, and offers no lookup, so the
+      // identifier never leaves for a work the vault already has.
+      if (isSensitiveLocked(e) && !ctx.aborted) {
+        const held: Completion = {
+          label: token,
+          displayLabel: deps.t("editor:cite_sensitive"),
+          apply: () => {},
+        };
+        return { from, options: [held], filter: false };
+      }
       // The library could not be read (locked vault, say): no offer, so
       // nothing claims the work is missing from it.
       return null;

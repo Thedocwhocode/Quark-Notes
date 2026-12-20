@@ -6,5 +6,8 @@
   "open": "Open",
   "opening": "Opening…",
   "open_notice": "Sensitive note: opened with the password. It closes by itself after a few minutes without use.",
-  "close_now": "Close now"
+  "close_now": "Close now",
+  "include": "Include them anyway",
+  "include_title": "Include sensitive notes",
+  "include_intro": "What you export leaves the vault. To include what comes from sensitive notes, type the vault password; they stay open for a few minutes of use."
 }

@@ -38,6 +38,7 @@ function row(id: string, r: Partial<ReferenceView>, extra: { folder?: string | n
       ...r,
     },
     pdfs: extra.pdfs ?? 0,
+    held: false,
   };
 }
 
@@ -161,7 +162,7 @@ describe("library view", () => {
     const libraryList = vi.fn().mockResolvedValue(ROWS);
     const v = view(libraryList);
     await waitFor(() => expect(titles()).toHaveLength(3));
-    expect(libraryList).toHaveBeenCalledWith("f1");
+    expect(libraryList).toHaveBeenCalledWith("f1", false);
     expect(titles()).toEqual(["Vasopressina precoce no choque", "Ação da telessaúde rural", "Biomarcadores na sepse"]);
     expect(screen.getByRole("heading").textContent).toBe("Biblioteca: Sepse");
     expect(screen.getByRole("status").textContent).toBe("3 artigos");
@@ -317,7 +318,7 @@ describe("library view", () => {
     fireEvent.input(await screen.findByShadowLabelText(FILTER), { target: { value: "sepse" } });
     await waitFor(() => expect(titles()).toHaveLength(1));
     v.again({ folder: "f2" });
-    await waitFor(() => expect(libraryList).toHaveBeenLastCalledWith("f2"));
+    await waitFor(() => expect(libraryList).toHaveBeenLastCalledWith("f2", false));
     await waitFor(() => expect(titles()).toHaveLength(3));
   });
 

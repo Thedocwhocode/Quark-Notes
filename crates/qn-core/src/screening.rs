@@ -373,6 +373,16 @@ pub struct Agreement {
     pub kappa: Option<f64>,
 }
 
+/// A screening written as CSV: its title (empty when it has none), the
+/// text, and how many records named a guarded article by its note's title
+/// alone because the person did not say to put the record in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScreeningExport {
+    pub title: String,
+    pub text: String,
+    pub left_out: usize,
+}
+
 /// A whole screening.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ScreeningView {
@@ -2597,9 +2607,18 @@ impl Workspace {
     /// A screening note as the editor shows it: the searches, the reasons,
     /// each record with where it stands, and the diagram's counts.
     pub fn screening_read(&mut self, id: &str) -> Result<ScreeningView> {
+        self.screening_read_held(id, false)
+    }
+
+    /// [`Workspace::screening_read`], with the article of each record whose
+    /// note is guarded named by the note's title alone when `hold` (the
+    /// drawer is closed, phase 20, 8b2b): the record, its searches and the
+    /// decisions stay, as they belong to the screening, but the library's
+    /// record of the article does not show.
+    pub fn screening_read_held(&mut self, id: &str, hold: bool) -> Result<ScreeningView> {
         let model = self.read_keyed::<Model>(id)?;
         let me = self.reviewer();
-        Ok(model.view(&me, |note| self.matrix_article(note)))
+        Ok(model.view(&me, |note| self.matrix_article(note, hold)))
     }
 
     /// Checks `ops` in order against the screening and saves them all as
@@ -2892,16 +2911,24 @@ impl Workspace {
         Ok((view.title, prisma_svg(&view.prisma, labels)))
     }
 
-    /// The screening as a CSV file, with the headings in `labels`, and its
-    /// title for naming the file.
+    /// The screening as CSV text, with the headings in `labels`, and its
+    /// title for naming the file. Each record whose article
+    /// is guarded names it by its note's title alone unless `guarded`, the
+    /// person's yes (phase 20, 8b2b); how many were named so comes back.
     pub fn screening_csv(
         &mut self,
         id: &str,
         labels: &ScreeningLabels,
-    ) -> Result<(String, String)> {
-        let view = self.screening_read(id)?;
+        guarded: bool,
+    ) -> Result<ScreeningExport> {
+        let view = self.screening_read_held(id, !guarded)?;
         let text = csv(&grid(&view, labels));
-        Ok((view.title, text))
+        let left_out = view.records.iter().filter(|r| r.article.held).count();
+        Ok(ScreeningExport {
+            title: view.title,
+            text,
+            left_out,
+        })
     }
 }
 

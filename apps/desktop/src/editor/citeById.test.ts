@@ -149,6 +149,25 @@ describe("citing by identifier", () => {
     };
     expect(await offer(view, d)).toBeNull();
   });
+
+  it("says a sensitive note holds the work while the drawer is closed, and offers no lookup", async () => {
+    const view = editor("@doi:10.5555/sono");
+    const asked: CiteAsk[] = [];
+    const d: CiteIdDeps = {
+      find: async () => {
+        throw { code: "sensitive_locked" };
+      },
+      ask: (a) => asked.push(a),
+      t: (k) => k,
+      pause: 0,
+    };
+    const res = (await offer(view, d))!;
+    expect(res.options.map((o) => o.displayLabel)).toEqual(["editor:cite_sensitive"]);
+    choose(view, res, res.options[0]);
+    // Nothing written, nobody asked: the identifier stays here.
+    expect(view.state.doc.toString()).toBe("@doi:10.5555/sono");
+    expect(asked).toEqual([]);
+  });
 });
 
 describe("replacing the token after the answer", () => {

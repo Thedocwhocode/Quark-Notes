@@ -3,9 +3,9 @@
 // rows added once per article and never past the limit.
 import { describe, expect, it } from "vitest";
 import type { MatrixView } from "../lib/types";
-import { MAX_ROWS, addRows, applyOp, clip, needsReload, readPage, shiftColumn, shiftRow } from "./model";
+import { MAX_ROWS, addRows, applyOp, clip, heldView, needsReload, readPage, shiftColumn, shiftRow } from "./model";
 
-const article = { title: "Sono", key: "rocha2025", year: 2025, doi: "", missing: false };
+const article = { title: "Sono", key: "rocha2025", year: 2025, doi: "", missing: false, guarded: false, held: false };
 
 /** Two variables, two articles, one cell a reading filled. */
 const VIEW: MatrixView = {
@@ -82,5 +82,19 @@ describe("matrix model", () => {
     expect(needsReload([{ op: "setCell", row: "r1", col: "a", text: "80", page: 3 }])).toBe(false);
     expect(needsReload([{ op: "setCell", row: "r1", col: "a", text: "" }])).toBe(false);
     expect(needsReload([{ op: "setTitle", title: "x" }])).toBe(false);
+  });
+});
+
+describe("heldView", () => {
+  it("empties a guarded article's row as a closed drawer reads it, and leaves the rest", () => {
+    const v: MatrixView = { ...VIEW, rows: VIEW.rows.map((r) => (r.id === "r1" ? { ...r, article: { ...article, guarded: true } } : r)) };
+    const held = heldView(v);
+    const r1 = held.rows.find((r) => r.id === "r1")!;
+    expect(r1.cells).toEqual({});
+    expect(r1.article).toMatchObject({ title: "", key: "", year: null, doi: "", held: true, guarded: true });
+    expect(held.rows.find((r) => r.id === "r2")).toBe(v.rows[1]);
+    // Nothing guarded, or already held: the same view comes back.
+    expect(heldView(VIEW)).toBe(VIEW);
+    expect(heldView(held)).toBe(held);
   });
 });

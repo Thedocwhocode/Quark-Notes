@@ -70,5 +70,7 @@
   "retraction_download": "Baixar a base de retratações",
   "retraction_forget": "Apagar a base",
   "retraction_status_failed": "Não foi possível ler a base de retratações deste computador.",
-  "retraction_card": "Este artigo aparece na base do Retraction Watch:"
+  "retraction_card": "Este artigo aparece na base do Retraction Watch:",
+  "held_one": "{{count}} referência citada está numa nota sensível: ela conta como conhecida, mas não é conferida nem entra na lista até você abrir a gaveta.",
+  "held_other": "{{count}} referências citadas estão em notas sensíveis: elas contam como conhecidas, mas não são conferidas nem entram na lista até você abrir a gaveta."
 }

@@ -240,7 +240,8 @@ describe("DocEditor", () => {
     // The button waits for the note to load, so the text checked is the note's.
     await waitFor(() => {
       fireEvent.click(shadow.getByShadowRole("button", { name: "Conferir referências" }));
-      expect(checkCitations).toHaveBeenCalledWith("Ver .cite {silva2021}.", null);
+      // No drawer above the editor: the check is asked as a closed drawer reads it.
+      expect(checkCitations).toHaveBeenCalledWith("Ver .cite {silva2021}.", null, true);
     });
     fireEvent.click(await shadow.findByShadowRole("button", { name: "Abrir Sono" }));
     expect(opened).toEqual(["ref1"]);

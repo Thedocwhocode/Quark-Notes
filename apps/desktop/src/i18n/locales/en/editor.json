@@ -21,5 +21,6 @@
   "link_untitled": "Untitled",
   "link_create": "Create note “{{title}}”",
   "link_missing": "a note you don't have",
-  "link_failed": "Couldn't create the linked note ({{error}})."
+  "link_failed": "Couldn't create the linked note ({{error}}).",
+  "cite_sensitive": "It is in a sensitive note: open the drawer to cite it"
 }
