@@ -1733,6 +1733,17 @@ impl Store {
         Ok(())
     }
 
+    /// Whether note `note_id`'s text fingerprint is `hash`: its search
+    /// text was last stored from that text, so storing it again would
+    /// change nothing.
+    pub fn has_text_hash(&self, note_id: &str, hash: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM note_fingerprints WHERE note_id = ?1 AND text_hash = ?2)",
+            params![note_id, hash],
+            |r| r.get(0),
+        )?)
+    }
+
     /// Indexed texts of notes that have no fingerprint yet: vaults created
     /// before semantic search, filled once when the vault opens.
     pub fn texts_without_hash(&self) -> Result<Vec<(String, String, String)>> {
@@ -3401,6 +3412,15 @@ impl Store {
     /// Every note id, trashed ones included.
     pub fn all_note_ids(&self) -> Result<Vec<String>> {
         self.ids("SELECT id FROM notes ORDER BY id")
+    }
+
+    /// The ids of every note of kind `kind`, in the trash too, in id order.
+    pub fn note_ids_of_kind(&self, kind: NoteKind) -> Result<Vec<String>> {
+        let mut st = self
+            .conn
+            .prepare("SELECT id FROM notes WHERE kind = ?1 ORDER BY id")?;
+        let rows = st.query_map([kind.as_str()], |r| r.get(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
     /// The value of a key/value setting, if set.

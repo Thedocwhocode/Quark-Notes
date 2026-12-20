@@ -1275,6 +1275,156 @@ describe("a sensitive note in the workspace", () => {
     await lookGone();
   });
 
+  it("closes the look at what the server sees of a manuscript when the drawer closes", async () => {
+    // The manuscript itself is not marked, but its versions keep their
+    // chapters' text, and a chapter may be sensitive.
+    const thesis: NoteSummary = { ...secret, id: "m1", title: "Tese", kind: "manuscript", sensitive: false, guarded: false };
+    let drawer = true;
+    const [notice, shut] = closingNotice();
+    const manuscriptRead = vi.fn(() =>
+      Promise.resolve({ title: "Tese", goal: 0, words: 0, sections: [], versions: [], thesis: NO_THESIS }),
+    );
+    // The look answers for the manuscript itself.
+    const look = vi.fn(async () => ({ ...(await lookAnswer()), note_id: "m1", title: "Tese" }));
+    const api = fakeApi({
+      ...unlocked,
+      ...notice,
+      notes: () => Promise.resolve([thesis]),
+      readNote: () => Promise.resolve({ note: thesis, body: "", version: "v0" }),
+      manuscriptRead,
+      notePlayground: look,
+      sensitiveStatus: () => Promise.resolve(drawer),
+    } as Partial<Api>);
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("Tese"));
+    await waitFor(() => expect(manuscriptRead).toHaveBeenCalled());
+    await screen.findByShadowRole("button", { name: "O que o servidor vê" }, { timeout: 5000 });
+    await openLook();
+    expect(look).toHaveBeenCalledWith("m1");
+    drawer = false;
+    shut();
+    await lookGone();
+  });
+
+  /** A dashboard in folder C, opened from folder B's library (so the list
+   * beside it never shows it), whose saves answer `answers` in turn and
+   * whose fresh read answers `fresh`; the drawer is open until `shut`. */
+  async function boardFromLibrary(
+    answers: Partial<NoteSummary>[],
+    fresh: Partial<NoteSummary> | (() => Promise<Partial<NoteSummary>>),
+  ) {
+    const board: NoteSummary = { ...note, id: "nc", title: "Painel da subpasta", kind: "dashboard", folder_id: "fc" };
+    const folderC: Folder = { ...folderB, id: "fc", parent_id: "fb", name: "Pasta C" };
+    const reference = {
+      title: "Painel da subpasta",
+      title_from_file: false,
+      authors: [],
+      journal: "",
+      year: null,
+      doi: "",
+      doi_invalid: false,
+      study: null,
+      volume: "",
+      issue: "",
+      pages: "",
+      publisher: "",
+    };
+    let drawer = true;
+    const [notice, close] = closingNotice();
+    const dashboardApply = vi.fn();
+    for (const a of answers) dashboardApply.mockResolvedValueOnce({ ...board, ...a });
+    const read = typeof fresh === "function" ? fresh : () => Promise.resolve(fresh);
+    const noteLinkTitles = vi.fn(async () => [{ ...board, ...(await read()) }]);
+    const api = fakeApi({
+      ...unlocked,
+      ...notice,
+      folders: () => Promise.resolve([folderB, folderC]),
+      notes: (folder: string | null) => Promise.resolve(folder === "fb" ? [inB] : [note]),
+      libraryList: () => Promise.resolve([{ note: board, reference, pdfs: 0, held: false }]),
+      readNote: (id: string) => Promise.resolve({ note: id === "nc" ? board : note, body: "", version: "v0" }),
+      dashboardRead: () => Promise.resolve({ title: "Painel da subpasta", blocks: [] }),
+      dashboardApply,
+      noteLinkTitles,
+      tasksList: () => Promise.resolve({ tasks: [], projects: [], day: { start: "08:00", end: "18:00" }, focus_min: {} } as never),
+      trashed: () => Promise.resolve([]),
+      sensitiveStatus: () => Promise.resolve(drawer),
+    } as Partial<Api>);
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("Pasta B"));
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Ver como biblioteca" }));
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Painel da subpasta" }));
+    const rename = async (title: string, calls: number) => {
+      const name = await screen.findByShadowLabelText("Nome do painel");
+      fireEvent.focus(name);
+      fireEvent.change(name, { target: { value: title } });
+      fireEvent.blur(name);
+      await waitFor(() => expect(dashboardApply).toHaveBeenCalledTimes(calls));
+    };
+    const shut = () => {
+      drawer = false;
+      close();
+    };
+    return { rename, shut, noteLinkTitles };
+  }
+
+  const locked = () => screen.findByShadowRole("form", { name: "Abrir nota sensível" });
+  const marked = { sensitive: true, guarded: true };
+
+  it("locks a note opened from a folder inside this one once a save marks it and the drawer closes", async () => {
+    // As a sketch gives its board the mark of the note it came from.
+    const { rename, shut } = await boardFromLibrary([{ title: "Novo", ...marked }], marked);
+    await rename("Novo", 1);
+    expect(screen.queryByShadowRole("form", { name: "Abrir nota sensível" })).toBeNull();
+    shut();
+    expect(await locked()).toBeTruthy();
+    expect(screen.queryByShadowLabelText("Nome do painel")).toBeNull();
+  });
+
+  it("keeps the mark when an older save's answer arrives after it, until a fresh read lifts it", async () => {
+    // The second answer left Rust before the mark did: it is read again.
+    const { rename, shut, noteLinkTitles } = await boardFromLibrary(
+      [{ title: "Novo", ...marked }, { title: "Outro" }],
+      marked,
+    );
+    await rename("Novo", 1);
+    await rename("Outro", 2);
+    await waitFor(() => expect(noteLinkTitles).toHaveBeenCalledWith(["nc"]));
+    shut();
+    expect(await locked()).toBeTruthy();
+  });
+
+  it("goes by the newest fresh read when an older one answers last", async () => {
+    // Two saves without the mark; the first read answers last, from before
+    // the note was marked again.
+    const later: ((n: Partial<NoteSummary>) => void)[] = [];
+    const { rename, shut, noteLinkTitles } = await boardFromLibrary(
+      [{ title: "Novo", ...marked }, { title: "Outro" }, { title: "Mais um" }],
+      () => new Promise((resolve) => later.push(resolve)),
+    );
+    await rename("Novo", 1);
+    await rename("Outro", 2);
+    await rename("Mais um", 3);
+    await waitFor(() => expect(noteLinkTitles).toHaveBeenCalledTimes(2));
+    await act(async () => later[1](marked));
+    await act(async () => later[0]({}));
+    shut();
+    expect(await locked()).toBeTruthy();
+  });
+
+  it("lifts the mark a save takes off once a fresh read agrees", async () => {
+    const { rename, shut, noteLinkTitles } = await boardFromLibrary(
+      [{ title: "Novo", ...marked }, { title: "Outro" }],
+      {},
+    );
+    await rename("Novo", 1);
+    await rename("Outro", 2);
+    await waitFor(() => expect(noteLinkTitles).toHaveBeenCalledWith(["nc"]));
+    await act(async () => undefined);
+    shut();
+    expect(await screen.findByShadowLabelText("Nome do painel")).toBeTruthy();
+    expect(screen.queryByShadowRole("form", { name: "Abrir nota sensível" })).toBeNull();
+  });
+
   it("asks for a search as closed when closing fails and Rust's answer is lost too", async () => {
     // The window can only show the drawer closed; Rust may still hold it
     // open. Like a porter who could not hear whether the door locked: he

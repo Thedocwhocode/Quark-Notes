@@ -506,7 +506,7 @@ impl Backend {
     /// The vault's lock, then the drawer's: `guarded` is read and `f` runs
     /// under the same hold of the vault, so a mark set in between cannot
     /// slip a note out unguarded.
-    fn with_guard<T>(
+    pub(crate) fn with_guard<T>(
         &self,
         guarded: impl FnOnce(&mut Workspace) -> qn_core::Result<bool>,
         f: impl FnOnce(&mut Workspace) -> qn_core::Result<T>,

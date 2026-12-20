@@ -8,7 +8,7 @@ mod common;
 
 use std::sync::{Arc, Mutex};
 
-use common::{PW, backend, board, model, shapes};
+use common::{PW, backend, board, model, shapes, text_note as note};
 use qn_ask::ScriptedLlm;
 use qn_semantic::HashEmbedder;
 use quark_notes_desktop::ask::{AskEvent, AskReply};
@@ -61,16 +61,6 @@ fn cloud_on(b: &Backend, reply: impl Into<String>) -> Heard {
     b.cloud_set_key(KEY.to_owned().into()).unwrap();
     b.cloud_use(true).unwrap();
     heard
-}
-
-/// A text note holding `text`, marked sensitive when `marked`.
-fn note(b: &Backend, text: &str, marked: bool) -> String {
-    let n = b.create_note(None, "doc").unwrap();
-    b.set_note_text(&n.id, text).unwrap();
-    if marked {
-        b.note_sensitive_set(&n.id, true).unwrap();
-    }
-    n.id
 }
 
 /// Indexes every note for the questions, with the drawer open so the

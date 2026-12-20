@@ -444,6 +444,10 @@ impl Backend {
     /// Needs sync.
     pub async fn share_note(&self, id: &str, code: &str, role: &str) -> CmdResult<Vec<MemberDto>> {
         let role = parse_role(role)?;
+        // Sharing hands the note's text to someone else: a guarded note is
+        // shared only while the sensitive notes are open, as it is
+        // exported (phase 20, 8b2b3).
+        self.with_note(id, |_| Ok(()))?;
         let h = self.handle().ok_or_else(not_syncing)?;
         h.share_as(id, code.trim(), role)
             .await

@@ -11,6 +11,17 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.10.24: notas sensibles en pizarras, tareas, compartir y la búsqueda de la matriz
+
+- **La búsqueda ya no encuentra una matriz por las celdas de un artículo sensible.** Las celdas de una fila cuyo artículo es sensible (o está en una carpeta sensible, o se borró de este dispositivo) salen del texto de búsqueda de la matriz y de los fragmentos que leen las preguntas a la bóveda. Marcar, desmarcar o mover el artículo, aquí o en otro dispositivo, rehace la búsqueda de la matriz al instante. Los nombres de las variables siguen encontrando la matriz. Como el índice de un archivador que se salta las páginas boca abajo.
+- **Un diagrama de una nota sensible vuelve sensible la pizarra.** En "Diagrama en la pizarra" › "De una nota", si la nota elegida es sensible, la pizarra recibe su marca antes de que llegue el dibujo, como la fotocopia de una historia clínica que va al mismo cajón que el original. Si el cajón se cierra mientras el modelo dibuja, no llega nada y la pizarra queda como estaba.
+- **La nota abierta junto a la pizarra sigue al cajón.** La tarjeta de una nota sensible abierta junto a la pizarra muestra la petición de contraseña en lugar del texto mientras el cajón está cerrado, y se cierra en cuanto el cajón se cierra, aunque la marca se haya puesto después de abrirla.
+- **Las casillas de una nota sensible no se convierten en tareas.** El planificador, los recordatorios y tus otros dispositivos muestran el título de las tareas sin pedir contraseña, así que "Crear de las casillas" en una nota sensible explica el motivo y no crea nada; puedes crear la tarea con tus propias palabras.
+- **Compartir una nota sensible pide el cajón abierto**, como exportar.
+- **"Lo que ve el servidor" de un manuscrito con un capítulo sensible pide el cajón**, porque las versiones guardan el texto de los capítulos, y se cierra cuando el cajón se cierra.
+
+Queda como está: un diagrama hecho de una nota antes de marcarla es una copia, como una traducción hecha antes de la marca, y no recibe la marca después. Las tareas creadas antes de la marca también se quedan.
+
 ### v0.10.23: notas sensibles en el sitio exportado
 
 - **El sitio exportado deja fuera las notas sensibles.** En "Exportar como sitio web", la app avisa de antemano cuántas notas de la carpeta son sensibles. Al exportar, no se convierten en páginas, y un enlace a una de ellas se lee "una nota no publicada", como el enlace a cualquier nota no elegida, así que ni su texto ni su título llegan al sitio. Luego la app dice cuántas quedaron fuera y ofrece "Incluirlas de todos modos", que pide la contraseña ahí mismo si el cajón está cerrado y guarda un sitio nuevo con ellas. Si todas las notas elegidas son sensibles, no se guarda ningún sitio hasta que las incluya. Como armar un mural con cartas de un diario: las cartas selladas se quedan en el cajón, a menos que usted mismo las entregue.

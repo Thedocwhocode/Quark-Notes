@@ -484,7 +484,9 @@ export const api = {
   noteTranslate: (id: string, target: string, job?: number) =>
     invoke<TranslateOutcome>("note_translate", { id, target, job: job ?? null }),
   /** Sketches a note as Mermaid for the board (see DiagramOutcome); `job` tags it, as above. */
-  noteDiagram: (id: string, job?: number) => invoke<DiagramOutcome>("note_diagram", { id, job: job ?? null }),
+  /** Sketches note `id` as Mermaid for drawing `board`, which takes a sensitive note's mark first. */
+  noteDiagram: (id: string, board: string, job?: number) =>
+    invoke<DiagramOutcome>("note_diagram", { id, board, job: job ?? null }),
   boardArrange: (id: string, shapes: BoardShape[], request: string, job?: number) =>
     invoke<BoardOutcome>("board_arrange", { id, shapes, request, job: job ?? null }),
   /** A text tool's draft of a note (see ToolOutcome); `job` tags it, as above. Writes nothing. */

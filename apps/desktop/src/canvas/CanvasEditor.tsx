@@ -15,6 +15,8 @@ import type { NoteSummary } from "../lib/types";
 import { carriesNote, droppedNote } from "../lib/noteDrag";
 import { noteCache } from "../editor/noteLinks";
 import { NoteTickPicker } from "../components/NoteTickPicker";
+import { SensitiveLock } from "../components/SensitiveLock";
+import { useSensitiveOpen, useSensitiveUnlock } from "../lib/sensitive";
 import { Persister } from "./persist";
 import { NoteCards, cardTexts } from "./NoteCards";
 import { CardPanel } from "./CardPanel";
@@ -127,6 +129,36 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, vaultVersio
   const textsJson = useRef("{}");
   const panelRef = useRef(panel);
   panelRef.current = panel;
+  // The card's note beside the board follows the drawer of sensitive
+  // notes (phase 20, 8b2b3): a guarded one shows the password box instead
+  // of its editor while the drawer is closed, as it does in its own place.
+  const drawer = useSensitiveOpen();
+  const unlock = useSensitiveUnlock();
+  const drawerWas = useRef(drawer);
+  const drawerNow = useRef(drawer);
+  drawerNow.current = drawer;
+  // The card's note whose guard is in doubt since the drawer last closed,
+  // or since the vault changed with it closed: it stays locked until a
+  // fresh read says it is open, even if that read fails, since a mark may
+  // have come after the panel opened.
+  const [doubted, setDoubted] = useState<string | null>(null);
+  // Each read of the guard counts: one that a newer read overtook (a sync
+  // after the drawer closed) changes nothing when it lands, so an older
+  // "open" never lifts a newer doubt.
+  const guardReads = useRef(0);
+  // Takes from a fresh read of the open card's note `open` only its guard,
+  // never its title or words (a save from the panel that landed meanwhile
+  // keeps them), and lifts the doubt when it reads as open; only when it is
+  // the newest read (`read`).
+  const takeGuard = useCallback((open: string, fresh: NoteSummary, read: number) => {
+    if (read !== guardReads.current) return;
+    setPanel((p) =>
+      p && p.note.id === open
+        ? { ...p, note: { ...p.note, folder_id: fresh.folder_id, sensitive: fresh.sensitive, guarded: fresh.guarded } }
+        : p,
+    );
+    if (!fresh.guarded && !fresh.sensitive) setDoubted((d) => (d === open ? null : d));
+  }, []);
 
   const fail = useCallback((e: unknown) => setError(errorText(e)), []);
 
@@ -324,11 +356,16 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, vaultVersio
     // that is no longer there.
     const open = panelRef.current?.note.id;
     if (!open) return;
+    // With the drawer closed, the change may have marked it (phase 20,
+    // 8b2b3): locked until the read says otherwise.
+    if (!drawerNow.current) setDoubted(open);
+    const guardRead = ++guardReads.current;
     let live = true;
     cache.read([open]).then(
       (read) => {
         const note = read.get(open);
-        if (!live || (note && !note.trashed)) return;
+        if (!live) return;
+        if (note && !note.trashed) return takeGuard(open, note, guardRead);
         setPanel((p) => (p && p.note.id === open ? null : p));
         setNotice(t("canvas:card_panel_gone"));
       },
@@ -337,7 +374,7 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, vaultVersio
     return () => {
       live = false;
     };
-  }, [cache, vaultVersion, fail, t]);
+  }, [cache, vaultVersion, fail, t, takeGuard]);
   useEffect(() => {
     if (!wanted) return;
     let live = true;
@@ -422,6 +459,28 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, vaultVersio
     },
     [cache],
   );
+  // When the drawer closes, the open card's note is read again, so a mark
+  // made on it (or on a folder above it) since it opened locks it too.
+  useEffect(() => {
+    const shut = drawerWas.current && !drawer;
+    drawerWas.current = drawer;
+    if (drawer) setDoubted(null);
+    const open = panelRef.current?.note.id;
+    if (!shut || !open) return;
+    setDoubted(open);
+    const guardRead = ++guardReads.current;
+    api
+      .noteLinkTitles([open])
+      .then((found) => {
+        const fresh = found.find((n) => n.id === open);
+        if (fresh) takeGuard(open, fresh, guardRead);
+      })
+      // A failed read leaves it locked: the doubt stands.
+      .catch(() => {});
+  }, [api, drawer, takeGuard]);
+  const panelLocked =
+    !!panel && !drawer && (panel.note.guarded || panel.note.sensitive || doubted === panel.note.id);
+
   const closePanel = () => {
     openSeq.current += 1;
     setPanel(null);
@@ -808,6 +867,7 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, vaultVersio
           wrapRef.current?.focus();
         }}
         onInsert={insertMermaid}
+        onBoard={onSummary}
         onDone={(_count, cut) => {
           setDiagramOpen(false);
           setNotice(cut ? t("canvas:diagram_done_cut") : t("canvas:diagram_done"));
@@ -844,7 +904,18 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, vaultVersio
       {panel && noteEditor && (
         <CardPanel
           note={panel.note}
-          editor={noteEditor(panel.note.id, panel.readOnly, panelSaved)}
+          editor={
+            !panelLocked ? (
+              noteEditor(panel.note.id, panel.readOnly, panelSaved)
+            ) : unlock ? (
+              // Keyed by the note, so the box starts empty for each one.
+              <SensitiveLock key={`lock:${panel.note.id}`} title={panel.note.title} unlock={unlock} />
+            ) : (
+              <p className="qn-text qn-muted" style={{ padding: 16 }}>
+                {t("errors:sensitive_locked")}
+              </p>
+            )
+          }
           onOpen={onOpenNote && (() => onOpenNote(panel.note.id))}
           onClose={closePanel}
         />

@@ -160,3 +160,18 @@ fn a_version_kept_before_its_chapter_was_marked_waits_for_the_drawer() {
     b.manuscript_save(&out, &id, Some("v1"), false).unwrap();
     assert!(only_file(&out).contains("Paciente"));
 }
+
+/// "O que o servidor vê" of a manuscript shows its versions, which copy
+/// their chapters' text: with a sensitive chapter it waits for the drawer
+/// (phase 20, 8b2b3). One with no sensitive chapter opens any time.
+#[test]
+fn the_look_at_a_manuscript_with_a_sensitive_chapter_waits_for_the_drawer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (b, id) = manuscript(tmp.path());
+    assert_eq!(b.playground(&id).unwrap_err().code, "sensitive_locked");
+    b.sensitive_unlock(PW).unwrap();
+    assert_eq!(b.playground(&id).unwrap().note_id, id);
+    b.sensitive_lock();
+    let plain = b.create_note(None, "manuscript").unwrap().id;
+    assert_eq!(b.playground(&plain).unwrap().note_id, plain);
+}

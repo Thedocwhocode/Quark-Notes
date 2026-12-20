@@ -90,7 +90,9 @@ impl Workspace {
     /// Up to `limit` notes whose vectors for `model` are missing or stale,
     /// most recently edited first, already cut into passages.
     pub fn semantic_jobs(&self, model: &str, limit: u32) -> Result<Vec<SemanticJob>> {
-        let pending = self.store.semantic_pending(model, limit)?;
+        let mut pending = self.store.semantic_pending(model, limit)?;
+        // A matrix held out of the search is read again once remade.
+        pending.retain(|(id, _)| !self.search_withheld.contains(id));
         let ids: Vec<String> = pending.iter().map(|p| p.0.clone()).collect();
         let texts: HashMap<String, (String, String)> = self
             .store
@@ -112,7 +114,9 @@ impl Workspace {
     }
 
     /// Stores the vectors made for `job`, one per passage. Returns false
-    /// when the note changed meanwhile and the vectors were thrown away.
+    /// when the note changed meanwhile and the vectors were thrown away,
+    /// as they are for a matrix held out of the search since the job was
+    /// taken (its text may hold a guarded article's cells).
     pub fn semantic_save(
         &mut self,
         model: &str,
@@ -121,6 +125,9 @@ impl Workspace {
     ) -> Result<bool> {
         if vectors.len() != job.chunks.len() {
             return Err(CoreError::Invalid("one vector per passage".into()));
+        }
+        if self.search_withheld.contains(&job.note_id) {
+            return Ok(false);
         }
         let rows: Vec<(String, Vec<u8>)> = job
             .chunks
@@ -167,6 +174,11 @@ impl Workspace {
         }
         let mut by_note: HashMap<String, Vec<(u32, Vec<f32>)>> = HashMap::new();
         for (id, seq, bytes) in self.store.chunk_vectors(model)? {
+            // A matrix held out of the search keeps its old vectors in the
+            // store when taking them out failed: they stay unread.
+            if self.search_withheld.contains(&id) {
+                continue;
+            }
             by_note
                 .entry(id)
                 .or_default()
@@ -213,7 +225,7 @@ impl Workspace {
         let Some(qv) = meaning else {
             return self.search_scoped(query, guarded);
         };
-        let words = self.store.search_scoped(query, 50, guarded)?;
+        let words = self.words_found(query, guarded)?;
         let inside = match guarded {
             Guarded::Searched => Guarded::Searched,
             Guarded::ByTitle | Guarded::Left => Guarded::Left,
@@ -236,10 +248,20 @@ impl Workspace {
         // so a trashed note or a long note never pushes another note out.
         let trashed: std::collections::HashSet<String> =
             self.store.trashed()?.into_iter().map(|r| r.id).collect();
+        // Passages of a text the note no longer has (edited, or a matrix
+        // whose guarded article's cells left its text, phase 20, 8b2b3)
+        // are not read as if they were current, as a question leaves them
+        // out too.
+        let stale: std::collections::HashSet<String> =
+            self.store.semantic_stale(qv.model)?.into_iter().collect();
         let mut per_note: HashMap<&str, (Source, f32)> = cache
             .by_note
             .iter()
-            .filter(|(id, _)| !trashed.contains(id.as_str()) && !passed_over.contains(id.as_str()))
+            .filter(|(id, _)| {
+                !trashed.contains(id.as_str())
+                    && !passed_over.contains(id.as_str())
+                    && !stale.contains(id.as_str())
+            })
             .filter_map(|(id, passages)| {
                 passages
                     .iter()

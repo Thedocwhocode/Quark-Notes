@@ -22,6 +22,7 @@ function show(
   status: AskStatus = ready,
 ) {
   const onDone = vi.fn();
+  const onBoard = vi.fn();
   const insert = vi.fn(onInsert);
   const api = {
     notes: () => Promise.resolve(notes),
@@ -32,10 +33,10 @@ function show(
   } as unknown as Api;
   const view = render(
     <ApiContext.Provider value={api}>
-      <DiagramDialog open boardId="board" onClose={() => {}} onInsert={insert} onDone={onDone} />
+      <DiagramDialog open boardId="board" onClose={() => {}} onInsert={insert} onDone={onDone} onBoard={onBoard} />
     </ApiContext.Provider>,
   );
-  return { api, onDone, insert, view };
+  return { api, onDone, onBoard, insert, view };
 }
 
 async function drawButton() {
@@ -56,8 +57,18 @@ describe("diagram dialog", () => {
     const { insert, onDone } = show(noteDiagram);
     fireEvent.click(await drawButton());
     await waitFor(() => expect(onDone).toHaveBeenCalledWith(3, true));
-    expect(noteDiagram).toHaveBeenCalledWith("n1", expect.any(Number));
+    expect(noteDiagram).toHaveBeenCalledWith("n1", "board", expect.any(Number));
     expect(insert).toHaveBeenCalledWith(FLOW);
+  });
+
+  it("tells the board's new mark before the sketch goes on it", async () => {
+    const marked = { ...summary("board", "canvas", "Quadro"), sensitive: true, guarded: true };
+    const noteDiagram = vi.fn((): Promise<DiagramOutcome> => Promise.resolve({ mermaid: FLOW, cut: false, board: marked }));
+    const { insert, onBoard, onDone } = show(noteDiagram);
+    fireEvent.click(await drawButton());
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+    expect(onBoard).toHaveBeenCalledWith(marked);
+    expect(onBoard.mock.invocationCallOrder[0]).toBeLessThan(insert.mock.invocationCallOrder[0]);
   });
 
   it("hands a sketch the board turns down back as text, with the reason", async () => {
@@ -96,7 +107,7 @@ describe("diagram dialog", () => {
     fireEvent.click(await drawButton());
     fireEvent.click(await screen.findByShadowRole("button", { name: "Parar" }));
     // The stop names this sketch, so it cannot end a job started after it.
-    const tag = (noteDiagram.mock.calls[0] as unknown[])[1];
+    const tag = (noteDiagram.mock.calls[0] as unknown[])[2];
     expect(typeof tag).toBe("number");
     expect(api.askCancel).toHaveBeenCalledWith(tag);
     await act(async () => fail({ code: "question_cancelled", params: {} }));
@@ -154,7 +165,7 @@ describe("diagram dialog", () => {
     const { api, insert, view } = show(noteDiagram);
     fireEvent.click(await drawButton());
     view.unmount();
-    expect(api.askCancel).toHaveBeenCalledWith((noteDiagram.mock.calls[0] as unknown[])[1]);
+    expect(api.askCancel).toHaveBeenCalledWith((noteDiagram.mock.calls[0] as unknown[])[2]);
     await act(async () => finish({ mermaid: FLOW, cut: false }));
     expect(insert).not.toHaveBeenCalled();
   });

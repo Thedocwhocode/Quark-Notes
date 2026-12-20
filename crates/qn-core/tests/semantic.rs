@@ -334,3 +334,23 @@ fn only_a_text_note_gets_suggestions() {
             .is_err()
     );
 }
+
+/// A note's passages from before an edit never find it by meaning while
+/// it waits to be read again (phase 20, 8b2b3): a matrix whose guarded
+/// article's cells left its text would otherwise still be found, and
+/// shown, by them.
+#[test]
+fn meaning_search_skips_passages_of_an_older_text() {
+    let (_d, mut ws) = fresh();
+    let e = HashEmbedder::default();
+    let a = note(&mut ws, "Viagem\nPassagens para Lisboa");
+    index_all(&mut ws, &e);
+    assert!(search(&mut ws, &e, "lisboa").iter().any(|h| h.note.id == a));
+    ws.set_note_text(&a, "Viagem\nRoteiro de Roma").unwrap();
+    assert!(
+        search(&mut ws, &e, "lisboa").iter().all(|h| h.note.id != a),
+        "the old passage found the note"
+    );
+    index_all(&mut ws, &e);
+    assert!(search(&mut ws, &e, "roma").iter().any(|h| h.note.id == a));
+}

@@ -930,11 +930,16 @@ async fn note_translate(
 /// Sketches note `id` as a Mermaid flowchart with the local model; the window puts it
 /// on the board. Nothing is written to the vault.
 #[tauri::command]
-async fn note_diagram(b: B<'_>, id: String, job: Option<u64>) -> CmdResult<ask::DiagramOutcome> {
+async fn note_diagram(
+    b: B<'_>,
+    id: String,
+    board: Option<String>,
+    job: Option<u64>,
+) -> CmdResult<ask::DiagramOutcome> {
     // Only Mermaid text crosses back; the board stores it through its own
-    // history. `job` is the window's tag for this one, so its stop
-    // reaches nothing else.
-    blocking(&b, move |b| b.note_diagram_as(&id, job)).await
+    // history, after taking a sensitive note's mark. `job` is the window's
+    // tag for this one, so its stop reaches nothing else.
+    blocking(&b, move |b| b.note_diagram_for(&id, board.as_deref(), job)).await
 }
 /// Turns `request` into checked board actions (connect, align, distribute, add) on
 /// `shapes` of board `id` with the local model; the window carries them out. Nothing is written to the vault.

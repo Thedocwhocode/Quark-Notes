@@ -1368,8 +1368,10 @@ impl Workspace {
     /// sections had when it was kept, and a section taken out keeps its
     /// note in the map (only its tombstone is written), so this covers
     /// every note a version can hold words of, one marked after the
-    /// version was kept included. A note deleted for good is no longer
-    /// known here and counts as not guarded.
+    /// version was kept included. A note deleted for good, or one that
+    /// cannot be read, counts as guarded (phase 20, 8b2b3): whether it was
+    /// marked can no longer be told, and a version may still hold its
+    /// words, like a letter from someone who moved away.
     pub fn manuscript_chapters_guarded(&mut self, id: &str) -> Result<bool> {
         self.ensure_kind(id, Model::KIND)?;
         let notes = self
@@ -1377,7 +1379,7 @@ impl Workspace {
             .canvas_elements_where(|k| k.starts_with("s:") && k.ends_with(":note"));
         Ok(notes.iter().any(|(_, json)| {
             serde_json::from_str::<String>(json)
-                .is_ok_and(|note| self.store.note(&note).is_ok_and(|n| n.guarded))
+                .is_ok_and(|note| self.note_guarded_or_gone(&note).unwrap_or(true))
         }))
     }
 

@@ -655,9 +655,50 @@ export function WorkspaceScreen({ onLocked }: { onLocked: (idle?: boolean) => vo
   }, [api, openId, ownerId, readOnly]);
 
   // Keep the list in step with edits (title, excerpt, order) without reloading it.
-  const onSummary = useCallback((n: NoteSummary) => {
-    setNotes((list) => withSummary(list, n));
-  }, []);
+  // The open note too, which the list may not show (one opened from the
+  // library of a folder inside this one): its editor is chosen by it, so a
+  // mark a sketch gave its board must reach it, or closing the drawer would
+  // leave the board on screen.
+  //
+  // A summary that would lift a protection the window holds (a mark, a
+  // marked folder) may be a save's answer that left Rust before a mark did
+  // and arrived after it, like a letter overtaken by a later one: its
+  // protection is not taken until a fresh read confirms it, and the newest
+  // read wins.
+  const held = useRef({ open: openNote, notes });
+  held.current = { open: openNote, notes };
+  const guardReads = useRef(new Map<string, number>());
+  const onSummary = useCallback(
+    (n: NoteSummary) => {
+      const { open, notes: list } = held.current;
+      const before = open?.id === n.id ? open : list.find((x) => x.id === n.id);
+      const lifts =
+        !!before &&
+        ((before.sensitive && !n.sensitive) || (before.guarded && !n.guarded) || before.folder_id !== n.folder_id);
+      const put = (x: NoteSummary) => {
+        setNotes((l) => withSummary(l, x));
+        setOpenNote((o) => (o?.id === x.id ? x : o));
+      };
+      if (!lifts || !before) {
+        put(n);
+        return;
+      }
+      put({ ...n, ...guardOf(before) });
+      const read = (guardReads.current.get(n.id) ?? 0) + 1;
+      guardReads.current.set(n.id, read);
+      api.noteLinkTitles([n.id]).then(
+        ([fresh]) => {
+          if (guardReads.current.get(n.id) !== read || fresh?.id !== n.id) return;
+          const guard = guardOf(fresh);
+          setNotes((l) => l.map((x) => (x.id === n.id ? { ...x, ...guard } : x)));
+          setOpenNote((o) => (o?.id === n.id ? { ...o, ...guard } : o));
+        },
+        // Unread, the protection the window held stays.
+        () => undefined,
+      );
+    },
+    [api],
+  );
 
   const title =
     place.kind === "all"
@@ -758,9 +799,12 @@ export function WorkspaceScreen({ onLocked }: { onLocked: (idle?: boolean) => vo
     const owner = reading?.owner ? known(reading.owner) : undefined;
     if (owner === null || (owner && hides(owner))) closeReader();
     // The note as it stands now, not as it was when the look opened: a mark
-    // made since, here or on another device, closes the look as well.
+    // made since, here or on another device, closes the look as well. A
+    // manuscript's look closes too: its versions hold their chapters'
+    // text, and the window cannot tell whether one was or is guarded
+    // (phase 20, 8b2b3); Rust asks for the drawer to show it again.
     const peeked = peeking ? known(peeking.id) : undefined;
-    if (peeked === null || (peeked && hides(peeked))) setPeeking(null);
+    if (peeked === null || (peeked && (hides(peeked) || peeked.kind === "manuscript"))) setPeeking(null);
   }, [gate.open, notes, openNote, reading, peeking, isGuarded, closeReader]);
 
   const editorFor = (n: NoteSummary) =>
@@ -1580,6 +1624,11 @@ interface PendingChange {
 /** `list` with the item of the same id as `changed` swapped for it, in place. */
 function replaced<T extends { id: string }>(list: T[], changed: T): T[] {
   return list.map((x) => (x.id === changed.id ? changed : x));
+}
+
+/** The fields of `n` that decide whether it is guarded. */
+function guardOf(n: NoteSummary): Pick<NoteSummary, "folder_id" | "sensitive" | "guarded"> {
+  return { folder_id: n.folder_id, sensitive: n.sensitive, guarded: n.guarded };
 }
 
 /**

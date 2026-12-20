@@ -132,7 +132,11 @@ impl Workspace {
                     crate::dashboard::dashboard_summary(&self.doc(id)?.canvas_elements()).2;
             }
             qn_store::NoteKind::Matrix => {
-                content.body = crate::matrix::matrix_summary(&self.doc(id)?.canvas_elements()).2;
+                // As the index reads it: a guarded article's cells stay out
+                // (phase 20, 8b2b3).
+                let elements = self.doc(id)?.canvas_elements();
+                content.body =
+                    crate::matrix::matrix_summary(&elements, |n| self.article_guarded(n)).2;
             }
             qn_store::NoteKind::Screening => {
                 content.body =

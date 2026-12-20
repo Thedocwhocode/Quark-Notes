@@ -3,6 +3,7 @@ import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen, within } from "shadow-dom-testing-library";
 import { findDialog } from "../test/dialog";
 import { ApiContext } from "../lib/context";
+import { SensitiveOpenContext, SensitiveUnlockContext } from "../lib/sensitive";
 import type { Api } from "../lib/api";
 import type { CanvasState, CardText } from "./wasm";
 import type { NoteSummary } from "../lib/types";
@@ -234,8 +235,12 @@ beforeEach(() => {
   } as unknown as typeof ResizeObserver;
 });
 
-async function setup() {
+/** The board in the window, with the drawer of sensitive notes `drawer`
+ * (closed unless asked) and its password check. */
+async function setup(drawerOpen = false) {
   const api = fakeApi();
+  let drawer = drawerOpen;
+  const unlock = vi.fn(async () => {});
   const onSummary = vi.fn();
   const onOpenNote = vi.fn();
   // The note's editor: its text, and a button standing for a save that
@@ -248,14 +253,18 @@ async function setup() {
   );
   const view = (remoteVersion: number, vaultVersion = 0) => (
     <ApiContext.Provider value={api as unknown as Api}>
-      <CanvasEditor
-        noteId="n1"
-        onSummary={onSummary}
-        remoteVersion={remoteVersion}
-        vaultVersion={vaultVersion}
-        onOpenNote={onOpenNote}
-        noteEditor={noteEditor}
-      />
+      <SensitiveOpenContext.Provider value={drawer}>
+        <SensitiveUnlockContext.Provider value={unlock}>
+          <CanvasEditor
+            noteId="n1"
+            onSummary={onSummary}
+            remoteVersion={remoteVersion}
+            vaultVersion={vaultVersion}
+            onOpenNote={onOpenNote}
+            noteEditor={noteEditor}
+          />
+        </SensitiveUnlockContext.Provider>
+      </SensitiveOpenContext.Provider>
     </ApiContext.Provider>
   );
   const r = render(view(0));
@@ -268,6 +277,11 @@ async function setup() {
     board,
     bump: (v: number) => r.rerender(view(v)),
     synced: (v: number) => r.rerender(view(0, v)),
+    /** Opens or closes the drawer of sensitive notes. */
+    drawerTo: (open: boolean) => {
+      drawer = open;
+      r.rerender(view(0));
+    },
   };
 }
 
@@ -570,5 +584,96 @@ describe("CanvasEditor", () => {
     openCardOf(board, OTHER);
     await waitFor(() => expect(onOpenNote).toHaveBeenCalledWith(OTHER));
     expect(screen.queryByShadowRole("dialog")).toBeNull();
+  });
+
+  /** Drops DOC on the board and opens its card: the panel beside the board. */
+  async function docPanel(board: HTMLElement) {
+    dropNote(board, DOC);
+    await waitFor(() => expect(texts[DOC]?.title).toBe("Introdução"));
+    openCardOf(board, DOC);
+    return screen.findByShadowRole("dialog", { name: "Nota Introdução ao lado do quadro" });
+  }
+
+  /** From now on the vault reads DOC as marked sensitive. */
+  function markDoc(api: ReturnType<typeof fakeApi>) {
+    api.noteLinkTitles.mockImplementation(async (ids: string[]) =>
+      vault.filter((n) => ids.includes(n.id)).map((n) => (n.id === DOC ? { ...n, excerpt: "", sensitive: true, guarded: true } : n)),
+    );
+  }
+
+  /** Waits for the panel to show the password box in place of DOC's editor. */
+  async function locked(panel: HTMLElement) {
+    expect(await within(panel).findByShadowRole("form", { name: "Abrir nota sensível" })).toBeTruthy();
+    expect(within(panel).queryByShadowText(`editor ${DOC} rw`)).toBeNull();
+  }
+
+  it("locks a card's note beside the board when the drawer closes and the note was marked since it opened", async () => {
+    const { api, board, drawerTo } = await setup(true);
+    const panel = await docPanel(board);
+    expect(within(panel).getByShadowText(`editor ${DOC} rw`)).toBeTruthy();
+    // Marked on another device while it was open: the close reads it again.
+    markDoc(api);
+    drawerTo(false);
+    await locked(panel);
+    // The drawer opens again: the note's editor comes back.
+    drawerTo(true);
+    expect(await within(panel).findByShadowText(`editor ${DOC} rw`)).toBeTruthy();
+  });
+
+  it("shows a sensitive card's note beside the board only while the drawer is open", async () => {
+    const { api, board, drawerTo } = await setup(false);
+    markDoc(api);
+    const panel = await docPanel(board);
+    await locked(panel);
+    drawerTo(true);
+    expect(await within(panel).findByShadowText(`editor ${DOC} rw`)).toBeTruthy();
+    drawerTo(false);
+    await locked(panel);
+  });
+
+  it("keeps a card's note locked after the drawer closes until a fresh read says it is open", async () => {
+    const { api, board, drawerTo } = await setup(true);
+    const panel = await docPanel(board);
+    // The read on the close fails: the note stays locked.
+    api.noteLinkTitles.mockRejectedValueOnce(new Error("vault busy"));
+    drawerTo(false);
+    await locked(panel);
+    drawerTo(true);
+    expect(await within(panel).findByShadowText(`editor ${DOC} rw`)).toBeTruthy();
+    // It reads as open, under a title from before a save: the editor comes
+    // back and the panel keeps the title it has.
+    api.noteLinkTitles.mockImplementationOnce(async (ids: string[]) =>
+      vault.filter((n) => ids.includes(n.id)).map((n) => ({ ...n, title: "Título antigo" })),
+    );
+    drawerTo(false);
+    await waitFor(() => expect(within(panel).getByShadowText(`editor ${DOC} rw`)).toBeTruthy());
+    expect(screen.getByShadowRole("dialog", { name: "Nota Introdução ao lado do quadro" })).toBeTruthy();
+  });
+
+  it("locks a card's note beside the board when a sync marks it while the drawer is closed", async () => {
+    const { api, board, synced } = await setup(false);
+    const panel = await docPanel(board);
+    expect(within(panel).getByShadowText(`editor ${DOC} rw`)).toBeTruthy();
+    // Another device marks it: the vault changed, the drawer stays closed.
+    markDoc(api);
+    synced(1);
+    await locked(panel);
+  });
+
+  it("keeps a card's note locked when an older read lands after a sync marked it", async () => {
+    const { api, board, drawerTo, synced } = await setup(true);
+    const panel = await docPanel(board);
+    // The read on the close waits; it holds the note as it was, open.
+    let answer: (notes: NoteSummary[]) => void = () => {};
+    api.noteLinkTitles.mockImplementationOnce(() => new Promise<NoteSummary[]>((done) => (answer = done)));
+    drawerTo(false);
+    await locked(panel);
+    // A sync marks it meanwhile: the newer read says so.
+    markDoc(api);
+    synced(1);
+    await locked(panel);
+    // The older read lands now: it changes nothing.
+    await act(async () => answer(vault.filter((n) => n.id === DOC)));
+    await locked(panel);
   });
 });

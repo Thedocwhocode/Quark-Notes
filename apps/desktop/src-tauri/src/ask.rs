@@ -776,13 +776,26 @@ impl Backend {
         guarded: impl FnOnce(&qn_core::Workspace) -> qn_core::Result<bool>,
         read: impl FnOnce(&mut qn_core::Workspace) -> qn_core::Result<T>,
     ) -> CmdResult<(T, GuardedRead)> {
+        self.in_vault_of(session, |ws| {
+            let moment = self.sensitive_read(guarded(ws).map_err(user_error)?)?;
+            Ok((read(ws).map_err(user_error)?, moment))
+        })
+    }
+
+    /// Runs `f` on the open vault, under its hold, only while it is still
+    /// the vault of a model's job of `session`: one locked since, even if
+    /// opened again, answers `vault_was_locked` and `f` never runs.
+    fn in_vault_of<T>(
+        &self,
+        session: u64,
+        f: impl FnOnce(&mut qn_core::Workspace) -> CmdResult<T>,
+    ) -> CmdResult<T> {
         let mut guard = self.lock_ws();
         let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
         if self.ask_state().session != session {
             return Err(Msg::new("vault_was_locked"));
         }
-        let moment = self.sensitive_read(guarded(ws).map_err(user_error)?)?;
-        Ok((read(ws).map_err(user_error)?, moment))
+        f(ws)
     }
 
     /// Note `id` read for a model's job of `session`, and whether it is
@@ -2138,13 +2151,18 @@ impl Backend {
 
 /// What the window gets back when a diagram is sketched: Mermaid text the
 /// canvas reader has already accepted, which the window puts on the board
-/// (through the drawing's own history, so Ctrl+Z takes it back). Nothing is
-/// written to the vault here.
+/// (through the drawing's own history, so Ctrl+Z takes it back). The
+/// sketch itself is not written to the vault here; only the board's mark.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct DiagramOutcome {
     pub mermaid: String,
     /// The model read only the start of a long note.
     pub cut: bool,
+    /// The board the sketch goes to, as it stands after taking the note's
+    /// mark (phase 20, 8b2b3): the window guards it from this answer, not
+    /// from a later save of the shapes that may fail. None when no board
+    /// was named.
+    pub board: Option<NoteSummary>,
 }
 
 impl Backend {
@@ -2163,17 +2181,32 @@ impl Backend {
         id: &str,
         tag: Option<u64>,
     ) -> CmdResult<DiagramOutcome> {
+        self.note_diagram_for(id, None, tag)
+    }
+
+    /// [`Backend::note_diagram_as`] for the sketch the window puts on
+    /// drawing `board`: a sketch of a sensitive note is that note's
+    /// content, so the board takes its mark before the sketch is handed
+    /// over (phase 20, 8b2b3), as a translation does. A board already
+    /// guarded alike keeps its own guard.
+    pub fn note_diagram_for(
+        self: &Arc<Self>,
+        id: &str,
+        board: Option<&str>,
+        tag: Option<u64>,
+    ) -> CmdResult<DiagramOutcome> {
         let (cancelled, session) = self.admit_job(Job::Drawing, tag)?;
-        let result = self.diagram_in(id, &cancelled, session);
+        let result = self.diagram_in(id, board, &cancelled, session);
         drop(self.release_job());
         result
     }
 
-    /// The body of [`Backend::note_diagram_as`]: the model sketches a text note as Mermaid
-    /// that the canvas reader accepts. Nothing is written.
+    /// The body of [`Backend::note_diagram_for`]: the model sketches a text note as Mermaid
+    /// that the canvas reader accepts. Only `board`'s mark is written.
     fn diagram_in(
         self: &Arc<Self>,
         id: &str,
+        board: Option<&str>,
         cancelled: &AtomicBool,
         session: u64,
     ) -> CmdResult<DiagramOutcome> {
@@ -2201,10 +2234,56 @@ impl Backend {
         // one, even if they opened again: its sketch is the note's content
         // (phase 20, 8b2). Guarded as read or as marked since.
         self.sensitive_still_for(sensitive, [id])?;
-        match drawing.map_err(ask_error)? {
-            qn_ask::diagram::Drawing::Done { mermaid, cut } => Ok(DiagramOutcome { mermaid, cut }),
-            qn_ask::diagram::Drawing::Failed { .. } => Err(Msg::new("diagram_failed")),
+        let (mermaid, cut) = match drawing.map_err(ask_error)? {
+            qn_ask::diagram::Drawing::Done { mermaid, cut } => (mermaid, cut),
+            qn_ask::diagram::Drawing::Failed { .. } => return Err(Msg::new("diagram_failed")),
+        };
+        let board = match board {
+            Some(board) => {
+                Some(self.board_takes_mark(id, &note.note, board, sensitive, cancelled, session)?)
+            }
+            None => None,
+        };
+        Ok(DiagramOutcome {
+            mermaid,
+            cut,
+            board,
+        })
+    }
+
+    /// Gives drawing `board` the mark of note `source`, read as `note`
+    /// when its sketch was made (`read`), before the sketch goes to the
+    /// board; hands back the board as it then stands. Done under the
+    /// vault's hold and the drawer's, so a drawer that closed since keeps
+    /// the sketch back and the board unmarked (`sensitive_locked`), and a
+    /// vault locked or a stop pressed since writes nothing (the point of
+    /// no return is taken under the same hold).
+    fn board_takes_mark(
+        &self,
+        source: &str,
+        note: &NoteSummary,
+        board: &str,
+        read: GuardedRead,
+        cancelled: &AtomicBool,
+        session: u64,
+    ) -> CmdResult<NoteSummary> {
+        if board == source {
+            return Err(Msg::new("diagram_only_text"));
         }
+        let marked = self.in_vault_of(session, |ws| {
+            self.point_of_no_return(cancelled, session)?;
+            self.sensitive_commit_for(ws, source, read, |ws| {
+                // As read, and as marked since: one read guarded stays
+                // guarded even if its mark came off while the model worked.
+                ws.mark_like(source, board)
+                    .and_then(|()| ws.keep_mark(board, source, note.sensitive, read.guarded))
+                    .and_then(|()| ws.note_info(board))
+                    .map_err(user_error)
+            })
+        })?;
+        // A mark is a change other devices hear of.
+        self.poke();
+        Ok(marked)
     }
 }
 

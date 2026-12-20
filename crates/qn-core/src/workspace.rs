@@ -143,6 +143,13 @@ pub struct Workspace {
     /// them, even one with nothing new to store (the same cell typed
     /// again), so a stored answer is never left out of the search.
     pub(crate) summaries_owed: HashSet<String>,
+    /// Matrices whose search text could not be remade after a mark changed
+    /// (phase 20, 8b2b3): their old text may hold a guarded article's
+    /// cells, so every search and question passes them over, even when
+    /// taking that text out of the store failed too, until a summary of
+    /// theirs is made again. Kept in memory only: the next open checks
+    /// the matrices again before any search (`matrices_follow_guards`).
+    pub(crate) search_withheld: HashSet<String>,
     /// Makes the next reading of the manifest from the store fail.
     #[cfg(test)]
     pub(crate) fail_manifest_reload: bool,
@@ -167,6 +174,9 @@ pub struct Workspace {
     /// goes with, when the two are written together), until turned off.
     #[cfg(test)]
     pub(crate) fail_owed_writes: bool,
+    /// Makes the next taking of a note's text out of the search fail.
+    #[cfg(test)]
+    pub(crate) fail_unindex: bool,
     /// Makes the next read of a memory forgotten on another device fail.
     #[cfg(test)]
     pub(crate) fail_fact_read: bool,
@@ -393,6 +403,7 @@ impl Workspace {
             manifest,
             manifest_stale: false,
             summaries_owed: HashSet::new(),
+            search_withheld: HashSet::new(),
             #[cfg(test)]
             fail_manifest_reload: false,
             #[cfg(test)]
@@ -407,6 +418,8 @@ impl Workspace {
             fail_summarize_of: None,
             #[cfg(test)]
             fail_owed_writes: false,
+            #[cfg(test)]
+            fail_unindex: false,
             #[cfg(test)]
             fail_fact_read: false,
             #[cfg(test)]
@@ -462,6 +475,10 @@ impl Workspace {
         // not only when the manifest next changes.
         ws.retype_from_manifest()?;
         ws.marks_from_manifest()?;
+        // A matrix indexed by an older version, or before a mark copied
+        // from the manifest just above, stops being found by a guarded
+        // article's cells (phase 20, 8b2b3).
+        ws.matrices_follow_guards();
         ws.drop_unlisted_memories();
         // A scrub owed from last time (one that failed or was cut short),
         // one the stored history needs (it held a scrubbed and a whole copy
@@ -732,6 +749,11 @@ impl Workspace {
                 None => self.store.delete_folder(&f.id),
             };
             return Err(e);
+        }
+        // A mark set or taken off, or a folder moved, guards or opens the
+        // notes inside: the matrices citing them follow (phase 20, 8b2b3).
+        if before.is_some_and(|b| b.sensitive != f.sensitive || b.parent_id != f.parent_id) {
+            self.matrices_follow_guards();
         }
         Ok(())
     }
@@ -1171,14 +1193,16 @@ impl Workspace {
         // read works out. The change is made either way, so a read that
         // fails hands back the row as written, counted as guarded when it
         // may be (a mark, or any folder), so its excerpt stays out.
-        Ok(self
-            .store
-            .note(id)
-            .unwrap_or_else(|_| {
-                row.guarded |= row.sensitive || row.folder_id.is_some();
-                row
-            })
-            .into())
+        let after = self.store.note(id).unwrap_or_else(|_| {
+            row.guarded |= row.sensitive || row.folder_id.is_some();
+            row
+        });
+        // A guard that came or went changes what a matrix citing the note
+        // may be found by (phase 20, 8b2b3).
+        if after.guarded != before.guarded {
+            self.matrices_follow_guards();
+        }
+        Ok(after.into())
     }
 
     /// Deletes a note for good. Only notes already in the trash.
@@ -1281,6 +1305,9 @@ impl Workspace {
         // The note is gone either way; a conversation that cannot be
         // rewritten now keeps the debt for the next try.
         self.settle_chat_forgets_or_say();
+        // A gone article counts as guarded: a matrix that cites it stops
+        // being found by its cells (phase 20, 8b2b3).
+        self.matrices_follow_guards();
         Ok(())
     }
 
@@ -1293,7 +1320,7 @@ impl Workspace {
     /// says before the 50 are taken (phase 20, 8b2).
     pub fn search_scoped(&self, query: &str, guarded: Guarded) -> Result<Vec<SearchHit>> {
         let mut out = Vec::new();
-        for (id, snippet) in self.store.search_scoped(query, 50, guarded)? {
+        for (id, snippet) in self.words_found(query, guarded)? {
             if let Ok(row) = self.store.note(&id) {
                 out.push(SearchHit {
                     note: row.into(),
@@ -1308,14 +1335,32 @@ impl Workspace {
         Ok(out)
     }
 
+    /// The word search's 50 best (id, snippet) for `query`, the matrices
+    /// held out of the search ([`Workspace::search_withheld`]) left out:
+    /// not even their title finds them, since their old text may hold
+    /// what the title would be found beside.
+    pub(crate) fn words_found(
+        &self,
+        query: &str,
+        guarded: Guarded,
+    ) -> Result<Vec<(String, String)>> {
+        let mut words = self.store.search_scoped(query, 50, guarded)?;
+        words.retain(|(id, _)| !self.search_withheld.contains(id));
+        Ok(words)
+    }
+
     /// The notes a search by meaning must pass over for `guarded`: none
     /// when the guarded notes are searched, every guarded note otherwise,
-    /// since a vector tells nothing of a title (phase 20, 8b2).
+    /// since a vector tells nothing of a title (phase 20, 8b2). The
+    /// matrices held out of the search ([`Workspace::search_withheld`])
+    /// are passed over always.
     pub(crate) fn passed_over(&self, guarded: Guarded) -> Result<HashSet<String>> {
-        Ok(match guarded {
+        let mut out = match guarded {
             Guarded::Searched => HashSet::new(),
             Guarded::ByTitle | Guarded::Left => self.store.guarded_note_ids()?,
-        })
+        };
+        out.extend(self.search_withheld.iter().cloned());
+        Ok(out)
     }
 
     /// Whether this device may change the note: false for a note shared
@@ -1505,10 +1550,17 @@ impl Workspace {
     /// put its note on the stored list together with the change (see
     /// `store_change_kept`), so a failed write here at worst leaves a
     /// settled title on the list, made once more at the next open.
-    fn mark_owed(&mut self, id: &str, owed: bool) {
+    pub(crate) fn mark_owed(&mut self, id: &str, owed: bool) {
         let changed = if owed {
             self.summaries_owed.insert(id.to_owned())
         } else {
+            // Its search text was just made again from what it may show.
+            // Its vectors were left out of memory while it was held out:
+            // read again at the next search, since the store may hold
+            // ones that fit its text again (nothing new to read then).
+            if self.search_withheld.remove(id) {
+                self.vectors = None;
+            }
             self.summaries_owed.remove(id)
         };
         #[cfg(test)]
@@ -1769,7 +1821,9 @@ impl Workspace {
             NoteKind::Table => crate::table::table_summary(&doc.canvas_elements()),
             NoteKind::Mindmap => crate::mindmap::mindmap_summary(&doc.canvas_elements()),
             NoteKind::Dashboard => crate::dashboard::dashboard_summary(&doc.canvas_elements()),
-            NoteKind::Matrix => crate::matrix::matrix_summary(&doc.canvas_elements()),
+            NoteKind::Matrix => {
+                crate::matrix::matrix_summary(&doc.canvas_elements(), |n| self.article_guarded(n))
+            }
             NoteKind::Screening => crate::screening::screening_summary(&doc.canvas_elements()),
             NoteKind::Manuscript => crate::manuscript::manuscript_summary(
                 &doc.canvas_elements_where(crate::manuscript::wanted),
@@ -2266,6 +2320,9 @@ impl Workspace {
         // Also what an earlier rewrite left owed, not only what this
         // projection erased: with nothing owed it is one read.
         self.settle_chat_forgets_or_say();
+        // Marks, folders and erased notes from another device change what
+        // a matrix may be found by (phase 20, 8b2b3).
+        self.matrices_follow_guards();
         Ok(erased)
     }
 

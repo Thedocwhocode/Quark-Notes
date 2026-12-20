@@ -55,6 +55,16 @@ pub fn backend(dir: &std::path::Path) -> Arc<Backend> {
     b
 }
 
+/// A text note holding `text`, marked sensitive when `marked`: its id.
+pub fn text_note(b: &Backend, text: &str, marked: bool) -> String {
+    let n = b.create_note(None, "doc").unwrap();
+    b.set_note_text(&n.id, text).unwrap();
+    if marked {
+        b.note_sensitive_set(&n.id, true).unwrap();
+    }
+    n.id
+}
+
 /// A new, empty board in the vault of `b`: the note "Organizar" arranges.
 pub fn board(b: &Backend) -> String {
     b.create_note(None, "canvas").unwrap().id

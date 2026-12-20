@@ -112,9 +112,11 @@ impl Workspace {
     }
 
     /// Whether every marked folder that guards note `source` now guards
-    /// `copy` too, at any depth. A source that is gone, or a folder that
-    /// cannot be found on either path, answers no: when in doubt the copy
-    /// takes a mark of its own.
+    /// `copy` too, at any depth. A source that is gone, one no marked
+    /// folder guards any more (its folder's mark came off while a model
+    /// read it, so the guard it was read with is in no folder now), or a
+    /// folder that cannot be found on either path, answers no: when in
+    /// doubt the copy takes a mark of its own.
     fn guarded_alike(&self, source: &str, copy: &qn_store::NoteRow) -> Result<bool> {
         let source = match self.store.note(source) {
             Ok(row) => row,
@@ -148,7 +150,9 @@ impl Workspace {
                 marks(source.folder_id.as_deref()),
                 marks(copy.folder_id.as_deref()),
             ) {
-                (Some(theirs), Some(ours)) => theirs.iter().all(|f| ours.contains(f)),
+                (Some(theirs), Some(ours)) => {
+                    !theirs.is_empty() && theirs.iter().all(|f| ours.contains(f))
+                }
                 _ => false,
             },
         )
@@ -682,6 +686,31 @@ mod tests {
         w.purge_note(&gone.id).unwrap();
         w.keep_mark(&left.id, &gone.id, false, true).unwrap();
         assert!(w.store.note(&left.id).unwrap().sensitive);
+    }
+
+    /// A source read as guarded by its folder, whose folder's mark came off
+    /// while a model read it, gives a copy guarded by an unrelated marked
+    /// folder a mark of its own: the copy's folder shares no guard with the
+    /// source, so taking its mark off must not open the copy.
+    #[test]
+    fn a_copy_guarded_elsewhere_keeps_the_guard_its_source_was_read_with() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let f = w.create_folder("Pacientes", None).unwrap();
+        let g = w.create_folder("Quadros", None).unwrap();
+        w.set_folder_sensitive(&f.id, true).unwrap();
+        w.set_folder_sensitive(&g.id, true).unwrap();
+        let source = w.create_note(Some(&f.id), NoteKind::Doc).unwrap();
+        let copy = w.create_note(Some(&g.id), NoteKind::Doc).unwrap();
+        // Read guarded; F's mark comes off before the copy is marked.
+        w.set_folder_sensitive(&f.id, false).unwrap();
+        w.keep_mark(&copy.id, &source.id, false, true).unwrap();
+        assert!(
+            w.store.note(&copy.id).unwrap().sensitive,
+            "the copy leans on G alone"
+        );
+        w.set_folder_sensitive(&g.id, false).unwrap();
+        assert!(w.note_guarded(&copy.id).unwrap());
     }
 
     #[test]

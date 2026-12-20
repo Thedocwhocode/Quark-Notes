@@ -712,16 +712,101 @@ impl Model {
 
 /// A matrix's title, excerpt and search text, for the note list and the
 /// search index: the title (or, untitled, the first variable's name), the
-/// variable names as the excerpt, and every cell's text and excerpt.
-pub(crate) fn matrix_summary(elements: &[(String, String)]) -> (String, String, String) {
+/// variable names as the excerpt, and every cell's text and excerpt but
+/// those of a row whose article `guarded` names (phase 20, 8b2b3): those
+/// cells quote a sensitive article, so a search never finds the matrix by
+/// them nor shows them in a passage, whatever the drawer, as a binder's
+/// index leaves out the pages kept face down.
+pub(crate) fn matrix_summary(
+    elements: &[(String, String)],
+    guarded: impl Fn(&str) -> bool,
+) -> (String, String, String) {
     let view = Model::read(elements).view(|_| MatrixArticle::default());
     let names: Vec<&str> = view.columns.iter().map(|c| c.name.as_str()).collect();
     let (title, excerpt, mut index) = grid_heading(&view.title, &names);
-    for cell in view.rows.iter().flat_map(|r| r.cells.values()) {
+    for cell in view
+        .rows
+        .iter()
+        .filter(|r| !guarded(&r.note))
+        .flat_map(|r| r.cells.values())
+    {
         index.add(&cell.text);
         index.add(&cell.quote);
     }
     (title, excerpt, index.finish())
+}
+
+impl Workspace {
+    /// Whether article note `note` counts as guarded for a matrix's search
+    /// text: marked, in a marked folder, gone from this device (whether it
+    /// was cannot be read any more) or not readable at all, since in doubt
+    /// the cells stay out.
+    pub(crate) fn article_guarded(&self, note: &str) -> bool {
+        self.note_guarded_or_gone(note).unwrap_or(true)
+    }
+
+    /// Remakes the search text of every matrix whose stored one no longer
+    /// fits the marks (phase 20, 8b2b3). A matrix leaves out the cells of
+    /// a guarded article ([`matrix_summary`]), so a mark set or taken off,
+    /// a note moved into or out of a marked folder, an article erased, or
+    /// any of these arriving from another device changes what the matrices
+    /// may be found by. Called after each of those; a matrix whose text
+    /// already fits is left alone. The change that called it is kept
+    /// either way; a matrix that cannot be remade now leaves the search
+    /// whole (its words, passages and vectors), so its old text is never
+    /// found meanwhile, and stays owed, remade at its next save or when
+    /// the vault next opens.
+    pub(crate) fn matrices_follow_guards(&mut self) {
+        let Ok(ids) = self.store.note_ids_of_kind(NoteKind::Matrix) else {
+            return;
+        };
+        for id in ids {
+            // One held out of the search is remade even when its stored
+            // text fits again (the mark taken off): only a remade summary
+            // lets it back in.
+            if !self.search_withheld.contains(&id) && matches!(self.matrix_text_fits(&id), Ok(true))
+            {
+                continue;
+            }
+            let made = self.summarize(&id, false);
+            if made.is_err() {
+                // A failed load must not be cached as if it were the note.
+                self.docs.remove(&id);
+                // Its old text may hold a guarded article's cells: out of
+                // the search until it is remade, like a binder taken off
+                // the shelf until its index is redone. Held out in memory
+                // first, so a failed removal from the store still leaves
+                // it unfound; the removal keeps it out after a restart
+                // too, and is tried again then if it failed.
+                self.search_withheld.insert(id.clone());
+                let _ = self.unindex_matrix(&id);
+                self.forget_vectors(&id);
+            }
+            self.mark_owed(&id, made.is_err());
+        }
+    }
+
+    /// Takes matrix `id`'s text, passages and vectors out of the store's
+    /// search.
+    fn unindex_matrix(&mut self, id: &str) -> Result<()> {
+        #[cfg(test)]
+        if std::mem::take(&mut self.fail_unindex) {
+            return Err(CoreError::Invalid("test: unindex".into()));
+        }
+        Ok(self.store.unindex(id)?)
+    }
+
+    /// Whether matrix `id`'s stored search text is the one its cells and
+    /// the marks give now.
+    fn matrix_text_fits(&mut self, id: &str) -> Result<bool> {
+        self.doc(id)?;
+        let Some(doc) = self.docs.get(id) else {
+            return Ok(false);
+        };
+        let parts = self.index_parts(NoteKind::Matrix, doc);
+        let hash = qn_semantic::chunk::text_hash(&parts.title, &parts.body);
+        Ok(self.store.has_text_hash(id, &hash)?)
+    }
 }
 
 impl KeyedNote for Model {
@@ -1438,5 +1523,244 @@ mod tests {
         assert!(serde_json::from_str::<MatrixOp>(sent).is_err());
         let cell = r#"{"op":"setCell","row":"a","col":"pop","text":"mine"}"#;
         assert!(serde_json::from_str::<MatrixOp>(cell).is_ok());
+    }
+
+    /// Whether matrix `id` is found by "incluídos", a word only the
+    /// reading's excerpt in row "a" holds.
+    fn found_by_its_cell(w: &Workspace, id: &str) -> bool {
+        w.search("incluídos")
+            .unwrap()
+            .iter()
+            .any(|h| h.note.id == id)
+    }
+
+    /// A mark that reached the store without the matrices being remade
+    /// (a vault an older version indexed, or a crash in between) is caught
+    /// when the vault next opens (phase 20, 8b2b3).
+    #[test]
+    fn the_next_open_takes_a_guarded_articles_cells_out_of_the_search() {
+        let (d, mut w, id) = vault_with_a_matrix();
+        w.matrix_apply(&id, &[sample_reading()]).unwrap();
+        assert!(found_by_its_cell(&w, &id));
+        let article = w.matrix_read(&id).unwrap().rows[0].note.clone();
+        let mut row = w.store.note(&article).unwrap();
+        row.sensitive = true;
+        w.store.put_note(&row).unwrap();
+        assert!(found_by_its_cell(&w, &id), "nothing remade the matrix yet");
+        drop(w);
+        let w = Workspace::unlock(d.path(), "senha-de-teste-longa").unwrap();
+        assert!(!found_by_its_cell(&w, &id));
+    }
+
+    /// A mark that came from another device, in the manifest, takes the
+    /// cells out as one made here does; its removal brings them back.
+    #[test]
+    fn a_mark_from_another_device_takes_the_cells_out_of_the_search() {
+        let (_d, mut w, id) = vault_with_a_matrix();
+        w.matrix_apply(&id, &[sample_reading()]).unwrap();
+        let article = w.matrix_read(&id).unwrap().rows[0].note.clone();
+        let mark = |w: &mut Workspace, on: bool| {
+            let mut n = w.manifest_note(&article).unwrap();
+            n.sensitive = on;
+            w.write_manifest(|_, m| m.put_note(&n)).unwrap();
+            w.project_manifest().unwrap();
+        };
+        mark(&mut w, true);
+        assert!(w.note_guarded(&article).unwrap());
+        assert!(!found_by_its_cell(&w, &id));
+        mark(&mut w, false);
+        assert!(found_by_its_cell(&w, &id));
+    }
+
+    /// A matrix that cannot be remade when its article is marked leaves
+    /// the search until it is: its old text holds the article's cells.
+    #[test]
+    fn a_matrix_not_remade_after_a_mark_leaves_the_search_until_it_is() {
+        let (d, mut w, id) = vault_with_a_matrix();
+        w.matrix_apply(&id, &[sample_reading()]).unwrap();
+        let article = w.matrix_read(&id).unwrap().rows[0].note.clone();
+        w.fail_summarize_of = Some(id.clone());
+        w.set_note_sensitive(&article, true).unwrap();
+        assert_eq!(w.fail_summarize_of, None, "the matrix was tried");
+        assert!(w.summaries_owed.contains(&id));
+        assert!(!found_by_its_cell(&w, &id));
+        let by_title = |w: &Workspace| w.search("Revisão").unwrap().iter().any(|h| h.note.id == id);
+        assert!(!by_title(&w), "the old text stayed in the search");
+        // Remade at the next open: found again by what it may show.
+        drop(w);
+        let w = Workspace::unlock(d.path(), "senha-de-teste-longa").unwrap();
+        assert!(by_title(&w));
+        assert!(!found_by_its_cell(&w, &id));
+    }
+
+    /// The same when taking its old text out of the store fails too: held
+    /// out of every search and question until it is remade.
+    #[test]
+    fn a_matrix_whose_old_text_stays_in_the_store_is_still_not_found() {
+        let (d, mut w, id) = vault_with_a_matrix();
+        w.matrix_apply(&id, &[sample_reading()]).unwrap();
+        let article = w.matrix_read(&id).unwrap().rows[0].note.clone();
+        let asked = |w: &mut Workspace| {
+            w.ask_passages("incluídos", None, crate::Guarded::Searched)
+                .unwrap()
+                .iter()
+                .any(|p| p.note_id == id)
+        };
+        // By meaning too: its passages are read into vectors, not loaded
+        // into memory yet, so only the store holds them. A text note with
+        // the same words has it among its link suggestions.
+        let model = qn_semantic::HashEmbedder::ID;
+        let embedder = qn_semantic::HashEmbedder::default();
+        let twin = twin_of(&mut w);
+        index_all(&mut w);
+        let query = qn_semantic::Embedder::embed_query(&embedder, "incluídos").unwrap();
+        let by_meaning = |w: &mut Workspace| {
+            let qv = crate::QueryVector {
+                model,
+                vector: &query,
+                window: qn_semantic::Embedder::score_window(&embedder),
+                images: None,
+            };
+            let passages = w
+                .ask_passages("incluídos", Some(qv), crate::Guarded::Searched)
+                .unwrap();
+            let hits = w
+                .search_hybrid("incluídos", Some(qv), crate::Guarded::Searched)
+                .unwrap();
+            passages.iter().any(|p| p.note_id == id) || hits.iter().any(|h| h.note.id == id)
+        };
+        let suggested = |w: &mut Workspace| suggested_beside(w, &twin, &id);
+        assert!(found_by_its_cell(&w, &id));
+        assert!(asked(&mut w));
+        assert!(by_meaning(&mut w));
+        assert!(suggested(&mut w));
+        w.vectors = None;
+        w.fail_summarize_of = Some(id.clone());
+        w.fail_unindex = true;
+        w.set_note_sensitive(&article, true).unwrap();
+        assert!(!w.fail_unindex, "taking the text out was tried");
+        let in_store = w.store.search("incluídos", 50).unwrap();
+        assert!(
+            in_store.iter().any(|(n, _)| *n == id),
+            "the old text is still in the store"
+        );
+        assert!(!found_by_its_cell(&w, &id));
+        assert!(!asked(&mut w));
+        assert!(!by_meaning(&mut w));
+        assert!(!suggested(&mut w));
+        let by_title = |w: &Workspace| w.search("Revisão").unwrap().iter().any(|h| h.note.id == id);
+        assert!(!by_title(&w), "found by its title beside its old text");
+        // Remade at its next save: found again by what it may show.
+        w.matrix_apply(&id, &[sample_reading()]).unwrap();
+        assert!(w.search_withheld.is_empty());
+        assert!(by_title(&w));
+        assert!(!found_by_its_cell(&w, &id));
+        assert!(!asked(&mut w));
+        // And at the next open, when it could not be remade before.
+        w.fail_summarize_of = Some(id.clone());
+        w.fail_unindex = true;
+        w.set_note_sensitive(&article, false).unwrap();
+        assert!(!w.fail_unindex, "taking the text out was tried");
+        drop(w);
+        let w = Workspace::unlock(d.path(), "senha-de-teste-longa").unwrap();
+        assert!(by_title(&w));
+        assert!(
+            found_by_its_cell(&w, &id),
+            "an article no longer marked shows again"
+        );
+        assert!(w.search_withheld.is_empty());
+    }
+
+    /// A text note with the matrix's words, which has the matrix among
+    /// its link suggestions once both are read by meaning.
+    fn twin_of(w: &mut Workspace) -> String {
+        let twin = w.create_note(None, NoteKind::Doc).unwrap().id;
+        w.set_note_text(&twin, "Revisão\nforam incluídos 84 adultos")
+            .unwrap();
+        twin
+    }
+
+    /// The vectors of `job` made by the hashing stand-in.
+    fn vectors_for(job: &crate::SemanticJob) -> Vec<Vec<f32>> {
+        let embedder = qn_semantic::HashEmbedder::default();
+        qn_semantic::Embedder::embed_passages(&embedder, &job.chunks).unwrap()
+    }
+
+    /// Reads every note waiting to be read by meaning, with the stand-in.
+    fn index_all(w: &mut Workspace) {
+        let model = qn_semantic::HashEmbedder::ID;
+        for job in w.semantic_jobs(model, 8).unwrap() {
+            w.semantic_save(model, &job, vectors_for(&job)).unwrap();
+        }
+    }
+
+    /// Whether matrix `id` is among `twin`'s link suggestions.
+    fn suggested_beside(w: &mut Workspace, twin: &str, id: &str) -> bool {
+        let model = qn_semantic::HashEmbedder::ID;
+        let floor = qn_semantic::Embedder::related_floor(&qn_semantic::HashEmbedder::default());
+        let related = w.related_notes(twin, model, floor).unwrap();
+        related.notes.iter().any(|r| r.note.id == id)
+    }
+
+    /// A matrix held out of the search comes back when its mark is taken
+    /// off, though its stored text fits again (nothing to remake by the
+    /// text alone), with its vectors read again; vectors of its old text
+    /// that arrive while it is held out are thrown away.
+    #[test]
+    fn a_held_out_matrix_comes_back_whole_and_takes_no_late_vectors() {
+        let (_d, mut w, id) = vault_with_a_matrix();
+        w.matrix_apply(&id, &[sample_reading()]).unwrap();
+        let article = w.matrix_read(&id).unwrap().rows[0].note.clone();
+        let twin = twin_of(&mut w);
+        index_all(&mut w);
+        assert!(
+            suggested_beside(&mut w, &twin, &id),
+            "the vectors are in memory"
+        );
+        let hold_out = |w: &mut Workspace, marked: bool| {
+            w.fail_summarize_of = Some(id.clone());
+            w.fail_unindex = true;
+            w.set_note_sensitive(&article, marked).unwrap();
+            assert!(w.search_withheld.contains(&id));
+        };
+        hold_out(&mut w, true);
+        assert!(!suggested_beside(&mut w, &twin, &id));
+        // Unmarked: its old text fits again, but it is remade to come back.
+        w.set_note_sensitive(&article, false).unwrap();
+        assert!(w.search_withheld.is_empty());
+        assert!(w.search("Revisão").unwrap().iter().any(|h| h.note.id == id));
+        assert!(found_by_its_cell(&w, &id));
+        assert!(
+            suggested_beside(&mut w, &twin, &id),
+            "its vectors are read again"
+        );
+
+        // A new cell to read; the job is taken, then the matrix is held out
+        // before its vectors arrive.
+        w.matrix_apply(
+            &id,
+            &[
+                col("out", "Outcome", Some("pop")),
+                reading("a", "out", "glicemia", 3, "foram incluídos e medidos"),
+            ],
+        )
+        .unwrap();
+        let model = qn_semantic::HashEmbedder::ID;
+        let jobs = w.semantic_jobs(model, 8).unwrap();
+        let job = jobs
+            .iter()
+            .find(|j| j.note_id == id)
+            .expect("the matrix waits to be read");
+        hold_out(&mut w, true);
+        assert!(
+            w.semantic_jobs(model, 8)
+                .unwrap()
+                .iter()
+                .all(|j| j.note_id != id),
+            "not offered while held out"
+        );
+        assert!(!w.semantic_save(model, job, vectors_for(job)).unwrap());
+        assert!(!suggested_beside(&mut w, &twin, &id));
+        assert!(!w.store.semantic_current(&id, model).unwrap(), "nor stored");
     }
 }
