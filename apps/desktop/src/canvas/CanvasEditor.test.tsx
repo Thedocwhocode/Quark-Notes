@@ -659,4 +659,21 @@ describe("CanvasEditor", () => {
     synced(1);
     await locked(panel);
   });
+
+  it("keeps a card's note locked when an older read lands after a sync marked it", async () => {
+    const { api, board, drawerTo, synced } = await setup(true);
+    const panel = await docPanel(board);
+    // The read on the close waits; it holds the note as it was, open.
+    let answer: (notes: NoteSummary[]) => void = () => {};
+    api.noteLinkTitles.mockImplementationOnce(() => new Promise<NoteSummary[]>((done) => (answer = done)));
+    drawerTo(false);
+    await locked(panel);
+    // A sync marks it meanwhile: the newer read says so.
+    markDoc(api);
+    synced(1);
+    await locked(panel);
+    // The older read lands now: it changes nothing.
+    await act(async () => answer(vault.filter((n) => n.id === DOC)));
+    await locked(panel);
+  });
 });

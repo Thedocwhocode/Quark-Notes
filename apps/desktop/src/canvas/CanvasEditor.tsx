@@ -142,10 +142,16 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, vaultVersio
   // fresh read says it is open, even if that read fails, since a mark may
   // have come after the panel opened.
   const [doubted, setDoubted] = useState<string | null>(null);
+  // Each read of the guard counts: one that a newer read overtook (a sync
+  // after the drawer closed) changes nothing when it lands, so an older
+  // "open" never lifts a newer doubt.
+  const guardReads = useRef(0);
   // Takes from a fresh read of the open card's note `open` only its guard,
   // never its title or words (a save from the panel that landed meanwhile
-  // keeps them), and lifts the doubt when it reads as open.
-  const takeGuard = useCallback((open: string, fresh: NoteSummary) => {
+  // keeps them), and lifts the doubt when it reads as open; only when it is
+  // the newest read (`read`).
+  const takeGuard = useCallback((open: string, fresh: NoteSummary, read: number) => {
+    if (read !== guardReads.current) return;
     setPanel((p) =>
       p && p.note.id === open
         ? { ...p, note: { ...p.note, folder_id: fresh.folder_id, sensitive: fresh.sensitive, guarded: fresh.guarded } }
@@ -353,12 +359,13 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, vaultVersio
     // With the drawer closed, the change may have marked it (phase 20,
     // 8b2b3): locked until the read says otherwise.
     if (!drawerNow.current) setDoubted(open);
+    const guardRead = ++guardReads.current;
     let live = true;
     cache.read([open]).then(
       (read) => {
         const note = read.get(open);
         if (!live) return;
-        if (note && !note.trashed) return takeGuard(open, note);
+        if (note && !note.trashed) return takeGuard(open, note, guardRead);
         setPanel((p) => (p && p.note.id === open ? null : p));
         setNotice(t("canvas:card_panel_gone"));
       },
@@ -461,11 +468,12 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, vaultVersio
     const open = panelRef.current?.note.id;
     if (!shut || !open) return;
     setDoubted(open);
+    const guardRead = ++guardReads.current;
     api
       .noteLinkTitles([open])
       .then((found) => {
         const fresh = found.find((n) => n.id === open);
-        if (fresh) takeGuard(open, fresh);
+        if (fresh) takeGuard(open, fresh, guardRead);
       })
       // A failed read leaves it locked: the doubt stands.
       .catch(() => {});
