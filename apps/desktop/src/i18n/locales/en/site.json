@@ -16,5 +16,9 @@
   "index_title": "Pages",
   "home": "Home",
   "refused_block_one": "A change in a chosen note was not saved. Open the note, check it and close the notice about it before exporting.",
-  "refused_block_other": "Changes in {{count}} chosen notes were not saved. Open the notes, check them and close the notices about them before exporting."
+  "refused_block_other": "Changes in {{count}} chosen notes were not saved. Open the notes, check them and close the notices about them before exporting.",
+  "sensitive_hint_one": "One note in this folder is sensitive: it stays out of the site unless you include it after exporting.",
+  "sensitive_hint_other": "{{count}} notes in this folder are sensitive: they stay out of the site unless you include them after exporting.",
+  "left_out_guarded_one": "One sensitive note was left out of the site.",
+  "left_out_guarded_other": "{{count}} sensitive notes were left out of the site."
 }

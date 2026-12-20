@@ -9,6 +9,23 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.10.23] - 2026-12-20
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **O site exportado deixa as notas sensíveis de fora.** Em "Exportar como site", o app avisa antes quantas notas da pasta são sensíveis. Na exportação, elas não viram páginas, e um link para elas vira "uma nota não publicada", como o link para qualquer nota não escolhida, então nem o texto nem o título delas chegam ao site. Depois, o app diz quantas ficaram de fora e oferece "Incluir mesmo assim", que pede a senha ali mesmo se a gaveta estiver fechada e salva um site novo com elas. Se todas as notas escolhidas são sensíveis, nenhum site é salvo até você incluí-las. É como montar um jornal mural com cartas de um diário: as cartas lacradas ficam na gaveta, a não ser que você mesmo as entregue.
+
+Ainda não: quadros, tarefas tiradas de uma nota sensível e o compartilhamento (próxima versão), e o texto de busca do que foi copiado antes da marca.
+
+### Adicionado
+
+- `qn-core/src/site.rs`: `site_sources(ids, unpublished, untitled, guarded)` devolve `SiteSources { pages, left_out }`: sem `guarded`, o texto de uma nota protegida não é lido, ela não vira página e entra em `left_out` (pela ordem pedida); o link para ela vira `unpublished`, como o de qualquer nota não escolhida.
+- `apps/desktop/src-tauri/src/site.rs`: `site_pages(…, guarded)` devolve `SitePages { pages, leftOut }`; `sensitive.rs`: `export_asked(guarded, f)`, a gaveta das exportações de várias notas. O comando `site_pages` recebe `guarded: Option<bool>`.
+- Janela: `SiteDialog` diz quantas notas da pasta são sensíveis, mostra `GuardedLeftOut` com "Incluir mesmo assim" e não salva site quando só notas sensíveis foram escolhidas. Chaves novas nas quatro línguas: `site:sensitive_hint`, `site:left_out_guarded`.
+- Testes: `qn-core/tests/site.rs` (nota sensível e nota em pasta marcada fora do site, sem texto, título nem id; incluídas quando pedidas; só sensíveis, nenhuma página), `apps/desktop/src-tauri/tests/site.rs` (incluir pede a gaveta), `SiteDialog.test.tsx` (aviso, "Incluir mesmo assim", nenhum site só com sensíveis). As guardas novas foram conferidas por mutação.
+
 ## [v0.10.22] - 2026-12-20
 
 ### Em linguagem simples

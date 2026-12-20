@@ -720,6 +720,13 @@ export interface SitePage {
   css: string;
 }
 
+/** An exported site's pages, and the chosen sensitive notes left out of
+ * it (phase 20, 8b2b): their ids, in the order asked. */
+export interface SitePages {
+  pages: SitePage[];
+  leftOut: string[];
+}
+
 /** One finished file of an exported site, for Rust to write. */
 export interface SiteFile {
   name: string;

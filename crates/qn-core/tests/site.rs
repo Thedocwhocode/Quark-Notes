@@ -64,8 +64,9 @@ fn nothing_but_the_chosen_texts_leaves_the_vault() {
         .unwrap();
 
     let site = ws
-        .site_sources(&[a.clone(), c], UNPUBLISHED, UNTITLED)
-        .unwrap();
+        .site_sources(&[a.clone(), c], UNPUBLISHED, UNTITLED, true)
+        .unwrap()
+        .pages;
     let all = format!("{site:?}");
     for secret in [
         "PASTA-SEGREDO-71",
@@ -105,7 +106,10 @@ fn a_title_never_carries_another_notes_title() {
         None,
         &format!("Sobre [[qn:{private}]] e [[qn:{shown}]]\nz"),
     );
-    let site = ws.site_sources(&[a, shown], UNPUBLISHED, UNTITLED).unwrap();
+    let site = ws
+        .site_sources(&[a, shown], UNPUBLISHED, UNTITLED, true)
+        .unwrap()
+        .pages;
     assert!(!format!("{site:?}").contains("TITULO-PRIVADO-52"));
     // Even an exported note's title is not lent to the page that names it.
     assert_eq!(
@@ -123,15 +127,75 @@ fn only_text_notes_outside_the_trash_become_pages() {
     let gone = note_in(&mut ws, None, "Lixo\n");
     ws.trash_note(&gone).unwrap();
 
-    assert!(ws.site_sources(&[], UNPUBLISHED, UNTITLED).is_err());
-    assert!(ws.site_sources(&[canvas], UNPUBLISHED, UNTITLED).is_err());
-    assert!(ws.site_sources(&[gone], UNPUBLISHED, UNTITLED).is_err());
+    assert!(ws.site_sources(&[], UNPUBLISHED, UNTITLED, true).is_err());
+    assert!(
+        ws.site_sources(&[canvas], UNPUBLISHED, UNTITLED, true)
+            .is_err()
+    );
+    assert!(
+        ws.site_sources(&[gone], UNPUBLISHED, UNTITLED, true)
+            .is_err()
+    );
     let too_many = vec![a.clone(); MAX_SITE_NOTES + 1];
     // The same note asked many times is one page.
-    let once = ws.site_sources(&too_many, UNPUBLISHED, UNTITLED).unwrap();
-    assert_eq!(once.len(), 1);
+    let once = ws
+        .site_sources(&too_many, UNPUBLISHED, UNTITLED, true)
+        .unwrap();
+    assert_eq!(once.pages.len(), 1);
 
-    let site = ws.site_sources(&[a, empty], UNPUBLISHED, UNTITLED).unwrap();
+    let site = ws
+        .site_sources(&[a, empty], UNPUBLISHED, UNTITLED, true)
+        .unwrap()
+        .pages;
     assert_eq!(site[1].title, UNTITLED);
     assert_eq!(site[1].file, "sem-titulo.html");
+}
+
+/// A sensitive note (phase 20, 8b2b) gets a page only when the person asks
+/// for it: otherwise it is listed apart, never read, and a link to it reads
+/// as one to any other note left out, so neither its words nor its title
+/// reach the site. A note in a marked folder counts too.
+#[test]
+fn a_sensitive_note_stays_out_of_the_site_unless_asked_for() {
+    let (_dir, mut ws) = fresh();
+    let secret = note_in(&mut ws, None, "TITULO-SENSIVEL-31\nCORPO-SENSIVEL-47");
+    ws.set_note_sensitive(&secret, true).unwrap();
+    let folder = ws.create_folder("Pacientes", None).unwrap();
+    let filed = note_in(&mut ws, Some(&folder.id), "Caso\nCORPO-PASTA-58");
+    ws.set_folder_sensitive(&folder.id, true).unwrap();
+    let a = note_in(
+        &mut ws,
+        None,
+        &format!("Página A\nVeja [[qn:{secret}]].\nTexto público."),
+    );
+    let ids = [secret.clone(), a, filed.clone()];
+
+    let site = ws.site_sources(&ids, UNPUBLISHED, UNTITLED, false).unwrap();
+    assert_eq!(site.left_out, vec![secret.clone(), filed]);
+    assert_eq!(site.pages.len(), 1);
+    let all = format!("{:?}", site.pages);
+    for leak in [
+        "TITULO-SENSIVEL-31",
+        "CORPO-SENSIVEL-47",
+        "CORPO-PASTA-58",
+        "qn:",
+    ] {
+        assert!(!all.contains(leak), "{leak} leaked: {all}");
+    }
+    assert!(site.pages[0].source.contains(UNPUBLISHED), "{all}");
+
+    // Asked for, it is a page like any other, and the link reaches it.
+    let asked = ws.site_sources(&ids, UNPUBLISHED, UNTITLED, true).unwrap();
+    assert!(asked.left_out.is_empty());
+    assert_eq!(asked.pages.len(), 3);
+    assert!(
+        asked.pages[1].source.contains("(titulo-sensivel-31.html)"),
+        "{}",
+        asked.pages[1].source
+    );
+    // Only sensitive notes chosen: no page, all listed apart.
+    let none = ws
+        .site_sources(std::slice::from_ref(&secret), UNPUBLISHED, UNTITLED, false)
+        .unwrap();
+    assert_eq!((none.pages.len(), none.left_out.len()), (0, 1));
 }

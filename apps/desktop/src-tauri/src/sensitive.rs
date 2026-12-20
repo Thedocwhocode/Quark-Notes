@@ -472,6 +472,17 @@ impl Backend {
         self.with_guard(|ws| Ok(guarded || ws.note_guarded(id)?), f)
     }
 
+    /// An export of several notes (the site, phase 20, 8b2b): `f` runs
+    /// under the vault's lock, once the drawer is open when the person
+    /// asked to put the sensitive notes in (`guarded`).
+    pub(crate) fn export_asked<T>(
+        &self,
+        guarded: bool,
+        f: impl FnOnce(&mut Workspace) -> qn_core::Result<T>,
+    ) -> CmdResult<T> {
+        self.with_guard(|_| Ok(guarded), f)
+    }
+
     /// A saved version of manuscript `id` (phase 20, 8b2b): `f` runs once
     /// the drawer lets it, which it must be open for when the manuscript,
     /// or a note that is or was one of its chapters, is guarded now. A

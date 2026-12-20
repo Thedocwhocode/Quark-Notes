@@ -398,14 +398,21 @@ async fn references_save(
 /// "Exportar como site" (phase 19, deliverable 2): the text notes `ids`
 /// rendered as pages, with links between them rewritten and links to any
 /// other note turned into `unpublished`. The window cleans and builds them.
+/// A sensitive note goes in only with `guarded`, the person's yes, which
+/// needs the drawer open (phase 20, 8b2b).
 #[tauri::command]
 async fn site_pages(
     b: B<'_>,
     ids: Vec<String>,
     unpublished: String,
     untitled: String,
-) -> CmdResult<Vec<site::SitePage>> {
-    blocking(&b, move |b| b.site_pages(&ids, &unpublished, &untitled)).await
+    guarded: Option<bool>,
+) -> CmdResult<site::SitePages> {
+    let guarded = guarded.unwrap_or(false);
+    blocking(&b, move |b| {
+        b.site_pages(&ids, &unpublished, &untitled, guarded)
+    })
+    .await
 }
 /// Saves the finished site to a new folder in Downloads and says where.
 #[tauri::command]

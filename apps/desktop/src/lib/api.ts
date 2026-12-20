@@ -7,7 +7,7 @@ import { isAppMessage, messageText } from "../i18n";
 import { vaultLocks } from "./session";
 import type {
   SiteFile,
-  SitePage,
+  SitePages,
   Highlight,
   HighlightMade,
   HighlightRect,
@@ -288,8 +288,10 @@ export const api = {
   /** "Exportar como site" (phase 19, deliverable 2): the text notes `ids`
    *  rendered as pages, links between them rewritten and links to any other
    *  note read as `unpublished`; the window cleans and builds them. */
-  sitePages: (ids: string[], unpublished: string, untitled: string) =>
-    invoke<SitePage[]>("site_pages", { ids, unpublished, untitled }),
+  /** `guarded`: put the sensitive notes in too, the person's yes, which
+   * needs the drawer open (phase 20, 8b2b). */
+  sitePages: (ids: string[], unpublished: string, untitled: string, guarded?: boolean) =>
+    invoke<SitePages>("site_pages", { ids, unpublished, untitled, guarded }),
   /** Saves the finished site in a new folder in Downloads; resolves to the folder's path. */
   saveSite: (files: SiteFile[]) => invoke<string>("site_save", { files }),
   /** The QR code of a text as SVG, made on the device (phase 13,

@@ -11,6 +11,12 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.10.23: sensitive notes in the exported site
+
+- **The exported site leaves sensitive notes out.** In "Export as a website", the app says up front how many notes in the folder are sensitive. When exporting, they don't become pages, and a link to one reads "an unpublished note", like a link to any note you didn't tick, so neither their text nor their titles reach the site. Then the app says how many were left out and offers "Include them anyway", which asks for the password right there if the drawer is closed and saves a new site with them. If every chosen note is sensitive, no site is saved until you include them. Like making a bulletin board from a diary's letters: the sealed ones stay in the drawer unless you hand them over yourself.
+
+Not yet: boards, tasks made from a sensitive note and sharing (next version), and the search text of what was copied before the mark.
+
 ### v0.10.22: sensitive notes in manuscripts
 
 - **The manuscript respects the drawer.** With sensitive notes closed, a chapter that is a sensitive note stays in the manuscript's outline, by its title and with a lock, but without its words, and the word total leaves them out. When the drawer closes, the chapter closes at once.

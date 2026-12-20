@@ -16,5 +16,9 @@
   "index_title": "Páginas",
   "home": "Inicio",
   "refused_block_one": "Un cambio en una nota elegida no se guardó. Abra la nota, revísela y cierre el aviso sobre ella antes de exportar.",
-  "refused_block_other": "Cambios en {{count}} notas elegidas no se guardaron. Abra las notas, revíselas y cierre los avisos sobre ellas antes de exportar."
+  "refused_block_other": "Cambios en {{count}} notas elegidas no se guardaron. Abra las notas, revíselas y cierre los avisos sobre ellas antes de exportar.",
+  "sensitive_hint_one": "Una nota de esta carpeta es sensible: queda fuera del sitio, a menos que la incluya después de exportar.",
+  "sensitive_hint_other": "{{count}} notas de esta carpeta son sensibles: quedan fuera del sitio, a menos que las incluya después de exportar.",
+  "left_out_guarded_one": "Una nota sensible quedó fuera del sitio.",
+  "left_out_guarded_other": "{{count}} notas sensibles quedaron fuera del sitio."
 }

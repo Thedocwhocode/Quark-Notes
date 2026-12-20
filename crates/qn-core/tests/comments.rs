@@ -511,8 +511,9 @@ fn two_devices_accepting_at_once_leave_the_words_written_once() {
     // the words once; and so does opening it, every time.
     let once = "A média foi de 7,2 ± 1,1 😀.";
     let page = ws
-        .site_sources(std::slice::from_ref(&id), "x", "y")
-        .unwrap();
+        .site_sources(std::slice::from_ref(&id), "x", "y", true)
+        .unwrap()
+        .pages;
     assert_eq!(page[0].source, once);
     assert_eq!(ws.read_note(&id).unwrap().body, once);
     assert_eq!(ws.read_note(&id).unwrap().body, once);
