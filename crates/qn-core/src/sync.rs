@@ -2317,6 +2317,21 @@ impl Workspace {
                 Ok(out)
             }
             ServerMsg::Updates { doc, items, .. } => {
+                // A log to be read again from the start (older keys came
+                // in): what the subscription before brings would step its
+                // cursor, put back to the start, over what it skipped. The
+                // next poll follows it again from the start, and all of it
+                // comes then.
+                if self.reread_wanted.contains(&doc) {
+                    return Ok(vec![]);
+                }
+                // Likewise while a newer subscription is on its way: what
+                // comes before the older one's answer is that one's
+                // catch-up, and the newer one brings all of it again from
+                // the place it asked for, which the cursor has not passed.
+                if s.subscribing.get(&doc).is_some_and(|sent| sent.len() > 1) {
+                    return Ok(vec![]);
+                }
                 let Some(target) = s.targets.get(&doc).cloned() else {
                     return Ok(vec![]);
                 };
@@ -2378,6 +2393,13 @@ impl Workspace {
                 // does the rest.
                 let answered = s.subscription_answered(&doc);
                 if answered.is_some_and(|(_, later)| later) {
+                    return Ok(vec![]);
+                }
+                // The answer to a subscription from before older keys came
+                // in: its head would step the cursor, put back to the start,
+                // over what did not open, and the note would count as whole.
+                // The next poll follows it again from the start.
+                if self.reread_wanted.contains(&doc) {
                     return Ok(vec![]);
                 }
                 // A log that ends before what this device had read when it
@@ -7969,6 +7991,45 @@ mod stale_tests {
         assert!(w.portable_note(&note_id).unwrap().incomplete);
     }
 
+    /// Older keys came in and the log is to be read again from the start:
+    /// what the subscription from before still brings (its updates, its
+    /// answer) moves neither the cursor nor the note's mark, so the
+    /// reading from the start finds what did not open.
+    #[test]
+    fn the_old_subscription_does_not_step_over_a_reading_from_the_start() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
+        w.store.set_note_missing(&note_id).unwrap();
+        // As when an invite brings the older keys.
+        w.store.reset_cursor(&doc.0).unwrap();
+        w.store.retry_note_content(&note_id).unwrap();
+        w.reread_wanted.insert(doc);
+        let late = Item {
+            seq: 5,
+            data: ByteBuf::from(b"x".to_vec()),
+            kind: ItemKind::Data,
+        };
+        let updates = ServerMsg::Updates {
+            doc,
+            items: vec![late],
+            live: true,
+        };
+        w.sync_handle(&mut s, updates).unwrap();
+        let subscribed = ServerMsg::Subscribed {
+            doc,
+            head: 9,
+            writable: true,
+        };
+        w.sync_handle(&mut s, subscribed.clone()).unwrap();
+        assert_eq!(w.store.cursor(&doc.0).unwrap(), 0);
+        assert!(w.store.note_awaiting(&note_id).unwrap());
+        // Once the poll has followed it again, its answer counts.
+        w.reread_wanted.clear();
+        w.sync_handle(&mut s, subscribed).unwrap();
+        assert!(!w.store.note_awaiting(&note_id).unwrap());
+    }
+
     #[test]
     fn sharing_again_waits_for_the_key_of_a_removal_made_on_another_device() {
         // The desk removed Bia under key 3, and its manifest says so, but
@@ -12144,6 +12205,19 @@ mod stale_tests {
         s.unpark();
         w.sync_poll(&mut s).unwrap();
         assert_eq!(s.subscribing[&doc].len(), 2);
+        // The replaced one's catch-up does not step the cursor either: the
+        // newer one brings it again.
+        let stale = ServerMsg::Updates {
+            doc,
+            items: vec![Item {
+                seq: before + 2,
+                data: ByteBuf::from(b"x".to_vec()),
+                kind: ItemKind::Data,
+            }],
+            live: false,
+        };
+        w.sync_handle(&mut s, stale).unwrap();
+        assert_eq!(w.store.cursor(&doc.0).unwrap(), before, "not stepped");
 
         let subscribed = ServerMsg::Subscribed {
             doc,
