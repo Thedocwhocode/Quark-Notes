@@ -1555,7 +1555,12 @@ impl Workspace {
             self.summaries_owed.insert(id.to_owned())
         } else {
             // Its search text was just made again from what it may show.
-            self.search_withheld.remove(id);
+            // Its vectors were left out of memory while it was held out:
+            // read again at the next search, since the store may hold
+            // ones that fit its text again (nothing new to read then).
+            if self.search_withheld.remove(id) {
+                self.vectors = None;
+            }
             self.summaries_owed.remove(id)
         };
         #[cfg(test)]

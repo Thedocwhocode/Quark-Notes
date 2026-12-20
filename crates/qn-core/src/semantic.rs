@@ -90,7 +90,9 @@ impl Workspace {
     /// Up to `limit` notes whose vectors for `model` are missing or stale,
     /// most recently edited first, already cut into passages.
     pub fn semantic_jobs(&self, model: &str, limit: u32) -> Result<Vec<SemanticJob>> {
-        let pending = self.store.semantic_pending(model, limit)?;
+        let mut pending = self.store.semantic_pending(model, limit)?;
+        // A matrix held out of the search is read again once remade.
+        pending.retain(|(id, _)| !self.search_withheld.contains(id));
         let ids: Vec<String> = pending.iter().map(|p| p.0.clone()).collect();
         let texts: HashMap<String, (String, String)> = self
             .store
@@ -112,7 +114,9 @@ impl Workspace {
     }
 
     /// Stores the vectors made for `job`, one per passage. Returns false
-    /// when the note changed meanwhile and the vectors were thrown away.
+    /// when the note changed meanwhile and the vectors were thrown away,
+    /// as they are for a matrix held out of the search since the job was
+    /// taken (its text may hold a guarded article's cells).
     pub fn semantic_save(
         &mut self,
         model: &str,
@@ -121,6 +125,9 @@ impl Workspace {
     ) -> Result<bool> {
         if vectors.len() != job.chunks.len() {
             return Err(CoreError::Invalid("one vector per passage".into()));
+        }
+        if self.search_withheld.contains(&job.note_id) {
+            return Ok(false);
         }
         let rows: Vec<(String, Vec<u8>)> = job
             .chunks

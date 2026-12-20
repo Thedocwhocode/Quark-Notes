@@ -761,7 +761,11 @@ impl Workspace {
             return;
         };
         for id in ids {
-            if matches!(self.matrix_text_fits(&id), Ok(true)) {
+            // One held out of the search is remade even when its stored
+            // text fits again (the mark taken off): only a remade summary
+            // lets it back in.
+            if !self.search_withheld.contains(&id) && matches!(self.matrix_text_fits(&id), Ok(true))
+            {
                 continue;
             }
             let made = self.summarize(&id, false);
@@ -1607,13 +1611,8 @@ mod tests {
         // the same words has it among its link suggestions.
         let model = qn_semantic::HashEmbedder::ID;
         let embedder = qn_semantic::HashEmbedder::default();
-        let twin = w.create_note(None, NoteKind::Doc).unwrap().id;
-        w.set_note_text(&twin, "Revisão\nforam incluídos 84 adultos")
-            .unwrap();
-        for job in w.semantic_jobs(model, 8).unwrap() {
-            let v = qn_semantic::Embedder::embed_passages(&embedder, &job.chunks).unwrap();
-            w.semantic_save(model, &job, v).unwrap();
-        }
+        let twin = twin_of(&mut w);
+        index_all(&mut w);
         let query = qn_semantic::Embedder::embed_query(&embedder, "incluídos").unwrap();
         let by_meaning = |w: &mut Workspace| {
             let qv = crate::QueryVector {
@@ -1630,11 +1629,7 @@ mod tests {
                 .unwrap();
             passages.iter().any(|p| p.note_id == id) || hits.iter().any(|h| h.note.id == id)
         };
-        let suggested = |w: &mut Workspace| {
-            let floor = qn_semantic::Embedder::related_floor(&embedder);
-            let related = w.related_notes(&twin, model, floor).unwrap();
-            related.notes.iter().any(|r| r.note.id == id)
-        };
+        let suggested = |w: &mut Workspace| suggested_beside(w, &twin, &id);
         assert!(found_by_its_cell(&w, &id));
         assert!(asked(&mut w));
         assert!(by_meaning(&mut w));
@@ -1674,5 +1669,98 @@ mod tests {
             "an article no longer marked shows again"
         );
         assert!(w.search_withheld.is_empty());
+    }
+
+    /// A text note with the matrix's words, which has the matrix among
+    /// its link suggestions once both are read by meaning.
+    fn twin_of(w: &mut Workspace) -> String {
+        let twin = w.create_note(None, NoteKind::Doc).unwrap().id;
+        w.set_note_text(&twin, "Revisão\nforam incluídos 84 adultos")
+            .unwrap();
+        twin
+    }
+
+    /// The vectors of `job` made by the hashing stand-in.
+    fn vectors_for(job: &crate::SemanticJob) -> Vec<Vec<f32>> {
+        let embedder = qn_semantic::HashEmbedder::default();
+        qn_semantic::Embedder::embed_passages(&embedder, &job.chunks).unwrap()
+    }
+
+    /// Reads every note waiting to be read by meaning, with the stand-in.
+    fn index_all(w: &mut Workspace) {
+        let model = qn_semantic::HashEmbedder::ID;
+        for job in w.semantic_jobs(model, 8).unwrap() {
+            w.semantic_save(model, &job, vectors_for(&job)).unwrap();
+        }
+    }
+
+    /// Whether matrix `id` is among `twin`'s link suggestions.
+    fn suggested_beside(w: &mut Workspace, twin: &str, id: &str) -> bool {
+        let model = qn_semantic::HashEmbedder::ID;
+        let floor = qn_semantic::Embedder::related_floor(&qn_semantic::HashEmbedder::default());
+        let related = w.related_notes(twin, model, floor).unwrap();
+        related.notes.iter().any(|r| r.note.id == id)
+    }
+
+    /// A matrix held out of the search comes back when its mark is taken
+    /// off, though its stored text fits again (nothing to remake by the
+    /// text alone), with its vectors read again; vectors of its old text
+    /// that arrive while it is held out are thrown away.
+    #[test]
+    fn a_held_out_matrix_comes_back_whole_and_takes_no_late_vectors() {
+        let (_d, mut w, id) = vault_with_a_matrix();
+        w.matrix_apply(&id, &[sample_reading()]).unwrap();
+        let article = w.matrix_read(&id).unwrap().rows[0].note.clone();
+        let twin = twin_of(&mut w);
+        index_all(&mut w);
+        assert!(
+            suggested_beside(&mut w, &twin, &id),
+            "the vectors are in memory"
+        );
+        let hold_out = |w: &mut Workspace, marked: bool| {
+            w.fail_summarize_of = Some(id.clone());
+            w.fail_unindex = true;
+            w.set_note_sensitive(&article, marked).unwrap();
+            assert!(w.search_withheld.contains(&id));
+        };
+        hold_out(&mut w, true);
+        assert!(!suggested_beside(&mut w, &twin, &id));
+        // Unmarked: its old text fits again, but it is remade to come back.
+        w.set_note_sensitive(&article, false).unwrap();
+        assert!(w.search_withheld.is_empty());
+        assert!(w.search("Revisão").unwrap().iter().any(|h| h.note.id == id));
+        assert!(found_by_its_cell(&w, &id));
+        assert!(
+            suggested_beside(&mut w, &twin, &id),
+            "its vectors are read again"
+        );
+
+        // A new cell to read; the job is taken, then the matrix is held out
+        // before its vectors arrive.
+        w.matrix_apply(
+            &id,
+            &[
+                col("out", "Outcome", Some("pop")),
+                reading("a", "out", "glicemia", 3, "foram incluídos e medidos"),
+            ],
+        )
+        .unwrap();
+        let model = qn_semantic::HashEmbedder::ID;
+        let jobs = w.semantic_jobs(model, 8).unwrap();
+        let job = jobs
+            .iter()
+            .find(|j| j.note_id == id)
+            .expect("the matrix waits to be read");
+        hold_out(&mut w, true);
+        assert!(
+            w.semantic_jobs(model, 8)
+                .unwrap()
+                .iter()
+                .all(|j| j.note_id != id),
+            "not offered while held out"
+        );
+        assert!(!w.semantic_save(model, job, vectors_for(job)).unwrap());
+        assert!(!suggested_beside(&mut w, &twin, &id));
+        assert!(!w.store.semantic_current(&id, model).unwrap(), "nor stored");
     }
 }
