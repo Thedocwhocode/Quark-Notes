@@ -712,16 +712,76 @@ impl Model {
 
 /// A matrix's title, excerpt and search text, for the note list and the
 /// search index: the title (or, untitled, the first variable's name), the
-/// variable names as the excerpt, and every cell's text and excerpt.
-pub(crate) fn matrix_summary(elements: &[(String, String)]) -> (String, String, String) {
+/// variable names as the excerpt, and every cell's text and excerpt but
+/// those of a row whose article `guarded` names (phase 20, 8b2b3): those
+/// cells quote a sensitive article, so a search never finds the matrix by
+/// them nor shows them in a passage, whatever the drawer, as a binder's
+/// index leaves out the pages kept face down.
+pub(crate) fn matrix_summary(
+    elements: &[(String, String)],
+    guarded: impl Fn(&str) -> bool,
+) -> (String, String, String) {
     let view = Model::read(elements).view(|_| MatrixArticle::default());
     let names: Vec<&str> = view.columns.iter().map(|c| c.name.as_str()).collect();
     let (title, excerpt, mut index) = grid_heading(&view.title, &names);
-    for cell in view.rows.iter().flat_map(|r| r.cells.values()) {
+    for cell in view
+        .rows
+        .iter()
+        .filter(|r| !guarded(&r.note))
+        .flat_map(|r| r.cells.values())
+    {
         index.add(&cell.text);
         index.add(&cell.quote);
     }
     (title, excerpt, index.finish())
+}
+
+impl Workspace {
+    /// Whether article note `note` counts as guarded for a matrix's search
+    /// text: marked, in a marked folder, gone from this device (whether it
+    /// was cannot be read any more) or not readable at all, since in doubt
+    /// the cells stay out.
+    pub(crate) fn article_guarded(&self, note: &str) -> bool {
+        self.note_guarded_or_gone(note).unwrap_or(true)
+    }
+
+    /// Remakes the search text of every matrix whose stored one no longer
+    /// fits the marks (phase 20, 8b2b3). A matrix leaves out the cells of
+    /// a guarded article ([`matrix_summary`]), so a mark set or taken off,
+    /// a note moved into or out of a marked folder, an article erased, or
+    /// any of these arriving from another device changes what the matrices
+    /// may be found by. Called after each of those; a matrix whose text
+    /// already fits is left alone. Best effort: the change that called it
+    /// is kept either way, and a matrix that cannot be remade now stays
+    /// owed, remade when the vault next opens.
+    pub(crate) fn matrices_follow_guards(&mut self) {
+        let Ok(ids) = self.store.note_ids_of_kind(NoteKind::Matrix) else {
+            return;
+        };
+        for id in ids {
+            if matches!(self.matrix_text_fits(&id), Ok(true)) {
+                continue;
+            }
+            let made = self.summarize(&id, false);
+            if made.is_err() {
+                // A failed load must not be cached as if it were the note.
+                self.docs.remove(&id);
+            }
+            self.mark_owed(&id, made.is_err());
+        }
+    }
+
+    /// Whether matrix `id`'s stored search text is the one its cells and
+    /// the marks give now.
+    fn matrix_text_fits(&mut self, id: &str) -> Result<bool> {
+        self.doc(id)?;
+        let Some(doc) = self.docs.get(id) else {
+            return Ok(false);
+        };
+        let parts = self.index_parts(NoteKind::Matrix, doc);
+        let hash = qn_semantic::chunk::text_hash(&parts.title, &parts.body);
+        Ok(self.store.has_text_hash(id, &hash)?)
+    }
 }
 
 impl KeyedNote for Model {
@@ -1438,5 +1498,52 @@ mod tests {
         assert!(serde_json::from_str::<MatrixOp>(sent).is_err());
         let cell = r#"{"op":"setCell","row":"a","col":"pop","text":"mine"}"#;
         assert!(serde_json::from_str::<MatrixOp>(cell).is_ok());
+    }
+
+    /// Whether matrix `id` is found by "incluídos", a word only the
+    /// reading's excerpt in row "a" holds.
+    fn found_by_its_cell(w: &Workspace, id: &str) -> bool {
+        w.search("incluídos")
+            .unwrap()
+            .iter()
+            .any(|h| h.note.id == id)
+    }
+
+    /// A mark that reached the store without the matrices being remade
+    /// (a vault an older version indexed, or a crash in between) is caught
+    /// when the vault next opens (phase 20, 8b2b3).
+    #[test]
+    fn the_next_open_takes_a_guarded_articles_cells_out_of_the_search() {
+        let (d, mut w, id) = vault_with_a_matrix();
+        w.matrix_apply(&id, &[sample_reading()]).unwrap();
+        assert!(found_by_its_cell(&w, &id));
+        let article = w.matrix_read(&id).unwrap().rows[0].note.clone();
+        let mut row = w.store.note(&article).unwrap();
+        row.sensitive = true;
+        w.store.put_note(&row).unwrap();
+        assert!(found_by_its_cell(&w, &id), "nothing remade the matrix yet");
+        drop(w);
+        let w = Workspace::unlock(d.path(), "senha-de-teste-longa").unwrap();
+        assert!(!found_by_its_cell(&w, &id));
+    }
+
+    /// A mark that came from another device, in the manifest, takes the
+    /// cells out as one made here does; its removal brings them back.
+    #[test]
+    fn a_mark_from_another_device_takes_the_cells_out_of_the_search() {
+        let (_d, mut w, id) = vault_with_a_matrix();
+        w.matrix_apply(&id, &[sample_reading()]).unwrap();
+        let article = w.matrix_read(&id).unwrap().rows[0].note.clone();
+        let mark = |w: &mut Workspace, on: bool| {
+            let mut n = w.manifest_note(&article).unwrap();
+            n.sensitive = on;
+            w.write_manifest(|_, m| m.put_note(&n)).unwrap();
+            w.project_manifest().unwrap();
+        };
+        mark(&mut w, true);
+        assert!(w.note_guarded(&article).unwrap());
+        assert!(!found_by_its_cell(&w, &id));
+        mark(&mut w, false);
+        assert!(found_by_its_cell(&w, &id));
     }
 }

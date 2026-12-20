@@ -2794,12 +2794,19 @@ for publicada, e fica registrado aqui desde já.
    agora deixa os protegidos fora enquanto a gaveta está fechada. *Segunda parte,
    site exportado feito na v0.10.23:* uma nota protegida não vira página e o texto dela não é lido nem exportado,
    o link para ela vira "uma nota não publicada", o diálogo avisa antes quantas notas
-   da pasta são protegidas e oferece "Incluir mesmo assim" depois da exportação. Falta:
-   quadros, tarefas tiradas da nota e o compartilhamento (terceira parte), e, na
-   terceira parte também, o texto de busca
-   do que deriva de uma nota marcada depois de pronto (a matriz preenchida antes de o
-   artigo ser marcado, o quadro com o diagrama dela, a versão de manuscrito guardada
-   antes de o capítulo ser marcado), que hoje ainda é indexado. Exportar ou comparar
+   da pasta são protegidas e oferece "Incluir mesmo assim" depois da exportação.
+   *Terceira parte feita na v0.10.24:* as células de uma linha cujo artigo é protegido
+   (ou apagado deste aparelho) saem do texto de busca da matriz, com a gaveta aberta ou
+   fechada, e a matriz é reindexada quando a marca, a pasta ou o artigo mudam, aqui ou
+   vindo de outro aparelho, e ao abrir o cofre; um diagrama tirado de uma nota
+   protegida dá ao quadro a marca dela antes de chegar a ele; o cartão protegido aberto
+   ao lado do quadro pede a senha com a gaveta fechada; as caixinhas de uma nota
+   protegida não viram tarefas (o planejador, os lembretes e os outros aparelhos
+   mostram o título sem gaveta); compartilhar uma nota protegida pede a gaveta; "O que
+   o servidor vê" de um manuscrito com capítulo protegido pede a gaveta e fecha com
+   ela. A busca de um manuscrito já lia só o título, então as versões não entravam
+   nela. Ficam como cópias o diagrama e as tarefas feitos antes da marca, como a
+   tradução feita antes dela. Exportar ou comparar
    uma versão já espera a gaveta quando uma nota que é ou foi capítulo do manuscrito é
    protegida agora. Uma tela lida com a gaveta aberta (manuscrito, matriz, triagem)
    esconde tudo ao fechar a gaveta, até o cofre responder fechado.

@@ -92,7 +92,8 @@ export function DiagramDialog({
   const sketch = async () => {
     if (!picked) return;
     await run(
-      (tag) => api.noteDiagram(picked, tag),
+      // The board takes a sensitive note's mark before the sketch comes back.
+      (tag) => api.noteDiagram(picked, boardId, tag),
       (out) => {
         if (!place(out.mermaid, out.cut)) {
           // Shown as text, so it can be fixed by hand and tried again.

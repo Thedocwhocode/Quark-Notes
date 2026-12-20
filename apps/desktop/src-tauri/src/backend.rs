@@ -614,7 +614,17 @@ impl Backend {
     /// Note `id` beside the blob the sync server would store for it, built
     /// and checked by the real sealing path; nothing is sent.
     pub fn playground(&self, id: &str) -> CmdResult<Playground> {
-        self.with_note(id, |ws| ws.playground(id))
+        // A manuscript's versions travel inside it with their chapters'
+        // text: one with a guarded chapter, now or once, shows only while
+        // the sensitive notes are open (phase 20, 8b2b3).
+        self.with_guard(
+            |ws| {
+                Ok(ws.note_guarded(id)?
+                    || (ws.note_info(id)?.kind == "manuscript"
+                        && ws.manuscript_chapters_guarded(id)?))
+            },
+            |ws| ws.playground(id),
+        )
     }
 
     /// Applies editor edits with no base version, for the tests; the window uses

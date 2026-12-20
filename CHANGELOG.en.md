@@ -11,6 +11,17 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.10.24: sensitive notes in boards, tasks, sharing and the matrix search
+
+- **Search no longer finds a matrix by a sensitive article's cells.** The cells of a row whose article is sensitive (or sits in a sensitive folder, or was deleted from this device) leave the matrix's search text, and the passages that questions to the vault read. Marking, unmarking or moving the article, here or on another device, redoes the matrix's search at once. The variable names still find the matrix. Like a binder's index that skips the pages turned face down.
+- **A diagram of a sensitive note makes the board sensitive.** In "Diagram on the board" › "From a note", if the chosen note is sensitive, the board takes its mark before the drawing arrives, like a photocopy of a patient record that goes into the same drawer as the original. If the drawer closes while the model draws, nothing arrives and the board stays as it was.
+- **The note open beside a board follows the drawer.** A sensitive note's card open beside the board shows the password box instead of its text while the drawer is closed, and closes the moment the drawer does, even if the mark was set after it opened.
+- **A sensitive note's boxes don't become tasks.** The planner, reminders and your other devices show task titles without asking for the password, so "Make from boxes" on a sensitive note explains why and creates nothing; you can add the task in your own words.
+- **Sharing a sensitive note needs the drawer open**, as exporting does.
+- **"What the server sees" for a manuscript with a sensitive chapter needs the drawer**, since its versions keep the chapters' text, and closes when the drawer closes.
+
+Stays as it is: a diagram made from a note before it was marked is a copy, like a translation made before the mark, and doesn't take the mark later. Tasks made before the mark stay too.
+
 ### v0.10.23: sensitive notes in the exported site
 
 - **The exported site leaves sensitive notes out.** In "Export as a website", the app says up front how many notes in the folder are sensitive. When exporting, they don't become pages, and a link to one reads "an unpublished note", like a link to any note you didn't tick, so neither their text nor their titles reach the site. Then the app says how many were left out and offers "Include them anyway", which asks for the password right there if the drawer is closed and saves a new site with them. If every chosen note is sensitive, no site is saved until you include them. Like making a bulletin board from a diary's letters: the sealed ones stay in the drawer unless you hand them over yourself.

@@ -229,6 +229,7 @@
   "minutes_no_lines": "The meeting has no transcript to sum up.",
   "minutes_nothing": "The model found no point, decision or task in the transcript tied to the time of something said. No note was created.",
   "sensitive_locked": "The sensitive notes are closed. Open one of them with the password and try again.",
+  "tasks_note_sensitive": "This note is sensitive, so its boxes don't become tasks: the planner shows task titles without asking for the password, here and on your other devices. You can add the task in your own words instead.",
   "sensitive_needs_local": "This note is sensitive and goes only to the model on this computer, never to the cloud: {{cause}}",
   "sensitive_grobid_remote": "This note is sensitive, and its PDF goes only to a GROBID server on this computer, never to {{server}}. Nothing was sent.",
   "sensitive_marked_meanwhile": "This note was marked sensitive while the job ran, so the rest was not sent to the cloud. Try again: it now goes only to the model on this computer."

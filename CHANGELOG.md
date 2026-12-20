@@ -9,6 +9,30 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.10.24] - 2026-12-20
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **A busca não acha a matriz pelas células de um artigo sensível.** As células de uma linha cujo artigo é sensível (ou fica numa pasta sensível, ou foi apagado deste aparelho) saem do texto de busca da matriz, e também dos trechos que as perguntas ao cofre leem. Marcar, desmarcar ou mover o artigo, aqui ou em outro aparelho, refaz a busca da matriz na hora. O nome das variáveis continua achando a matriz. É como o índice de um fichário que pula as páginas viradas para baixo.
+- **Um diagrama de uma nota sensível deixa o quadro sensível.** Em "Diagrama no quadro" › "De uma nota", se a nota escolhida é sensível, o quadro ganha a marca dela antes de o desenho chegar, como a fotocópia de um prontuário que vai para a mesma gaveta do original. Se a gaveta fechar enquanto o modelo desenha, nada chega e o quadro fica como estava.
+- **A nota aberta ao lado do quadro segue a gaveta.** Um cartão de nota sensível aberto ao lado do quadro mostra o pedido de senha no lugar do texto enquanto a gaveta está fechada, e se fecha no instante em que ela fecha, mesmo que a marca tenha sido posta depois de abrir.
+- **As caixinhas de uma nota sensível não viram tarefas.** O planejador, os lembretes e os outros aparelhos mostram o título das tarefas sem pedir senha. Por isso "Criar das caixas" numa nota sensível explica o motivo e não cria nada; você pode criar a tarefa com outras palavras.
+- **Compartilhar uma nota sensível pede a gaveta aberta**, como exportar.
+- **"O que o servidor vê" de um manuscrito com capítulo sensível pede a gaveta**, porque as versões guardam o texto dos capítulos, e se fecha quando a gaveta fecha.
+
+Fica como está: um diagrama tirado de uma nota antes de ela ser marcada é uma cópia, como uma tradução feita antes da marca, e não ganha a marca depois. As tarefas criadas antes da marca também ficam.
+
+### Adicionado
+
+- `qn-core/src/matrix.rs`: `matrix_summary(elements, guarded)` deixa de fora as células das linhas cujo artigo é protegido; `Workspace::article_guarded` (marca, pasta marcada, nota apagada ou ilegível contam como protegidas) e `matrices_follow_guards()`, que refaz só as matrizes cujo texto guardado não confere mais com as marcas (pela impressão do texto) e deixa em dívida a que falhar. Chamada em `change_note_row` quando a proteção da nota muda, em `save_folder` (marca ou pasta-mãe mudou), `erase_note`, `project_manifest` e ao abrir o cofre. `qn-store`: `note_ids_of_kind` (com a lixeira) e `has_text_hash`. "O que o servidor vê" lê a matriz como o índice.
+- `apps/desktop/src-tauri/src/ask.rs`: `note_diagram_for(id, board, tag)` e `board_takes_mark`, que dá ao quadro a marca da nota (`mark_like` e `keep_mark`) sob a trava do cofre e a da gaveta (`sensitive_commit_for`); o comando `note_diagram` recebe `board`.
+- `tasks.rs`: `tasks_from_note` recusa uma nota protegida com `tasks_note_sensitive` (nova nas quatro línguas), sob a mesma trava da escrita.
+- `sync.rs`: `share_note` passa por `with_note` antes de tudo. `backend.rs`: `playground` pede a gaveta para um manuscrito com capítulo protegido (`manuscript_chapters_guarded`).
+- Janela: `CanvasEditor` mostra `SensitiveLock` no painel do cartão protegido com a gaveta fechada e relê a nota do painel quando ela fecha; `Workspace` fecha "O que o servidor vê" de um manuscrito quando a gaveta fecha; `DiagramDialog` manda o quadro.
+- Testes: `qn-core/tests/matrix.rs` (marca na nota e na pasta, mudança de pasta, pasta apagada que deixa a marca na nota, artigo apagado), testes de unidade em `matrix.rs` (marca vinda de outro aparelho, abertura do cofre), `apps/desktop/src-tauri/tests/sensitive_derived.rs` (diagrama, gaveta fechada durante o desenho, tarefas, compartilhamento), `sensitive_manuscript.rs` ("O que o servidor vê"), `CanvasEditor.test.tsx` (painel do cartão) e `Workspace.test.tsx` (manuscrito). As guardas novas foram conferidas por mutação.
+
 ## [v0.10.23] - 2026-12-20
 
 ### Em linguagem simples

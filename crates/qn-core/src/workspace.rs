@@ -462,6 +462,10 @@ impl Workspace {
         // not only when the manifest next changes.
         ws.retype_from_manifest()?;
         ws.marks_from_manifest()?;
+        // A matrix indexed by an older version, or before a mark copied
+        // from the manifest just above, stops being found by a guarded
+        // article's cells (phase 20, 8b2b3).
+        ws.matrices_follow_guards();
         ws.drop_unlisted_memories();
         // A scrub owed from last time (one that failed or was cut short),
         // one the stored history needs (it held a scrubbed and a whole copy
@@ -732,6 +736,11 @@ impl Workspace {
                 None => self.store.delete_folder(&f.id),
             };
             return Err(e);
+        }
+        // A mark set or taken off, or a folder moved, guards or opens the
+        // notes inside: the matrices citing them follow (phase 20, 8b2b3).
+        if before.is_some_and(|b| b.sensitive != f.sensitive || b.parent_id != f.parent_id) {
+            self.matrices_follow_guards();
         }
         Ok(())
     }
@@ -1171,14 +1180,16 @@ impl Workspace {
         // read works out. The change is made either way, so a read that
         // fails hands back the row as written, counted as guarded when it
         // may be (a mark, or any folder), so its excerpt stays out.
-        Ok(self
-            .store
-            .note(id)
-            .unwrap_or_else(|_| {
-                row.guarded |= row.sensitive || row.folder_id.is_some();
-                row
-            })
-            .into())
+        let after = self.store.note(id).unwrap_or_else(|_| {
+            row.guarded |= row.sensitive || row.folder_id.is_some();
+            row
+        });
+        // A guard that came or went changes what a matrix citing the note
+        // may be found by (phase 20, 8b2b3).
+        if after.guarded != before.guarded {
+            self.matrices_follow_guards();
+        }
+        Ok(after.into())
     }
 
     /// Deletes a note for good. Only notes already in the trash.
@@ -1281,6 +1292,9 @@ impl Workspace {
         // The note is gone either way; a conversation that cannot be
         // rewritten now keeps the debt for the next try.
         self.settle_chat_forgets_or_say();
+        // A gone article counts as guarded: a matrix that cites it stops
+        // being found by its cells (phase 20, 8b2b3).
+        self.matrices_follow_guards();
         Ok(())
     }
 
@@ -1505,7 +1519,7 @@ impl Workspace {
     /// put its note on the stored list together with the change (see
     /// `store_change_kept`), so a failed write here at worst leaves a
     /// settled title on the list, made once more at the next open.
-    fn mark_owed(&mut self, id: &str, owed: bool) {
+    pub(crate) fn mark_owed(&mut self, id: &str, owed: bool) {
         let changed = if owed {
             self.summaries_owed.insert(id.to_owned())
         } else {
@@ -1769,7 +1783,9 @@ impl Workspace {
             NoteKind::Table => crate::table::table_summary(&doc.canvas_elements()),
             NoteKind::Mindmap => crate::mindmap::mindmap_summary(&doc.canvas_elements()),
             NoteKind::Dashboard => crate::dashboard::dashboard_summary(&doc.canvas_elements()),
-            NoteKind::Matrix => crate::matrix::matrix_summary(&doc.canvas_elements()),
+            NoteKind::Matrix => {
+                crate::matrix::matrix_summary(&doc.canvas_elements(), |n| self.article_guarded(n))
+            }
             NoteKind::Screening => crate::screening::screening_summary(&doc.canvas_elements()),
             NoteKind::Manuscript => crate::manuscript::manuscript_summary(
                 &doc.canvas_elements_where(crate::manuscript::wanted),
@@ -2266,6 +2282,9 @@ impl Workspace {
         // Also what an earlier rewrite left owed, not only what this
         // projection erased: with nothing owed it is one read.
         self.settle_chat_forgets_or_say();
+        // Marks, folders and erased notes from another device change what
+        // a matrix may be found by (phase 20, 8b2b3).
+        self.matrices_follow_guards();
         Ok(erased)
     }
 

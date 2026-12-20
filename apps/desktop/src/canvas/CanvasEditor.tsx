@@ -15,6 +15,8 @@ import type { NoteSummary } from "../lib/types";
 import { carriesNote, droppedNote } from "../lib/noteDrag";
 import { noteCache } from "../editor/noteLinks";
 import { NoteTickPicker } from "../components/NoteTickPicker";
+import { SensitiveLock } from "../components/SensitiveLock";
+import { useSensitiveOpen, useSensitiveUnlock } from "../lib/sensitive";
 import { Persister } from "./persist";
 import { NoteCards, cardTexts } from "./NoteCards";
 import { CardPanel } from "./CardPanel";
@@ -127,6 +129,12 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, vaultVersio
   const textsJson = useRef("{}");
   const panelRef = useRef(panel);
   panelRef.current = panel;
+  // The card's note beside the board follows the drawer of sensitive
+  // notes (phase 20, 8b2b3): a guarded one shows the password box instead
+  // of its editor while the drawer is closed, as it does in its own place.
+  const drawer = useSensitiveOpen();
+  const unlock = useSensitiveUnlock();
+  const drawerWas = useRef(drawer);
 
   const fail = useCallback((e: unknown) => setError(errorText(e)), []);
 
@@ -422,6 +430,24 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, vaultVersio
     },
     [cache],
   );
+  // When the drawer closes, the open card's note is read again, so a mark
+  // made on it (or on a folder above it) since it opened locks it too.
+  useEffect(() => {
+    const shut = drawerWas.current && !drawer;
+    drawerWas.current = drawer;
+    const open = panelRef.current?.note.id;
+    if (!shut || !open) return;
+    api
+      .noteLinkTitles([open])
+      .then((found) => {
+        const fresh = found.find((n) => n.id === open);
+        if (fresh) setPanel((p) => (p && p.note.id === open ? { ...p, note: fresh } : p));
+      })
+      // The note as it was read stays; its own mark still locks it.
+      .catch(() => {});
+  }, [api, drawer]);
+  const panelLocked = !!panel && !drawer && (panel.note.guarded || panel.note.sensitive);
+
   const closePanel = () => {
     openSeq.current += 1;
     setPanel(null);
@@ -844,7 +870,18 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, vaultVersio
       {panel && noteEditor && (
         <CardPanel
           note={panel.note}
-          editor={noteEditor(panel.note.id, panel.readOnly, panelSaved)}
+          editor={
+            !panelLocked ? (
+              noteEditor(panel.note.id, panel.readOnly, panelSaved)
+            ) : unlock ? (
+              // Keyed by the note, so the box starts empty for each one.
+              <SensitiveLock key={`lock:${panel.note.id}`} title={panel.note.title} unlock={unlock} />
+            ) : (
+              <p className="qn-text qn-muted" style={{ padding: 16 }}>
+                {t("errors:sensitive_locked")}
+              </p>
+            )
+          }
           onOpen={onOpenNote && (() => onOpenNote(panel.note.id))}
           onClose={closePanel}
         />

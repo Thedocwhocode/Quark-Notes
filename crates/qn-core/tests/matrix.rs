@@ -254,3 +254,62 @@ fn an_article_gone_from_this_device_is_held_as_guarded() {
             .is_empty()
     );
 }
+
+/// The cells of a guarded article's row never find the matrix in a search
+/// (phase 20, 8b2b3), whatever the drawer: they quote the article. A mark
+/// on the article or on a folder above it takes them out of the matrix's
+/// search text, taking the mark off brings them back, a deleted folder's
+/// guard stays with its notes, and an article erased from this device
+/// keeps them out. The variables' names still find the matrix.
+#[test]
+fn a_guarded_articles_cells_stay_out_of_the_matrix_search() {
+    let (_d, mut ws) = fresh();
+    let (id, ids) = review(&mut ws);
+    // "incluídos" is only in the excerpt of row 1's cell.
+    let found =
+        |ws: &Workspace, word: &str| ws.search(word).unwrap().iter().any(|h| h.note.id == id);
+    assert!(found(&ws, "incluídos"));
+
+    ws.set_note_sensitive(&ids[0], true).unwrap();
+    assert!(
+        !found(&ws, "incluídos"),
+        "a marked article's cells found the matrix"
+    );
+    assert!(found(&ws, "Desfecho"), "the matrix itself is still found");
+    ws.set_note_sensitive(&ids[0], false).unwrap();
+    assert!(found(&ws, "incluídos"));
+
+    let folder = ws.create_folder("Pacientes", None).unwrap();
+    ws.rename_note_folder(&ids[0], Some(&folder.id)).unwrap();
+    assert!(found(&ws, "incluídos"));
+    ws.set_folder_sensitive(&folder.id, true).unwrap();
+    assert!(
+        !found(&ws, "incluídos"),
+        "a marked folder's article found the matrix"
+    );
+    // Out of the marked folder, it is open again.
+    ws.rename_note_folder(&ids[0], None).unwrap();
+    assert!(found(&ws, "incluídos"));
+    ws.rename_note_folder(&ids[0], Some(&folder.id)).unwrap();
+    assert!(!found(&ws, "incluídos"));
+    // The folder goes and its note keeps the guard as a mark of its own
+    // (the store's rule), so its cells stay out.
+    ws.delete_folder(&folder.id).unwrap();
+    assert!(ws.note_guarded(&ids[0]).unwrap());
+    assert!(!found(&ws, "incluídos"));
+
+    // Open again, then erased from this device: a gone article counts as
+    // guarded.
+    ws.set_note_sensitive(&ids[0], false).unwrap();
+    assert!(found(&ws, "incluídos"));
+    ws.trash_note(&ids[0]).unwrap();
+    assert!(
+        found(&ws, "incluídos"),
+        "the trash keeps an article as it was"
+    );
+    ws.purge_note(&ids[0]).unwrap();
+    assert!(
+        !found(&ws, "incluídos"),
+        "an erased article's cells found the matrix"
+    );
+}

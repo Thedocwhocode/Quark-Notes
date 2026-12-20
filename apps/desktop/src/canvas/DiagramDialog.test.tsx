@@ -56,7 +56,7 @@ describe("diagram dialog", () => {
     const { insert, onDone } = show(noteDiagram);
     fireEvent.click(await drawButton());
     await waitFor(() => expect(onDone).toHaveBeenCalledWith(3, true));
-    expect(noteDiagram).toHaveBeenCalledWith("n1", expect.any(Number));
+    expect(noteDiagram).toHaveBeenCalledWith("n1", "board", expect.any(Number));
     expect(insert).toHaveBeenCalledWith(FLOW);
   });
 
@@ -96,7 +96,7 @@ describe("diagram dialog", () => {
     fireEvent.click(await drawButton());
     fireEvent.click(await screen.findByShadowRole("button", { name: "Parar" }));
     // The stop names this sketch, so it cannot end a job started after it.
-    const tag = (noteDiagram.mock.calls[0] as unknown[])[1];
+    const tag = (noteDiagram.mock.calls[0] as unknown[])[2];
     expect(typeof tag).toBe("number");
     expect(api.askCancel).toHaveBeenCalledWith(tag);
     await act(async () => fail({ code: "question_cancelled", params: {} }));
@@ -154,7 +154,7 @@ describe("diagram dialog", () => {
     const { api, insert, view } = show(noteDiagram);
     fireEvent.click(await drawButton());
     view.unmount();
-    expect(api.askCancel).toHaveBeenCalledWith((noteDiagram.mock.calls[0] as unknown[])[1]);
+    expect(api.askCancel).toHaveBeenCalledWith((noteDiagram.mock.calls[0] as unknown[])[2]);
     await act(async () => finish({ mermaid: FLOW, cut: false }));
     expect(insert).not.toHaveBeenCalled();
   });

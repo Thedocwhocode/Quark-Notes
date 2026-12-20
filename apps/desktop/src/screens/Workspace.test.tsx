@@ -1275,6 +1275,37 @@ describe("a sensitive note in the workspace", () => {
     await lookGone();
   });
 
+  it("closes the look at what the server sees of a manuscript when the drawer closes", async () => {
+    // The manuscript itself is not marked, but its versions keep their
+    // chapters' text, and a chapter may be sensitive.
+    const thesis: NoteSummary = { ...secret, id: "m1", title: "Tese", kind: "manuscript", sensitive: false, guarded: false };
+    let drawer = true;
+    const [notice, shut] = closingNotice();
+    const manuscriptRead = vi.fn(() =>
+      Promise.resolve({ title: "Tese", goal: 0, words: 0, sections: [], versions: [], thesis: NO_THESIS }),
+    );
+    // The look answers for the manuscript itself.
+    const look = vi.fn(async () => ({ ...(await lookAnswer()), note_id: "m1", title: "Tese" }));
+    const api = fakeApi({
+      ...unlocked,
+      ...notice,
+      notes: () => Promise.resolve([thesis]),
+      readNote: () => Promise.resolve({ note: thesis, body: "", version: "v0" }),
+      manuscriptRead,
+      notePlayground: look,
+      sensitiveStatus: () => Promise.resolve(drawer),
+    } as Partial<Api>);
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("Tese"));
+    await waitFor(() => expect(manuscriptRead).toHaveBeenCalled());
+    await screen.findByShadowRole("button", { name: "O que o servidor vê" }, { timeout: 5000 });
+    await openLook();
+    expect(look).toHaveBeenCalledWith("m1");
+    drawer = false;
+    shut();
+    await lookGone();
+  });
+
   it("asks for a search as closed when closing fails and Rust's answer is lost too", async () => {
     // The window can only show the drawer closed; Rust may still hold it
     // open. Like a porter who could not hear whether the door locked: he

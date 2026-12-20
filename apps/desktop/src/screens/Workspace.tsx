@@ -758,9 +758,12 @@ export function WorkspaceScreen({ onLocked }: { onLocked: (idle?: boolean) => vo
     const owner = reading?.owner ? known(reading.owner) : undefined;
     if (owner === null || (owner && hides(owner))) closeReader();
     // The note as it stands now, not as it was when the look opened: a mark
-    // made since, here or on another device, closes the look as well.
+    // made since, here or on another device, closes the look as well. A
+    // manuscript's look closes too: its versions hold their chapters'
+    // text, and the window cannot tell whether one was or is guarded
+    // (phase 20, 8b2b3); Rust asks for the drawer to show it again.
     const peeked = peeking ? known(peeking.id) : undefined;
-    if (peeked === null || (peeked && hides(peeked))) setPeeking(null);
+    if (peeked === null || (peeked && (hides(peeked) || peeked.kind === "manuscript"))) setPeeking(null);
   }, [gate.open, notes, openNote, reading, peeking, isGuarded, closeReader]);
 
   const editorFor = (n: NoteSummary) =>

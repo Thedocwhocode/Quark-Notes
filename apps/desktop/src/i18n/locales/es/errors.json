@@ -229,6 +229,7 @@
   "minutes_no_lines": "La reunión no tiene transcripción que resumir.",
   "minutes_nothing": "El modelo no encontró en la transcripción ningún punto, decisión o tarea con la hora de algo dicho. No se creó ninguna nota.",
   "sensitive_locked": "Las notas sensibles están cerradas. Abre una de ellas con la contraseña e inténtalo de nuevo.",
+  "tasks_note_sensitive": "Esta nota es sensible, así que sus casillas no se convierten en tareas: el planificador muestra el título de las tareas sin pedir la contraseña, aquí y en tus otros dispositivos. Si quieres, crea la tarea con tus propias palabras.",
   "sensitive_needs_local": "Esta nota es sensible y solo va al modelo de este equipo, nunca a la nube: {{cause}}",
   "sensitive_grobid_remote": "Esta nota es sensible y su PDF solo va a un servidor GROBID de este equipo, nunca a {{server}}. No se envió nada.",
   "sensitive_marked_meanwhile": "Esta nota se marcó como sensible mientras el trabajo avanzaba, así que el resto no se envió a la nube. Inténtalo de nuevo: ahora va solo al modelo de este equipo."

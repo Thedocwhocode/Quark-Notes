@@ -15,7 +15,7 @@ use qn_core::planner::pomodoro::{Phase, Settings};
 use qn_core::planner::{Completion, Date, Lang, QuickTask, Task, quick};
 use qn_core::{NewTaskPlace, NoteTasksAdded, PomodoroView, TaskList, TaskMove, now_ms};
 
-use crate::backend::{Backend, CmdResult};
+use crate::backend::{Backend, CmdResult, user_error};
 use crate::msg::Msg;
 
 /// The window's calendar day ("2026-12-07"), or a message naming it.
@@ -54,6 +54,12 @@ impl Backend {
     /// Turns the open boxes of `text` (the note on screen, or an
     /// "Assistente" task list) into tasks linked to note `note`; boxes the
     /// note already has as tasks are skipped.
+    ///
+    /// Refused for a guarded note (`tasks_note_sensitive`), drawer open or
+    /// not (phase 20, 8b2b3): the Tasks tab, its reminders and the other
+    /// devices show a task's title with no drawer, so a box's words would
+    /// leave the note's guard. Checked under the same hold of the vault as
+    /// the write, so a mark set meanwhile cannot slip past.
     pub fn tasks_from_note(
         &self,
         note: &str,
@@ -62,7 +68,17 @@ impl Backend {
         lang: &str,
     ) -> CmdResult<NoteTasksAdded> {
         let today = day(today)?;
-        self.change(|ws| ws.add_note_tasks(note, text, today, Lang::from_tag(lang)))
+        let made = {
+            let mut guard = self.lock_ws();
+            let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
+            if ws.note_guarded(note).map_err(user_error)? {
+                return Err(Msg::new("tasks_note_sensitive"));
+            }
+            ws.add_note_tasks(note, text, today, Lang::from_tag(lang))
+                .map_err(user_error)
+        };
+        self.poke();
+        made
     }
 
     /// Saves a task as edited in the tab: `shown` is the task as the editor

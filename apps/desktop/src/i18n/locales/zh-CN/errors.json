@@ -226,6 +226,7 @@
   "minutes_no_lines": "这次会议没有可总结的转写。",
   "minutes_nothing": "模型没有在转写中找到与某句发言时间对应的要点、决定或任务。未创建笔记。",
   "sensitive_locked": "敏感笔记已关闭。请用密码打开其中一篇后重试。",
+  "tasks_note_sensitive": "这篇笔记是敏感笔记，它的复选框不会变成任务：任务规划器不需要密码就会显示任务标题，在这里和您的其他设备上都是如此。您可以用自己的话添加任务。",
   "sensitive_needs_local": "这篇笔记是敏感笔记，只交给本机的模型，绝不发往云端：{{cause}}",
   "sensitive_grobid_remote": "这篇笔记是敏感笔记，它的 PDF 只交给本机的 GROBID 服务器，绝不发往 {{server}}。什么都没有发送。",
   "sensitive_marked_meanwhile": "这篇笔记在任务进行中被标为敏感，因此其余内容没有发送到云端。请重试：现在它只交给本机的模型。"
