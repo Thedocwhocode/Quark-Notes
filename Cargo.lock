@@ -6565,6 +6565,7 @@ dependencies = [
  "qn-crypto",
  "qn-store",
  "rusqlite",
+ "sha2",
  "tempfile",
  "thiserror 2.0.21",
  "zeroize",

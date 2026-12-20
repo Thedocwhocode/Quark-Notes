@@ -204,6 +204,20 @@ async fn sensitive_unlock(b: B<'_>, password: Secret) -> CmdResult<()> {
 async fn sensitive_status(b: B<'_>) -> CmdResult<bool> {
     Ok(b.sensitive_open())
 }
+/// Up to `limit` lines of the access diary, newest first (phase 20, 8c).
+#[tauri::command]
+async fn access_log(
+    b: B<'_>,
+    before: Option<i64>,
+    limit: u32,
+) -> CmdResult<Vec<sensitive::AccessLineDto>> {
+    b.access_log(before, limit)
+}
+/// Checks the access diary's chain.
+#[tauri::command]
+async fn access_log_check(b: B<'_>) -> CmdResult<sensitive::AccessCheckDto> {
+    b.access_log_check()
+}
 /// Closes the notes marked sensitive now.
 #[tauri::command]
 async fn sensitive_lock(b: B<'_>) -> CmdResult<()> {
@@ -2188,6 +2202,8 @@ pub fn run() {
             note_sensitive_set,
             sensitive_unlock,
             sensitive_status,
+            access_log,
+            access_log_check,
             sensitive_lock,
             vault_set_idle_minutes,
             change_password,

@@ -9,7 +9,7 @@ mod common;
 
 use std::sync::Arc;
 
-use common::{PW, backend, board, model, text_note as note};
+use common::{PW, backend, board, model, secret_and_open, text_note as note};
 use quark_notes_desktop::backend::Backend;
 
 const FLOW: &str = "flowchart TD\n  A[Consulta] --> B{Exame normal?}\n  B -->|sim| C[Alta]\n  B -->|não| D[Retorno]";
@@ -127,8 +127,7 @@ fn a_sensitive_notes_boxes_never_become_tasks() {
 async fn a_sensitive_note_is_shared_only_with_the_drawer_open() {
     let tmp = tempfile::tempdir().unwrap();
     let b = backend(tmp.path());
-    let secret = note(&b, "# Prontuário\n\nSilva.", true);
-    let open = note(&b, "# Pauta\n\nitem 1", false);
+    let (secret, open) = secret_and_open(&b);
     let code = "codigo-de-teste";
     // Closed, the guard answers before anything else is tried.
     assert_eq!(

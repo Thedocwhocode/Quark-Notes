@@ -78,7 +78,7 @@ impl Backend {
         untitled: &str,
         guarded: bool,
     ) -> CmdResult<SitePages> {
-        let sources = self.export_asked(guarded, |ws| {
+        let sources = self.export_asked(guarded, ids, "site", |ws| {
             ws.site_sources(ids, unpublished, untitled, guarded)
         })?;
         let pages = sources

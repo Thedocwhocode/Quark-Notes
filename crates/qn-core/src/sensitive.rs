@@ -189,11 +189,15 @@ impl Workspace {
         }
     }
 
+    /// The note that file `id` belongs to.
+    pub fn attachment_owner(&self, id: &str) -> Result<String> {
+        Ok(self.store.attachment(id)?.note_id)
+    }
+
     /// Whether attachment `id` belongs to a guarded note: a guarded note's
     /// files open under the same guard as its text.
     pub fn attachment_guarded(&self, id: &str) -> Result<bool> {
-        let row = self.store.attachment(id)?;
-        self.note_guarded(&row.note_id)
+        self.note_guarded(&self.attachment_owner(id)?)
     }
 
     /// [`Workspace::attachment_guarded`] for a file that may be gone since

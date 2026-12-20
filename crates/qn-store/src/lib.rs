@@ -5,6 +5,7 @@
 //! The store is deliberately dumb: it keeps rows. CRDT logic lives in
 //! `qn-core`, which writes Loro updates here and compacts them into snapshots.
 
+mod access;
 mod schema;
 
 use std::collections::HashSet;
@@ -14,6 +15,7 @@ use qn_crypto::Key32;
 use rusqlite::{Connection, OptionalExtension, params};
 use thiserror::Error;
 
+pub use access::{AccessCheck, AccessLine};
 pub use rusqlite;
 
 #[derive(Debug, Error)]

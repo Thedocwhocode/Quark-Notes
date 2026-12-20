@@ -9,6 +9,27 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.10.25] - 2026-12-20
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Diário de acesso das notas sensíveis.** Em "Segurança", uma lista mostra quando as notas sensíveis foram abertas com a senha e quando cada uma delas foi aberta, exportada, compartilhada, desmarcada, mandada para a lixeira ou apagada de vez neste aparelho, com a data, a hora e o título da nota. Uma nota aberta várias vezes enquanto a gaveta está aberta conta uma vez; ao abrir a gaveta de novo, conta de novo.
+- **O diário mostra se foi mexido.** As linhas só são acrescentadas, ficam dentro do cofre cifrado e cada uma confere com a anterior, como as páginas numeradas e rubricadas do livro de um cartório. Se alguém alterar ou tirar uma linha fora do app, a tela diz qual linha deixou de conferir, ou que faltam linhas no fim.
+- **Sem linha, sem acesso.** Se o diário não puder ser escrito, a nota não abre, não sai e não é apagada, e a gaveta não abre. A linha é escrita antes do ato, como a assinatura no livro de retirada antes de o prontuário sair do arquivo: se o ato falhar depois (a cópia não se gravar, a internet cair no meio de um compartilhamento), a linha fica. Compartilhar sem o Sync ligado não manda nada e não vira linha.
+- **Exportar também é o arquivo anexo e o diagrama PRISMA.** Salvar a cópia do PDF de uma nota sensível, o diagrama PRISMA de uma triagem sensível ou as referências de notas sensíveis vira uma linha "exportou" a cada vez, mesmo com a nota já aberta. Uma nota escolhida duas vezes num site conta uma vez.
+
+Fica como está: o diário é só deste aparelho e não vai para os outros pelo Sync. O que o modelo de IA lê de uma nota sensível já pede a gaveta aberta, mas ainda não vira linha. Quem tiver a senha do cofre e uma ferramenta de banco de dados pode reescrever o diário inteiro; o diário mostra uma linha alterada, não uma falsificação de todas as páginas.
+
+### Adicionado
+
+- `qn-store`: migração 25, tabela `access_log` (seq, at, action, target, title, detail, hash) com gatilhos que recusam UPDATE e DELETE; `access.rs` com `append_access` (linha e registro da última linha em `meta`, `access_log_head`, no mesmo savepoint), `access_lines` (página da mais nova para trás) e `check_access_log` (refaz a corrente SHA-256 com cada campo e seu tamanho, confere numeração e o registro da última linha; diz a primeira linha que não confere, ou uma além da última quando faltam linhas no fim). `sha2` já estava no workspace.
+- `qn-core`: `access.rs` com `AccessAction` (drawer, open, export, share, unmark, trash, erase), `Workspace::log_access` (guarda o título da nota ou o nome da pasta naquele momento), `access_log` e `access_log_check`; `attachment_owner`.
+- Desktop, `sensitive.rs`: `Access`/`Target` dizem o que cada comando faz a uma coisa protegida; `guard_as` → `pass_and_log` escreve a linha depois de a gaveta deixar passar e antes de o comando agir, e uma linha que não se escreve recusa o comando. `SensitiveGate.opened` conta a abertura de uma nota uma vez por abertura da gaveta (limpo em `close`; tirado de volta se a linha falhar). `sensitive_unlock` escreve `drawer` antes de abrir. `export_guarded`/`export_asked`/`version_guarded`/`change_guarded`/`with_access` recebem o que escrever; `export_asked` escreve uma linha por nota protegida do site; `share_note` escreve `share` só com o Sync ligado (sem ele, a gaveta responde primeiro e nada é escrito); `export_asked` conta cada nota uma vez; a cópia do anexo (`with_attachment` recebe a ação) e o PRISMA (`screening_save_prisma`) escrevem `export`; `Workspace::export_references` devolve `ReferencesExport` com as notas protegidas que entraram, e `Backend::export_references` escreve uma linha por nota antes de devolver o texto; `trash_note`/`purge_note` escrevem `trash`/`erase` (`log_if_guarded`). Comandos `access_log` e `access_log_check`.
+- Janela: `AccessLog` dentro de `SecurityDialog` (50 linhas por vez, "Mostrar linhas mais antigas", página pedida antes de reabrir a janela não entra na lista nova, nem o erro dela, e não segura o botão), textos nas quatro línguas; `dayAndTime` passa para `lib/clock.ts` e é usado também pela lista de reuniões.
+- Testes: `qn-store` (linhas numeradas, gatilhos, linha alterada, tirada do meio, cortada do fim, reescrita com o próprio resumo), `qn-core` (título guardado, reabrir o cofre), `tests/sensitive_access.rs` (cada uso escreve uma linha, nota aberta duas vezes conta uma, pasta desmarcada e nota tirada da pasta, arquivo de nota protegida), teste de unidade em `sensitive.rs` (sem linha, nada abre nem sai, referências incluídas), `tests/sensitive_library.rs` (referências protegidas exportadas) e `tests/sync.rs` (nota protegida compartilhada) e `SecurityDialog.test.tsx`. As guardas novas foram conferidas por mutação.
+
 ## [v0.10.24] - 2026-12-20
 
 ### Em linguagem simples

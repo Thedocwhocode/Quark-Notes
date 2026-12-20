@@ -6,6 +6,8 @@ import { listen } from "@tauri-apps/api/event";
 import { isAppMessage, messageText } from "../i18n";
 import { vaultLocks } from "./session";
 import type {
+  AccessCheck,
+  AccessLine,
   SiteFile,
   SitePages,
   Highlight,
@@ -214,6 +216,11 @@ export const api = {
   sensitiveStatus: () => invoke<boolean>("sensitive_status"),
   /** Closes the sensitive notes at once. */
   sensitiveLock: () => invoke<void>("sensitive_lock"),
+  /** Up to `limit` lines of the access diary, newest first, from before
+   *  line `before` (phase 20, 8c). */
+  accessLog: (before: number | null, limit: number) => invoke<AccessLine[]>("access_log", { before, limit }),
+  /** Checks the access diary's chain. */
+  accessLogCheck: () => invoke<AccessCheck>("access_log_check"),
   /** The sensitive notes closed by themselves, pushed from Rust. Returns an
    *  unsubscribe function. */
   onSensitiveClosed: async (cb: () => void): Promise<() => void> =>

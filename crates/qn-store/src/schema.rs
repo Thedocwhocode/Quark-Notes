@@ -454,6 +454,24 @@ const MIGRATIONS: &[&str] = &[
     // holds on every device of the account.
     "ALTER TABLE notes ADD COLUMN sensitive INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE folders ADD COLUMN sensitive INTEGER NOT NULL DEFAULT 0",
+    // 25: the access diary (phase 20, deliverable 8c): one line each time a
+    // sensitive note is opened, exported, shared, unmarked or deleted here,
+    // each with a hash chained to the line before it (see `access.rs`).
+    // Lines are only added: the table refuses a change or a removal.
+    // Never synced.
+    "CREATE TABLE access_log (
+        seq INTEGER PRIMARY KEY,
+        at INTEGER NOT NULL,
+        action TEXT NOT NULL,
+        target TEXT NOT NULL,
+        title TEXT NOT NULL,
+        detail TEXT NOT NULL,
+        hash BLOB NOT NULL
+    );
+    CREATE TRIGGER access_log_no_update BEFORE UPDATE ON access_log
+        BEGIN SELECT RAISE(ABORT, 'the access diary is only added to'); END;
+    CREATE TRIGGER access_log_no_delete BEFORE DELETE ON access_log
+        BEGIN SELECT RAISE(ABORT, 'the access diary is only added to'); END",
 ];
 
 /// Runs the migrations this database has not had yet, each with its version bump in one

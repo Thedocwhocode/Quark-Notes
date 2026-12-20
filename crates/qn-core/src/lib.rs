@@ -5,6 +5,8 @@
 //! stored as a small CRDT update, so two devices (or two people) can edit
 //! the same note offline and merge later without conflicts.
 
+mod access;
+pub use access::AccessAction;
 mod ask;
 mod attachment;
 mod backlinks;
@@ -100,7 +102,7 @@ pub use highlight::{
 pub use idle::{IDLE_LOCK_DEFAULT_MIN, IDLE_LOCK_MAX_MIN};
 pub use library::{
     CSL_ELEMENT, ImportError, ImportReport, LibraryEntry, MAX_IMPORT_BYTES, MAX_IMPORT_REFS,
-    STUDY_KEY, TITLE_FROM_FILE,
+    ReferencesExport, STUDY_KEY, TITLE_FROM_FILE,
 };
 pub use manuscript::{
     MAX_DEPTH, MAX_MANUSCRIPT_HISTORY, MAX_MANUSCRIPT_OPS, MAX_MANUSCRIPT_SECTIONS,
@@ -133,7 +135,7 @@ pub use pdf_search::{PDF_INDEX_CHARS, PDF_INDEX_PAGES, PdfHit, pdf_passages};
 pub use playground::{CIPHER_HEAD, Checks, Held, Playground, Sealed};
 pub use qn_crypto::{KdfParams, PublicIdentity, RecoveryPhrase};
 pub use qn_planner as planner;
-pub use qn_store::{Folder, Guarded, NoteKind, StoreError};
+pub use qn_store::{AccessCheck, AccessLine, Folder, Guarded, NoteKind, StoreError};
 pub use qn_sync_proto as proto;
 pub use refcheck::{
     CitationCheck, FormattedRef, FormattedRun, IncompleteRef, MAX_LINES_PER_KEY, RefNote,

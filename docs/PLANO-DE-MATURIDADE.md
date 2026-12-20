@@ -2810,6 +2810,18 @@ for publicada, e fica registrado aqui desde já.
    uma versão já espera a gaveta quando uma nota que é ou foi capítulo do manuscrito é
    protegida agora. Uma tela lida com a gaveta aberta (manuscrito, matriz, triagem)
    esconde tudo ao fechar a gaveta, até o cofre responder fechado.
+   *Diário de acesso feito na v0.10.25:* uma linha cada vez que a gaveta abre com a
+   senha e cada vez que uma nota protegida é aberta (uma vez por abertura da gaveta),
+   exportada, compartilhada, desprotegida (marca tirada, nota tirada da pasta marcada,
+   pasta desmarcada), mandada para a lixeira ou apagada de vez neste aparelho. As linhas
+   ficam no cofre, só são acrescentadas (a tabela recusa mudar ou apagar) e cada uma
+   carrega o resumo SHA-256 dela encadeado ao da anterior; o número e o resumo da última
+   ficam à parte, para um corte no fim aparecer. "Segurança" mostra o diário e diz se a
+   corrente confere, ou qual linha deixou de conferir. Uma linha que não se escreve
+   impede a ação; escrita antes do ato, ela fica mesmo que o ato falhe depois (registra
+   o acesso liberado). Cópia do anexo, PRISMA e referências contam como exportação. O diário não vai pelo Sync. Ainda não viram linha as leituras do
+   modelo de IA (que já pedem a gaveta aberta); quem tem a senha e uma ferramenta de
+   banco pode reescrever a corrente inteira, e isso fica escrito como limite.
 9. **Documento de conformidade** (`docs/CONFORMIDADE.md`): uma tabela que liga cada
    controle do código ao item de cada norma e à evidência que o prova (teste, log de CI,
    configuração), mais a lista do que só um auditor externo pode fazer.

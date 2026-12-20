@@ -1283,10 +1283,9 @@ mod tests {
 
     #[test]
     fn sound_whose_day_passed_while_locked_is_erased_on_unlock() {
-        const PW: &str = "pão de queijo às três da tarde";
+        use crate::backend::TEST_PW as PW;
         let tmp = tempfile::tempdir().unwrap();
-        let b = crate::backend::backend_at(&tmp);
-        b.create(PW).unwrap();
+        let b = crate::backend::made_backend_at(&tmp);
         b.lock();
         // A meeting kept for one day, three days ago, written while the app
         // was closed: its day passed with nobody to clean.
