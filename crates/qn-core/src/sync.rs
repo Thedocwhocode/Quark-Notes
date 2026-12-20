@@ -2401,6 +2401,11 @@ impl Workspace {
                 if s.targets.contains_key(&doc) && s.caught_up.insert(doc) {
                     s.poll_wanted = true;
                 }
+                // A note's document read to its end: its content is here,
+                // whatever it holds (phase 20, 8d).
+                if let Some(Target::Note(id)) = s.targets.get(&doc) {
+                    self.store.clear_note_awaiting(id)?;
+                }
                 // Everything up to `head` that did not come is ours (see
                 // `Workspace::note_subscribed`).
                 if matches!(s.targets.get(&doc), Some(Target::Note(_))) {
@@ -7256,6 +7261,61 @@ mod stale_tests {
         )
         .unwrap();
         assert!(!s.take_poll_wanted(), "not followed");
+    }
+
+    /// A note the manifest brings from another device waits for its
+    /// content until its document is read to its end here (phase 20, 8d):
+    /// until then "Exportar tudo" names it as not read instead of writing
+    /// it out empty. A note made here never waits, and an empty one that
+    /// arrived is here as it is.
+    #[test]
+    fn a_note_from_another_device_waits_for_its_content_until_read() {
+        let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (mut a, mut b) = (workspace(&da), workspace(&db));
+        let mine = b.create_note(None, NoteKind::Doc).unwrap().id;
+        let note = a.create_note(None, NoteKind::Doc).unwrap().id;
+        b.manifest
+            .import(&a.manifest.export_all().unwrap())
+            .unwrap();
+        b.project_manifest().unwrap();
+        assert!(b.store.note_awaiting(&note).unwrap());
+        assert!(!b.store.note_awaiting(&mine).unwrap());
+        assert!(b.portable_note(&note).is_err());
+        assert!(b.portable_note(&mine).is_ok());
+        // Projected again, the row is not new: it does not wait again.
+        b.store.clear_note_awaiting(&note).unwrap();
+        b.project_manifest().unwrap();
+        assert!(!b.store.note_awaiting(&note).unwrap());
+        b.store.set_note_awaiting(&note).unwrap();
+
+        let mut s = SyncSession::ready_for_tests();
+        let (doc, _) = b.note_doc(&note).unwrap();
+        // A document not followed says nothing of the note.
+        b.sync_handle(
+            &mut s,
+            ServerMsg::Subscribed {
+                doc,
+                head: 0,
+                writable: true,
+            },
+        )
+        .unwrap();
+        assert!(b.store.note_awaiting(&note).unwrap());
+        s.targets.insert(doc, Target::Note(note.clone()));
+        b.sync_handle(
+            &mut s,
+            ServerMsg::Subscribed {
+                doc,
+                head: 0,
+                writable: true,
+            },
+        )
+        .unwrap();
+        assert!(!b.store.note_awaiting(&note).unwrap());
+        assert_eq!(
+            b.portable_note(&note).unwrap().text,
+            Some(("md", String::new()))
+        );
     }
 
     /// A vault with one note whose first edit the server took, and someone

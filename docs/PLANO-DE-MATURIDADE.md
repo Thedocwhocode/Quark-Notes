@@ -2826,7 +2826,13 @@ for publicada, e fica registrado aqui desde já.
    nova em Downloads toda nota, de qualquer tipo e até da lixeira, como JSON completo
    (formato `quark-notes/nota/v1`), o texto também em Markdown, os anexos na cópia
    limpa, as referências em CSL-JSON e um `manifesto.json`; as notas protegidas só
-   entram a pedido, com a gaveta aberta e uma linha no diário cada uma. Falta a 8d2
+   entram a pedido, com a gaveta aberta (conferida a cada item) e uma linha no diário
+   cada uma. Conta como protegida a nota que guarda palavras de uma: conversa com
+   resposta tirada dela, manuscrito com capítulo protegido, matriz com linha sobre
+   artigo protegido. Nota trazida de outro aparelho cujo documento ainda não foi lido
+   até o fim aqui (migração 26), anexo a caminho e referências ilegíveis saem como "não
+   lidos" no manifesto, nunca vazios. A pasta leva o aviso `exportacao-incompleta.txt`
+   até terminar; uma falha que não consegue apagá-la diz onde ela ficou. Falta a 8d2
    (apagar a conta e os dados do servidor com comprovante, o diário junto) e a 8d3
    (prazos de aviso no roteiro de incidente).
 9. **Documento de conformidade** (`docs/CONFORMIDADE.md`): uma tabela que liga cada

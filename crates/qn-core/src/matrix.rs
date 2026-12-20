@@ -710,6 +710,13 @@ impl Model {
     }
 }
 
+/// The article notes a matrix's rows are about: the notes
+/// whose words its cells may quote (phase 20, 8d).
+pub(crate) fn matrix_articles(elements: &[(String, String)]) -> Vec<String> {
+    let view = Model::read(elements).view(|_| MatrixArticle::default());
+    view.rows.into_iter().map(|r| r.note).collect()
+}
+
 /// A matrix's title, excerpt and search text, for the note list and the
 /// search index: the title (or, untitled, the first variable's name), the
 /// variable names as the excerpt, and every cell's text and excerpt but

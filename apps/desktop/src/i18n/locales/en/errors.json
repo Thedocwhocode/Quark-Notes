@@ -137,6 +137,7 @@
   "export_unknown_format": "Unknown export format: {{format}}",
   "export_no_folder": "Could not find this computer's Downloads folder. Use \"Copy\".",
   "export_save_failed": "Could not save the file: {{detail}}",
+  "export_left_partial": "The export stopped ({{cause}}) and the unfinished folder could not be deleted: {{path}}. It carries the notice exportacao-incompleta.txt; delete it by hand.",
   "attachment_not_bytes": "The PDF has to arrive as bytes.",
   "attachment_too_large": "The PDF is over {{megabytes}} MB.",
   "attachment_not_pdf": "This file is not a PDF.",

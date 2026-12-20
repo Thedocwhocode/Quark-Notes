@@ -887,6 +887,38 @@ impl Store {
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
+    /// Lists note `id` as waiting for its content: a row the manifest
+    /// brought from another device, whose document has not been read
+    /// here yet (phase 20, deliverable 8d).
+    pub fn set_note_awaiting(&self, id: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO notes_awaiting (note_id) VALUES (?1)",
+            [id],
+        )?;
+        Ok(())
+    }
+
+    /// Note `id`'s content has arrived: its document was read to its end.
+    pub fn clear_note_awaiting(&self, id: &str) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM notes_awaiting WHERE note_id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Whether note `id` still waits for its content
+    /// ([`Store::set_note_awaiting`]).
+    pub fn note_awaiting(&self, id: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT 1 FROM notes_awaiting WHERE note_id = ?1",
+                [id],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    }
+
     /// The notes in the trash, most recently trashed first (conversations and memories left out).
     pub fn trashed(&self) -> Result<Vec<NoteRow>> {
         let mut st = self.conn.prepare(&format!(

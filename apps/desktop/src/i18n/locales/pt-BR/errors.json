@@ -137,6 +137,7 @@
   "export_unknown_format": "Formato de exportação desconhecido: {{format}}",
   "export_no_folder": "Não achei a pasta Downloads deste computador. Use \"Copiar\".",
   "export_save_failed": "Não deu para salvar o arquivo: {{detail}}",
+  "export_left_partial": "A exportação parou ({{cause}}) e a pasta incompleta não pôde ser apagada: {{path}}. Ela traz o aviso exportacao-incompleta.txt; apague-a à mão.",
   "attachment_not_bytes": "O PDF precisa chegar como bytes.",
   "attachment_too_large": "O PDF passa de {{megabytes}} MB.",
   "attachment_not_pdf": "Este arquivo não é um PDF.",

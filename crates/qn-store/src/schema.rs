@@ -472,6 +472,14 @@ const MIGRATIONS: &[&str] = &[
         BEGIN SELECT RAISE(ABORT, 'the access diary is only added to'); END;
     CREATE TRIGGER access_log_no_delete BEFORE DELETE ON access_log
         BEGIN SELECT RAISE(ABORT, 'the access diary is only added to'); END",
+    // 26: notes whose content has not arrived here yet (phase 20,
+    // deliverable 8d): a row the manifest brought from another device is
+    // listed until its document has been read to its end here, so an
+    // export names it as not read instead of writing it out empty. Never
+    // synced; goes with its note.
+    "CREATE TABLE notes_awaiting (
+        note_id TEXT PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE
+    )",
 ];
 
 /// Runs the migrations this database has not had yet, each with its version bump in one

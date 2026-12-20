@@ -356,3 +356,16 @@ fn a_chapter_deleted_for_good_still_guards_the_versions() {
     ws.purge_note(&intro).unwrap();
     assert!(ws.manuscript_chapters_guarded(&id).unwrap());
 }
+
+/// "Exportar tudo" counts a manuscript as guarded while a chapter is
+/// guarded, now or since a version was kept (phase 20, 8d): its versions
+/// hold the chapters' words.
+#[test]
+fn a_manuscript_with_a_guarded_chapter_counts_as_guarded_for_the_export() {
+    let (_d, mut ws) = fresh();
+    let (id, intro, _) = thesis(&mut ws);
+    ws.manuscript_save_version(&id, "v1", "Antes").unwrap();
+    assert_eq!(ws.portable_guarded(&id).unwrap(), Some(false));
+    ws.set_note_sensitive(&intro, true).unwrap();
+    assert_eq!(ws.portable_guarded(&id).unwrap(), Some(true));
+}

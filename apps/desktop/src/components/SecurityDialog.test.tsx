@@ -168,10 +168,10 @@ describe("the access diary", () => {
     fireEvent.click(await screen.findByShadowRole("button", { name: "Exportar tudo" }));
     expect(exportEverything).toHaveBeenLastCalledWith(false);
     expect(await screen.findByText("Pronto: 12 notas exportadas para /baixados/exportacao-quark-notes. Anexos: 3.")).toBeTruthy();
-    expect(screen.getByText(/2 notas sensíveis ficaram de fora\./)).toBeTruthy();
+    expect(screen.getByText(/2 notas sensíveis, ou que guardam trechos de uma, ficaram de fora\./)).toBeTruthy();
     fireEvent.click(await screen.findByShadowRole("button", { name: "Incluir mesmo assim" }));
     expect(exportEverything).toHaveBeenLastCalledWith(true);
-    await waitFor(() => expect(screen.queryByText(/notas sensíveis ficaram de fora/)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/ficaram de fora/)).toBeNull());
   });
 
   it("drops an export's answer once the dialog closed and opened again", async () => {

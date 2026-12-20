@@ -199,6 +199,15 @@ fn new_folder(dir: &Path) -> CmdResult<PathBuf> {
 /// A new, empty folder in `dir`, readable by this user only: `stem`, or
 /// the first of "… (2)", "… (3)", ... not taken there.
 pub(crate) fn new_folder_named(dir: &Path, stem: &str) -> CmdResult<PathBuf> {
+    folder_named(dir, stem, false)
+}
+
+/// [`new_folder_named`], or with `reuse` the folder `stem` already in
+/// `dir` (a real folder, never a link to one elsewhere): like two boxes
+/// with one label going on one shelf. A file of that name, or with no
+/// `reuse` anything of it, is passed over for "… (2)" and so on. Readable
+/// by this user only on systems with such modes.
+pub(crate) fn folder_named(dir: &Path, stem: &str, reuse: bool) -> CmdResult<PathBuf> {
     let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
@@ -206,7 +215,16 @@ pub(crate) fn new_folder_named(dir: &Path, stem: &str) -> CmdResult<PathBuf> {
         dir,
         stem,
         "",
-        |path| builder.create(path),
+        |path| match builder.create(path) {
+            Err(e)
+                if reuse
+                    && e.kind() == std::io::ErrorKind::AlreadyExists
+                    && std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) =>
+            {
+                Ok(())
+            }
+            made => made,
+        },
         "too many folders with this name",
     )?;
     Ok(path)

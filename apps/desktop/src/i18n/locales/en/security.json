@@ -44,9 +44,9 @@
   "data_exporting": "Exporting…",
   "data_done_one": "Done: {{count}} note exported to {{path}}. Attachments: {{files}}.",
   "data_done_other": "Done: {{count}} notes exported to {{path}}. Attachments: {{files}}.",
-  "data_unread_one": "One note or attachment has not reached this device yet and was left out; the folder's manifesto.json file says which.",
-  "data_unread_other": "{{count}} notes or attachments have not reached this device yet and were left out; the folder's manifesto.json file says which.",
-  "data_left_out_one": "One sensitive note was left out.",
-  "data_left_out_other": "{{count}} sensitive notes were left out.",
+  "data_unread_one": "One item could not be read on this device (it has not arrived yet or does not open) and was left out; the folder's manifesto.json file says which.",
+  "data_unread_other": "{{count}} items could not be read on this device (they have not arrived yet or do not open) and were left out; the folder's manifesto.json file says which.",
+  "data_left_out_one": "One sensitive note, or one holding passages of one, was left out.",
+  "data_left_out_other": "{{count}} sensitive notes, or notes holding passages of one, were left out.",
   "access_detail_everything": "export everything"
 }

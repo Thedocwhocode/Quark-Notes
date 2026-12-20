@@ -78,6 +78,8 @@ fn every_note_goes_out_whole_and_the_sensitive_ones_only_when_asked() {
     assert_eq!((done.left_out, done.unread, done.files), (2, 0, 1));
     let first = PathBuf::from(&done.path);
     assert_eq!(first, out.join("exportacao-quark-notes"));
+    // Finished: the notice that it is not is gone.
+    assert!(!first.join("exportacao-incompleta.txt").exists());
     let m = manifest(&first);
     let ids = listed(&m);
     for id in [&plain, &table, &paper, &trashed] {

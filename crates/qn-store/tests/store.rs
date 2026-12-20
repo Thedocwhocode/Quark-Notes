@@ -2114,3 +2114,29 @@ fn a_guarded_note_found_by_its_title_keeps_its_place_whatever_its_text() {
     .unwrap();
     assert_eq!(ids(), before, "the guarded text moved its note");
 }
+
+/// A note waiting for its content stays listed until its content is said
+/// to be here, and goes from the list with its note (phase 20, 8d).
+#[test]
+fn a_note_waits_for_its_content_until_told_and_never_after_its_purge() {
+    let s = mem();
+    s.put_note(&note("n1", None, 1)).unwrap();
+    s.put_note(&note("n2", None, 2)).unwrap();
+    assert!(!s.note_awaiting("n1").unwrap());
+    s.set_note_awaiting("n1").unwrap();
+    s.set_note_awaiting("n1").unwrap();
+    s.set_note_awaiting("n2").unwrap();
+    assert!(s.note_awaiting("n1").unwrap() && s.note_awaiting("n2").unwrap());
+    // An update of the row's details is not its content.
+    s.put_note(&note("n1", None, 3)).unwrap();
+    assert!(s.note_awaiting("n1").unwrap());
+    s.clear_note_awaiting("n1").unwrap();
+    assert!(!s.note_awaiting("n1").unwrap());
+    s.purge_note("n2").unwrap();
+    assert!(!s.note_awaiting("n2").unwrap());
+    // A note made again under the same id starts with its content here.
+    s.put_note(&note("n2", None, 4)).unwrap();
+    assert!(!s.note_awaiting("n2").unwrap());
+    // Only a note the vault has can wait.
+    assert!(s.set_note_awaiting("nunca").is_err());
+}

@@ -44,9 +44,9 @@
   "data_exporting": "Exportando…",
   "data_done_one": "Pronto: {{count}} nota exportada para {{path}}. Anexos: {{files}}.",
   "data_done_other": "Pronto: {{count}} notas exportadas para {{path}}. Anexos: {{files}}.",
-  "data_unread_one": "Uma nota ou um anexo ainda não chegou a este aparelho e ficou de fora; o arquivo manifesto.json da pasta diz qual.",
-  "data_unread_other": "{{count}} notas ou anexos ainda não chegaram a este aparelho e ficaram de fora; o arquivo manifesto.json da pasta diz quais.",
-  "data_left_out_one": "Uma nota sensível ficou de fora.",
-  "data_left_out_other": "{{count}} notas sensíveis ficaram de fora.",
+  "data_unread_one": "Um item não pôde ser lido neste aparelho (ainda não chegou ou não abre) e ficou de fora; o arquivo manifesto.json da pasta diz qual.",
+  "data_unread_other": "{{count}} itens não puderam ser lidos neste aparelho (ainda não chegaram ou não abrem) e ficaram de fora; o arquivo manifesto.json da pasta diz quais.",
+  "data_left_out_one": "Uma nota sensível, ou que guarda trechos de uma, ficou de fora.",
+  "data_left_out_other": "{{count}} notas sensíveis, ou que guardam trechos de uma, ficaram de fora.",
   "access_detail_everything": "exportar tudo"
 }

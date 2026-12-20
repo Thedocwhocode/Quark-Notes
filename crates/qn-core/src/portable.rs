@@ -32,6 +32,9 @@ pub struct PortableNote {
     pub text: Option<(&'static str, String)>,
     /// The note's files kept here, oldest first.
     pub attachments: Vec<AttachmentInfo>,
+    /// The ids of the note's files still on their way here: named in the
+    /// export's list as not read, so it never looks whole when it is not.
+    pub incoming: Vec<String>,
 }
 
 impl Workspace {
@@ -46,20 +49,66 @@ impl Workspace {
             .collect())
     }
 
-    /// Whether note `id` is guarded now, or `None` when it was deleted for
-    /// good since it was listed.
-    pub fn portable_guarded(&self, id: &str) -> Result<Option<bool>> {
-        match self.store.note(id) {
-            Ok(row) => Ok(Some(row.guarded)),
-            Err(qn_store::StoreError::NotFound(_)) => Ok(None),
-            Err(e) => Err(e.into()),
+    /// Whether note `id` must count as guarded for the export now, or
+    /// `None` when it was deleted for good since it was listed. Marked
+    /// (itself or by its folder), or a kind that keeps words of guarded
+    /// notes inside it: a conversation with an answer drawn from one, a
+    /// manuscript with a version of a guarded chapter, a matrix with cells
+    /// about a guarded article. A note gone from this device counts as
+    /// guarded there, as in [`Workspace::note_guarded_or_gone`]: what it
+    /// was can no longer be read, and the words may still be its. Like a
+    /// letter quoting a sealed one: it goes in the sealed pile too. A
+    /// content that cannot be read here says not guarded, as
+    /// [`Workspace::portable_note`] then fails on the same read and names
+    /// the note as not read.
+    pub fn portable_guarded(&mut self, id: &str) -> Result<Option<bool>> {
+        let row = match self.store.note(id) {
+            Ok(row) => row,
+            Err(qn_store::StoreError::NotFound(_)) => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        if row.guarded {
+            return Ok(Some(true));
         }
+        let drawn_on: Vec<String> = match row.kind {
+            NoteKind::Chat => match self.doc(id) {
+                Ok(doc) => crate::memory::chat_messages_of(doc)
+                    .iter()
+                    .flat_map(crate::ChatMessage::held_by)
+                    .map(str::to_owned)
+                    .collect(),
+                Err(_) => return Ok(Some(false)),
+            },
+            NoteKind::Manuscript => {
+                return Ok(Some(self.manuscript_chapters_guarded(id).unwrap_or(false)));
+            }
+            NoteKind::Matrix => match self.doc(id) {
+                Ok(doc) => crate::matrix::matrix_articles(&doc.canvas_elements()),
+                Err(_) => return Ok(Some(false)),
+            },
+            _ => Vec::new(),
+        };
+        // Each note looked up once, however many answers or rows name it.
+        let mut seen = std::collections::HashSet::new();
+        for note in drawn_on.iter().filter(|n| seen.insert(n.as_str())) {
+            if self.note_guarded_or_gone(note)? {
+                return Ok(Some(true));
+            }
+        }
+        Ok(Some(false))
     }
 
     /// Note `id` in an open form. Reads its content: the caller decides
     /// first whether a guarded note may go out.
+    /// A note whose content has not arrived here yet is refused, so it is
+    /// named as not read instead of going out empty.
     pub fn portable_note(&mut self, id: &str) -> Result<PortableNote> {
         let row = self.store.note(id)?;
+        if self.store.note_awaiting(id)? {
+            return Err(crate::CoreError::NotFound(format!(
+                "the content of note {id} has not arrived here yet"
+            )));
+        }
         let folder = self.folder_path(row.folder_id.as_deref())?;
         let content = self.doc(id)?.portable();
         let text = match row.kind {
@@ -69,6 +118,11 @@ impl Workspace {
             _ => None,
         };
         let attachments = self.attachments(id)?;
+        let incoming = self
+            .incoming_attachments(id)?
+            .into_iter()
+            .map(|a| a.id)
+            .collect();
         let json = note_json(&row, &folder, content);
         Ok(PortableNote {
             id: row.id,
@@ -78,6 +132,7 @@ impl Workspace {
             json,
             text,
             attachments,
+            incoming,
         })
     }
 
@@ -196,5 +251,60 @@ mod tests {
         ws.trash_note(&plain.id).unwrap();
         ws.purge_note(&plain.id).unwrap();
         assert_eq!(ws.portable_guarded(&plain.id).unwrap(), None);
+    }
+
+    /// A conversation with an answer drawn from a guarded note (marked
+    /// itself or by its folder) counts as guarded for the export: the
+    /// answer may repeat the note's words. One drawn from open notes only
+    /// does not.
+    #[test]
+    fn a_conversation_drawing_on_a_guarded_note_counts_as_guarded() {
+        let (_d, mut ws) = ws();
+        let secret = ws.create_note(None, NoteKind::Doc).unwrap().id;
+        let open = ws.create_note(None, NoteKind::Doc).unwrap().id;
+        let answer = |note: &str| {
+            let mut m = crate::ChatMessage::assistant("Segundo a nota [1].");
+            m.sources = vec![crate::ChatSource {
+                n: 1,
+                note_id: note.to_owned(),
+                title: "Nota".into(),
+                seq: 0,
+            }];
+            m
+        };
+        let start = |ws: &mut Workspace, note: &str| {
+            let first = [crate::ChatMessage::user("Pergunta"), answer(note)];
+            ws.start_chat_with(&first).unwrap().0.id
+        };
+        let on_secret = start(&mut ws, &secret);
+        let on_open = start(&mut ws, &open);
+        assert_eq!(ws.portable_guarded(&on_secret).unwrap(), Some(false));
+        ws.set_note_sensitive(&secret, true).unwrap();
+        assert_eq!(ws.portable_guarded(&on_secret).unwrap(), Some(true));
+        assert_eq!(ws.portable_guarded(&on_open).unwrap(), Some(false));
+        // A note guarded by its folder counts too.
+        let folder = ws.create_folder("Pacientes", None).unwrap().id;
+        ws.set_folder_sensitive(&folder, true).unwrap();
+        ws.rename_note_folder(&open, Some(&folder)).unwrap();
+        assert_eq!(ws.portable_guarded(&on_open).unwrap(), Some(true));
+    }
+
+    #[test]
+    fn a_file_still_on_its_way_is_named() {
+        let (_d, mut ws) = ws();
+        let bytes = crate::attachment::tests::pdf("Laudo", None, "");
+        let (note, att) = match ws.add_pdf(None, "laudo.pdf", &bytes).unwrap() {
+            crate::PdfAdded::Kept {
+                note, attachment, ..
+            } => (note.id, attachment.id),
+            other => panic!("expected Kept, got {other:?}"),
+        };
+        let kept = ws.portable_note(&note).unwrap();
+        assert_eq!((kept.attachments.len(), kept.incoming.len()), (1, 0));
+        // Kept on another device only: this one still waits for it.
+        ws.store.delete_attachment(&att).unwrap();
+        let waiting = ws.portable_note(&note).unwrap();
+        assert!(waiting.attachments.is_empty());
+        assert_eq!(waiting.incoming, [att]);
     }
 }

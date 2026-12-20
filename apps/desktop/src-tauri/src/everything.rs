@@ -10,7 +10,13 @@
 //! notes in, which needs the drawer open; each one that goes out writes its
 //! line in the access diary first. The vault is held one note at a time,
 //! so the window stays usable during a long export, and each note's mark
-//! is read again just before it goes.
+//! is read again just before it goes. A conversation, manuscript or matrix
+//! that keeps words of a guarded note counts as guarded too.
+//!
+//! The folder carries a notice that it is not finished from its first file
+//! until its list is written, so a folder left behind by a crash says so;
+//! one left by a failure is taken away, and if that fails too the person
+//! is told where it is.
 
 use std::path::{Path, PathBuf};
 
@@ -35,6 +41,16 @@ const FILES_DIR: &str = "anexos";
 const EXPORT_FORMAT: &str = "quark-notes/exportacao/v1";
 /// What the diary names an export of everything.
 const DETAIL: &str = "everything";
+/// The notice an export not finished yet carries, written first and taken
+/// away last, like the "em obras" sign on a door.
+const UNFINISHED: &str = "exportacao-incompleta.txt";
+/// What the notice says, in the languages the app speaks.
+const UNFINISHED_TEXT: &str = "Esta exportação do Quark Notes não terminou: falta o que não chegou a ser escrito. Apague esta pasta e exporte de novo.\n\
+This Quark Notes export did not finish: what was not written yet is missing. Delete this folder and export again.\n\
+Esta exportación de Quark Notes no terminó: falta lo que no llegó a escribirse. Borre esta carpeta y exporte de nuevo.\n\
+此 Quark Notes 导出未完成：尚未写入的内容缺失。请删除此文件夹并重新导出。\n";
+/// What the list names the references by when they could not be read.
+const REFERENCES: &str = "referencias";
 
 /// What "Exportar tudo" did.
 #[derive(Serialize, Debug, PartialEq, Eq)]
@@ -87,7 +103,7 @@ struct Manifest {
 /// What became of one note listed for the export.
 enum Took {
     /// Read, to be written once the vault is let go.
-    Note(Taken),
+    Note(Box<Taken>),
     /// Guarded now, and the person did not say to put the sensitive notes in.
     LeftOut,
     /// Its content cannot be read here (it has not arrived yet).
@@ -97,10 +113,24 @@ enum Took {
 }
 
 /// One note as read from the vault, to be written once the vault is let go.
+/// Its words and its files' bytes are wiped from memory when it goes.
 struct Taken {
     note: qn_core::PortableNote,
     /// Each file's details and clean bytes, or its id when it could not be read.
     files: Vec<Result<(qn_core::AttachmentInfo, Vec<u8>), String>>,
+}
+
+impl Drop for Taken {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.note.json.zeroize();
+        if let Some((_, text)) = &mut self.note.text {
+            text.zeroize();
+        }
+        for (_, bytes) in self.files.iter_mut().flatten() {
+            bytes.zeroize();
+        }
+    }
 }
 
 impl Backend {
@@ -108,7 +138,8 @@ impl Backend {
     /// to a new folder in `dir`, and says what went. Guarded notes go in
     /// only with `guarded`, the person's yes, which needs the drawer open;
     /// each one writes its line in the access diary before it is read. A
-    /// folder left half written by a failure is taken away again.
+    /// folder left half written by a failure is taken away again; when it
+    /// cannot be, the error names it.
     pub fn export_everything(&self, dir: &Path, guarded: bool) -> CmdResult<ExportedAll> {
         let ids = self.with(|ws| ws.portable_ids())?;
         if guarded && ids.iter().any(|(_, g)| *g) {
@@ -122,12 +153,14 @@ impl Backend {
                 done.path = folder.display().to_string();
                 Ok(done)
             }
-            Err(e) => {
-                // The folder was made by this call, empty, a moment ago:
-                // only what it wrote goes.
-                let _ = std::fs::remove_dir_all(&folder);
-                Err(e)
-            }
+            // The folder was made by this call, empty, a moment ago: only
+            // what it wrote goes. Left behind, it keeps its notice.
+            Err(e) => match std::fs::remove_dir_all(&folder) {
+                Ok(()) => Err(e),
+                Err(_) => Err(Msg::new("export_left_partial")
+                    .with("path", folder.display())
+                    .because(e)),
+            },
         }
     }
 
@@ -138,6 +171,7 @@ impl Backend {
         ids: &[(String, bool)],
         guarded: bool,
     ) -> CmdResult<ExportedAll> {
+        let notice = save_export(folder, UNFINISHED, UNFINISHED_TEXT)?;
         let notes_dir = sub_folder(folder, NOTES_DIR)?;
         let files_dir = sub_folder(folder, FILES_DIR)?;
         let mut manifest = Manifest {
@@ -166,13 +200,20 @@ impl Backend {
                 }
                 Took::Gone => continue,
             };
-            let listed = write_note(folder, &notes_dir, &files_dir, taken, &mut manifest.unread)?;
+            let listed = write_note(folder, &notes_dir, &files_dir, &taken, &mut manifest.unread)?;
             files += listed.files.len();
             manifest.notes.push(listed);
         }
-        self.write_references(folder, guarded, &mut logged)?;
+        if !self.write_references(folder, guarded, &mut logged)? {
+            manifest.unread.push(Unread {
+                id: REFERENCES.to_owned(),
+                what: "references",
+            });
+        }
         let list = serde_json::to_string_pretty(&manifest).map_err(Msg::internal)?;
         save_export(folder, "manifesto.json", &list)?;
+        std::fs::remove_file(&notice)
+            .map_err(|e| Msg::new("export_save_failed").with("detail", e))?;
         Ok(ExportedAll {
             path: String::new(),
             notes: manifest.notes.len(),
@@ -207,11 +248,13 @@ impl Backend {
             .iter()
             .map(|a| ws.attachment_copy(&a.id, true).map_err(|_| a.id.clone()))
             .collect();
-        Ok(Took::Note(Taken { note, files }))
+        Ok(Took::Note(Box::new(Taken { note, files })))
     }
 
     /// Note `id`'s line in the access diary, once per export: the drawer
-    /// must still be open, and with no line the note does not go.
+    /// must still be open, and with no line the note does not go. A note
+    /// already written down still needs the drawer open each time
+    /// something of it goes.
     fn log_export(
         &self,
         ws: &mut Workspace,
@@ -219,7 +262,7 @@ impl Backend {
         logged: &mut std::collections::HashSet<String>,
     ) -> CmdResult<()> {
         if logged.contains(id) {
-            return Ok(());
+            return self.sensitive_pass(true);
         }
         self.pass_and_log(ws, false, Access::on(AccessAction::Export, id, DETAIL))?;
         logged.insert(id.to_owned());
@@ -227,27 +270,29 @@ impl Backend {
     }
 
     /// The library's references as CSL-JSON, guarded records only with
-    /// `guarded`; one marked since its note went out still writes its line
-    /// first.
+    /// `guarded`; each guarded one needs the drawer open, and one whose note
+    /// did not go out writes its line first. False when the references
+    /// could not be read: the rest of the export still goes, and the list
+    /// says so.
     fn write_references(
         &self,
         folder: &Path,
         guarded: bool,
         logged: &mut std::collections::HashSet<String>,
-    ) -> CmdResult<()> {
+    ) -> CmdResult<bool> {
         let text = {
             let mut vault = self.lock_ws();
             let ws = vault.as_mut().ok_or_else(locked)?;
-            let out = ws
-                .export_references(None, "csl-json", guarded)
-                .map_err(user_error)?;
+            let Ok(out) = ws.export_references(None, "csl-json", guarded) else {
+                return Ok(false);
+            };
             for id in &out.guarded_in {
                 self.log_export(ws, id, logged)?;
             }
             out.text
         };
         save_export(folder, "referencias.json", &text)?;
-        Ok(())
+        Ok(true)
     }
 }
 
@@ -259,10 +304,16 @@ fn write_note(
     root: &Path,
     notes_dir: &Path,
     files_dir: &Path,
-    taken: Taken,
+    taken: &Taken,
     unread: &mut Vec<Unread>,
 ) -> CmdResult<Listed> {
     let Taken { note, files } = taken;
+    // A file still on its way here is named as not read, like one that
+    // could not be read.
+    unread.extend(note.incoming.iter().map(|id| Unread {
+        id: id.clone(),
+        what: "file",
+    }));
     let mut dir = notes_dir.to_path_buf();
     for name in &note.folder {
         dir = sub_folder(&dir, name)?;
@@ -285,36 +336,32 @@ fn write_note(
                         &own,
                         &info.name,
                         ending_for(&info.mime),
-                        &bytes,
+                        bytes,
                     )?);
                 }
-                Err(id) => unread.push(Unread { id, what: "file" }),
+                Err(id) => unread.push(Unread {
+                    id: id.clone(),
+                    what: "file",
+                }),
             }
         }
     }
     Ok(Listed {
-        id: note.id,
+        id: note.id.clone(),
         kind: note.kind,
-        title: note.title,
+        title: note.title.clone(),
         json: relative(root, &json),
         text: text.as_deref().map(|p| relative(root, p)),
         files: saved.iter().map(|p| relative(root, p)).collect(),
     })
 }
 
-/// A folder named `name` (cleaned as a file name is) in `parent`, made
-/// readable by this user only, or the one already there: two vault folders
-/// of one name share it, their notes kept apart by their ids.
+/// A folder named `name` (cleaned as a file name is) in `parent`, or the
+/// one this export already made there: two vault folders of one name share
+/// it, their notes kept apart by their ids. A file of that name (a note's,
+/// say) is passed over for "name (2)" and so on.
 fn sub_folder(parent: &Path, name: &str) -> CmdResult<PathBuf> {
-    let path = parent.join(short(name, "pasta"));
-    let mut builder = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    match builder.create(&path) {
-        Ok(()) => Ok(path),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && path.is_dir() => Ok(path),
-        Err(e) => Err(Msg::new("export_save_failed").with("detail", e)),
-    }
+    crate::site::folder_named(parent, &short(name, "pasta"), true)
 }
 
 /// `name` cleaned for a file or folder name and cut to a length every
@@ -355,6 +402,32 @@ fn relative(root: &Path, path: &Path) -> String {
 mod tests {
     use super::*;
 
+    /// Everything in `b` exported to a "baixados" folder in `tmp` (made the
+    /// first time), with the list it wrote; a finished export never keeps
+    /// its notice.
+    fn exported(b: &Backend, tmp: &Path, guarded: bool) -> (ExportedAll, serde_json::Value) {
+        let out = tmp.join("baixados");
+        if !out.is_dir() {
+            std::fs::create_dir(&out).unwrap();
+        }
+        let done = b.export_everything(&out, guarded).unwrap();
+        let folder = Path::new(&done.path);
+        assert!(!folder.join(UNFINISHED).exists());
+        let list =
+            serde_json::from_slice(&std::fs::read(folder.join("manifesto.json")).unwrap()).unwrap();
+        (done, list)
+    }
+
+    /// A vault made and open, with one guarded text note: its folder (kept
+    /// as long as the test), the backend and the note.
+    fn with_a_secret() -> (tempfile::TempDir, std::sync::Arc<Backend>, String) {
+        let tmp = tempfile::tempdir().unwrap();
+        let b = crate::backend::made_backend_at(&tmp);
+        let secret = b.create_note(None, "doc").unwrap().id;
+        b.note_sensitive_set(&secret, true).unwrap();
+        (tmp, b, secret)
+    }
+
     #[test]
     fn names_are_cleaned_cut_and_never_a_device() {
         assert_eq!(short("a/b:c", "x"), "abc");
@@ -368,11 +441,150 @@ mod tests {
     }
 
     #[test]
+    fn a_file_still_on_its_way_is_listed_as_not_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let b = crate::backend::made_backend_at(&tmp);
+        let note = b.create_note(None, "doc").unwrap().id;
+        let png = qn_imagem::encode(&qn_imagem::Image::filled(4, 4, [9, 9, 9]).unwrap()).unwrap();
+        let att = match b.attach_image(&note, "foto.png", &png).unwrap() {
+            qn_core::PdfAdded::Kept { attachment, .. } => attachment.id,
+            other => panic!("expected Kept, got {other:?}"),
+        };
+        // Kept on another device only: this one still waits for it.
+        b.lock_ws()
+            .as_ref()
+            .unwrap()
+            .store()
+            .delete_attachment(&att)
+            .unwrap();
+        let (done, list) = exported(&b, tmp.path(), false);
+        assert_eq!((done.files, done.unread), (0, 1));
+        assert_eq!(
+            list["unread"],
+            serde_json::json!([{ "id": att, "what": "file" }])
+        );
+    }
+
+    /// A conversation with an answer drawn from a guarded note stays out
+    /// with the guarded notes, and goes, with its own line in the diary,
+    /// only when they are put in with the drawer open. No export leaves
+    /// its notice of not being finished.
+    #[test]
+    fn a_conversation_drawing_on_a_guarded_note_goes_only_with_them() {
+        let (tmp, b, secret) = with_a_secret();
+        let mut answer = qn_core::ChatMessage::assistant("Segundo a nota [1].");
+        answer.sources = vec![qn_core::ChatSource {
+            n: 1,
+            note_id: secret,
+            title: "Nota".into(),
+            seq: 0,
+        }];
+        let chat = b
+            .lock_ws()
+            .as_mut()
+            .unwrap()
+            .start_chat_with(&[qn_core::ChatMessage::user("Pergunta"), answer])
+            .unwrap()
+            .0
+            .id;
+        let (without, _) = exported(&b, tmp.path(), false);
+        assert_eq!((without.notes, without.left_out), (0, 2));
+        b.sensitive_unlock(crate::backend::TEST_PW).unwrap();
+        let (with, _) = exported(&b, tmp.path(), true);
+        assert_eq!((with.notes, with.left_out), (2, 0));
+        let lines: Vec<(String, String)> = b
+            .access_log(None, 10)
+            .unwrap()
+            .into_iter()
+            .filter(|l| l.action == "export")
+            .map(|l| (l.target, l.detail))
+            .collect();
+        assert_eq!(lines.len(), 2);
+        assert!(lines.contains(&(chat, DETAIL.to_owned())));
+    }
+
+    /// A note whose content cannot be read is named as not read, and so
+    /// are the references, which read every text note; the rest still
+    /// goes, and the folder is finished.
+    #[test]
+    fn what_cannot_be_read_is_named_and_the_rest_still_goes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let b = crate::backend::made_backend_at(&tmp);
+        let broken = b.create_note(None, "doc").unwrap().id;
+        b.set_note_text(&broken, "# Quebrada").unwrap();
+        let fine = b.create_note(None, "doc").unwrap().id;
+        b.set_note_text(&fine, "# Inteira").unwrap();
+        b.lock_ws()
+            .as_ref()
+            .unwrap()
+            .store()
+            .run_sql_for_tests(&format!(
+                "UPDATE note_updates SET data = x'00' WHERE note_id = '{broken}';
+                 UPDATE note_snapshots SET data = x'00' WHERE note_id = '{broken}'"
+            ))
+            .unwrap();
+        // Opened again, so the note is read from the vault and not from
+        // the copy kept in memory.
+        b.lock();
+        b.unlock(crate::backend::TEST_PW).unwrap();
+        let (done, list) = exported(&b, tmp.path(), false);
+        assert_eq!((done.notes, done.unread), (1, 2));
+        assert!(!Path::new(&done.path).join("referencias.json").exists());
+        assert_eq!(
+            list["unread"],
+            serde_json::json!([
+                { "id": broken, "what": "note" },
+                { "id": REFERENCES, "what": "references" },
+            ])
+        );
+        assert_eq!(list["notes"][0]["id"], fine.as_str());
+    }
+
+    /// Something of a guarded note already written down in the diary still
+    /// needs the drawer open when it goes again: closed, it is refused.
+    #[test]
+    fn a_note_already_written_down_still_needs_the_drawer() {
+        let (_tmp, b, secret) = with_a_secret();
+        b.sensitive_unlock(crate::backend::TEST_PW).unwrap();
+        let mut logged = std::collections::HashSet::new();
+        let mut vault = b.lock_ws();
+        let ws = vault.as_mut().unwrap();
+        b.log_export(ws, &secret, &mut logged).unwrap();
+        b.log_export(ws, &secret, &mut logged).unwrap();
+        b.sensitive_lock();
+        let refused = b.log_export(ws, &secret, &mut logged).unwrap_err();
+        assert_eq!(refused.code, "sensitive_locked");
+    }
+
+    #[test]
     fn a_folder_of_the_same_name_is_shared() {
         let dir = tempfile::tempdir().unwrap();
         let a = sub_folder(dir.path(), "Pesquisa").unwrap();
         let b = sub_folder(dir.path(), "Pesquisa").unwrap();
         assert_eq!(a, b);
         assert_eq!(relative(dir.path(), &a.join("x.json")), "Pesquisa/x.json");
+    }
+
+    /// A vault folder named like a note's file already there goes beside
+    /// it as "name (2)" instead of stopping the export.
+    #[test]
+    fn a_folder_named_like_a_file_goes_beside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("Ata [01234567].json"), "{}").unwrap();
+        let f = sub_folder(dir.path(), "Ata [01234567].json").unwrap();
+        assert_eq!(relative(dir.path(), &f), "Ata [01234567].json (2)");
+        assert!(f.is_dir());
+        assert_eq!(sub_folder(dir.path(), "Ata [01234567].json").unwrap(), f);
+    }
+
+    /// A link to a folder elsewhere is never written through.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_folder_is_passed_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let away = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(away.path(), dir.path().join("Pesquisa")).unwrap();
+        let f = sub_folder(dir.path(), "Pesquisa").unwrap();
+        assert_eq!(relative(dir.path(), &f), "Pesquisa (2)");
     }
 }
