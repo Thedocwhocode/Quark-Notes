@@ -473,13 +473,22 @@ const MIGRATIONS: &[&str] = &[
     CREATE TRIGGER access_log_no_delete BEFORE DELETE ON access_log
         BEGIN SELECT RAISE(ABORT, 'the access diary is only added to'); END",
     // 26: notes whose content has not arrived here yet (phase 20,
-    // deliverable 8d): a row the manifest brought from another device is
-    // listed until its document has been read to its end here, so an
-    // export names it as not read instead of writing it out empty. Never
-    // synced; goes with its note.
+    // deliverable 8d): a row the manifest or a share brought from another
+    // device is listed until its document has been read to its end here,
+    // so an export names it as not read instead of writing it out empty.
+    // Never synced; goes with its note. A vault that has synced before
+    // lists each note with nothing of its content stored yet: one made
+    // here and left empty is listed too, until its document is read on
+    // the next connection, which only names it as not read meanwhile.
     "CREATE TABLE notes_awaiting (
         note_id TEXT PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE
-    )",
+    );
+    INSERT INTO notes_awaiting (note_id)
+        SELECT n.id FROM notes n
+        WHERE (EXISTS (SELECT 1 FROM meta WHERE key = 'sync_server')
+               OR EXISTS (SELECT 1 FROM sync_cursors))
+          AND NOT EXISTS (SELECT 1 FROM note_updates u WHERE u.note_id = n.id)
+          AND NOT EXISTS (SELECT 1 FROM note_snapshots s WHERE s.note_id = n.id)",
 ];
 
 /// Runs the migrations this database has not had yet, each with its version bump in one
@@ -542,6 +551,44 @@ mod tests {
             migrate(&conn),
             Err(StoreError::NewerVault { found: -1, .. })
         ));
+    }
+
+    /// Migration 26 lists, in a vault that has synced, each note with
+    /// nothing of its content stored yet, and lists nothing in a vault that
+    /// never synced (its notes were all made here).
+    #[test]
+    fn notes_with_no_content_wait_only_in_a_vault_that_synced() {
+        for synced in [false, true] {
+            let conn = Connection::open_in_memory().unwrap();
+            conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+            // The vault as migration 25 left it: those migrations shipped
+            // before this one and this change only adds after them.
+            for sql in &MIGRATIONS[..25] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.execute_batch("PRAGMA user_version = 25;").unwrap();
+            conn.execute_batch(
+                "INSERT INTO notes (id, kind, title, excerpt, pinned, created_at, updated_at, key_version)
+                     VALUES ('cheia', 'doc', '', '', 0, 1, 1, 1),
+                            ('vazia', 'doc', '', '', 0, 1, 1, 1);
+                 INSERT INTO note_updates (note_id, data, synced) VALUES ('cheia', x'01', 1);",
+            )
+            .unwrap();
+            if synced {
+                conn.execute_batch("INSERT INTO sync_cursors (doc, cursor) VALUES (x'00', 3);")
+                    .unwrap();
+            }
+            migrate(&conn).unwrap();
+            let waiting: Vec<String> = conn
+                .prepare("SELECT note_id FROM notes_awaiting ORDER BY note_id")
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<std::result::Result<_, _>>()
+                .unwrap();
+            let expected: &[&str] = if synced { &["vazia"] } else { &[] };
+            assert_eq!(waiting, expected, "synced: {synced}");
+        }
     }
 
     /// Migration 23 keeps the names a vault already had, as names of whole

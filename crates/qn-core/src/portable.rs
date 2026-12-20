@@ -58,9 +58,8 @@ impl Workspace {
     /// guarded there, as in [`Workspace::note_guarded_or_gone`]: what it
     /// was can no longer be read, and the words may still be its. Like a
     /// letter quoting a sealed one: it goes in the sealed pile too. A
-    /// content that cannot be read here says not guarded, as
-    /// [`Workspace::portable_note`] then fails on the same read and names
-    /// the note as not read.
+    /// content that cannot be read here is an error, never "not guarded":
+    /// the caller names the note as not read.
     pub fn portable_guarded(&mut self, id: &str) -> Result<Option<bool>> {
         let row = match self.store.note(id) {
             Ok(row) => row,
@@ -71,21 +70,18 @@ impl Workspace {
             return Ok(Some(true));
         }
         let drawn_on: Vec<String> = match row.kind {
-            NoteKind::Chat => match self.doc(id) {
-                Ok(doc) => crate::memory::chat_messages_of(doc)
-                    .iter()
-                    .flat_map(crate::ChatMessage::held_by)
-                    .map(str::to_owned)
-                    .collect(),
-                Err(_) => return Ok(Some(false)),
-            },
-            NoteKind::Manuscript => {
-                return Ok(Some(self.manuscript_chapters_guarded(id).unwrap_or(false)));
+            NoteKind::Chat => crate::memory::chat_messages_of(self.doc(id)?)
+                .iter()
+                .flat_map(crate::ChatMessage::held_by)
+                .map(str::to_owned)
+                .collect(),
+            NoteKind::Manuscript => return Ok(Some(self.manuscript_chapters_guarded(id)?)),
+            NoteKind::Matrix => {
+                match crate::matrix::matrix_articles(&self.doc(id)?.canvas_elements()) {
+                    Some(notes) => notes,
+                    None => return Ok(Some(true)),
+                }
             }
-            NoteKind::Matrix => match self.doc(id) {
-                Ok(doc) => crate::matrix::matrix_articles(&doc.canvas_elements()),
-                Err(_) => return Ok(Some(false)),
-            },
             _ => Vec::new(),
         };
         // Each note looked up once, however many answers or rows name it.

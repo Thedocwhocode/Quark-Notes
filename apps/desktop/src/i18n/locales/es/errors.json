@@ -138,6 +138,7 @@
   "export_no_folder": "No encontré la carpeta Descargas de este equipo. Use \"Copiar\".",
   "export_save_failed": "No se pudo guardar el archivo: {{detail}}",
   "export_left_partial": "La exportación se detuvo ({{cause}}) y no se pudo borrar la carpeta incompleta: {{path}}. Lleva el aviso exportacao-incompleta.txt; bórrela a mano.",
+  "export_left_folder": "La exportación se detuvo ({{cause}}) y no se pudo borrar la carpeta empezada: {{path}}. Bórrela a mano.",
   "attachment_not_bytes": "El PDF tiene que llegar como bytes.",
   "attachment_too_large": "El PDF supera los {{megabytes}} MB.",
   "attachment_not_pdf": "Este archivo no es un PDF.",

@@ -2523,10 +2523,13 @@ impl Workspace {
         };
         // All or nothing: a note row without its owner would read as one of
         // our own notes, and a retry would find the row and skip this.
+        // Its content follows once its document is read (see
+        // `notes_awaiting`).
         self.store.transaction(|st| {
             st.put_note(&row)?;
             st.put_note_key(id, wrapped.version, &wrapped_json)?;
-            st.set_note_owner(id, owner)
+            st.set_note_owner(id, owner)?;
+            st.set_note_awaiting(id)
         })?;
         self.mirror_note(id)
     }

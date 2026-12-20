@@ -298,7 +298,8 @@ fn version_one_databases_migrate() {
     let path = dir.path().join("v1.db");
     let key = Key32::random().unwrap();
     // Build a v1 database by hand: schema 1 only (its word index too, which
-    // migration 15 maps), one old update.
+    // migration 15 maps, and its snapshots, which migration 26 reads), one
+    // old update.
     run_raw(
         &path,
         &key,
@@ -308,6 +309,7 @@ fn version_one_databases_migrate() {
              CREATE TABLE note_updates (seq INTEGER PRIMARY KEY AUTOINCREMENT, note_id TEXT NOT NULL, data BLOB NOT NULL, synced INTEGER NOT NULL DEFAULT 0);
              INSERT INTO notes (id, created_at, updated_at) VALUES ('n', 1, 1);
              INSERT INTO note_updates (note_id, data) VALUES ('n', x'01');
+             CREATE TABLE note_snapshots (note_id TEXT PRIMARY KEY, data BLOB NOT NULL);
              CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB NOT NULL);
              CREATE VIRTUAL TABLE notes_fts USING fts5(note_id UNINDEXED, title, body, tokenize = 'unicode61 remove_diacritics 2');
              PRAGMA user_version = 1;",

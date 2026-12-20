@@ -8286,6 +8286,9 @@ mod stale_tests {
             .put_incoming_share(1, &ana.account().0, &invite, now_ms())
             .unwrap();
         carla.accept_share(1).unwrap();
+        // Accepted, its content follows: until then it waits (phase 20, 8d).
+        assert!(carla.store.note_awaiting(&note.id).unwrap());
+        assert!(!ana.store.note_awaiting(&note.id).unwrap());
         let md = tempfile::tempdir().unwrap();
         let mallory = workspace(&md);
         let forged = key.rotate().unwrap();

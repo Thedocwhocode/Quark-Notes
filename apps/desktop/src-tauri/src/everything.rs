@@ -23,9 +23,11 @@ use std::path::{Path, PathBuf};
 use qn_core::{AccessAction, Workspace};
 use serde::Serialize;
 
+use zeroize::Zeroizing;
+
 use crate::backend::{
     Backend, CmdResult, MAX_STEM, ending_for, locked, sanitized, save_attachment, save_export,
-    user_error, windows_device,
+    windows_device,
 };
 use crate::msg::Msg;
 use crate::sensitive::Access;
@@ -70,7 +72,7 @@ pub struct ExportedAll {
 }
 
 /// One note's entry in the list of what went where.
-#[derive(Serialize)]
+#[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 struct Listed {
     id: String,
@@ -118,6 +120,9 @@ struct Taken {
     note: qn_core::PortableNote,
     /// Each file's details and clean bytes, or its id when it could not be read.
     files: Vec<Result<(qn_core::AttachmentInfo, Vec<u8>), String>>,
+    /// Whether it counted as guarded when read: the drawer is asked again
+    /// before it is written.
+    guarded: bool,
 }
 
 impl Drop for Taken {
@@ -155,11 +160,17 @@ impl Backend {
             }
             // The folder was made by this call, empty, a moment ago: only
             // what it wrote goes. Left behind, it keeps its notice.
-            Err(e) => match std::fs::remove_dir_all(&folder) {
+            Err(e) => match take_away(&folder) {
                 Ok(()) => Err(e),
-                Err(_) => Err(Msg::new("export_left_partial")
-                    .with("path", folder.display())
-                    .because(e)),
+                Err(notice) => {
+                    // Named whole, so the check of translations finds each.
+                    let left = if notice {
+                        Msg::new("export_left_partial")
+                    } else {
+                        Msg::new("export_left_folder")
+                    };
+                    Err(left.with("path", folder.display()).because(e))
+                }
             },
         }
     }
@@ -200,7 +211,8 @@ impl Backend {
                 }
                 Took::Gone => continue,
             };
-            let listed = write_note(folder, &notes_dir, &files_dir, &taken, &mut manifest.unread)?;
+            let listed =
+                self.write_taken(folder, &notes_dir, &files_dir, &taken, &mut manifest.unread)?;
             files += listed.files.len();
             manifest.notes.push(listed);
         }
@@ -234,11 +246,18 @@ impl Backend {
     ) -> CmdResult<Took> {
         let mut vault = self.lock_ws();
         let ws = vault.as_mut().ok_or_else(locked)?;
-        match ws.portable_guarded(id).map_err(user_error)? {
-            None => return Ok(Took::Gone),
-            Some(true) if !guarded => return Ok(Took::LeftOut),
-            Some(true) => self.log_export(ws, id, logged)?,
-            Some(false) => {}
+        let marked = match ws.portable_guarded(id) {
+            Ok(None) => return Ok(Took::Gone),
+            Ok(Some(marked)) => marked,
+            // Whether it is guarded cannot be read: nothing of it goes,
+            // and the list names it.
+            Err(_) => return Ok(Took::Unread),
+        };
+        if marked {
+            if !guarded {
+                return Ok(Took::LeftOut);
+            }
+            self.log_export(ws, id, logged)?;
         }
         let Ok(note) = ws.portable_note(id) else {
             return Ok(Took::Unread);
@@ -248,7 +267,26 @@ impl Backend {
             .iter()
             .map(|a| ws.attachment_copy(&a.id, true).map_err(|_| a.id.clone()))
             .collect();
-        Ok(Took::Note(Box::new(Taken { note, files })))
+        Ok(Took::Note(Box::new(Taken {
+            note,
+            files,
+            guarded: marked,
+        })))
+    }
+
+    /// [`write_note`], with the drawer asked again first for a note that
+    /// counted as guarded: closed since it was read, nothing of it is
+    /// written. What is being written when the drawer closes finishes.
+    fn write_taken(
+        &self,
+        root: &Path,
+        notes_dir: &Path,
+        files_dir: &Path,
+        taken: &Taken,
+        unread: &mut Vec<Unread>,
+    ) -> CmdResult<Listed> {
+        self.sensitive_pass(taken.guarded)?;
+        write_note(root, notes_dir, files_dir, taken, unread)
     }
 
     /// Note `id`'s line in the access diary, once per export: the drawer
@@ -280,7 +318,7 @@ impl Backend {
         guarded: bool,
         logged: &mut std::collections::HashSet<String>,
     ) -> CmdResult<bool> {
-        let text = {
+        let (text, any_guarded) = {
             let mut vault = self.lock_ws();
             let ws = vault.as_mut().ok_or_else(locked)?;
             let Ok(out) = ws.export_references(None, "csl-json", guarded) else {
@@ -289,8 +327,10 @@ impl Backend {
             for id in &out.guarded_in {
                 self.log_export(ws, id, logged)?;
             }
-            out.text
+            (Zeroizing::new(out.text), !out.guarded_in.is_empty())
         };
+        // Asked again for what is about to be written, as for a note.
+        self.sensitive_pass(any_guarded)?;
         save_export(folder, "referencias.json", &text)?;
         Ok(true)
     }
@@ -307,7 +347,7 @@ fn write_note(
     taken: &Taken,
     unread: &mut Vec<Unread>,
 ) -> CmdResult<Listed> {
-    let Taken { note, files } = taken;
+    let Taken { note, files, .. } = taken;
     // A file still on its way here is named as not read, like one that
     // could not be read.
     unread.extend(note.incoming.iter().map(|id| Unread {
@@ -354,6 +394,49 @@ fn write_note(
         text: text.as_deref().map(|p| relative(root, p)),
         files: saved.iter().map(|p| relative(root, p)).collect(),
     })
+}
+
+/// Takes away a folder this export made, its notice last: when something
+/// in it cannot go, the notice stays with what is left and says it is not
+/// finished, like the "em obras" sign that is the last thing taken down.
+/// The error says whether the notice is still there.
+fn take_away(folder: &Path) -> Result<(), bool> {
+    take_away_with(folder, |path| match std::fs::symlink_metadata(path) {
+        Ok(m) if m.is_dir() => std::fs::remove_dir_all(path),
+        _ => std::fs::remove_file(path),
+    })
+}
+
+/// [`take_away`], with `remove` taking away each thing in the folder but
+/// the notice.
+fn take_away_with(
+    folder: &Path,
+    mut remove: impl FnMut(&Path) -> std::io::Result<()>,
+) -> Result<(), bool> {
+    let notice = folder.join(UNFINISHED);
+    let mut failed = false;
+    match std::fs::read_dir(folder) {
+        Ok(entries) => {
+            for entry in entries {
+                match entry {
+                    Ok(e) if e.path() == notice => {}
+                    Ok(e) => failed |= remove(&e.path()).is_err(),
+                    Err(_) => failed = true,
+                }
+            }
+        }
+        Err(_) => failed = true,
+    }
+    let gone = |r: std::io::Result<()>| {
+        r.or_else(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => Ok(()),
+            _ => Err(e),
+        })
+    };
+    if failed || gone(std::fs::remove_file(&notice)).is_err() {
+        return Err(notice.exists());
+    }
+    std::fs::remove_dir(folder).map_err(|_| notice.exists())
 }
 
 /// A folder named `name` (cleaned as a file name is) in `parent`, or the
@@ -554,6 +637,58 @@ mod tests {
         b.sensitive_lock();
         let refused = b.log_export(ws, &secret, &mut logged).unwrap_err();
         assert_eq!(refused.code, "sensitive_locked");
+    }
+
+    /// A note read while the drawer was open is not written once it has
+    /// closed: the drawer is asked again before its files are made.
+    #[test]
+    fn a_guarded_note_read_is_not_written_once_the_drawer_closes() {
+        let (tmp, b, secret) = with_a_secret();
+        b.sensitive_unlock(crate::backend::TEST_PW).unwrap();
+        let mut logged = std::collections::HashSet::new();
+        let Took::Note(taken) = b.take(&secret, true, &mut logged).unwrap() else {
+            panic!("the note was not read");
+        };
+        b.sensitive_lock();
+        let out = tmp.path().join("baixados");
+        std::fs::create_dir(&out).unwrap();
+        let mut unread = Vec::new();
+        let refused = b
+            .write_taken(&out, &out, &out, &taken, &mut unread)
+            .unwrap_err();
+        assert_eq!(refused.code, "sensitive_locked");
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
+    }
+
+    /// A failed export's folder goes with its notice last: when something
+    /// in it stays, the notice stays with it, and the error says so.
+    #[test]
+    fn the_notice_is_the_last_thing_taken_away() {
+        let make = || {
+            let dir = tempfile::tempdir().unwrap();
+            let folder = dir.path().join("exportacao-quark-notes");
+            std::fs::create_dir(&folder).unwrap();
+            std::fs::write(folder.join(UNFINISHED), UNFINISHED_TEXT).unwrap();
+            std::fs::create_dir(folder.join(NOTES_DIR)).unwrap();
+            std::fs::write(folder.join(NOTES_DIR).join("a.json"), "{}").unwrap();
+            std::fs::write(folder.join("referencias.json"), "[]").unwrap();
+            (dir, folder)
+        };
+        let (_d, folder) = make();
+        let stuck = folder.join(NOTES_DIR);
+        let left = take_away_with(&folder, |p| {
+            if p == stuck {
+                Err(std::io::Error::other("ocupado"))
+            } else {
+                std::fs::remove_file(p)
+            }
+        });
+        assert_eq!(left, Err(true));
+        assert!(folder.join(UNFINISHED).is_file());
+        assert!(!folder.join("referencias.json").exists());
+        let (_d, folder) = make();
+        assert_eq!(take_away(&folder), Ok(()));
+        assert!(!folder.exists());
     }
 
     #[test]

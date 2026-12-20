@@ -710,11 +710,23 @@ impl Model {
     }
 }
 
-/// The article notes a matrix's rows are about: the notes
-/// whose words its cells may quote (phase 20, 8d).
-pub(crate) fn matrix_articles(elements: &[(String, String)]) -> Vec<String> {
-    let view = Model::read(elements).view(|_| MatrixArticle::default());
-    view.rows.into_iter().map(|r| r.note).collect()
+/// The article notes a matrix's rows are about: the notes whose words its
+/// cells may quote (phase 20, 8d). `None` when a reading or an entry is
+/// kept for a row that is not there (removed on one device while a cell
+/// was set on another): what it quotes can no longer be told, so the
+/// matrix counts as guarded, like a page torn from its binder.
+pub(crate) fn matrix_articles(elements: &[(String, String)]) -> Option<Vec<String>> {
+    let model = Model::read(elements);
+    let orphan = model
+        .read
+        .keys()
+        .chain(model.mine.keys())
+        .any(|(row, _)| !model.rows.contains_key(row));
+    if orphan {
+        return None;
+    }
+    let view = model.view(|_| MatrixArticle::default());
+    Some(view.rows.into_iter().map(|r| r.note).collect())
 }
 
 /// A matrix's title, excerpt and search text, for the note list and the
@@ -1403,6 +1415,29 @@ mod tests {
         // The article can come back, in a new row.
         m.apply(&row("b", "note-a", None), &mut edits).unwrap();
         assert_eq!(view_of(&edits).rows.len(), 1);
+    }
+
+    /// The articles a matrix quotes are its rows' notes; a cell kept for a
+    /// row that is not there (or has no article) makes them unknown.
+    #[test]
+    fn a_cell_with_no_row_leaves_the_articles_unknown() {
+        let rows = [
+            ("r:a:rank", r#""m""#),
+            ("r:a:note", r#""note-a""#),
+            ("m:a:pop", r#"{"text":"x"}"#),
+        ];
+        assert_eq!(
+            matrix_articles(&elements(&rows)),
+            Some(vec!["note-a".to_owned()])
+        );
+        for orphan in [
+            ("m:b:pop", r#"{"text":"84 adultos"}"#),
+            ("v:b:pop", r#"{"text":"84"}"#),
+        ] {
+            let mut with = rows.to_vec();
+            with.push(orphan);
+            assert_eq!(matrix_articles(&elements(&with)), None, "{orphan:?}");
+        }
     }
 
     #[test]
