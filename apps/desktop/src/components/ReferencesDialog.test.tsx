@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
 import { ApiContext } from "../lib/context";
-import { SensitiveOpenContext } from "../lib/sensitive";
+import { SensitiveOpenContext, SensitiveUnlockContext } from "../lib/sensitive";
 import type { Api } from "../lib/api";
 import type { Folder, ImportReport, ReferencesText } from "../lib/types";
 import { t } from "../i18n";
@@ -222,6 +222,36 @@ describe("references dialog", () => {
     await waitFor(() => expect(exportReferences).toHaveBeenLastCalledWith("f1", "bibtex", true));
     await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("@article{a}\n@article{b}"));
     expect(screen.queryByShadowText(/ficaram de fora/)).toBeNull();
+  });
+
+  it("puts nothing on the clipboard when the dialog closes while the password is checked", async () => {
+    const exportReferences = vi.fn().mockResolvedValue({ text: "@article{a}", leftOut: 1 });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    let finish: () => void = () => {};
+    const unlock = vi.fn(() => new Promise<void>((done) => (finish = done)));
+    // The dialog's content stays up through its closing animation; here
+    // the animation never ends, so the notice could only go with `open`.
+    const ui = (shown: boolean) => (
+      <ApiContext.Provider value={{ exportReferences } as unknown as Api}>
+        <SensitiveOpenContext.Provider value={false}>
+          <SensitiveUnlockContext.Provider value={unlock}>
+            <ReferencesDialog mode="export" folder={shown ? folder : null} onClose={() => {}} onImported={() => {}} />
+          </SensitiveUnlockContext.Provider>
+        </SensitiveOpenContext.Provider>
+      </ApiContext.Provider>
+    );
+    const { rerender } = render(ui(true));
+    fireEvent.click(screen.getByShadowText(t("references:copy")));
+    fireEvent.click(await screen.findByShadowText("Incluir mesmo assim"));
+    const input = (await screen.findAllByShadowLabelText(/senha/i, { selector: "input" }))[0];
+    fireEvent.input(input, { target: { value: "certa" } });
+    fireEvent.click(screen.getByShadowRole("button", { name: "Abrir" }));
+    await waitFor(() => expect(unlock).toHaveBeenCalled());
+    rerender(ui(false));
+    await act(async () => finish());
+    expect(exportReferences).toHaveBeenCalledTimes(1);
+    expect(writeText).toHaveBeenCalledTimes(1);
   });
 
   it("saves the export to Downloads and says where", async () => {

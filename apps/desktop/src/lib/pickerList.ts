@@ -36,26 +36,32 @@ export function usePickerList<T>(open: boolean, load: () => Promise<T[]>, reset:
   const latest = useRef({ load, reset });
   latest.current = { load, reset };
 
-  // Reads the list; `current` says whether the answer is still wanted.
-  const read = useCallback(
-    (current: () => boolean) =>
-      latest.current.load().then(
-        (all) => current() && alive.current && setItems(all),
-        (e: unknown) => current() && alive.current && setError(errorText(e)),
-      ),
-    [alive],
-  );
+  // Each read takes the next number; only the newest one may set the list.
+  // An opening, a reload and a closing all move the number on, so an older
+  // read that comes back last (the closed-drawer list after the open one)
+  // is dropped instead of overwriting the newer answer.
+  const generation = useRef(0);
+
+  // Reads the list as the newest read.
+  const read = useCallback(() => {
+    const mine = ++generation.current;
+    const current = () => mine === generation.current && alive.current;
+    return latest.current.load().then(
+      (all) => current() && setItems(all),
+      (e: unknown) => current() && setError(errorText(e)),
+    );
+  }, [alive]);
 
   useEffect(() => {
     if (!open) return;
-    let current = true;
     setItems(null);
     setError(null);
     setFilter("");
     latest.current.reset();
-    void read(() => current);
+    void read();
     return () => {
-      current = false;
+      // Closed: whatever read is still out belongs to this opening.
+      generation.current += 1;
     };
   }, [open, read]);
 
@@ -65,12 +71,7 @@ export function usePickerList<T>(open: boolean, load: () => Promise<T[]>, reset:
   useEffect(() => {
     if (lastReload.current === reloadOn) return;
     lastReload.current = reloadOn;
-    if (!open) return;
-    let current = true;
-    void read(() => current);
-    return () => {
-      current = false;
-    };
+    if (open) void read();
   }, [open, read, reloadOn]);
 
   return { items, error, filter, setFilter };

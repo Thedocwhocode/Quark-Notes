@@ -269,7 +269,10 @@ export function ReferencesDialog({
           />
           {copied && <Alert severity="success">{t("references:copied")}</Alert>}
           {saved && <Alert severity="success">{t("references:saved", { path: saved })}</Alert>}
-          {leftOut && (
+          {/* Gone the moment the dialog is asked to close, not at the end of
+              its closing animation: a password checked meanwhile then puts
+              nothing on the clipboard. */}
+          {open && leftOut && (
             <GuardedLeftOut
               text={t("references:left_out_guarded", { count: leftOut.count })}
               onInclude={leftOut.again}
