@@ -2402,7 +2402,8 @@ impl Workspace {
                     s.poll_wanted = true;
                 }
                 // A note's document read to its end: its content is here,
-                // whatever it holds (phase 20, 8d).
+                // whatever it holds (phase 20, 8d), unless an update in it
+                // could not be opened (the mark stays then).
                 if let Some(Target::Note(id)) = s.targets.get(&doc) {
                     self.store.clear_note_awaiting(id)?;
                 }
@@ -3747,6 +3748,11 @@ impl Workspace {
                         s.changes
                             .errors
                             .push("an update to a note could not be opened and was skipped".into());
+                        // Part of the note is not here: reading its log to
+                        // the end does not make it whole, so an export names
+                        // it as maybe incomplete until a key that opens it
+                        // has the log read again from the start.
+                        self.store.set_note_missing(note_id)?;
                         cursor = item.seq;
                         continue;
                     };
@@ -6907,6 +6913,9 @@ impl Workspace {
             // still starts over.
             let (doc, _) = self.note_doc(&note_id)?;
             self.store.reset_cursor(&doc.0)?;
+            // What did not open may open now: read to its end again, the
+            // note's content counts as here.
+            self.store.retry_note_content(&note_id)?;
             self.reread_wanted.insert(doc);
         }
         for k in missing {
@@ -7280,8 +7289,8 @@ mod stale_tests {
         b.project_manifest().unwrap();
         assert!(b.store.note_awaiting(&note).unwrap());
         assert!(!b.store.note_awaiting(&mine).unwrap());
-        assert!(b.portable_note(&note).is_err());
-        assert!(b.portable_note(&mine).is_ok());
+        assert!(b.portable_note(&note).unwrap().incomplete);
+        assert!(!b.portable_note(&mine).unwrap().incomplete);
         // Projected again, the row is not new: it does not wait again.
         b.store.clear_note_awaiting(&note).unwrap();
         b.project_manifest().unwrap();
@@ -7312,10 +7321,9 @@ mod stale_tests {
         )
         .unwrap();
         assert!(!b.store.note_awaiting(&note).unwrap());
-        assert_eq!(
-            b.portable_note(&note).unwrap().text,
-            Some(("md", String::new()))
-        );
+        let whole = b.portable_note(&note).unwrap();
+        assert_eq!(whole.text, Some(("md", String::new())));
+        assert!(!whole.incomplete);
     }
 
     /// A vault with one note whose first edit the server took, and someone
@@ -7926,6 +7934,39 @@ mod stale_tests {
         w.sync_handle(&mut s, updates(3, invented(5))).unwrap();
         assert!(s.parked.contains(&doc));
         assert_eq!(w.store.cursor(&doc.0).unwrap(), 2);
+    }
+
+    /// An update that cannot be opened leaves its note missing part of its
+    /// content: reading the log to its end does not make it whole, and an
+    /// export names it as maybe incomplete.
+    #[test]
+    fn a_note_with_an_update_that_did_not_open_stays_incomplete() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
+        let mut garbled = 1u32.to_be_bytes().to_vec();
+        garbled.extend_from_slice(&[7; 16]);
+        garbled.extend_from_slice(b"nothing anyone can open");
+        let item = ServerMsg::Updates {
+            doc,
+            items: vec![Item {
+                seq: 2,
+                data: ByteBuf::from(garbled),
+                kind: ItemKind::Data,
+            }],
+            live: false,
+        };
+        w.sync_handle(&mut s, item).unwrap();
+        assert!(w.store.note_awaiting(&note_id).unwrap());
+        assert!(s.targets.contains_key(&doc));
+        let subscribed = ServerMsg::Subscribed {
+            doc,
+            head: 2,
+            writable: true,
+        };
+        w.sync_handle(&mut s, subscribed).unwrap();
+        assert!(w.store.note_awaiting(&note_id).unwrap());
+        assert!(w.portable_note(&note_id).unwrap().incomplete);
     }
 
     #[test]
@@ -10791,7 +10832,12 @@ mod stale_tests {
         // A poll in between reads the log past again.
         carla.reread_wanted.clear();
         carla.store.advance_cursor(&cdoc.0, 7).unwrap();
+        // The edits that did not open under the newest key alone made the
+        // note miss part of its content; read again, it may be whole.
+        carla.store.set_note_missing(&note.id).unwrap();
         carla.accept_share(2).unwrap();
+        carla.store.clear_note_awaiting(&note.id).unwrap();
+        assert!(!carla.store.note_awaiting(&note.id).unwrap());
         assert_eq!(carla.store.note_keys(&note.id).unwrap().len(), 3);
         assert_eq!(carla.store.cursor(&cdoc.0).unwrap(), 0);
         assert!(carla.reread_wanted.contains(&cdoc));

@@ -35,6 +35,11 @@ pub struct PortableNote {
     /// The ids of the note's files still on their way here: named in the
     /// export's list as not read, so it never looks whole when it is not.
     pub incoming: Vec<String>,
+    /// Part of its content may not be here yet (its document was not read
+    /// to its end on this device, or an update in it did not open): it
+    /// goes out with what is here and the list names it as maybe
+    /// incomplete, like a photocopy stamped "faltam páginas".
+    pub incomplete: bool,
 }
 
 impl Workspace {
@@ -70,14 +75,16 @@ impl Workspace {
             return Ok(Some(true));
         }
         let drawn_on: Vec<String> = match row.kind {
-            NoteKind::Chat => crate::memory::chat_messages_of(self.doc(id)?)
-                .iter()
-                .flat_map(crate::ChatMessage::held_by)
-                .map(str::to_owned)
-                .collect(),
+            NoteKind::Chat => self.peek_doc(id, |d| {
+                crate::memory::chat_messages_of(d)
+                    .iter()
+                    .flat_map(crate::ChatMessage::held_by)
+                    .map(str::to_owned)
+                    .collect()
+            })?,
             NoteKind::Manuscript => return Ok(Some(self.manuscript_chapters_guarded(id)?)),
             NoteKind::Matrix => {
-                match crate::matrix::matrix_articles(&self.doc(id)?.canvas_elements()) {
+                match self.peek_doc(id, |d| crate::matrix::matrix_articles(&d.canvas_elements()))? {
                     Some(notes) => notes,
                     None => return Ok(Some(true)),
                 }
@@ -95,24 +102,25 @@ impl Workspace {
     }
 
     /// Note `id` in an open form. Reads its content: the caller decides
-    /// first whether a guarded note may go out.
-    /// A note whose content has not arrived here yet is refused, so it is
-    /// named as not read instead of going out empty.
+    /// first whether a guarded note may go out. A note whose content may
+    /// not all be here yet goes out with what is here, marked
+    /// [`PortableNote::incomplete`]. Its document is read once and not kept
+    /// in memory after, so an export of the whole vault does not leave every
+    /// note open.
     pub fn portable_note(&mut self, id: &str) -> Result<PortableNote> {
         let row = self.store.note(id)?;
-        if self.store.note_awaiting(id)? {
-            return Err(crate::CoreError::NotFound(format!(
-                "the content of note {id} has not arrived here yet"
-            )));
-        }
+        let incomplete = self.store.note_awaiting(id)?;
         let folder = self.folder_path(row.folder_id.as_deref())?;
-        let content = self.doc(id)?.portable();
-        let text = match row.kind {
-            NoteKind::Doc => Some(("md", self.doc(id)?.text())),
-            NoteKind::Code => Some(("txt", self.doc(id)?.text())),
-            NoteKind::Mindmap => Some(("md", self.mindmap_outline(id)?)),
-            _ => None,
-        };
+        let kind = row.kind;
+        let (content, text) = self.peek_doc(id, |d| {
+            let text = match kind {
+                NoteKind::Doc => Some(("md", d.text())),
+                NoteKind::Code => Some(("txt", d.text())),
+                NoteKind::Mindmap => Some(("md", crate::mindmap::outline_of(d))),
+                _ => None,
+            };
+            (d.portable(), text)
+        })?;
         let attachments = self.attachments(id)?;
         let incoming = self
             .incoming_attachments(id)?
@@ -129,6 +137,7 @@ impl Workspace {
             text,
             attachments,
             incoming,
+            incomplete,
         })
     }
 
@@ -283,6 +292,37 @@ mod tests {
         ws.set_folder_sensitive(&folder, true).unwrap();
         ws.rename_note_folder(&open, Some(&folder)).unwrap();
         assert_eq!(ws.portable_guarded(&on_open).unwrap(), Some(true));
+    }
+
+    /// The export reads each note without keeping it open: a pass over the
+    /// whole vault leaves in memory only what was open before.
+    #[test]
+    fn the_export_leaves_no_note_open() {
+        let (_d, mut ws) = ws();
+        let kinds = [
+            NoteKind::Doc,
+            NoteKind::Code,
+            NoteKind::Mindmap,
+            NoteKind::Chat,
+            NoteKind::Matrix,
+            NoteKind::Manuscript,
+        ];
+        let ids: Vec<String> = kinds
+            .iter()
+            .map(|k| ws.create_note(None, *k).unwrap().id)
+            .collect();
+        ws.docs.clear();
+        let open = ws.create_note(None, NoteKind::Doc).unwrap().id;
+        ws.set_note_text(&open, "aberta").unwrap();
+        for id in ids.iter().chain([&open]) {
+            assert_eq!(ws.portable_guarded(id).unwrap(), Some(false));
+            assert!(!ws.portable_note(id).unwrap().incomplete);
+        }
+        assert_eq!(ws.docs.keys().collect::<Vec<_>>(), [&open]);
+        // A mind map's outline is the same read either way.
+        let map = &ids[2];
+        let outline = ws.portable_note(map).unwrap().text.unwrap().1;
+        assert_eq!(outline, ws.mindmap_outline(map).unwrap());
     }
 
     #[test]

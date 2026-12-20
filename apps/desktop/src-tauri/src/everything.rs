@@ -69,6 +69,9 @@ pub struct ExportedAll {
     /// Notes or files that could not be read here (a note whose key or
     /// content has not arrived yet); each is named in the list.
     pub unread: usize,
+    /// Notes written with what is here, part of whose content may still be
+    /// on its way; each is marked in the list.
+    pub incomplete: usize,
 }
 
 /// One note's entry in the list of what went where.
@@ -81,6 +84,8 @@ struct Listed {
     json: String,
     text: Option<String>,
     files: Vec<String>,
+    /// Part of its content may not be here yet: it went with what is here.
+    incomplete: bool,
 }
 
 /// Something that could not be read, in the list.
@@ -232,6 +237,7 @@ impl Backend {
             files,
             left_out: manifest.left_out,
             unread: manifest.unread.len(),
+            incomplete: manifest.notes.iter().filter(|n| n.incomplete).count(),
         })
     }
 
@@ -403,6 +409,7 @@ fn write_note(
         json: relative(root, &json),
         text: text.as_deref().map(|p| relative(root, p)),
         files: saved.iter().map(|p| relative(root, p)).collect(),
+        incomplete: note.incomplete,
     })
 }
 
@@ -629,6 +636,38 @@ mod tests {
             .collect();
         assert_eq!(lines.len(), 2);
         assert!(lines.contains(&(chat, DETAIL.to_owned())));
+    }
+
+    /// A note part of whose content may still be on its way goes with what
+    /// is here, and the list and the count say it may be incomplete.
+    #[test]
+    fn a_note_still_coming_goes_marked_as_maybe_incomplete() {
+        let tmp = tempfile::tempdir().unwrap();
+        let b = crate::backend::made_backend_at(&tmp);
+        let coming = b.create_note(None, "doc").unwrap().id;
+        b.set_note_text(&coming, "# Metade").unwrap();
+        let whole = b.create_note(None, "doc").unwrap().id;
+        b.lock_ws()
+            .as_ref()
+            .unwrap()
+            .store()
+            .set_note_missing(&coming)
+            .unwrap();
+        let (done, list) = exported(&b, tmp.path(), false);
+        assert_eq!((done.notes, done.unread, done.incomplete), (2, 0, 1));
+        let marked: Vec<(&str, bool)> = list["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| {
+                (
+                    n["id"].as_str().unwrap(),
+                    n["incomplete"].as_bool().unwrap(),
+                )
+            })
+            .collect();
+        assert!(marked.contains(&(coming.as_str(), true)));
+        assert!(marked.contains(&(whole.as_str(), false)));
     }
 
     /// A note whose content cannot be read is named as not read, and so

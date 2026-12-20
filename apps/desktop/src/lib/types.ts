@@ -2184,4 +2184,6 @@ export interface ExportedAll {
   leftOut: number;
   /** Notes or files not read here yet (named in the folder's list). */
   unread: number;
+  /** Notes written with what is here, part of whose content may still be on its way. */
+  incomplete: number;
 }

@@ -155,7 +155,7 @@ describe("the access diary", () => {
     expect((await button()).hasAttribute("disabled")).toBe(true);
   });
   it("exports everything, then puts the sensitive notes in when asked", async () => {
-    const done = (leftOut: number): ExportedAll => ({ path: "/baixados/exportacao-quark-notes", notes: 12, files: 3, leftOut, unread: 0 });
+    const done = (leftOut: number): ExportedAll => ({ path: "/baixados/exportacao-quark-notes", notes: 12, files: 3, leftOut, unread: 0, incomplete: 1 });
     const exportEverything = vi.fn((guarded: boolean) => Promise.resolve(done(guarded ? 0 : 2)));
     const api = fakeApi({ vaultIdleMinutes: () => Promise.resolve(15), exportEverything });
     render(
@@ -169,6 +169,7 @@ describe("the access diary", () => {
     expect(exportEverything).toHaveBeenLastCalledWith(false);
     expect(await screen.findByText("Pronto: 12 notas exportadas para /baixados/exportacao-quark-notes. Anexos: 3.")).toBeTruthy();
     expect(screen.getByText(/2 notas sensíveis, ou que guardam trechos de uma, ficaram de fora\./)).toBeTruthy();
+    expect(screen.getByText(/Uma nota pode estar incompleta: parte dela ainda não chegou a este aparelho/)).toBeTruthy();
     fireEvent.click(await screen.findByShadowRole("button", { name: "Incluir mesmo assim" }));
     expect(exportEverything).toHaveBeenLastCalledWith(true);
     await waitFor(() => expect(screen.queryByText(/ficaram de fora/)).toBeNull());
@@ -191,7 +192,7 @@ describe("the access diary", () => {
     view.rerender(at(true));
     // The new opening may export at once; the old answer shows nothing.
     expect((await button()).hasAttribute("disabled")).toBe(false);
-    await act(async () => finish({ path: "/velho", notes: 1, files: 0, leftOut: 0, unread: 0 }));
+    await act(async () => finish({ path: "/velho", notes: 1, files: 0, leftOut: 0, unread: 0, incomplete: 0 }));
     expect(screen.queryByText(/\/velho/)).toBeNull();
   });
 });

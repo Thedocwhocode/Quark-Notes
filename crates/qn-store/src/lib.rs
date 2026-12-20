@@ -898,10 +898,39 @@ impl Store {
         Ok(())
     }
 
-    /// Note `id`'s content has arrived: its document was read to its end.
+    /// Lists note `id` as missing part of its content: an update in its
+    /// log could not be opened here (its key has not arrived). Reading the
+    /// log to its end does not clear it ([`Store::clear_note_awaiting`]);
+    /// only [`Store::retry_note_content`], when the log is read again from
+    /// the start.
+    pub fn set_note_missing(&self, id: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO notes_awaiting (note_id, missing) VALUES (?1, 1)
+             ON CONFLICT(note_id) DO UPDATE SET missing = 1",
+            [id],
+        )?;
+        Ok(())
+    }
+
+    /// Note `id`'s log is read again from the start: what it missed may
+    /// open now, so it waits again like a note whose document has not been
+    /// read to its end, and that reading clears it.
+    pub fn retry_note_content(&self, id: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE notes_awaiting SET missing = 0 WHERE note_id = ?1",
+            [id],
+        )?;
+        Ok(())
+    }
+
+    /// Note `id`'s document was read to its end: its content is here,
+    /// unless an update in it could not be opened
+    /// ([`Store::set_note_missing`]).
     pub fn clear_note_awaiting(&self, id: &str) -> Result<()> {
-        self.conn
-            .execute("DELETE FROM notes_awaiting WHERE note_id = ?1", [id])?;
+        self.conn.execute(
+            "DELETE FROM notes_awaiting WHERE note_id = ?1 AND missing = 0",
+            [id],
+        )?;
         Ok(())
     }
 

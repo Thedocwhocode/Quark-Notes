@@ -63,6 +63,7 @@ export function ExportEverything({ open }: { open: boolean }) {
       </Button>
       {done && <Alert severity="success">{t("security:data_done", { count: done.notes, files: done.files, path: done.path })}</Alert>}
       {done && done.unread > 0 && <Alert severity="warning">{t("security:data_unread", { count: done.unread })}</Alert>}
+      {done && done.incomplete > 0 && <Alert severity="warning">{t("security:data_incomplete", { count: done.incomplete })}</Alert>}
       {done && done.leftOut > 0 && <GuardedLeftOut text={t("security:data_left_out", { count: done.leftOut })} busy={busy} onInclude={() => run(true)} />}
       {error && <Alert severity="error">{error}</Alert>}
     </section>

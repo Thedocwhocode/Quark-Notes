@@ -42,6 +42,7 @@
   "data_exporting": "正在导出…",
   "data_done_other": "完成：已将 {{count}} 条笔记导出到 {{path}}。附件：{{files}} 个。",
   "data_unread_other": "{{count}} 个项目无法在本设备上读取（尚未到达或无法打开），未被导出；文件夹中的 manifesto.json 文件列出了它们。",
+  "data_incomplete_other": "{{count}} 条笔记可能不完整：其中一部分尚未到达本设备，已按本设备上现有的内容导出。manifesto.json 列出了它们；同步后请重新导出。",
   "data_left_out_other": "{{count}} 条敏感笔记（或包含敏感笔记片段的笔记）未被导出。",
   "access_detail_everything": "全部导出"
 }

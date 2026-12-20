@@ -46,6 +46,8 @@
   "data_done_other": "Pronto: {{count}} notas exportadas para {{path}}. Anexos: {{files}}.",
   "data_unread_one": "Um item não pôde ser lido neste aparelho (ainda não chegou ou não abre) e ficou de fora; o arquivo manifesto.json da pasta diz qual.",
   "data_unread_other": "{{count}} itens não puderam ser lidos neste aparelho (ainda não chegaram ou não abrem) e ficaram de fora; o arquivo manifesto.json da pasta diz quais.",
+  "data_incomplete_one": "Uma nota pode estar incompleta: parte dela ainda não chegou a este aparelho, e ela saiu com o que há aqui. O manifesto.json diz qual; exporte de novo depois de sincronizar.",
+  "data_incomplete_other": "{{count}} notas podem estar incompletas: parte delas ainda não chegou a este aparelho, e elas saíram com o que há aqui. O manifesto.json diz quais; exporte de novo depois de sincronizar.",
   "data_left_out_one": "Uma nota sensível, ou que guarda trechos de uma, ficou de fora.",
   "data_left_out_other": "{{count}} notas sensíveis, ou que guardam trechos de uma, ficaram de fora.",
   "access_detail_everything": "exportar tudo"

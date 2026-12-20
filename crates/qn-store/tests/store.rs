@@ -2142,3 +2142,29 @@ fn a_note_waits_for_its_content_until_told_and_never_after_its_purge() {
     // Only a note the vault has can wait.
     assert!(s.set_note_awaiting("nunca").is_err());
 }
+
+/// A note with an update that did not open stays waiting when its log is
+/// read to its end, also when it is listed as waiting again, until its log
+/// is read again from the start.
+#[test]
+fn a_note_missing_part_of_its_content_waits_until_read_again() {
+    let s = mem();
+    s.put_note(&note("n1", None, 1)).unwrap();
+    s.set_note_missing("n1").unwrap();
+    s.set_note_awaiting("n1").unwrap();
+    s.clear_note_awaiting("n1").unwrap();
+    assert!(s.note_awaiting("n1").unwrap());
+    s.retry_note_content("n1").unwrap();
+    assert!(s.note_awaiting("n1").unwrap());
+    s.clear_note_awaiting("n1").unwrap();
+    assert!(!s.note_awaiting("n1").unwrap());
+    // Missing marks a note waiting even when it was not listed before.
+    s.set_note_missing("n1").unwrap();
+    assert!(s.note_awaiting("n1").unwrap());
+    // And a note already waiting for its content.
+    s.put_note(&note("n2", None, 2)).unwrap();
+    s.set_note_awaiting("n2").unwrap();
+    s.set_note_missing("n2").unwrap();
+    s.clear_note_awaiting("n2").unwrap();
+    assert!(s.note_awaiting("n2").unwrap());
+}
