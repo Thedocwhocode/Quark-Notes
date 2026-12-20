@@ -17,7 +17,7 @@ import type { AccessCheck, AccessLine } from "../lib/types";
 export const ACCESS_PAGE = 50;
 
 /** The details Rust writes that have words of their own. */
-const DETAILS = new Set(["playground", "copy", "md", "version", "thesis", "csv", "xlsx", "site", "compare", "file", "move", "folder"]);
+const DETAILS = new Set(["playground", "copy", "md", "version", "thesis", "csv", "xlsx", "site", "compare", "file", "move", "folder", "references", "prisma"]);
 
 /** The diary, read again each time `open` turns true. */
 export function AccessLog({ open }: { open: boolean }) {
@@ -43,6 +43,9 @@ export function AccessLog({ open }: { open: boolean }) {
     setLines(null);
     setCheck(null);
     setError(null);
+    // An older page still on its way from the last opening no longer
+    // holds the button.
+    setLoading(false);
     Promise.all([api.accessLog(null, ACCESS_PAGE), api.accessLogCheck()]).then(
       ([page, found]) => {
         if (!current) return;
@@ -63,17 +66,20 @@ export function AccessLog({ open }: { open: boolean }) {
     setLoading(true);
     setError(null);
     const read = reads.current;
+    // Only an answer to this opening's request touches the screen: one
+    // from before the dialog closed and opened again is dropped whole.
+    const fresh = () => alive.current && read === reads.current;
     api
       .accessLog(lines[lines.length - 1].seq, ACCESS_PAGE)
       .then(
         (page) => {
-          if (!alive.current || read !== reads.current) return;
+          if (!fresh()) return;
           setLines((shown) => [...(shown ?? []), ...page]);
           setMore(page.length === ACCESS_PAGE);
         },
-        (e) => alive.current && setError(errorText(e)),
+        (e) => fresh() && setError(errorText(e)),
       )
-      .finally(() => alive.current && setLoading(false));
+      .finally(() => fresh() && setLoading(false));
   }, [api, lines, loading, alive]);
 
   return (

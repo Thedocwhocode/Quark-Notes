@@ -20,6 +20,22 @@ function show(minutes: number, extra: Partial<Api> = {}) {
   return { api, container: view.container };
 }
 
+/** The dialog, open, over a diary longer than a page whose pages come
+ * from `accessLog`; `at(open)` draws it again open or closed. */
+function diaryDialog(accessLog: Api["accessLog"]) {
+  const api = fakeApi({
+    vaultIdleMinutes: () => Promise.resolve(15),
+    accessLog,
+    accessLogCheck: () => Promise.resolve({ lines: ACCESS_PAGE + 10, broken_at: null }),
+  });
+  const at = (open: boolean) => (
+    <ApiContext.Provider value={api}>
+      <SecurityDialog open={open} onClose={() => undefined} />
+    </ApiContext.Provider>
+  );
+  return { view: render(at(true)), at };
+}
+
 /** The value the select shows. */
 function shown(container: Element) {
   const el = (document.querySelector("md-outlined-select") ?? container.querySelector("md-outlined-select")) as (HTMLElement & { value: string }) | null;
@@ -95,17 +111,7 @@ describe("the access diary", () => {
     const accessLog = vi.fn((before: number | null) =>
       before === null ? Promise.resolve(full) : new Promise<AccessLine[]>((done) => (older = done)),
     );
-    const api = fakeApi({
-      vaultIdleMinutes: () => Promise.resolve(15),
-      accessLog,
-      accessLogCheck: () => Promise.resolve({ lines: ACCESS_PAGE + 10, broken_at: null }),
-    });
-    const at = (open: boolean) => (
-      <ApiContext.Provider value={api}>
-        <SecurityDialog open={open} onClose={() => undefined} />
-      </ApiContext.Provider>
-    );
-    const view = render(at(true));
+    const { view, at } = diaryDialog(accessLog);
     fireEvent.click(await screen.findByShadowRole("button", { name: "Mostrar linhas mais antigas" }));
     expect(accessLog).toHaveBeenLastCalledWith(11, ACCESS_PAGE);
     await act(async () => older([opened(10)]));
@@ -121,5 +127,30 @@ describe("the access diary", () => {
     await waitFor(() => expect(screen.getAllByText("Abriu “Prontuário”")).toHaveLength(ACCESS_PAGE));
     await act(async () => older([opened(10)]));
     expect(screen.getAllByText("Abriu “Prontuário”")).toHaveLength(ACCESS_PAGE);
+  });
+
+  it("lets a new opening ask for older lines while an old request hangs, and drops its error", async () => {
+    const full = Array.from({ length: ACCESS_PAGE }, (_, i) => opened(ACCESS_PAGE + 10 - i));
+    // One way to fail each older-page request, in the order asked.
+    const fails: ((e: Error) => void)[] = [];
+    const accessLog = vi.fn((before: number | null) =>
+      before === null ? Promise.resolve(full) : new Promise<AccessLine[]>((_, no) => fails.push(no)),
+    );
+    const { view, at } = diaryDialog(accessLog);
+    const button = () => screen.findByShadowRole("button", { name: "Mostrar linhas mais antigas" });
+    fireEvent.click(await button());
+    await waitFor(async () => expect((await button()).hasAttribute("disabled")).toBe(true));
+    view.rerender(at(false));
+    view.rerender(at(true));
+    await waitFor(() => expect(screen.getAllByText("Abriu “Prontuário”")).toHaveLength(ACCESS_PAGE));
+    // The new opening's button works before the old request ends.
+    await waitFor(async () => expect((await button()).hasAttribute("disabled")).toBe(false));
+    // Asked again; the old request's end neither shows its error nor
+    // frees the button the new one holds.
+    fireEvent.click(await button());
+    await waitFor(() => expect(fails).toHaveLength(2));
+    await act(async () => fails[0](new Error("falha antiga")));
+    expect(screen.queryByText("falha antiga")).toBeNull();
+    expect((await button()).hasAttribute("disabled")).toBe(true);
   });
 });

@@ -202,7 +202,7 @@ fn an_export_leaves_the_zotero_marks_out() {
     let (_d, mut ws) = ws();
     ws.import_from_zotero(None, vec![item("AB23CD45", 4, "Sono no plantão", "")])
         .unwrap();
-    let out = ws.export_references(None, "csl-json", false).unwrap().0;
+    let out = ws.export_references(None, "csl-json", false).unwrap().text;
     let v: Value = serde_json::from_str(&out).unwrap();
     let first = &v[0];
     assert!(first.get(ZOTERO_KEY).is_none(), "{out}");

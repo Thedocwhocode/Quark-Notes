@@ -46,6 +46,16 @@ pub enum ImportError {
     UnknownExportFormat(String),
 }
 
+/// The references written out by [`Workspace::export_references`]: the
+/// text, how many guarded notes' records were left out, and the guarded
+/// notes whose record went in (each gets a line in the access diary).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReferencesExport {
+    pub text: String,
+    pub left_out: usize,
+    pub guarded_in: Vec<String>,
+}
+
 /// One article of the library view.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LibraryEntry {
@@ -187,13 +197,14 @@ impl Workspace {
     /// `None`) in the format asked for, in the order the notes were made.
     /// A guarded note's record goes in only with `guarded`, the person's
     /// yes (phase 20, 8b2b); how many were left out comes back with the
-    /// text.
+    /// text, and so do the guarded notes put in, for the access diary
+    /// (phase 20, 8c).
     pub fn export_references(
         &mut self,
         folder: Option<&str>,
         format: &str,
         guarded: bool,
-    ) -> Result<(String, usize)> {
+    ) -> Result<ReferencesExport> {
         let format =
             Format::parse(format).ok_or_else(|| ImportError::UnknownExportFormat(format.into()))?;
         if let Some(f) = folder.filter(|f| !f.is_empty()) {
@@ -201,8 +212,16 @@ impl Workspace {
         }
         let mut found = self.references(folder)?;
         let before = found.len();
-        if !guarded {
-            let marked = self.store.guarded_note_ids()?;
+        let marked = self.store.guarded_note_ids()?;
+        let mut guarded_in = Vec::new();
+        if guarded {
+            guarded_in.extend(
+                found
+                    .iter()
+                    .filter(|(note, _)| marked.contains(note))
+                    .map(|(note, _)| note.clone()),
+            );
+        } else {
             found.retain(|(note, _)| !marked.contains(note));
         }
         let left_out = before - found.len();
@@ -216,7 +235,11 @@ impl Workspace {
                 r
             })
             .collect();
-        Ok((qn_cite::write(&refs, format), left_out))
+        Ok(ReferencesExport {
+            text: qn_cite::write(&refs, format),
+            left_out,
+            guarded_in,
+        })
     }
 
     /// The notes that hold a reference record, with the record, in
@@ -748,7 +771,7 @@ pub(crate) mod tests {
             let out = ws
                 .export_references(Some(&folder.id), format, false)
                 .unwrap()
-                .0;
+                .text;
             let back = qn_cite::read(&out).unwrap();
             let titles: Vec<_> = back.iter().map(|r| r.title.as_str()).collect();
             assert_eq!(titles.len(), 2, "{format}: {out}");
@@ -758,7 +781,7 @@ pub(crate) mod tests {
         assert_eq!(
             ws.export_references(None, "ris", false)
                 .unwrap()
-                .0
+                .text
                 .matches("TY  -")
                 .count(),
             3
@@ -886,7 +909,7 @@ pub(crate) mod tests {
         )
         .unwrap();
         let key = |ws: &mut Workspace, f: &str| {
-            let out = ws.export_references(Some(f), "bibtex", false).unwrap().0;
+            let out = ws.export_references(Some(f), "bibtex", false).unwrap().text;
             qn_cite::from_bibtex(&out).unwrap()[0].id.clone()
         };
         let (ka, kb) = (key(&mut ws, &a.id), key(&mut ws, &b.id));
@@ -910,7 +933,7 @@ pub(crate) mod tests {
         ws.import_references(Some(&b.id), r#"[{"id":"b 2","title":"Alpha two"}]"#)
             .unwrap();
         let key = |ws: &mut Workspace, f: &str| {
-            let out = ws.export_references(Some(f), "bibtex", false).unwrap().0;
+            let out = ws.export_references(Some(f), "bibtex", false).unwrap().text;
             qn_cite::from_bibtex(&out).unwrap()[0].id.clone()
         };
         let (ka, kb) = (key(&mut ws, &a.id), key(&mut ws, &b.id));

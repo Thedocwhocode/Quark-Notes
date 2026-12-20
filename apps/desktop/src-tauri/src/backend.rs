@@ -671,10 +671,19 @@ impl Backend {
         let mut vault = self.lock_ws();
         let ws = vault.as_mut().ok_or_else(locked)?;
         self.sensitive_pass(guarded)?;
-        let (text, left_out) = ws
+        let out = ws
             .export_references(folder, format, guarded)
             .map_err(user_error)?;
-        Ok(ReferencesText { text, left_out })
+        // Each guarded record that goes out gets its line first: with no
+        // line, the text is not handed over (phase 20, 8c).
+        for id in &out.guarded_in {
+            ws.log_access(AccessAction::Export, id, "references")
+                .map_err(user_error)?;
+        }
+        Ok(ReferencesText {
+            text: out.text,
+            left_out: out.left_out,
+        })
     }
 
     /// The `.cite` calls of `text` checked against the library: unknown and
@@ -742,21 +751,23 @@ impl Backend {
     /// An attachment's details and the bytes of a copy to save: the clean
     /// copy unless `clean` is false (see `Workspace::attachment_copy`).
     pub fn attachment_copy(&self, id: &str, clean: bool) -> CmdResult<(AttachmentInfo, Vec<u8>)> {
-        self.with_attachment(id, |ws| ws.attachment_copy(id, clean))
+        self.with_attachment(id, AccessAction::Export, |ws| ws.attachment_copy(id, clean))
     }
 
     /// The PDF the reader shows (phase 16, deliverable 1): always the
     /// clean copy, made in the isolated reader, so the webview never parses
     /// the file as it came, scripts, forms and embedded files included.
     pub fn attachment_view(&self, id: &str) -> CmdResult<Vec<u8>> {
-        self.with_attachment(id, |ws| {
+        self.with_attachment(id, AccessAction::Open, |ws| {
             ws.attachment_copy(id, true).map(|(_, bytes)| bytes)
         })
     }
 
     /// The marks on attachment `attachment`, by page and from the top down.
     pub fn pdf_highlights(&self, attachment: &str) -> CmdResult<Vec<qn_core::Highlight>> {
-        self.with_attachment(attachment, |ws| ws.pdf_highlights(attachment))
+        self.with_attachment(attachment, AccessAction::Open, |ws| {
+            ws.pdf_highlights(attachment)
+        })
     }
 
     /// Marks a passage of a PDF and makes a text note from it.
@@ -1118,7 +1129,12 @@ impl Backend {
         id: &str,
         labels: &qn_core::PrismaLabels,
     ) -> CmdResult<PathBuf> {
-        let (title, svg) = self.with_note(id, |ws| ws.screening_prisma_svg(id, labels))?;
+        // The diagram leaves the vault: a guarded screening's goes in the
+        // access diary each time, as an export (phase 20, 8c).
+        let (title, svg) = self
+            .with_access(Access::on(AccessAction::Export, id, "prisma"), |ws| {
+                ws.screening_prisma_svg(id, labels)
+            })?;
         save_titled(dir, &title, "prisma", "svg", svg.as_bytes())
     }
 

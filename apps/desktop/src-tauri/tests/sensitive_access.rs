@@ -52,7 +52,7 @@ async fn each_use_of_a_sensitive_note_writes_one_line() {
     b.read_note(&secret).unwrap();
     assert_eq!(diary(&b).len(), 4);
 
-    // Shared: written though sharing then needs sync.
+    // Sharing with no sync sends nothing, so it is no line.
     assert_eq!(
         b.share_note(&secret, "codigo", "editor")
             .await
@@ -60,9 +60,10 @@ async fn each_use_of_a_sensitive_note_writes_one_line() {
             .code,
         "sync_needed_to_share"
     );
-    // Exported in a site, beside an open note that writes nothing.
+    // Exported in a site, beside an open note that writes nothing; named
+    // twice, it is still one page and one line.
     b.site_pages(
-        &[secret.clone(), open.clone()],
+        &[secret.clone(), open.clone(), secret.clone()],
         "não publicada",
         "Sem título",
         true,
@@ -79,7 +80,6 @@ async fn each_use_of_a_sensitive_note_writes_one_line() {
     assert_eq!(
         diary(&b)[4..],
         [
-            line("share", "Prontuário", ""),
             line("export", "Prontuário", "site"),
             line("unmark", "Prontuário", ""),
             line("trash", "Prontuário", ""),
@@ -87,10 +87,10 @@ async fn each_use_of_a_sensitive_note_writes_one_line() {
         ]
     );
     let check = b.access_log_check().unwrap();
-    assert_eq!((check.lines, check.broken_at), (9, None));
+    assert_eq!((check.lines, check.broken_at), (8, None));
     // Read a page at a time, newest first.
-    let page = b.access_log(Some(9), 2).unwrap();
-    assert_eq!(page.iter().map(|l| l.seq).collect::<Vec<_>>(), [8, 7]);
+    let page = b.access_log(Some(8), 2).unwrap();
+    assert_eq!(page.iter().map(|l| l.seq).collect::<Vec<_>>(), [7, 6]);
 }
 
 #[test]
@@ -126,6 +126,9 @@ fn a_sensitive_notes_file_opened_is_written_as_its_note() {
     let b = backend(tmp.path());
     let paper = reference_note(&b, "laudo.pdf", &pages_pdf(&[&["Laudo do exame"]]));
     let file = b.attachments(&paper).unwrap()[0].id.clone();
+    // The note's own title, read before any line is written.
+    let title = b.read_note(&paper).unwrap().note.title;
+    assert!(!title.is_empty());
     b.note_sensitive_set(&paper, true).unwrap();
     assert_eq!(
         b.pdf_highlights(&file).unwrap_err().code,
@@ -134,10 +137,73 @@ fn a_sensitive_notes_file_opened_is_written_as_its_note() {
     b.sensitive_unlock(PW).unwrap();
     b.pdf_highlights(&file).unwrap();
     b.pdf_highlights(&file).unwrap();
-    let title = b.access_log(None, 1).unwrap()[0].title.clone();
+    // A copy saved outside the vault is an export, each time.
+    b.attachment_copy(&file, true).unwrap();
+    b.attachment_copy(&file, true).unwrap();
     assert_eq!(
         diary(&b),
-        [line("drawer", "", ""), line("open", &title, "file")]
+        [
+            line("drawer", "", ""),
+            line("open", &title, "file"),
+            line("export", &title, "file"),
+            line("export", &title, "file"),
+        ]
     );
-    assert!(!title.is_empty());
+}
+
+/// A sensitive screening's PRISMA diagram saved outside the vault is an
+/// export, each time, even with the screening already opened.
+#[test]
+fn a_sensitive_screenings_prisma_saved_is_an_export_each_time() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let id = b.create_note(None, "screening").unwrap().id;
+    let title = b.read_note(&id).unwrap().note.title;
+    b.note_sensitive_set(&id, true).unwrap();
+    let words = [
+        "identification",
+        "screening",
+        "includedPhase",
+        "identified",
+        "databases",
+        "removed",
+        "duplicates",
+        "screened",
+        "excluded",
+        "sought",
+        "notRetrieved",
+        "assessed",
+        "reportsExcluded",
+        "noReason",
+        "included",
+        "pending",
+    ];
+    let labels: qn_core::PrismaLabels = serde_json::from_value(serde_json::Value::Object(
+        words
+            .iter()
+            .map(|w| ((*w).to_owned(), serde_json::Value::from(*w)))
+            .collect(),
+    ))
+    .unwrap();
+    let out = tmp.path().join("fora");
+    std::fs::create_dir(&out).unwrap();
+    assert_eq!(
+        b.screening_save_prisma(&out, &id, &labels)
+            .unwrap_err()
+            .code,
+        "sensitive_locked"
+    );
+    b.sensitive_unlock(PW).unwrap();
+    b.read_note(&id).unwrap();
+    b.screening_save_prisma(&out, &id, &labels).unwrap();
+    b.screening_save_prisma(&out, &id, &labels).unwrap();
+    assert_eq!(
+        diary(&b),
+        [
+            line("drawer", "", ""),
+            line("open", &title, ""),
+            line("export", &title, "prisma"),
+            line("export", &title, "prisma"),
+        ]
+    );
 }

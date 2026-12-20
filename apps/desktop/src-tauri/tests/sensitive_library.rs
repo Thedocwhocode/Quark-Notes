@@ -157,7 +157,7 @@ fn a_guarded_work_is_cited_by_its_doi_only_while_open_and_never_looked_up() {
 #[test]
 fn an_exported_library_leaves_a_guarded_record_out_until_asked() {
     let tmp = tempfile::tempdir().unwrap();
-    let (b, _, _) = library(tmp.path());
+    let (b, lima, _) = library(tmp.path());
 
     let out = b.export_references(None, "bibtex", false).unwrap();
     assert_eq!(out.left_out, 1);
@@ -175,6 +175,17 @@ fn an_exported_library_leaves_a_guarded_record_out_until_asked() {
     let out = b.export_references(None, "bibtex", true).unwrap();
     assert_eq!(out.left_out, 0);
     assert!(out.text.contains("lima2023") && out.text.contains("rocha2025"));
+    // Only the guarded record that went out is in the diary, once, after
+    // the opening; the plain exports wrote nothing (phase 20, 8c).
+    let lines = b.access_log(None, 10).unwrap();
+    let seen: Vec<_> = lines
+        .iter()
+        .map(|l| (l.action.as_str(), l.target.as_str(), l.detail.as_str()))
+        .collect();
+    assert_eq!(
+        seen,
+        [("export", lima.as_str(), "references"), ("drawer", "", "")]
+    );
 }
 
 #[test]

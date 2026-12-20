@@ -102,7 +102,7 @@ pub use highlight::{
 pub use idle::{IDLE_LOCK_DEFAULT_MIN, IDLE_LOCK_MAX_MIN};
 pub use library::{
     CSL_ELEMENT, ImportError, ImportReport, LibraryEntry, MAX_IMPORT_BYTES, MAX_IMPORT_REFS,
-    STUDY_KEY, TITLE_FROM_FILE,
+    ReferencesExport, STUDY_KEY, TITLE_FROM_FILE,
 };
 pub use manuscript::{
     MAX_DEPTH, MAX_MANUSCRIPT_HISTORY, MAX_MANUSCRIPT_OPS, MAX_MANUSCRIPT_SECTIONS,

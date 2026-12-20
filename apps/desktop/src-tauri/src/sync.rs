@@ -446,12 +446,18 @@ impl Backend {
         let role = parse_role(role)?;
         // Sharing hands the note's text to someone else: a guarded note is
         // shared only while the sensitive notes are open, as it is
-        // exported (phase 20, 8b2b3).
+        // exported (phase 20, 8b2b3). The drawer answers first; without
+        // sync nothing can go, so nothing is written in the access diary
+        // (phase 20, 8c).
+        let Some(h) = self.handle() else {
+            let guarded = self.with(|ws| ws.note_guarded(id))?;
+            self.sensitive_pass(guarded)?;
+            return Err(not_syncing());
+        };
         self.with_access(
             crate::sensitive::Access::on(qn_core::AccessAction::Share, id, ""),
             |_| Ok(()),
         )?;
-        let h = self.handle().ok_or_else(not_syncing)?;
         h.share_as(id, code.trim(), role)
             .await
             .map_err(client_error)?;

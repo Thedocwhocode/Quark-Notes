@@ -2818,7 +2818,8 @@ for publicada, e fica registrado aqui desde já.
    carrega o resumo SHA-256 dela encadeado ao da anterior; o número e o resumo da última
    ficam à parte, para um corte no fim aparecer. "Segurança" mostra o diário e diz se a
    corrente confere, ou qual linha deixou de conferir. Uma linha que não se escreve
-   impede a ação. O diário não vai pelo Sync. Ainda não viram linha as leituras do
+   impede a ação; escrita antes do ato, ela fica mesmo que o ato falhe depois (registra
+   o acesso liberado). Cópia do anexo, PRISMA e referências contam como exportação. O diário não vai pelo Sync. Ainda não viram linha as leituras do
    modelo de IA (que já pedem a gaveta aberta); quem tem a senha e uma ferramenta de
    banco pode reescrever a corrente inteira, e isso fica escrito como limite.
 9. **Documento de conformidade** (`docs/CONFORMIDADE.md`): uma tabela que liga cada

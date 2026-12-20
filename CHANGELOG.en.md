@@ -15,7 +15,8 @@ Back to the [README](README.en.md).
 
 - **Access diary of the sensitive notes.** In "Security", a list shows when the sensitive notes were opened with the password and when each of them was opened, exported, shared, unmarked, moved to the trash or deleted for good on this device, with the date, the time and the note's title. A note opened several times while the drawer is open counts once; opening the drawer again counts it again.
 - **The diary shows whether it was tampered with.** Lines are only ever added, they stay inside the encrypted vault, and each one is checked against the one before it, like the numbered, initialled pages of a notary's book. If someone changes or removes a line outside the app, the screen says which line stopped matching, or that lines are missing at the end.
-- **No line, no access.** If the diary cannot be written, the note does not open, leave or get deleted, and the drawer does not open.
+- **No line, no access.** If the diary cannot be written, the note does not open, leave or get deleted, and the drawer does not open. The line is written before the action, like signing the records book before a chart leaves the archive: if the action then fails (the copy is not saved, the connection drops in the middle of a share), the line stays. Sharing with Sync off sends nothing and is no line.
+- **Exporting also covers the attached file and the PRISMA diagram.** Saving a copy of a sensitive note's PDF, a sensitive screening's PRISMA diagram or the references of sensitive notes is an "exported" line every time, even with the note already open. A note picked twice for a site counts once.
 
 Unchanged: the diary belongs to this device and does not travel to the others through Sync. What the AI model reads from a sensitive note already needs the drawer open, but does not become a line yet. Someone with the vault's password and a database tool can rewrite the whole diary; it shows a changed line, not a forgery of every page.
 

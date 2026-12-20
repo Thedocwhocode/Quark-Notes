@@ -692,7 +692,7 @@ De novo .cite {silva2021}.
             .insert("citation-key".into(), serde_json::json!("não pode"));
         ws.canvas_put(first, CSL_ELEMENT, &qn_cite::to_csl_item(&r))
             .unwrap();
-        let bib = ws.export_references(None, "bibtex", false).unwrap().0;
+        let bib = ws.export_references(None, "bibtex", false).unwrap().text;
         assert!(bib.contains("{silva2021,"), "{bib}");
         let all = ".cite {silva2021, lima2019, rocha2020, alves2018, sempaginas2022, \
 semeditora2017, pagina2024, doiruim2016, nunca2015}";

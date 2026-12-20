@@ -494,14 +494,18 @@ impl Backend {
         Ok(found)
     }
 
-    /// [`Backend::with_note`] for a note's file, by the file's id.
+    /// [`Backend::with_note`] for a note's file, by the file's id: the
+    /// diary's line is written as `action` on its note, `Open` for reading
+    /// it here (once per opening of the drawer), `Export` for a copy saved
+    /// outside the vault (each time).
     pub(crate) fn with_attachment<T>(
         &self,
         id: &str,
+        action: AccessAction,
         f: impl FnOnce(&mut Workspace) -> qn_core::Result<T>,
     ) -> CmdResult<T> {
         let access = Access {
-            action: AccessAction::Open,
+            action,
             target: Target::FileOf(id),
             detail: "file",
         };
@@ -559,7 +563,9 @@ impl Backend {
         let ws = vault.as_mut().ok_or_else(crate::backend::locked)?;
         if guarded {
             self.sensitive_pass(true)?;
-            for id in ids {
+            // A note named twice goes out once, so it is one line.
+            let mut seen = HashSet::new();
+            for id in ids.iter().filter(|id| seen.insert(id.as_str())) {
                 if ws.note_guarded(id).map_err(user_error)? {
                     ws.log_access(AccessAction::Export, id, detail)
                         .map_err(user_error)?;
@@ -819,6 +825,21 @@ mod tests {
         let lines = b.access_log(None, 10).unwrap();
         let actions: Vec<&str> = lines.iter().map(|l| l.action.as_str()).collect();
         assert_eq!(actions, ["open", "drawer"]);
+        // A guarded record put in an export of the references, the same:
+        // the text is not handed over.
+        let added = b
+            .import_references(None, "@misc{sigilo, title={Laudo sigiloso}}")
+            .unwrap();
+        b.note_sensitive_set(&added.added[0].id, true).unwrap();
+        fail(true);
+        assert!(b.export_references(None, "bibtex", true).is_err());
+        fail(false);
+        assert!(
+            b.export_references(None, "bibtex", true)
+                .unwrap()
+                .text
+                .contains("sigilo")
+        );
         // To the trash and deleted for good, the same.
         fail(true);
         assert!(b.trash_note(&n.id).is_err());
