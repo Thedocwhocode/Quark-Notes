@@ -7,20 +7,14 @@
 mod common;
 
 use common::{
-    PW, backend, marked_folder, pages_pdf, reference_note, secret_and_open, text_note as note,
+    PW, backend, diary_of, marked_folder, pages_pdf, reference_note, secret_and_open,
+    text_note as note,
 };
 use quark_notes_desktop::backend::Backend;
 
 /// The diary as (action, title, detail), oldest first.
 fn diary(b: &Backend) -> Vec<(String, String, String)> {
-    let mut lines: Vec<_> = b
-        .access_log(None, 100)
-        .unwrap()
-        .into_iter()
-        .map(|l| (l.action, l.title, l.detail))
-        .collect();
-    lines.reverse();
-    lines
+    diary_of(b, |l| (l.action, l.title, l.detail))
 }
 
 /// `(action, title, detail)` as owned strings.

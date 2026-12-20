@@ -37,5 +37,16 @@
   "access_detail_move": "left the protected folder",
   "access_detail_folder": "folder",
   "access_detail_references": "references",
-  "access_detail_prisma": "PRISMA diagram"
+  "access_detail_prisma": "PRISMA diagram",
+  "data_title": "Your data",
+  "data_intro": "\"Export everything\" writes a new folder in Downloads with all your notes, of every kind, even those in the trash, in open formats: each note in a complete JSON file (text, comments, cells and records), the text also in Markdown, the attachments as their clean copy and the references in CSL-JSON, with a list of what went where. The folder leaves the vault unencrypted: keep it somewhere safe. Sensitive notes go in only if you ask.",
+  "data_export": "Export everything",
+  "data_exporting": "Exporting…",
+  "data_done_one": "Done: {{count}} note exported to {{path}}. Attachments: {{files}}.",
+  "data_done_other": "Done: {{count}} notes exported to {{path}}. Attachments: {{files}}.",
+  "data_unread_one": "One note or attachment has not reached this device yet and was left out; the folder's manifesto.json file says which.",
+  "data_unread_other": "{{count}} notes or attachments have not reached this device yet and were left out; the folder's manifesto.json file says which.",
+  "data_left_out_one": "One sensitive note was left out.",
+  "data_left_out_other": "{{count}} sensitive notes were left out.",
+  "access_detail_everything": "export everything"
 }

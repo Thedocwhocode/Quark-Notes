@@ -11,6 +11,13 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.10.26: export everything
+
+- **Export everything.** In "Security", the "Your data" part has an "Export everything" button: it writes a new folder in Downloads with all your notes, of every kind, even those in the trash, the conversations with the assistant and the task list. Each note becomes a JSON file with all of it (text, comments, cells, records, dates and the folder it was in); text notes also come out in Markdown, code notes as text and mind maps as an outline. Attachments come out as their clean copy, references in CSL-JSON (the format Zotero and Mendeley read), and the `manifesto.json` file says what went where. Like emptying a filing cabinet into labelled boxes: you can take it to any other program. This is the right to data portability in GDPR and LGPD.
+- **Sensitive notes stay in the drawer.** They are left out of the export, and the app says how many. "Include them anyway" asks for the password if the drawer is closed and writes another folder with them, each with its "Exported · export everything" line in the access diary. If a line cannot be written, nothing leaves and the folder already begun is removed.
+
+Unchanged: the folder leaves the vault unencrypted, so keep it somewhere safe. A note or attachment that has not reached this device yet is left out and listed in `manifesto.json`. Attachments come out only as their clean copy, not the file as it arrived.
+
 ### v0.10.25: access diary of the sensitive notes
 
 - **Access diary of the sensitive notes.** In "Security", a list shows when the sensitive notes were opened with the password and when each of them was opened, exported, shared, unmarked, moved to the trash or deleted for good on this device, with the date, the time and the note's title. A note opened several times while the drawer is open counts once; opening the drawer again counts it again.

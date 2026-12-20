@@ -193,12 +193,18 @@ fn has_script(text: &str) -> bool {
 /// A new, empty folder in `dir` for one site, readable by this user only:
 /// `SITE_FOLDER`, or the first of "… (2)", "… (3)", ... not taken there.
 fn new_folder(dir: &Path) -> CmdResult<PathBuf> {
+    new_folder_named(dir, SITE_FOLDER)
+}
+
+/// A new, empty folder in `dir`, readable by this user only: `stem`, or
+/// the first of "… (2)", "… (3)", ... not taken there.
+pub(crate) fn new_folder_named(dir: &Path, stem: &str) -> CmdResult<PathBuf> {
     let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
     let (path, ()) = first_free(
         dir,
-        SITE_FOLDER,
+        stem,
         "",
         |path| builder.create(path),
         "too many folders with this name",

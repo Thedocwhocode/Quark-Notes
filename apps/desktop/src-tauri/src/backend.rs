@@ -1976,7 +1976,7 @@ pub fn header_text(raw: Option<&[u8]>) -> CmdResult<Option<String>> {
 
 /// Longest stem kept, in bytes: well under the 255 that file systems take,
 /// leaving room for " (999)" and the extension.
-const MAX_STEM: usize = 150;
+pub(crate) const MAX_STEM: usize = 150;
 
 /// The shared body of [`save_export`] and [`save_attachment`]: cleans `name` (or takes
 /// `fallback`), adds " (2)" and so on until a name is free, and writes with `write` into a
@@ -2056,7 +2056,7 @@ pub(crate) fn first_free<T>(
 /// `name` without folder marks, characters Windows refuses, control
 /// characters, spaces at either end, dots at the start or dots and spaces
 /// at the end: what [`save_export_with`] writes, before the fallback.
-fn sanitized(name: &str) -> String {
+pub(crate) fn sanitized(name: &str) -> String {
     let kept: String = name
         .chars()
         .filter(|c| {

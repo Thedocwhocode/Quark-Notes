@@ -6,7 +6,8 @@ import { fakeApi } from "../test/app";
 import { pickSelect } from "../test/select";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
-import type { AccessLine } from "../lib/types";
+import type { AccessLine, ExportedAll } from "../lib/types";
+import { SensitiveOpenContext } from "../lib/sensitive";
 import { ACCESS_PAGE } from "./AccessLog";
 
 /** Opens the dialog over the given calls, with the wait kept as `minutes`. */
@@ -152,5 +153,45 @@ describe("the access diary", () => {
     await act(async () => fails[0](new Error("falha antiga")));
     expect(screen.queryByText("falha antiga")).toBeNull();
     expect((await button()).hasAttribute("disabled")).toBe(true);
+  });
+  it("exports everything, then puts the sensitive notes in when asked", async () => {
+    const done = (leftOut: number): ExportedAll => ({ path: "/baixados/exportacao-quark-notes", notes: 12, files: 3, leftOut, unread: 0 });
+    const exportEverything = vi.fn((guarded: boolean) => Promise.resolve(done(guarded ? 0 : 2)));
+    const api = fakeApi({ vaultIdleMinutes: () => Promise.resolve(15), exportEverything });
+    render(
+      <ApiContext.Provider value={api}>
+        <SensitiveOpenContext.Provider value={true}>
+          <SecurityDialog open onClose={() => undefined} />
+        </SensitiveOpenContext.Provider>
+      </ApiContext.Provider>,
+    );
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Exportar tudo" }));
+    expect(exportEverything).toHaveBeenLastCalledWith(false);
+    expect(await screen.findByText("Pronto: 12 notas exportadas para /baixados/exportacao-quark-notes. Anexos: 3.")).toBeTruthy();
+    expect(screen.getByText(/2 notas sensíveis ficaram de fora\./)).toBeTruthy();
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Incluir mesmo assim" }));
+    expect(exportEverything).toHaveBeenLastCalledWith(true);
+    await waitFor(() => expect(screen.queryByText(/notas sensíveis ficaram de fora/)).toBeNull());
+  });
+
+  it("drops an export's answer once the dialog closed and opened again", async () => {
+    let finish: (d: ExportedAll) => void = () => undefined;
+    const exportEverything = vi.fn(() => new Promise<ExportedAll>((done) => (finish = done)));
+    const api = fakeApi({ vaultIdleMinutes: () => Promise.resolve(15), exportEverything });
+    const at = (open: boolean) => (
+      <ApiContext.Provider value={api}>
+        <SecurityDialog open={open} onClose={() => undefined} />
+      </ApiContext.Provider>
+    );
+    const view = render(at(true));
+    const button = () => screen.findByShadowRole("button", { name: "Exportar tudo" });
+    fireEvent.click(await button());
+    expect(await screen.findByShadowRole("button", { name: "Exportando…" })).toBeTruthy();
+    view.rerender(at(false));
+    view.rerender(at(true));
+    // The new opening may export at once; the old answer shows nothing.
+    expect((await button()).hasAttribute("disabled")).toBe(false);
+    await act(async () => finish({ path: "/velho", notes: 1, files: 0, leftOut: 0, unread: 0 }));
+    expect(screen.queryByText(/\/velho/)).toBeNull();
   });
 });

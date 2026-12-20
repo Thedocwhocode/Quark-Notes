@@ -11,6 +11,13 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.10.26: exportar todo
+
+- **Exportar todo.** En "Seguridad", la parte "Tus datos" tiene el botón "Exportar todo": guarda una carpeta nueva en Descargas con todas tus notas, de cualquier tipo, incluso las de la papelera, las conversaciones con el asistente y la lista de tareas. Cada nota se convierte en un archivo JSON con todo lo suyo (texto, comentarios, celdas, registros, fechas y la carpeta donde estaba); las notas de texto también salen en Markdown, las de código como texto y los mapas mentales como esquema. Los adjuntos salen en su copia limpia, las referencias en CSL-JSON (el formato que leen Zotero y Mendeley) y el archivo `manifesto.json` dice qué fue a dónde. Como vaciar un archivador en cajas etiquetadas: se puede llevar a cualquier otro programa. Es el derecho a la portabilidad del RGPD y de la LGPD.
+- **Las notas sensibles se quedan en el cajón.** Quedan fuera de la exportación, y la app dice cuántas. "Incluirlas de todos modos" pide la contraseña si el cajón está cerrado y guarda otra carpeta con ellas, cada una con su línea "Exportó · exportar todo" en el diario de acceso. Si una línea no se puede escribir, nada sale y se borra la carpeta ya empezada.
+
+Sigue igual: la carpeta sale de la bóveda sin cifrar, así que guárdala en un lugar seguro. Una nota o un adjunto que aún no llegó a este dispositivo queda fuera y aparece en `manifesto.json`. Los adjuntos salen solo en su copia limpia, sin el archivo tal como llegó.
+
 ### v0.10.25: diario de acceso de las notas sensibles
 
 - **Diario de acceso de las notas sensibles.** En "Seguridad", una lista muestra cuándo se abrieron las notas sensibles con la contraseña y cuándo cada una se abrió, se exportó, se compartió, se desmarcó, se envió a la papelera o se eliminó para siempre en este dispositivo, con la fecha, la hora y el título de la nota. Una nota abierta varias veces mientras el cajón está abierto cuenta una vez; al abrir el cajón de nuevo, cuenta de nuevo.

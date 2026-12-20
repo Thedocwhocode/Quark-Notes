@@ -7,6 +7,7 @@
 
 mod access;
 pub use access::AccessAction;
+pub use portable::{PORTABLE_FORMAT, PortableNote};
 mod ask;
 mod attachment;
 mod backlinks;
@@ -44,6 +45,7 @@ mod mindmap;
 mod password;
 mod pdf_search;
 mod playground;
+mod portable;
 mod refcheck;
 mod related;
 mod rotation;

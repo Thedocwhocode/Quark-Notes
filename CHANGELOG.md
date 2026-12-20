@@ -9,6 +9,25 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.10.26] - 2026-12-20
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Exportar tudo.** Em "Segurança", a parte "Seus dados" tem o botão "Exportar tudo": ele grava uma pasta nova em Downloads com todas as suas notas, de qualquer tipo, até as da lixeira, as conversas com o assistente e a lista de tarefas. Cada nota vira um arquivo JSON com tudo dela (texto, comentários, células, registros, datas e a pasta onde estava); as notas de texto também saem em Markdown, as de código como texto e os mapas mentais como tópicos. Os anexos saem na cópia limpa, as referências em CSL-JSON (o formato que Zotero e Mendeley leem), e o arquivo `manifesto.json` diz o que foi para onde. É como esvaziar um arquivo de aço em caixas etiquetadas: dá para levar para qualquer outro programa. É o direito de portabilidade do GDPR e da LGPD.
+- **As notas sensíveis ficam na gaveta.** Elas ficam de fora da exportação, e o app diz quantas. "Incluir mesmo assim" pede a senha se a gaveta estiver fechada e grava outra pasta com elas, cada uma com sua linha "Exportou · exportar tudo" no diário de acesso. Se uma linha não puder ser escrita, nada sai e a pasta começada é apagada.
+
+Fica como está: a pasta sai do cofre sem cifra, então guarde-a num lugar seguro. Uma nota ou um anexo que ainda não chegou a este aparelho fica de fora e aparece no `manifesto.json`. Os anexos saem só na cópia limpa, sem o arquivo como chegou.
+
+### Adicionado
+
+- `qn-store`: `Store::every_note` (toda nota, de qualquer tipo, na lixeira ou não, da mais antiga para a mais nova).
+- `qn-core`: `portable.rs` com `PortableNote`, `PORTABLE_FORMAT` (`quark-notes/nota/v1`), `Workspace::portable_ids`, `portable_guarded` (`None` para uma nota apagada de vez desde a lista) e `portable_note` (JSON com tipo, título, pasta, datas, marcas e conteúdo; texto em Markdown, código e tópicos do mapa mental); `NoteDoc::portable` (o texto, cada elemento guardado como JSON já lido como JSON, outras raízes pelo nome, bytes em base64).
+- Desktop: `everything.rs` com `Backend::export_everything` (pasta nova 0700 `exportacao-quark-notes` em Downloads, `notas/` com as pastas do cofre, `anexos/`, `referencias.json`, `manifesto.json`; uma nota por vez sob o cofre, a marca lida de novo na mesma vez; nota protegida só com `guarded`, a gaveta aberta e uma linha `export`/`everything` antes de ler; falha tira a pasta) e o comando `export_everything`; `site::new_folder_named`, `sanitized` e `MAX_STEM` passam a ser usados por ele.
+- Janela: `ExportEverything` ("Seus dados") dentro de `SecurityDialog`, com `GuardedLeftOut` para incluir as sensíveis; resposta de uma exportação pedida antes de reabrir a janela não mexe na tela nova; textos nas quatro línguas.
+- Testes: `portable.rs` (toda nota sai inteira, nota protegida marcada, nota apagada de vez), `tests/export_everything.rs` (pasta, manifesto, JSON, Markdown, anexo, referências, sensível de fora sem pedido, recusada com a gaveta fechada sem deixar pasta, incluída com uma linha no diário), teste de unidade em `sensitive.rs` (sem linha, nada sai e não sobra pasta) e `SecurityDialog.test.tsx`.
+
 ## [v0.10.25] - 2026-12-20
 
 ### Em linguagem simples

@@ -2171,3 +2171,17 @@ export interface AccessCheck {
   lines: number;
   broken_at: number | null;
 }
+
+/** What "Exportar tudo" did (phase 20, 8d). */
+export interface ExportedAll {
+  /** The new folder in Downloads. */
+  path: string;
+  /** The notes written out. */
+  notes: number;
+  /** Their files written out. */
+  files: number;
+  /** Sensitive notes left out, as the person did not say to put them in. */
+  leftOut: number;
+  /** Notes or files not read here yet (named in the folder's list). */
+  unread: number;
+}

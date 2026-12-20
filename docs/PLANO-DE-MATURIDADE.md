@@ -2822,6 +2822,13 @@ for publicada, e fica registrado aqui desde já.
    o acesso liberado). Cópia do anexo, PRISMA e referências contam como exportação. O diário não vai pelo Sync. Ainda não viram linha as leituras do
    modelo de IA (que já pedem a gaveta aberta); quem tem a senha e uma ferramenta de
    banco pode reescrever a corrente inteira, e isso fica escrito como limite.
+   *Exportar tudo feito na v0.10.26:* "Seus dados", em "Segurança", grava numa pasta
+   nova em Downloads toda nota, de qualquer tipo e até da lixeira, como JSON completo
+   (formato `quark-notes/nota/v1`), o texto também em Markdown, os anexos na cópia
+   limpa, as referências em CSL-JSON e um `manifesto.json`; as notas protegidas só
+   entram a pedido, com a gaveta aberta e uma linha no diário cada uma. Falta a 8d2
+   (apagar a conta e os dados do servidor com comprovante, o diário junto) e a 8d3
+   (prazos de aviso no roteiro de incidente).
 9. **Documento de conformidade** (`docs/CONFORMIDADE.md`): uma tabela que liga cada
    controle do código ao item de cada norma e à evidência que o prova (teste, log de CI,
    configuração), mais a lista do que só um auditor externo pode fazer.

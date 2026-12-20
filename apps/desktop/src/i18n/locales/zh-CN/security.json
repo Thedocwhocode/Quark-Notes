@@ -35,5 +35,13 @@
   "access_detail_move": "移出受保护的文件夹",
   "access_detail_folder": "文件夹",
   "access_detail_references": "参考文献",
-  "access_detail_prisma": "PRISMA 流程图"
+  "access_detail_prisma": "PRISMA 流程图",
+  "data_title": "你的数据",
+  "data_intro": "“全部导出”会在“下载”中新建一个文件夹，以开放格式保存你所有类型的笔记，包括回收站中的笔记：每条笔记保存为一个完整的 JSON 文件（正文、评论、单元格和记录），正文另存一份 Markdown，附件保存其清理后的副本，参考文献保存为 CSL-JSON，并附一份说明各文件去向的清单。该文件夹离开保险库后不再加密：请把它放在安全的地方。敏感笔记只有在你要求时才会导出。",
+  "data_export": "全部导出",
+  "data_exporting": "正在导出…",
+  "data_done_other": "完成：已将 {{count}} 条笔记导出到 {{path}}。附件：{{files}} 个。",
+  "data_unread_other": "有 {{count}} 条笔记或附件尚未到达本设备，因此没有导出；文件夹中的 manifesto.json 文件列出了是哪些。",
+  "data_left_out_other": "有 {{count}} 条敏感笔记没有导出。",
+  "access_detail_everything": "全部导出"
 }

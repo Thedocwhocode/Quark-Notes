@@ -877,6 +877,16 @@ impl Store {
         Ok(rows)
     }
 
+    /// Every note of the vault, of any kind, in the trash or not, oldest
+    /// first: what "Exportar tudo" writes out (phase 20, deliverable 8d).
+    pub fn every_note(&self) -> Result<Vec<NoteRow>> {
+        let mut st = self
+            .conn
+            .prepare(&format!("{NOTE_SELECT} ORDER BY created_at, id"))?;
+        let rows = st.query_map([], note_from_row)?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
     /// The notes in the trash, most recently trashed first (conversations and memories left out).
     pub fn trashed(&self) -> Result<Vec<NoteRow>> {
         let mut st = self.conn.prepare(&format!(
