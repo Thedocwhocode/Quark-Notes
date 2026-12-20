@@ -399,19 +399,38 @@ fn write_note(
 /// Takes away a folder this export made, its notice last: when something
 /// in it cannot go, the notice stays with what is left and says it is not
 /// finished, like the "em obras" sign that is the last thing taken down.
-/// The error says whether the notice is still there.
+/// When only the empty folder stays, the notice is put back in it. The
+/// error says whether the notice is there.
 fn take_away(folder: &Path) -> Result<(), bool> {
-    take_away_with(folder, |path| match std::fs::symlink_metadata(path) {
-        Ok(m) if m.is_dir() => std::fs::remove_dir_all(path),
-        _ => std::fs::remove_file(path),
+    take_away_with(folder, |step, path| match step {
+        Step::Entry => match std::fs::symlink_metadata(path) {
+            Ok(m) if m.is_dir() => std::fs::remove_dir_all(path),
+            _ => std::fs::remove_file(path),
+        },
+        Step::Notice => std::fs::remove_file(path),
+        Step::Folder => std::fs::remove_dir(path),
+        Step::Restore => std::fs::write(path, UNFINISHED_TEXT),
     })
 }
 
-/// [`take_away`], with `remove` taking away each thing in the folder but
-/// the notice.
+/// One thing [`take_away`] does to the disk, named so a test can make any
+/// of them fail.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Step {
+    /// Take away one thing in the folder, the notice aside.
+    Entry,
+    /// Take away the notice.
+    Notice,
+    /// Take away the folder, empty by then.
+    Folder,
+    /// Put the notice back in a folder that stayed.
+    Restore,
+}
+
+/// [`take_away`], each step done by `fs`.
 fn take_away_with(
     folder: &Path,
-    mut remove: impl FnMut(&Path) -> std::io::Result<()>,
+    mut fs: impl FnMut(Step, &Path) -> std::io::Result<()>,
 ) -> Result<(), bool> {
     let notice = folder.join(UNFINISHED);
     let mut failed = false;
@@ -420,7 +439,7 @@ fn take_away_with(
             for entry in entries {
                 match entry {
                     Ok(e) if e.path() == notice => {}
-                    Ok(e) => failed |= remove(&e.path()).is_err(),
+                    Ok(e) => failed |= fs(Step::Entry, &e.path()).is_err(),
                     Err(_) => failed = true,
                 }
             }
@@ -433,10 +452,15 @@ fn take_away_with(
             _ => Err(e),
         })
     };
-    if failed || gone(std::fs::remove_file(&notice)).is_err() {
+    if failed || gone(fs(Step::Notice, &notice)).is_err() {
         return Err(notice.exists());
     }
-    std::fs::remove_dir(folder).map_err(|_| notice.exists())
+    if fs(Step::Folder, folder).is_err() {
+        // Best effort: the error says whether it worked.
+        let _ = fs(Step::Restore, &notice);
+        return Err(notice.exists());
+    }
+    Ok(())
 }
 
 /// A folder named `name` (cleaned as a file name is) in `parent`, or the
@@ -676,16 +700,31 @@ mod tests {
         };
         let (_d, folder) = make();
         let stuck = folder.join(NOTES_DIR);
-        let left = take_away_with(&folder, |p| {
-            if p == stuck {
-                Err(std::io::Error::other("ocupado"))
-            } else {
-                std::fs::remove_file(p)
-            }
+        let left = take_away_with(&folder, |step, p| match step {
+            Step::Entry if p == stuck => Err(std::io::Error::other("ocupado")),
+            Step::Entry | Step::Notice => std::fs::remove_file(p),
+            other => panic!("{other:?} with something left in the folder"),
         });
         assert_eq!(left, Err(true));
         assert!(folder.join(UNFINISHED).is_file());
         assert!(!folder.join("referencias.json").exists());
+        // Emptied, the folder itself stays: the notice goes back in, or the
+        // error says it could not.
+        for restores in [true, false] {
+            let (_d, folder) = make();
+            let left = take_away_with(&folder, |step, p| match step {
+                Step::Entry => match std::fs::symlink_metadata(p) {
+                    Ok(m) if m.is_dir() => std::fs::remove_dir_all(p),
+                    _ => std::fs::remove_file(p),
+                },
+                Step::Notice => std::fs::remove_file(p),
+                Step::Folder => Err(std::io::Error::other("ocupado")),
+                Step::Restore if restores => std::fs::write(p, UNFINISHED_TEXT),
+                Step::Restore => Err(std::io::Error::other("sem espaço")),
+            });
+            assert_eq!(left, Err(restores));
+            assert_eq!(folder.join(UNFINISHED).is_file(), restores);
+        }
         let (_d, folder) = make();
         assert_eq!(take_away(&folder), Ok(()));
         assert!(!folder.exists());
