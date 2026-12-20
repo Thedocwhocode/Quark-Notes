@@ -60,12 +60,15 @@ export function actionsProblemText(t: I18n["t"], code: string, line: number | nu
  * turns it into actions on the listed shapes, and `onApply` carries them out as one step. */
 export function ArrangeDialog({
   open,
+  noteId,
   list,
   onClose,
   onApply,
   onDone,
 }: {
   open: boolean;
+  /** The board's note: a sensitive board is arranged only by the model on this computer. */
+  noteId: string;
   /** The shapes the actions may name now: the ones picked, or all of them. */
   list: () => { shapes: ListedShape[]; picked: boolean };
   onClose: () => void;
@@ -98,6 +101,7 @@ export function ArrangeDialog({
     await run(
       (tag) =>
         api.boardArrange(
+          noteId,
           now.shapes.map((s) => ({ kind: s.kind, label: s.label })),
           request.trim(),
           tag,

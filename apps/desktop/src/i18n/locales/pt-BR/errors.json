@@ -228,5 +228,8 @@
   "minutes_still_recording": "A reunião ainda está sendo gravada. Pare a gravação antes de resumir.",
   "minutes_no_lines": "A reunião não tem transcrição para resumir.",
   "minutes_nothing": "O modelo não achou na transcrição nenhum ponto, decisão ou tarefa com o horário de uma fala. Nenhuma nota foi criada.",
-  "sensitive_locked": "As notas sensíveis estão fechadas. Abra uma delas com a senha e tente de novo."
+  "sensitive_locked": "As notas sensíveis estão fechadas. Abra uma delas com a senha e tente de novo.",
+  "sensitive_needs_local": "Esta nota é sensível e só vai ao modelo deste computador, nunca à nuvem: {{cause}}",
+  "sensitive_grobid_remote": "Esta nota é sensível, e o PDF dela só vai a um servidor GROBID deste computador, nunca a {{server}}. Nada foi enviado.",
+  "sensitive_marked_meanwhile": "Esta nota foi marcada como sensível enquanto o trabalho corria, e o resto não foi à nuvem. Tente de novo: agora ela vai só ao modelo deste computador."
 }

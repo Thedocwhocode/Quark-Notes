@@ -5,7 +5,7 @@ use qn_crypto::{
     CryptoError, Identity, KdfParams, MasterKey, NoteKey, PublicIdentity, RecoveryPhrase, Vault,
     VaultHeader, WrappedNoteKey,
 };
-use qn_store::{Folder, NoteKind, NoteRow, Store};
+use qn_store::{Folder, Guarded, NoteKind, NoteRow, Store};
 use serde::Serialize;
 
 use crate::folder_style;
@@ -894,6 +894,14 @@ impl Workspace {
         Ok(self.store.trashed()?.into_iter().map(Into::into).collect())
     }
 
+    /// Note `id`'s summary, read from its row alone. Unlike
+    /// [`Workspace::read_note`] it never sets the note's text right, so it
+    /// can be asked before the note's guard is checked (phase 20, 8b2):
+    /// looking at an envelope's label, not opening it.
+    pub fn note_info(&self, id: &str) -> Result<NoteSummary> {
+        Ok(self.store.note(id)?.into())
+    }
+
     /// A note's summary, its text and the version the editor sends back with
     /// its edits.
     ///
@@ -1278,8 +1286,14 @@ impl Workspace {
 
     /// Full-text search over the notes: up to 50 hits, each with a snippet.
     pub fn search(&self, query: &str) -> Result<Vec<SearchHit>> {
+        self.search_scoped(query, Guarded::Searched)
+    }
+
+    /// [`Workspace::search`], with the guarded notes treated as `guarded`
+    /// says before the 50 are taken (phase 20, 8b2).
+    pub fn search_scoped(&self, query: &str, guarded: Guarded) -> Result<Vec<SearchHit>> {
         let mut out = Vec::new();
-        for (id, snippet) in self.store.search(query, 50)? {
+        for (id, snippet) in self.store.search_scoped(query, 50, guarded)? {
             if let Ok(row) = self.store.note(&id) {
                 out.push(SearchHit {
                     note: row.into(),
@@ -1292,6 +1306,16 @@ impl Workspace {
             }
         }
         Ok(out)
+    }
+
+    /// The notes a search by meaning must pass over for `guarded`: none
+    /// when the guarded notes are searched, every guarded note otherwise,
+    /// since a vector tells nothing of a title (phase 20, 8b2).
+    pub(crate) fn passed_over(&self, guarded: Guarded) -> Result<HashSet<String>> {
+        Ok(match guarded {
+            Guarded::Searched => HashSet::new(),
+            Guarded::ByTitle | Guarded::Left => self.store.guarded_note_ids()?,
+        })
     }
 
     /// Whether this device may change the note: false for a note shared

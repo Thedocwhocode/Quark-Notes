@@ -6,7 +6,7 @@ mod common;
 
 use std::sync::{Arc, Mutex};
 
-use common::{PW, backend, model, shapes};
+use common::{PW, backend, board, model, shapes};
 use qn_ask::{AskError, CloudProblem, ScriptedLlm};
 use quark_notes_desktop::backend::Backend;
 
@@ -28,6 +28,7 @@ fn fake_cloud(b: &Backend, reply: &'static str) -> Arc<Mutex<Vec<String>>> {
 fn every_job_follows_the_users_choice_and_only_then_gets_the_key() {
     let tmp = tempfile::tempdir().unwrap();
     let b = backend(tmp.path());
+    let id = board(&b);
     b.use_llm(Arc::new(ScriptedLlm::new("connect 1 2")));
     let keys = fake_cloud(&b, "align top 1 2");
 
@@ -37,7 +38,7 @@ fn every_job_follows_the_users_choice_and_only_then_gets_the_key() {
     assert!(st.has_key && !st.on);
     assert_eq!(st.model, "claude-opus-5-5");
     assert_eq!(
-        b.board_arrange(&shapes(), "ligue").unwrap().actions,
+        b.board_arrange(&id, &shapes(), "ligue").unwrap().actions,
         "connect 1 2"
     );
     assert!(
@@ -51,7 +52,7 @@ fn every_job_follows_the_users_choice_and_only_then_gets_the_key() {
     assert!(b.ask_status().unwrap().cloud);
     assert!(b.ask_status().unwrap().ready);
     assert_eq!(
-        b.board_arrange(&shapes(), "alinhe").unwrap().actions,
+        b.board_arrange(&id, &shapes(), "alinhe").unwrap().actions,
         "align top 1 2"
     );
     assert_eq!(keys.lock().unwrap().as_slice(), [KEY]);
@@ -59,7 +60,7 @@ fn every_job_follows_the_users_choice_and_only_then_gets_the_key() {
     // Off again: back to this computer, and the cloud is not asked.
     b.cloud_use(false).unwrap();
     assert_eq!(
-        b.board_arrange(&shapes(), "ligue").unwrap().actions,
+        b.board_arrange(&id, &shapes(), "ligue").unwrap().actions,
         "connect 1 2"
     );
     assert_eq!(keys.lock().unwrap().len(), 1);
@@ -83,6 +84,7 @@ fn the_window_never_reads_the_key_back() {
 fn a_bad_paste_a_missing_key_and_a_locked_vault_are_turned_down() {
     let tmp = tempfile::tempdir().unwrap();
     let b = backend(tmp.path());
+    let id = board(&b);
     assert_eq!(b.cloud_use(true).unwrap_err().code, "cloud_key_missing");
     assert_eq!(
         b.cloud_set_key("sk-proj-isso-nao-e-da-anthropic".to_owned().into())
@@ -95,7 +97,7 @@ fn a_bad_paste_a_missing_key_and_a_locked_vault_are_turned_down() {
     b.cloud_set_key(format!("  {KEY}\n").into()).unwrap();
     let keys = fake_cloud(&b, "connect 1 2");
     b.cloud_use(true).unwrap();
-    b.board_arrange(&shapes(), "ligue").unwrap();
+    b.board_arrange(&id, &shapes(), "ligue").unwrap();
     assert_eq!(keys.lock().unwrap().as_slice(), [KEY]);
 
     b.lock();
@@ -115,6 +117,7 @@ fn a_bad_paste_a_missing_key_and_a_locked_vault_are_turned_down() {
 fn forgetting_the_key_brings_the_answers_home() {
     let tmp = tempfile::tempdir().unwrap();
     let b = backend(tmp.path());
+    let id = board(&b);
     b.use_llm(Arc::new(ScriptedLlm::new("connect 1 2")));
     let keys = fake_cloud(&b, "align top 1 2");
     b.cloud_set_key(KEY.to_owned().into()).unwrap();
@@ -123,7 +126,7 @@ fn forgetting_the_key_brings_the_answers_home() {
     let st = b.cloud_status().unwrap();
     assert!(!st.has_key && !st.on);
     assert_eq!(
-        b.board_arrange(&shapes(), "ligue").unwrap().actions,
+        b.board_arrange(&id, &shapes(), "ligue").unwrap().actions,
         "connect 1 2"
     );
     assert!(keys.lock().unwrap().is_empty());
@@ -138,6 +141,7 @@ fn fails(problem: CloudProblem) -> impl qn_ask::Llm {
 fn what_went_wrong_in_the_cloud_reaches_the_window_as_advice() {
     let tmp = tempfile::tempdir().unwrap();
     let b = backend(tmp.path());
+    let id = board(&b);
     b.cloud_set_key(KEY.to_owned().into()).unwrap();
     b.cloud_use(true).unwrap();
     let n = b.create_note(None, "doc").unwrap();
@@ -151,9 +155,13 @@ fn what_went_wrong_in_the_cloud_reaches_the_window_as_advice() {
         (CloudProblem::Refused, "cloud_refused"),
         (CloudProblem::Unreachable, "cloud_unreachable"),
         (CloudProblem::Unexpected, "cloud_failed"),
+        (CloudProblem::Guarded, "sensitive_marked_meanwhile"),
     ] {
         b.use_cloud_maker(move |_| Arc::new(fails(problem)));
-        assert_eq!(b.board_arrange(&shapes(), "ligue").unwrap_err().code, code);
+        assert_eq!(
+            b.board_arrange(&id, &shapes(), "ligue").unwrap_err().code,
+            code
+        );
         assert_eq!(b.ask_question("retorno").unwrap_err().code, code);
     }
 }

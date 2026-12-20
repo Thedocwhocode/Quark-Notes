@@ -6,8 +6,8 @@
 mod common;
 
 use common::{
-    TestPage, fresh, index_notes, note, pdf_of, search, search_without_pictures,
-    trash_drops_the_note,
+    TestPage, found_only_when_searched, fresh, index_notes, note, pdf_of, search,
+    search_without_pictures, trash_drops_the_note,
 };
 use qn_core::*;
 use qn_semantic::{Embedder, HashEmbedder};
@@ -181,4 +181,16 @@ fn the_notes_own_words_come_before_the_figure_of_its_pdf() {
     let hits = search(&mut ws, &e, "vermelho");
     assert_eq!(hits.len(), 1, "one entry for the note");
     assert!(!hits[0].meaning && !hits[0].figure, "found by its words");
+}
+
+/// A guarded note's figure (phase 20, 8b2) is found only when the guarded
+/// notes are searched: left out, or found by title, it is never looked at.
+#[test]
+fn a_guarded_notes_figure_is_found_only_when_the_guarded_notes_are() {
+    let (_d, mut ws) = fresh();
+    let e = HashEmbedder::default().with_images();
+    let n = note(&mut ws, "Leitura\nArtigo para o clube de revista");
+    attach(&mut ws, &n, "sobrevida.pdf", &article([240, 20, 20]));
+    index(&mut ws, &e);
+    found_only_when_searched(&mut ws, &e, &n, |h| h.figure);
 }

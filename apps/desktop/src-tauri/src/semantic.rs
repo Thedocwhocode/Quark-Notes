@@ -27,7 +27,7 @@ use std::time::Duration;
 use qn_ask::embedder::{Gate, LlamaEmbedder};
 use qn_ask::hardware;
 use qn_ask::sidecar::ServerConfig;
-use qn_core::{PdfHit, QueryVector, Related, SearchHit};
+use qn_core::{Guarded, PdfHit, QueryVector, Related, SearchHit};
 use qn_semantic::model::{E5_SMALL, EMBEDDING_GEMMA_2, EMBEDDING_GEMMA_2_IMAGES, ModelSpec};
 use qn_semantic::{E5Embedder, Embedder};
 use serde::{Deserialize, Serialize};
@@ -824,15 +824,25 @@ impl Backend {
 
     /// The library's search inside the PDFs: the best passage of each
     /// note's PDFs, by words, and by meaning too when the model is ready.
+    /// A guarded note's PDFs are searched only while the sensitive notes
+    /// are open (phase 20, 8b2).
     pub fn search_pdfs(&self, query: &str) -> CmdResult<Vec<PdfHit>> {
+        self.search_pdfs_as(query, false)
+    }
+
+    /// [`Backend::search_pdfs`] for a window that shows the drawer closed
+    /// when `shut` ([`Backend::guarded_scope`]).
+    pub fn search_pdfs_as(&self, query: &str, shut: bool) -> CmdResult<Vec<PdfHit>> {
         let e = self.embedder();
         let qv = query_vector(e.as_ref(), query);
-        self.with(|ws| {
-            let meaning = e
-                .as_ref()
-                .zip(qv.as_deref())
-                .map(|(e, v)| QueryVector::of(e.as_ref(), v));
-            ws.search_pdfs(query, meaning, PDF_HITS)
+        self.guarded_scope(Guarded::Left, shut, |scope| {
+            self.with(|ws| {
+                let meaning = e
+                    .as_ref()
+                    .zip(qv.as_deref())
+                    .map(|(e, v)| QueryVector::of(e.as_ref(), v));
+                ws.search_pdfs(query, meaning, PDF_HITS, scope)
+            })
         })
     }
 
@@ -858,13 +868,26 @@ impl Backend {
     }
 
     /// The search bar: words, and meaning too when the model is ready
-    /// (the notes' images included, when the model reads them).
+    /// (the notes' images included, when the model reads them). With the
+    /// sensitive notes closed, a guarded note is found by its title alone,
+    /// with nothing of its content (phase 20, 8b2): the title is what the
+    /// notes list already shows.
     pub fn search(&self, query: &str) -> CmdResult<Vec<SearchHit>> {
+        self.search_as(query, false)
+    }
+
+    /// [`Backend::search`] for a window that shows the drawer closed when
+    /// `shut` ([`Backend::guarded_scope`]).
+    pub fn search_as(&self, query: &str, shut: bool) -> CmdResult<Vec<SearchHit>> {
         let e = self.embedder();
         let qv = query_vector(e.as_ref(), query);
-        self.with(|ws| match (&e, &qv) {
-            (Some(e), Some(v)) => ws.search_hybrid(query, Some(QueryVector::of(e.as_ref(), v))),
-            _ => ws.search(query),
+        self.guarded_scope(Guarded::ByTitle, shut, |scope| {
+            self.with(|ws| match (&e, &qv) {
+                (Some(e), Some(v)) => {
+                    ws.search_hybrid(query, Some(QueryVector::of(e.as_ref(), v)), scope)
+                }
+                _ => ws.search_scoped(query, scope),
+            })
         })
     }
 

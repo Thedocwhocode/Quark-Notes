@@ -31,7 +31,8 @@ fn index_all(ws: &mut Workspace, e: &dyn Embedder) -> Duration {
 fn search(ws: &mut Workspace, e: &dyn Embedder, q: &str) -> Vec<SearchHit> {
     let v = e.embed_query(q).unwrap();
     let qv = QueryVector::of(e, &v);
-    ws.search_hybrid(q, Some(qv)).unwrap()
+    ws.search_hybrid(q, Some(qv), qn_core::Guarded::Searched)
+        .unwrap()
 }
 
 #[test]
@@ -67,7 +68,12 @@ fn meaning_finds_what_words_miss_and_both_rank_first() {
     assert!(pos(&cake).is_none_or(|c| c > pos(&cardio).unwrap()));
 
     // Without a query vector it is the word search.
-    assert_eq!(ws.search_hybrid("cardiologia", None).unwrap().len(), 1);
+    assert_eq!(
+        ws.search_hybrid("cardiologia", None, qn_core::Guarded::Searched)
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 #[test]

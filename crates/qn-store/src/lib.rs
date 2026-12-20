@@ -68,6 +68,43 @@ macro_rules! guarded_folders {
     };
 }
 
+/// Whether the note `n` of a query that starts with [`guarded_folders!`]
+/// is guarded: its own mark, or a guarded folder's. A note in no folder is
+/// tested apart, since `NULL IN (...)` is `NULL`, not false.
+macro_rules! note_is_guarded {
+    () => {
+        "(n.sensitive = 1 OR (n.folder_id IS NOT NULL AND n.folder_id IN guarded_folders))"
+    };
+}
+
+/// How a search treats the guarded notes (phase 20, 8b2). Decided before
+/// the search's limits, so a guarded note never takes the place of one the
+/// person may see, as a closed room's shelf never fills the reading room.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Guarded {
+    /// Searched like any other note: the sensitive notes are open.
+    #[default]
+    Searched,
+    /// Found by the words of its title alone, with nothing of what is in
+    /// it: the search bar while the sensitive notes are closed.
+    ByTitle,
+    /// Left out altogether: what a question sends to the cloud, or reads
+    /// while the sensitive notes are closed, and the library's search
+    /// inside the PDFs while they are closed.
+    Left,
+}
+
+impl Guarded {
+    /// The number the queries below compare with.
+    fn code(self) -> u8 {
+        match self {
+            Guarded::Searched => 0,
+            Guarded::ByTitle => 1,
+            Guarded::Left => 2,
+        }
+    }
+}
+
 /// The kinds of the notes a person writes ([`NoteKind::is_note`]), as an SQL
 /// list, so every query that lists, searches or indexes notes names the
 /// same kinds; a test checks it against `is_note`.
@@ -2526,34 +2563,85 @@ impl Store {
     /// Each word is matched as a prefix, so typing "quar" finds "quark",
     /// and a note must hold every word.
     pub fn search(&self, query: &str, limit: u32) -> Result<Vec<(String, String)>> {
-        self.search_fts(&fts_query(query), limit)
+        self.search_scoped(query, limit, Guarded::Searched)
+    }
+
+    /// [`Store::search`], with the guarded notes treated as `guarded`
+    /// says before the limit is taken.
+    pub fn search_scoped(
+        &self,
+        query: &str,
+        limit: u32,
+        guarded: Guarded,
+    ) -> Result<Vec<(String, String)>> {
+        self.search_fts(&fts_query(query), limit, guarded)
     }
 
     /// The word lookup behind "Pergunte às notas": like [`Store::search`],
     /// but a note needs only some of the question's words (three letters
     /// or more), and the notes that hold more of them come first.
-    pub fn search_question(&self, question: &str, limit: u32) -> Result<Vec<(String, String)>> {
-        self.search_fts(&fts_any(question), limit)
+    pub fn search_question(
+        &self,
+        question: &str,
+        limit: u32,
+        guarded: Guarded,
+    ) -> Result<Vec<(String, String)>> {
+        self.search_fts(&fts_any(question), limit, guarded)
     }
 
     /// One FTS5 expression over titles and bodies, best first by bm25 (the
     /// title weighs four times the body), notes outside the trash only.
     /// bm25 takes one weight per column in the table's order, `note_id`
-    /// (not indexed, so its weight is never used) first.
-    fn search_fts(&self, fts: &str, limit: u32) -> Result<Vec<(String, String)>> {
+    /// (not indexed, so its weight is never used) first. A guarded note is
+    /// searched, left out, or matched by its title alone as `guarded` says.
+    /// Matched by its title, it is shown with no passage and not ranked by
+    /// bm25, which weighs a match by the length of the whole row, body
+    /// included: it comes after the notes searched in full (whose bm25 is
+    /// always below zero), in title order, so neither its place nor its
+    /// snippet tells anything of what is in it. Like a sealed envelope
+    /// filed by the name on it, never by how heavy it is.
+    fn search_fts(&self, fts: &str, limit: u32, guarded: Guarded) -> Result<Vec<(String, String)>> {
         if fts.is_empty() {
             return Ok(Vec::new());
         }
         let mut st = self.conn.prepare(concat!(
-            "SELECT f.note_id, snippet(notes_fts, 2, char(1), char(2), '…', 12)
-             FROM notes_fts f JOIN notes n ON n.id = f.note_id
-             WHERE notes_fts MATCH ?1 AND n.trashed_at IS NULL AND n.kind IN ",
+            guarded_folders!(),
+            "SELECT id, snip FROM (
+               SELECT f.note_id AS id, snippet(notes_fts, 2, char(1), char(2), '…', 12) AS snip,
+                      bm25(notes_fts, 0.0, 4.0, 1.0) AS rank, '' AS title
+               FROM notes_fts f JOIN notes n ON n.id = f.note_id
+               WHERE notes_fts MATCH ?1 AND n.trashed_at IS NULL AND n.kind IN ",
             note_kinds!(),
+            " AND (?3 = 0 OR NOT ",
+            note_is_guarded!(),
+            ")
+               UNION ALL
+               SELECT f.note_id, '', 0.0, n.title
+               FROM notes_fts f JOIN notes n ON n.id = f.note_id
+               WHERE notes_fts MATCH ?4 AND ?3 = 1 AND n.trashed_at IS NULL AND n.kind IN ",
+            note_kinds!(),
+            " AND ",
+            note_is_guarded!(),
             "
-             ORDER BY bm25(notes_fts, 0.0, 4.0, 1.0) LIMIT ?2"
+             ) ORDER BY rank, title, id LIMIT ?2"
         ))?;
-        let rows = st.query_map(params![fts, limit], |r| Ok((r.get(0)?, marked(r.get(1)?))))?;
+        let title = format!("title : ({fts})");
+        let rows = st.query_map(params![fts, limit, guarded.code(), title], |r| {
+            Ok((r.get(0)?, marked(r.get(1)?)))
+        })?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// The ids of the guarded notes, in the trash or not: for the searches
+    /// by meaning, which rank vectors and not rows (phase 20, 8b2).
+    pub fn guarded_note_ids(&self) -> Result<HashSet<String>> {
+        let mut st = self.conn.prepare(concat!(
+            guarded_folders!(),
+            "SELECT n.id FROM notes n WHERE ",
+            note_is_guarded!()
+        ))?;
+        let rows = st.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// The text notes outside the trash whose body holds the words of
@@ -2726,6 +2814,7 @@ impl Store {
         &self,
         query: &str,
         limit: u32,
+        guarded: Guarded,
     ) -> Result<Vec<(String, String, u32, String)>> {
         let fts = fts_query(query);
         if fts.is_empty() {
@@ -2734,8 +2823,11 @@ impl Store {
         // The best passage of each note first, then the limit on notes: a
         // limit on passages would let a few PDFs that repeat a common word
         // in every passage push every other note out.
+        // A PDF has no title of its own to be found by: a guarded note's
+        // PDFs are searched only when the guarded notes are.
         let mut st = self.conn.prepare(concat!(
-            "WITH m AS (
+            guarded_folders!(),
+            ", m AS (
                SELECT c.attachment_id AS att, a.note_id AS note, c.page AS page,
                       snippet(pdf_fts, 0, char(1), char(2), '…', 12) AS snip,
                       bm25(pdf_fts) AS rank
@@ -2745,7 +2837,9 @@ impl Store {
                JOIN notes n ON n.id = a.note_id
                WHERE pdf_fts MATCH ?1 AND n.trashed_at IS NULL AND n.kind IN ",
             note_kinds!(),
-            "
+            " AND (?3 = 0 OR NOT ",
+            note_is_guarded!(),
+            ")
              ), best AS (
                SELECT att, note, page, snip, rank,
                       ROW_NUMBER() OVER (PARTITION BY note ORDER BY rank, att, page) AS k
@@ -2753,7 +2847,7 @@ impl Store {
              )
              SELECT att, note, page, snip FROM best WHERE k = 1 ORDER BY rank, note LIMIT ?2"
         ))?;
-        let rows = st.query_map(params![fts, limit], |r| {
+        let rows = st.query_map(params![fts, limit, guarded.code()], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, marked(r.get(3)?)))
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)

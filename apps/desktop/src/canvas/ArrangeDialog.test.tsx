@@ -38,7 +38,7 @@ function show(
   } as unknown as Api;
   const view = render(
     <ApiContext.Provider value={api}>
-      <ArrangeDialog open list={listed} onClose={() => {}} onApply={apply} onDone={onDone} />
+      <ArrangeDialog open noteId="quadro" list={listed} onClose={() => {}} onApply={apply} onDone={onDone} />
     </ApiContext.Provider>,
   );
   return { api, onDone, apply, listed, view };
@@ -96,6 +96,7 @@ describe("arrange dialog", () => {
     await ask("  ligue a coleta à análise  ");
     await waitFor(() => expect(onDone).toHaveBeenCalledWith(2));
     expect(boardArrange).toHaveBeenCalledWith(
+      "quadro",
       [
         { kind: "box", label: "Coleta" },
         { kind: "box", label: "Análise" },
@@ -145,7 +146,7 @@ describe("arrange dialog", () => {
     const { api, apply } = show(boardArrange);
     await ask();
     fireEvent.click(await screen.findByShadowRole("button", { name: "Parar" }));
-    const tag = (boardArrange.mock.calls[0] as unknown[])[2];
+    const tag = (boardArrange.mock.calls[0] as unknown[])[3];
     expect(typeof tag).toBe("number");
     expect(api.askCancel).toHaveBeenCalledWith(tag);
     // The answer was already on its way: it is dropped.
@@ -184,7 +185,7 @@ describe("arrange dialog", () => {
     const { api, apply, view } = show(boardArrange);
     await ask();
     view.unmount();
-    expect(api.askCancel).toHaveBeenCalledWith((boardArrange.mock.calls[0] as unknown[])[2]);
+    expect(api.askCancel).toHaveBeenCalledWith((boardArrange.mock.calls[0] as unknown[])[3]);
     await act(async () => finish({ actions: "connect 1 2" }));
     expect(apply).not.toHaveBeenCalled();
   });

@@ -360,9 +360,12 @@ export const api = {
   trashNote: (id: string) => invoke<NoteSummary>("note_trash", { id }),
   restoreNote: (id: string) => invoke<NoteSummary>("note_restore", { id }),
   purgeNote: (id: string) => invoke<void>("note_purge", { id }),
-  search: (query: string) => invoke<SearchHit[]>("search", { query }),
-  /** The best passage of each note's PDFs for `query`, best first (the library's search). */
-  pdfSearch: (query: string) => invoke<PdfHit[]>("pdf_search", { query }),
+  /** The search bar's hits for `query`; `shut` asks for what a closed
+   * drawer of sensitive notes shows, as the window shows it closed. */
+  search: (query: string, shut = false) => invoke<SearchHit[]>("search", { query, shut }),
+  /** The best passage of each note's PDFs for `query`, best first (the
+   * library's search); `shut` as for `search`. */
+  pdfSearch: (query: string, shut = false) => invoke<PdfHit[]>("pdf_search", { query, shut }),
   /** The cover templates: the app's own and the ones written here or on another device. */
   coverTemplates: () => invoke<CoverTemplate[]>("cover_templates"),
   /** Keeps a template the person wrote; a new one without `id`. */
@@ -413,8 +416,9 @@ export const api = {
   /** Answers from the notes; the text also arrives as `texto` events. */
   askQuestion: (question: string, conversation: string | null) =>
     invoke<AskAnswer>("ask_question", { question, conversation }),
-  askConversations: () => invoke<ChatSummary[]>("ask_conversations"),
-  askConversation: (id: string) => invoke<ChatMessage[]>("ask_conversation", { id }),
+  // Read as closed when `shut`: the window shows the sensitive notes closed.
+  askConversations: (shut = false) => invoke<ChatSummary[]>("ask_conversations", { shut }),
+  askConversation: (id: string, shut = false) => invoke<ChatMessage[]>("ask_conversation", { id, shut }),
   askDeleteConversation: (id: string) => invoke<void>("ask_delete_conversation", { id }),
   /** What a quick-entry line means, read as it is typed; nothing is kept. */
   tasksParse: (line: string, today: string, lang: string) =>
@@ -477,8 +481,8 @@ export const api = {
     invoke<TranslateOutcome>("note_translate", { id, target, job: job ?? null }),
   /** Sketches a note as Mermaid for the board (see DiagramOutcome); `job` tags it, as above. */
   noteDiagram: (id: string, job?: number) => invoke<DiagramOutcome>("note_diagram", { id, job: job ?? null }),
-  boardArrange: (shapes: BoardShape[], request: string, job?: number) =>
-    invoke<BoardOutcome>("board_arrange", { shapes, request, job: job ?? null }),
+  boardArrange: (id: string, shapes: BoardShape[], request: string, job?: number) =>
+    invoke<BoardOutcome>("board_arrange", { id, shapes, request, job: job ?? null }),
   /** A text tool's draft of a note (see ToolOutcome); `job` tags it, as above. Writes nothing. */
   noteTool: (id: string, tool: TextTool, request: string | null, job?: number) =>
     invoke<ToolOutcome>("note_tool", { id, tool, request, job: job ?? null }),
