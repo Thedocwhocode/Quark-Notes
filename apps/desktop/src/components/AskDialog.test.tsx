@@ -126,6 +126,28 @@ async function showGuarded() {
   return { ...shown, askConversation };
 }
 
+/** The latest conversation, "c1", and an older one named "Bolo" ("c2"). */
+const pressureAndCake = [
+  { id: "c1", title: "E a pressão?", excerpt: "", created_at: 1, updated_at: 2 },
+  { id: "c2", title: "Bolo", excerpt: "Cenoura", created_at: 0, updated_at: 0 },
+];
+
+/**
+ * Picks "Bolo" from the list, then closes the drawer: "c2" is read once as
+ * open on the pick and once more as closed on the close, never "c1" again.
+ */
+async function pickCakeThenClose(askConversation: ReturnType<typeof vi.fn>, shut: () => void) {
+  fireEvent.click(await screen.findByShadowRole("button", { name: "Conversas" }));
+  const rows = await screen.findByShadowRole("list", { name: "Conversas" });
+  fireEvent.click(within(rows).getByShadowText("Bolo"));
+  await waitFor(() => expect(askConversation).toHaveBeenCalledTimes(2));
+  expect(askConversation).toHaveBeenLastCalledWith("c2", false);
+
+  shut();
+  await waitFor(() => expect(askConversation).toHaveBeenCalledTimes(3));
+  expect(askConversation).toHaveBeenLastCalledWith("c2", true);
+}
+
 describe("ask dialog", () => {
   it("first offers the models, marking the one this computer suits", async () => {
     const askDownload = vi.fn().mockResolvedValue(undefined);
@@ -403,21 +425,10 @@ describe("ask dialog", () => {
       .fn()
       .mockReturnValueOnce(new Promise<never>(() => {}))
       .mockResolvedValue([]);
-    const askConversations = vi.fn().mockResolvedValue([
-      { id: "c1", title: "E a pressão?", excerpt: "", created_at: 1, updated_at: 2 },
-      { id: "c2", title: "Bolo", excerpt: "Cenoura", created_at: 0, updated_at: 0 },
-    ]);
+    const askConversations = vi.fn().mockResolvedValue(pressureAndCake);
     const { shut } = show(ready, { askConversation, askConversations });
     await waitFor(() => expect(askConversation).toHaveBeenCalledWith("c1", false));
-    fireEvent.click(await screen.findByShadowRole("button", { name: "Conversas" }));
-    const rows = await screen.findByShadowRole("list", { name: "Conversas" });
-    fireEvent.click(within(rows).getByShadowText("Bolo"));
-    await waitFor(() => expect(askConversation).toHaveBeenCalledTimes(2));
-    expect(askConversation).toHaveBeenLastCalledWith("c2", false);
-
-    shut();
-    await waitFor(() => expect(askConversation).toHaveBeenCalledTimes(3));
-    expect(askConversation).toHaveBeenLastCalledWith("c2", true);
+    await pickCakeThenClose(askConversation, shut);
   });
 
   it("reads the conversation picked again when the drawer closes before it arrives", async () => {
@@ -428,22 +439,11 @@ describe("ask dialog", () => {
       .mockResolvedValueOnce(guardedTurn)
       .mockReturnValueOnce(new Promise<never>(() => {}))
       .mockResolvedValue([{ id: "9", role: "user", text: "Receita de bolo?", at: 9 }]);
-    const askConversations = vi.fn().mockResolvedValue([
-      { id: "c1", title: "E a pressão?", excerpt: "", created_at: 1, updated_at: 2 },
-      { id: "c2", title: "Bolo", excerpt: "Cenoura", created_at: 0, updated_at: 0 },
-    ]);
+    const askConversations = vi.fn().mockResolvedValue(pressureAndCake);
     const { shut } = show(ready, { askConversation, askConversations });
     const log = await screen.findByShadowRole("log", { name: "Conversa" });
     expect(within(log).getByShadowText("180 por 110", { exact: false })).toBeTruthy();
-    fireEvent.click(screen.getByShadowRole("button", { name: "Conversas" }));
-    const rows = await screen.findByShadowRole("list", { name: "Conversas" });
-    fireEvent.click(within(rows).getByShadowText("Bolo"));
-    await waitFor(() => expect(askConversation).toHaveBeenCalledTimes(2));
-    expect(askConversation).toHaveBeenLastCalledWith("c2", false);
-
-    shut();
-    await waitFor(() => expect(askConversation).toHaveBeenCalledTimes(3));
-    expect(askConversation).toHaveBeenLastCalledWith("c2", true);
+    await pickCakeThenClose(askConversation, shut);
     expect(await screen.findByShadowText("Receita de bolo?", { exact: false })).toBeTruthy();
     expect(screen.queryByShadowText("180 por 110", { exact: false })).toBeNull();
   });

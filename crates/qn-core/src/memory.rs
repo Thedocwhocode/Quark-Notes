@@ -823,6 +823,16 @@ pub(crate) mod tests {
     use super::*;
     use crate::{KdfParams, NoteKind as Kind};
 
+    /// Source number `n` on `note_id`, as an answer that cited it keeps it.
+    fn cited(n: usize, note_id: &str) -> ChatSource {
+        ChatSource {
+            n,
+            note_id: note_id.into(),
+            title: "Título".into(),
+            seq: 0,
+        }
+    }
+
     fn ws() -> (tempfile::TempDir, Workspace) {
         let dir = tempfile::tempdir().unwrap();
         let (ws, _) = Workspace::create(
@@ -1664,12 +1674,7 @@ pub(crate) mod tests {
         // The answer was written while `a` was being deleted.
         ws.trash_note(&a).unwrap();
         ws.purge_note(&a).unwrap();
-        let source = |n, note_id: &str| ChatSource {
-            n,
-            note_id: note_id.into(),
-            title: "Título".into(),
-            seq: 0,
-        };
+        let source = cited;
         let mut answer = ChatMessage::assistant("Segundo a nota [1] e [2].");
         answer.sources = vec![source(1, &a), source(2, &b)];
         answer.cited = vec![1, 2];
@@ -1708,12 +1713,7 @@ pub(crate) mod tests {
         let (_d, mut ws) = ws();
         let guarded = ws.create_note(None, Kind::Doc).unwrap().id;
         let open = ws.create_note(None, Kind::Doc).unwrap().id;
-        let source = |note_id: &str| ChatSource {
-            n: 1,
-            note_id: note_id.into(),
-            title: "Título".into(),
-            seq: 0,
-        };
+        let source = |note_id: &str| cited(1, note_id);
         let mut first = ChatMessage::assistant("Segundo a nota [1].");
         first.sources = vec![source(&guarded)];
         // Kept by an older version: no record of what it read.
@@ -1759,12 +1759,7 @@ pub(crate) mod tests {
         let (_d, mut ws) = ws();
         let gone = ws.create_note(None, Kind::Doc).unwrap().id;
         let open = ws.create_note(None, Kind::Doc).unwrap().id;
-        let source = |note_id: &str| ChatSource {
-            n: 1,
-            note_id: note_id.into(),
-            title: "Título".into(),
-            seq: 0,
-        };
+        let source = |note_id: &str| cited(1, note_id);
         let mut first = ChatMessage::assistant("Segundo a nota [1].");
         first.sources = vec![source(&gone)];
         // Kept by an older version, saying the notes did not have it.
