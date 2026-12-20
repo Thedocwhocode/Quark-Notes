@@ -148,7 +148,7 @@ pub use screening::{
     Vote, prisma_svg,
 };
 pub use semantic::{QueryVector, SemanticJob};
-pub use site::{MAX_SITE_NOTES, SiteSource};
+pub use site::{MAX_SITE_NOTES, SiteSource, SiteSources};
 pub use suggestions::{MAX_SUGGESTED, MAX_SUGGESTIONS, NoteSuggestion, SuggestionState};
 pub use summary::{
     MAX_FIELD_TEXT, MAX_PAGE, MAX_QUOTE, Outline, SUMMARY_ELEMENT, Summary, SummaryField, mine_key,

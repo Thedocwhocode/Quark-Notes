@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::backend;
+use common::{PW, backend};
 
 #[test]
 fn the_engine_renders_each_page_with_its_links_rewritten() {
@@ -29,8 +29,9 @@ fn the_engine_renders_each_page_with_its_links_rewritten() {
     .unwrap();
 
     let pages = b
-        .site_pages(&[a.id, c.id], "uma nota não publicada", "Sem título")
-        .unwrap();
+        .site_pages(&[a.id, c.id], "uma nota não publicada", "Sem título", false)
+        .unwrap()
+        .pages;
     assert_eq!(pages.len(), 2);
     let all = format!(
         "{:?}",
@@ -68,8 +69,8 @@ fn a_note_that_is_not_text_is_refused() {
     let tmp = tempfile::tempdir().unwrap();
     let b = backend(tmp.path());
     let canvas = b.create_note(None, "canvas").unwrap();
-    assert!(b.site_pages(&[canvas.id], "x", "y").is_err());
-    assert!(b.site_pages(&[], "x", "y").is_err());
+    assert!(b.site_pages(&[canvas.id], "x", "y", false).is_err());
+    assert!(b.site_pages(&[], "x", "y", false).is_err());
 }
 
 #[test]
@@ -81,8 +82,50 @@ fn a_note_the_engine_reads_with_an_error_stops_the_export() {
     let bad = b.create_note(None, "doc").unwrap();
     b.set_note_text(&bad.id, "Página com erro\n\n.funcaoquenaoexiste {x}")
         .unwrap();
-    let e = b.site_pages(&[good.id, bad.id], "x", "y").unwrap_err();
+    let e = b
+        .site_pages(&[good.id, bad.id], "x", "y", false)
+        .unwrap_err();
     assert_eq!(e.code, "site_page_error");
     let shown = format!("{e:?}");
     assert!(shown.contains("Página com erro"), "{shown}");
+}
+
+/// A sensitive note (phase 20, 8b2b) stays out of the site unless the
+/// person asks for it, and asking needs the drawer open.
+#[test]
+fn a_sensitive_note_goes_in_only_when_asked_with_the_drawer_open() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let secret = b.create_note(None, "doc").unwrap();
+    b.set_note_text(&secret.id, "TITULO-SENSIVEL-31\nCORPO-SENSIVEL-47")
+        .unwrap();
+    b.note_sensitive_set(&secret.id, true).unwrap();
+    let a = b.create_note(None, "doc").unwrap();
+    b.set_note_text(&a.id, &format!("Página A\n\nVeja [[qn:{}]].", secret.id))
+        .unwrap();
+    let ids = [a.id, secret.id.clone()];
+    assert!(!b.sensitive_open());
+
+    let site = b
+        .site_pages(&ids, "uma nota não publicada", "x", false)
+        .unwrap();
+    assert_eq!(site.left_out, vec![secret.id]);
+    assert_eq!(site.pages.len(), 1);
+    assert!(
+        !site.pages[0].html.contains("SENSIVEL"),
+        "{}",
+        site.pages[0].html
+    );
+
+    let err = b
+        .site_pages(&ids, "uma nota não publicada", "x", true)
+        .unwrap_err();
+    assert_eq!(err.code, "sensitive_locked");
+    b.sensitive_unlock(PW).unwrap();
+    let asked = b
+        .site_pages(&ids, "uma nota não publicada", "x", true)
+        .unwrap();
+    assert!(asked.left_out.is_empty());
+    assert_eq!(asked.pages.len(), 2);
+    assert!(asked.pages[1].html.contains("CORPO-SENSIVEL-47"));
 }

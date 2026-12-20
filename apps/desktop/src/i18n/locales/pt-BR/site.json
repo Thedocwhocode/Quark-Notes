@@ -16,5 +16,9 @@
   "index_title": "Páginas",
   "home": "Início",
   "refused_block_one": "Uma alteração numa nota escolhida não foi salva. Abra a nota, confira e feche o aviso sobre ela antes de exportar.",
-  "refused_block_other": "Alterações em {{count}} notas escolhidas não foram salvas. Abra as notas, confira e feche os avisos sobre elas antes de exportar."
+  "refused_block_other": "Alterações em {{count}} notas escolhidas não foram salvas. Abra as notas, confira e feche os avisos sobre elas antes de exportar.",
+  "sensitive_hint_one": "Uma nota desta pasta é sensível: ela fica fora do site, a menos que você a inclua depois de exportar.",
+  "sensitive_hint_other": "{{count}} notas desta pasta são sensíveis: elas ficam fora do site, a menos que você as inclua depois de exportar.",
+  "left_out_guarded_one": "Uma nota sensível ficou de fora do site.",
+  "left_out_guarded_other": "{{count}} notas sensíveis ficaram de fora do site."
 }

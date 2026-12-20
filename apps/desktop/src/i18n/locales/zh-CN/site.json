@@ -14,5 +14,7 @@
   "untitled": "无标题",
   "index_title": "页面",
   "home": "首页",
-  "refused_block_other": "{{count}} 篇所选笔记中的修改没有保存。请先打开笔记核对，并关闭相关提示后再导出。"
+  "refused_block_other": "{{count}} 篇所选笔记中的修改没有保存。请先打开笔记核对，并关闭相关提示后再导出。",
+  "sensitive_hint_other": "此文件夹中有 {{count}} 篇敏感笔记：除非您在导出后选择包含它们，否则它们不会进入网站。",
+  "left_out_guarded_other": "有 {{count}} 篇敏感笔记未包含在网站中。"
 }

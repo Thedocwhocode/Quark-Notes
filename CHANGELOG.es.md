@@ -11,6 +11,12 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.10.23: notas sensibles en el sitio exportado
+
+- **El sitio exportado deja fuera las notas sensibles.** En "Exportar como sitio web", la app avisa de antemano cuántas notas de la carpeta son sensibles. Al exportar, no se convierten en páginas, y un enlace a una de ellas se lee "una nota no publicada", como el enlace a cualquier nota no elegida, así que ni su texto ni su título llegan al sitio. Luego la app dice cuántas quedaron fuera y ofrece "Incluirlas de todos modos", que pide la contraseña ahí mismo si el cajón está cerrado y guarda un sitio nuevo con ellas. Si todas las notas elegidas son sensibles, no se guarda ningún sitio hasta que las incluya. Como armar un mural con cartas de un diario: las cartas selladas se quedan en el cajón, a menos que usted mismo las entregue.
+
+Todavía no: tableros, tareas sacadas de una nota sensible y el compartir (próxima versión), y el texto de búsqueda de lo que se copió antes de la marca.
+
 ### v0.10.22: notas sensibles en los manuscritos
 
 - **El manuscrito respeta el cajón.** Con las notas sensibles cerradas, un capítulo que es una nota sensible sigue en el índice del manuscrito, por su título y con un candado, pero sin sus palabras, y el total de palabras no las cuenta. Al cerrar el cajón, el capítulo se cierra al instante.

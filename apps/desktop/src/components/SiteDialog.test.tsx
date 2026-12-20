@@ -4,18 +4,21 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Api } from "../lib/api";
 import { ApiContext } from "../lib/context";
 import { noteSaves } from "../lib/noteSaves";
-import type { NoteSummary, SiteFile, SitePage } from "../lib/types";
+import type { NoteSummary, SiteFile, SitePages } from "../lib/types";
+import { SensitiveOpenContext } from "../lib/sensitive";
 import { t } from "../i18n";
 import { articles as folder, madeNote as note } from "../test/references";
 import { SiteDialog } from "./SiteDialog";
 
 /** The dialog open on the "Artigos" folder, with `extra` as the app's
  * calls and `onClose` as what closing it does. */
-function show(extra: Partial<Api>, onClose: () => void = () => {}) {
+function show(extra: Partial<Api>, onClose: () => void = () => {}, drawer = false) {
   const api = extra as unknown as Api;
   render(
     <ApiContext.Provider value={api}>
-      <SiteDialog folder={folder} onClose={onClose} />
+      <SensitiveOpenContext.Provider value={drawer}>
+        <SiteDialog folder={folder} onClose={onClose} />
+      </SensitiveOpenContext.Provider>
     </ApiContext.Provider>,
   );
 }
@@ -42,10 +45,13 @@ describe("site dialog", () => {
 
   it("exports the ticked notes, builds the site with no script and says where it went", async () => {
     const notes = vi.fn().mockResolvedValue([note("a"), note("b"), note("c")]);
-    const sitePages = vi.fn().mockResolvedValue([
-      { file: "a.html", title: "A", html: `<p>a <a href="c.html">c</a></p><script>x()</script>`, css: "" },
-      { file: "c.html", title: "C", html: "<p>c</p>", css: "" },
-    ]);
+    const sitePages = vi.fn().mockResolvedValue({
+      pages: [
+        { file: "a.html", title: "A", html: `<p>a <a href="c.html">c</a></p><script>x()</script>`, css: "" },
+        { file: "c.html", title: "C", html: "<p>c</p>", css: "" },
+      ],
+      leftOut: [],
+    });
     const saveSite = vi.fn().mockResolvedValue("/home/eu/Downloads/site-quark-notes");
     show({ notes, sitePages, saveSite });
     fireEvent.click(await screen.findByShadowRole("checkbox", { name: "c" }));
@@ -53,7 +59,7 @@ describe("site dialog", () => {
     fireEvent.click(screen.getByShadowRole("button", { name: t("site:export", { count: 2 }) }));
     await waitFor(() => expect(saveSite).toHaveBeenCalled());
     // In the list's order, with the fixed words for left-out links.
-    expect(sitePages).toHaveBeenCalledWith(["a", "c"], t("site:unpublished"), t("site:untitled"));
+    expect(sitePages).toHaveBeenCalledWith(["a", "c"], t("site:unpublished"), t("site:untitled"), false);
     const files = saveSite.mock.calls[0][0] as SiteFile[];
     expect(files.map((f) => f.name)).toEqual(["index.html", "estilo.css", "a.html", "c.html"]);
     for (const f of files) expect(f.text.toLowerCase()).not.toContain("<script");
@@ -67,7 +73,7 @@ describe("site dialog", () => {
     show({ notes, sitePages });
     fireEvent.click(await screen.findByShadowRole("checkbox", { name: t("site:all") }));
     fireEvent.click(screen.getByShadowRole("button", { name: t("site:export", { count: 2 }) }));
-    await waitFor(() => expect(sitePages).toHaveBeenCalledWith(["a", "b"], t("site:unpublished"), t("site:untitled")));
+    await waitFor(() => expect(sitePages).toHaveBeenCalledWith(["a", "b"], t("site:unpublished"), t("site:untitled"), false));
     // The failure joins the warning that is always shown.
     await waitFor(() => expect(screen.getAllByShadowRole("alert")).toHaveLength(2));
   });
@@ -85,10 +91,45 @@ describe("site dialog", () => {
     expect(noteSaves.refused("b")).toBe(true);
   });
 
+  it("says up front which notes are sensitive, leaves them out and puts them in when asked", async () => {
+    const notes = vi.fn().mockResolvedValue([note("a"), { ...note("Caso"), guarded: true }]);
+    const page = { file: "a.html", title: "A", html: "<p>a</p>", css: "" };
+    const sitePages = vi
+      .fn()
+      .mockResolvedValueOnce({ pages: [page], leftOut: ["Caso"] })
+      .mockResolvedValueOnce({ pages: [page, { ...page, file: "caso.html", title: "Caso" }], leftOut: [] });
+    const saveSite = vi.fn().mockResolvedValueOnce("/home/eu/Downloads/site-quark-notes").mockResolvedValueOnce("/home/eu/Downloads/site-quark-notes (2)");
+    show({ notes, sitePages, saveSite }, () => {}, true);
+    expect(await screen.findByShadowText(t("site:sensitive_hint", { count: 1 }))).toBeTruthy();
+    fireEvent.click(screen.getByShadowRole("checkbox", { name: t("site:all") }));
+    fireEvent.click(screen.getByShadowRole("button", { name: t("site:export", { count: 2 }) }));
+    expect(await screen.findByShadowText(t("site:left_out_guarded", { count: 1 }))).toBeTruthy();
+    expect(sitePages).toHaveBeenLastCalledWith(["a", "Caso"], t("site:unpublished"), t("site:untitled"), false);
+    expect(saveSite).toHaveBeenCalledTimes(1);
+    const include = screen.getByShadowRole("button", { name: t("sensitive:include") });
+    await waitFor(() => expect(include.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(include);
+    await waitFor(() => expect(sitePages).toHaveBeenLastCalledWith(["a", "Caso"], t("site:unpublished"), t("site:untitled"), true));
+    expect(await screen.findByShadowText(t("site:saved", { path: "/home/eu/Downloads/site-quark-notes (2)" }))).toBeTruthy();
+    expect(screen.queryByShadowText(t("site:left_out_guarded", { count: 1 }))).toBeNull();
+  });
+
+  it("writes no site when only sensitive notes were chosen", async () => {
+    const notes = vi.fn().mockResolvedValue([{ ...note("Caso"), guarded: true }]);
+    const sitePages = vi.fn().mockResolvedValue({ pages: [], leftOut: ["Caso"] });
+    const saveSite = vi.fn();
+    show({ notes, sitePages, saveSite });
+    fireEvent.click(await screen.findByShadowRole("checkbox", { name: "Caso" }));
+    fireEvent.click(screen.getByShadowRole("button", { name: t("site:export", { count: 1 }) }));
+    expect(await screen.findByShadowText(t("site:left_out_guarded", { count: 1 }))).toBeTruthy();
+    expect(saveSite).not.toHaveBeenCalled();
+    expect(screen.queryByShadowText(/site-quark-notes/)).toBeNull();
+  });
+
   it("closes mid-export, and the export then saves nothing", async () => {
     const notes = vi.fn().mockResolvedValue([note("a")]);
-    let finish: (pages: SitePage[]) => void = () => {};
-    const sitePages = vi.fn().mockReturnValue(new Promise<SitePage[]>((done) => (finish = done)));
+    let finish: (site: SitePages) => void = () => {};
+    const sitePages = vi.fn().mockReturnValue(new Promise<SitePages>((done) => (finish = done)));
     const saveSite = vi.fn();
     const onClose = vi.fn();
     show({ notes, sitePages, saveSite }, onClose);
@@ -99,7 +140,7 @@ describe("site dialog", () => {
     expect(close.disabled).toBe(false);
     fireEvent.click(close);
     expect(onClose).toHaveBeenCalled();
-    finish([{ file: "a.html", title: "A", html: "<p>a</p>", css: "" }]);
+    finish({ pages: [{ file: "a.html", title: "A", html: "<p>a</p>", css: "" }], leftOut: [] });
     await new Promise((r) => setTimeout(r, 0));
     expect(saveSite).not.toHaveBeenCalled();
   });

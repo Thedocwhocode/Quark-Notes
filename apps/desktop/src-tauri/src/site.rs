@@ -46,6 +46,17 @@ pub struct SitePage {
     pub css: String,
 }
 
+/// The rendered pages of a site, and the chosen notes left out of it
+/// because they are sensitive and the person did not ask to put them in
+/// (phase 20, 8b2b).
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SitePages {
+    pub pages: Vec<SitePage>,
+    /// The ids of the sensitive notes left out, in the order asked.
+    pub left_out: Vec<String>,
+}
+
 /// One finished file of the site, as the window built it.
 #[derive(Clone, Debug, Deserialize)]
 pub struct SiteFile {
@@ -57,15 +68,21 @@ impl Backend {
     /// The pages of a site made of the text notes `ids`, rendered by the
     /// engine. `unpublished` is what a link to a note left out reads as,
     /// `untitled` the title of a note with none. A note the engine reads
-    /// with an error stops the export, named in the message.
+    /// with an error stops the export, named in the message. A sensitive
+    /// note gets a page only when the person asked for it (`guarded`),
+    /// which needs the drawer open; else it is listed in `left_out`.
     pub fn site_pages(
         &self,
         ids: &[String],
         unpublished: &str,
         untitled: &str,
-    ) -> CmdResult<Vec<SitePage>> {
-        let sources = self.with(|ws| ws.site_sources(ids, unpublished, untitled))?;
-        sources
+        guarded: bool,
+    ) -> CmdResult<SitePages> {
+        let sources = self.export_asked(guarded, |ws| {
+            ws.site_sources(ids, unpublished, untitled, guarded)
+        })?;
+        let pages = sources
+            .pages
             .into_iter()
             .map(|s| {
                 let rendered = self.render(s.source, None)?;
@@ -84,7 +101,11 @@ impl Backend {
                     css: rendered.css,
                 })
             })
-            .collect()
+            .collect::<CmdResult<_>>()?;
+        Ok(SitePages {
+            pages,
+            left_out: sources.left_out,
+        })
     }
 }
 

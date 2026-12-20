@@ -19,6 +19,11 @@
 //! A link written inside code or a formula is part of that code and stays
 //! as written, as in the preview and the other exports.
 //!
+//! A sensitive note (phase 20, 8b2b) leaves the vault only when the person
+//! says so (`guarded`, which needs the drawer open): otherwise it gets no
+//! page, is listed apart, and a link to it reads as one to any other note
+//! left out, so neither its words nor its title reach the site.
+//!
 //! Analogy: copying letters out of a diary for a newspaper. Each letter
 //! is copied by hand, alone; where it mentions another letter that is
 //! also going to print, the copy says "see page 3"; where it mentions one
@@ -52,17 +57,29 @@ pub struct SiteSource {
     pub source: String,
 }
 
+/// An exported site's pages, and the chosen notes left out of it because
+/// they are sensitive and the person did not ask to put them in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SiteSources {
+    pub pages: Vec<SiteSource>,
+    /// The ids of the sensitive notes left out, in the order asked.
+    pub left_out: Vec<String>,
+}
+
 impl Workspace {
     /// The pages of a site made of the text notes `ids`, in the order
     /// asked (an id given twice counts once). `unpublished` is what a link
     /// to a note left out reads as, and `untitled` the title of a note with
     /// none. Refuses a note that is not a text note, or is in the trash.
+    /// A sensitive note gets a page only when `guarded` (the person's yes);
+    /// else it is listed in `left_out` and never read.
     pub fn site_sources(
         &mut self,
         ids: &[String],
         unpublished: &str,
         untitled: &str,
-    ) -> Result<Vec<SiteSource>> {
+        guarded: bool,
+    ) -> Result<SiteSources> {
         let mut seen = HashSet::new();
         let ids: Vec<&String> = ids.iter().filter(|id| seen.insert(id.as_str())).collect();
         if ids.is_empty() {
@@ -78,12 +95,19 @@ impl Workspace {
         // First the titles and page names of every page, which the links
         // of the others need; then each text with its links rewritten.
         let mut pages = Vec::with_capacity(ids.len());
+        let mut left_out = Vec::new();
         for id in ids {
             let row = self.store.note(id)?;
             if row.kind != NoteKind::Doc || row.trashed_at.is_some() {
                 return Err(CoreError::Invalid(
                     "só notas de texto fora da lixeira viram páginas".into(),
                 ));
+            }
+            // Not read at all: its text and title stay in the vault, and a
+            // link to it reads as one to any other note left out.
+            if row.guarded && !guarded {
+                left_out.push(id.clone());
+                continue;
             }
             // The same read the editor makes, which first sets the note
             // right where it may (a suggestion accepted on two devices at
@@ -103,14 +127,15 @@ impl Workspace {
             .iter()
             .map(|(id, _, title, file)| (*id, format!("[{}]({file})", escape_markup(title))))
             .collect();
-        Ok(pages
+        let pages = pages
             .iter()
             .map(|(_, body, title, file)| SiteSource {
                 file: file.clone(),
                 title: title.clone(),
                 source: with_titles(body, |id| targets.get(id).cloned(), &missing),
             })
-            .collect())
+            .collect();
+        Ok(SiteSources { pages, left_out })
     }
 }
 
