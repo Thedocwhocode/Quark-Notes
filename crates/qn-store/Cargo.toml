@@ -11,6 +11,7 @@ rusqlite.workspace = true
 zeroize.workspace = true
 thiserror.workspace = true
 qn-crypto.workspace = true
+sha2.workspace = true
 
 [features]
 # Lets tests in other crates make the database fail on purpose (through

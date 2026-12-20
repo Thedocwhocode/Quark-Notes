@@ -2148,3 +2148,26 @@ export interface TaskMove {
   set_column?: boolean;
   column?: string | null;
 }
+
+/** One line of the access diary (phase 20, 8c). */
+export interface AccessLine {
+  /** Its place in the diary, from 1. */
+  seq: number;
+  /** When, in milliseconds since 1970. */
+  at: number;
+  /** What was done. */
+  action: "drawer" | "open" | "export" | "share" | "unmark" | "trash" | "erase";
+  /** The note or folder; empty for the drawer. */
+  target: string;
+  /** Its title then. */
+  title: string;
+  /** More about it ("pdf", "site"…), often empty. */
+  detail: string;
+}
+
+/** What checking the diary found: how many lines, and the first one that
+ *  does not hold (one past the last when lines were cut from the end). */
+export interface AccessCheck {
+  lines: number;
+  broken_at: number | null;
+}

@@ -8,7 +8,7 @@ mod common;
 
 use std::sync::{Arc, Mutex};
 
-use common::{PW, backend, board, model, shapes, text_note as note};
+use common::{PW, backend, board, marked_folder, model, shapes, text_note as note};
 use qn_ask::ScriptedLlm;
 use qn_semantic::HashEmbedder;
 use quark_notes_desktop::ask::{AskEvent, AskReply};
@@ -1056,12 +1056,11 @@ fn diagram_refused_while(
 fn a_translation_follows_the_guard_its_note_had_or_has() {
     let tmp = tempfile::tempdir().unwrap();
     let b = backend(tmp.path());
-    let folder = b.create_folder("Pacientes", None).unwrap();
-    b.folder_sensitive_set(&folder.id, true).unwrap();
+    let folder = marked_folder(&b);
     let moved = note(&b, "Consulta de Silva\nVoltar em março", false);
     b.sensitive_unlock(PW).unwrap();
     let mover = Arc::clone(&b);
-    let (target, into) = (moved.clone(), folder.id);
+    let (target, into) = (moved.clone(), folder);
     b.use_llm(Arc::new(model(move |user, sink, _| {
         mover.move_note(&target, Some(&into)).unwrap();
         let _ = sink(&user.to_uppercase());

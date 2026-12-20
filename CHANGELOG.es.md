@@ -11,6 +11,14 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.10.25: diario de acceso de las notas sensibles
+
+- **Diario de acceso de las notas sensibles.** En "Seguridad", una lista muestra cuándo se abrieron las notas sensibles con la contraseña y cuándo cada una se abrió, se exportó, se compartió, se desmarcó, se envió a la papelera o se eliminó para siempre en este dispositivo, con la fecha, la hora y el título de la nota. Una nota abierta varias veces mientras el cajón está abierto cuenta una vez; al abrir el cajón de nuevo, cuenta de nuevo.
+- **El diario muestra si lo tocaron.** Las líneas solo se añaden, quedan dentro de la bóveda cifrada y cada una se comprueba con la anterior, como las páginas numeradas y rubricadas del libro de una notaría. Si alguien cambia o quita una línea fuera de la app, la pantalla dice qué línea dejó de cuadrar, o que faltan líneas al final.
+- **Sin línea, no hay acceso.** Si el diario no se puede escribir, la nota no se abre, no sale ni se elimina, y el cajón no se abre.
+
+Sigue igual: el diario es solo de este dispositivo y no viaja a los demás por Sync. Lo que el modelo de IA lee de una nota sensible ya pide el cajón abierto, pero todavía no se convierte en línea. Quien tenga la contraseña de la bóveda y una herramienta de base de datos puede reescribir el diario entero; muestra una línea cambiada, no una falsificación de todas las páginas.
+
 ### v0.10.24: notas sensibles en pizarras, tareas, compartir y la búsqueda de la matriz
 
 - **La búsqueda ya no encuentra una matriz por las celdas de un artículo sensible.** Las celdas de una fila cuyo artículo es sensible (o está en una carpeta sensible, o se borró de este dispositivo) salen del texto de búsqueda de la matriz y de los fragmentos que leen las preguntas a la bóveda. Marcar, desmarcar o mover el artículo, aquí o en otro dispositivo, rehace la búsqueda de la matriz al instante. Los nombres de las variables siguen encontrando la matriz. Como el índice de un archivador que se salta las páginas boca abajo.

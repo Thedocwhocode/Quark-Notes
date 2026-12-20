@@ -447,7 +447,10 @@ impl Backend {
         // Sharing hands the note's text to someone else: a guarded note is
         // shared only while the sensitive notes are open, as it is
         // exported (phase 20, 8b2b3).
-        self.with_note(id, |_| Ok(()))?;
+        self.with_access(
+            crate::sensitive::Access::on(qn_core::AccessAction::Share, id, ""),
+            |_| Ok(()),
+        )?;
         let h = self.handle().ok_or_else(not_syncing)?;
         h.share_as(id, code.trim(), role)
             .await

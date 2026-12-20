@@ -6,15 +6,17 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use qn_core::{
-    AttachmentError, AttachmentInfo, CoreError, Graph, GraphFilter, ImportError, ImportReport,
-    IncomingAttachment, KdfParams, MAX_ATTACHMENT_BYTES, MAX_IMPORT_BYTES, MAX_IMPORT_REFS,
-    NoteContent, NoteKind, NoteSummary, PdfAdded, Playground, Referrers, TextEdit, WeakPassword,
-    Workspace,
+    AccessAction, AttachmentError, AttachmentInfo, CoreError, Graph, GraphFilter, ImportError,
+    ImportReport, IncomingAttachment, KdfParams, MAX_ATTACHMENT_BYTES, MAX_IMPORT_BYTES,
+    MAX_IMPORT_REFS, NoteContent, NoteKind, NoteSummary, PdfAdded, Playground, Referrers, TextEdit,
+    WeakPassword, Workspace,
 };
 use qn_engine_client::{
     EngineClient, EngineError, FunctionInfo, RenderRequest, Rendered, byte_to_utf16,
 };
 use serde::{Deserialize, Serialize};
+
+use crate::sensitive::{Access, log_if_guarded};
 
 pub use crate::msg::{Msg, NoteRef};
 
@@ -618,11 +620,13 @@ impl Backend {
         // text: one with a guarded chapter, now or once, shows only while
         // the sensitive notes are open (phase 20, 8b2b3).
         self.with_guard(
+            false,
             |ws| {
                 Ok(ws.note_guarded(id)?
                     || (ws.note_info(id)?.kind == "manuscript"
                         && ws.manuscript_chapters_guarded(id)?))
             },
+            Access::on(AccessAction::Open, id, "playground"),
             |ws| ws.playground(id),
         )
     }
@@ -849,6 +853,7 @@ impl Backend {
         // Out of a marked folder, a note guarded only by it would open.
         self.change_guarded(
             |ws| ws.move_opens(id, folder_id),
+            Access::on(AccessAction::Unmark, id, "move"),
             |ws| ws.rename_note_folder(id, folder_id),
         )
     }
@@ -860,7 +865,10 @@ impl Backend {
 
     /// Moves a note to the trash.
     pub fn trash_note(&self, id: &str) -> CmdResult<NoteSummary> {
-        self.change(|ws| ws.trash_note(id))
+        self.change(|ws| {
+            log_if_guarded(ws, id, AccessAction::Trash)?;
+            ws.trash_note(id)
+        })
     }
 
     /// Takes a note back out of the trash.
@@ -870,7 +878,10 @@ impl Backend {
 
     /// Deletes a note for good; only a note already in the trash.
     pub fn purge_note(&self, id: &str) -> CmdResult<()> {
-        self.change(|ws| ws.purge_note(id))
+        self.change(|ws| {
+            log_if_guarded(ws, id, AccessAction::Erase)?;
+            ws.purge_note(id)
+        })
     }
 
     /// The elements of canvas note `id`, as `(id, json)` pairs.
@@ -947,7 +958,11 @@ impl Backend {
     pub fn mindmap_to_note(&self, id: &str) -> CmdResult<NoteSummary> {
         // The copy would hold the map's text outside its mark: refused
         // while a guarded map is closed.
-        self.change_guarded(|ws| ws.note_guarded(id), |ws| ws.mindmap_to_note(id))
+        self.change_guarded(
+            |ws| ws.note_guarded(id),
+            Access::on(AccessAction::Open, id, "copy"),
+            |ws| ws.mindmap_to_note(id),
+        )
     }
 
     /// Dashboard note `id` as the editor shows it: its name and its blocks
@@ -1046,7 +1061,7 @@ impl Backend {
         guarded: bool,
     ) -> CmdResult<SavedExport> {
         // The matrix's own mark, then the rows', under one hold.
-        let out = self.export_guarded(id, guarded, |ws| {
+        let out = self.export_guarded(id, guarded, format.extension(), |ws| {
             ws.matrix_export(id, format, labels, guarded)
         })?;
         let path = save_matrix(dir, &out.title, format, &out.bytes)?;
@@ -1119,7 +1134,9 @@ impl Backend {
         labels: &qn_core::ScreeningLabels,
         guarded: bool,
     ) -> CmdResult<SavedExport> {
-        let out = self.export_guarded(id, guarded, |ws| ws.screening_csv(id, labels, guarded))?;
+        let out = self.export_guarded(id, guarded, "csv", |ws| {
+            ws.screening_csv(id, labels, guarded)
+        })?;
         let path = save_titled(dir, &out.title, "triagem", "csv", out.text.as_bytes())?;
         Ok(SavedExport {
             path: path.display().to_string(),
@@ -1186,8 +1203,15 @@ impl Backend {
         // A version is written whole, as it was kept: it waits for the
         // drawer whenever a chapter it may hold words of is guarded now.
         let out = match version {
-            Some(v) => self.version_guarded(id, false, |ws| ws.manuscript_export_version(id, v))?,
-            None => self.export_guarded(id, guarded, |ws| ws.manuscript_export_as(id, guarded))?,
+            Some(v) => self.version_guarded(
+                id,
+                false,
+                Access::on(AccessAction::Export, id, "version"),
+                |ws| ws.manuscript_export_version(id, v),
+            )?,
+            None => {
+                self.export_guarded(id, guarded, "md", |ws| ws.manuscript_export_as(id, guarded))?
+            }
         };
         let path = save_titled(dir, &out.title, "manuscrito", "md", out.text.as_bytes())?;
         Ok(ManuscriptSaved {
@@ -1235,7 +1259,9 @@ impl Backend {
     /// unless `guarded`, the person's yes, which needs the drawer open
     /// (phase 20, 8b2b).
     fn thesis_read(&self, id: &str, guarded: bool) -> CmdResult<ThesisRead> {
-        let source = self.export_guarded(id, guarded, |ws| ws.manuscript_thesis_as(id, guarded))?;
+        let source = self.export_guarded(id, guarded, "thesis", |ws| {
+            ws.manuscript_thesis_as(id, guarded)
+        })?;
         let mut trees = Vec::with_capacity(source.sections.len());
         let mut section_errors = Vec::new();
         for section in &source.sections {
@@ -1340,7 +1366,7 @@ impl Backend {
         // keeps it as it was kept, so a side that is a version waits for
         // the drawer instead.
         if before.is_some() || after.is_some() {
-            self.version_guarded(id, shut, run)
+            self.version_guarded(id, shut, Access::on(AccessAction::Open, id, "compare"), run)
         } else {
             self.with_note(id, run)
         }
@@ -2184,6 +2210,18 @@ pub(crate) fn backend_at(tmp: &tempfile::TempDir) -> Arc<Backend> {
         qn_engine_client::EngineClient::new(engine_path()),
         qn_core::KdfParams::insecure_fast(),
     ))
+}
+
+/// The vault password of the tests here.
+#[cfg(test)]
+pub(crate) const TEST_PW: &str = "pão de queijo às três da tarde";
+
+/// [`backend_at`] with its vault made and open, under [`TEST_PW`].
+#[cfg(test)]
+pub(crate) fn made_backend_at(tmp: &tempfile::TempDir) -> Arc<Backend> {
+    let b = backend_at(tmp);
+    b.create(TEST_PW).unwrap();
+    b
 }
 
 #[cfg(test)]

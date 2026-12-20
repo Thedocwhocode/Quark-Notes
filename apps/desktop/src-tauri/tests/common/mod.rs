@@ -65,6 +65,21 @@ pub fn text_note(b: &Backend, text: &str, marked: bool) -> String {
     n.id
 }
 
+/// A sensitive note ("Prontuário") and an open one ("Pauta"): their ids.
+pub fn secret_and_open(b: &Backend) -> (String, String) {
+    (
+        text_note(b, "# Prontuário\n\nSilva.", true),
+        text_note(b, "# Pauta\n\nitem 1", false),
+    )
+}
+
+/// A folder named "Pacientes", marked sensitive: its id.
+pub fn marked_folder(b: &Backend) -> String {
+    let folder = b.create_folder("Pacientes", None).unwrap();
+    b.folder_sensitive_set(&folder.id, true).unwrap();
+    folder.id
+}
+
 /// A new, empty board in the vault of `b`: the note "Organizar" arranges.
 pub fn board(b: &Backend) -> String {
     b.create_note(None, "canvas").unwrap().id

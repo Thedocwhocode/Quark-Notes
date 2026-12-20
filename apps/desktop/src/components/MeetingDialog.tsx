@@ -17,10 +17,10 @@ import { errorText } from "../lib/api";
 import { isCancelled, useModelJob } from "../lib/modelJob";
 import { useApi } from "../lib/context";
 import { usePolledStatus } from "../lib/polledStatus";
-import { showMessage, useT, type Locale } from "../i18n";
+import { showMessage, useT } from "../i18n";
 import type { Meeting, MeetingBegan, MeetingStatus, NoteSummary } from "../lib/types";
 import { todayIso } from "../lib/tasks";
-import { clock } from "../lib/clock";
+import { clock, dayAndTime as when } from "../lib/clock";
 import { useAlive } from "../lib/alive";
 import { MeetingTranscriptView } from "./MeetingTranscript";
 
@@ -28,10 +28,6 @@ import { MeetingTranscriptView } from "./MeetingTranscript";
 const KEEP_DAYS = [1, 7, 30, 90] as const;
 
 
-/** A day and time in the person's language, as the list shows it. */
-function when(ms: number, locale: Locale): string {
-  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(ms));
-}
 
 /** A file name stamp that sorts and has no characters a file system refuses: "2026-12-16 14h30". */
 function stamp(ms: number): string {

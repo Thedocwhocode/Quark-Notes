@@ -16,10 +16,11 @@
 //!
 //! What qn-core says is guarded: see `qn_core`'s `sensitive` module.
 
+use std::collections::HashSet;
 use std::sync::{Arc, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use qn_core::Workspace;
+use qn_core::{AccessAction, Workspace};
 
 use crate::backend::{Backend, CmdResult, user_error};
 use crate::idle::IdleClock;
@@ -43,6 +44,10 @@ pub(crate) struct SensitiveGate {
     closes: u64,
     /// Told after it closed by itself.
     notifier: Option<SensitiveNotifier>,
+    /// The guarded notes opened since it last opened: the access diary
+    /// (8c) writes a note's opening once per opening of the drawer, not at
+    /// each of the reads an editor makes while it is shown.
+    opened: HashSet<String>,
 }
 
 impl SensitiveGate {
@@ -50,6 +55,7 @@ impl SensitiveGate {
     fn close(&mut self) {
         self.last = None;
         self.closes = self.closes.wrapping_add(1);
+        self.opened.clear();
     }
 
     /// Open at the moment `at`: opened and not yet run out.
@@ -141,6 +147,46 @@ pub(crate) fn sensitive_locked() -> Msg {
     Msg::new("sensitive_locked")
 }
 
+/// What a command does to a guarded thing, for the access diary (phase
+/// 20, 8c): written once the drawer lets it through and before it is done,
+/// so a line stands for every attempt that got past the drawer, and one
+/// that cannot be written stops the command. Like the sign-in book at a
+/// records room: no signature, no file.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Access<'a> {
+    /// What is done.
+    pub(crate) action: AccessAction,
+    /// To what.
+    pub(crate) target: Target<'a>,
+    /// More about it ("pdf", "site"…), often empty.
+    pub(crate) detail: &'static str,
+}
+
+/// What an [`Access`] is done to.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Target<'a> {
+    /// A note or a folder, by id.
+    Item(&'a str),
+    /// The note a file belongs to, by the file's id.
+    FileOf(&'a str),
+}
+
+impl<'a> Access<'a> {
+    /// Opening note `id`'s content.
+    pub(crate) fn open(id: &'a str) -> Self {
+        Self::on(AccessAction::Open, id, "")
+    }
+
+    /// `action` on note or folder `id`, with `detail`.
+    pub(crate) fn on(action: AccessAction, id: &'a str, detail: &'static str) -> Self {
+        Self {
+            action,
+            target: Target::Item(id),
+            detail,
+        }
+    }
+}
+
 impl Backend {
     /// The drawer, behind its lock. A panic elsewhere never poisons it for
     /// good. Taken after the vault's lock, never before it.
@@ -186,6 +232,9 @@ impl Backend {
             if g.last.is_some() && !g.open_at(now) {
                 g.close();
             }
+            // Written before it opens: a drawer whose opening cannot be
+            // written down stays shut.
+            ws.log_access(AccessAction::Drawer, "", "")?;
             g.last = Some(now);
             Ok(())
         })
@@ -410,7 +459,17 @@ impl Backend {
         id: &str,
         f: impl FnOnce(&mut Workspace) -> qn_core::Result<T>,
     ) -> CmdResult<T> {
-        self.with_guard(|ws| ws.note_guarded(id), f)
+        self.with_access(Access::open(id), f)
+    }
+
+    /// [`Backend::with_note`] for `access` on its note: what the diary
+    /// writes when the note is guarded (sharing it, say, phase 20, 8c).
+    pub(crate) fn with_access<T>(
+        &self,
+        access: Access<'_>,
+        f: impl FnOnce(&mut Workspace) -> qn_core::Result<T>,
+    ) -> CmdResult<T> {
+        self.with_guard(false, |ws| target_guarded(ws, access.target), access, f)
     }
 
     /// Runs `f` on the open vault, then lets its answer through only when
@@ -427,11 +486,11 @@ impl Backend {
         let mut vault = self.lock_ws();
         let ws = vault.as_mut().ok_or_else(crate::backend::locked)?;
         let found = f(ws).map_err(user_error)?;
-        let guarded = match owner(&found) {
-            Some(id) => ws.note_guarded(id).map_err(user_error)?,
-            None => false,
-        };
-        self.sensitive_pass(guarded)?;
+        if let Some(id) = owner(&found)
+            && ws.note_guarded(id).map_err(user_error)?
+        {
+            self.pass_and_log(ws, false, Access::open(id))?;
+        }
         Ok(found)
     }
 
@@ -441,7 +500,12 @@ impl Backend {
         id: &str,
         f: impl FnOnce(&mut Workspace) -> qn_core::Result<T>,
     ) -> CmdResult<T> {
-        self.with_guard(|ws| ws.attachment_guarded(id), f)
+        let access = Access {
+            action: AccessAction::Open,
+            target: Target::FileOf(id),
+            detail: "file",
+        };
+        self.with_access(access, f)
     }
 
     /// Like [`Backend::with_note`], for a change that tells sync, which
@@ -452,9 +516,10 @@ impl Backend {
     pub(crate) fn change_guarded<T>(
         &self,
         opens: impl FnOnce(&Workspace) -> qn_core::Result<bool>,
+        access: Access<'_>,
         f: impl FnOnce(&mut Workspace) -> qn_core::Result<T>,
     ) -> CmdResult<T> {
-        let out = self.with_guard(|ws| opens(ws), f);
+        let out = self.with_guard(false, |ws| opens(ws), access, f);
         self.poke();
         out
     }
@@ -467,20 +532,41 @@ impl Backend {
         &self,
         id: &str,
         guarded: bool,
+        detail: &'static str,
         f: impl FnOnce(&mut Workspace) -> qn_core::Result<T>,
     ) -> CmdResult<T> {
-        self.with_guard(|ws| Ok(guarded || ws.note_guarded(id)?), f)
+        self.with_guard(
+            false,
+            |ws| Ok(guarded || ws.note_guarded(id)?),
+            Access::on(AccessAction::Export, id, detail),
+            f,
+        )
     }
 
     /// An export of several notes (the site, phase 20, 8b2b): `f` runs
     /// under the vault's lock, once the drawer is open when the person
     /// asked to put the sensitive notes in (`guarded`).
+    /// The diary gets a line for each of the notes `ids` that is guarded,
+    /// when they go in.
     pub(crate) fn export_asked<T>(
         &self,
         guarded: bool,
+        ids: &[String],
+        detail: &'static str,
         f: impl FnOnce(&mut Workspace) -> qn_core::Result<T>,
     ) -> CmdResult<T> {
-        self.with_guard(|_| Ok(guarded), f)
+        let mut vault = self.lock_ws();
+        let ws = vault.as_mut().ok_or_else(crate::backend::locked)?;
+        if guarded {
+            self.sensitive_pass(true)?;
+            for id in ids {
+                if ws.note_guarded(id).map_err(user_error)? {
+                    ws.log_access(AccessAction::Export, id, detail)
+                        .map_err(user_error)?;
+                }
+            }
+        }
+        f(ws).map_err(user_error)
     }
 
     /// A saved version of manuscript `id` (phase 20, 8b2b): `f` runs once
@@ -494,42 +580,70 @@ impl Backend {
         &self,
         id: &str,
         shut: bool,
+        access: Access<'_>,
         f: impl FnOnce(&mut Workspace) -> qn_core::Result<T>,
     ) -> CmdResult<T> {
-        self.guard_as(
+        self.with_guard(
             shut,
             |ws| Ok(ws.note_guarded(id)? || ws.manuscript_chapters_guarded(id)?),
+            access,
             f,
         )
     }
 
     /// The vault's lock, then the drawer's: `guarded` is read and `f` runs
     /// under the same hold of the vault, so a mark set in between cannot
-    /// slip a note out unguarded.
+    /// slip a note out unguarded. A guarded thing is refused outright when
+    /// the window shows the drawer closed (`shut`). `access` is what the
+    /// diary writes when it is guarded.
     pub(crate) fn with_guard<T>(
-        &self,
-        guarded: impl FnOnce(&mut Workspace) -> qn_core::Result<bool>,
-        f: impl FnOnce(&mut Workspace) -> qn_core::Result<T>,
-    ) -> CmdResult<T> {
-        self.guard_as(false, guarded, f)
-    }
-
-    /// [`Backend::with_guard`], refusing a guarded thing outright when the
-    /// window shows the drawer closed (`shut`).
-    fn guard_as<T>(
         &self,
         shut: bool,
         guarded: impl FnOnce(&mut Workspace) -> qn_core::Result<bool>,
+        access: Access<'_>,
         f: impl FnOnce(&mut Workspace) -> qn_core::Result<T>,
     ) -> CmdResult<T> {
         let mut vault = self.lock_ws();
         let ws = vault.as_mut().ok_or_else(crate::backend::locked)?;
-        let guarded = guarded(ws).map_err(user_error)?;
-        if guarded && shut {
+        if guarded(ws).map_err(user_error)? {
+            self.pass_and_log(ws, shut, access)?;
+        }
+        f(ws).map_err(user_error)
+    }
+
+    /// Lets a guarded thing through when the drawer is open (and the
+    /// window does not show it closed, `shut`), then writes `access` in the
+    /// diary: an opening only the first time since the drawer opened.
+    /// Under the vault's lock; the drawer's is let go before the diary is
+    /// written.
+    fn pass_and_log(&self, ws: &mut Workspace, shut: bool, access: Access<'_>) -> CmdResult<()> {
+        if shut {
             return Err(sensitive_locked());
         }
-        self.sensitive_pass_at(guarded, IdleClock::now())?;
-        f(ws).map_err(user_error)
+        let target = match access.target {
+            Target::Item(id) => id.to_owned(),
+            Target::FileOf(id) => ws.attachment_owner(id).map_err(user_error)?,
+        };
+        let first = {
+            let now = IdleClock::now();
+            let mut g = self.gate();
+            if !g.open_at(now) {
+                return Err(sensitive_locked());
+            }
+            g.last = Some(now);
+            access.action != AccessAction::Open || g.opened.insert(target.clone())
+        };
+        if !first {
+            return Ok(());
+        }
+        if let Err(e) = ws.log_access(access.action, &target, access.detail) {
+            // Not written: the next opening tries again.
+            if access.action == AccessAction::Open {
+                self.gate().opened.remove(&target);
+            }
+            return Err(user_error(e));
+        }
+        Ok(())
     }
 
     /// Whether note `id`'s content is to be held back now: it is guarded
@@ -567,6 +681,7 @@ impl Backend {
     pub fn note_sensitive_set(&self, id: &str, on: bool) -> CmdResult<qn_core::NoteSummary> {
         self.change_guarded(
             |ws| Ok(!on && ws.note_guarded(id)?),
+            Access::on(AccessAction::Unmark, id, ""),
             |ws| ws.set_note_sensitive(id, on),
         )
     }
@@ -576,6 +691,7 @@ impl Backend {
     pub fn folder_sensitive_set(&self, id: &str, on: bool) -> CmdResult<crate::backend::FolderDto> {
         self.change_guarded(
             |ws| Ok(!on && ws.folder_guarded(id)?),
+            Access::on(AccessAction::Unmark, id, "folder"),
             |ws| ws.set_folder_sensitive(id, on).map(Into::into),
         )
     }
@@ -665,6 +781,50 @@ pub(crate) fn notes_of<'a>(
 #[cfg(test)]
 mod tests {
     use super::{hide_comments_unless_open, hide_guarded_excerpts, hold_guarded_answers, notes_of};
+
+    /// A diary that cannot be written stops what it would have recorded
+    /// (phase 20, 8c): the drawer stays shut, the note stays closed, and an
+    /// opening not written is tried again at the next read.
+    #[test]
+    fn nothing_opens_when_its_line_cannot_be_written() {
+        use crate::backend::TEST_PW as PW;
+        let tmp = tempfile::tempdir().unwrap();
+        let b = crate::backend::made_backend_at(&tmp);
+        let n = b.create_note(None, "doc").unwrap();
+        b.set_note_text(&n.id, "# Prontuário").unwrap();
+        b.note_sensitive_set(&n.id, true).unwrap();
+        let fail = |on: bool| {
+            let sql = if on {
+                "CREATE TEMP TRIGGER fail_diary BEFORE INSERT ON access_log \
+                 BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;"
+            } else {
+                "DROP TRIGGER fail_diary"
+            };
+            b.lock_ws()
+                .as_ref()
+                .unwrap()
+                .store()
+                .run_sql_for_tests(sql)
+                .unwrap();
+        };
+        fail(true);
+        assert!(b.sensitive_unlock(PW).is_err());
+        assert!(!b.sensitive_open(), "no line, no drawer");
+        fail(false);
+        b.sensitive_unlock(PW).unwrap();
+        fail(true);
+        assert!(b.read_note(&n.id).is_err(), "no line, no note");
+        fail(false);
+        b.read_note(&n.id).unwrap();
+        let lines = b.access_log(None, 10).unwrap();
+        let actions: Vec<&str> = lines.iter().map(|l| l.action.as_str()).collect();
+        assert_eq!(actions, ["open", "drawer"]);
+        // To the trash and deleted for good, the same.
+        fail(true);
+        assert!(b.trash_note(&n.id).is_err());
+        assert!(!b.read_note(&n.id).unwrap().note.trashed);
+        fail(false);
+    }
 
     /// A view of a change already stored: no threads to hand out here, so
     /// `unread` alone tells whether it was hidden.
@@ -781,4 +941,92 @@ mod tests {
         });
         assert!(failed.is_err());
     }
+}
+
+/// One line of the access diary, for the window (phase 20, 8c).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct AccessLineDto {
+    /// Its place in the diary, from 1.
+    pub seq: i64,
+    /// When, in milliseconds since 1970.
+    pub at: i64,
+    /// What was done: "drawer", "open", "export", "share", "unmark",
+    /// "trash" or "erase".
+    pub action: String,
+    /// The note or folder; empty for the drawer.
+    pub target: String,
+    /// Its title then.
+    pub title: String,
+    /// More about it ("pdf", "site"…), often empty.
+    pub detail: String,
+}
+
+impl From<qn_core::AccessLine> for AccessLineDto {
+    fn from(l: qn_core::AccessLine) -> Self {
+        Self {
+            seq: l.seq,
+            at: l.at,
+            action: l.action,
+            target: l.target,
+            title: l.title,
+            detail: l.detail,
+        }
+    }
+}
+
+/// What checking the diary found: how many lines, and the first one that
+/// does not hold (one past the last when lines were cut from the end).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct AccessCheckDto {
+    pub lines: i64,
+    pub broken_at: Option<i64>,
+}
+
+impl Backend {
+    /// Up to `limit` lines of the access diary, newest first, from before
+    /// line `before`. Titles only, as the note list shows them with the
+    /// drawer closed, so no drawer is asked for.
+    pub fn access_log(&self, before: Option<i64>, limit: u32) -> CmdResult<Vec<AccessLineDto>> {
+        self.with(|ws| {
+            Ok(ws
+                .access_log(before, limit.min(500))?
+                .into_iter()
+                .map(Into::into)
+                .collect())
+        })
+    }
+
+    /// Checks the whole access diary's chain.
+    pub fn access_log_check(&self) -> CmdResult<AccessCheckDto> {
+        self.with(|ws| {
+            let c = ws.access_log_check()?;
+            Ok(AccessCheckDto {
+                lines: c.lines,
+                broken_at: c.broken_at,
+            })
+        })
+    }
+}
+
+/// Whether `target`'s note is guarded: for a file, the note it belongs to.
+fn target_guarded(ws: &Workspace, target: Target<'_>) -> qn_core::Result<bool> {
+    match target {
+        Target::Item(id) => ws.note_guarded(id),
+        Target::FileOf(id) => ws.attachment_guarded(id),
+    }
+}
+
+/// Writes `action` on note `id` in the access diary when the note is
+/// guarded (phase 20, 8c): for a change that needs no drawer (to the
+/// trash, deleted for good), written before it is made, under the vault's
+/// lock with it.
+pub(crate) fn log_if_guarded(
+    ws: &mut Workspace,
+    id: &str,
+    action: AccessAction,
+) -> qn_core::Result<()> {
+    if ws.note_guarded(id)? {
+        ws.log_access(action, id, "")?;
+    }
+    Ok(())
 }

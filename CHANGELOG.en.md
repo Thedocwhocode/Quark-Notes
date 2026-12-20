@@ -11,6 +11,14 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.10.25: access diary of the sensitive notes
+
+- **Access diary of the sensitive notes.** In "Security", a list shows when the sensitive notes were opened with the password and when each of them was opened, exported, shared, unmarked, moved to the trash or deleted for good on this device, with the date, the time and the note's title. A note opened several times while the drawer is open counts once; opening the drawer again counts it again.
+- **The diary shows whether it was tampered with.** Lines are only ever added, they stay inside the encrypted vault, and each one is checked against the one before it, like the numbered, initialled pages of a notary's book. If someone changes or removes a line outside the app, the screen says which line stopped matching, or that lines are missing at the end.
+- **No line, no access.** If the diary cannot be written, the note does not open, leave or get deleted, and the drawer does not open.
+
+Unchanged: the diary belongs to this device and does not travel to the others through Sync. What the AI model reads from a sensitive note already needs the drawer open, but does not become a line yet. Someone with the vault's password and a database tool can rewrite the whole diary; it shows a changed line, not a forgery of every page.
+
 ### v0.10.24: sensitive notes in boards, tasks, sharing and the matrix search
 
 - **Search no longer finds a matrix by a sensitive article's cells.** The cells of a row whose article is sensitive (or sits in a sensitive folder, or was deleted from this device) leave the matrix's search text, and the passages that questions to the vault read. Marking, unmarking or moving the article, here or on another device, redoes the matrix's search at once. The variable names still find the matrix. Like a binder's index that skips the pages turned face down.
