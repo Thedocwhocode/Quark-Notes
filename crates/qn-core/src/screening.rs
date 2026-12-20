@@ -642,9 +642,10 @@ impl Cite {
     }
 
     /// Names `a` from this copy when its note is not on this device (or
-    /// was never shared): it stays marked missing.
+    /// was never shared): it stays marked missing. A held article stays
+    /// unnamed: the copy holds the record the closed drawer keeps back.
     fn name(&self, a: &mut MatrixArticle) {
-        if a.missing && a.title.is_empty() {
+        if a.missing && a.title.is_empty() && !a.held {
             a.title.clone_from(&self.title);
             a.key.clone_from(&self.key);
             a.year = self.year;

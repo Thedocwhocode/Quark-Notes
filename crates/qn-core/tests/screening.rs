@@ -665,3 +665,27 @@ fn blind_names_finishes_and_settlements_are_the_vault_s_own() {
     assert!(v.ta.revealed && v.records.iter().all(|r| !r.ta.hidden));
     assert_eq!(v.prisma.sought, 4);
 }
+
+#[test]
+fn a_record_gone_from_this_device_is_not_named_while_held() {
+    let (_d, mut ws) = fresh();
+    let (id, _, walk) = walked(&mut ws);
+    let note = ws
+        .screening_read(&id)
+        .unwrap()
+        .records
+        .iter()
+        .find(|r| r.id == walk)
+        .unwrap()
+        .note
+        .clone();
+    ws.trash_note(&note).unwrap();
+    ws.purge_note(&note).unwrap();
+    let at = |v: ScreeningView| v.records.into_iter().find(|r| r.id == walk).unwrap();
+    // Closed: the copy of its record the screening keeps stays back.
+    let held = at(ws.screening_read_held(&id, true).unwrap());
+    assert!(held.article.held && held.article.title.is_empty() && held.article.doi.is_empty());
+    // Open: named from that copy, as before.
+    let open = at(ws.screening_read_held(&id, false).unwrap());
+    assert_eq!(open.article.title, "Caminhada e glicemia");
+}

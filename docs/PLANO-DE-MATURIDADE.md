@@ -2780,8 +2780,10 @@ for publicada, e fica registrado aqui desde já.
    por uma obra que o cofre já tem; "Conferir referências" conta as citações
    protegidas sem listá-las; corrigir o resumo e ver os avisos de retratação de um
    artigo protegido pedem a gaveta aberta; a leitura do modelo tirada de um PDF
-   protegido marca a matriz. Ao exportar (referências, matriz, triagem), o que vem de
-   nota protegida fica de fora e o app diz quantos; "Incluir mesmo assim" exporta de
+   protegido marca a matriz; um artigo apagado deste aparelho conta como protegido.
+   Ao exportar referências e matriz, o que vem de nota protegida fica de fora; na
+   triagem, a linha fica com o título da nota, as buscas e as decisões, sem os dados
+   do artigo; o app diz quantos; "Incluir mesmo assim" exporta de
    novo com eles, pedindo a senha no lugar se a gaveta estiver fechada. Falta:
    manuscritos e o site exportado (segunda parte), quadros, tarefas tiradas da nota e
    o compartilhamento (terceira parte), e, na terceira parte também, o texto de busca

@@ -35,6 +35,8 @@ export function fillable(r: MatrixRow, columns: MatrixColumn[]): boolean {
 interface FillReport {
   kind: "success" | "warning" | "error";
   lines: string[];
+  /** A line names a sensitive article: hidden while the drawer is closed. */
+  guarded: boolean;
 }
 
 /** What `useMatrixFill` gives the editor. */
@@ -48,6 +50,9 @@ export interface MatrixFill {
   running: boolean;
   /** The title of the article being read, or null when nothing runs. */
   reading: string | null;
+  /** The article being read is sensitive: its title is not shown while
+   * the drawer is closed (phase 20, 8b2b). */
+  readingGuarded: boolean;
   /** The model is being loaded into memory. */
   loading: boolean;
   report: FillReport | null;
@@ -84,6 +89,7 @@ export function useMatrixFill({
   const { t, fmt } = useT();
   const [status, setStatus] = useState<AskStatus | null>(null);
   const [reading, setReading] = useState<string | null>(null);
+  const [readingGuarded, setReadingGuarded] = useState(false);
   const [loading, setLoading] = useState(false);
   const [report, setReport] = useState<FillReport | null>(null);
   const [running, setRunning] = useState(false);
@@ -127,7 +133,7 @@ export function useMatrixFill({
     // The person's last edits go first, so the cells they filled are not
     // asked; a refused edit stops the fill, as it stops an export.
     if (!(await flush())) {
-      setReport({ kind: "error", lines: [t("matrix:fill_refused")] });
+      setReport({ kind: "error", lines: [t("matrix:fill_refused")], guarded: false });
       return;
     }
     const names = (ids: string[]) => fmt.list(ids.map((id) => columns.find((c) => c.id === id)?.name || t("matrix:variable_untitled")));
@@ -136,11 +142,15 @@ export function useMatrixFill({
     let found = 0;
     let read = 0;
     let failed = false;
+    // Some line names a sensitive article.
+    let guarded = false;
     for (const r of todo) {
       // "Parar" between two articles: the rest are not sent.
       if (stopped.current || !mounted.current) break;
       const title = name(r);
       setReading(title);
+      setReadingGuarded(r.article.guarded);
+      const before = lines.length;
       const tag = begin();
       try {
         const out = await api.matrixFill(noteId, r.id, tag);
@@ -158,16 +168,18 @@ export function useMatrixFill({
       } finally {
         end();
       }
+      if (lines.length > before && r.article.guarded) guarded = true;
       // Each article's answers show as soon as they are kept.
       if (mounted.current) await reload();
     }
     if (!mounted.current) return;
     setReading(null);
+    setReadingGuarded(false);
     setLoading(false);
     if (read === 0 && lines.length === 0) return;
     const head = t("matrix:fill_done", { found, asked, count: read });
     const kind = failed && read === 0 ? "error" : lines.length > 0 ? "warning" : "success";
-    setReport({ kind, lines: read > 0 ? [head, ...lines] : lines });
+    setReport({ kind, lines: read > 0 ? [head, ...lines] : lines, guarded });
   };
 
   return {
@@ -175,6 +187,7 @@ export function useMatrixFill({
     cloud: !!status?.cloud,
     running,
     reading,
+    readingGuarded,
     loading,
     report,
     clearReport: () => setReport(null),

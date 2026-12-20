@@ -5,6 +5,7 @@ import { CiteCheckDialog, copyList, folderPaths } from "./CiteCheckDialog";
 import { fakeApi } from "../test/app";
 import { pickSelect } from "../test/select";
 import { ApiContext } from "../lib/context";
+import { SensitiveOpenContext } from "../lib/sensitive";
 import type { Api } from "../lib/api";
 import type { CitationCheck, Folder, FormattedRef } from "../lib/types";
 
@@ -306,6 +307,26 @@ describe("ABNT reference list", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("drops a check made open in the very render the drawer closes", async () => {
+    // Open, the whole check; closed, an answer that has not come yet.
+    const checkCitations = vi.fn((_t: string, _f: string | null, shut: boolean) =>
+      shut ? new Promise<CitationCheck>(() => {}) : Promise.resolve(found),
+    );
+    const api = fakeApi({ checkCitations, folders: vi.fn(() => Promise.resolve([])) } as Partial<Api>);
+    const ui = (open: boolean) => (
+      <ApiContext.Provider value={api}>
+        <SensitiveOpenContext.Provider value={open}>
+          <CiteCheckDialog open onClose={() => {}} readText={() => "texto"} onOpenNote={() => {}} />
+        </SensitiveOpenContext.Provider>
+      </ApiContext.Provider>
+    );
+    const { rerender } = render(ui(true));
+    expect(await screen.findByShadowRole("button", { name: "Abrir Sono e exercício" })).toBeTruthy();
+    rerender(ui(false));
+    expect(screen.queryByShadowRole("button", { name: "Abrir Sono e exercício" })).toBeNull();
+    await waitFor(() => expect(checkCitations).toHaveBeenLastCalledWith("texto", null, true));
   });
 
   it("counts the cited references in sensitive notes without listing them", async () => {

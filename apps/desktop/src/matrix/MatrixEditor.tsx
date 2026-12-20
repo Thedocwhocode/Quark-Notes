@@ -16,7 +16,7 @@
 // of pigeonholes; each slip holds the answer with the photocopied line and
 // its page clipped on, so the committee can check any answer at its
 // source.
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, Button, Dialog, Icon, IconButton, Menu, MenuItem, Progress, Tooltip } from "../ui";
 import { NoteLoading } from "../components/NoteLoading";
 import { KeyedNotices } from "../components/KeyedNotices";
@@ -60,7 +60,7 @@ export function MatrixEditor({
   // 8b2b).
   const read = useCallback((id: string, shut: boolean) => api.matrixRead(id, shut), [api]);
   const apply = useCallback((id: string, ops: MatrixOp[]) => api.matrixApply(id, ops), [api]);
-  const { view, error, setError, write, flush, refused, discard, reload, stale } = useGuardedView<MatrixView, MatrixOp>({
+  const { view, error, setError, write, flush, refused, discard, reload, stale, drawer } = useGuardedView<MatrixView, MatrixOp>({
     noteId,
     read,
     held: heldView,
@@ -92,6 +92,13 @@ export function MatrixEditor({
     r.article.title || (r.article.held ? t("matrix:article_sensitive") : t("matrix:article_untitled"));
   const model = useMatrixFill({ noteId, readOnly, models, flush, reload, onSummary, name: articleName });
 
+  // A cell whose row a closed drawer holds back is forgotten, so opening
+  // the drawer again does not bring its dialog back.
+  const heldOpen = !!cell && !!view?.rows.some((r) => (r.id === cell.row || r.note === cell.note) && r.article.held);
+  useEffect(() => {
+    if (heldOpen) setCell(null);
+  }, [heldOpen]);
+
   if (!view) return <NoteLoading error={error} label={t("matrix:loading")} />;
 
   // The model may fill when it can answer, nothing else is being filled,
@@ -107,8 +114,9 @@ export function MatrixEditor({
     column === "" ? { kind: "new" } : at >= 0 ? { kind: "edit", column: view.columns[at], first: at === 0, last: at === view.columns.length - 1 } : null;
   const openRow = cell && (view.rows.find((r) => r.id === cell.row) ?? view.rows.find((r) => r.note === cell.note));
   const openCol = cell && view.columns.find((c) => c.id === cell.col);
+  // A row held back by a closed drawer closes its cell: the answer is not on screen.
   const openCell: OpenCell | null =
-    openRow && openCol
+    openRow && openCol && !openRow.article.held
       ? { row: openRow.id, note: openRow.note, column: openCol, article: articleName(openRow), cell: openRow.cells[openCol.id] }
       : null;
 
@@ -205,13 +213,18 @@ export function MatrixEditor({
       {model.reading !== null && (
         <div className="qn-mx-filling" role="status">
           <Progress kind="circular" size={18} aria-label={t("matrix:fill_running")} />
-          <span>{model.loading ? t("reference:loading_model") : t("matrix:fill_reading", { article: model.reading })}</span>
+          <span>
+            {model.loading
+              ? t("reference:loading_model")
+              : t("matrix:fill_reading", { article: model.readingGuarded && !drawer ? t("matrix:article_sensitive") : model.reading })}
+          </span>
           <Button variant="text" onClick={model.stop}>
             {t("reference:stop")}
           </Button>
         </div>
       )}
-      {model.report && (
+      {/* A report naming a sensitive article waits while the drawer is closed. */}
+      {model.report && (drawer || !model.report.guarded) && (
         <Alert severity={model.report.kind} onClose={model.clearReport}>
           {model.report.lines.map((line) => (
             <p key={line} className="qn-mx-fill-line">

@@ -26,7 +26,12 @@ export function ArticlePicker({ open, have, room, onClose, onAdd }: PickerProps)
   // drawer is closed (phase 20, 8b2b).
   const drawer = useSensitiveOpen();
   // Each opening reads the library afresh and starts with nothing ticked.
-  const { items: read, error, filter, setFilter } = usePickerList(open, () => api.libraryList(null, !drawer), () => setPicked(new Set()));
+  const { items: read, error, filter, setFilter } = usePickerList(
+    open,
+    () => api.libraryList(null, !drawer),
+    () => setPicked(new Set()),
+    drawer,
+  );
   // A drawer that closes while the picker is open hides the records at once.
   const rows = read && !drawer ? heldRows(read) : read;
 

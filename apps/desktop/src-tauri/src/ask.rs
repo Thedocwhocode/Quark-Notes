@@ -3394,7 +3394,17 @@ impl Backend {
         let keep_going = || !cancelled.load(Ordering::Relaxed);
         // The matrix's questions and the article's pages both go to the
         // model: either guarded keeps it on this computer (phase 20, 8b2).
-        let (bytes, sensitive) = self.pdf_for_model(session, id, pdf)?;
+        // The PDF's own guard as read is kept apart: the readings carry it
+        // to the matrix even if the article's mark comes off meanwhile.
+        let mut pdf_was_guarded = false;
+        let ((_, bytes), sensitive) = self.in_session_guarded(
+            session,
+            |ws| {
+                pdf_was_guarded = ws.attachment_guarded(pdf)?;
+                Ok(pdf_was_guarded || ws.note_guarded(id)?)
+            },
+            |ws| ws.attachment_file(pdf),
+        )?;
         let pages = qn_leitor::first_pages_texts(&bytes, PAGES, TEXT_CHARS);
         drop(bytes);
         // A scan with no text layer: the model is not started for it.
@@ -3468,10 +3478,12 @@ impl Backend {
             // are they, and the matrix takes the article's mark before they
             // land in it, as a translation does (phase 20, 8b2b). Without
             // it, the matrix's search text would hold them for anyone.
-            // The article's own guard gives the matrix its mark; a PDF gone
-            // meanwhile only asks for the drawer, as its owner may have been
-            // guarded, but marks nothing: the article still says whether it is.
-            let article_guarded = ws.note_guarded_or_gone(&article).map_err(user_error)?;
+            // The article's guard, now or when its PDF was read, gives the
+            // matrix its mark; a PDF gone meanwhile only asks for the drawer,
+            // as its owner may have been guarded, but marks nothing: the
+            // article still says whether it is.
+            let article_guarded =
+                pdf_was_guarded || ws.note_guarded_or_gone(&article).map_err(user_error)?;
             let from_guarded =
                 article_guarded || ws.attachment_guarded_or_gone(pdf).map_err(user_error)?;
             let read = read.holding(read.guarded || from_guarded);

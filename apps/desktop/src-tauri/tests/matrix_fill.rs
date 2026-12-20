@@ -230,12 +230,7 @@ fn a_reading_from_a_guarded_article_marks_the_matrix() {
     b.use_llm(Arc::new(ScriptedReplies::new(&[ANSWER])));
     let out = b.matrix_fill_as(&id, "r1", None).unwrap();
     assert_eq!(out.found, ["pop"]);
-    let summary = b
-        .notes(None)
-        .unwrap()
-        .into_iter()
-        .find(|n| n.id == id)
-        .unwrap();
+    let summary = summary_of(&b, &id);
     assert!(summary.sensitive && summary.guarded);
 
     // Closed, the row's article and its cells are held back.
@@ -255,12 +250,7 @@ fn a_reading_that_kept_nothing_leaves_the_matrix_unmarked() {
     ])));
     let out = b.matrix_fill_as(&id, "r1", None).unwrap();
     assert!(out.found.is_empty());
-    let summary = b
-        .notes(None)
-        .unwrap()
-        .into_iter()
-        .find(|n| n.id == id)
-        .unwrap();
+    let summary = summary_of(&b, &id);
     assert!(!summary.sensitive);
 }
 
@@ -276,11 +266,36 @@ fn a_pdf_removed_meanwhile_marks_nothing() {
     b.remove_attachment(&pdf).unwrap();
     go.send(()).unwrap();
     let _ = filling.join().unwrap();
-    let summary = b
-        .notes(None)
+    let summary = summary_of(&b, &id);
+    assert!(!summary.sensitive && !summary.guarded);
+}
+
+/// A reading taken from a guarded PDF keeps its mark even when the
+/// article's own mark comes off while the model reads: the words it holds
+/// were the guarded article's.
+#[test]
+fn a_reading_from_a_pdf_guarded_when_read_marks_the_matrix() {
+    let (_tmp, b, note, id) = vault();
+    b.note_sensitive_set(&note, true).unwrap();
+    b.sensitive_unlock(common::PW).unwrap();
+    let marker = Arc::clone(&b);
+    let article = note;
+    b.use_llm(Arc::new(common::model(move |_, sink, _| {
+        marker.note_sensitive_set(&article, false).unwrap();
+        let _ = sink(ANSWER);
+        Ok(())
+    })));
+    let out = b.matrix_fill_as(&id, "r1", None).unwrap();
+    assert_eq!(out.found, ["pop"]);
+    let summary = summary_of(&b, &id);
+    assert!(summary.sensitive);
+}
+
+/// Note `id` as the note list shows it: its marks.
+fn summary_of(b: &Backend, id: &str) -> qn_core::NoteSummary {
+    b.notes(None)
         .unwrap()
         .into_iter()
         .find(|n| n.id == id)
-        .unwrap();
-    assert!(!summary.sensitive && !summary.guarded);
+        .unwrap()
 }

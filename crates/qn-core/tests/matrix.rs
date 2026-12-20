@@ -225,3 +225,32 @@ fn a_guarded_article_is_held_back_and_exported_only_when_asked() {
     let csv = String::from_utf8(with.bytes).unwrap();
     assert!(csv.contains("lima2023") && csv.contains("84 adultos"));
 }
+
+#[test]
+fn an_article_gone_from_this_device_is_held_as_guarded() {
+    let (_d, mut ws) = fresh();
+    let (id, ids) = review(&mut ws);
+    ws.trash_note(&ids[0]).unwrap();
+    ws.purge_note(&ids[0]).unwrap();
+    // Whether it was guarded can no longer be read: its cells stay back.
+    let closed = ws.matrix_read_held(&id, true).unwrap();
+    let gone = closed.rows.iter().find(|r| r.id == "r1").unwrap();
+    assert!(gone.article.missing && gone.article.guarded && gone.article.held);
+    assert!(gone.cells.is_empty());
+    let out = ws
+        .matrix_export(&id, MatrixFormat::Csv, &labels(), false)
+        .unwrap();
+    assert_eq!(out.left_out, 1);
+    assert!(!String::from_utf8(out.bytes).unwrap().contains("84 adultos"));
+    // Open, the person's cells are there.
+    let open = ws.matrix_read_held(&id, false).unwrap();
+    assert!(
+        !open
+            .rows
+            .iter()
+            .find(|r| r.id == "r1")
+            .unwrap()
+            .cells
+            .is_empty()
+    );
+}

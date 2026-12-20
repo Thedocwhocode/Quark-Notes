@@ -11,6 +11,7 @@ import { stillToAdd, type PickerProps } from "./pickerList";
 import { NotePicker } from "../manuscript/NotePicker";
 import { ArticlePicker } from "../matrix/ArticlePicker";
 import { ApiContext } from "./context";
+import { SensitiveOpenContext } from "./sensitive";
 import { fakeApi } from "../test/app";
 import { findDialog } from "../test/dialog";
 import type { LibraryRow, NoteSummary, ReferenceView } from "./types";
@@ -64,5 +65,31 @@ describe.each(PICKERS)("%s picker", (_, Picker, title, addLabel, over) => {
     await waitFor(() => expect(within(dialog).queryByShadowText(over)).toBeNull());
     fireEvent.click(within(dialog).getByShadowRole("button", { name: addLabel(1) }));
     expect(onAdd).toHaveBeenCalledWith(["a"]);
+  });
+});
+
+describe("the article picker and the drawer", () => {
+  it("reads the library again when the drawer opens, keeping what is ticked", async () => {
+    const libraryList = vi.fn((_f: string | null, shut?: boolean) =>
+      Promise.resolve(shut ? [row("a", "Alfa"), { ...row("b", "Nota sensível"), held: true }] : [row("a", "Alfa"), row("b", "Beta")]),
+    );
+    const api = fakeApi({ libraryList });
+    const at = (open: boolean) => (
+      <ApiContext.Provider value={api}>
+        <SensitiveOpenContext.Provider value={open}>
+          <ArticlePicker open have={new Set()} room={5} onClose={vi.fn()} onAdd={vi.fn()} />
+        </SensitiveOpenContext.Provider>
+      </ApiContext.Provider>
+    );
+    const { rerender } = render(at(false));
+    const dialog = await findDialog("Artigos da biblioteca");
+    const alfa = await within(dialog).findByShadowRole("checkbox", { name: "Alfa" });
+    fireEvent.click(alfa);
+    rerender(at(true));
+    await waitFor(() => expect(libraryList).toHaveBeenLastCalledWith(null, false));
+    // The held row now shows its record.
+    expect(await within(dialog).findByShadowText("Beta")).toBeTruthy();
+    expect(within(dialog).queryByShadowText("Nota sensível")).toBeNull();
+    expect((within(dialog).getByShadowRole("checkbox", { name: "Alfa" }) as HTMLInputElement).checked).toBe(true);
   });
 });

@@ -491,4 +491,33 @@ describe("matrix with a sensitive article", () => {
     expect(await screen.findByShadowText(/saem junto com ele/)).toBeTruthy();
     expect(matrixApply).not.toHaveBeenCalled();
   });
+
+  it("closes a sensitive article's open cell when the drawer closes, for good", async () => {
+    const { drawer } = showDrawer(true);
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Amostra em Caminhada e glicemia: 84 adultos (p. 2)" }));
+    await findDialog("Amostra");
+    const openDialogs = () => document.querySelectorAll("md-dialog[open]").length;
+    drawer(false);
+    // Gone in the render the drawer closes in, before any effect runs.
+    expect(openDialogs()).toBe(0);
+    // Opening the drawer again does not bring the dialog back.
+    drawer(true);
+    await screen.findByShadowText("84 adultos");
+    expect(openDialogs()).toBe(0);
+  });
+
+  it("hides a fill notice naming a sensitive article while the drawer is closed", async () => {
+    const guardedSleep: MatrixView = {
+      ...MATRIX,
+      rows: MATRIX.rows.map((r) => (r.id === "r2" ? { ...r, article: { ...r.article, guarded: true } } : r)),
+    };
+    const matrixFill = vi.fn((): Promise<MatrixFilled> => Promise.reject({ code: "matrix_no_pdf", params: {} }));
+    const { drawer } = showDrawer(true, withModel({ matrixFill, matrixRead: vi.fn(() => Promise.resolve(guardedSleep)) }));
+    fireEvent.click(await fillAll());
+    expect(await screen.findByShadowText(/^Sono e pressão: /)).toBeTruthy();
+    drawer(false);
+    expect(screen.queryByShadowText(/^Sono e pressão: /)).toBeNull();
+    drawer(true);
+    expect(await screen.findByShadowText(/^Sono e pressão: /)).toBeTruthy();
+  });
 });

@@ -300,7 +300,7 @@ describe("screening note editor", () => {
     show({ screeningSaveCsv });
     fireEvent.click(await screen.findByShadowRole("button", { name: "Exportar" }));
     fireEvent.click(await screen.findByShadowText("Decisões (CSV)"));
-    expect(await screen.findByShadowText(/1 artigo de nota sensível saiu no arquivo só com o título da nota\./)).toBeTruthy();
+    expect(await screen.findByShadowText(/1 artigo de nota sensível saiu no arquivo sem os dados dele: a linha fica com o título da nota, as buscas e as decisões\./)).toBeTruthy();
     expect(screeningSaveCsv).toHaveBeenLastCalledWith("t1", expect.anything(), false);
     // No provider: the drawer reads as closed and there is no way to ask
     // for the password here, so no button offers what it cannot do.

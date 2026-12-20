@@ -826,11 +826,15 @@ impl Workspace {
     /// or the note's title when it has no record. A note in the trash or
     /// gone from this device is named "missing". With `hold`, a guarded
     /// article is named by its note's title alone and marked held, its
-    /// record not even read.
+    /// record not even read. A note gone from this device counts as
+    /// guarded, as in [`Workspace::note_guarded_or_gone`]: whether it was
+    /// can no longer be read, and the cells about it may quote it.
     pub(crate) fn matrix_article(&mut self, note: &str, hold: bool) -> MatrixArticle {
         let Ok(row) = self.store.note(note) else {
             return MatrixArticle {
                 missing: true,
+                guarded: true,
+                held: hold,
                 ..MatrixArticle::default()
             };
         };

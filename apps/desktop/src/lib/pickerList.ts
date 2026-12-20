@@ -5,7 +5,7 @@
 //
 // Analogy: the clerk who fetches a fresh drawer of cards each time you sit
 // down at the counter, and wipes the slip with your search words clean.
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { errorText } from "./api";
 import { useAlive } from "./alive";
 
@@ -24,8 +24,9 @@ export type PickerProps = {
  * the filter's words and the read's error; `reset` runs at each opening
  * too, for what the picker itself keeps (what is ticked). The picker stays
  * mounted between openings, so a read from an earlier opening that comes
- * back late is dropped. */
-export function usePickerList<T>(open: boolean, load: () => Promise<T[]>, reset: () => void) {
+ * back late is dropped. A change of `reloadOn` while open reads the list
+ * again without starting over. */
+export function usePickerList<T>(open: boolean, load: () => Promise<T[]>, reset: () => void, reloadOn?: unknown) {
   const alive = useAlive();
   const [items, setItems] = useState<T[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -35,6 +36,16 @@ export function usePickerList<T>(open: boolean, load: () => Promise<T[]>, reset:
   const latest = useRef({ load, reset });
   latest.current = { load, reset };
 
+  // Reads the list; `current` says whether the answer is still wanted.
+  const read = useCallback(
+    (current: () => boolean) =>
+      latest.current.load().then(
+        (all) => current() && alive.current && setItems(all),
+        (e: unknown) => current() && alive.current && setError(errorText(e)),
+      ),
+    [alive],
+  );
+
   useEffect(() => {
     if (!open) return;
     let current = true;
@@ -42,14 +53,25 @@ export function usePickerList<T>(open: boolean, load: () => Promise<T[]>, reset:
     setError(null);
     setFilter("");
     latest.current.reset();
-    latest.current.load().then(
-      (all) => current && alive.current && setItems(all),
-      (e: unknown) => current && alive.current && setError(errorText(e)),
-    );
+    void read(() => current);
     return () => {
       current = false;
     };
-  }, [open, alive]);
+  }, [open, read]);
+
+  // `reloadOn` changed while open (the drawer of sensitive notes, say):
+  // the list is read again, keeping what is ticked and the words typed.
+  const lastReload = useRef(reloadOn);
+  useEffect(() => {
+    if (lastReload.current === reloadOn) return;
+    lastReload.current = reloadOn;
+    if (!open) return;
+    let current = true;
+    void read(() => current);
+    return () => {
+      current = false;
+    };
+  }, [open, read, reloadOn]);
 
   return { items, error, filter, setFilter };
 }

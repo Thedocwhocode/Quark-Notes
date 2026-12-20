@@ -68,4 +68,26 @@ describe("GuardedLeftOut", () => {
     expect(screen.getByShadowText(/1 referência ficou de fora\./)).toBeTruthy();
     expect(screen.queryByShadowText("Incluir mesmo assim")).toBeNull();
   });
+
+  it("exports nothing when the notice goes while the password is checked", async () => {
+    let finish: () => void = () => {};
+    const unlock = vi.fn(() => new Promise<void>((r) => (finish = r)));
+    const onInclude = vi.fn();
+    const ui = (text: string) => (
+      <SensitiveOpenContext.Provider value={false}>
+        <SensitiveUnlockContext.Provider value={unlock}>
+          <GuardedLeftOut text={text} onInclude={onInclude} />
+        </SensitiveUnlockContext.Provider>
+      </SensitiveOpenContext.Provider>
+    );
+    const { rerender } = render(ui("1 referência ficou de fora."));
+    fireEvent.click(include());
+    await typePassword("certa");
+    await waitFor(() => expect(unlock).toHaveBeenCalled());
+    // Another export's notice takes its place before the password is checked.
+    rerender(ui("2 referências ficaram de fora."));
+    finish();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(onInclude).not.toHaveBeenCalled();
+  });
 });

@@ -16,9 +16,9 @@ export interface GuardedViewOptions<V, Op> extends Omit<OrderedViewOptions<V, Op
   held: (view: V) => V;
 }
 
-/** [`useOrderedView`] for a note with sensitive articles in it. The drawer
- * is read at the moment of asking, so a read that leaves after a close
- * asks for the closed view. */
+/** [`useOrderedView`] for a note with sensitive articles in it, and whether
+ * the drawer is open. The drawer is read at the moment of asking, so a
+ * read that leaves after a close asks for the closed view. */
 export function useGuardedView<V, Op>({ read, held, ...rest }: GuardedViewOptions<V, Op>) {
   const drawer = useSensitiveOpen();
   const drawerForReads = useRef(drawer);
@@ -33,5 +33,5 @@ export function useGuardedView<V, Op>({ read, held, ...rest }: GuardedViewOption
     drawerWas.current = drawer;
     void reload();
   }, [drawer, reload]);
-  return { ...ordered, view: stored && !drawer ? held(stored) : stored };
+  return { ...ordered, view: stored && !drawer ? held(stored) : stored, drawer };
 }

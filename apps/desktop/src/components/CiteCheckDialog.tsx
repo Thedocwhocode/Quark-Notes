@@ -173,7 +173,8 @@ export function CiteCheckDialog({
   const { t } = useT();
   const [folders, setFolders] = useState<Folder[]>([]);
   const [folder, setFolder] = useState(NO_FOLDER);
-  const [check, setCheck] = useState<CitationCheck | null>(null);
+  // The last check and whether the drawer was open when it was asked for.
+  const [checked, setCheck] = useState<{ check: CitationCheck; open: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Whether the folders could not be read, and a counter to read them again.
   const [foldersFailed, setFoldersFailed] = useState(false);
@@ -209,13 +210,16 @@ export function CiteCheckDialog({
   // 20, 8b2b), and the result on screen goes at once. The text is read
   // when the check starts: what was typed up to the click.
   const drawer = useSensitiveOpen();
+  // A check made with the drawer as it is now: one made open is gone in
+  // the very render the drawer closes, before the new check is asked for.
+  const check = checked && checked.open === drawer ? checked.check : null;
   useEffect(() => {
     if (!open) return;
     const run = ++runs.current;
     setCheck(null);
     setError(null);
     api.checkCitations(readText(), folder === NO_FOLDER ? null : folder, !drawer).then(
-      (c) => run === runs.current && setCheck(c),
+      (c) => run === runs.current && setCheck({ check: c, open: drawer }),
       (e: unknown) => run === runs.current && setError(errorText(e)),
     );
     // `readText` reads the editor at call time; a new function each render

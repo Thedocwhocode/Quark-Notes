@@ -275,6 +275,8 @@ impl Workspace {
                     out.retracted.extend(retracted(retractions, note, r, false));
                 }
                 Some(many) => {
+                    // The held candidates are counted, as a single one is.
+                    out.held += many.iter().filter(|(n, _)| held.contains_key(n)).count();
                     // Each candidate the database lists is shown, marked as
                     // only one of the works the key may mean.
                     for (note, r) in many.iter().filter(|(n, _)| !held.contains_key(n)) {
@@ -552,18 +554,27 @@ De novo .cite {silva2021}.
         assert_eq!(check.unknown[0].lines[..3], [1, 2, 3]);
     }
 
-    #[test]
-    fn a_key_two_references_share_is_reported_with_both_notes() {
-        let (_d, mut ws) = ws();
+    /// A library whose two first references share the key "silva2021", as
+    /// a second device could make it: the second one's set by hand as the
+    /// CSL "citation-key", which a `.cite` reads first. The added notes
+    /// come back in order.
+    fn shared_silva() -> (tempfile::TempDir, Workspace, Vec<String>) {
+        let (d, mut ws) = ws();
         let report = ws.import_references(None, LIBRARY).unwrap();
-        // A second device could give another reference the same key; set
-        // one by hand as the CSL "citation-key", which a `.cite` reads first.
-        let other = &report.added[1].id;
+        let added: Vec<String> = report.added.into_iter().map(|n| n.id).collect();
+        let other = &added[1];
         let mut r = ws.reference(other).unwrap().unwrap();
         r.extra
             .insert("citation-key".into(), serde_json::json!("silva2021"));
         ws.canvas_put(other, CSL_ELEMENT, &qn_cite::to_csl_item(&r))
             .unwrap();
+        (d, ws, added)
+    }
+
+    #[test]
+    fn a_key_two_references_share_is_reported_with_both_notes() {
+        let (_d, mut ws, added) = shared_silva();
+        let other = &added[1];
 
         let check = ws
             .check_citations("Ver .cite {silva2021}.", None, None, false)
@@ -577,7 +588,7 @@ De novo .cite {silva2021}.
             .map(|n| n.note.as_str())
             .collect();
         assert_eq!(notes.len(), 2);
-        assert!(notes.contains(&report.added[0].id.as_str()));
+        assert!(notes.contains(&added[0].as_str()));
         assert!(notes.contains(&other.as_str()));
 
         // A candidate the retraction database lists is shown, marked as one
@@ -591,7 +602,7 @@ De novo .cite {silva2021}.
         assert_eq!(check.shared.len(), 1);
         assert_eq!(check.retracted.len(), 1);
         assert!(check.retracted[0].shared);
-        assert_eq!(check.retracted[0].reference.note, report.added[0].id);
+        assert_eq!(check.retracted[0].reference.note, added[0]);
     }
 
     #[test]
@@ -625,6 +636,22 @@ De novo .cite {silva2021}.
                 ("silva-2021", vec![2], 1, None),
             ]
         );
+    }
+
+    #[test]
+    fn a_shared_key_counts_its_held_candidates() {
+        let (_d, mut ws, added) = shared_silva();
+        for note in &added[..2] {
+            ws.set_note_sensitive(note, true).unwrap();
+        }
+        let check = |ws: &mut Workspace, hold| {
+            ws.check_citations("Ver .cite {silva2021}.", None, None, hold)
+                .unwrap()
+        };
+        // Still a shared key, and both its works were held back.
+        let closed = check(&mut ws, true);
+        assert_eq!((closed.shared.len(), closed.held), (1, 2));
+        assert_eq!(check(&mut ws, false).held, 0);
     }
 
     #[test]

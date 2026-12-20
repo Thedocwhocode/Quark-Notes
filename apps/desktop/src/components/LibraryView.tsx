@@ -198,14 +198,15 @@ export interface LibraryViewProps {
 export function LibraryView({ title, folder, folders, version, onOpen, onClose }: LibraryViewProps) {
   const api = useApi();
   const { t, locale } = useT();
-  const [rows, setRows] = useState<LibraryRow[] | null>(null);
+  const [stored, setRows] = useState<LibraryRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<LibraryFilter>({ text: "", study: "all", from: "", to: "" });
   const [sort, setSort] = useState<LibrarySort>({ key: "year", dir: -1 });
   // Each read is numbered, so one that ends late never replaces a newer one.
   const reads = useRef(0);
   // What the PDFs hold for the words typed, with the words it answers.
-  const [pdf, setPdf] = useState<{ query: string; hits: Map<string, PdfHit> } | null>(null);
+  // `open`: whether the drawer was open when the search was asked for.
+  const [pdf, setPdf] = useState<{ query: string; open: boolean; hits: Map<string, PdfHit> } | null>(null);
   const pdfReads = useRef(0);
 
   // With the drawer of sensitive notes closed, the list is read as a closed
@@ -213,9 +214,8 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
   // by its note's title, but none of its record. Read again when the
   // drawer opens or closes; closed, the record on screen goes at once.
   const drawer = useSensitiveOpen();
-  useEffect(() => {
-    if (!drawer) setRows((rs) => rs && heldRows(rs));
-  }, [drawer]);
+  // Masked in the very render the drawer closes, before the closed read lands.
+  const rows = useMemo(() => (stored && !drawer ? heldRows(stored) : stored), [stored, drawer]);
   useEffect(() => {
     const read = ++reads.current;
     api.libraryList(folder, !drawer).then(
@@ -241,10 +241,7 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
   const query = filter.text.trim();
   // With the drawer of sensitive notes closed, the search asks Rust for
   // what a closed drawer shows, and the hits on screen go at once (phase
-  // 20, 8b2).
-  useEffect(() => {
-    if (!drawer) setPdf(null);
-  }, [drawer]);
+  // 20, 8b2): in the very render the drawer changes, see `pdfHits`.
   useEffect(() => {
     const read = ++pdfReads.current;
     if (!query) {
@@ -254,7 +251,7 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
     const timer = setTimeout(() => {
       api.pdfSearch(query, !drawer).then(
         (hits) => {
-          if (read === pdfReads.current) setPdf({ query, hits: new Map(hits.map((h) => [h.note_id, h])) });
+          if (read === pdfReads.current) setPdf({ query, open: drawer, hits: new Map(hits.map((h) => [h.note_id, h])) });
         },
         () => {
           if (read === pdfReads.current) setPdf(null);
@@ -267,8 +264,9 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
       pdfReads.current++;
     };
   }, [api, query, version, drawer]);
-  // Hits for other words than those now typed are not shown.
-  const pdfHits = pdf && pdf.query === query ? pdf.hits : null;
+  // Hits for other words than those now typed, or asked for with the
+  // drawer as it no longer is, are not shown.
+  const pdfHits = pdf && pdf.query === query && pdf.open === drawer ? pdf.hits : null;
   const [byWords, byMeaning] = useMemo(() => {
     const words = new Set<string>();
     const meaning = new Set<string>();
