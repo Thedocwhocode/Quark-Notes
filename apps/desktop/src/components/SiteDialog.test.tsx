@@ -24,6 +24,8 @@ function show(extra: Partial<Api>, onClose: () => void = () => {}, drawer = fals
 }
 
 const canvas: NoteSummary = { ...note("quadro"), kind: "canvas" };
+/** A page as the vault renders it, for the exports below. */
+const PAGE = { file: "a.html", title: "A", html: "<p>a</p>", css: "" };
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -91,27 +93,45 @@ describe("site dialog", () => {
     expect(noteSaves.refused("b")).toBe(true);
   });
 
-  it("says up front which notes are sensitive, leaves them out and puts them in when asked", async () => {
+  /** Shows a folder with "a" and the sensitive "Caso", drawer open, and
+   * exports both: the first export leaves "Caso" out, and `then` gives
+   * what the try with it answers. */
+  function mixed(then: () => Promise<SitePages>) {
     const notes = vi.fn().mockResolvedValue([note("a"), { ...note("Caso"), guarded: true }]);
-    const page = { file: "a.html", title: "A", html: "<p>a</p>", css: "" };
-    const sitePages = vi
-      .fn()
-      .mockResolvedValueOnce({ pages: [page], leftOut: ["Caso"] })
-      .mockResolvedValueOnce({ pages: [page, { ...page, file: "caso.html", title: "Caso" }], leftOut: [] });
+    const sitePages = vi.fn().mockResolvedValueOnce({ pages: [PAGE], leftOut: ["Caso"] }).mockImplementationOnce(then);
     const saveSite = vi.fn().mockResolvedValueOnce("/home/eu/Downloads/site-quark-notes").mockResolvedValueOnce("/home/eu/Downloads/site-quark-notes (2)");
     show({ notes, sitePages, saveSite }, () => {}, true);
-    expect(await screen.findByShadowText(t("site:sensitive_hint", { count: 1 }))).toBeTruthy();
-    fireEvent.click(screen.getByShadowRole("checkbox", { name: t("site:all") }));
+    return { sitePages, saveSite };
+  }
+
+  /** Ticks every note, exports, and presses "include" once it can be pressed. */
+  async function exportThenInclude(sitePages: ReturnType<typeof vi.fn>) {
+    fireEvent.click(await screen.findByShadowRole("checkbox", { name: t("site:all") }));
     fireEvent.click(screen.getByShadowRole("button", { name: t("site:export", { count: 2 }) }));
     expect(await screen.findByShadowText(t("site:left_out_guarded", { count: 1 }))).toBeTruthy();
     expect(sitePages).toHaveBeenLastCalledWith(["a", "Caso"], t("site:unpublished"), t("site:untitled"), false);
-    expect(saveSite).toHaveBeenCalledTimes(1);
     const include = screen.getByShadowRole("button", { name: t("sensitive:include") });
     await waitFor(() => expect(include.hasAttribute("disabled")).toBe(false));
     fireEvent.click(include);
     await waitFor(() => expect(sitePages).toHaveBeenLastCalledWith(["a", "Caso"], t("site:unpublished"), t("site:untitled"), true));
+  }
+
+  it("says up front which notes are sensitive, leaves them out and puts them in when asked", async () => {
+    const { sitePages, saveSite } = mixed(() => Promise.resolve({ pages: [PAGE, { ...PAGE, file: "caso.html", title: "Caso" }], leftOut: [] }));
+    expect(await screen.findByShadowText(t("site:sensitive_hint", { count: 1 }))).toBeTruthy();
+    await exportThenInclude(sitePages);
     expect(await screen.findByShadowText(t("site:saved", { path: "/home/eu/Downloads/site-quark-notes (2)" }))).toBeTruthy();
+    expect(saveSite).toHaveBeenCalledTimes(2);
     expect(screen.queryByShadowText(t("site:left_out_guarded", { count: 1 }))).toBeNull();
+  });
+
+  it("still offers to include the sensitive notes after that try failed", async () => {
+    const { sitePages } = mixed(() => Promise.reject({ code: "invalid_input", vars: { detail: "x" } }));
+    await exportThenInclude(sitePages);
+    // The failure is shown, and the way to try again stays.
+    await waitFor(() => expect(screen.getAllByShadowRole("alert").length).toBeGreaterThan(2));
+    expect(screen.getByShadowText(t("site:left_out_guarded", { count: 1 }))).toBeTruthy();
+    expect(screen.getByShadowRole("button", { name: t("sensitive:include") })).toBeTruthy();
   });
 
   it("writes no site when only sensitive notes were chosen", async () => {

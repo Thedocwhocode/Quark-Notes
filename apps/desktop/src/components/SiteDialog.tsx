@@ -91,7 +91,9 @@ export function SiteDialog({ folder, onClose }: { folder: Folder | null; onClose
     setBusy(true);
     setError(null);
     setSaved(null);
-    setLeftOut(0);
+    // A try with the sensitive notes keeps the count until it succeeds,
+    // so a failed one still offers to include them.
+    if (!guarded) setLeftOut(0);
     await Promise.all(ids.map((id) => noteSaves.settle(id)));
     if (mine !== opening.current) return;
     const refused = ids.filter((id) => noteSaves.refused(id)).length;
