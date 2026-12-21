@@ -108,6 +108,10 @@ impl Backend {
             .await
             .map_err(Msg::internal)?
             .map_err(user_error)?;
+        // From here to the end the vault's keys cannot change (a change of
+        // the master key or joining new keys is refused), so the account
+        // read below is the one erased.
+        let _frozen = Frozen::take(self)?;
         let (account, server, ever) = self.with(|ws| {
             if !ask.is_for(ws) {
                 return Err(CoreError::StaleVault);
@@ -131,10 +135,10 @@ impl Backend {
         let me = std::sync::Arc::clone(self);
         let deleted_account = account.clone();
         let erased = tokio::task::spawn_blocking(move || {
-            // The keys may have changed while the server answered: the
-            // account it deleted is then not this vault's any more, and the
-            // vault stays. A vault that closed meanwhile is the one asked
-            // about (its keys only change while it is open).
+            // The keys are frozen since the account was read, so this only
+            // confirms it; a vault that closed meanwhile is the same one
+            // (closed, its keys cannot change; frozen, nor could they
+            // before it closed).
             match me.with(|ws| Ok(ws.account().to_hex() == deleted_account)) {
                 Ok(true) => {}
                 Ok(false) => return Err(Msg::new("account_delete_keys_changed")),
@@ -192,15 +196,8 @@ impl Backend {
             _ => return Err(Msg::new("account_delete_offline")),
         };
         let (tx, rx) = tokio::sync::oneshot::channel();
-        {
-            // One request at a time: a second press while the first waits
-            // would take its answer.
-            let mut st = self.sync_state();
-            if st.deletion.is_some() {
-                return Err(Msg::new("account_delete_busy"));
-            }
-            st.deletion = Some(tx);
-        }
+        // One request at a time is assured by `Frozen`, taken by the caller.
+        self.sync_state().deletion = Some(tx);
         // One deadline for sending the request and hearing the answer: a
         // send stuck on the connection counts against it too.
         let asked = tokio::time::timeout(ANSWER_WAIT, async {
@@ -227,6 +224,45 @@ impl Backend {
     }
 }
 
+impl Backend {
+    /// Refuses a change of the vault's keys while "Apagar a conta" is under
+    /// way: the account being deleted must stay the vault's own.
+    pub(crate) fn keys_may_change(&self) -> CmdResult<()> {
+        if self.deleting.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(Msg::new("account_delete_in_progress"));
+        }
+        Ok(())
+    }
+}
+
+/// The mark that "Apagar a conta" is under way, taken by one deletion at a
+/// time and given back when it ends, however it ends.
+struct Frozen<'a>(&'a Backend);
+
+impl<'a> Frozen<'a> {
+    /// Takes the mark, or refuses when another deletion holds it.
+    fn take(b: &'a Backend) -> CmdResult<Self> {
+        b.deleting
+            .compare_exchange(
+                false,
+                true,
+                std::sync::atomic::Ordering::SeqCst,
+                std::sync::atomic::Ordering::SeqCst,
+            )
+            .map_err(|_| Msg::new("account_delete_busy"))?;
+        Ok(Self(b))
+    }
+}
+
+impl Drop for Frozen<'_> {
+    /// Gives the mark back.
+    fn drop(&mut self) {
+        self.0
+            .deleting
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 /// `ms` (since 1970, UTC) as `YYYY-MM-DD HH:MM:SS UTC`.
 fn utc_text(ms: i64) -> String {
     let (y, m, d) = qn_core::planner::Date::local(ms, 0).ymd();
@@ -242,6 +278,32 @@ fn utc_text(ms: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// While a deletion is under way the master key cannot change, and it
+    /// can again once the deletion ends.
+    #[test]
+    fn the_keys_stay_put_while_the_account_is_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = std::sync::Arc::new(Backend::new(
+            dir.path().join("vault"),
+            qn_engine_client::EngineClient::new(crate::backend::engine_path()),
+            qn_core::KdfParams::insecure_fast(),
+        ));
+        b.create("pão de queijo às três da tarde").unwrap();
+        let words = b
+            .begin_master_rotation("pão de queijo às três da tarde")
+            .unwrap();
+        let phrase = words.join(" ");
+        let frozen = Frozen::take(&b).unwrap();
+        assert_eq!(
+            Frozen::take(&b).err().map(|m| m.code),
+            Some("account_delete_busy")
+        );
+        let err = b.confirm_master_rotation(&phrase).unwrap_err();
+        assert_eq!(err.code, "account_delete_in_progress");
+        drop(frozen);
+        b.confirm_master_rotation(&phrase).unwrap();
+    }
 
     #[test]
     fn the_receipt_reads_its_moment_in_utc() {

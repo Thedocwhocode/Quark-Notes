@@ -72,7 +72,9 @@ impl Backend {
     /// old one first).
     pub fn confirm_master_rotation(self: &Arc<Self>, phrase: &str) -> CmdResult<()> {
         self.stop_client();
-        let done = self.with(|ws| ws.confirm_master_rotation(phrase));
+        let done = self
+            .keys_may_change()
+            .and_then(|()| self.with(|ws| ws.confirm_master_rotation(phrase)));
         self.start_sync_if_enabled();
         done
     }
@@ -107,6 +109,7 @@ impl Backend {
         );
         let kdf = self.kdf();
         let done = tokio::task::spawn_blocking(move || {
+            me.keys_may_change()?;
             me.with(|ws| ws.relink(header, &phrase, &password, kdf))
         })
         .await;

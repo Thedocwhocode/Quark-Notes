@@ -313,6 +313,9 @@ pub struct Backend {
     pub(crate) idle: Mutex<crate::idle::IdleState>,
     /// Whether the notes marked sensitive are open (see `sensitive.rs`).
     pub(crate) sensitive: Mutex<crate::sensitive::SensitiveGate>,
+    /// "Apagar a conta" is under way (see `account_delete.rs`): the
+    /// vault's keys may not change until it ends.
+    pub(crate) deleting: std::sync::atomic::AtomicBool,
 }
 
 impl Backend {
@@ -337,6 +340,7 @@ impl Backend {
             meeting_cut: Mutex::new(Default::default()),
             idle: Mutex::new(Default::default()),
             sensitive: Mutex::new(Default::default()),
+            deleting: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
