@@ -15,6 +15,7 @@ import { errorText } from "../lib/api";
 import { buildCatalog, type CatalogEntry } from "../lib/catalog";
 import { useStamp } from "../lib/stamp";
 import type {
+  AccountDeleteReport,
   CoverRendered,
   DeviceView,
   Folder,
@@ -110,8 +111,10 @@ interface CoverCache {
 }
 
 /** The open vault: the sidebar, the note list and the open note's editor, with the
- * dialogs and sync events that change them. `onLocked` runs once the vault locks. */
-export function WorkspaceScreen({ onLocked }: { onLocked: (idle?: boolean) => void }) {
+ * dialogs and sync events that change them.
+ * `onLocked` runs once the vault locks, `onDeleted` once "Apagar a conta"
+ * erased it. */
+export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onLocked: (idle?: boolean) => void; onDeleted?: (r: AccountDeleteReport) => void }) {
   const api = useApi();
   const { t } = i18n.useT();
   // Rust closes the vault when it sits unused; this follows it to the unlock screen.
@@ -1522,7 +1525,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: (idle?: boolean) => vo
           showMade(id, folder, (opened) => doneNotice(t, kept, opened));
         }}
       />
-      <SecurityDialog open={securityOpen} onClose={() => setSecurityOpen(false)} />
+      <SecurityDialog open={securityOpen} onClose={() => setSecurityOpen(false)} onDeleted={onDeleted} />
       <ChangePasswordDialog
         open={passwordOpen}
         onClose={() => setPasswordOpen(false)}

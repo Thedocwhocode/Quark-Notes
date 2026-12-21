@@ -234,5 +234,15 @@
   "tasks_note_sensitive": "Esta nota es sensible, así que sus casillas no se convierten en tareas: el planificador muestra el título de las tareas sin pedir la contraseña, aquí y en tus otros dispositivos. Si quieres, crea la tarea con tus propias palabras.",
   "sensitive_needs_local": "Esta nota es sensible y solo va al modelo de este equipo, nunca a la nube: {{cause}}",
   "sensitive_grobid_remote": "Esta nota es sensible y su PDF solo va a un servidor GROBID de este equipo, nunca a {{server}}. No se envió nada.",
-  "sensitive_marked_meanwhile": "Esta nota se marcó como sensible mientras el trabajo avanzaba, así que el resto no se envió a la nube. Inténtalo de nuevo: ahora va solo al modelo de este equipo."
+  "sensitive_marked_meanwhile": "Esta nota se marcó como sensible mientras el trabajo avanzaba, así que el resto no se envió a la nube. Inténtalo de nuevo: ahora va solo al modelo de este equipo.",
+  "account_delete_offline": "Para eliminar la cuenta, la app debe estar conectada al servidor de sincronización. No se eliminó nada; inténtalo de nuevo cuando estés en línea.",
+  "account_delete_refused": "El servidor se negó a eliminar la cuenta: {{detail}} No se eliminó nada en este ordenador.",
+  "account_delete_no_answer": "El servidor no respondió a tiempo. No se eliminó nada en este ordenador; inténtalo de nuevo: si la cuenta ya se eliminó, la app lo sabrá.",
+  "account_delete_busy": "Ya hay una solicitud para eliminar la cuenta esperando la respuesta del servidor.",
+  "account_delete_sync_off": "Sync está desactivado en esta bóveda, pero ya se sincronizó: el servidor puede guardar la cuenta. Vuelve a activar Sync para eliminarla allí también. No se eliminó nada.",
+  "account_delete_keys_changed": "Las claves de la bóveda cambiaron mientras el servidor eliminaba la cuenta antigua. La bóveda de este ordenador, ya con las claves nuevas, quedó como está.",
+  "account_delete_in_progress": "La cuenta se está eliminando: la clave maestra no puede cambiar ahora.",
+  "account_delete_keys_changing": "Las claves de la bóveda se están cambiando ahora: elimina la cuenta cuando termine el cambio.",
+  "keys_change_busy": "Ya hay otro cambio de claves en curso.",
+  "account_delete_server_changed": "El servidor de Sync cambió mientras se eliminaba la cuenta. No se eliminó nada; inténtalo de nuevo."
 }

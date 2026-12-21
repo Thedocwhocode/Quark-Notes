@@ -408,6 +408,13 @@ impl Backend {
         });
     }
 
+    /// Called once the vault is erased ("Apagar a conta"): the reminders
+    /// and Pomodoro end it kept as it closed are dropped, so nothing of a
+    /// deleted vault is told later.
+    pub(crate) fn notices_erased(&self) {
+        self.notice_state().closed = None;
+    }
+
     /// Called as the vault opens: what the closed vault kept is dropped,
     /// since the vault's own look takes over.
     pub(crate) fn notices_opened(&self) {

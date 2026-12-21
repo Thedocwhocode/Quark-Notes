@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use qn_core::proto::Role;
 use qn_core::{
-    ACCOUNT_CLOSED_TEXT, Contact, OLD_ACCOUNT_KEY_FOREIGN, OLD_ACCOUNT_LEFT_OPEN, OldAccountNotice,
-    SyncChanges, Workspace, check_server_url,
+    ACCOUNT_CLOSED_TEXT, ACCOUNT_DELETED_TEXT, Contact, OLD_ACCOUNT_KEY_FOREIGN,
+    OLD_ACCOUNT_LEFT_OPEN, OldAccountNotice, SyncChanges, Workspace, check_server_url,
 };
 use qn_sync_client::{ClientError, Event, Host, Status, SyncClient, SyncHandle, fetch_header};
 use serde::Serialize;
@@ -30,6 +30,10 @@ pub struct SyncInfo {
     /// Another device changed the vault's keys and the server closed this
     /// device's account: it joins the new one with the new phrase.
     pub account_closed: bool,
+    /// The server said this vault's account is deleted (protocol 23), from
+    /// another device: nothing of it is left there, and this device's copy
+    /// is all there is (it can be deleted here too).
+    pub account_deleted: bool,
     /// This device moved to new keys but the old account stayed open on the
     /// server: `left_open` (the change was made before v0.9.54) or
     /// `key_foreign` (the server holds another ML-DSA key for it). Shown
@@ -92,18 +96,34 @@ struct BaseInfo {
     share_code: String,
     fingerprint: String,
     account_closed: bool,
+    /// Said by the server this session, never kept in the vault: the next
+    /// login hears it again.
+    account_deleted: bool,
     old_account_notice: Option<OldAccountNotice>,
 }
+
+/// The answer to a request to delete the account (see
+/// `account_delete.rs`): what the server deleted (`None` when it only said
+/// the account was deleted before), or why it refused, in plain words.
+pub(crate) type DeletionAnswer = Result<Option<qn_core::DeletedOnServer>, String>;
 
 /// The client and the last status it reported.
 pub(crate) struct SyncState {
     client: Option<SyncClient>,
+    /// The server the running client talks to, set and cleared with
+    /// `client`: a request to delete the account goes out only through a
+    /// client for the server it was meant for.
+    client_server: Option<String>,
     /// Bumped for every client started or stopped, so a stopped client's
     /// last words never reach the vault or the window.
     generation: u64,
     status: Status,
     base: Option<BaseInfo>,
     notifier: Option<Notifier>,
+    /// Who waits for the server's answer to a request to delete the
+    /// account, if one went out, with the generation of the client it went
+    /// through: only that client's answer counts.
+    deletion: Option<(u64, tokio::sync::oneshot::Sender<DeletionAnswer>)>,
     /// How many times the client was told of a local change, client or not:
     /// lets tests check that a change reaches sync, even a failed one.
     #[cfg(test)]
@@ -114,10 +134,12 @@ impl Default for SyncState {
     fn default() -> Self {
         Self {
             client: None,
+            client_server: None,
             generation: 0,
             status: Status::Stopped,
             base: None,
             notifier: None,
+            deletion: None,
             #[cfg(test)]
             pokes: 0,
         }
@@ -132,6 +154,8 @@ fn build_info(base: &BaseInfo, status: &Status) -> SyncInfo {
     // status says it first, before the window asks the vault again.
     let account_closed = base.account_closed
         || matches!(status, Status::Offline { error, .. } if error.contains(ACCOUNT_CLOSED_TEXT));
+    let account_deleted = base.account_deleted
+        || matches!(status, Status::Offline { error, .. } if error.contains(ACCOUNT_DELETED_TEXT));
     let (state, error, retry) = match (status, enabled) {
         (_, false) => ("off", None, None),
         (Status::Connecting, _) => ("connecting", None, None),
@@ -153,6 +177,7 @@ fn build_info(base: &BaseInfo, status: &Status) -> SyncInfo {
         share_code: base.share_code.clone(),
         fingerprint: base.fingerprint.clone(),
         account_closed: enabled && account_closed,
+        account_deleted: enabled && account_deleted,
         old_account_notice: base.old_account_notice.map(|n| match n {
             OldAccountNotice::LeftOpen => "left_open",
             OldAccountNotice::KeyForeign => "key_foreign",
@@ -253,19 +278,45 @@ impl Host for ClientHost {
                 }
             }
             Event::Changes(c) => {
-                // The vault just recorded that this account was closed: the
-                // cached screen info says so from now on, since the status
-                // that follows only says the connection dropped.
-                let info = if c.account_closed {
+                // The vault just recorded that this account was closed, or
+                // the server said it is deleted: the cached screen info says
+                // so from now on, since the status that follows only says
+                // the connection dropped. An answer to this device's own
+                // request to delete the account goes to whoever waits for
+                // it, not to the screen.
+                let answer = match (&c.account_deleted, &c.account_delete_refused) {
+                    (Some(d), _) => Some(Ok(d.deleted)),
+                    (None, Some(why)) => Some(Err(why.clone())),
+                    (None, None) => None,
+                };
+                let info = if c.account_closed || answer.is_some() {
                     let mut st = b.sync_state();
                     if st.generation != self.generation {
                         return;
                     }
+                    // Only the client the request went through answers it;
+                    // a client started since (another server) never does.
+                    let mine = self.generation;
+                    let waiter = answer.and_then(|a| {
+                        st.deletion
+                            .take_if(|(g, _)| *g == mine)
+                            .map(|(_, w)| (w, a))
+                    });
+                    let asked = waiter.is_some();
+                    if let Some((w, a)) = waiter {
+                        let _ = w.send(a);
+                    }
                     let status = st.status.clone();
-                    st.base.as_mut().map(|base| {
-                        base.account_closed = true;
-                        build_info(base, &status)
-                    })
+                    let deleted = c.account_deleted.is_some() && !asked;
+                    if c.account_closed || deleted {
+                        st.base.as_mut().map(|base| {
+                            base.account_closed |= c.account_closed;
+                            base.account_deleted |= deleted;
+                            build_info(base, &status)
+                        })
+                    } else {
+                        None
+                    }
                 } else {
                     None
                 };
@@ -273,7 +324,7 @@ impl Host for ClientHost {
                     if let Some(info) = info {
                         b.notify(UiEvent::Status(info));
                     }
-                    b.notify(UiEvent::Changes(c));
+                    b.notify(UiEvent::Changes(*c));
                 }
             }
         }
@@ -312,6 +363,43 @@ impl Backend {
         self.handle()
     }
 
+    /// Registers `answer` to hear the reply to a request to delete the
+    /// account and gives the running client to send it through, both under
+    /// one lock, so the reply counts only from that client. The client must
+    /// talk to `server`, the one the request was meant for: checked under
+    /// the same lock, so a switch to another server can't slip in between.
+    /// Nothing is registered when sync is not running
+    /// (`account_delete_offline`) or runs for another server
+    /// (`account_delete_server_changed`).
+    pub(crate) fn await_deletion(
+        &self,
+        server: &str,
+        answer: tokio::sync::oneshot::Sender<DeletionAnswer>,
+    ) -> CmdResult<SyncHandle> {
+        let mut st = self.sync_state();
+        let Some(handle) = st.client.as_ref().map(SyncClient::handle) else {
+            return Err(Msg::new("account_delete_offline"));
+        };
+        if st.client_server.as_deref() != Some(server) {
+            return Err(Msg::new("account_delete_server_changed"));
+        }
+        st.deletion = Some((st.generation, answer));
+        Ok(handle)
+    }
+
+    /// Whether a request to delete the account waits for its answer: lets
+    /// tests check that a step refused meanwhile left it alone.
+    #[cfg(test)]
+    pub(crate) fn deletion_awaited(&self) -> bool {
+        self.sync_state().deletion.is_some()
+    }
+
+    /// Forgets a request to delete the account whose answer is no longer
+    /// waited for.
+    pub(crate) fn forget_deletion(&self) {
+        self.sync_state().deletion = None;
+    }
+
     /// Tells the client something changed locally.
     pub(crate) fn poke(&self) {
         #[cfg(test)]
@@ -332,6 +420,7 @@ impl Backend {
                 share_code: ws.my_share_code(),
                 fingerprint: ws.my_fingerprint(),
                 account_closed: ws.account_closed_here()?,
+                account_deleted: false,
                 old_account_notice: ws.old_account_notice()?,
             })
         })?;
@@ -341,12 +430,17 @@ impl Backend {
         // read, and a closed account never opens again. The flag stays for
         // the same identity; joining the new keys makes a new identity
         // (another fingerprint), which starts from the vault's own answer.
-        if st
+        // The same for a deletion the server told this session about, which
+        // the vault never keeps.
+        if let Some(old) = st
             .base
             .as_ref()
-            .is_some_and(|old| old.account_closed && old.fingerprint == base.fingerprint)
+            .filter(|old| old.fingerprint == base.fingerprint)
         {
-            base.account_closed = true;
+            base.account_closed |= old.account_closed;
+            // A deletion is the word of one server: another server may
+            // still keep the account, and must be asked itself.
+            base.account_deleted |= old.account_deleted && old.server == base.server;
         }
         // Likewise a notice the client recorded in between; dismissing it
         // clears the cache first (`dismiss_old_account_notice`).
@@ -387,6 +481,10 @@ impl Backend {
             backend: Arc::clone(self),
             generation: st.generation,
         });
+        st.client_server = Some(server.clone());
+        // A deletion waiting on the old client will never hear from it:
+        // dropping its sender ends the wait now, as unanswered.
+        st.deletion = None;
         let old = st.client.replace(SyncClient::start(host, server));
         drop(st);
         drop(old);
@@ -398,6 +496,9 @@ impl Backend {
         let mut st = self.sync_state();
         st.generation += 1;
         st.status = Status::Stopped;
+        st.client_server = None;
+        // As in `start_client`: the wait ends now, as unanswered.
+        st.deletion = None;
         let old = st.client.take();
         drop(st);
         drop(old);
@@ -640,6 +741,58 @@ mod tests {
         b.create("pão de queijo às três da tarde").unwrap();
         b.with(|ws| ws.enable_sync("ws://127.0.0.1:9")).unwrap();
         (dir, b)
+    }
+
+    /// A request to delete the account goes out only through a client for
+    /// the server it was meant for: a switch to another server between the
+    /// deletion's check and its request leaves nothing registered and
+    /// nothing sent; a client stopped while the request waits ends the
+    /// wait; with sync stopped, nothing is registered either.
+    #[test]
+    fn a_deletion_waits_only_on_a_client_for_its_own_server() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _in_rt = rt.enter();
+        let (_dir, b) = synced_backend();
+        let b = Arc::new(b);
+        let first = b.sync_enable("ws://127.0.0.1:9").unwrap().server.unwrap();
+        let second = b.sync_enable("ws://127.0.0.1:10").unwrap().server.unwrap();
+        assert_ne!(first, second);
+        let (tx, _rx) = tokio::sync::oneshot::channel();
+        assert_eq!(
+            b.await_deletion(&first, tx).err(),
+            Some(Msg::new("account_delete_server_changed")),
+            "the client now talks to another server"
+        );
+        assert!(b.sync_state().deletion.is_none());
+        // A wait ends at once, unanswered, when its client goes, instead of
+        // holding "Apagar a conta" until the deadline.
+        let ended = |b: &Backend, mut rx: tokio::sync::oneshot::Receiver<DeletionAnswer>| {
+            b.sync_state().deletion.is_none()
+                && matches!(
+                    rx.try_recv(),
+                    Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+                )
+        };
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        assert!(b.await_deletion(&second, tx).is_ok());
+        assert!(b.sync_state().deletion.is_some());
+        // `sync_enable` stops the old client first; a client started in its
+        // place directly (as at unlock) ends the wait as well.
+        b.start_client(first.clone());
+        assert!(ended(&b, rx), "a client for another server took its place");
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        assert!(b.await_deletion(&first, tx).is_ok());
+        b.stop_client();
+        assert!(ended(&b, rx), "sync stopped");
+        let (tx, _rx) = tokio::sync::oneshot::channel();
+        assert_eq!(
+            b.await_deletion(&first, tx).err(),
+            Some(Msg::new("account_delete_offline")),
+            "no client, no request"
+        );
     }
 
     /// The client can record the closed account (`Event::Changes`) after

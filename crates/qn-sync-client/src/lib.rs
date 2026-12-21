@@ -72,7 +72,9 @@ pub enum Status {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
     Status(Status),
-    Changes(SyncChanges),
+    /// Boxed: the changes are far larger than a status, and most events
+    /// are statuses.
+    Changes(Box<SyncChanges>),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -250,6 +252,13 @@ impl SyncHandle {
     pub async fn revoke_device(&self, device: &str) -> Result<(), ClientError> {
         let device = device.to_owned();
         self.act(move |w, s| w.revoke_device(s, &device)).await
+    }
+
+    /// Asks the server to delete this account and what it keeps of it
+    /// (protocol 23); the answer arrives as [`SyncChanges::account_deleted`]
+    /// or [`SyncChanges::account_delete_refused`].
+    pub async fn delete_account(&self) -> Result<(), ClientError> {
+        self.act(|w, s| w.delete_account(s)).await
     }
 
     /// Folds the server's history of one of our notes into one snapshot.
@@ -470,7 +479,7 @@ async fn send_step<H: Host>(
 fn emit_changes<H: Host>(host: &H, s: &mut SyncSession) {
     let changes = s.take_changes();
     if !changes.is_empty() {
-        host.on_event(Event::Changes(changes));
+        host.on_event(Event::Changes(Box::new(changes)));
     }
 }
 

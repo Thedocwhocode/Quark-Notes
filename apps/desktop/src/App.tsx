@@ -4,8 +4,8 @@ import type { Api } from "./lib/api";
 import { ApiContext } from "./lib/context";
 import { useT } from "./i18n";
 import { useNoticeZone } from "./lib/reminders";
-import type { VaultStatus } from "./lib/types";
-import { CreateVault, LinkDevice, Recover, Unlock } from "./screens/Vault";
+import type { AccountDeleteReport, VaultStatus } from "./lib/types";
+import { AccountDeleted, CreateVault, LinkDevice, Recover, Unlock } from "./screens/Vault";
 import { WorkspaceScreen } from "./screens/Workspace";
 
 /** Whether the system asks for a dark theme, following it when it changes. */
@@ -32,6 +32,9 @@ export function App({ api }: { api: Api }) {
   const [linking, setLinking] = useState(false);
   // The vault closed by itself for being unused: the unlock screen says so.
   const [closedIdle, setClosedIdle] = useState(false);
+  // "Apagar a conta" just erased the vault: what it did shows before the
+  // first screen.
+  const [deleted, setDeleted] = useState<AccountDeleteReport | null>(null);
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? "dark" : "light";
@@ -44,7 +47,19 @@ export function App({ api }: { api: Api }) {
   useEffect(refresh, [refresh]);
 
   let screen;
-  if (status === null) {
+  if (deleted) {
+    screen = (
+      <AccountDeleted
+        report={deleted}
+        onDone={() => {
+          // What is on disk decides the next screen: a vault whose own
+          // files could not all go still reads as there.
+          setDeleted(null);
+          refresh();
+        }}
+      />
+    );
+  } else if (status === null) {
     screen = (
       <div style={{ height: "100%", display: "grid", placeItems: "center" }}>
         <Progress kind="circular" size={28} aria-label={t("app:loading")} />
@@ -75,6 +90,10 @@ export function App({ api }: { api: Api }) {
         onLocked={(idle) => {
           setClosedIdle(!!idle);
           setStatus("locked");
+        }}
+        onDeleted={(report) => {
+          setDeleted(report);
+          setStatus(null);
         }}
       />
     );

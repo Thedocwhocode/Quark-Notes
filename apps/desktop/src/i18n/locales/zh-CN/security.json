@@ -44,5 +44,15 @@
   "data_unread_other": "{{count}} 个项目无法在本设备上读取（尚未到达或无法打开），未被导出；文件夹中的 manifesto.json 文件列出了它们。",
   "data_incomplete_other": "{{count}} 条笔记可能不完整：其中一部分尚未到达本设备，已按本设备上现有的内容导出。manifesto.json 列出了它们；同步后请重新导出。",
   "data_left_out_other": "{{count}} 条敏感笔记（或包含敏感笔记片段的笔记）未被导出。",
-  "access_detail_everything": "全部导出"
+  "access_detail_everything": "全部导出",
+  "delete_title": "删除账户",
+  "delete_intro": "删除同步服务器上的账户（它保存的笔记、设备和邀请），以及这台电脑上的保险库，连同附件、会议和访问日志。此操作无法撤销：如需保留副本，请先使用“全部导出”。完成后，会在“下载”文件夹中保存一份凭证。",
+  "delete_start": "删除账户…",
+  "delete_warning": "这会永久删除一切。账户的其他设备会得知账户已被删除并停止同步；它们上面的笔记要在那里也删除后才会消失。",
+  "delete_word": "删除",
+  "delete_word_label": "输入“{{word}}”以确认",
+  "delete_waiting": "正在等待服务器确认。在此之前，这台电脑上不会删除任何内容。",
+  "delete_cancel": "取消",
+  "delete_busy": "正在删除…",
+  "delete_confirm": "永久删除"
 }

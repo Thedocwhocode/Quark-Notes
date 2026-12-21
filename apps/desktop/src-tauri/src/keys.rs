@@ -9,6 +9,7 @@ use std::sync::Arc;
 use qn_core::{CarryLeft, Workspace};
 use serde::Serialize;
 
+use crate::account_delete::{Frozen, Pin};
 use crate::backend::{Backend, CmdResult, Words, user_error};
 use crate::msg::Msg;
 use crate::sync::client_error;
@@ -69,8 +70,10 @@ impl Backend {
     /// Makes the change, with the new phrase typed back. The client stops
     /// first, so no message of the old account's session goes out sealed
     /// with the new keys, and starts again on the new account (closing the
-    /// old one first).
+    /// old one first). Refused before anything is touched while "Apagar a
+    /// conta" runs, so its request to the server is not cut.
     pub fn confirm_master_rotation(self: &Arc<Self>, phrase: &str) -> CmdResult<()> {
+        let _pin = Frozen::take(self, Pin::ChangingKeys)?;
         self.stop_client();
         let done = self.with(|ws| ws.confirm_master_rotation(phrase));
         self.start_sync_if_enabled();
@@ -92,8 +95,10 @@ impl Backend {
     /// keys: the new phrase finds the header that device left on the sync
     /// server this vault uses, and `password` is this device's password.
     /// What only this device had comes along and is merged as the new
-    /// account's notes come in.
+    /// account's notes come in. Refused, as the change of the master key
+    /// is, while "Apagar a conta" runs.
     pub async fn relink_device(self: &Arc<Self>, phrase: &str, password: &str) -> CmdResult<()> {
+        let pin = Frozen::take(self, Pin::ChangingKeys)?;
         let server = self
             .with(|ws| Ok(ws.sync_config()?.map(|c| c.server)))?
             .ok_or_else(|| Msg::new("sync_off"))?;
@@ -107,11 +112,17 @@ impl Backend {
         );
         let kdf = self.kdf();
         let done = tokio::task::spawn_blocking(move || {
-            me.with(|ws| ws.relink(header, &phrase, &password, kdf))
+            // The mark goes with the work and is given back only once sync
+            // runs again, so "Apagar a conta" can't start its wait on a
+            // client this restart would replace; a caller dropped meanwhile
+            // doesn't cut it short.
+            let _pin = pin;
+            let done = me.with(|ws| ws.relink(header, &phrase, &password, kdf));
+            // Started again either way: after a refusal the vault is as it was.
+            me.start_sync_if_enabled();
+            done
         })
         .await;
-        // Started again either way: after a refusal the vault is as it was.
-        self.start_sync_if_enabled();
         done.map_err(Msg::internal)?
     }
 

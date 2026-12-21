@@ -50,5 +50,15 @@
   "data_incomplete_other": "{{count}} notes may be incomplete: part of them has not reached this device yet, and they went out with what is here. manifesto.json says which; export again after syncing.",
   "data_left_out_one": "One sensitive note, or one holding passages of one, was left out.",
   "data_left_out_other": "{{count}} sensitive notes, or notes holding passages of one, were left out.",
-  "access_detail_everything": "export everything"
+  "access_detail_everything": "export everything",
+  "delete_title": "Delete the account",
+  "delete_intro": "Deletes the account on the sync server (the notes, devices and invites it keeps) and this computer's vault, with its attachments, meetings and access diary. It cannot be undone: to keep a copy, use \"Export everything\" first. When done, a receipt is saved in Downloads.",
+  "delete_start": "Delete the account…",
+  "delete_warning": "This deletes everything for good. The account's other devices learn that it was deleted and stop syncing; their notes go only when they are deleted there too.",
+  "delete_word": "DELETE",
+  "delete_word_label": "Type {{word}} to confirm",
+  "delete_waiting": "Waiting for the server to confirm. Nothing is deleted on this computer before that.",
+  "delete_cancel": "Cancel",
+  "delete_busy": "Deleting…",
+  "delete_confirm": "Delete for good"
 }

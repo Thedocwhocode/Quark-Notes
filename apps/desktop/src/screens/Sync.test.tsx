@@ -702,3 +702,27 @@ describe("a member who changed keys", () => {
     expect(handoverAccept).not.toHaveBeenCalled();
   });
 });
+
+describe("after the account was deleted on another device", () => {
+  const deleted: SyncInfo = {
+    ...off,
+    enabled: true,
+    server: "wss://s/v1/sync",
+    state: "offline",
+    error: { code: "sync_offline", params: { detail: "this account was deleted" } },
+    account_deleted: true,
+  };
+
+  it("says so and points to deleting this computer's vault, with no other way out", async () => {
+    const { api } = unlocked({ syncInfo: () => Promise.resolve(deleted) });
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("Conta apagada"));
+    const dialog = await findDialog();
+    await within(dialog).findByShadowText(/use Segurança > Apagar a conta/);
+    // Neither the error of a dropped connection nor joining new words:
+    // the account is gone.
+    expect(within(dialog).queryByShadowText(/this account was deleted/)).toBeNull();
+    expect(within(dialog).queryByShadowRole("button", { name: "Entrar com as palavras novas" })).toBeNull();
+    expect(within(dialog).queryByShadowText(/encerrada/)).toBeNull();
+  });
+});

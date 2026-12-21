@@ -1816,6 +1816,10 @@ export interface SyncInfo {
   /** Another device changed the vault's keys and closed this device's
    * account: it joins the new one with the new 24 words. */
   account_closed: boolean;
+  /** The account was deleted ("Apagar a conta", phase 20, 8d2b), from
+   * another device or by an answer this one never heard: this device's
+   * vault is still here until it is deleted too. */
+  account_deleted: boolean;
   /** This device moved to new keys but the old account stayed open on the
    * server: "left_open" (keys changed before v0.9.54) or "key_foreign" (the
    * server holds another ML-DSA key for it). Shown until dismissed. */
@@ -2170,6 +2174,35 @@ export interface AccessLine {
 export interface AccessCheck {
   lines: number;
   broken_at: number | null;
+}
+
+/** What the sync server said of "Apagar a conta" (phase 20, 8d2b). */
+type AccountOnServer =
+  /** The vault never synced: the server keeps nothing of it. */
+  | { state: "no_sync" }
+  /** Deleted now, with what the server counted. */
+  | { state: "deleted"; notes: number; devices: number; invites: number }
+  /** Already deleted before (from another device). */
+  | { state: "deleted_before" };
+
+/** What "Apagar a conta" did. */
+export interface AccountDeleteReport {
+  onServer: AccountOnServer;
+  /** What was erased from this computer (snake_case, as in the receipt). */
+  erased: {
+    removed: string[];
+    /** The vault's own files that could not be removed, with why. */
+    kept: string[];
+    /** Files the vault does not know, left as they are. */
+    left: string[];
+    folder_removed: boolean;
+  };
+  /** Where the receipt was saved, or null when it could not be. */
+  receipt: string | null;
+  /** Why the receipt could not be saved. */
+  receiptError: AppMessage | null;
+  /** The receipt itself, to show and copy. */
+  receiptText: string;
 }
 
 /** What "Exportar tudo" did (phase 20, 8d). */

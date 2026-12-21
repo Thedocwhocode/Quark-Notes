@@ -22,6 +22,8 @@
   "fingerprint": "Fingerprint: {{fingerprint}}",
   "account_closed": "Account closed",
   "account_closed_detail": "The master key was changed on another device and this account was closed. Join with the 24 new words to keep syncing.",
+  "account_deleted": "Account deleted",
+  "account_deleted_detail": "This account was deleted on the server, by another device, and no longer syncs. The notes are still on this computer: to delete them too, use Security > Delete the account (export first if you want a copy).",
   "relink": "Join with the new words",
   "old_account_left_open": "The old account stayed open on the server: the master key was changed before v0.9.54, and the server now asks for a signature only the old keys could make. It keeps, always encrypted, what was there before the change. On other devices still on it, use \"Join with the new words\" on this screen.",
   "old_account_key_foreign": "The old account stayed open on the server: it refused the old keys' post-quantum signature, so the key it holds for that account is not yours. It keeps, always encrypted, what was there before the change. On other devices still on it, use \"Join with the new words\" on this screen.",

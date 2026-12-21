@@ -7,6 +7,7 @@ import { isAppMessage, messageText } from "../i18n";
 import { vaultLocks } from "./session";
 import type {
   AccessCheck,
+  AccountDeleteReport,
   ExportedAll,
   AccessLine,
   SiteFile,
@@ -225,6 +226,10 @@ export const api = {
   /** "Exportar tudo" (phase 20, 8d): every note, in open formats, to a new
    * folder in Downloads; the sensitive notes only with `guarded`. */
   exportEverything: (guarded: boolean) => invoke<ExportedAll>("export_everything", { guarded }),
+  /** "Apagar a conta" (phase 20, 8d2b): with the vault password, the account
+   * deleted on the sync server, this computer's vault erased and a receipt
+   * saved in Downloads. Nothing is deleted when it fails. */
+  accountDelete: (password: string) => invoke<AccountDeleteReport>("account_delete", { password }),
   /** The sensitive notes closed by themselves, pushed from Rust. Returns an
    *  unsubscribe function. */
   onSensitiveClosed: async (cb: () => void): Promise<() => void> =>

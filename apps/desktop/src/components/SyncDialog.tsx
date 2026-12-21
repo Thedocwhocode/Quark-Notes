@@ -17,6 +17,7 @@ export function syncLabel(info: SyncInfo | null, t: I18n["t"] = translate): {
   color: "default" | "success" | "warning" | "info";
 } {
   if (!info || !info.enabled) return { text: t("sync:off"), color: "default" };
+  if (info.account_deleted) return { text: t("sync:account_deleted"), color: "warning" };
   if (info.account_closed) return { text: t("sync:account_closed"), color: "warning" };
   switch (info.state) {
     case "online":
@@ -173,7 +174,13 @@ export function SyncDialog({
           <p className="qn-text" style={{ fontSize: 14 }}>{t("sync:state")}</p>
           <Chip tone={SYNC_TONE[label.color]} label={label.text} />
         </div>
-        {info?.account_closed && (
+        {info?.account_deleted && (
+          // The account is gone on the server (deleted from another
+          // device): the notes here stay until this computer's vault is
+          // deleted too, from "Segurança" (8d2b).
+          <Alert severity="warning">{t("sync:account_deleted_detail")}</Alert>
+        )}
+        {info?.account_closed && !info.account_deleted && (
           <Alert severity="warning">
             <span style={{ display: "flex", flexDirection: "column", gap: 8, alignItems: "flex-start" }}>
               {t("sync:account_closed_detail")}
@@ -185,7 +192,7 @@ export function SyncDialog({
             </span>
           </Alert>
         )}
-        {info?.state === "offline" && info.error && !info.account_closed && (
+        {info?.state === "offline" && info.error && !info.account_closed && !info.account_deleted && (
           <Alert severity="warning">{messageText(info.error, locale)}</Alert>
         )}
         {info?.old_account_notice && (
@@ -200,7 +207,7 @@ export function SyncDialog({
             </span>
           </Alert>
         )}
-        {usage && info?.enabled && !info.account_closed && <UsageSummary usage={usage} />}
+        {usage && info?.enabled && !info.account_closed && !info.account_deleted && <UsageSummary usage={usage} />}
         <p className="qn-text" style={{ fontSize: 14, color: "var(--md-sys-color-on-surface-variant)" }}>
           {t("sync:intro")}
         </p>
@@ -232,7 +239,7 @@ export function SyncDialog({
             {tr("sync:fingerprint", { fingerprint: <b>{info?.fingerprint ?? "…"}</b> })}
           </p>
         </div>
-        {info?.enabled && !info.account_closed && onRelink && (
+        {info?.enabled && !info.account_closed && !info.account_deleted && onRelink && (
           // A device whose account was left open never hears "account
           // closed": joining the new keys stays one click away here.
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>

@@ -10,8 +10,8 @@ use crate::msg::Msg;
 /// The languages the window has phrases for (`src/i18n/locales`).
 pub const LOCALES: [&str; 4] = ["pt-BR", "en", "es", "zh-CN"];
 
-const FILE: &str = "idioma.json";
-const SIDE: &str = "idioma.json.novo";
+pub(crate) const FILE: &str = "idioma.json";
+pub(crate) const SIDE: &str = "idioma.json.novo";
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Saved {

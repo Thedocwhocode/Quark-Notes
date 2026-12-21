@@ -1,6 +1,7 @@
 //! Tauri shell: wires the window's `invoke` calls to [`backend::Backend`].
 //! Blocking work (key derivation, SQLite, the engine) runs off the UI thread.
 
+pub mod account_delete;
 pub mod ask;
 pub mod backend;
 pub mod citeid;
@@ -444,6 +445,21 @@ async fn export_everything(
         b.export_everything(&dir, guarded.unwrap_or(false))
     })
     .await
+}
+/// "Apagar a conta" (phase 20, deliverable 8d2b): with the vault's
+/// password, the account deleted on the sync server, this device's vault
+/// erased and a receipt saved in Downloads (shown in the window when there
+/// is no Downloads folder to save it in).
+#[tauri::command]
+async fn account_delete(
+    app: tauri::AppHandle,
+    b: B<'_>,
+    password: Secret,
+) -> CmdResult<account_delete::AccountDeleteReport> {
+    let dir = downloads(&app).ok();
+    b.inner()
+        .delete_account(password.expose(), dir.as_deref())
+        .await
 }
 /// Saves the finished site to a new folder in Downloads and says where.
 #[tauri::command]
@@ -2218,6 +2234,7 @@ pub fn run() {
             folder_sensitive_set,
             note_sensitive_set,
             sensitive_unlock,
+            account_delete,
             sensitive_status,
             access_log,
             access_log_check,
