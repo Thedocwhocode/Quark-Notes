@@ -475,6 +475,9 @@ impl Backend {
             generation: st.generation,
         });
         st.client_server = Some(server.clone());
+        // A deletion waiting on the old client will never hear from it:
+        // dropping its sender ends the wait now, as unanswered.
+        st.deletion = None;
         let old = st.client.replace(SyncClient::start(host, server));
         drop(st);
         drop(old);
@@ -487,6 +490,8 @@ impl Backend {
         st.generation += 1;
         st.status = Status::Stopped;
         st.client_server = None;
+        // As in `start_client`: the wait ends now, as unanswered.
+        st.deletion = None;
         let old = st.client.take();
         drop(st);
         drop(old);
@@ -734,7 +739,8 @@ mod tests {
     /// A request to delete the account goes out only through a client for
     /// the server it was meant for: a switch to another server between the
     /// deletion's check and its request leaves nothing registered and
-    /// nothing sent; with sync stopped, nothing is registered either.
+    /// nothing sent; a client stopped while the request waits ends the
+    /// wait; with sync stopped, nothing is registered either.
     #[test]
     fn a_deletion_waits_only_on_a_client_for_its_own_server() {
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -754,13 +760,29 @@ mod tests {
             "the client now talks to another server"
         );
         assert!(b.sync_state().deletion.is_none());
-        let (tx, _rx) = tokio::sync::oneshot::channel();
+        // A wait ends at once, unanswered, when its client goes, instead of
+        // holding "Apagar a conta" until the deadline.
+        let ended = |b: &Backend, mut rx: tokio::sync::oneshot::Receiver<DeletionAnswer>| {
+            b.sync_state().deletion.is_none()
+                && matches!(
+                    rx.try_recv(),
+                    Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+                )
+        };
+        let (tx, rx) = tokio::sync::oneshot::channel();
         assert!(b.await_deletion(&second, tx).is_ok());
         assert!(b.sync_state().deletion.is_some());
+        // `sync_enable` stops the old client first; a client started in its
+        // place directly (as at unlock) ends the wait as well.
+        b.start_client(first.clone());
+        assert!(ended(&b, rx), "a client for another server took its place");
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        assert!(b.await_deletion(&first, tx).is_ok());
         b.stop_client();
+        assert!(ended(&b, rx), "sync stopped");
         let (tx, _rx) = tokio::sync::oneshot::channel();
         assert_eq!(
-            b.await_deletion(&second, tx).err(),
+            b.await_deletion(&first, tx).err(),
             Some(Msg::new("account_delete_offline")),
             "no client, no request"
         );
