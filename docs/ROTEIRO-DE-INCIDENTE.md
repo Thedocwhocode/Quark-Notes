@@ -126,10 +126,37 @@ de quem é cada conta.
   exposto (o conteúdo das notas segue cifrado), o que pode ter sido visto (os
   metadados acima) e o que elas devem fazer (normalmente nada; num roubo de aparelho,
   revogá-lo).
-- Os metadados são dados pessoais. Num incidente que possa trazer risco ou dano
-  relevante às pessoas, a comunicação à ANPD e aos titulares segue a Resolução CD/ANPD
-  nº 15/2024 (prazo de três dias úteis a partir do conhecimento do incidente). Registre
-  a decisão de comunicar ou não, com o motivo.
+- Os metadados são dados pessoais. Decida logo se o incidente pode trazer risco ou dano
+  relevante às pessoas, registre a decisão e o motivo, e conte os prazos abaixo **a
+  partir do dia em que se soube** do incidente (não do dia em que ele aconteceu).
+
+### Prazos de aviso
+
+| Norma | Quem avisa quem | Prazo |
+|---|---|---|
+| LGPD, Resolução CD/ANPD nº 15/2024, art. 6º | controlador → ANPD | 3 dias úteis do conhecimento de que dados pessoais foram afetados; informações que faltarem, em até 20 dias úteis (§ 3º); em dobro para agente de pequeno porte (§ 8º) |
+| LGPD, Resolução CD/ANPD nº 15/2024, art. 9º | controlador → titulares | 3 dias úteis, mesma contagem; em dobro para agente de pequeno porte |
+| GDPR, art. 33(1) | controlador → autoridade de controle | sem demora injustificada e, quando possível, em até 72 horas depois de tomar conhecimento; depois disso, com o motivo do atraso; dispensado se o risco às pessoas for improvável |
+| GDPR, art. 33(2) | operador → controlador | sem demora injustificada |
+| GDPR, art. 34(1) | controlador → titulares | sem demora injustificada, quando o risco às pessoas for alto |
+| HIPAA, 45 CFR 164.404(b) | entidade coberta → pessoas | sem demora injustificada e no máximo 60 dias corridos da descoberta |
+| HIPAA, 45 CFR 164.410(b) | parceiro de negócios → entidade coberta | sem demora injustificada e no máximo 60 dias corridos da descoberta |
+| HIPAA, 45 CFR 164.406(b) | entidade coberta → imprensa | mais de 500 moradores de um estado afetados: no mesmo prazo do aviso às pessoas |
+| HIPAA, 45 CFR 164.408(b) e (c) | entidade coberta → HHS | 500 pessoas ou mais: junto com o aviso às pessoas; menos de 500: num registro anual, até 60 dias depois do fim do ano |
+
+- **Descoberta**, para a HIPAA (164.404(a)(2)), é o primeiro dia em que o incidente foi
+  conhecido, ou seria com diligência razoável, por qualquer pessoa da equipe ou agente
+  da entidade (menos quem causou a violação).
+- Um pedido escrito da polícia pode adiar o aviso pelo prazo que ele indicar; um pedido
+  oral, por até 30 dias, salvo se vier por escrito (HIPAA, 164.412).
+- **Registro.** Todo incidente é registrado, avisado ou não: a Resolução nº 15/2024
+  (art. 10) pede o registro guardado por pelo menos 5 anos, e o GDPR (art. 33(5)) pede a
+  documentação de cada violação, com fatos, efeitos e medidas.
+- Quem precisa avisar é o controlador. Quando o Quark Notes roda num servidor de outra
+  pessoa ou instituição, quem administra esse servidor avisa o controlador sem demora,
+  com o que o servidor sabe (os metadados acima), para os prazos dele começarem a contar.
+- Os números dos artigos são conferidos de novo contra os textos oficiais na entrega 9
+  da fase 20 do [plano de maturidade](PLANO-DE-MATURIDADE.md).
 
 ## Restaurar o backup
 
