@@ -239,5 +239,6 @@
   "account_delete_refused": "The server refused to delete the account: {{detail}} Nothing was deleted on this computer.",
   "account_delete_no_answer": "The server did not answer in time. Nothing was deleted on this computer; try again: if the account was already deleted, the app finds out.",
   "account_delete_busy": "A request to delete the account is already waiting for the server's answer.",
-  "account_delete_sync_off": "Sync is off for this vault, but it has synced before: the server may still keep the account. Turn Sync back on to delete it there too. Nothing was deleted."
+  "account_delete_sync_off": "Sync is off for this vault, but it has synced before: the server may still keep the account. Turn Sync back on to delete it there too. Nothing was deleted.",
+  "account_delete_keys_changed": "The vault's keys changed while the server deleted the old account. This computer's vault, now with the new keys, was left as it is."
 }

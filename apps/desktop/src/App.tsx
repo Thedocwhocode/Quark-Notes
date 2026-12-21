@@ -47,14 +47,24 @@ export function App({ api }: { api: Api }) {
   useEffect(refresh, [refresh]);
 
   let screen;
-  if (status === null) {
+  if (deleted) {
+    screen = (
+      <AccountDeleted
+        report={deleted}
+        onDone={() => {
+          // What is on disk decides the next screen: a vault whose own
+          // files could not all go still reads as there.
+          setDeleted(null);
+          refresh();
+        }}
+      />
+    );
+  } else if (status === null) {
     screen = (
       <div style={{ height: "100%", display: "grid", placeItems: "center" }}>
         <Progress kind="circular" size={28} aria-label={t("app:loading")} />
       </div>
     );
-  } else if (deleted) {
-    screen = <AccountDeleted report={deleted} onDone={() => setDeleted(null)} />;
   } else if (status === "none") {
     screen = linking ? (
       <LinkDevice onDone={() => { setLinking(false); setStatus("unlocked"); }} onCancel={() => setLinking(false)} />
@@ -83,7 +93,7 @@ export function App({ api }: { api: Api }) {
         }}
         onDeleted={(report) => {
           setDeleted(report);
-          setStatus("none");
+          setStatus(null);
         }}
       />
     );

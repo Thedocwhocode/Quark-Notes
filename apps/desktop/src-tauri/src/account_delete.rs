@@ -129,16 +129,27 @@ impl Backend {
         // stops sync, and its files go. Closing waits for a meeting to
         // stop, so both run on the blocking pool.
         let me = std::sync::Arc::clone(self);
+        let deleted_account = account.clone();
         let erased = tokio::task::spawn_blocking(move || {
+            // The keys may have changed while the server answered: the
+            // account it deleted is then not this vault's any more, and the
+            // vault stays. A vault that closed meanwhile is the one asked
+            // about (its keys only change while it is open).
+            match me.with(|ws| Ok(ws.account().to_hex() == deleted_account)) {
+                Ok(true) => {}
+                Ok(false) => return Err(Msg::new("account_delete_keys_changed")),
+                Err(e) if e.code == "vault_locked" => {}
+                Err(e) => return Err(e),
+            }
             me.lock();
             let erased =
                 Workspace::erase_vault(me.dir(), &[crate::locale::FILE, crate::locale::SIDE]);
             // The closed vault's reminders and Pomodoro end are not told.
             me.notices_erased();
-            erased
+            Ok(erased)
         })
         .await
-        .map_err(Msg::internal)?;
+        .map_err(Msg::internal)??;
         let now = qn_core::now_ms();
         let receipt = Receipt {
             format: RECEIPT_FORMAT,
@@ -190,18 +201,25 @@ impl Backend {
             }
             st.deletion = Some(tx);
         }
-        if let Err(e) = handle.delete_account().await {
-            self.sync_state().deletion = None;
-            return Err(client_error(e));
-        }
-        match tokio::time::timeout(ANSWER_WAIT, rx).await {
-            Ok(Ok(Ok(Some(deleted)))) => Ok(OnServer::Deleted(deleted)),
-            Ok(Ok(Ok(None))) => Ok(OnServer::DeletedBefore),
-            Ok(Ok(Err(why))) => Err(Msg::new("account_delete_refused").with("detail", why)),
+        // One deadline for sending the request and hearing the answer: a
+        // send stuck on the connection counts against it too.
+        let asked = tokio::time::timeout(ANSWER_WAIT, async {
+            handle.delete_account().await.map_err(client_error)?;
+            Ok::<_, Msg>(rx.await)
+        })
+        .await;
+        match asked {
+            Ok(Ok(Ok(Ok(Some(deleted))))) => Ok(OnServer::Deleted(deleted)),
+            Ok(Ok(Ok(Ok(None)))) => Ok(OnServer::DeletedBefore),
+            Ok(Ok(Ok(Err(why)))) => Err(Msg::new("account_delete_refused").with("detail", why)),
+            Ok(Err(e)) => {
+                self.sync_state().deletion = None;
+                Err(e)
+            }
             // No answer in time, or the client stopped: the server may or
             // may not have deleted it; the next try finds out (it says so
             // at login).
-            Ok(Err(_)) | Err(_) => {
+            Ok(Ok(Err(_))) | Err(_) => {
                 self.sync_state().deletion = None;
                 Err(Msg::new("account_delete_no_answer"))
             }

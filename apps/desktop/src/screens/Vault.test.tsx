@@ -176,7 +176,7 @@ describe("vault screens", () => {
  * with its receipt saved in `receipt` (or not saved, with `null`). */
 const deletedReport = (receipt: string | null): AccountDeleteReport => ({
   onServer: { state: "deleted", notes: 12, devices: 2, invites: 1 },
-  erased: { removed: ["vault.json", "notes.db"], left: [], folder_removed: true },
+  erased: { removed: ["vault.json", "notes.db"], kept: [], left: [], folder_removed: true },
   receipt,
   receiptError: receipt ? null : { code: "export_no_folder" },
   receiptText: '{"format": "quark-notes/comprovante-exclusao/v1"}',
@@ -195,6 +195,14 @@ async function openDeletion(more: Parameters<typeof fakeApi>[0]): Promise<HTMLBu
   fireEvent.click(await screen.findByShadowRole("button", { name: "Segurança" }));
   fireEvent.click(await screen.findByShadowRole("button", { name: "Apagar a conta…" }));
   return (await screen.findByShadowRole("button", { name: "Apagar para sempre" })) as HTMLButtonElement;
+}
+
+/** Types the password and the word, then presses `confirm` once it wakes. */
+async function confirmDeletion(confirm: HTMLButtonElement) {
+  fireEvent.input((await inputs("Senha"))[0], { target: { value: STRONG } });
+  fireEvent.input((await inputs(/Digite APAGAR/))[0], { target: { value: "APAGAR" } });
+  await waitFor(() => expect(confirm.disabled).toBe(false));
+  fireEvent.click(confirm);
 }
 
 describe("deleting the account", () => {
@@ -228,13 +236,29 @@ describe("deleting the account", () => {
 
   it("keeps the vault open and says why when the deletion fails", async () => {
     const confirm = await openDeletion({ accountDelete: () => Promise.reject({ code: "account_delete_offline" }) });
-    fireEvent.input((await inputs("Senha"))[0], { target: { value: STRONG } });
-    fireEvent.input((await inputs(/Digite APAGAR/))[0], { target: { value: "APAGAR" } });
-    await waitFor(() => expect(confirm.disabled).toBe(false));
-    fireEvent.click(confirm);
+    await confirmDeletion(confirm);
     expect(await screen.findByShadowText(/precisa estar conectado ao servidor/)).toBeTruthy();
     expect(screen.queryByShadowText("Conta apagada")).toBeNull();
     expect(screen.getByShadowText("Todas as notas", { selector: "span" })).toBeTruthy();
+  });
+
+  it("says the vault is still there when its own files could not go, and goes to unlocking", async () => {
+    let status: "unlocked" | "locked" = "unlocked";
+    const report = deletedReport("/tmp/c.json");
+    report.erased = { removed: ["notes.db"], kept: ["vault.json (Permission denied)"], left: ["minhas-coisas.txt"], folder_removed: false };
+    const confirm = await openDeletion({
+      vaultStatus: () => Promise.resolve(status),
+      accountDelete: () => {
+        status = "locked";
+        return Promise.resolve(report);
+      },
+    });
+    await confirmDeletion(confirm);
+    expect(await screen.findByShadowText(/não foi apagado por inteiro.*vault\.json \(Permission denied\)/)).toBeTruthy();
+    expect(screen.getByShadowText(/não conhece: minhas-coisas\.txt/)).toBeTruthy();
+    expect(screen.queryByShadowText(/com os anexos, as reuniões e o diário de acesso/)).toBeNull();
+    fireEvent.click(screen.getByShadowRole("button", { name: "Continuar" }));
+    expect(await screen.findByShadowText("Bem-vindo de volta")).toBeTruthy();
   });
 
   it("shows the receipt to copy when it could not be saved", async () => {

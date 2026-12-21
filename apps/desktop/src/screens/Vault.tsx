@@ -292,11 +292,13 @@ export function AccountDeleted({ report, onDone }: { report: AccountDeleteReport
             ? t("vault:deleted_server", { notes: server.notes, devices: server.devices, invites: server.invites })
             : t(`vault:deleted_server_${server.state}`)}
         </Alert>
-        {report.erased.left.length === 0 ? (
-          <p className="qn-text" style={{ margin: 0, fontSize: 14 }}>{t("vault:deleted_device")}</p>
+        {report.erased.kept.length > 0 ? (
+          // The vault's own files are still there: it may still open.
+          <Alert severity="error">{t("vault:deleted_kept", { files: report.erased.kept.join(", ") })}</Alert>
         ) : (
-          <Alert severity="warning">{t("vault:deleted_left", { files: report.erased.left.join(", ") })}</Alert>
+          <p className="qn-text" style={{ margin: 0, fontSize: 14 }}>{t("vault:deleted_device")}</p>
         )}
+        {report.erased.left.length > 0 && <Alert severity="warning">{t("vault:deleted_left", { files: report.erased.left.join(", ") })}</Alert>}
         {report.receipt ? (
           <p className="qn-text" style={{ margin: 0, fontSize: 14, overflowWrap: "anywhere" }}>{t("vault:deleted_receipt", { path: report.receipt })}</p>
         ) : (

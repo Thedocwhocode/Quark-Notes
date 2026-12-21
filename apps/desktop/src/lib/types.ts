@@ -2189,7 +2189,14 @@ type AccountOnServer =
 export interface AccountDeleteReport {
   onServer: AccountOnServer;
   /** What was erased from this computer (snake_case, as in the receipt). */
-  erased: { removed: string[]; left: string[]; folder_removed: boolean };
+  erased: {
+    removed: string[];
+    /** The vault's own files that could not be removed, with why. */
+    kept: string[];
+    /** Files the vault does not know, left as they are. */
+    left: string[];
+    folder_removed: boolean;
+  };
   /** Where the receipt was saved, or null when it could not be. */
   receipt: string | null;
   /** Why the receipt could not be saved. */

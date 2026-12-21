@@ -239,5 +239,6 @@
   "account_delete_refused": "El servidor se negó a eliminar la cuenta: {{detail}} No se eliminó nada en este ordenador.",
   "account_delete_no_answer": "El servidor no respondió a tiempo. No se eliminó nada en este ordenador; inténtalo de nuevo: si la cuenta ya se eliminó, la app lo sabrá.",
   "account_delete_busy": "Ya hay una solicitud para eliminar la cuenta esperando la respuesta del servidor.",
-  "account_delete_sync_off": "Sync está desactivado en esta bóveda, pero ya se sincronizó: el servidor puede guardar la cuenta. Vuelve a activar Sync para eliminarla allí también. No se eliminó nada."
+  "account_delete_sync_off": "Sync está desactivado en esta bóveda, pero ya se sincronizó: el servidor puede guardar la cuenta. Vuelve a activar Sync para eliminarla allí también. No se eliminó nada.",
+  "account_delete_keys_changed": "Las claves de la bóveda cambiaron mientras el servidor eliminaba la cuenta antigua. La bóveda de este ordenador, ya con las claves nuevas, quedó como está."
 }

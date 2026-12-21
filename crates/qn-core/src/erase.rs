@@ -49,9 +49,12 @@ const DB_FILES: [&str; 8] = [
 pub struct ErasedVault {
     /// The vault's files and folders that were removed, by name.
     pub removed: Vec<String>,
-    /// What is still in the folder: files the vault does not know, and its
-    /// own files that could not be removed (with why). Empty when the
-    /// folder itself is gone.
+    /// The vault's own files that could not be removed, each with why:
+    /// while one is here the vault is not fully erased (its header may
+    /// still open it with the password).
+    pub kept: Vec<String>,
+    /// Files in the folder that the vault does not know, left as they
+    /// are; also a folder that could not be read whole, with why.
     pub left: Vec<String>,
     /// Whether the folder itself was removed (nothing else was in it).
     pub folder_removed: bool,
@@ -66,14 +69,20 @@ impl Workspace {
     /// rest still goes.
     pub fn erase_vault(dir: &Path, also: &[&str]) -> ErasedVault {
         let mut out = ErasedVault::default();
+        // Every name tried, so the listing below never counts one of the
+        // vault's own files as unknown.
+        let mut tried: Vec<String> = Vec::new();
         for name in KEY_FILES {
             for file in [name.to_owned(), format!("{name}.tmp")] {
                 gone(&mut out, &file, wipe_and_remove(&dir.join(&file)));
+                tried.push(file);
             }
         }
         for name in DB_FILES.iter().chain(also) {
             gone(&mut out, name, remove_file(&dir.join(name)));
+            tried.push((*name).to_owned());
         }
+        tried.push(SCRATCH_DIR.to_owned());
         // `remove_dir_all` removes a link inside without following it.
         let scratch = dir.join(SCRATCH_DIR);
         if scratch.symlink_metadata().is_ok() {
@@ -86,10 +95,16 @@ impl Workspace {
         }
         match std::fs::read_dir(dir) {
             Ok(entries) => {
-                for e in entries.flatten() {
-                    let name = e.file_name().to_string_lossy().into_owned();
-                    if !out.left.iter().any(|l| l.starts_with(&name)) {
-                        out.left.push(name);
+                for e in entries {
+                    match e {
+                        Ok(e) => {
+                            let name = e.file_name().to_string_lossy().into_owned();
+                            if !tried.contains(&name) {
+                                out.left.push(name);
+                            }
+                        }
+                        // A listing cut short is said, never read as empty.
+                        Err(e) => out.left.push(format!("{} ({e})", dir.display())),
                     }
                 }
             }
@@ -97,7 +112,7 @@ impl Workspace {
             Err(e) => out.left.push(format!("{} ({e})", dir.display())),
         }
         out.left.sort();
-        if out.left.is_empty() {
+        if out.left.is_empty() && out.kept.is_empty() {
             out.folder_removed = std::fs::remove_dir(dir).is_ok();
         }
         out
@@ -105,12 +120,12 @@ impl Workspace {
 }
 
 /// Records what happened to `name`: removed (`Ok(true)`), not there
-/// (`Ok(false)`), or kept by an error, said in [`ErasedVault::left`].
+/// (`Ok(false)`), or kept by an error, said in [`ErasedVault::kept`].
 fn gone(out: &mut ErasedVault, name: &str, result: std::io::Result<bool>) {
     match result {
         Ok(true) => out.removed.push(name.to_owned()),
         Ok(false) => {}
-        Err(e) => out.left.push(format!("{name} ({e})")),
+        Err(e) => out.kept.push(format!("{name} ({e})")),
     }
 }
 
@@ -125,7 +140,9 @@ fn remove_file(path: &Path) -> std::io::Result<bool> {
 }
 
 /// Overwrites the regular file at `path` with zeros, makes sure the disk
-/// has them, then removes it. A link is removed without writing through it.
+/// has them, then removes it. A link is removed without writing through
+/// it, and so is a file that also has a name elsewhere (a hard link, such
+/// as a backup): writing over it would write over the other.
 fn wipe_and_remove(path: &Path) -> std::io::Result<bool> {
     let meta = match path.symlink_metadata() {
         Ok(m) => m,
@@ -134,11 +151,32 @@ fn wipe_and_remove(path: &Path) -> std::io::Result<bool> {
     };
     if meta.is_file() {
         let mut f = std::fs::OpenOptions::new().write(true).open(path)?;
-        let zeros = vec![0u8; usize::try_from(meta.len()).unwrap_or(0)];
-        f.write_all(&zeros)?;
-        f.sync_all()?;
+        if only_name(&meta, &f.metadata()?) {
+            let zeros = vec![0u8; usize::try_from(meta.len()).unwrap_or(0)];
+            f.write_all(&zeros)?;
+            f.sync_all()?;
+        }
     }
     remove_file(path)
+}
+
+/// Whether the file opened (`opened`) is the one looked at (`seen`, read
+/// without following links) and has no other name: a link swapped in
+/// between the two, or a second hard link, says no.
+#[cfg(unix)]
+fn only_name(seen: &std::fs::Metadata, opened: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    opened.is_file()
+        && opened.dev() == seen.dev()
+        && opened.ino() == seen.ino()
+        && opened.nlink() == 1
+}
+
+/// [`only_name`] where the system gives no link count: the file opened
+/// must still be a plain file.
+#[cfg(not(unix))]
+fn only_name(_seen: &std::fs::Metadata, opened: &std::fs::Metadata) -> bool {
+    opened.is_file()
 }
 
 #[cfg(test)]
@@ -194,8 +232,14 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let dir = closed_vault(&root);
         std::fs::write(dir.join("minhas-coisas.txt"), b"mine").unwrap();
+        // A name that starts another one is still listed on its own.
+        std::fs::write(dir.join("minhas"), b"mine too").unwrap();
         let out = Workspace::erase_vault(&dir, &[]);
-        assert_eq!(out.left, vec!["minhas-coisas.txt".to_owned()]);
+        assert_eq!(
+            out.left,
+            vec!["minhas".to_owned(), "minhas-coisas.txt".to_owned()]
+        );
+        assert!(out.kept.is_empty(), "{out:?}");
         assert!(!out.folder_removed);
         assert_eq!(
             std::fs::read(dir.join("minhas-coisas.txt")).unwrap(),
@@ -218,5 +262,34 @@ mod tests {
         let out = Workspace::erase_vault(&dir, &[]);
         assert!(out.removed.iter().any(|r| r == HEADER_FILE), "{out:?}");
         assert_eq!(std::fs::read(&outside).unwrap(), b"keep me");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_header_with_a_second_name_loses_only_its_own() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = closed_vault(&root);
+        let backup = root.path().join("backup.json");
+        let before = std::fs::read(dir.join(HEADER_FILE)).unwrap();
+        std::fs::hard_link(dir.join(HEADER_FILE), &backup).unwrap();
+        let out = Workspace::erase_vault(&dir, &[]);
+        assert!(out.removed.iter().any(|r| r == HEADER_FILE), "{out:?}");
+        assert!(!dir.join(HEADER_FILE).exists());
+        assert_eq!(std::fs::read(&backup).unwrap(), before);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cannot_go_keeps_the_vault_from_reading_as_erased() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = closed_vault(&root);
+        // A folder under the database's name cannot be removed as a file.
+        std::fs::create_dir(dir.join("notes.db-journal")).unwrap();
+        let out = Workspace::erase_vault(&dir, &[]);
+        assert_eq!(out.kept.len(), 1, "{out:?}");
+        assert!(out.kept[0].starts_with("notes.db-journal ("), "{out:?}");
+        assert!(out.left.is_empty(), "{out:?}");
+        assert!(!out.folder_removed);
+        assert!(dir.exists());
     }
 }
