@@ -85,14 +85,14 @@ impl Workspace {
         tried.push(SCRATCH_DIR.to_owned());
         // `remove_dir_all` removes a link inside without following it.
         let scratch = dir.join(SCRATCH_DIR);
-        if scratch.symlink_metadata().is_ok() {
-            let removed = if scratch.symlink_metadata().is_ok_and(|m| m.is_dir()) {
-                std::fs::remove_dir_all(&scratch)
-            } else {
-                std::fs::remove_file(&scratch)
-            };
-            gone(&mut out, SCRATCH_DIR, removed.map(|()| true));
-        }
+        let removed = match scratch.symlink_metadata() {
+            Ok(m) if m.is_dir() => std::fs::remove_dir_all(&scratch).map(|()| true),
+            Ok(_) => std::fs::remove_file(&scratch).map(|()| true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            // Not even looked at: said, never taken for gone.
+            Err(e) => Err(e),
+        };
+        gone(&mut out, SCRATCH_DIR, removed);
         match std::fs::read_dir(dir) {
             Ok(entries) => {
                 for e in entries {

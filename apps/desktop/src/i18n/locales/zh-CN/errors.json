@@ -238,5 +238,6 @@
   "account_delete_busy": "已有一个删除账户的请求正在等待服务器回应。",
   "account_delete_sync_off": "这个保险库的同步已关闭，但它曾经同步过：服务器上可能仍保存着该账户。请重新开启同步，以便在那里也将其删除。未删除任何内容。",
   "account_delete_keys_changed": "在服务器删除旧账户期间，保险库的密钥已更改。这台电脑上的保险库（已使用新密钥）保持原样。",
-  "account_delete_in_progress": "账户正在删除中：现在不能更改主密钥。"
+  "account_delete_in_progress": "账户正在删除中：现在不能更改主密钥。",
+  "account_delete_server_changed": "删除账户期间同步服务器发生了变化。未删除任何内容；请重试。"
 }

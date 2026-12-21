@@ -117,8 +117,9 @@ pub(crate) struct SyncState {
     base: Option<BaseInfo>,
     notifier: Option<Notifier>,
     /// Who waits for the server's answer to a request to delete the
-    /// account, if one went out.
-    pub(crate) deletion: Option<tokio::sync::oneshot::Sender<DeletionAnswer>>,
+    /// account, if one went out, with the generation of the client it went
+    /// through: only that client's answer counts.
+    deletion: Option<(u64, tokio::sync::oneshot::Sender<DeletionAnswer>)>,
     /// How many times the client was told of a local change, client or not:
     /// lets tests check that a change reaches sync, even a failed one.
     #[cfg(test)]
@@ -288,7 +289,14 @@ impl Host for ClientHost {
                     if st.generation != self.generation {
                         return;
                     }
-                    let waiter = answer.and_then(|a| st.deletion.take().map(|w| (w, a)));
+                    // Only the client the request went through answers it;
+                    // a client started since (another server) never does.
+                    let mine = self.generation;
+                    let waiter = answer.and_then(|a| {
+                        st.deletion
+                            .take_if(|(g, _)| *g == mine)
+                            .map(|(_, w)| (w, a))
+                    });
                     let asked = waiter.is_some();
                     if let Some((w, a)) = waiter {
                         let _ = w.send(a);
@@ -348,6 +356,26 @@ impl Backend {
     /// [`Backend::handle`] for the rest of the crate.
     pub(crate) fn sync_handle(&self) -> Option<SyncHandle> {
         self.handle()
+    }
+
+    /// Registers `answer` to hear the reply to a request to delete the
+    /// account and gives the running client to send it through, both under
+    /// one lock, so the reply counts only from that client; `None`, and
+    /// nothing registered, when sync is not running.
+    pub(crate) fn await_deletion(
+        &self,
+        answer: tokio::sync::oneshot::Sender<DeletionAnswer>,
+    ) -> Option<SyncHandle> {
+        let mut st = self.sync_state();
+        let handle = st.client.as_ref().map(SyncClient::handle)?;
+        st.deletion = Some((st.generation, answer));
+        Some(handle)
+    }
+
+    /// Forgets a request to delete the account whose answer is no longer
+    /// waited for.
+    pub(crate) fn forget_deletion(&self) {
+        self.sync_state().deletion = None;
     }
 
     /// Tells the client something changed locally.

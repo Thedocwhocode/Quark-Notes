@@ -241,5 +241,6 @@
   "account_delete_busy": "A request to delete the account is already waiting for the server's answer.",
   "account_delete_sync_off": "Sync is off for this vault, but it has synced before: the server may still keep the account. Turn Sync back on to delete it there too. Nothing was deleted.",
   "account_delete_keys_changed": "The vault's keys changed while the server deleted the old account. This computer's vault, now with the new keys, was left as it is.",
-  "account_delete_in_progress": "The account is being deleted: the master key cannot change now."
+  "account_delete_in_progress": "The account is being deleted: the master key cannot change now.",
+  "account_delete_server_changed": "The Sync server changed while the account was being deleted. Nothing was deleted; try again."
 }

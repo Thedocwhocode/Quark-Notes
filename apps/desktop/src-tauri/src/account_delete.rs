@@ -126,7 +126,7 @@ impl Backend {
             )
         };
         let on_server = match (&server, ever) {
-            (Some(_), _) => self.delete_on_server().await?,
+            (Some(s), _) => self.delete_on_server(s).await?,
             (None, None) => OnServer::NoSync,
             // Synced once and turned off since: the server may still keep
             // the account, so it is asked first, with sync on again.
@@ -189,18 +189,24 @@ impl Backend {
     /// Asks the server to delete the account and waits for its answer:
     /// already deleted when it said so before; refused, unanswered or
     /// without a connection, an error, and nothing deleted here.
-    async fn delete_on_server(&self) -> CmdResult<OnServer> {
+    /// `server` is the one read with the account: a sync pointed elsewhere
+    /// since then is not asked.
+    async fn delete_on_server(&self, server: &str) -> CmdResult<OnServer> {
         let info = self.sync_info()?;
+        if info.server.as_deref() != Some(server) {
+            return Err(Msg::new("account_delete_server_changed"));
+        }
         if info.account_deleted {
             return Ok(OnServer::DeletedBefore);
         }
-        let handle = match (info.state, self.sync_handle()) {
-            ("online", Some(h)) => h,
-            _ => return Err(Msg::new("account_delete_offline")),
-        };
+        if info.state != "online" {
+            return Err(Msg::new("account_delete_offline"));
+        }
         let (tx, rx) = tokio::sync::oneshot::channel();
         // One request at a time is assured by `Frozen`, taken by the caller.
-        self.sync_state().deletion = Some(tx);
+        let Some(handle) = self.await_deletion(tx) else {
+            return Err(Msg::new("account_delete_offline"));
+        };
         // One deadline for sending the request and hearing the answer: a
         // send stuck on the connection counts against it too.
         let asked = tokio::time::timeout(ANSWER_WAIT, async {
@@ -213,14 +219,14 @@ impl Backend {
             Ok(Ok(Ok(Ok(None)))) => Ok(OnServer::DeletedBefore),
             Ok(Ok(Ok(Err(why)))) => Err(Msg::new("account_delete_refused").with("detail", why)),
             Ok(Err(e)) => {
-                self.sync_state().deletion = None;
+                self.forget_deletion();
                 Err(e)
             }
             // No answer in time, or the client stopped: the server may or
             // may not have deleted it; the next try finds out (it says so
             // at login).
             Ok(Ok(Err(_))) | Err(_) => {
-                self.sync_state().deletion = None;
+                self.forget_deletion();
                 Err(Msg::new("account_delete_no_answer"))
             }
         }
