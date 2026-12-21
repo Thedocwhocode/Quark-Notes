@@ -483,13 +483,20 @@ const MIGRATIONS: &[&str] = &[
     // listed: whether its document was read to its end before this version
     // cannot be told from what is stored (updates kept from a first batch
     // look the same as a whole catch-up), and the next connection reads
-    // each one to its end and clears it.
+    // each one to its end and clears it. A note someone else shared may
+    // also have had an update skipped before this version (an invite from
+    // an older app brought only the newest key) with the cursor already
+    // past it: it gets `missing = 2`, a reading from the start owed, which
+    // the next sync does before anything clears it.
     "CREATE TABLE notes_awaiting (
         note_id TEXT PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE,
         missing INTEGER NOT NULL DEFAULT 0
     );
-    INSERT INTO notes_awaiting (note_id)
-        SELECT n.id FROM notes n
+    INSERT INTO notes_awaiting (note_id, missing)
+        SELECT n.id,
+               CASE WHEN EXISTS (SELECT 1 FROM shared_notes s WHERE s.note_id = n.id)
+                    THEN 2 ELSE 0 END
+        FROM notes n
         WHERE EXISTS (SELECT 1 FROM meta WHERE key = 'sync_server')
            OR EXISTS (SELECT 1 FROM sync_cursors)",
 ];
@@ -558,8 +565,8 @@ mod tests {
 
     /// Migration 26 lists every note of a vault that has synced, with
     /// content stored or not (a first batch looks like a whole catch-up),
-    /// and lists nothing in a vault that never synced (its notes were all
-    /// made here).
+    /// a note someone else shared owing a reading from the start, and lists
+    /// nothing in a vault that never synced (its notes were all made here).
     #[test]
     fn every_note_waits_only_in_a_vault_that_synced() {
         for synced in [false, true] {
@@ -574,8 +581,10 @@ mod tests {
             conn.execute_batch(
                 "INSERT INTO notes (id, kind, title, excerpt, pinned, created_at, updated_at, key_version)
                      VALUES ('cheia', 'doc', '', '', 0, 1, 1, 1),
-                            ('vazia', 'doc', '', '', 0, 1, 1, 1);
-                 INSERT INTO note_updates (note_id, data, synced) VALUES ('cheia', x'01', 1);",
+                            ('vazia', 'doc', '', '', 0, 1, 1, 1),
+                            ('alheia', 'doc', '', '', 0, 1, 1, 1);
+                 INSERT INTO note_updates (note_id, data, synced) VALUES ('cheia', x'01', 1);
+                 INSERT INTO shared_notes (note_id, owner) VALUES ('alheia', x'07');",
             )
             .unwrap();
             if synced {
@@ -583,14 +592,19 @@ mod tests {
                     .unwrap();
             }
             migrate(&conn).unwrap();
-            let waiting: Vec<String> = conn
-                .prepare("SELECT note_id FROM notes_awaiting ORDER BY note_id")
+            let waiting: Vec<(String, i64)> = conn
+                .prepare("SELECT note_id, missing FROM notes_awaiting ORDER BY note_id")
                 .unwrap()
-                .query_map([], |r| r.get(0))
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
                 .unwrap()
                 .collect::<std::result::Result<_, _>>()
                 .unwrap();
-            let expected: &[&str] = if synced { &["cheia", "vazia"] } else { &[] };
+            let waiting: Vec<(&str, i64)> = waiting.iter().map(|(n, m)| (n.as_str(), *m)).collect();
+            let expected: &[(&str, i64)] = if synced {
+                &[("alheia", 2), ("cheia", 0), ("vazia", 0)]
+            } else {
+                &[]
+            };
             assert_eq!(waiting, expected, "synced: {synced}");
         }
     }

@@ -2167,4 +2167,18 @@ fn a_note_missing_part_of_its_content_waits_until_read_again() {
     s.set_note_missing("n2").unwrap();
     s.clear_note_awaiting("n2").unwrap();
     assert!(s.note_awaiting("n2").unwrap());
+    assert!(s.notes_owing_reread().unwrap().is_empty());
+    // A reading from the start owed (as migration 26 leaves a shared note)
+    // stays owed through an update that did not open and a reading to the
+    // end, and goes once the log is read again from the start.
+    s.put_note(&note("n3", None, 3)).unwrap();
+    s.run_sql_for_tests("INSERT INTO notes_awaiting (note_id, missing) VALUES ('n3', 2)")
+        .unwrap();
+    s.set_note_missing("n3").unwrap();
+    s.clear_note_awaiting("n3").unwrap();
+    assert_eq!(s.notes_owing_reread().unwrap(), ["n3"]);
+    s.retry_note_content("n3").unwrap();
+    assert!(s.notes_owing_reread().unwrap().is_empty());
+    s.clear_note_awaiting("n3").unwrap();
+    assert!(!s.note_awaiting("n3").unwrap());
 }

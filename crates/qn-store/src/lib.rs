@@ -906,10 +906,18 @@ impl Store {
     pub fn set_note_missing(&self, id: &str) -> Result<()> {
         self.conn.execute(
             "INSERT INTO notes_awaiting (note_id, missing) VALUES (?1, 1)
-             ON CONFLICT(note_id) DO UPDATE SET missing = 1",
+             ON CONFLICT(note_id) DO UPDATE SET missing = MAX(missing, 1)",
             [id],
         )?;
         Ok(())
+    }
+
+    /// The notes owing a reading of their log from the start before they
+    /// can count as whole (`missing = 2`, set by migration 26 for a note
+    /// someone else shared): one may have had an update skipped before
+    /// this version, with the cursor already past it.
+    pub fn notes_owing_reread(&self) -> Result<Vec<String>> {
+        self.ids("SELECT note_id FROM notes_awaiting WHERE missing = 2 ORDER BY note_id")
     }
 
     /// Note `id`'s log is read again from the start: what it missed may

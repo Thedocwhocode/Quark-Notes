@@ -1976,6 +1976,22 @@ impl Workspace {
         })
     }
 
+    /// Notes owing a reading of their log from the start (a note someone
+    /// else shared, from before this device's vault listed what did not
+    /// open): their cursor goes back to the start and the poll follows them
+    /// again from there, as when older keys come in. The mark is turned to
+    /// an ordinary wait once the cursor is back, so a stop in between only
+    /// repeats this.
+    fn reread_owed(&mut self) -> Result<()> {
+        for id in self.store.notes_owing_reread()? {
+            let (doc, _) = self.note_doc(&id)?;
+            self.store.reset_cursor(&doc.0)?;
+            self.store.retry_note_content(&id)?;
+            self.reread_wanted.insert(doc);
+        }
+        Ok(())
+    }
+
     /// The server document of an attached file, and its salt.
     pub(crate) fn asset_doc(&self, attachment_id: &str) -> (DocId, qn_sync_proto::Salt) {
         let salt = asset_salt(attachment_id);
@@ -3290,6 +3306,7 @@ impl Workspace {
         self.settle_chat_forgets_or_say();
         // Notes whose older keys just came in: followed again from the
         // start of their log (the cursor is already back in the vault).
+        self.reread_owed()?;
         for doc in std::mem::take(&mut self.reread_wanted) {
             s.targets.remove(&doc);
             s.parked.remove(&doc);
@@ -3773,7 +3790,11 @@ impl Workspace {
                     {
                         // Sealed under a key we do not have yet (it travels
                         // in the manifest or a key epoch): stop here, keep
-                        // the cursor, and come back when it arrives.
+                        // the cursor, and come back when it arrives. Until
+                        // then the note lacks that update: an export names
+                        // it as maybe incomplete, and the catch-up that reads
+                        // past it clears that.
+                        self.store.set_note_awaiting(note_id)?;
                         s.parked.insert(doc);
                         s.targets.remove(&doc);
                         s.caught_up.remove(&doc);
@@ -3822,6 +3843,8 @@ impl Workspace {
                                 "an update to a note did not match the copy here; that note waits for the next sync"
                                     .into(),
                             );
+                            // The note lacks that update until then.
+                            self.store.set_note_awaiting(note_id)?;
                             s.parked.insert(doc);
                             s.targets.remove(&doc);
                             s.caught_up.remove(&doc);
@@ -7970,10 +7993,14 @@ mod stale_tests {
 
         // Once an epoch announced key 5 but the key is not here yet, the
         // same kind of update waits for it instead.
+        assert!(!w.store.note_awaiting(&note_id).unwrap());
         w.raise_epoch_seen(&note_id, 5).unwrap();
         w.sync_handle(&mut s, updates(3, invented(5))).unwrap();
         assert!(s.parked.contains(&doc));
         assert_eq!(w.store.cursor(&doc.0).unwrap(), 2);
+        // Parked, the note lacks that update: an export says it may be
+        // incomplete.
+        assert!(w.store.note_awaiting(&note_id).unwrap());
     }
 
     /// An update that cannot be opened leaves its note missing part of its
@@ -8007,6 +8034,37 @@ mod stale_tests {
         w.sync_handle(&mut s, subscribed).unwrap();
         assert!(w.store.note_awaiting(&note_id).unwrap());
         assert!(w.portable_note(&note_id).unwrap().incomplete);
+    }
+
+    /// A shared note from before this version owes a reading from the
+    /// start: the next poll puts its cursor back and follows it from there,
+    /// and only that reading's answer clears it.
+    #[test]
+    fn a_note_owing_a_reading_from_the_start_is_read_from_the_start() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
+        w.store.advance_cursor(&doc.0, 5).unwrap();
+        w.store
+            .run_sql_for_tests(&format!(
+                "INSERT INTO notes_awaiting (note_id, missing) VALUES ('{note_id}', 2)"
+            ))
+            .unwrap();
+        w.sync_poll(&mut s).unwrap();
+        assert_eq!(w.store.cursor(&doc.0).unwrap(), 0);
+        assert!(w.store.notes_owing_reread().unwrap().is_empty());
+        assert!(w.store.note_awaiting(&note_id).unwrap());
+        assert!(s.subscribing.contains_key(&doc));
+        w.sync_handle(
+            &mut s,
+            ServerMsg::Subscribed {
+                doc,
+                head: 5,
+                writable: true,
+            },
+        )
+        .unwrap();
+        assert!(!w.store.note_awaiting(&note_id).unwrap());
     }
 
     /// Older keys came in and the log is to be read again from the start:
@@ -12222,6 +12280,7 @@ mod stale_tests {
         assert!(s.parked.contains(&doc) && !s.targets.contains_key(&doc));
         assert_eq!(w.store.cursor(&doc.0).unwrap(), before, "read again later");
         assert_eq!(w.read_note(&note_id).unwrap().body, "Plano unico");
+        assert!(w.store.note_awaiting(&note_id).unwrap(), "maybe incomplete");
         assert!(
             s.targets.contains_key(&w.manifest_doc()),
             "the rest goes on"

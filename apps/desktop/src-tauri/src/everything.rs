@@ -86,6 +86,10 @@ struct Listed {
     files: Vec<String>,
     /// Part of its content may not be here yet: it went with what is here.
     incomplete: bool,
+    /// It counted as guarded: the list names it (its title, its folders),
+    /// so the list asks for the drawer too. Not written in the list.
+    #[serde(skip)]
+    guarded: bool,
 }
 
 /// Something that could not be read, in the list.
@@ -227,8 +231,7 @@ impl Backend {
                 what: "references",
             });
         }
-        let list = serde_json::to_string_pretty(&manifest).map_err(Msg::internal)?;
-        save_export(folder, "manifesto.json", &list)?;
+        self.write_manifest(folder, &manifest)?;
         std::fs::remove_file(&notice)
             .map_err(|e| Msg::new("export_save_failed").with("detail", e))?;
         Ok(ExportedAll {
@@ -293,7 +296,19 @@ impl Backend {
         unread: &mut Vec<Unread>,
     ) -> CmdResult<Listed> {
         let pass = || self.sensitive_pass(taken.guarded);
-        write_note(root, notes_dir, files_dir, taken, unread, &pass)
+        let mut listed = write_note(root, notes_dir, files_dir, taken, unread, &pass)?;
+        listed.guarded = taken.guarded;
+        Ok(listed)
+    }
+
+    /// The list of what went where, as `manifesto.json`. It names each
+    /// note by its title and folders, so a list naming a guarded note asks
+    /// for the drawer once more before it is written, like the notes did.
+    fn write_manifest(&self, folder: &Path, manifest: &Manifest) -> CmdResult<()> {
+        let list = Zeroizing::new(serde_json::to_string_pretty(manifest).map_err(Msg::internal)?);
+        self.sensitive_pass(manifest.notes.iter().any(|n| n.guarded))?;
+        save_export(folder, "manifesto.json", &list)?;
+        Ok(())
     }
 
     /// Note `id`'s line in the access diary, once per export: the drawer
@@ -410,6 +425,7 @@ fn write_note(
         text: text.as_deref().map(|p| relative(root, p)),
         files: saved.iter().map(|p| relative(root, p)).collect(),
         incomplete: note.incomplete,
+        guarded: false,
     })
 }
 
@@ -755,6 +771,14 @@ mod tests {
         let taken = read_open(&b, &secret);
         assert!(taken.note.text.is_some());
         assert_eq!(taken.files.len(), 2);
+        // Written whole while the drawer is open, it is listed as guarded,
+        // so the list asks for the drawer too.
+        let whole = tmp.path().join("inteira");
+        std::fs::create_dir(&whole).unwrap();
+        let listed = b
+            .write_taken(&whole, &whole, &whole, &taken, &mut Vec::new())
+            .unwrap();
+        assert!(listed.guarded);
         let out = tmp.path().join("baixados");
         std::fs::create_dir(&out).unwrap();
         // Open for the JSON, the text and the first picture, closed after.
@@ -781,6 +805,41 @@ mod tests {
         assert_eq!(count(&out, ".json"), 1);
         assert_eq!(count(&out, ".md"), 1);
         assert_eq!(count(&out, ".png"), 1);
+    }
+
+    /// The list names a guarded note by its title: once the drawer closes it
+    /// is not written; a list naming no guarded note still is.
+    #[test]
+    fn a_list_naming_a_guarded_note_needs_the_drawer() {
+        let (tmp, b, _) = with_a_secret();
+        let entry = |guarded| Listed {
+            id: "n".into(),
+            kind: "doc",
+            title: "Prontuário".into(),
+            json: "notas/n.json".into(),
+            text: None,
+            files: Vec::new(),
+            incomplete: false,
+            guarded,
+        };
+        let manifest = |guarded| Manifest {
+            format: EXPORT_FORMAT,
+            app: "teste",
+            exported_at: 0,
+            notes: vec![entry(guarded)],
+            left_out: 0,
+            unread: Vec::new(),
+        };
+        let out = tmp.path().join("baixados");
+        std::fs::create_dir(&out).unwrap();
+        let refused = b.write_manifest(&out, &manifest(true)).unwrap_err();
+        assert_eq!(refused.code, "sensitive_locked");
+        assert!(!out.join("manifesto.json").exists());
+        b.write_manifest(&out, &manifest(false)).unwrap();
+        let list = std::fs::read_to_string(out.join("manifesto.json")).unwrap();
+        assert!(!list.contains("guarded"));
+        b.sensitive_unlock(crate::backend::TEST_PW).unwrap();
+        b.write_manifest(&out, &manifest(true)).unwrap();
     }
 
     /// A failed export's folder goes with its notice last: when something
