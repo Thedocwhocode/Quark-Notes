@@ -31,5 +31,19 @@
   "link_help": "At least 12 characters. It can differ from the one on the other device.",
   "linking": "Fetching the vault…",
   "link": "Link this device",
-  "closed_idle": "The vault closed by itself after a while unused. Enter the password to go on."
+  "closed_idle": "The vault closed by itself after a while unused. Enter the password to go on.",
+  "deleted_title": "Account deleted",
+  "deleted_subtitle": "See what was deleted and keep the receipt.",
+  "deleted_server": "The sync server deleted the account. Notes: {{notes}}. Devices: {{devices}}. Invites: {{invites}}.",
+  "deleted_server_deleted_before": "The account had already been deleted on the sync server, by another device.",
+  "deleted_server_no_sync": "This vault never synced: the server kept nothing of it.",
+  "deleted_device": "This computer's vault was deleted, with its attachments, meetings and access diary.",
+  "deleted_left": "The vault was deleted, but its folder still has files Quark Notes does not know or could not delete: {{files}}. Delete them yourself if you like.",
+  "deleted_receipt": "Receipt saved to {{path}}.",
+  "deleted_receipt_unsaved": "The receipt was not saved. {{why}} Copy it below and keep it.",
+  "deleted_copy": "Copy the receipt",
+  "deleted_copied": "Copied",
+  "deleted_copy_failed": "Could not copy. Select the text above and copy it.",
+  "deleted_stays": "Still where they are: the edits you made in other people's notes, copies exported before, and a device of the account that was off, until it is deleted there.",
+  "deleted_continue": "Continue"
 }

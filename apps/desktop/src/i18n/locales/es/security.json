@@ -50,5 +50,15 @@
   "data_incomplete_other": "{{count}} notas pueden estar incompletas: parte de ellas aún no llegó a este dispositivo, y salieron con lo que hay aquí. manifesto.json dice cuáles; exporte de nuevo después de sincronizar.",
   "data_left_out_one": "Una nota sensible, o que guarda pasajes de una, quedó fuera.",
   "data_left_out_other": "{{count}} notas sensibles, o que guardan pasajes de una, quedaron fuera.",
-  "access_detail_everything": "exportar todo"
+  "access_detail_everything": "exportar todo",
+  "delete_title": "Eliminar la cuenta",
+  "delete_intro": "Elimina la cuenta en el servidor de sincronización (las notas, los dispositivos y las invitaciones que guarda) y la bóveda de este ordenador, con los adjuntos, las reuniones y el diario de acceso. No se puede deshacer: si quieres guardar una copia, usa \"Exportar todo\" antes. Al final se guarda un comprobante en Descargas.",
+  "delete_start": "Eliminar la cuenta…",
+  "delete_warning": "Esto lo elimina todo para siempre. Los demás dispositivos de la cuenta sabrán que se eliminó y dejarán de sincronizar; sus notas solo desaparecen cuando se eliminen allí también.",
+  "delete_word": "ELIMINAR",
+  "delete_word_label": "Escribe {{word}} para confirmar",
+  "delete_waiting": "Esperando a que el servidor confirme. Nada se elimina en este ordenador antes de eso.",
+  "delete_cancel": "Cancelar",
+  "delete_busy": "Eliminando…",
+  "delete_confirm": "Eliminar para siempre"
 }

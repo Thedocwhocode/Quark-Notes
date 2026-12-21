@@ -20,6 +20,7 @@ mod cover;
 mod dashboard;
 mod doc;
 mod edits;
+mod erase;
 mod error;
 mod fences;
 mod figure_search;
@@ -90,6 +91,7 @@ pub use dashboard::{
     MAX_BLOCK_ROWS, MAX_BLOCK_TITLE, MAX_DASHBOARD_BLOCKS, MAX_DASHBOARD_OPS, MAX_DASHBOARD_TITLE,
 };
 pub use doc::{NoteDoc, TextEdit};
+pub use erase::ErasedVault;
 pub use error::{CoreError, LeftNote, Result};
 pub use figure_search::{FIGURE_SCAN_PAGES, FIGURE_SIDE, MAX_FIGURE_PAGES, pdf_figure_pictures};
 pub use graph::{
@@ -159,9 +161,10 @@ pub use summary::{
     read_key,
 };
 pub use sync::{
-    ACCOUNT_CLOSED_TEXT, CarryLeft, Contact, DeviceView, IncomingHandover, IncomingShare, Member,
-    OLD_ACCOUNT_KEY_FOREIGN, OLD_ACCOUNT_LEFT_OPEN, OldAccountNotice, SyncChanges, SyncConfig,
-    SyncSession, check_server_url, parse_share_code, share_code,
+    ACCOUNT_CLOSED_TEXT, ACCOUNT_DELETED_TEXT, AccountDeleted, CarryLeft, Contact, DeletedOnServer,
+    DeviceView, IncomingHandover, IncomingShare, Member, OLD_ACCOUNT_KEY_FOREIGN,
+    OLD_ACCOUNT_LEFT_OPEN, OldAccountNotice, SyncChanges, SyncConfig, SyncSession,
+    check_server_url, parse_share_code, share_code,
 };
 pub use table::{
     ColumnType, MAX_CELL_TEXT, MAX_COLUMN_NAME, MAX_COLUMN_OPTIONS, MAX_TABLE_COLUMNS,

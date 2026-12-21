@@ -50,5 +50,15 @@
   "data_incomplete_other": "{{count}} notas podem estar incompletas: parte delas ainda não chegou a este aparelho, e elas saíram com o que há aqui. O manifesto.json diz quais; exporte de novo depois de sincronizar.",
   "data_left_out_one": "Uma nota sensível, ou que guarda trechos de uma, ficou de fora.",
   "data_left_out_other": "{{count}} notas sensíveis, ou que guardam trechos de uma, ficaram de fora.",
-  "access_detail_everything": "exportar tudo"
+  "access_detail_everything": "exportar tudo",
+  "delete_title": "Apagar a conta",
+  "delete_intro": "Apaga a conta no servidor de sincronização (as notas, os aparelhos e os convites que ele guarda) e o cofre deste computador, com os anexos, as reuniões e o diário de acesso. Não tem volta: se quiser guardar uma cópia, use \"Exportar tudo\" antes. Ao fim, um comprovante é salvo em Downloads.",
+  "delete_start": "Apagar a conta…",
+  "delete_warning": "Isto apaga tudo para sempre. Os outros aparelhos da conta ficam sabendo que ela foi apagada e não sincronizam mais; as notas deles só somem quando forem apagadas lá também.",
+  "delete_word": "APAGAR",
+  "delete_word_label": "Digite {{word}} para confirmar",
+  "delete_waiting": "Esperando o servidor confirmar. Nada é apagado neste computador antes disso.",
+  "delete_cancel": "Cancelar",
+  "delete_busy": "Apagando…",
+  "delete_confirm": "Apagar para sempre"
 }

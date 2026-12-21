@@ -31,5 +31,19 @@
   "link_help": "Al menos 12 caracteres. Puede ser distinta a la del otro dispositivo.",
   "linking": "Buscando la bóveda…",
   "link": "Vincular este dispositivo",
-  "closed_idle": "La bóveda se cerró sola tras un tiempo sin uso. Escribe la contraseña para continuar."
+  "closed_idle": "La bóveda se cerró sola tras un tiempo sin uso. Escribe la contraseña para continuar.",
+  "deleted_title": "Cuenta eliminada",
+  "deleted_subtitle": "Mira lo que se eliminó y guarda el comprobante.",
+  "deleted_server": "El servidor de sincronización eliminó la cuenta. Notas: {{notes}}. Dispositivos: {{devices}}. Invitaciones: {{invites}}.",
+  "deleted_server_deleted_before": "La cuenta ya se había eliminado en el servidor de sincronización, desde otro dispositivo.",
+  "deleted_server_no_sync": "Esta bóveda nunca se sincronizó: el servidor no guardaba nada de ella.",
+  "deleted_device": "La bóveda de este ordenador se eliminó, con los adjuntos, las reuniones y el diario de acceso.",
+  "deleted_left": "La bóveda se eliminó, pero en su carpeta quedaron archivos que Quark Notes no conoce o no pudo eliminar: {{files}}. Elimínalos tú si quieres.",
+  "deleted_receipt": "Comprobante guardado en {{path}}.",
+  "deleted_receipt_unsaved": "El comprobante no se guardó. {{why}} Cópialo abajo y guárdalo.",
+  "deleted_copy": "Copiar el comprobante",
+  "deleted_copied": "Copiado",
+  "deleted_copy_failed": "No se pudo copiar. Selecciona el texto de arriba y cópialo.",
+  "deleted_stays": "Siguen donde están: las ediciones que hiciste en notas de otras personas, las copias exportadas antes y un dispositivo de la cuenta que estaba apagado, hasta que se elimine allí.",
+  "deleted_continue": "Continuar"
 }

@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use qn_core::proto::Role;
 use qn_core::{
-    ACCOUNT_CLOSED_TEXT, Contact, OLD_ACCOUNT_KEY_FOREIGN, OLD_ACCOUNT_LEFT_OPEN, OldAccountNotice,
-    SyncChanges, Workspace, check_server_url,
+    ACCOUNT_CLOSED_TEXT, ACCOUNT_DELETED_TEXT, Contact, OLD_ACCOUNT_KEY_FOREIGN,
+    OLD_ACCOUNT_LEFT_OPEN, OldAccountNotice, SyncChanges, Workspace, check_server_url,
 };
 use qn_sync_client::{ClientError, Event, Host, Status, SyncClient, SyncHandle, fetch_header};
 use serde::Serialize;
@@ -30,6 +30,10 @@ pub struct SyncInfo {
     /// Another device changed the vault's keys and the server closed this
     /// device's account: it joins the new one with the new phrase.
     pub account_closed: bool,
+    /// The server said this vault's account is deleted (protocol 23), from
+    /// another device: nothing of it is left there, and this device's copy
+    /// is all there is (it can be deleted here too).
+    pub account_deleted: bool,
     /// This device moved to new keys but the old account stayed open on the
     /// server: `left_open` (the change was made before v0.9.54) or
     /// `key_foreign` (the server holds another ML-DSA key for it). Shown
@@ -92,8 +96,16 @@ struct BaseInfo {
     share_code: String,
     fingerprint: String,
     account_closed: bool,
+    /// Said by the server this session, never kept in the vault: the next
+    /// login hears it again.
+    account_deleted: bool,
     old_account_notice: Option<OldAccountNotice>,
 }
+
+/// The answer to a request to delete the account (see
+/// `account_delete.rs`): what the server deleted (`None` when it only said
+/// the account was deleted before), or why it refused, in plain words.
+pub(crate) type DeletionAnswer = Result<Option<qn_core::DeletedOnServer>, String>;
 
 /// The client and the last status it reported.
 pub(crate) struct SyncState {
@@ -104,6 +116,9 @@ pub(crate) struct SyncState {
     status: Status,
     base: Option<BaseInfo>,
     notifier: Option<Notifier>,
+    /// Who waits for the server's answer to a request to delete the
+    /// account, if one went out.
+    pub(crate) deletion: Option<tokio::sync::oneshot::Sender<DeletionAnswer>>,
     /// How many times the client was told of a local change, client or not:
     /// lets tests check that a change reaches sync, even a failed one.
     #[cfg(test)]
@@ -118,6 +133,7 @@ impl Default for SyncState {
             status: Status::Stopped,
             base: None,
             notifier: None,
+            deletion: None,
             #[cfg(test)]
             pokes: 0,
         }
@@ -132,6 +148,8 @@ fn build_info(base: &BaseInfo, status: &Status) -> SyncInfo {
     // status says it first, before the window asks the vault again.
     let account_closed = base.account_closed
         || matches!(status, Status::Offline { error, .. } if error.contains(ACCOUNT_CLOSED_TEXT));
+    let account_deleted = base.account_deleted
+        || matches!(status, Status::Offline { error, .. } if error.contains(ACCOUNT_DELETED_TEXT));
     let (state, error, retry) = match (status, enabled) {
         (_, false) => ("off", None, None),
         (Status::Connecting, _) => ("connecting", None, None),
@@ -153,6 +171,7 @@ fn build_info(base: &BaseInfo, status: &Status) -> SyncInfo {
         share_code: base.share_code.clone(),
         fingerprint: base.fingerprint.clone(),
         account_closed: enabled && account_closed,
+        account_deleted: enabled && account_deleted,
         old_account_notice: base.old_account_notice.map(|n| match n {
             OldAccountNotice::LeftOpen => "left_open",
             OldAccountNotice::KeyForeign => "key_foreign",
@@ -253,19 +272,38 @@ impl Host for ClientHost {
                 }
             }
             Event::Changes(c) => {
-                // The vault just recorded that this account was closed: the
-                // cached screen info says so from now on, since the status
-                // that follows only says the connection dropped.
-                let info = if c.account_closed {
+                // The vault just recorded that this account was closed, or
+                // the server said it is deleted: the cached screen info says
+                // so from now on, since the status that follows only says
+                // the connection dropped. An answer to this device's own
+                // request to delete the account goes to whoever waits for
+                // it, not to the screen.
+                let answer = match (&c.account_deleted, &c.account_delete_refused) {
+                    (Some(d), _) => Some(Ok(d.deleted)),
+                    (None, Some(why)) => Some(Err(why.clone())),
+                    (None, None) => None,
+                };
+                let info = if c.account_closed || answer.is_some() {
                     let mut st = b.sync_state();
                     if st.generation != self.generation {
                         return;
                     }
+                    let waiter = answer.and_then(|a| st.deletion.take().map(|w| (w, a)));
+                    let asked = waiter.is_some();
+                    if let Some((w, a)) = waiter {
+                        let _ = w.send(a);
+                    }
                     let status = st.status.clone();
-                    st.base.as_mut().map(|base| {
-                        base.account_closed = true;
-                        build_info(base, &status)
-                    })
+                    let deleted = c.account_deleted.is_some() && !asked;
+                    if c.account_closed || deleted {
+                        st.base.as_mut().map(|base| {
+                            base.account_closed |= c.account_closed;
+                            base.account_deleted |= deleted;
+                            build_info(base, &status)
+                        })
+                    } else {
+                        None
+                    }
                 } else {
                     None
                 };
@@ -273,7 +311,7 @@ impl Host for ClientHost {
                     if let Some(info) = info {
                         b.notify(UiEvent::Status(info));
                     }
-                    b.notify(UiEvent::Changes(c));
+                    b.notify(UiEvent::Changes(*c));
                 }
             }
         }
@@ -332,6 +370,7 @@ impl Backend {
                 share_code: ws.my_share_code(),
                 fingerprint: ws.my_fingerprint(),
                 account_closed: ws.account_closed_here()?,
+                account_deleted: false,
                 old_account_notice: ws.old_account_notice()?,
             })
         })?;
@@ -341,12 +380,15 @@ impl Backend {
         // read, and a closed account never opens again. The flag stays for
         // the same identity; joining the new keys makes a new identity
         // (another fingerprint), which starts from the vault's own answer.
-        if st
+        // The same for a deletion the server told this session about, which
+        // the vault never keeps.
+        if let Some(old) = st
             .base
             .as_ref()
-            .is_some_and(|old| old.account_closed && old.fingerprint == base.fingerprint)
+            .filter(|old| old.fingerprint == base.fingerprint)
         {
-            base.account_closed = true;
+            base.account_closed |= old.account_closed;
+            base.account_deleted |= old.account_deleted;
         }
         // Likewise a notice the client recorded in between; dismissing it
         // clears the cache first (`dismiss_old_account_notice`).

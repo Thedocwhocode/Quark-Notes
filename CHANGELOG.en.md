@@ -11,6 +11,15 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.10.28: delete the account in the app
+
+- **Delete the account, in the app.** In "Security", the "Delete the account" part deletes the account on the Sync server and this computer's vault, with its notes, attachments, meetings and access diary. Since it is for good, the app asks three things: opening the part (which reminds you to use "Export everything" first), the vault password and the word DELETE typed by hand.
+- **Nothing goes before the server confirms.** This computer erases the vault only after the server answers that the account is gone. A wrong password, no connection, a refusal or no answer within a minute leave everything as it was, and the app says why.
+- **You keep a receipt.** At the end, the app saves `comprovante-exclusao-quark-notes.json` in Downloads, with the date and time (UTC), the account id, the server, how much the server deleted and what left this computer, and shows the same text to copy when there is no Downloads folder.
+- **The other devices are told.** A device of the account that was connected shows "Account deleted" in Sync, offers no new words, and explains that its notes are still there until deleted the same way in "Security" (there, without asking the server again).
+
+Unchanged: edits made in other people's notes, copies exported before, and a device of the account that was off, until it is deleted there. Files in the vault folder the app does not know are left alone, and the screen lists them.
+
 ### v0.10.27: the server deletes a whole account
 
 - **The Sync server can delete a whole account.** When the account itself asks, signed with both of its keys, the server deletes its notes, devices, identity, key card, stored usage, inbox and the invites it sent that were still waiting, and answers with how much it deleted. The account's other devices are told it is over and cannot make it again. The button to ask for this in the app comes in the next version.

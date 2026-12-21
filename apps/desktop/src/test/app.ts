@@ -19,5 +19,6 @@ export const off: SyncInfo = {
   share_code: "qn1:abc",
   fingerprint: "AB12 CD34",
   account_closed: false,
+  account_deleted: false,
   old_account_notice: null,
 };

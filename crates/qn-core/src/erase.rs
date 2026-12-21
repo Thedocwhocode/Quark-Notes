@@ -1,0 +1,206 @@
+//! Erasing a vault from this device for good (phase 20, deliverable 8d2b).
+//!
+//! The vault's notes, attachments, access diary, meetings and settings all
+//! live inside its encrypted database (`notes.db`), whose key is sealed in
+//! the header (`vault.json`) under the password. Erasing removes both, the
+//! scratch disk (`rascunho`) and what a change of keys may have left beside
+//! them, and the folder itself once nothing else is in it. A file the vault
+//! does not know is never touched: the folder may be one the person chose
+//! (`QUARK_NOTES_DIR`), with other things in it.
+//!
+//! The header is overwritten with zeros before it goes: without it the
+//! database is unreadable even to someone who has the password, whatever
+//! copies of its blocks the disk still keeps. A solid-state disk may still
+//! keep an old copy of the header itself, so this is the best a program
+//! can do, not a promise about the hardware.
+//!
+//! > Analogy: shredding the safe's combination card before throwing the
+//! > safe away: the safe may sit in a scrapyard for years, but nobody opens
+//! > it again.
+
+use std::io::Write as _;
+use std::path::Path;
+
+use serde::Serialize;
+
+use crate::Workspace;
+use crate::rotation::{DB_NEXT, HEADER_NEXT};
+use crate::workspace::{DB_FILE, HEADER_FILE, SCRATCH_DIR};
+
+/// The files a vault keeps its key in: wiped before they are removed.
+const KEY_FILES: [&str; 2] = [HEADER_FILE, HEADER_NEXT];
+
+/// The database files (with SQLite's journal beside each), removed.
+const DB_FILES: [&str; 8] = [
+    DB_FILE,
+    "notes.db-wal",
+    "notes.db-shm",
+    "notes.db-journal",
+    DB_NEXT,
+    "notes.db.next-wal",
+    "notes.db.next-shm",
+    "notes.db.next-journal",
+];
+
+/// What [`Workspace::erase_vault`] did.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct ErasedVault {
+    /// The vault's files and folders that were removed, by name.
+    pub removed: Vec<String>,
+    /// What is still in the folder: files the vault does not know, and its
+    /// own files that could not be removed (with why). Empty when the
+    /// folder itself is gone.
+    pub left: Vec<String>,
+    /// Whether the folder itself was removed (nothing else was in it).
+    pub folder_removed: bool,
+}
+
+impl Workspace {
+    /// Erases the vault in `dir` for good: its key files (overwritten with
+    /// zeros first), its database, its scratch disk, the files `also`
+    /// names (the app's own files kept beside the vault), and then the
+    /// folder, if nothing else is in it. The vault must be closed. A file
+    /// that cannot be removed is reported in [`ErasedVault::left`]; the
+    /// rest still goes.
+    pub fn erase_vault(dir: &Path, also: &[&str]) -> ErasedVault {
+        let mut out = ErasedVault::default();
+        for name in KEY_FILES {
+            gone(&mut out, name, wipe_and_remove(&dir.join(name)));
+        }
+        for name in DB_FILES.iter().chain(also) {
+            gone(&mut out, name, remove_file(&dir.join(name)));
+        }
+        // `remove_dir_all` removes a link inside without following it.
+        let scratch = dir.join(SCRATCH_DIR);
+        if scratch.symlink_metadata().is_ok() {
+            let removed = if scratch.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+                std::fs::remove_dir_all(&scratch)
+            } else {
+                std::fs::remove_file(&scratch)
+            };
+            gone(&mut out, SCRATCH_DIR, removed.map(|()| true));
+        }
+        match std::fs::read_dir(dir) {
+            Ok(entries) => {
+                for e in entries.flatten() {
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    if !out.left.iter().any(|l| l.starts_with(&name)) {
+                        out.left.push(name);
+                    }
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return out,
+            Err(e) => out.left.push(format!("{} ({e})", dir.display())),
+        }
+        out.left.sort();
+        if out.left.is_empty() {
+            out.folder_removed = std::fs::remove_dir(dir).is_ok();
+        }
+        out
+    }
+}
+
+/// Records what happened to `name`: removed (`Ok(true)`), not there
+/// (`Ok(false)`), or kept by an error, said in [`ErasedVault::left`].
+fn gone(out: &mut ErasedVault, name: &str, result: std::io::Result<bool>) {
+    match result {
+        Ok(true) => out.removed.push(name.to_owned()),
+        Ok(false) => {}
+        Err(e) => out.left.push(format!("{name} ({e})")),
+    }
+}
+
+/// Removes the file at `path`; `Ok(false)` when there was none. A link is
+/// removed, never followed.
+fn remove_file(path: &Path) -> std::io::Result<bool> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// Overwrites the regular file at `path` with zeros, makes sure the disk
+/// has them, then removes it. A link is removed without writing through it.
+fn wipe_and_remove(path: &Path) -> std::io::Result<bool> {
+    let meta = match path.symlink_metadata() {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    if meta.is_file() {
+        let mut f = std::fs::OpenOptions::new().write(true).open(path)?;
+        let zeros = vec![0u8; usize::try_from(meta.len()).unwrap_or(0)];
+        f.write_all(&zeros)?;
+        f.sync_all()?;
+    }
+    remove_file(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::KdfParams;
+
+    const PASSWORD: &str = "correct horse battery staple 1";
+
+    /// A vault with a note, closed, in its own folder inside a temporary one.
+    fn closed_vault(root: &tempfile::TempDir) -> std::path::PathBuf {
+        let dir = root.path().join("vault");
+        let (mut ws, _) = Workspace::create(&dir, PASSWORD, KdfParams::insecure_fast()).unwrap();
+        ws.create_note(None, qn_store::NoteKind::Doc).unwrap();
+        drop(ws);
+        dir
+    }
+
+    #[test]
+    fn erasing_removes_the_vault_and_its_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = closed_vault(&root);
+        std::fs::write(dir.join("idioma.json"), b"{}").unwrap();
+        std::fs::write(dir.join(HEADER_NEXT), b"next").unwrap();
+        assert!(Workspace::exists(&dir));
+        let out = Workspace::erase_vault(&dir, &["idioma.json"]);
+        assert!(out.left.is_empty(), "{out:?}");
+        assert!(out.folder_removed);
+        for name in [HEADER_FILE, HEADER_NEXT, DB_FILE, "idioma.json"] {
+            assert!(out.removed.iter().any(|r| r == name), "{name}: {out:?}");
+        }
+        assert!(!dir.exists());
+        assert!(!Workspace::exists(&dir));
+        assert!(Workspace::unlock(&dir, PASSWORD).is_err());
+        // Nothing there: erasing again does nothing and says so.
+        assert_eq!(Workspace::erase_vault(&dir, &[]), ErasedVault::default());
+    }
+
+    #[test]
+    fn what_the_vault_does_not_know_stays() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = closed_vault(&root);
+        std::fs::write(dir.join("minhas-coisas.txt"), b"mine").unwrap();
+        let out = Workspace::erase_vault(&dir, &[]);
+        assert_eq!(out.left, vec!["minhas-coisas.txt".to_owned()]);
+        assert!(!out.folder_removed);
+        assert_eq!(
+            std::fs::read(dir.join("minhas-coisas.txt")).unwrap(),
+            b"mine"
+        );
+        assert!(!Workspace::exists(&dir));
+        assert!(!dir.join(DB_FILE).exists());
+        assert!(!dir.join(SCRATCH_DIR).exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_place_of_the_header_is_removed_not_written_through() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = closed_vault(&root);
+        let outside = root.path().join("outside.json");
+        std::fs::write(&outside, b"keep me").unwrap();
+        std::fs::remove_file(dir.join(HEADER_FILE)).unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join(HEADER_FILE)).unwrap();
+        let out = Workspace::erase_vault(&dir, &[]);
+        assert!(out.removed.iter().any(|r| r == HEADER_FILE), "{out:?}");
+        assert_eq!(std::fs::read(&outside).unwrap(), b"keep me");
+    }
+}

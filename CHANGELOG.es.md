@@ -11,6 +11,15 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.10.28: eliminar la cuenta en la app
+
+- **Eliminar la cuenta, en la app.** En "Seguridad", la parte "Eliminar la cuenta" elimina la cuenta en el servidor de Sync y la bóveda de este ordenador, con sus notas, adjuntos, reuniones y diario de acceso. Como es para siempre, la app pide tres cosas: abrir la parte (que recuerda usar "Exportar todo" antes), la contraseña de la bóveda y la palabra ELIMINAR escrita a mano.
+- **Nada desaparece antes de que el servidor confirme.** Este ordenador elimina la bóveda solo después de que el servidor responde que la cuenta ya no existe. Una contraseña incorrecta, la falta de conexión, un rechazo o ninguna respuesta en un minuto lo dejan todo como estaba, y la app dice por qué.
+- **Te quedas con un comprobante.** Al final, la app guarda `comprovante-exclusao-quark-notes.json` en Descargas, con la fecha y la hora (UTC), el id de la cuenta, el servidor, cuánto eliminó el servidor y lo que salió de este ordenador, y muestra el mismo texto para copiar si no hay carpeta Descargas.
+- **Los demás dispositivos se enteran.** Un dispositivo de la cuenta que estaba conectado muestra "Cuenta eliminada" en Sync, no ofrece palabras nuevas y explica que sus notas siguen allí hasta eliminarlas por el mismo camino en "Seguridad" (allí, sin preguntar de nuevo al servidor).
+
+Sin cambios: las ediciones hechas en notas de otras personas, las copias exportadas antes y un dispositivo de la cuenta que estaba apagado, hasta que se elimine allí. Los archivos de la carpeta de la bóveda que la app no conoce no se tocan, y la pantalla los lista.
+
 ### v0.10.27: el servidor borra una cuenta entera
 
 - **El servidor del Sync puede borrar una cuenta entera.** Cuando la propia cuenta lo pide, firmado con sus dos claves, el servidor borra sus notas, sus dispositivos, su identidad, su tarjeta de claves, el uso guardado, su bandeja de entrada y las invitaciones que envió y todavía esperaban, y responde cuánto borró. Los otros dispositivos de la cuenta oyen que terminó y no pueden crearla de nuevo. El botón para pedirlo en la app llega en la próxima versión.

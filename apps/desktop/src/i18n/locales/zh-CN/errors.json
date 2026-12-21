@@ -231,5 +231,9 @@
   "tasks_note_sensitive": "这篇笔记是敏感笔记，它的复选框不会变成任务：任务规划器不需要密码就会显示任务标题，在这里和您的其他设备上都是如此。您可以用自己的话添加任务。",
   "sensitive_needs_local": "这篇笔记是敏感笔记，只交给本机的模型，绝不发往云端：{{cause}}",
   "sensitive_grobid_remote": "这篇笔记是敏感笔记，它的 PDF 只交给本机的 GROBID 服务器，绝不发往 {{server}}。什么都没有发送。",
-  "sensitive_marked_meanwhile": "这篇笔记在任务进行中被标为敏感，因此其余内容没有发送到云端。请重试：现在它只交给本机的模型。"
+  "sensitive_marked_meanwhile": "这篇笔记在任务进行中被标为敏感，因此其余内容没有发送到云端。请重试：现在它只交给本机的模型。",
+  "account_delete_offline": "要删除账户，应用必须连接到同步服务器。未删除任何内容；请在联网后重试。",
+  "account_delete_refused": "服务器拒绝删除账户：{{detail}} 这台电脑上未删除任何内容。",
+  "account_delete_no_answer": "服务器未及时回应。这台电脑上未删除任何内容；请重试：如果账户已被删除，应用会得知。",
+  "account_delete_busy": "已有一个删除账户的请求正在等待服务器回应。"
 }

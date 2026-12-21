@@ -1,0 +1,227 @@
+//! "Apagar a conta" (phase 20, deliverable 8d2b): the account and what the
+//! sync server keeps of it deleted, then this device's vault erased, with
+//! a receipt left in Downloads.
+//!
+//! The order matters. The password is asked again first, and nothing is
+//! touched until it is right. The server goes next (when the vault syncs):
+//! the vault here is erased only once the server says the account is gone,
+//! so a refusal, a lost connection or no answer leaves everything as it
+//! was, and the person can try again. Then the vault closes and its files
+//! are erased ([`Workspace::erase_vault`]): its notes, attachments,
+//! meetings and access diary all live inside it. Last, the receipt says
+//! what was deleted, where and when, and what stays (the edits made in
+//! other people's notes, copies the person exported, other devices that
+//! were offline). When it cannot be saved, the window shows it to copy.
+//!
+//! > Analogy: closing a bank account. You sign at the counter, the bank
+//! > confirms, you shred the cards at home, and you keep the letter that
+//! > says when and what was closed.
+
+use std::path::Path;
+use std::time::Duration;
+
+use qn_core::{CoreError, DeletedOnServer, ErasedVault, Workspace};
+use serde::Serialize;
+
+use crate::backend::{Backend, CmdResult, save_export, user_error};
+use crate::msg::Msg;
+use crate::sync::client_error;
+
+/// How long the server's answer is waited for before the deletion counts as
+/// unanswered (nothing here is erased then).
+const ANSWER_WAIT: Duration = Duration::from_secs(60);
+/// The receipt's format, named in it.
+const RECEIPT_FORMAT: &str = "quark-notes/comprovante-exclusao/v1";
+/// The receipt's file name in Downloads (with " (2)" and so on when taken).
+const RECEIPT_FILE: &str = "comprovante-exclusao-quark-notes.json";
+
+/// What happened to the account on the sync server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case", tag = "state")]
+pub enum OnServer {
+    /// The vault never synced: the server keeps nothing of it.
+    NoSync,
+    /// Deleted now, with what the server counted.
+    Deleted(DeletedOnServer),
+    /// The server said the account was already deleted (from another
+    /// device, or by an earlier try whose answer was lost).
+    DeletedBefore,
+}
+
+/// What "Apagar a conta" did, for the window.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountDeleteReport {
+    /// What happened on the sync server.
+    pub on_server: OnServer,
+    /// What was erased from this device, and what is still in the folder.
+    pub erased: ErasedVault,
+    /// Where the receipt was saved, or `None` when it could not be.
+    pub receipt: Option<String>,
+    /// Why the receipt could not be saved.
+    pub receipt_error: Option<Msg>,
+    /// The receipt itself, to show and copy.
+    pub receipt_text: String,
+}
+
+/// The receipt, as saved (JSON). Keys in English, like the export's list.
+#[derive(Serialize)]
+struct Receipt<'a> {
+    format: &'static str,
+    app: &'static str,
+    /// When the vault was erased, in milliseconds since 1970 (UTC).
+    deleted_at: i64,
+    /// The same moment, readable.
+    deleted_at_utc: String,
+    /// The account's id, as the server's log names it.
+    account: &'a str,
+    /// The sync server, if the vault synced.
+    server: Option<&'a str>,
+    on_server: OnServer,
+    on_this_device: &'a ErasedVault,
+    /// What a deletion does not reach.
+    stays: [&'static str; 3],
+}
+
+/// What a deletion does not reach, said in every receipt.
+const STAYS: [&str; 3] = [
+    "edits made in other people's shared notes stay in those notes",
+    "copies exported before (for example with \"Exportar tudo\") stay where they were saved",
+    "another device of this account that was offline keeps its own copy until it is deleted there",
+];
+
+impl Backend {
+    /// Deletes the account (protocol 23) and erases this device's vault,
+    /// once `password` is the vault's; `downloads` is where the receipt
+    /// goes. See the module's notes for the order of the steps.
+    pub async fn delete_account(
+        self: &std::sync::Arc<Self>,
+        password: &str,
+        downloads: Option<&Path>,
+    ) -> CmdResult<AccountDeleteReport> {
+        // The slow key derivation runs with the vault let go, as opening
+        // the sensitive notes does; a wrong password counts toward the
+        // wait between tries.
+        let ask = self.with(|ws| Ok(ws.password_ask()))?;
+        let given = zeroize::Zeroizing::new(password.to_owned());
+        let ask = tokio::task::spawn_blocking(move || ask.confirm(&given).map(|()| ask))
+            .await
+            .map_err(Msg::internal)?
+            .map_err(user_error)?;
+        let (account, server) = self.with(|ws| {
+            if !ask.is_for(ws) {
+                return Err(CoreError::StaleVault);
+            }
+            Ok((ws.account().to_hex(), ws.sync_config()?.map(|c| c.server)))
+        })?;
+        let on_server = match server {
+            None => OnServer::NoSync,
+            Some(_) => self.delete_on_server().await?,
+        };
+        // Gone on the server (or never there): the vault closes, which
+        // stops sync, and its files go. Closing waits for a meeting to
+        // stop, so both run on the blocking pool.
+        let me = std::sync::Arc::clone(self);
+        let erased = tokio::task::spawn_blocking(move || {
+            me.lock();
+            let erased =
+                Workspace::erase_vault(me.dir(), &[crate::locale::FILE, crate::locale::SIDE]);
+            // The closed vault's reminders and Pomodoro end are not told.
+            me.notices_erased();
+            erased
+        })
+        .await
+        .map_err(Msg::internal)?;
+        let now = qn_core::now_ms();
+        let receipt = Receipt {
+            format: RECEIPT_FORMAT,
+            app: env!("CARGO_PKG_VERSION"),
+            deleted_at: now,
+            deleted_at_utc: utc_text(now),
+            account: &account,
+            server: server.as_deref(),
+            on_server,
+            on_this_device: &erased,
+            stays: STAYS,
+        };
+        let receipt_text = serde_json::to_string_pretty(&receipt).map_err(Msg::internal)?;
+        let (receipt, receipt_error) = match downloads {
+            None => (None, Some(Msg::new("export_no_folder"))),
+            Some(dir) => match save_export(dir, RECEIPT_FILE, &receipt_text) {
+                Ok(path) => (Some(path.display().to_string()), None),
+                Err(e) => (None, Some(e)),
+            },
+        };
+        Ok(AccountDeleteReport {
+            on_server,
+            erased,
+            receipt,
+            receipt_error,
+            receipt_text,
+        })
+    }
+
+    /// Asks the server to delete the account and waits for its answer:
+    /// already deleted when it said so before; refused, unanswered or
+    /// without a connection, an error, and nothing deleted here.
+    async fn delete_on_server(&self) -> CmdResult<OnServer> {
+        let info = self.sync_info()?;
+        if info.account_deleted {
+            return Ok(OnServer::DeletedBefore);
+        }
+        let handle = match (info.state, self.sync_handle()) {
+            ("online", Some(h)) => h,
+            _ => return Err(Msg::new("account_delete_offline")),
+        };
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        {
+            // One request at a time: a second press while the first waits
+            // would take its answer.
+            let mut st = self.sync_state();
+            if st.deletion.is_some() {
+                return Err(Msg::new("account_delete_busy"));
+            }
+            st.deletion = Some(tx);
+        }
+        if let Err(e) = handle.delete_account().await {
+            self.sync_state().deletion = None;
+            return Err(client_error(e));
+        }
+        match tokio::time::timeout(ANSWER_WAIT, rx).await {
+            Ok(Ok(Ok(Some(deleted)))) => Ok(OnServer::Deleted(deleted)),
+            Ok(Ok(Ok(None))) => Ok(OnServer::DeletedBefore),
+            Ok(Ok(Err(why))) => Err(Msg::new("account_delete_refused").with("detail", why)),
+            // No answer in time, or the client stopped: the server may or
+            // may not have deleted it; the next try finds out (it says so
+            // at login).
+            Ok(Err(_)) | Err(_) => {
+                self.sync_state().deletion = None;
+                Err(Msg::new("account_delete_no_answer"))
+            }
+        }
+    }
+}
+
+/// `ms` (since 1970, UTC) as `YYYY-MM-DD HH:MM:SS UTC`.
+fn utc_text(ms: i64) -> String {
+    let (y, m, d) = qn_core::planner::Date::local(ms, 0).ymd();
+    let secs = ms.div_euclid(1000).rem_euclid(24 * 60 * 60);
+    format!(
+        "{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02} UTC",
+        secs / 3600,
+        secs / 60 % 60,
+        secs % 60
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_receipt_reads_its_moment_in_utc() {
+        assert_eq!(utc_text(0), "1970-01-01 00:00:00 UTC");
+        // 2026-12-21 04:33:05.250 UTC.
+        assert_eq!(utc_text(1_797_827_585_250), "2026-12-21 04:33:05 UTC");
+    }
+}

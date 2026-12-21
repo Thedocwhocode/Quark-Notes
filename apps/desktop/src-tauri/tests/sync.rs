@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use qn_core::KdfParams;
 use qn_engine_client::EngineClient;
 use qn_sync_server::{MemRepo, app};
-use quark_notes_desktop::backend::{Backend, engine_path};
+use quark_notes_desktop::backend::{Backend, Words, engine_path};
 use quark_notes_desktop::sync::{IncomingShareDto, UiEvent};
 
 const WAIT: Duration = Duration::from_secs(15);
@@ -122,6 +122,31 @@ async fn both_online(a: &Pc, b: &Pc) {
     .await;
 }
 
+/// A fresh server and a computer whose new vault has one note holding
+/// `text`, sync still off. Gives the server, the words, the computer and
+/// the note.
+async fn vault_with_note(text: &str) -> (String, Words, Pc, qn_core::NoteSummary) {
+    let url = serve().await;
+    let a = pc();
+    let words = a.b.create("pão de queijo às três da tarde").unwrap();
+    let n = a.b.create_note(None, "doc").unwrap();
+    a.b.set_note_text(&n.id, text).unwrap();
+    (url, words, a, n)
+}
+
+/// One vault on two computers on one fresh server: A makes it with a note
+/// holding `text` and turns sync on, B links with its 24 words and waits
+/// for the note. Gives the server, the words, both computers and the note.
+async fn one_vault_on_two(text: &str) -> (String, Words, Pc, Pc, qn_core::NoteSummary) {
+    let (url, words, a, n) = vault_with_note(text).await;
+    a.b.sync_enable(&url).unwrap();
+    until("A online", || a.state() == "online").await;
+    let b = pc();
+    link_when_up(&b, &url, &words.join(" ")).await;
+    until("the note on B", || b.b.read_note(&n.id).is_ok()).await;
+    (url, words, a, b, n)
+}
+
 /// Links `p` with `words`. The header for linking goes up once the other
 /// computer's manifest is all on the server, a moment after a note made
 /// just before; the error asks to try again, as a person would.
@@ -164,11 +189,7 @@ async fn sync_starts_off_and_sharing_needs_it() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_second_computer_links_and_follows_edits() {
-    let url = serve().await;
-    let a = pc();
-    let words = a.b.create("pão de queijo às três da tarde").unwrap();
-    let n = a.b.create_note(None, "doc").unwrap();
-    a.b.set_note_text(&n.id, "# Olá\n\nescrito no A").unwrap();
+    let (url, words, a, n) = vault_with_note("# Olá\n\nescrito no A").await;
 
     let info = a.b.sync_enable(&url).unwrap();
     assert!(info.enabled);
@@ -455,16 +476,7 @@ async fn a_reader_sees_but_cannot_edit_and_contacts_can_be_verified() {
 /// had written meanwhile.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_change_of_keys_on_one_computer_and_the_other_joining() {
-    let url = serve().await;
-    let a = pc();
-    let words = a.b.create("pão de queijo às três da tarde").unwrap();
-    let n = a.b.create_note(None, "doc").unwrap();
-    a.b.set_note_text(&n.id, "# Antes").unwrap();
-    a.b.sync_enable(&url).unwrap();
-    until("A online", || a.state() == "online").await;
-    let b = pc();
-    link_when_up(&b, &url, &words.join(" ")).await;
-    until("the note on B", || b.b.read_note(&n.id).is_ok()).await;
+    let (url, words, a, b, n) = one_vault_on_two("# Antes").await;
     // B stops hearing the server while A changes the keys.
     b.b.sync_disable().unwrap();
     b.b.set_note_text(&n.id, "# Antes\nescrito em B").unwrap();
@@ -530,4 +542,136 @@ async fn a_change_of_keys_on_one_computer_and_the_other_joining() {
     })
     .await;
     assert!(a.b.incoming_handovers().unwrap().is_empty());
+}
+
+/// "Apagar a conta" (phase 20, 8d2b) with sync on: a wrong password
+/// deletes nothing; the right one deletes the account on the server,
+/// erases this computer's vault and leaves a receipt; the account's other
+/// computer hears the account is gone and erases its own vault without
+/// asking the server again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleting_the_account_erases_this_computer_and_tells_the_other() {
+    use quark_notes_desktop::account_delete::OnServer;
+    let (url, _, a, b, n) = one_vault_on_two("# Diário\n\nanotado no A").await;
+    until("B online", || b.state() == "online").await;
+    until("the note on B", || b.has(&n.id, "anotado no A")).await;
+    let account = a.b.fingerprint().unwrap();
+    let downloads = tempfile::tempdir().unwrap();
+
+    // A wrong password: nothing goes, on the server or here.
+    let err =
+        a.b.delete_account("senha errada", Some(downloads.path()))
+            .await
+            .unwrap_err();
+    assert_eq!(err.code, "wrong_password", "{err}");
+    assert_eq!(a.b.status(), "unlocked");
+    assert!(a.has(&n.id, "anotado no A"));
+    assert!(!b.b.sync_info().unwrap().account_deleted);
+    assert_eq!(std::fs::read_dir(downloads.path()).unwrap().count(), 0);
+
+    let report =
+        a.b.delete_account("pão de queijo às três da tarde", Some(downloads.path()))
+            .await
+            .unwrap();
+    let OnServer::Deleted(counts) = report.on_server else {
+        panic!("the server did not delete it now: {report:?}");
+    };
+    assert!(counts.notes >= 1, "{counts:?}");
+    assert_eq!(counts.devices, 2, "{counts:?}");
+    // This computer's vault is gone, folder and all.
+    assert!(report.erased.folder_removed, "{report:?}");
+    assert!(!a.b.dir().exists());
+    assert_eq!(a.b.status(), "none");
+    // The receipt is in Downloads and says what was deleted.
+    let saved = report.receipt.clone().expect("receipt saved");
+    assert!(saved.starts_with(&downloads.path().display().to_string()));
+    let text = std::fs::read_to_string(&saved).unwrap();
+    assert_eq!(text, report.receipt_text);
+    let receipt: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(receipt["format"], "quark-notes/comprovante-exclusao/v1");
+    assert_eq!(receipt["server"], url.as_str());
+    assert_eq!(receipt["on_server"]["state"], "deleted");
+    assert_eq!(receipt["on_server"]["devices"], 2);
+    assert_eq!(receipt["on_this_device"]["folder_removed"], true);
+    assert_eq!(receipt["stays"].as_array().unwrap().len(), 3);
+    let id = receipt["account"].as_str().unwrap();
+    assert_eq!(id.len(), 32, "{id}");
+    // The receipt names the account, not the fingerprint people compare.
+    assert_ne!(id, account);
+
+    // B hears that the account is gone; deleting there asks no server.
+    until("B told", || {
+        b.b.sync_info().map(|i| i.account_deleted).unwrap_or(false)
+    })
+    .await;
+    assert!(
+        b.events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| matches!(e, UiEvent::Status(i) if i.account_deleted))
+    );
+    let other =
+        b.b.delete_account("cavalo correto bateria grampo", None)
+            .await
+            .unwrap();
+    assert_eq!(other.on_server, OnServer::DeletedBefore);
+    assert!(other.receipt.is_none());
+    assert_eq!(
+        other.receipt_error.as_ref().map(|m| m.code),
+        Some("export_no_folder")
+    );
+    assert!(other.receipt_text.contains("deleted_before"));
+    assert!(!b.b.dir().exists());
+}
+
+/// A vault that never synced: deleting erases only this computer's vault,
+/// and the receipt says the server keeps nothing of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleting_a_vault_that_never_synced_stays_on_this_computer() {
+    use quark_notes_desktop::account_delete::OnServer;
+    let a = pc();
+    a.b.create("pão de queijo às três da tarde").unwrap();
+    a.b.create_note(None, "doc").unwrap();
+    // The app's language sits beside the vault, and goes with it.
+    std::fs::write(a.b.dir().join("idioma.json"), "\"pt-BR\"").unwrap();
+    std::fs::write(a.b.dir().join("idioma.json.novo"), "\"en\"").unwrap();
+    let downloads = tempfile::tempdir().unwrap();
+    let report =
+        a.b.delete_account("pão de queijo às três da tarde", Some(downloads.path()))
+            .await
+            .unwrap();
+    assert_eq!(report.on_server, OnServer::NoSync);
+    assert!(
+        report.erased.removed.iter().any(|f| f == "idioma.json"),
+        "{report:?}"
+    );
+    assert!(report.erased.left.is_empty(), "{report:?}");
+    assert!(!a.b.dir().exists());
+    let receipt: serde_json::Value = serde_json::from_str(&report.receipt_text).unwrap();
+    assert_eq!(receipt["on_server"]["state"], "no_sync");
+    assert!(receipt["server"].is_null());
+    assert!(report.receipt.is_some());
+}
+
+/// With sync on but no server to answer, nothing is deleted: the vault
+/// stays, so the person can try again once online.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleting_without_the_server_deletes_nothing() {
+    let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("ws://{}/v1/sync", gone.local_addr().unwrap());
+    drop(gone);
+    let a = pc();
+    a.b.create("pão de queijo às três da tarde").unwrap();
+    let n = a.b.create_note(None, "doc").unwrap();
+    a.b.sync_enable(&url).unwrap();
+    let downloads = tempfile::tempdir().unwrap();
+    let err =
+        a.b.delete_account("pão de queijo às três da tarde", Some(downloads.path()))
+            .await
+            .unwrap_err();
+    assert_eq!(err.code, "account_delete_offline", "{err}");
+    assert_eq!(a.b.status(), "unlocked");
+    assert!(a.b.read_note(&n.id).is_ok());
+    assert_eq!(std::fs::read_dir(downloads.path()).unwrap().count(), 0);
 }

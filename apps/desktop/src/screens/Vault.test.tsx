@@ -3,7 +3,9 @@ import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
 import { App } from "../App";
 import { setLocale } from "../i18n";
-import type { PasswordCheck } from "../lib/types";
+import type { AccountDeleteReport, PasswordCheck } from "../lib/types";
+import { AccountDeleted } from "./Vault";
+import { ApiContext } from "../lib/context";
 import { fakeApi } from "../test/app";
 
 const words = Array.from({ length: 24 }, (_, i) => `palavra${i + 1}`);
@@ -167,5 +169,85 @@ describe("vault screens", () => {
     fireEvent.click(screen.getByShadowRole("button", { name: "Abrir" }));
     await screen.findByShadowText("Todas as notas", { selector: "span" });
     expect(screen.queryByShadowText(/fechou sozinho/)).toBeNull();
+  });
+});
+
+/** What "Apagar a conta" reports for a vault deleted now on the server,
+ * with its receipt saved in `receipt` (or not saved, with `null`). */
+const deletedReport = (receipt: string | null): AccountDeleteReport => ({
+  onServer: { state: "deleted", notes: 12, devices: 2, invites: 1 },
+  erased: { removed: ["vault.json", "notes.db"], left: [], folder_removed: true },
+  receipt,
+  receiptError: receipt ? null : { code: "export_no_folder" },
+  receiptText: '{"format": "quark-notes/comprovante-exclusao/v1"}',
+});
+
+/** The app over an open vault with `more` calls, "Segurança" open and its
+ * "Apagar a conta" part asking; gives back the button that deletes. */
+async function openDeletion(more: Parameters<typeof fakeApi>[0]): Promise<HTMLButtonElement> {
+  const api = openVault({
+    vaultIdleMinutes: () => Promise.resolve(15),
+    accessLog: () => Promise.resolve([]),
+    accessLogCheck: () => Promise.resolve({ lines: 0, broken_at: null }),
+    ...more,
+  });
+  render(<App api={api} />);
+  fireEvent.click(await screen.findByShadowRole("button", { name: "Segurança" }));
+  fireEvent.click(await screen.findByShadowRole("button", { name: "Apagar a conta…" }));
+  return (await screen.findByShadowRole("button", { name: "Apagar para sempre" })) as HTMLButtonElement;
+}
+
+describe("deleting the account", () => {
+  it("goes from Segurança to the receipt and then to the first screen", async () => {
+    const accountDelete = vi.fn().mockResolvedValue(deletedReport("/home/ana/Downloads/comprovante-exclusao-quark-notes.json"));
+    let status: "unlocked" | "none" = "unlocked";
+    const confirm = await openDeletion({
+      vaultStatus: () => Promise.resolve(status),
+      passwordCheck,
+      accountDelete: (pw: string) => {
+        status = "none";
+        return accountDelete(pw);
+      },
+    });
+    expect(confirm.disabled).toBe(true);
+    const [pw] = await inputs("Senha");
+    fireEvent.input(pw, { target: { value: STRONG } });
+    // The password alone is not enough: the word is typed by hand too.
+    await waitFor(() => expect(confirm.disabled).toBe(true));
+    const [word] = await inputs(/Digite APAGAR/);
+    fireEvent.input(word, { target: { value: " apagar " } });
+    await waitFor(() => expect(confirm.disabled).toBe(false));
+    fireEvent.click(confirm);
+    expect(await screen.findByShadowText(/Notas: 12\. Aparelhos: 2\. Convites: 1\./)).toBeTruthy();
+    expect(accountDelete).toHaveBeenCalledWith(STRONG);
+    expect(screen.getByShadowText(/Comprovante salvo em \/home\/ana\/Downloads/)).toBeTruthy();
+    expect(screen.getByShadowText(/com os anexos, as reuniões e o diário de acesso/)).toBeTruthy();
+    fireEvent.click(screen.getByShadowRole("button", { name: "Continuar" }));
+    expect(await screen.findByShadowText("Crie seu cofre")).toBeTruthy();
+  });
+
+  it("keeps the vault open and says why when the deletion fails", async () => {
+    const confirm = await openDeletion({ accountDelete: () => Promise.reject({ code: "account_delete_offline" }) });
+    fireEvent.input((await inputs("Senha"))[0], { target: { value: STRONG } });
+    fireEvent.input((await inputs(/Digite APAGAR/))[0], { target: { value: "APAGAR" } });
+    await waitFor(() => expect(confirm.disabled).toBe(false));
+    fireEvent.click(confirm);
+    expect(await screen.findByShadowText(/precisa estar conectado ao servidor/)).toBeTruthy();
+    expect(screen.queryByShadowText("Conta apagada")).toBeNull();
+    expect(screen.getByShadowText("Todas as notas", { selector: "span" })).toBeTruthy();
+  });
+
+  it("shows the receipt to copy when it could not be saved", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    render(
+      <ApiContext.Provider value={fakeApi({})}>
+        <AccountDeleted report={deletedReport(null)} onDone={() => undefined} />
+      </ApiContext.Provider>,
+    );
+    expect(await screen.findByShadowText(/O comprovante não foi salvo\. Não achei a pasta Downloads/)).toBeTruthy();
+    fireEvent.click(screen.getByShadowRole("button", { name: "Copiar o comprovante" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('{"format": "quark-notes/comprovante-exclusao/v1"}'));
+    expect(await screen.findByShadowRole("button", { name: "Copiado" })).toBeTruthy();
   });
 });

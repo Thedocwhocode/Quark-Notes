@@ -7,6 +7,7 @@ import { useT } from "../i18n";
 import { errorText } from "../lib/api";
 import { NewPasswordField, PasswordField, usePasswordCheck, usePasswordSubmit } from "../components/PasswordFields";
 import { LanguageMenu } from "../components/LanguagePicker";
+import type { AccountDeleteReport } from "../lib/types";
 
 /** The card every vault screen sits in: the app's name, the language menu, a title and
  * a subtitle. */
@@ -264,6 +265,57 @@ export function LinkDevice({ onDone, onCancel }: { onDone: () => void; onCancel:
           <Button onClick={onCancel}>{t("vault:back")}</Button>
         </div>
       </form>
+    </Shell>
+  );
+}
+
+/**
+ * The screen after "Apagar a conta" (phase 20, 8d2b): what the server and
+ * this computer deleted, what is left, and the receipt, saved in Downloads
+ * or shown here to copy when it could not be. `onDone` goes on to the
+ * first screen (a new vault or linking).
+ */
+export function AccountDeleted({ report, onDone }: { report: AccountDeleteReport; onDone: () => void }) {
+  const { t } = useT();
+  const [copied, setCopied] = useState<boolean | null>(null);
+  const server = report.onServer;
+  const copy = () =>
+    navigator.clipboard.writeText(report.receiptText).then(
+      () => setCopied(true),
+      () => setCopied(false),
+    );
+  return (
+    <Shell title={t("vault:deleted_title")} subtitle={t("vault:deleted_subtitle")}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <Alert severity="success">
+          {server.state === "deleted"
+            ? t("vault:deleted_server", { notes: server.notes, devices: server.devices, invites: server.invites })
+            : t(`vault:deleted_server_${server.state}`)}
+        </Alert>
+        {report.erased.left.length === 0 ? (
+          <p className="qn-text" style={{ margin: 0, fontSize: 14 }}>{t("vault:deleted_device")}</p>
+        ) : (
+          <Alert severity="warning">{t("vault:deleted_left", { files: report.erased.left.join(", ") })}</Alert>
+        )}
+        {report.receipt ? (
+          <p className="qn-text" style={{ margin: 0, fontSize: 14, overflowWrap: "anywhere" }}>{t("vault:deleted_receipt", { path: report.receipt })}</p>
+        ) : (
+          <Alert severity="warning">
+            {t("vault:deleted_receipt_unsaved", { why: report.receiptError ? errorText(report.receiptError) : "" })}
+          </Alert>
+        )}
+        <pre className="qn-caption" style={{ margin: 0, maxHeight: 160, overflow: "auto", padding: 8, borderRadius: 8, background: "color-mix(in srgb, var(--md-sys-color-on-surface) 6%, transparent)", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+          {report.receiptText}
+        </pre>
+        <Button onClick={copy} style={{ alignSelf: "flex-start" }}>
+          {copied ? t("vault:deleted_copied") : t("vault:deleted_copy")}
+        </Button>
+        {copied === false && <Alert severity="error">{t("vault:deleted_copy_failed")}</Alert>}
+        <p className="qn-caption qn-muted" style={{ margin: 0 }}>{t("vault:deleted_stays")}</p>
+        <Button variant="filled" onClick={onDone}>
+          {t("vault:deleted_continue")}
+        </Button>
+      </div>
     </Shell>
   );
 }

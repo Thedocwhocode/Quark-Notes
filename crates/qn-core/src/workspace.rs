@@ -15,7 +15,7 @@ use crate::{CoreError, NoteDoc, Result, TextEdit, new_id, now_ms};
 pub(crate) const HEADER_FILE: &str = "vault.json";
 pub(crate) const DB_FILE: &str = "notes.db";
 /// The encrypted scratch disk's folder, inside the vault folder.
-const SCRATCH_DIR: &str = "rascunho";
+pub(crate) const SCRATCH_DIR: &str = "rascunho";
 /// Meta key of the id that marks this vault's scratch sessions.
 pub(crate) const SCRATCH_OWNER: &str = "scratch_owner";
 

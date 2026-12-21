@@ -939,6 +939,32 @@ pub struct SyncChanges {
     /// device changed the vault's keys): the screen offers joining the new
     /// keys at once, though the connection only says it dropped.
     pub account_closed: bool,
+    /// The server just said this device's account is deleted (protocol 23):
+    /// in answer to [`Workspace::delete_account`], or at login, when it was
+    /// deleted before (from here or from another device).
+    pub account_deleted: Option<AccountDeleted>,
+    /// The server turned this device's request to delete the account down,
+    /// in plain words; nothing was deleted.
+    pub account_delete_refused: Option<String>,
+}
+
+/// The server's word that this device's account is deleted (protocol 23).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct AccountDeleted {
+    /// What it deleted, when it answers this session's own request; `None`
+    /// when it only refused a login for an account deleted before.
+    pub deleted: Option<DeletedOnServer>,
+}
+
+/// What the server deleted with an account, as it counted it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct DeletedOnServer {
+    /// The account's own notes (documents), with their history.
+    pub notes: u64,
+    /// The account's devices.
+    pub devices: u64,
+    /// Invites and handovers it sent that were still waiting.
+    pub invites: u64,
 }
 
 impl SyncChanges {
@@ -953,6 +979,8 @@ impl SyncChanges {
             && self.attachments.is_empty()
             && self.incoming.is_empty()
             && !self.account_closed
+            && self.account_deleted.is_none()
+            && self.account_delete_refused.is_none()
     }
 }
 
@@ -1062,6 +1090,9 @@ pub struct SyncSession {
     /// Deletions sent on this connection and not answered yet
     /// ([`Workspace::deletes_owed`]).
     deleting: HashSet<DocId>,
+    /// This connection asked the server to delete the account
+    /// ([`Workspace::delete_account`]) and the answer has not come.
+    deleting_account: bool,
     /// Settles of our files' documents sent on this connection (protocol
     /// 13, [`Workspace::settles_owed`]), by document: the file and the
     /// emptied head the settle named. Each goes once a connection.
@@ -1358,6 +1389,7 @@ impl SyncSession {
             awaiting_key: HashMap::new(),
             epochs_in_flight: HashMap::new(),
             deleting: HashSet::new(),
+            deleting_account: false,
             settling: HashMap::new(),
             reaped: HashMap::new(),
             settled: HashMap::new(),
@@ -1493,7 +1525,7 @@ pub const ACCOUNT_CLOSED_TEXT: &str = "this account was closed after its keys we
 /// deleted from another device (protocol 23): there is no new account to
 /// join, so the window does not offer it. What this device then does with
 /// its own copy is phase 20 deliverable 8d2b.
-const ACCOUNT_DELETED_TEXT: &str = "this account was deleted from another device";
+pub const ACCOUNT_DELETED_TEXT: &str = "this account was deleted from another device";
 
 /// The words the app shows for an error code from the server.
 fn error_text(code: ErrorCode, message: &str) -> String {
@@ -2557,6 +2589,20 @@ impl Workspace {
                     self.store.set_meta(ACCOUNT_CLOSED_HERE, b"1")?;
                     s.changes.account_closed = true;
                 }
+                // This account is deleted (protocol 23): from this device,
+                // whose answer may have been lost with the connection, or
+                // from another one. Nothing of it is left on the server.
+                if code == ErrorCode::AccountClosed && message == OWN_ACCOUNT_DELETED {
+                    s.deleting_account = false;
+                    s.changes.account_deleted = Some(AccountDeleted { deleted: None });
+                }
+                // The request to delete the account was turned down (a
+                // signature the server would not take): nothing was
+                // deleted, and the screen says why.
+                if s.deleting_account && code == ErrorCode::AuthFailed && doc.is_none() {
+                    s.deleting_account = false;
+                    s.changes.account_delete_refused = Some(error_text(code, &message));
+                }
                 // Another device of the account put up a newer header: ours
                 // stops going up until its generation changes.
                 // The refusal names no generation. Refusals come in the
@@ -3014,8 +3060,25 @@ impl Workspace {
             ServerMsg::Header { .. }
             | ServerMsg::Pong
             | ServerMsg::AccountClosed
-            | ServerMsg::AccountDeleted { .. }
             | ServerMsg::KemCardStored => Ok(vec![]),
+            // The answer to this session's own request: what the server
+            // deleted. The connection ends after it.
+            ServerMsg::AccountDeleted {
+                docs,
+                devices,
+                envelopes,
+            } => {
+                if std::mem::take(&mut s.deleting_account) {
+                    s.changes.account_deleted = Some(AccountDeleted {
+                        deleted: Some(DeletedOnServer {
+                            notes: docs,
+                            devices,
+                            invites: envelopes,
+                        }),
+                    });
+                }
+                Ok(vec![])
+            }
         }
     }
 
@@ -6679,6 +6742,25 @@ impl Workspace {
         }])
     }
 
+    /// Asks the server to delete this account and what it keeps of it
+    /// (protocol 23), signed with both of the account's identity keys. The
+    /// answer comes as [`SyncChanges::account_deleted`], or as
+    /// [`SyncChanges::account_delete_refused`]; until then nothing is
+    /// deleted here. Needs a ready session.
+    ///
+    /// > Analogy: closing a bank account in person: the signature goes
+    /// > first, and the drawer is emptied only once the bank says it is done.
+    pub fn delete_account(&self, s: &mut SyncSession) -> Result<Vec<ClientMsg>> {
+        s.connected_to("delete the account")?;
+        self.same_account(s)?;
+        let msg = ClientMsg::DeleteAccount {
+            signature: Fixed(self.identity.sign_account_delete()),
+            pq_signature: ByteBuf::from(self.identity.sign_account_delete_pq()?),
+        };
+        s.deleting_account = true;
+        Ok(vec![msg])
+    }
+
     // --------------------------------------------------------------- contacts
 
     /// The saved contacts, each with the fingerprint of its share code.
@@ -7530,10 +7612,15 @@ mod stale_tests {
 
     /// Hands the workspace the server's `AccountClosed` error with `message`.
     fn told_closed(w: &mut Workspace, s: &mut SyncSession, message: &str) {
+        told_with(w, s, ErrorCode::AccountClosed, message);
+    }
+
+    /// Hands the workspace an error from the server about no note.
+    fn told_with(w: &mut Workspace, s: &mut SyncSession, code: ErrorCode, message: &str) {
         w.sync_handle(
             s,
             ServerMsg::Error {
-                code: ErrorCode::AccountClosed,
+                code,
                 message: message.into(),
                 doc: None,
             },
@@ -7562,6 +7649,11 @@ mod stale_tests {
         told_closed(&mut w, &mut s, OWN_ACCOUNT_DELETED);
         assert!(!w.account_closed_here().unwrap());
         assert!(!s.changes.account_closed);
+        // Deleted before (from here or elsewhere): said, with no counts.
+        assert_eq!(
+            s.changes.account_deleted,
+            Some(AccountDeleted { deleted: None })
+        );
         let said = s.changes.errors.last().unwrap();
         assert!(said.contains(ACCOUNT_DELETED_TEXT), "{said}");
         assert!(!said.contains(ACCOUNT_CLOSED_TEXT), "{said}");
@@ -7575,6 +7667,74 @@ mod stale_tests {
                 .unwrap()
                 .contains(ACCOUNT_CLOSED_TEXT)
         );
+    }
+
+    /// Deleting the account (protocol 23): asked only on a ready session,
+    /// signed over the deletion's own bytes (never the close's); the
+    /// server's answer says what it deleted, a refused signature says why,
+    /// and an answer or a refusal nobody asked for is no deletion.
+    #[test]
+    fn deleting_the_account_is_asked_once_and_its_answer_heard() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = Workspace::create(d.path(), PASSWORD, KdfParams::insecure_fast())
+            .unwrap()
+            .0;
+        assert!(w.delete_account(&mut SyncSession::new()).is_err());
+        let mut s = SyncSession::ready_for_tests();
+        let unasked = ServerMsg::AccountDeleted {
+            docs: 9,
+            devices: 9,
+            envelopes: 9,
+        };
+        w.sync_handle(&mut s, unasked.clone()).unwrap();
+        told_with(&mut w, &mut s, ErrorCode::AuthFailed, "not signed");
+        assert_eq!(s.changes.account_deleted, None);
+        assert_eq!(s.changes.account_delete_refused, None);
+
+        let sent = w.delete_account(&mut s).unwrap();
+        let [
+            ClientMsg::DeleteAccount {
+                signature,
+                pq_signature,
+            },
+        ] = sent.as_slice()
+        else {
+            panic!("{sent:?}")
+        };
+        assert_eq!(signature.0, w.identity.sign_account_delete());
+        assert_ne!(signature.0, w.identity.sign_account_close());
+        assert!(!pq_signature.is_empty());
+        w.sync_handle(
+            &mut s,
+            ServerMsg::AccountDeleted {
+                docs: 3,
+                devices: 2,
+                envelopes: 1,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            s.changes.account_deleted,
+            Some(AccountDeleted {
+                deleted: Some(DeletedOnServer {
+                    notes: 3,
+                    devices: 2,
+                    invites: 1,
+                }),
+            })
+        );
+        // Answered: a second answer is nobody's.
+        s.changes = SyncChanges::default();
+        w.sync_handle(&mut s, unasked).unwrap();
+        assert_eq!(s.changes.account_deleted, None);
+
+        let mut s = SyncSession::ready_for_tests();
+        w.delete_account(&mut s).unwrap();
+        told_with(&mut w, &mut s, ErrorCode::AuthFailed, "deletion not signed");
+        assert_eq!(s.changes.account_deleted, None);
+        let why = s.changes.account_delete_refused.clone().unwrap();
+        assert!(why.contains("deletion not signed"), "{why}");
+        assert!(!s.changes.is_empty());
     }
 
     /// A removal that cannot be written into the manifest does not stop
