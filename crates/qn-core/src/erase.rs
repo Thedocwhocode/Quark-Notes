@@ -172,11 +172,13 @@ fn only_name(seen: &std::fs::Metadata, opened: &std::fs::Metadata) -> bool {
         && opened.nlink() == 1
 }
 
-/// [`only_name`] where the system gives no link count: the file opened
-/// must still be a plain file.
+/// [`only_name`] where stable Rust gives no file identity or link count
+/// (Windows): a second hard link cannot be ruled out, so the header is
+/// never written over there, only removed. Its key is still sealed by the
+/// password, as it was all along.
 #[cfg(not(unix))]
-fn only_name(_seen: &std::fs::Metadata, opened: &std::fs::Metadata) -> bool {
-    opened.is_file()
+fn only_name(_seen: &std::fs::Metadata, _opened: &std::fs::Metadata) -> bool {
+    false
 }
 
 #[cfg(test)]
