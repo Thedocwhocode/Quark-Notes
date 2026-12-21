@@ -18,8 +18,9 @@ use qn_sync_proto::{
     AccountId, Auth, ClientMsg, DocId, ErrorCode, Fixed, Item, ItemKind, MANIFEST_SALT, MAX_BASE,
     MAX_DELETE_RECEIPT, MAX_FRAME, MAX_KEM_CARD, MAX_SMALL_BLOB, MAX_UPDATE, OTHER_ACCOUNT_CLOSED,
     OWN_ACCOUNT_CLOSED, PQ_SIGNATURE_REQUIRED, PROTOCOL_VERSION, QuotaLimit, Role, ServerMsg, Sub,
-    SubIntent, UpdateId, Usage, account_close_bytes, account_id, auth_transcript, decode,
-    device_cert_bytes, device_revoke_bytes, doc_id, encode, key_epoch_version, sealed_key_version,
+    SubIntent, UpdateId, Usage, account_close_bytes, account_delete_bytes, account_id,
+    auth_transcript, decode, device_cert_bytes, device_revoke_bytes, doc_id, encode,
+    key_epoch_version, sealed_key_version,
 };
 use serde_bytes::ByteBuf;
 use tokio::sync::{Notify, broadcast, mpsc};
@@ -30,8 +31,8 @@ use crate::Shared;
 use crate::hub::{DocHub, Live};
 use crate::limits::Scope;
 use crate::repo::{
-    Access, DOC_DELETED, Deletion, DeviceId, EnvelopeCaps, INBOX_FULL, Repo, RepoError, SENT_FULL,
-    Settling,
+    Access, DOC_DELETED, DeletedAccount, Deletion, DeviceId, EnvelopeCaps, INBOX_FULL, Repo,
+    RepoError, SENT_FULL, Settling,
 };
 use crate::watch::{self, Event};
 
@@ -422,6 +423,98 @@ impl<R: Repo> Conn<R> {
             "{why}"
         );
         self.shared.watch.record(event);
+    }
+
+    /// Ends this connection's account after its signed request: closes it
+    /// (an identity move, `forget` false) or deletes it with what the
+    /// server keeps of it (`forget` true, protocol 23), tells every member
+    /// of its documents and its other devices, answers, and ends the
+    /// session.
+    async fn end_account(
+        &mut self,
+        account: AccountId,
+        device: DeviceId,
+        forget: bool,
+    ) -> Result<(), Fatal> {
+        // Each owned document's turn is held while it is deleted, so
+        // no append, grant or envelope of a member lands half way;
+        // taken in id order, like nobody else holds two at once.
+        let hubs: Vec<(DocId, Arc<DocHub>)> = self
+            .shared
+            .repo
+            .owned_docs(account)
+            .await?
+            .into_iter()
+            .map(|d| (d, self.shared.hub.doc(d)))
+            .collect();
+        // Closing and telling every member and device go together.
+        let _hold = self.budget.hold();
+        let mut turns = Vec::with_capacity(hubs.len());
+        for (_, h) in &hubs {
+            turns.push(h.lock.lock().await);
+        }
+        let ended = if forget {
+            self.shared.repo.delete_account(account).await?
+        } else {
+            self.shared
+                .repo
+                .close_account(account)
+                .await?
+                .map(|closed| DeletedAccount {
+                    closed,
+                    envelopes: 0,
+                })
+        };
+        let Some(DeletedAccount { closed, envelopes }) = ended else {
+            drop(turns);
+            self.error(ErrorCode::AccountClosed, OWN_ACCOUNT_CLOSED, None)
+                .await;
+            return Err(Fatal);
+        };
+        // Members still following a deleted document keep their
+        // copy, read-only, as after any removal.
+        for (doc, members) in &closed.docs {
+            let hub = match hubs.iter().find(|(d, _)| d == doc) {
+                Some((_, h)) => h.clone(),
+                None => self.shared.hub.doc(*doc),
+            };
+            *hub.key_version
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+            for m in members {
+                let _ = hub.tx.send(Live::Revoked(*m));
+            }
+        }
+        drop(turns);
+        if forget {
+            // The id, for whoever restores a backup taken before now: the
+            // account it names has to be deleted again (see the incident
+            // runbook). Nothing else about it is kept.
+            let id: String = account.0.iter().map(|b| format!("{b:02x}")).collect();
+            tracing::info!(
+                target: watch::LOG,
+                event = "account_deleted",
+                account = %id,
+                "an account was deleted"
+            );
+            self.send(ServerMsg::AccountDeleted {
+                docs: closed.docs.len() as u64,
+                devices: closed.devices.len() as u64,
+                envelopes,
+            })
+            .await?;
+        } else {
+            tracing::info!("an account was closed");
+            self.send(ServerMsg::AccountClosed).await?;
+        }
+        // The other sessions of this account end; this one ends
+        // after the answer.
+        for d in &closed.devices {
+            if *d != device {
+                let _ = self.shared.hub.account(account).send(*d);
+            }
+        }
+        Err(Fatal)
     }
 
     /// Sends the client an error and counts a strike against the connection.
@@ -1239,54 +1332,22 @@ impl<R: Repo> Conn<R> {
                     self.error(ErrorCode::AuthFailed, why, None).await;
                     return Ok(());
                 }
-                // Each owned document's turn is held while it is deleted, so
-                // no append, grant or envelope of a member lands half way;
-                // taken in id order, like nobody else holds two at once.
-                let hubs: Vec<(DocId, Arc<DocHub>)> = self
-                    .shared
-                    .repo
-                    .owned_docs(account)
+                self.end_account(account, device, false).await
+            }
+            ClientMsg::DeleteAccount {
+                signature,
+                pq_signature,
+            } => {
+                let delete = account_delete_bytes(&account);
+                if let Some(why) = self
+                    .account_signed(account, &delete, &signature.0, &pq_signature)
                     .await?
-                    .into_iter()
-                    .map(|d| (d, self.shared.hub.doc(d)))
-                    .collect();
-                // Closing and telling every member and device go together.
-                let _hold = self.budget.hold();
-                let mut turns = Vec::with_capacity(hubs.len());
-                for (_, h) in &hubs {
-                    turns.push(h.lock.lock().await);
+                    .refusal("deletion not signed")
+                {
+                    self.error(ErrorCode::AuthFailed, why, None).await;
+                    return Ok(());
                 }
-                let Some(closed) = self.shared.repo.close_account(account).await? else {
-                    drop(turns);
-                    self.error(ErrorCode::AccountClosed, OWN_ACCOUNT_CLOSED, None)
-                        .await;
-                    return Err(Fatal);
-                };
-                // Members still following a deleted document keep their
-                // copy, read-only, as after any removal.
-                for (doc, members) in &closed.docs {
-                    let hub = match hubs.iter().find(|(d, _)| d == doc) {
-                        Some((_, h)) => h.clone(),
-                        None => self.shared.hub.doc(*doc),
-                    };
-                    *hub.key_version
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-                    for m in members {
-                        let _ = hub.tx.send(Live::Revoked(*m));
-                    }
-                }
-                drop(turns);
-                tracing::info!("an account was closed");
-                self.send(ServerMsg::AccountClosed).await?;
-                // The other sessions of this account end; this one ends
-                // after the answer.
-                for d in &closed.devices {
-                    if *d != device {
-                        let _ = self.shared.hub.account(account).send(*d);
-                    }
-                }
-                Err(Fatal)
+                self.end_account(account, device, true).await
             }
             ClientMsg::Compact {
                 doc,

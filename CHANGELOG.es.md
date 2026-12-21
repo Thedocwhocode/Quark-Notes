@@ -11,6 +11,13 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.10.27: el servidor borra una cuenta entera
+
+- **El servidor del Sync puede borrar una cuenta entera.** Cuando la propia cuenta lo pide, firmado con sus dos claves, el servidor borra sus notas, sus dispositivos, su identidad, su tarjeta de claves, el uso guardado, su bandeja de entrada y las invitaciones que envió y todavía esperaban, y responde cuánto borró. Los otros dispositivos de la cuenta oyen que terminó y no pueden crearla de nuevo. El botón para pedirlo en la app llega en la próxima versión.
+- **Una copia restaurada no trae la cuenta de vuelta.** El servidor anota en el registro solo el id de cada cuenta borrada, y la guía de incidentes enseña a borrarlas de nuevo con `qn-sync-server apagar-contas` después de restaurar una copia anterior.
+
+Queda igual: las ediciones que la cuenta hizo en notas de otras personas siguen en esas notas, porque son contenido de ellas. El servidor y todos los dispositivos tienen que actualizarse juntos (protocolo 23).
+
 ### v0.10.26: exportar todo
 
 - **Exportar todo.** En "Seguridad", la parte "Tus datos" tiene el botón "Exportar todo": guarda una carpeta nueva en Descargas con todas tus notas, de cualquier tipo, incluso las de la papelera, las conversaciones con el asistente y la lista de tareas. Cada nota se convierte en un archivo JSON con todo lo suyo (texto, comentarios, celdas, registros, fechas y la carpeta donde estaba); las notas de texto también salen en Markdown, las de código como texto y los mapas mentales como esquema. Los adjuntos salen en su copia limpia, las referencias en CSL-JSON (el formato que leen Zotero y Mendeley) y el archivo `manifesto.json` dice qué fue a dónde. Como vaciar un archivador en cajas etiquetadas: se puede llevar a cualquier otro programa. Es el derecho a la portabilidad del RGPD y de la LGPD.

@@ -107,6 +107,14 @@ pub struct ClosedAccount {
     pub docs: Vec<(DocId, Vec<AccountId>)>,
 }
 
+/// What deleting an account took away (protocol 23): what closing it
+/// does, and the envelopes it had sent that were still waiting.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DeletedAccount {
+    pub closed: ClosedAccount,
+    pub envelopes: u64,
+}
+
 /// What deleting a document did (protocol 5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Deletion {
@@ -169,6 +177,17 @@ pub trait Repo: Send + Sync + 'static {
         &self,
         account: AccountId,
     ) -> impl Future<Output = RepoResult<Option<ClosedAccount>>> + Send;
+
+    /// Deletes the account and what the server keeps of it, in one step
+    /// (protocol 23): what [`Repo::close_account`] does, and also its
+    /// devices, the envelopes it sent that are still waiting, and its
+    /// identity, card, pinned key and usage. Only the id stays, closed, so
+    /// its other devices are told it is closed instead of making it again.
+    /// `None` if it was already closed.
+    fn delete_account(
+        &self,
+        account: AccountId,
+    ) -> impl Future<Output = RepoResult<Option<DeletedAccount>>> + Send;
 
     /// Deletes one of the owner's documents for good, in one step: its log
     /// (key epochs and bases included), its members and the share envelopes
@@ -768,7 +787,8 @@ impl Repo for MemRepo {
     }
 
     async fn account_exists(&self, account: AccountId) -> RepoResult<bool> {
-        self.with(|m| Ok(m.accounts.contains_key(&account)))
+        // A deleted account is known by its closed id alone.
+        self.with(|m| Ok(m.accounts.contains_key(&account) || m.closed.contains(&account)))
     }
 
     async fn is_closed(&self, account: AccountId) -> RepoResult<bool> {
@@ -824,6 +844,21 @@ impl Repo for MemRepo {
             m.envelopes.retain(|_, (to, _, _, _)| to != &account);
             m.deleted.retain(|_, (owner, _)| owner != &account);
             Ok(Some(out))
+        })
+    }
+
+    async fn delete_account(&self, account: AccountId) -> RepoResult<Option<DeletedAccount>> {
+        let Some(closed) = self.close_account(account).await? else {
+            return Ok(None);
+        };
+        self.with(|m| {
+            m.devices.retain(|_, d| d.account != account);
+            let before = m.envelopes.len();
+            m.envelopes.retain(|_, (_, from, _, _)| from != &account);
+            let envelopes = (before - m.envelopes.len()) as u64;
+            // Only the id stays, closed (in `closed`).
+            m.accounts.remove(&account);
+            Ok(Some(DeletedAccount { closed, envelopes }))
         })
     }
 

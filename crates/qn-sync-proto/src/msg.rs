@@ -249,6 +249,19 @@ pub enum ClientMsg {
         #[serde(default)]
         reaped_seen: u64,
     },
+    /// Deletes this account and what the server keeps of it, for good
+    /// (protocol 23, phase 20 deliverable 8d2): everything
+    /// [`ClientMsg::CloseAccount`] takes away, and also its devices, the
+    /// envelopes it sent that are still waiting, and its identity, card and
+    /// usage. The server keeps only the account id, closed, so its other
+    /// devices hear that it is closed instead of making it again. Signed
+    /// like a close, over [`crate::account_delete_bytes`]. Answered with
+    /// [`ServerMsg::AccountDeleted`]; the session ends after it.
+    DeleteAccount {
+        signature: Fixed<64>,
+        #[serde(default)]
+        pq_signature: ByteBuf,
+    },
 }
 
 /// Which of an account's ceilings a push would pass (protocol 12, phase
@@ -580,6 +593,15 @@ pub enum ServerMsg {
         doc: DocId,
         head: u64,
     },
+    /// The account was deleted (see [`ClientMsg::DeleteAccount`]), with
+    /// how much went with it: the documents it owned, its devices and the
+    /// envelopes it had sent that were still waiting. The device keeps
+    /// these in the receipt it hands the person; the session ends after it.
+    AccountDeleted {
+        docs: u64,
+        devices: u64,
+        envelopes: u64,
+    },
 }
 
 /// `true`, the default for a `writable` that an older server leaves out.
@@ -635,6 +657,10 @@ mod tests {
             ClientMsg::CloseAccount {
                 signature: Fixed([8; 64]),
                 pq_signature: ByteBuf::from(vec![9; 30]),
+            },
+            ClientMsg::DeleteAccount {
+                signature: Fixed([10; 64]),
+                pq_signature: ByteBuf::from(vec![11; 30]),
             },
             ClientMsg::Subscribe {
                 docs: vec![
@@ -835,6 +861,11 @@ mod tests {
             ServerMsg::Reaped {
                 doc: Fixed([1; 16]),
                 head: 12,
+            },
+            ServerMsg::AccountDeleted {
+                docs: 3,
+                devices: 2,
+                envelopes: 1,
             },
         ] {
             assert_eq!(decode::<ServerMsg>(&encode(&m).unwrap()).unwrap(), m);

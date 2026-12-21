@@ -10,8 +10,8 @@
 
 use ed25519_dalek::{Signer, SigningKey};
 use qn_sync_proto::{
-    AccountId, DocId, MAX_BASE, MAX_UPDATE, UpdateId, account_close_bytes, account_id,
-    auth_transcript, device_cert_bytes, device_revoke_bytes,
+    AccountId, DocId, MAX_BASE, MAX_UPDATE, UpdateId, account_close_bytes, account_delete_bytes,
+    account_id, auth_transcript, device_cert_bytes, device_revoke_bytes,
 };
 
 use crate::pad::{open_padded, seal_padded, seal_padded_after};
@@ -67,6 +67,12 @@ impl Identity {
         self.sign(&account_close_bytes(&self.account_id()))
     }
 
+    /// Signs the deletion of this account and of what the server keeps of
+    /// it (protocol 23): the passport is cancelled and its record shredded.
+    pub fn sign_account_delete(&self) -> [u8; 64] {
+        self.sign(&account_delete_bytes(&self.account_id()))
+    }
+
     /// The ML-DSA-87 twin of [`Identity::certify_device`], over the same
     /// bytes: the second stamp on the visa, which the sync server requires
     /// once it pinned this account's ML-DSA key (protocol 9).
@@ -82,6 +88,11 @@ impl Identity {
     /// The ML-DSA-87 twin of [`Identity::sign_account_close`].
     pub fn sign_account_close_pq(&self) -> Result<Vec<u8>, CryptoError> {
         self.sign_pq(&account_close_bytes(&self.account_id()))
+    }
+
+    /// The ML-DSA-87 twin of [`Identity::sign_account_delete`].
+    pub fn sign_account_delete_pq(&self) -> Result<Vec<u8>, CryptoError> {
+        self.sign_pq(&account_delete_bytes(&self.account_id()))
     }
 }
 
@@ -326,12 +337,18 @@ mod tests {
         let cert = id.certify_device_pq(&dev).unwrap();
         let revoke = id.sign_device_revoke_pq(&dev).unwrap();
         let close = id.sign_account_close_pq().unwrap();
+        let delete = id.sign_account_delete_pq().unwrap();
         let cert_bytes = device_cert_bytes(&account, &dev);
         let revoke_bytes = device_revoke_bytes(&account, &dev);
         let close_bytes = account_close_bytes(&account);
         dsa.verify(&cert_bytes, &cert).unwrap();
         dsa.verify(&revoke_bytes, &revoke).unwrap();
         dsa.verify(&close_bytes, &close).unwrap();
+        let delete_bytes = account_delete_bytes(&account);
+        dsa.verify(&delete_bytes, &delete).unwrap();
+        // A close does not pass for a deletion, nor the other way.
+        assert!(dsa.verify(&delete_bytes, &close).is_err());
+        assert!(dsa.verify(&close_bytes, &delete).is_err());
         // A certificate does not pass for a revocation, nor the other way.
         assert!(dsa.verify(&revoke_bytes, &cert).is_err());
         assert!(dsa.verify(&cert_bytes, &revoke).is_err());

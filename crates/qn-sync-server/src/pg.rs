@@ -16,8 +16,9 @@ use tokio_postgres::NoTls;
 
 use crate::limits::{Ceiling, passed};
 use crate::repo::{
-    Access, Appended, ClosedAccount, DOC_DELETED, Deletion, DeviceId, EnvelopeCaps, INBOX_FULL,
-    MAX_DEVICES, Repo, RepoError, RepoResult, SENT_FULL, Settling, StoredEnvelope, StoredItem, now,
+    Access, Appended, ClosedAccount, DOC_DELETED, DeletedAccount, Deletion, DeviceId, EnvelopeCaps,
+    INBOX_FULL, MAX_DEVICES, Repo, RepoError, RepoResult, SENT_FULL, Settling, StoredEnvelope,
+    StoredItem, now,
 };
 
 /// Ordered migrations. Never edit one that shipped; append a new one.
@@ -312,6 +313,80 @@ async fn add_usage(
     Err(RepoError::OverQuota(
         passed(after, c).unwrap_or(qn_sync_proto::QuotaLimit::Storage),
     ))
+}
+
+/// Closes `account` inside transaction `t` (see [`Repo::close_account`]):
+/// logins are refused from then on, its devices revoked and what it owned
+/// deleted. `None` if it was already closed. The caller holds the counters
+/// mutex and commits.
+async fn close_rows(
+    t: &deadpool_postgres::Transaction<'_>,
+    account: AccountId,
+) -> RepoResult<Option<ClosedAccount>> {
+    let acc = account.0.as_slice();
+    let open = t
+        .query_opt("SELECT closed_at FROM qn_accounts WHERE id = $1", &[&acc])
+        .await
+        .map_err(db)?
+        .is_some_and(|r| r.get::<_, i64>(0) == 0);
+    if !open {
+        return Ok(None);
+    }
+    // The card goes with the account: no one seals for it again. Its
+    // pinned ML-DSA key goes too: a closed account never logs in, so
+    // nothing needs it, and a login with a close record from before
+    // ML-DSA then hears "closed" (and confirms) instead of a refusal.
+    t.execute(
+        "UPDATE qn_accounts SET closed_at = $2, kem_card = NULL, dsa_key = NULL WHERE id = $1",
+        &[&acc, &now().max(1)],
+    )
+    .await
+    .map_err(db)?;
+    let mut out = ClosedAccount::default();
+    for r in t
+        .query(
+            "SELECT id FROM qn_devices WHERE account = $1 ORDER BY id",
+            &[&acc],
+        )
+        .await
+        .map_err(db)?
+    {
+        out.devices.push(fixed(r.get(0))?);
+    }
+    t.execute(
+        "UPDATE qn_devices SET revoked = TRUE WHERE account = $1",
+        &[&acc],
+    )
+    .await
+    .map_err(db)?;
+    t.execute("DELETE FROM qn_headers WHERE account = $1", &[&acc])
+        .await
+        .map_err(db)?;
+    // Locking the rows waits for an append already writing to one of
+    // these documents, and holds back the next until this commits; the
+    // deletes below then see every update that made it in.
+    let docs = t
+        .query(
+            "SELECT id FROM qn_docs WHERE owner = $1 ORDER BY id FOR UPDATE",
+            &[&acc],
+        )
+        .await
+        .map_err(db)?;
+    for r in docs {
+        let id: Vec<u8> = r.get(0);
+        let members = delete_doc_rows(t, &id, acc).await?;
+        out.docs.push((fixed(id)?, members));
+    }
+    t.execute("DELETE FROM qn_members WHERE account = $1", &[&acc])
+        .await
+        .map_err(db)?;
+    t.execute("DELETE FROM qn_envelopes WHERE recipient = $1", &[&acc])
+        .await
+        .map_err(db)?;
+    t.execute("DELETE FROM qn_deleted_docs WHERE owner = $1", &[&acc])
+        .await
+        .map_err(db)?;
+    Ok(Some(out))
 }
 
 /// Deletes one document's log, members and row inside `t`, in the order
@@ -803,11 +878,13 @@ impl Repo for PgRepo {
             .map_err(db)?
         {
             Some(r) => {
-                if r.get::<_, Vec<u8>>(0) != identity.as_slice() {
-                    return Err(RepoError::Conflict("account id clash"));
-                }
+                // Closed first: a deleted account keeps only its id, with
+                // no identity to compare (protocol 23).
                 if r.get::<_, i64>(1) != 0 {
                     return Err(RepoError::Closed);
+                }
+                if r.get::<_, Vec<u8>>(0) != identity.as_slice() {
+                    return Err(RepoError::Conflict("account id clash"));
                 }
             }
             None => {
@@ -897,71 +974,45 @@ impl Repo for PgRepo {
         // them lands between the check and the deletes.
         let _g = self.counters.lock().await;
         fenced_tx!(self, t);
-        let acc = account.0.as_slice();
-        let open = t
-            .query_opt("SELECT closed_at FROM qn_accounts WHERE id = $1", &[&acc])
-            .await
-            .map_err(db)?
-            .is_some_and(|r| r.get::<_, i64>(0) == 0);
-        if !open {
+        let Some(out) = close_rows(&t, account).await? else {
             return Ok(None);
-        }
-        // The card goes with the account: no one seals for it again. Its
-        // pinned ML-DSA key goes too: a closed account never logs in, so
-        // nothing needs it, and a login with a close record from before
-        // ML-DSA then hears "closed" (and confirms) instead of a refusal.
-        t.execute(
-            "UPDATE qn_accounts SET closed_at = $2, kem_card = NULL, dsa_key = NULL WHERE id = $1",
-            &[&acc, &now().max(1)],
-        )
-        .await
-        .map_err(db)?;
-        let mut out = ClosedAccount::default();
-        for r in t
-            .query(
-                "SELECT id FROM qn_devices WHERE account = $1 ORDER BY id",
-                &[&acc],
-            )
-            .await
-            .map_err(db)?
-        {
-            out.devices.push(fixed(r.get(0))?);
-        }
-        t.execute(
-            "UPDATE qn_devices SET revoked = TRUE WHERE account = $1",
-            &[&acc],
-        )
-        .await
-        .map_err(db)?;
-        t.execute("DELETE FROM qn_headers WHERE account = $1", &[&acc])
-            .await
-            .map_err(db)?;
-        // Locking the rows waits for an append already writing to one of
-        // these documents, and holds back the next until this commits; the
-        // deletes below then see every update that made it in.
-        let docs = t
-            .query(
-                "SELECT id FROM qn_docs WHERE owner = $1 ORDER BY id FOR UPDATE",
-                &[&acc],
-            )
-            .await
-            .map_err(db)?;
-        for r in docs {
-            let id: Vec<u8> = r.get(0);
-            let members = delete_doc_rows(&t, &id, acc).await?;
-            out.docs.push((fixed(id)?, members));
-        }
-        t.execute("DELETE FROM qn_members WHERE account = $1", &[&acc])
-            .await
-            .map_err(db)?;
-        t.execute("DELETE FROM qn_envelopes WHERE recipient = $1", &[&acc])
-            .await
-            .map_err(db)?;
-        t.execute("DELETE FROM qn_deleted_docs WHERE owner = $1", &[&acc])
-            .await
-            .map_err(db)?;
+        };
         t.commit().await.map_err(db)?;
         Ok(Some(out))
+    }
+
+    async fn delete_account(&self, account: AccountId) -> RepoResult<Option<DeletedAccount>> {
+        // The same mutex and transaction as a close: the deletion lands
+        // whole or not at all.
+        let _g = self.counters.lock().await;
+        fenced_tx!(self, t);
+        let Some(closed) = close_rows(&t, account).await? else {
+            return Ok(None);
+        };
+        let acc = account.0.as_slice();
+        // The devices go (a closed account never logs in, so nothing needs
+        // their revoked rows), and the envelopes it sent that still wait:
+        // invites and handovers from an account that is gone.
+        t.execute("DELETE FROM qn_devices WHERE account = $1", &[&acc])
+            .await
+            .map_err(db)?;
+        let envelopes = t
+            .execute("DELETE FROM qn_envelopes WHERE sender = $1", &[&acc])
+            .await
+            .map_err(db)?;
+        // Only the id stays, closed, with nothing else: no identity, no
+        // dates, no usage (`closed_at` 1 is "closed", not a time). Its
+        // other devices then hear that it is closed instead of making it
+        // again and sending their copy back.
+        t.execute(
+            "UPDATE qn_accounts SET identity = $2, created_at = 0, closed_at = 1, \
+             used_bytes = 0, used_items = 0, kem_card = NULL, dsa_key = NULL WHERE id = $1",
+            &[&acc, &Vec::<u8>::new()],
+        )
+        .await
+        .map_err(db)?;
+        t.commit().await.map_err(db)?;
+        Ok(Some(DeletedAccount { closed, envelopes }))
     }
 
     async fn delete_doc(

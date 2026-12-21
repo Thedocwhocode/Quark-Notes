@@ -169,7 +169,7 @@ mostra como levar a cópia e a chave até lá e como achar o projeto do compose.
 2. **Pare todos os servidores do Sync que usam o banco.** O `sync` do compose
    (`docker compose -p NOME -f ARQUIVO stop sync`) e qualquer outro apontado para o
    mesmo banco (um deploy antigo, uma réplica, um de teste), e deixe-os parados até
-   o passo 4. A restauração recusa um banco com outras conexões abertas e, durante
+   o passo 5. A restauração recusa um banco com outras conexões abertas e, durante
    ela inteira, segura as travas que um servidor precisa para subir: um servidor que
    suba no meio espera ela acabar (até 30 minutos; passado isso, ele para com um
    erro no log e é só subi-lo de novo quando ela terminar), e só então completa as
@@ -191,7 +191,17 @@ mostra como levar a cópia e a chave até lá e como achar o projeto do compose.
    um servidor anterior às migrações da geração do registro (13) ou da trava de
    escrita também volta: a restauração pula a tabela que a cópia não tem, e o
    servidor completa as migrações ao subir, com a geração nascendo vazia (nova).
-4. **Suba o Sync.** Ele cria uma geração nova do registro. Cada aparelho, no próximo
+4. **Apague de novo as contas apagadas depois da cópia.** Uma conta apagada no app
+   não tem mais aparelho que reenvie o pedido, e a cópia a traz de volta inteira.
+   O servidor deixa no log uma linha `event="account_deleted"` com o id de cada
+   conta apagada (32 dígitos hexadecimais) e nada mais dela. Junte os ids das
+   linhas de depois da hora da cópia e, com o Sync ainda parado, rode
+   `qn-sync-server apagar-contas ID1 ID2 …` com a mesma `QN_DATABASE_URL`
+   (no compose: `docker compose -p NOME -f ARQUIVO run --rm sync apagar-contas
+   ID1 ID2 …`). Ele apaga cada uma como o app faz, diz o que apagou e se recusa a
+   rodar com outro servidor gravando no banco. Guarde o log do Sync pelo menos
+   enquanto houver cópias guardadas de antes dele.
+5. **Suba o Sync.** Ele cria uma geração nova do registro. Cada aparelho, no próximo
    login, vê a geração diferente (ou um registro que termina antes do ponto que ele
    já tinha lido) e reenvia sozinho: as edições e as notas novas (o que o servidor já
    tem não muda nada), as chaves mais novas das notas dele (e, quando a cópia parou
@@ -200,7 +210,7 @@ mostra como levar a cópia e a chave até lá e como achar o projeto do compose.
    dele, as revogações de aparelhos que ele fez, as notas que ele apagou para
    sempre e as limpezas do histórico ("esquecer versões antigas"), que a cópia
    tinha desfeito. O app não pede nada a ninguém.
-5. **Confira.** Um aparelho ligado à conta **depois** da restauração (ou uma
+6. **Confira.** Um aparelho ligado à conta **depois** da restauração (ou uma
    instalação limpa) só tem o que o servidor lhe entrega: abra nele uma nota editada
    depois da data da cópia, quando o aparelho que a editou já tiver entrado.
 

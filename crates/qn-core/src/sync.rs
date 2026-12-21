@@ -3002,9 +3002,12 @@ impl Workspace {
                 self.folded_shares_released(s, doc)
             }
             ServerMsg::KemCard { account, card } => self.card_received(s, account, card),
+            // The answer to deleting the account comes only to the session
+            // that asked for it, which reads it itself.
             ServerMsg::Header { .. }
             | ServerMsg::Pong
             | ServerMsg::AccountClosed
+            | ServerMsg::AccountDeleted { .. }
             | ServerMsg::KemCardStored => Ok(vec![]),
         }
     }

@@ -9,6 +9,25 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.10.27] - 2026-12-21
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **O servidor do Sync sabe apagar uma conta inteira.** Ao receber o pedido da própria conta, assinado com as duas chaves dela, ele apaga as notas dela, os aparelhos, a identidade, o cartão de chaves, o uso guardado, a caixa de entrada e os convites que ela mandou e ainda esperavam, e responde quanto apagou. Os outros aparelhos da conta passam a ouvir que ela acabou e não conseguem criá-la de novo. O botão para pedir isso no app vem na próxima versão.
+- **Uma cópia restaurada não traz a conta de volta.** O servidor anota no log só o id de cada conta apagada, e o roteiro de incidente ensina a apagá-las de novo com `qn-sync-server apagar-contas` depois de restaurar uma cópia de antes.
+
+Fica como está: as edições que a conta fez em notas de outras pessoas continuam nessas notas, porque são conteúdo delas. O servidor e todos os aparelhos precisam atualizar juntos (protocolo 23).
+
+### Adicionado
+
+- `qn-sync-proto`: `ClientMsg::DeleteAccount` (assinado sobre `account_delete_bytes`, etiqueta `account-delete`, distinta do fechamento) e `ServerMsg::AccountDeleted { docs, devices, envelopes }`; `PROTOCOL_VERSION` 23.
+- `qn-crypto`: `Identity::sign_account_delete` e `sign_account_delete_pq`.
+- `qn-sync-server`: `Repo::delete_account` e `DeletedAccount`; no Postgres, o fechamento virou `close_rows` (dentro da transação de quem chama), e a exclusão apaga também `qn_devices`, os `qn_envelopes` que a conta mandou e reduz a linha de `qn_accounts` ao id, fechado (`closed_at` 1, sem identidade, datas nem uso); na memória, o mesmo, e `account_exists` conhece a conta pelo id fechado. `register_device` confere o fechamento antes da identidade. `Conn::end_account` atende fechamento e exclusão; a exclusão escreve a linha `event="account_deleted"` com o id. `account_from_hex` e o comando `qn-sync-server apagar-contas ID…`, que toma o banco como único escritor.
+- `qn-core`: `ServerMsg::AccountDeleted` é ignorado fora da sessão que pediu a exclusão (o pedido no app vem na 8d2b).
+- Documentos: passo 4 da restauração em `ROTEIRO-DE-INCIDENTE.md` (apagar de novo as contas apagadas depois da cópia) e a linha da conta apagada em `METADADOS.md`.
+
 ## [v0.10.26] - 2026-12-20
 
 ### Em linguagem simples
