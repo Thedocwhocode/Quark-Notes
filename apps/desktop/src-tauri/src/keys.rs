@@ -112,13 +112,17 @@ impl Backend {
         );
         let kdf = self.kdf();
         let done = tokio::task::spawn_blocking(move || {
-            // The mark goes with the work, held until the keys are in.
+            // The mark goes with the work and is given back only once sync
+            // runs again, so "Apagar a conta" can't start its wait on a
+            // client this restart would replace; a caller dropped meanwhile
+            // doesn't cut it short.
             let _pin = pin;
-            me.with(|ws| ws.relink(header, &phrase, &password, kdf))
+            let done = me.with(|ws| ws.relink(header, &phrase, &password, kdf));
+            // Started again either way: after a refusal the vault is as it was.
+            me.start_sync_if_enabled();
+            done
         })
         .await;
-        // Started again either way: after a refusal the vault is as it was.
-        self.start_sync_if_enabled();
         done.map_err(Msg::internal)?
     }
 
