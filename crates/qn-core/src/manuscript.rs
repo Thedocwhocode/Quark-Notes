@@ -1374,9 +1374,11 @@ impl Workspace {
     /// words, like a letter from someone who moved away.
     pub fn manuscript_chapters_guarded(&mut self, id: &str) -> Result<bool> {
         self.ensure_kind(id, Model::KIND)?;
-        let notes = self
-            .doc(id)?
-            .canvas_elements_where(|k| k.starts_with("s:") && k.ends_with(":note"));
+        // Read without keeping it open: an export asks this of every
+        // manuscript in the vault.
+        let notes = self.peek_doc(id, |d| {
+            d.canvas_elements_where(|k| k.starts_with("s:") && k.ends_with(":note"))
+        })?;
         Ok(notes.iter().any(|(_, json)| {
             serde_json::from_str::<String>(json)
                 .is_ok_and(|note| self.note_guarded_or_gone(&note).unwrap_or(true))

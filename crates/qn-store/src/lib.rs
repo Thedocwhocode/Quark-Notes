@@ -877,6 +877,85 @@ impl Store {
         Ok(rows)
     }
 
+    /// Every note of the vault, of any kind, in the trash or not, oldest
+    /// first: what "Exportar tudo" writes out (phase 20, deliverable 8d).
+    pub fn every_note(&self) -> Result<Vec<NoteRow>> {
+        let mut st = self
+            .conn
+            .prepare(&format!("{NOTE_SELECT} ORDER BY created_at, id"))?;
+        let rows = st.query_map([], note_from_row)?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Lists note `id` as waiting for its content: a row the manifest
+    /// brought from another device, whose document has not been read
+    /// here yet (phase 20, deliverable 8d).
+    pub fn set_note_awaiting(&self, id: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO notes_awaiting (note_id) VALUES (?1)",
+            [id],
+        )?;
+        Ok(())
+    }
+
+    /// Lists note `id` as missing part of its content: an update in its
+    /// log could not be opened here (its key has not arrived). Reading the
+    /// log to its end does not clear it ([`Store::clear_note_awaiting`]);
+    /// only [`Store::retry_note_content`], when the log is read again from
+    /// the start.
+    pub fn set_note_missing(&self, id: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO notes_awaiting (note_id, missing) VALUES (?1, 1)
+             ON CONFLICT(note_id) DO UPDATE SET missing = MAX(missing, 1)",
+            [id],
+        )?;
+        Ok(())
+    }
+
+    /// The notes owing a reading of their log from the start before they
+    /// can count as whole (`missing = 2`, set by migration 26 for a note
+    /// someone else shared): one may have had an update skipped before
+    /// this version, with the cursor already past it.
+    pub fn notes_owing_reread(&self) -> Result<Vec<String>> {
+        self.ids("SELECT note_id FROM notes_awaiting WHERE missing = 2 ORDER BY note_id")
+    }
+
+    /// Note `id`'s log is read again from the start: what it missed may
+    /// open now, so it waits again like a note whose document has not been
+    /// read to its end, and that reading clears it.
+    pub fn retry_note_content(&self, id: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE notes_awaiting SET missing = 0 WHERE note_id = ?1",
+            [id],
+        )?;
+        Ok(())
+    }
+
+    /// Note `id`'s document was read to its end: its content is here,
+    /// unless an update in it could not be opened
+    /// ([`Store::set_note_missing`]).
+    pub fn clear_note_awaiting(&self, id: &str) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM notes_awaiting WHERE note_id = ?1 AND missing = 0",
+            [id],
+        )?;
+        Ok(())
+    }
+
+    /// Whether note `id` still waits for its content
+    /// ([`Store::set_note_awaiting`]).
+    pub fn note_awaiting(&self, id: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT 1 FROM notes_awaiting WHERE note_id = ?1",
+                [id],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    }
+
     /// The notes in the trash, most recently trashed first (conversations and memories left out).
     pub fn trashed(&self) -> Result<Vec<NoteRow>> {
         let mut st = self.conn.prepare(&format!(

@@ -17,7 +17,7 @@ import type { AccessCheck, AccessLine } from "../lib/types";
 export const ACCESS_PAGE = 50;
 
 /** The details Rust writes that have words of their own. */
-const DETAILS = new Set(["playground", "copy", "md", "version", "thesis", "csv", "xlsx", "site", "compare", "file", "move", "folder", "references", "prisma"]);
+const DETAILS = new Set(["playground", "copy", "md", "version", "thesis", "csv", "xlsx", "site", "compare", "file", "move", "folder", "references", "prisma", "everything"]);
 
 /** The diary, read again each time `open` turns true. */
 export function AccessLog({ open }: { open: boolean }) {

@@ -37,5 +37,18 @@
   "access_detail_move": "saiu da pasta protegida",
   "access_detail_folder": "pasta",
   "access_detail_references": "referências",
-  "access_detail_prisma": "diagrama PRISMA"
+  "access_detail_prisma": "diagrama PRISMA",
+  "data_title": "Seus dados",
+  "data_intro": "\"Exportar tudo\" grava uma pasta nova em Downloads com todas as suas notas, de qualquer tipo, até as da lixeira, em formatos abertos: cada nota num arquivo JSON completo (texto, comentários, células e registros), o texto também em Markdown, os anexos na cópia limpa e as referências em CSL-JSON, com uma lista do que foi para onde. A pasta sai do cofre sem cifra: guarde-a num lugar seguro. As notas sensíveis só entram se você pedir.",
+  "data_export": "Exportar tudo",
+  "data_exporting": "Exportando…",
+  "data_done_one": "Pronto: {{count}} nota exportada para {{path}}. Anexos: {{files}}.",
+  "data_done_other": "Pronto: {{count}} notas exportadas para {{path}}. Anexos: {{files}}.",
+  "data_unread_one": "Um item não pôde ser lido neste aparelho (ainda não chegou ou não abre) e ficou de fora; o arquivo manifesto.json da pasta diz qual.",
+  "data_unread_other": "{{count}} itens não puderam ser lidos neste aparelho (ainda não chegaram ou não abrem) e ficaram de fora; o arquivo manifesto.json da pasta diz quais.",
+  "data_incomplete_one": "Uma nota pode estar incompleta: parte dela ainda não chegou a este aparelho, e ela saiu com o que há aqui. O manifesto.json diz qual; exporte de novo depois de sincronizar.",
+  "data_incomplete_other": "{{count}} notas podem estar incompletas: parte delas ainda não chegou a este aparelho, e elas saíram com o que há aqui. O manifesto.json diz quais; exporte de novo depois de sincronizar.",
+  "data_left_out_one": "Uma nota sensível, ou que guarda trechos de uma, ficou de fora.",
+  "data_left_out_other": "{{count}} notas sensíveis, ou que guardam trechos de uma, ficaram de fora.",
+  "access_detail_everything": "exportar tudo"
 }

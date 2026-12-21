@@ -7,6 +7,7 @@ import { isAppMessage, messageText } from "../i18n";
 import { vaultLocks } from "./session";
 import type {
   AccessCheck,
+  ExportedAll,
   AccessLine,
   SiteFile,
   SitePages,
@@ -221,6 +222,9 @@ export const api = {
   accessLog: (before: number | null, limit: number) => invoke<AccessLine[]>("access_log", { before, limit }),
   /** Checks the access diary's chain. */
   accessLogCheck: () => invoke<AccessCheck>("access_log_check"),
+  /** "Exportar tudo" (phase 20, 8d): every note, in open formats, to a new
+   * folder in Downloads; the sensitive notes only with `guarded`. */
+  exportEverything: (guarded: boolean) => invoke<ExportedAll>("export_everything", { guarded }),
   /** The sensitive notes closed by themselves, pushed from Rust. Returns an
    *  unsubscribe function. */
   onSensitiveClosed: async (cb: () => void): Promise<() => void> =>

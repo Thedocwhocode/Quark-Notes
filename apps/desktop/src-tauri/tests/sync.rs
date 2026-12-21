@@ -243,20 +243,30 @@ async fn sharing_a_note_between_two_people() {
     let left = ana.b.unshare_note(&n.id, &code).await.unwrap();
     assert!(left.is_empty());
 
-    // Shared once marked sensitive, it goes in the access diary as it
-    // leaves (phase 20, 8c).
+    // A note marked sensitive goes in the access diary as it is shared
+    // (phase 20, 8c). Another note: sharing this one again waits for the
+    // removal above to reach the server, which takes a sync round.
     assert!(ana.b.access_log(None, 10).unwrap().is_empty());
-    ana.b.note_sensitive_set(&n.id, true).unwrap();
+    let marked = ana.b.create_note(None, "doc").unwrap();
+    ana.b
+        .set_note_text(
+            &marked.id,
+            "# Prontuário
+
+Silva",
+        )
+        .unwrap();
+    ana.b.note_sensitive_set(&marked.id, true).unwrap();
     ana.b
         .sensitive_unlock("pão de queijo às três da tarde")
         .unwrap();
-    ana.b.share_note(&n.id, &code, "editor").await.unwrap();
+    ana.b.share_note(&marked.id, &code, "editor").await.unwrap();
     let lines = ana.b.access_log(None, 10).unwrap();
     let seen: Vec<_> = lines
         .iter()
         .map(|l| (l.action.as_str(), l.target.as_str()))
         .collect();
-    assert_eq!(seen, [("share", n.id.as_str()), ("drawer", "")]);
+    assert_eq!(seen, [("share", marked.id.as_str()), ("drawer", "")]);
 }
 
 /// Two computers of Ana and Bia's: one of Ana's takes Bia off (new key),

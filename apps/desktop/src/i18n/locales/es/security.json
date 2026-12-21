@@ -37,5 +37,18 @@
   "access_detail_move": "salió de la carpeta protegida",
   "access_detail_folder": "carpeta",
   "access_detail_references": "referencias",
-  "access_detail_prisma": "diagrama PRISMA"
+  "access_detail_prisma": "diagrama PRISMA",
+  "data_title": "Tus datos",
+  "data_intro": "\"Exportar todo\" guarda una carpeta nueva en Descargas con todas tus notas, de cualquier tipo, incluso las de la papelera, en formatos abiertos: cada nota en un archivo JSON completo (texto, comentarios, celdas y registros), el texto también en Markdown, los adjuntos en su copia limpia y las referencias en CSL-JSON, con una lista de qué fue a dónde. La carpeta sale de la bóveda sin cifrar: guárdala en un lugar seguro. Las notas sensibles solo entran si lo pides.",
+  "data_export": "Exportar todo",
+  "data_exporting": "Exportando…",
+  "data_done_one": "Listo: {{count}} nota exportada a {{path}}. Adjuntos: {{files}}.",
+  "data_done_other": "Listo: {{count}} notas exportadas a {{path}}. Adjuntos: {{files}}.",
+  "data_unread_one": "Un elemento no se pudo leer en este dispositivo (aún no llegó o no se abre) y quedó fuera; el archivo manifesto.json de la carpeta dice cuál.",
+  "data_unread_other": "{{count}} elementos no se pudieron leer en este dispositivo (aún no llegaron o no se abren) y quedaron fuera; el archivo manifesto.json de la carpeta dice cuáles.",
+  "data_incomplete_one": "Una nota puede estar incompleta: parte de ella aún no llegó a este dispositivo, y salió con lo que hay aquí. manifesto.json dice cuál; exporte de nuevo después de sincronizar.",
+  "data_incomplete_other": "{{count}} notas pueden estar incompletas: parte de ellas aún no llegó a este dispositivo, y salieron con lo que hay aquí. manifesto.json dice cuáles; exporte de nuevo después de sincronizar.",
+  "data_left_out_one": "Una nota sensible, o que guarda pasajes de una, quedó fuera.",
+  "data_left_out_other": "{{count}} notas sensibles, o que guardan pasajes de una, quedaron fuera.",
+  "access_detail_everything": "exportar todo"
 }

@@ -2,13 +2,15 @@
 // vault: how long the vault may sit unused before it closes by itself
 // (automatic logoff), kept at once on this device only (the vault's local
 // part, not synced: each computer has its own risk), and the access diary
-// of the sensitive notes (8c).
+// of the sensitive notes (8c), and "Seus dados": everything exported in
+// open formats (8d).
 import { useEffect, useState } from "react";
 import { Alert, Button, Dialog, Select } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import { useT } from "../i18n";
 import { AccessLog } from "./AccessLog";
+import { ExportEverything } from "./ExportEverything";
 
 /** The waits offered, in minutes; 0 is never. Rust takes up to 480. */
 const IDLE_CHOICES = [0, 5, 10, 15, 30, 60, 120, 240, 480] as const;
@@ -77,6 +79,7 @@ export function SecurityDialog({ open, onClose }: { open: boolean; onClose: () =
         )}
         {error && <Alert severity="error">{error}</Alert>}
         <AccessLog open={open} />
+        <ExportEverything open={open} />
       </div>
     </Dialog>
   );

@@ -313,3 +313,21 @@ fn a_guarded_articles_cells_stay_out_of_the_matrix_search() {
         "an erased article's cells found the matrix"
     );
 }
+
+/// "Exportar tudo" counts a matrix as guarded while a row's article is
+/// guarded or gone from this device (phase 20, 8d): its cells quote the
+/// article, so the matrix stays out unless the person says to put the
+/// sensitive notes in. With no such row it goes as any note.
+#[test]
+fn a_matrix_about_a_guarded_article_counts_as_guarded_for_the_export() {
+    let (_d, mut ws) = fresh();
+    let (id, ids) = review(&mut ws);
+    assert_eq!(ws.portable_guarded(&id).unwrap(), Some(false));
+    ws.set_note_sensitive(&ids[1], true).unwrap();
+    assert_eq!(ws.portable_guarded(&id).unwrap(), Some(true));
+    ws.set_note_sensitive(&ids[1], false).unwrap();
+    assert_eq!(ws.portable_guarded(&id).unwrap(), Some(false));
+    ws.trash_note(&ids[0]).unwrap();
+    ws.purge_note(&ids[0]).unwrap();
+    assert_eq!(ws.portable_guarded(&id).unwrap(), Some(true));
+}

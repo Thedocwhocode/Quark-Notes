@@ -5,6 +5,7 @@ pub mod ask;
 pub mod backend;
 pub mod citeid;
 pub mod cover;
+pub mod everything;
 pub mod idle;
 pub mod keys;
 pub mod locale;
@@ -425,6 +426,22 @@ async fn site_pages(
     let guarded = guarded.unwrap_or(false);
     blocking(&b, move |b| {
         b.site_pages(&ids, &unpublished, &untitled, guarded)
+    })
+    .await
+}
+/// "Exportar tudo" (phase 20, deliverable 8d): every note, its files and
+/// the references written to a new folder in Downloads in open formats;
+/// the sensitive notes go in only with `guarded`, which needs the drawer
+/// open.
+#[tauri::command]
+async fn export_everything(
+    app: tauri::AppHandle,
+    b: B<'_>,
+    guarded: Option<bool>,
+) -> CmdResult<everything::ExportedAll> {
+    let dir = downloads(&app)?;
+    blocking(&b, move |b| {
+        b.export_everything(&dir, guarded.unwrap_or(false))
     })
     .await
 }
@@ -2246,6 +2263,7 @@ pub fn run() {
             references_export,
             site_pages,
             site_save,
+            export_everything,
             references_check,
             references_save,
             qr_svg,

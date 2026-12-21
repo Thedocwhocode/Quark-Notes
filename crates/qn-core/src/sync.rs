@@ -1039,6 +1039,12 @@ pub struct SyncSession {
     /// subscription a newer one replaced (see
     /// [`SyncSession::subscription_answered`]).
     subscribing: HashMap<DocId, VecDeque<Subscribing>>,
+    /// Notes followed again from the start of their log (older keys came
+    /// in), until that subscription is answered: a live update before then
+    /// was sent to the subscription before it. Taking that subscription
+    /// back unsent ([`SyncSession::release`]) leaves the note here, so the
+    /// next poll's subscription reads from the start in its place.
+    rereading: HashSet<DocId>,
     /// How many times parked documents were followed again.
     unparks: u64,
     /// Documents whose log this session has read up to the head the server
@@ -1346,6 +1352,7 @@ impl SyncSession {
             pieces: HashMap::new(),
             parked: HashSet::new(),
             subscribing: HashMap::new(),
+            rereading: HashSet::new(),
             unparks: 0,
             caught_up: HashSet::new(),
             awaiting_key: HashMap::new(),
@@ -1466,6 +1473,11 @@ struct Subscribing {
     /// The place in the document's log it asked to read from: the cursor
     /// when it went out.
     since: u64,
+    /// Whether it went out to read the log again from the start (older
+    /// keys came in, see [`SyncSession::rereading`]): only its answer ends
+    /// that reading. One from before it, answered after a command took the
+    /// newer one back (see [`SyncSession::release`]), does not.
+    reread: bool,
 }
 
 /// Meta key: the generation of this vault's header that the server turned
@@ -1971,6 +1983,22 @@ impl Workspace {
         })
     }
 
+    /// Notes owing a reading of their log from the start (a note someone
+    /// else shared, from before this device's vault listed what did not
+    /// open): their cursor goes back to the start and the poll follows them
+    /// again from there, as when older keys come in. The mark is turned to
+    /// an ordinary wait once the cursor is back, so a stop in between only
+    /// repeats this.
+    fn reread_owed(&mut self) -> Result<()> {
+        for id in self.store.notes_owing_reread()? {
+            let (doc, _) = self.note_doc(&id)?;
+            self.store.reset_cursor(&doc.0)?;
+            self.store.retry_note_content(&id)?;
+            self.reread_wanted.insert(doc);
+        }
+        Ok(())
+    }
+
     /// The server document of an attached file, and its salt.
     pub(crate) fn asset_doc(&self, attachment_id: &str) -> (DocId, qn_sync_proto::Salt) {
         let salt = asset_salt(attachment_id);
@@ -2316,7 +2344,31 @@ impl Workspace {
                 }
                 Ok(out)
             }
-            ServerMsg::Updates { doc, items, .. } => {
+            ServerMsg::Updates { doc, items, live } => {
+                // A log to be read again from the start (older keys came
+                // in): what the subscription before brings would step its
+                // cursor, put back to the start, over what it skipped. The
+                // next poll follows it again from the start, and all of it
+                // comes then.
+                if self.reread_wanted.contains(&doc) {
+                    return Ok(vec![]);
+                }
+                // Likewise while a newer subscription is on its way: what
+                // comes before the older one's answer is that one's
+                // catch-up, and the newer one brings all of it again from
+                // the place it asked for, which the cursor has not passed.
+                if s.subscribing.get(&doc).is_some_and(|sent| sent.len() > 1) {
+                    return Ok(vec![]);
+                }
+                // A live update for a note followed again from the start,
+                // before that subscription is answered, was sent to the one
+                // before it (the server queued it before it took the new
+                // one): the new catch-up, read after that, brings it, and
+                // taken now it would step the cursor over what the catch-up
+                // has to bring first.
+                if live && s.rereading.contains(&doc) {
+                    return Ok(vec![]);
+                }
                 let Some(target) = s.targets.get(&doc).cloned() else {
                     return Ok(vec![]);
                 };
@@ -2380,6 +2432,24 @@ impl Workspace {
                 if answered.is_some_and(|(_, later)| later) {
                     return Ok(vec![]);
                 }
+                // The answer to a subscription from before older keys came
+                // in: its head would step the cursor, put back to the start,
+                // over what did not open, and the note would count as whole.
+                // The next poll follows it again from the start.
+                if self.reread_wanted.contains(&doc) {
+                    return Ok(vec![]);
+                }
+                // While the log is read again from the start, only the
+                // answer to the subscription that does it counts. One from
+                // before it (its newer one taken back unsent, see
+                // `SyncSession::release`) has the same head problem as
+                // above: the next poll follows it again from the start.
+                if s.rereading.contains(&doc) && !answered.is_some_and(|(sent, _)| sent.reread) {
+                    return Ok(vec![]);
+                }
+                // The answer to the subscription that reads it again from
+                // the start: live updates count again from here.
+                s.rereading.remove(&doc);
                 // A log that ends before what this device had read when it
                 // asked to follow it: the server lost data (see
                 // `Workspace::log_shorter`). Compared with that place, not
@@ -2400,6 +2470,12 @@ impl Workspace {
                 // target) is not caught up.
                 if s.targets.contains_key(&doc) && s.caught_up.insert(doc) {
                     s.poll_wanted = true;
+                }
+                // A note's document read to its end: its content is here,
+                // whatever it holds (phase 20, 8d), unless an update in it
+                // could not be opened (the mark stays then).
+                if let Some(Target::Note(id)) = s.targets.get(&doc) {
+                    self.store.clear_note_awaiting(id)?;
                 }
                 // Everything up to `head` that did not come is ours (see
                 // `Workspace::note_subscribed`).
@@ -3245,10 +3321,12 @@ impl Workspace {
         self.settle_chat_forgets_or_say();
         // Notes whose older keys just came in: followed again from the
         // start of their log (the cursor is already back in the vault).
+        self.reread_owed()?;
         for doc in std::mem::take(&mut self.reread_wanted) {
             s.targets.remove(&doc);
             s.parked.remove(&doc);
             s.caught_up.remove(&doc);
+            s.rereading.insert(doc);
         }
         // Removals whose key change is queued, not yet in the manifest. A
         // failed write does not hold up the rest of the poll (edits, grants,
@@ -3327,6 +3405,7 @@ impl Workspace {
                 .push_back(Subscribing {
                     unparks: s.unparks,
                     since: sub_since,
+                    reread: s.rereading.contains(&doc),
                 });
             s.targets.insert(doc, target);
         }
@@ -3727,7 +3806,11 @@ impl Workspace {
                     {
                         // Sealed under a key we do not have yet (it travels
                         // in the manifest or a key epoch): stop here, keep
-                        // the cursor, and come back when it arrives.
+                        // the cursor, and come back when it arrives. Until
+                        // then the note lacks that update: an export names
+                        // it as maybe incomplete, and the catch-up that reads
+                        // past it clears that.
+                        self.store.set_note_awaiting(note_id)?;
                         s.parked.insert(doc);
                         s.targets.remove(&doc);
                         s.caught_up.remove(&doc);
@@ -3742,6 +3825,11 @@ impl Workspace {
                         s.changes
                             .errors
                             .push("an update to a note could not be opened and was skipped".into());
+                        // Part of the note is not here: reading its log to
+                        // the end does not make it whole, so an export names
+                        // it as maybe incomplete until a key that opens it
+                        // has the log read again from the start.
+                        self.store.set_note_missing(note_id)?;
                         cursor = item.seq;
                         continue;
                     };
@@ -3771,6 +3859,8 @@ impl Workspace {
                                 "an update to a note did not match the copy here; that note waits for the next sync"
                                     .into(),
                             );
+                            // The note lacks that update until then.
+                            self.store.set_note_awaiting(note_id)?;
                             s.parked.insert(doc);
                             s.targets.remove(&doc);
                             s.caught_up.remove(&doc);
@@ -6902,6 +6992,9 @@ impl Workspace {
             // still starts over.
             let (doc, _) = self.note_doc(&note_id)?;
             self.store.reset_cursor(&doc.0)?;
+            // What did not open may open now: read to its end again, the
+            // note's content counts as here.
+            self.store.retry_note_content(&note_id)?;
             self.reread_wanted.insert(doc);
         }
         for k in missing {
@@ -7256,6 +7349,60 @@ mod stale_tests {
         )
         .unwrap();
         assert!(!s.take_poll_wanted(), "not followed");
+    }
+
+    /// A note the manifest brings from another device waits for its
+    /// content until its document is read to its end here (phase 20, 8d):
+    /// until then "Exportar tudo" names it as not read instead of writing
+    /// it out empty. A note made here never waits, and an empty one that
+    /// arrived is here as it is.
+    #[test]
+    fn a_note_from_another_device_waits_for_its_content_until_read() {
+        let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (mut a, mut b) = (workspace(&da), workspace(&db));
+        let mine = b.create_note(None, NoteKind::Doc).unwrap().id;
+        let note = a.create_note(None, NoteKind::Doc).unwrap().id;
+        b.manifest
+            .import(&a.manifest.export_all().unwrap())
+            .unwrap();
+        b.project_manifest().unwrap();
+        assert!(b.store.note_awaiting(&note).unwrap());
+        assert!(!b.store.note_awaiting(&mine).unwrap());
+        assert!(b.portable_note(&note).unwrap().incomplete);
+        assert!(!b.portable_note(&mine).unwrap().incomplete);
+        // Projected again, the row is not new: it does not wait again.
+        b.store.clear_note_awaiting(&note).unwrap();
+        b.project_manifest().unwrap();
+        assert!(!b.store.note_awaiting(&note).unwrap());
+        b.store.set_note_awaiting(&note).unwrap();
+
+        let mut s = SyncSession::ready_for_tests();
+        let (doc, _) = b.note_doc(&note).unwrap();
+        // A document not followed says nothing of the note.
+        b.sync_handle(
+            &mut s,
+            ServerMsg::Subscribed {
+                doc,
+                head: 0,
+                writable: true,
+            },
+        )
+        .unwrap();
+        assert!(b.store.note_awaiting(&note).unwrap());
+        s.targets.insert(doc, Target::Note(note.clone()));
+        b.sync_handle(
+            &mut s,
+            ServerMsg::Subscribed {
+                doc,
+                head: 0,
+                writable: true,
+            },
+        )
+        .unwrap();
+        assert!(!b.store.note_awaiting(&note).unwrap());
+        let whole = b.portable_note(&note).unwrap();
+        assert_eq!(whole.text, Some(("md", String::new())));
+        assert!(!whole.incomplete);
     }
 
     /// A vault with one note whose first edit the server took, and someone
@@ -7862,10 +8009,198 @@ mod stale_tests {
 
         // Once an epoch announced key 5 but the key is not here yet, the
         // same kind of update waits for it instead.
+        assert!(!w.store.note_awaiting(&note_id).unwrap());
         w.raise_epoch_seen(&note_id, 5).unwrap();
         w.sync_handle(&mut s, updates(3, invented(5))).unwrap();
         assert!(s.parked.contains(&doc));
         assert_eq!(w.store.cursor(&doc.0).unwrap(), 2);
+        // Parked, the note lacks that update: an export says it may be
+        // incomplete.
+        assert!(w.store.note_awaiting(&note_id).unwrap());
+    }
+
+    /// An update that cannot be opened leaves its note missing part of its
+    /// content: reading the log to its end does not make it whole, and an
+    /// export names it as maybe incomplete.
+    #[test]
+    fn a_note_with_an_update_that_did_not_open_stays_incomplete() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
+        let mut garbled = 1u32.to_be_bytes().to_vec();
+        garbled.extend_from_slice(&[7; 16]);
+        garbled.extend_from_slice(b"nothing anyone can open");
+        let item = ServerMsg::Updates {
+            doc,
+            items: vec![Item {
+                seq: 2,
+                data: ByteBuf::from(garbled),
+                kind: ItemKind::Data,
+            }],
+            live: false,
+        };
+        w.sync_handle(&mut s, item).unwrap();
+        assert!(w.store.note_awaiting(&note_id).unwrap());
+        assert!(s.targets.contains_key(&doc));
+        let subscribed = ServerMsg::Subscribed {
+            doc,
+            head: 2,
+            writable: true,
+        };
+        w.sync_handle(&mut s, subscribed).unwrap();
+        assert!(w.store.note_awaiting(&note_id).unwrap());
+        assert!(w.portable_note(&note_id).unwrap().incomplete);
+    }
+
+    /// A shared note from before this version owes a reading from the
+    /// start: the next poll puts its cursor back and follows it from there,
+    /// and only that reading's answer clears it.
+    #[test]
+    fn a_note_owing_a_reading_from_the_start_is_read_from_the_start() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
+        w.store.advance_cursor(&doc.0, 5).unwrap();
+        w.store
+            .run_sql_for_tests(&format!(
+                "INSERT INTO notes_awaiting (note_id, missing) VALUES ('{note_id}', 2)"
+            ))
+            .unwrap();
+        w.sync_poll(&mut s).unwrap();
+        assert_eq!(w.store.cursor(&doc.0).unwrap(), 0);
+        assert!(w.store.notes_owing_reread().unwrap().is_empty());
+        assert!(w.store.note_awaiting(&note_id).unwrap());
+        assert!(s.subscribing.contains_key(&doc));
+        w.sync_handle(
+            &mut s,
+            ServerMsg::Subscribed {
+                doc,
+                head: 5,
+                writable: true,
+            },
+        )
+        .unwrap();
+        assert!(!w.store.note_awaiting(&note_id).unwrap());
+    }
+
+    /// A note with an update that did not open, whose log is put back to
+    /// be read again from the start, as an invite bringing older keys does.
+    fn owe_reading_from_the_start(w: &mut Workspace, note_id: &str, doc: DocId) {
+        w.store.set_note_missing(note_id).unwrap();
+        w.store.reset_cursor(&doc.0).unwrap();
+        w.store.retry_note_content(note_id).unwrap();
+        w.reread_wanted.insert(doc);
+    }
+
+    /// A live update at `seq` for `doc`, with a body that does not open.
+    fn live_update(doc: DocId, seq: u64) -> ServerMsg {
+        ServerMsg::Updates {
+            doc,
+            items: vec![Item {
+                seq,
+                data: ByteBuf::from(b"x".to_vec()),
+                kind: ItemKind::Data,
+            }],
+            live: true,
+        }
+    }
+
+    /// Older keys came in and the log is to be read again from the start:
+    /// what the subscription from before still brings (its updates, its
+    /// answer) moves neither the cursor nor the note's mark, so the
+    /// reading from the start finds what did not open.
+    #[test]
+    fn the_old_subscription_does_not_step_over_a_reading_from_the_start() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
+        owe_reading_from_the_start(&mut w, &note_id, doc);
+        let late = Item {
+            seq: 5,
+            data: ByteBuf::from(b"x".to_vec()),
+            kind: ItemKind::Data,
+        };
+        let updates = ServerMsg::Updates {
+            doc,
+            items: vec![late],
+            live: true,
+        };
+        w.sync_handle(&mut s, updates).unwrap();
+        let subscribed = ServerMsg::Subscribed {
+            doc,
+            head: 9,
+            writable: true,
+        };
+        w.sync_handle(&mut s, subscribed.clone()).unwrap();
+        assert_eq!(w.store.cursor(&doc.0).unwrap(), 0);
+        assert!(w.store.note_awaiting(&note_id).unwrap());
+        // The poll follows it again from the start; a live update the
+        // server had queued for the subscription before still comes first,
+        // and is left for the new catch-up.
+        w.sync_poll(&mut s).unwrap();
+        assert!(s.subscribing.contains_key(&doc));
+        w.sync_handle(&mut s, live_update(doc, 7)).unwrap();
+        assert_eq!(w.store.cursor(&doc.0).unwrap(), 0);
+        // Its answer counts, and live updates after it do too.
+        w.sync_handle(&mut s, subscribed).unwrap();
+        assert!(!w.store.note_awaiting(&note_id).unwrap());
+        w.sync_handle(&mut s, live_update(doc, 12)).unwrap();
+        assert_eq!(w.store.cursor(&doc.0).unwrap(), 12);
+    }
+
+    /// The subscription that reads a log again from the start is taken
+    /// back unsent (a share code typed wrong, say) while the one before it
+    /// is still unanswered: that older answer neither ends the reading nor
+    /// clears the note's mark, and a live update queued for it still waits
+    /// for the next reading from the start (CodeRabbit on PR 167).
+    #[test]
+    fn taking_back_a_reading_from_the_start_keeps_it_owed() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
+        // The subscription from before, still on its way.
+        s.subscribing
+            .entry(doc)
+            .or_default()
+            .push_back(Subscribing {
+                unparks: s.unparks,
+                since: 3,
+                reread: false,
+            });
+        owe_reading_from_the_start(&mut w, &note_id, doc);
+        let out = w.sync_poll(&mut s).unwrap();
+        let subscribe: Vec<ClientMsg> = out
+            .into_iter()
+            .filter(
+                |m| matches!(m, ClientMsg::Subscribe { docs } if docs.iter().any(|d| d.doc == doc)),
+            )
+            .collect();
+        assert_eq!(subscribe.len(), 1);
+        s.release(&subscribe);
+        let old = ServerMsg::Subscribed {
+            doc,
+            head: 9,
+            writable: true,
+        };
+        w.sync_handle(&mut s, old).unwrap();
+        assert!(s.rereading.contains(&doc));
+        assert!(w.store.note_awaiting(&note_id).unwrap());
+        assert_eq!(w.store.cursor(&doc.0).unwrap(), 0);
+        // The next poll reads it from the start again; what was queued for
+        // the old subscription is left for that catch-up.
+        w.sync_poll(&mut s).unwrap();
+        w.sync_handle(&mut s, live_update(doc, 7)).unwrap();
+        assert_eq!(w.store.cursor(&doc.0).unwrap(), 0);
+        assert!(w.store.note_awaiting(&note_id).unwrap());
+        // Its own answer ends the reading.
+        let answer = ServerMsg::Subscribed {
+            doc,
+            head: 9,
+            writable: true,
+        };
+        w.sync_handle(&mut s, answer).unwrap();
+        assert!(!s.rereading.contains(&doc));
+        assert!(!w.store.note_awaiting(&note_id).unwrap());
     }
 
     #[test]
@@ -8226,6 +8561,9 @@ mod stale_tests {
             .put_incoming_share(1, &ana.account().0, &invite, now_ms())
             .unwrap();
         carla.accept_share(1).unwrap();
+        // Accepted, its content follows: until then it waits (phase 20, 8d).
+        assert!(carla.store.note_awaiting(&note.id).unwrap());
+        assert!(!ana.store.note_awaiting(&note.id).unwrap());
         let md = tempfile::tempdir().unwrap();
         let mallory = workspace(&md);
         let forged = key.rotate().unwrap();
@@ -10728,7 +11066,12 @@ mod stale_tests {
         // A poll in between reads the log past again.
         carla.reread_wanted.clear();
         carla.store.advance_cursor(&cdoc.0, 7).unwrap();
+        // The edits that did not open under the newest key alone made the
+        // note miss part of its content; read again, it may be whole.
+        carla.store.set_note_missing(&note.id).unwrap();
         carla.accept_share(2).unwrap();
+        carla.store.clear_note_awaiting(&note.id).unwrap();
+        assert!(!carla.store.note_awaiting(&note.id).unwrap());
         assert_eq!(carla.store.note_keys(&note.id).unwrap().len(), 3);
         assert_eq!(carla.store.cursor(&cdoc.0).unwrap(), 0);
         assert!(carla.reread_wanted.contains(&cdoc));
@@ -12008,6 +12351,7 @@ mod stale_tests {
         assert!(s.parked.contains(&doc) && !s.targets.contains_key(&doc));
         assert_eq!(w.store.cursor(&doc.0).unwrap(), before, "read again later");
         assert_eq!(w.read_note(&note_id).unwrap().body, "Plano unico");
+        assert!(w.store.note_awaiting(&note_id).unwrap(), "maybe incomplete");
         assert!(
             s.targets.contains_key(&w.manifest_doc()),
             "the rest goes on"
@@ -12035,6 +12379,19 @@ mod stale_tests {
         s.unpark();
         w.sync_poll(&mut s).unwrap();
         assert_eq!(s.subscribing[&doc].len(), 2);
+        // The replaced one's catch-up does not step the cursor either: the
+        // newer one brings it again.
+        let stale = ServerMsg::Updates {
+            doc,
+            items: vec![Item {
+                seq: before + 2,
+                data: ByteBuf::from(b"x".to_vec()),
+                kind: ItemKind::Data,
+            }],
+            live: false,
+        };
+        w.sync_handle(&mut s, stale).unwrap();
+        assert_eq!(w.store.cursor(&doc.0).unwrap(), before, "not stepped");
 
         let subscribed = ServerMsg::Subscribed {
             doc,

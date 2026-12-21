@@ -374,3 +374,18 @@ pub fn only_file(dir: &std::path::Path) -> String {
     assert_eq!(files.len(), 1, "{files:?}");
     std::fs::read_to_string(&files[0]).unwrap()
 }
+
+/// The access diary of `b`, oldest first, each line as `pick` takes it.
+pub fn diary_of<T>(
+    b: &Backend,
+    pick: impl Fn(quark_notes_desktop::sensitive::AccessLineDto) -> T,
+) -> Vec<T> {
+    let mut lines: Vec<T> = b
+        .access_log(None, 100)
+        .unwrap()
+        .into_iter()
+        .map(pick)
+        .collect();
+    lines.reverse();
+    lines
+}

@@ -103,7 +103,9 @@ describe("Mermaid drawing", () => {
     await waitFor(async () => expect(await shown(container)).toContain("A"));
     rerender(<MermaidPreview text="graph TD; B" wait={0} />);
     await waitFor(async () => expect(await shown(container)).toContain("B"));
-    expect(liveObjectUrls()).toBe(before + 1);
+    // The old picture is freed by its effect's cleanup, which React runs
+    // after the new one is on screen: waited for, not assumed done.
+    await waitFor(() => expect(liveObjectUrls()).toBe(before + 1));
     unmount();
     expect(liveObjectUrls()).toBe(before);
   });

@@ -622,7 +622,12 @@ impl Backend {
     /// diary: an opening only the first time since the drawer opened.
     /// Under the vault's lock; the drawer's is let go before the diary is
     /// written.
-    fn pass_and_log(&self, ws: &mut Workspace, shut: bool, access: Access<'_>) -> CmdResult<()> {
+    pub(crate) fn pass_and_log(
+        &self,
+        ws: &mut Workspace,
+        shut: bool,
+        access: Access<'_>,
+    ) -> CmdResult<()> {
         if shut {
             return Err(sensitive_locked());
         }
@@ -839,6 +844,18 @@ mod tests {
                 .unwrap()
                 .text
                 .contains("sigilo")
+        );
+        // Exporting everything with the sensitive notes in: nothing goes,
+        // and the folder it began is taken away.
+        let out = tmp.path().join("baixados");
+        std::fs::create_dir(&out).unwrap();
+        fail(true);
+        assert!(b.export_everything(&out, true).is_err());
+        fail(false);
+        assert_eq!(
+            std::fs::read_dir(&out).unwrap().count(),
+            0,
+            "a failed export left a folder"
         );
         // To the trash and deleted for good, the same.
         fail(true);

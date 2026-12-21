@@ -445,6 +445,13 @@ impl Model {
     }
 }
 
+/// Mind map document `doc` as its Markdown outline, for a reader that
+/// already holds the document (the export reads each note once, without
+/// keeping it open).
+pub(crate) fn outline_of(doc: &crate::doc::NoteDoc) -> String {
+    mindmap_outline(&Model::from_elements(&doc.canvas_elements_where(Model::wanted)).view())
+}
+
 /// The map as a Markdown outline: the central idea as the heading, its
 /// branches as nested bullets (folded branches too: folding only hides).
 pub(crate) fn mindmap_outline(view: &MindmapView) -> String {

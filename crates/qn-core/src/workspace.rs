@@ -2231,32 +2231,40 @@ impl Workspace {
                     Ok(w) => w,
                     Err(_) => continue,
                 };
-                let row = match st.note(&n.id) {
+                // A row new here comes from another device: its content
+                // follows when its document is read (see `notes_awaiting`).
+                let (row, fresh) = match st.note(&n.id) {
                     Ok(mut row) => {
                         row.folder_id = folder;
                         row.pinned = n.pinned;
                         row.sensitive = n.sensitive || lost_guard(&n.folder);
                         row.trashed_at = n.trashed;
-                        row
+                        (row, false)
                     }
-                    Err(_) => NoteRow {
-                        id: n.id.clone(),
-                        folder_id: folder,
-                        kind,
-                        title: String::new(),
-                        excerpt: String::new(),
-                        pinned: n.pinned,
-                        created_at: n.created,
-                        updated_at: n.created,
-                        trashed_at: n.trashed,
-                        key_version: wrapped.version,
-                        sensitive: n.sensitive || lost_guard(&n.folder),
-                        guarded: false,
-                    },
+                    Err(_) => (
+                        NoteRow {
+                            id: n.id.clone(),
+                            folder_id: folder,
+                            kind,
+                            title: String::new(),
+                            excerpt: String::new(),
+                            pinned: n.pinned,
+                            created_at: n.created,
+                            updated_at: n.created,
+                            trashed_at: n.trashed,
+                            key_version: wrapped.version,
+                            sensitive: n.sensitive || lost_guard(&n.folder),
+                            guarded: false,
+                        },
+                        true,
+                    ),
                 };
                 let mut row = row;
                 row.key_version = row.key_version.max(wrapped.version);
                 st.put_note(&row)?;
+                if fresh {
+                    st.set_note_awaiting(&n.id)?;
+                }
                 // Never over a key already here: one taken from the note's
                 // log is the authority for its version (see `accept_epoch`).
                 st.add_note_key(&n.id, wrapped.version, n.key.as_bytes())?;
@@ -2515,10 +2523,13 @@ impl Workspace {
         };
         // All or nothing: a note row without its owner would read as one of
         // our own notes, and a retry would find the row and skip this.
+        // Its content follows once its document is read (see
+        // `notes_awaiting`).
         self.store.transaction(|st| {
             st.put_note(&row)?;
             st.put_note_key(id, wrapped.version, &wrapped_json)?;
-            st.set_note_owner(id, owner)
+            st.set_note_owner(id, owner)?;
+            st.set_note_awaiting(id)
         })?;
         self.mirror_note(id)
     }

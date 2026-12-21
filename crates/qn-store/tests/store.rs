@@ -298,7 +298,8 @@ fn version_one_databases_migrate() {
     let path = dir.path().join("v1.db");
     let key = Key32::random().unwrap();
     // Build a v1 database by hand: schema 1 only (its word index too, which
-    // migration 15 maps), one old update.
+    // migration 15 maps, and its snapshots, which migration 26 reads), one
+    // old update.
     run_raw(
         &path,
         &key,
@@ -308,6 +309,7 @@ fn version_one_databases_migrate() {
              CREATE TABLE note_updates (seq INTEGER PRIMARY KEY AUTOINCREMENT, note_id TEXT NOT NULL, data BLOB NOT NULL, synced INTEGER NOT NULL DEFAULT 0);
              INSERT INTO notes (id, created_at, updated_at) VALUES ('n', 1, 1);
              INSERT INTO note_updates (note_id, data) VALUES ('n', x'01');
+             CREATE TABLE note_snapshots (note_id TEXT PRIMARY KEY, data BLOB NOT NULL);
              CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB NOT NULL);
              CREATE VIRTUAL TABLE notes_fts USING fts5(note_id UNINDEXED, title, body, tokenize = 'unicode61 remove_diacritics 2');
              PRAGMA user_version = 1;",
@@ -2113,4 +2115,70 @@ fn a_guarded_note_found_by_its_title_keeps_its_place_whatever_its_text() {
     )
     .unwrap();
     assert_eq!(ids(), before, "the guarded text moved its note");
+}
+
+/// A note waiting for its content stays listed until its content is said
+/// to be here, and goes from the list with its note (phase 20, 8d).
+#[test]
+fn a_note_waits_for_its_content_until_told_and_never_after_its_purge() {
+    let s = mem();
+    s.put_note(&note("n1", None, 1)).unwrap();
+    s.put_note(&note("n2", None, 2)).unwrap();
+    assert!(!s.note_awaiting("n1").unwrap());
+    s.set_note_awaiting("n1").unwrap();
+    s.set_note_awaiting("n1").unwrap();
+    s.set_note_awaiting("n2").unwrap();
+    assert!(s.note_awaiting("n1").unwrap() && s.note_awaiting("n2").unwrap());
+    // An update of the row's details is not its content.
+    s.put_note(&note("n1", None, 3)).unwrap();
+    assert!(s.note_awaiting("n1").unwrap());
+    s.clear_note_awaiting("n1").unwrap();
+    assert!(!s.note_awaiting("n1").unwrap());
+    s.purge_note("n2").unwrap();
+    assert!(!s.note_awaiting("n2").unwrap());
+    // A note made again under the same id starts with its content here.
+    s.put_note(&note("n2", None, 4)).unwrap();
+    assert!(!s.note_awaiting("n2").unwrap());
+    // Only a note the vault has can wait.
+    assert!(s.set_note_awaiting("nunca").is_err());
+}
+
+/// A note with an update that did not open stays waiting when its log is
+/// read to its end, also when it is listed as waiting again, until its log
+/// is read again from the start.
+#[test]
+fn a_note_missing_part_of_its_content_waits_until_read_again() {
+    let s = mem();
+    s.put_note(&note("n1", None, 1)).unwrap();
+    s.set_note_missing("n1").unwrap();
+    s.set_note_awaiting("n1").unwrap();
+    s.clear_note_awaiting("n1").unwrap();
+    assert!(s.note_awaiting("n1").unwrap());
+    s.retry_note_content("n1").unwrap();
+    assert!(s.note_awaiting("n1").unwrap());
+    s.clear_note_awaiting("n1").unwrap();
+    assert!(!s.note_awaiting("n1").unwrap());
+    // Missing marks a note waiting even when it was not listed before.
+    s.set_note_missing("n1").unwrap();
+    assert!(s.note_awaiting("n1").unwrap());
+    // And a note already waiting for its content.
+    s.put_note(&note("n2", None, 2)).unwrap();
+    s.set_note_awaiting("n2").unwrap();
+    s.set_note_missing("n2").unwrap();
+    s.clear_note_awaiting("n2").unwrap();
+    assert!(s.note_awaiting("n2").unwrap());
+    assert!(s.notes_owing_reread().unwrap().is_empty());
+    // A reading from the start owed (as migration 26 leaves a shared note)
+    // stays owed through an update that did not open and a reading to the
+    // end, and goes once the log is read again from the start.
+    s.put_note(&note("n3", None, 3)).unwrap();
+    s.run_sql_for_tests("INSERT INTO notes_awaiting (note_id, missing) VALUES ('n3', 2)")
+        .unwrap();
+    s.set_note_missing("n3").unwrap();
+    s.clear_note_awaiting("n3").unwrap();
+    assert_eq!(s.notes_owing_reread().unwrap(), ["n3"]);
+    s.retry_note_content("n3").unwrap();
+    assert!(s.notes_owing_reread().unwrap().is_empty());
+    s.clear_note_awaiting("n3").unwrap();
+    assert!(!s.note_awaiting("n3").unwrap());
 }

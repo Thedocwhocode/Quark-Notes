@@ -318,6 +318,47 @@ fn shown_content(doc: &LoroDoc) -> Vec<(String, LoroValue)> {
     out
 }
 
+/// One entry of a note's element map in an open form: the JSON it holds,
+/// when it holds JSON text (as every element does), else the value itself.
+fn element_json(value: &LoroValue) -> serde_json::Value {
+    match value {
+        LoroValue::String(s) => {
+            serde_json::from_str(s).unwrap_or_else(|_| serde_json::Value::from(s.to_string()))
+        }
+        other => loro_json(other),
+    }
+}
+
+/// A CRDT value as JSON: maps with their keys in order, bytes as base64, a
+/// number that JSON cannot hold (not finite) as null.
+fn loro_json(value: &LoroValue) -> serde_json::Value {
+    use base64::Engine as _;
+    match value {
+        LoroValue::Null | LoroValue::Container(_) => serde_json::Value::Null,
+        LoroValue::Bool(b) => (*b).into(),
+        LoroValue::Double(d) => {
+            serde_json::Number::from_f64(*d).map_or(serde_json::Value::Null, Into::into)
+        }
+        LoroValue::I64(i) => (*i).into(),
+        LoroValue::String(s) => s.to_string().into(),
+        LoroValue::Binary(b) => {
+            let bytes: &[u8] = b;
+            base64::engine::general_purpose::STANDARD
+                .encode(bytes)
+                .into()
+        }
+        LoroValue::List(l) => l.iter().map(loro_json).collect::<Vec<_>>().into(),
+        LoroValue::Map(m) => {
+            let mut keys: Vec<&String> = m.keys().collect();
+            keys.sort();
+            keys.into_iter()
+                .map(|k| (k.clone(), loro_json(&m[k])))
+                .collect::<serde_json::Map<_, _>>()
+                .into()
+        }
+    }
+}
+
 /// Whether `id` is the root map `elements` (a canvas's elements, a text
 /// note's comments).
 pub(crate) fn is_elements(id: &ContainerID) -> bool {
@@ -535,6 +576,38 @@ impl NoteDoc {
     /// The note's text as it stands.
     pub fn text(&self) -> String {
         self.doc.get_text("body").to_string()
+    }
+
+    /// Everything the note holds, in an open form (phase 20, deliverable
+    /// 8d): its text as `text`, each entry of its element map under
+    /// `elements` (an entry kept as JSON text is given as that JSON), and
+    /// any other root under its own name. Bytes go as base64.
+    pub fn portable(&self) -> serde_json::Value {
+        let mut out = serde_json::Map::new();
+        out.insert("text".into(), self.text().into());
+        if let LoroValue::Map(roots) = self.doc.get_deep_value() {
+            let mut names: Vec<&String> = roots.keys().collect();
+            names.sort();
+            for name in names {
+                let value = &roots[name];
+                match (name.as_str(), value) {
+                    ("body", _) => {}
+                    ("elements", LoroValue::Map(m)) => {
+                        let mut keys: Vec<&String> = m.keys().collect();
+                        keys.sort();
+                        let elements = keys
+                            .into_iter()
+                            .map(|k| (k.clone(), element_json(&m[k])))
+                            .collect::<serde_json::Map<_, _>>();
+                        out.insert("elements".into(), elements.into());
+                    }
+                    _ => {
+                        out.insert(name.clone(), loro_json(value));
+                    }
+                }
+            }
+        }
+        out.into()
     }
 
     /// The document's version: what it has seen from each peer.

@@ -134,6 +134,8 @@
   "export_unknown_format": "未知的导出格式：{{format}}",
   "export_no_folder": "找不到这台电脑的“下载”文件夹。请使用“复制”。",
   "export_save_failed": "无法保存文件：{{detail}}",
+  "export_left_partial": "导出已停止（{{cause}}），未完成的文件夹无法删除：{{path}}。其中有提示文件 exportacao-incompleta.txt；请手动删除。",
+  "export_left_folder": "导出已停止（{{cause}}），已开始的文件夹无法删除：{{path}}。请手动删除。",
   "attachment_not_bytes": "PDF 必须以字节形式传入。",
   "attachment_too_large": "PDF 超过 {{megabytes}} MB。",
   "attachment_not_pdf": "这个文件不是 PDF。",
