@@ -204,9 +204,7 @@ impl Backend {
         }
         let (tx, rx) = tokio::sync::oneshot::channel();
         // One request at a time is assured by `Frozen`, taken by the caller.
-        let Some(handle) = self.await_deletion(tx) else {
-            return Err(Msg::new("account_delete_offline"));
-        };
+        let handle = self.await_deletion(server, tx)?;
         // One deadline for sending the request and hearing the answer: a
         // send stuck on the connection counts against it too.
         let asked = tokio::time::timeout(ANSWER_WAIT, async {

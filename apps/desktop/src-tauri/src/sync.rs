@@ -110,6 +110,10 @@ pub(crate) type DeletionAnswer = Result<Option<qn_core::DeletedOnServer>, String
 /// The client and the last status it reported.
 pub(crate) struct SyncState {
     client: Option<SyncClient>,
+    /// The server the running client talks to, set and cleared with
+    /// `client`: a request to delete the account goes out only through a
+    /// client for the server it was meant for.
+    client_server: Option<String>,
     /// Bumped for every client started or stopped, so a stopped client's
     /// last words never reach the vault or the window.
     generation: u64,
@@ -130,6 +134,7 @@ impl Default for SyncState {
     fn default() -> Self {
         Self {
             client: None,
+            client_server: None,
             generation: 0,
             status: Status::Stopped,
             base: None,
@@ -360,16 +365,26 @@ impl Backend {
 
     /// Registers `answer` to hear the reply to a request to delete the
     /// account and gives the running client to send it through, both under
-    /// one lock, so the reply counts only from that client; `None`, and
-    /// nothing registered, when sync is not running.
+    /// one lock, so the reply counts only from that client. The client must
+    /// talk to `server`, the one the request was meant for: checked under
+    /// the same lock, so a switch to another server can't slip in between.
+    /// Nothing is registered when sync is not running
+    /// (`account_delete_offline`) or runs for another server
+    /// (`account_delete_server_changed`).
     pub(crate) fn await_deletion(
         &self,
+        server: &str,
         answer: tokio::sync::oneshot::Sender<DeletionAnswer>,
-    ) -> Option<SyncHandle> {
+    ) -> CmdResult<SyncHandle> {
         let mut st = self.sync_state();
-        let handle = st.client.as_ref().map(SyncClient::handle)?;
+        let Some(handle) = st.client.as_ref().map(SyncClient::handle) else {
+            return Err(Msg::new("account_delete_offline"));
+        };
+        if st.client_server.as_deref() != Some(server) {
+            return Err(Msg::new("account_delete_server_changed"));
+        }
         st.deletion = Some((st.generation, answer));
-        Some(handle)
+        Ok(handle)
     }
 
     /// Forgets a request to delete the account whose answer is no longer
@@ -459,6 +474,7 @@ impl Backend {
             backend: Arc::clone(self),
             generation: st.generation,
         });
+        st.client_server = Some(server.clone());
         let old = st.client.replace(SyncClient::start(host, server));
         drop(st);
         drop(old);
@@ -470,6 +486,7 @@ impl Backend {
         let mut st = self.sync_state();
         st.generation += 1;
         st.status = Status::Stopped;
+        st.client_server = None;
         let old = st.client.take();
         drop(st);
         drop(old);
@@ -712,6 +729,41 @@ mod tests {
         b.create("pão de queijo às três da tarde").unwrap();
         b.with(|ws| ws.enable_sync("ws://127.0.0.1:9")).unwrap();
         (dir, b)
+    }
+
+    /// A request to delete the account goes out only through a client for
+    /// the server it was meant for: a switch to another server between the
+    /// deletion's check and its request leaves nothing registered and
+    /// nothing sent; with sync stopped, nothing is registered either.
+    #[test]
+    fn a_deletion_waits_only_on_a_client_for_its_own_server() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _in_rt = rt.enter();
+        let (_dir, b) = synced_backend();
+        let b = Arc::new(b);
+        let first = b.sync_enable("ws://127.0.0.1:9").unwrap().server.unwrap();
+        let second = b.sync_enable("ws://127.0.0.1:10").unwrap().server.unwrap();
+        assert_ne!(first, second);
+        let (tx, _rx) = tokio::sync::oneshot::channel();
+        assert_eq!(
+            b.await_deletion(&first, tx).err(),
+            Some(Msg::new("account_delete_server_changed")),
+            "the client now talks to another server"
+        );
+        assert!(b.sync_state().deletion.is_none());
+        let (tx, _rx) = tokio::sync::oneshot::channel();
+        assert!(b.await_deletion(&second, tx).is_ok());
+        assert!(b.sync_state().deletion.is_some());
+        b.stop_client();
+        let (tx, _rx) = tokio::sync::oneshot::channel();
+        assert_eq!(
+            b.await_deletion(&second, tx).err(),
+            Some(Msg::new("account_delete_offline")),
+            "no client, no request"
+        );
     }
 
     /// The client can record the closed account (`Event::Changes`) after
