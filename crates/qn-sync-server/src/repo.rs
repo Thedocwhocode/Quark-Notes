@@ -183,7 +183,9 @@ pub trait Repo: Send + Sync + 'static {
     /// devices, the envelopes it sent that are still waiting, and its
     /// identity, card, pinned key and usage. Only the id stays, closed, so
     /// its other devices are told it is closed instead of making it again.
-    /// `None` if it was already closed.
+    /// An account closed before, or not on record (a backup restored from
+    /// before it was made), is deleted too: its id is kept closed all the
+    /// same. `None` only if it was already deleted.
     fn delete_account(
         &self,
         account: AccountId,
@@ -231,6 +233,7 @@ pub trait Repo: Send + Sync + 'static {
     /// it does. False if the device belongs to another account, or the
     /// account already has [`MAX_DEVICES`] devices on record (a signed
     /// revocation of made-up keys cannot fill the database).
+    /// `Err(Closed)` once the account was closed.
     fn revoke_device(
         &self,
         account: AccountId,
@@ -275,7 +278,8 @@ pub trait Repo: Send + Sync + 'static {
     ) -> impl Future<Output = RepoResult<Option<Vec<u8>>>> + Send;
 
     /// Stores the header; refuses (Conflict) one whose generation is lower
-    /// than the account's current header.
+    /// than the account's current header, and `Err(Closed)` once the
+    /// account was closed.
     fn put_header(
         &self,
         account: AccountId,
@@ -457,7 +461,7 @@ pub trait Repo: Send + Sync + 'static {
         role: Role,
     ) -> impl Future<Output = RepoResult<bool>> + Send;
 
-    /// Fails with [`RepoError::Closed`] if `to` was closed, with
+    /// Fails with [`RepoError::Closed`] if `to` or `from` was closed, with
     /// `Err(Conflict(INBOX_FULL))` if `to` already has `caps.inbox`
     /// envelopes waiting, and with `Err(Conflict(SENT_FULL))` if this one
     /// would take what `from` has waiting past `caps.sent_bytes`. Counted
@@ -595,6 +599,45 @@ impl Mem {
             .values()
             .filter(|d| d.owner == owner)
             .fold((0, 0), |(b, n), d| (b + d.kept.0, n + d.kept.1))
+    }
+
+    /// Closes `account` (see [`Repo::close_account`]); `None` if it was
+    /// already closed. Shared by a close and a deletion.
+    fn close(&mut self, account: AccountId) -> Option<ClosedAccount> {
+        if !self.closed.insert(account) {
+            return None;
+        }
+        let mut out = ClosedAccount::default();
+        for (id, d) in self.devices.iter_mut() {
+            if d.account == account {
+                d.revoked = true;
+                out.devices.push(*id);
+            }
+        }
+        out.devices.sort_by_key(|d| d.0);
+        self.headers.retain(|_, (owner, _, _)| owner != &account);
+        self.kem_cards.remove(&account);
+        self.dsa_keys.remove(&account);
+        let owned: Vec<DocId> = self
+            .docs
+            .iter()
+            .filter(|(_, d)| d.owner == account)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in owned {
+            if let Some(d) = self.docs.remove(&id) {
+                let mut members: Vec<AccountId> = d.members.into_keys().collect();
+                members.sort_by_key(|a| a.0);
+                out.docs.push((id, members));
+            }
+        }
+        out.docs.sort_by_key(|(id, _)| id.0);
+        for d in self.docs.values_mut() {
+            d.members.remove(&account);
+        }
+        self.envelopes.retain(|_, (to, _, _, _)| to != &account);
+        self.deleted.retain(|_, (owner, _)| owner != &account);
+        Some(out)
     }
 }
 
@@ -809,49 +852,18 @@ impl Repo for MemRepo {
     }
 
     async fn close_account(&self, account: AccountId) -> RepoResult<Option<ClosedAccount>> {
-        self.with(|m| {
-            if !m.closed.insert(account) {
-                return Ok(None);
-            }
-            let mut out = ClosedAccount::default();
-            for (id, d) in m.devices.iter_mut() {
-                if d.account == account {
-                    d.revoked = true;
-                    out.devices.push(*id);
-                }
-            }
-            out.devices.sort_by_key(|d| d.0);
-            m.headers.retain(|_, (owner, _, _)| owner != &account);
-            m.kem_cards.remove(&account);
-            m.dsa_keys.remove(&account);
-            let owned: Vec<DocId> = m
-                .docs
-                .iter()
-                .filter(|(_, d)| d.owner == account)
-                .map(|(id, _)| *id)
-                .collect();
-            for id in owned {
-                if let Some(d) = m.docs.remove(&id) {
-                    let mut members: Vec<AccountId> = d.members.into_keys().collect();
-                    members.sort_by_key(|a| a.0);
-                    out.docs.push((id, members));
-                }
-            }
-            out.docs.sort_by_key(|(id, _)| id.0);
-            for d in m.docs.values_mut() {
-                d.members.remove(&account);
-            }
-            m.envelopes.retain(|_, (to, _, _, _)| to != &account);
-            m.deleted.retain(|_, (owner, _)| owner != &account);
-            Ok(Some(out))
-        })
+        self.with(|m| Ok(m.close(account)))
     }
 
     async fn delete_account(&self, account: AccountId) -> RepoResult<Option<DeletedAccount>> {
-        let Some(closed) = self.close_account(account).await? else {
-            return Ok(None);
-        };
         self.with(|m| {
+            // Deleted already: closed, with no identity left.
+            if m.closed.contains(&account) && !m.accounts.contains_key(&account) {
+                return Ok(None);
+            }
+            // Open, closed first. Closed before, or never seen (`close`
+            // then marks the id closed), nothing open is left to close.
+            let closed = m.close(account).unwrap_or_default();
             m.devices.retain(|_, d| d.account != account);
             let before = m.envelopes.len();
             m.envelopes.retain(|_, (_, from, _, _)| from != &account);
@@ -910,6 +922,7 @@ impl Repo for MemRepo {
         _signature: [u8; 64],
     ) -> RepoResult<bool> {
         self.with(|m| match m.devices.get_mut(&device) {
+            _ if m.closed.contains(&account) => Err(RepoError::Closed),
             Some(d) if d.account == account => {
                 d.revoked = true;
                 Ok(true)
@@ -982,6 +995,9 @@ impl Repo for MemRepo {
         generation: u64,
     ) -> RepoResult<()> {
         self.with(|m| {
+            if m.closed.contains(&account) {
+                return Err(RepoError::Closed);
+            }
             if let Some((owner, _, _)) = m.headers.get(&lookup)
                 && owner != &account
             {
@@ -1346,7 +1362,7 @@ impl Repo for MemRepo {
         caps: EnvelopeCaps,
     ) -> RepoResult<u64> {
         self.with(|m| {
-            if m.closed.contains(&to) {
+            if m.closed.contains(&to) || m.closed.contains(&from) {
                 return Err(RepoError::Closed);
             }
             if m.envelopes.values().filter(|(t, ..)| t == &to).count() >= caps.inbox {

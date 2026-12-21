@@ -784,6 +784,13 @@ impl<R: Repo> Conn<R> {
                         self.error(ErrorCode::Forbidden, why, None).await;
                         Ok(())
                     }
+                    // Closed or deleted from another device just before:
+                    // this session ends with it.
+                    Err(RepoError::Closed) => {
+                        self.error(ErrorCode::AccountClosed, OWN_ACCOUNT_CLOSED, None)
+                            .await;
+                        Ok(())
+                    }
                     Err(e) => Err(e.into()),
                 }
             }
@@ -1215,8 +1222,14 @@ impl<R: Repo> Conn<R> {
                     }
                     Err(RepoError::Closed) => {
                         drop(_turn);
-                        self.error(ErrorCode::AccountClosed, OTHER_ACCOUNT_CLOSED, None)
-                            .await;
+                        // The recipient's account, or this one, closed or
+                        // deleted from another device just before.
+                        let why = if self.shared.repo.is_closed(account).await? {
+                            OWN_ACCOUNT_CLOSED
+                        } else {
+                            OTHER_ACCOUNT_CLOSED
+                        };
+                        self.error(ErrorCode::AccountClosed, why, None).await;
                         return Ok(());
                     }
                     Err(e) => return Err(e.into()),
@@ -1306,12 +1319,21 @@ impl<R: Repo> Conn<R> {
                 // The revocation and the end of that device's sessions go
                 // together.
                 let _hold = self.budget.hold();
-                if !self
+                let revoked = match self
                     .shared
                     .repo
                     .revoke_device(account, target, signature.0)
-                    .await?
+                    .await
                 {
+                    Ok(revoked) => revoked,
+                    Err(RepoError::Closed) => {
+                        self.error(ErrorCode::AccountClosed, OWN_ACCOUNT_CLOSED, None)
+                            .await;
+                        return Ok(());
+                    }
+                    Err(e) => return Err(e.into()),
+                };
+                if !revoked {
                     self.error(ErrorCode::NotFound, "no such device", None)
                         .await;
                     return Ok(());

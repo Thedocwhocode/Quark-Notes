@@ -3007,6 +3007,7 @@ async fn database() {
     a_migration_fences_the_previous_version(&url).await;
     a_server_started_mid_restore_migrates_the_restored_database(&url).await;
     a_claim_migrates_what_a_restore_brought_back(&url).await;
+    a_maintenance_command_leaves_a_served_database_alone(&url).await;
     the_log_generation_marks_a_restore_on_db(&url).await;
     // What an emptying gave back matches a count made from scratch.
     let emptied = orphans_are_emptied_on(fresh_db(&url).await).await;
@@ -3060,6 +3061,56 @@ async fn a_migration_fences_the_previous_version(url: &str) {
         "nothing it tried was kept"
     );
     drop(claim);
+}
+
+/// Codex on PR 169: `apagar-contas` run while a server still serves a
+/// restored copy of an older schema refuses before migrating. Migrating
+/// first would raise the writer generation and fence the live server out
+/// of its own database. Once the server is gone, the command migrates the
+/// copy itself, under its claim.
+async fn a_maintenance_command_leaves_a_served_database_alone(url: &str) {
+    drop(fresh_db(url).await);
+    let server = PgRepo::connect(url).await.expect("connect");
+    let claim = server
+        .claim_sole_writer()
+        .await
+        .expect("the server's claim");
+    let account = |b: u8| qn_sync_proto::Fixed([b; 16]);
+    let device = |b: u8| qn_sync_proto::Fixed([b; 32]);
+    server
+        .execute_for_tests(ONE_STEP_BACK)
+        .await
+        .expect("go back one step");
+    let refused = match PgRepo::connect_for_maintenance(url).await {
+        Ok(_) => panic!("the command ran beside a live server"),
+        Err(e) => e,
+    };
+    assert!(refused.to_string().contains("already uses"), "{refused}");
+    assert!(
+        server
+            .register_device(account(0xe1), [1; 64], device(0xe2), [2; 64])
+            .await
+            .expect("the server still writes"),
+    );
+    assert!(
+        server.execute_for_tests(LAST_STEP_IS_IN).await.is_err(),
+        "the command migrated nothing"
+    );
+    drop(claim);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let (command, _writer) = once_freed(deadline, || PgRepo::connect_for_maintenance(url)).await;
+    command
+        .execute_for_tests(LAST_STEP_IS_IN)
+        .await
+        .expect("the command brought the copy up to date");
+    assert_eq!(
+        command
+            .delete_account(account(0xe1))
+            .await
+            .unwrap()
+            .map(|d| d.closed.devices),
+        Some(vec![device(0xe2)])
+    );
 }
 
 /// Takes the database back to the previous version's schema: without the
@@ -3174,15 +3225,7 @@ async fn a_server_whose_claim_was_lost_cannot_write(url: &str) {
         assert!(std::time::Instant::now() < deadline, "the loss went unseen");
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
-    let _taken = loop {
-        match second.claim_sole_writer().await {
-            Ok(c) => break c,
-            Err(e) => {
-                assert!(std::time::Instant::now() < deadline, "never freed: {e}");
-                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-            }
-        }
-    };
+    let _taken = once_freed(deadline, || second.claim_sole_writer()).await;
     let fenced = first
         .register_device(account(0xa2), [3; 64], device(0xd2), [4; 64])
         .await
@@ -3302,9 +3345,20 @@ async fn one_server_process_per_database(url: &str) {
     );
     drop(claim);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    drop(once_freed(deadline, || second.claim_sole_writer()).await);
+}
+
+/// What `attempt` gives once the database has let go of a claim: the lock
+/// goes with the claim's session, which the database closes a moment
+/// after the claim is dropped (or its session ended). Fails past
+/// `deadline`.
+async fn once_freed<T, E: std::fmt::Display, F: std::future::Future<Output = Result<T, E>>>(
+    deadline: std::time::Instant,
+    mut attempt: impl FnMut() -> F,
+) -> T {
     loop {
-        match second.claim_sole_writer().await {
-            Ok(_) => break,
+        match attempt().await {
+            Ok(v) => return v,
             Err(e) => {
                 assert!(std::time::Instant::now() < deadline, "never freed: {e}");
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
@@ -3615,11 +3669,70 @@ async fn deleting_leaves_only_a_closed_id_on<R: Repo>(repo: R) {
         }
     }
     assert!(repo.devices(account).await.unwrap().is_empty());
+    // A device of the account still logged in, writing just after, puts
+    // nothing back (Codex on PR 169).
+    let lookup = qn_sync_proto::Fixed([0xd7; 32]);
+    assert!(matches!(
+        repo.put_header(account, lookup, b"header".to_vec(), 9)
+            .await,
+        Err(RepoError::Closed)
+    ));
+    assert_eq!(repo.header(lookup).await.unwrap(), None);
+    assert!(matches!(
+        repo.push_envelope(other, account, b"late".to_vec(), None, caps)
+            .await,
+        Err(RepoError::Closed)
+    ));
+    assert!(matches!(
+        repo.revoke_device(account, qn_sync_proto::Fixed([0xd8; 32]), [3; 64])
+            .await,
+        Err(RepoError::Closed)
+    ));
+    assert!(repo.devices(account).await.unwrap().is_empty());
+    assert!(repo.envelopes(other).await.unwrap().len() == 1);
     assert_eq!(repo.delete_account(account).await.unwrap(), None);
     assert_eq!(repo.close_account(account).await.unwrap(), None);
     // The other account is untouched.
     assert!(!repo.is_closed(other).await.unwrap());
     assert_eq!(repo.identity(other).await.unwrap(), Some([1; 64]));
+
+    // `apagar-contas` on a restored backup (Codex on PR 169): an id the
+    // copy never saw is kept closed, so a device of it cannot make it
+    // again; an account the copy has closed loses what a close keeps.
+    let unseen = qn_sync_proto::Fixed([0xda; 16]);
+    assert_eq!(
+        repo.delete_account(unseen).await.unwrap(),
+        Some(qn_sync_server::DeletedAccount::default())
+    );
+    assert!(repo.is_closed(unseen).await.unwrap());
+    assert!(matches!(
+        repo.register_device(unseen, [5; 64], qn_sync_proto::Fixed([0xdb; 32]), [2; 64])
+            .await,
+        Err(RepoError::Closed)
+    ));
+    assert_eq!(repo.delete_account(unseen).await.unwrap(), None);
+    let closed_before = qn_sync_proto::Fixed([0xdc; 16]);
+    let its_device = qn_sync_proto::Fixed([0xdd; 32]);
+    assert!(
+        repo.register_device(closed_before, [6; 64], its_device, [2; 64])
+            .await
+            .unwrap()
+    );
+    repo.push_envelope(other, closed_before, b"before".to_vec(), None, caps)
+        .await
+        .unwrap();
+    assert!(repo.close_account(closed_before).await.unwrap().is_some());
+    let gone = repo
+        .delete_account(closed_before)
+        .await
+        .unwrap()
+        .expect("a closed account is deleted too");
+    assert_eq!(gone.closed, qn_sync_server::ClosedAccount::default());
+    assert_eq!(gone.envelopes, 1);
+    assert_eq!(repo.identity(closed_before).await.unwrap(), None);
+    assert!(repo.devices(closed_before).await.unwrap().is_empty());
+    assert!(repo.is_closed(closed_before).await.unwrap());
+    assert_eq!(repo.delete_account(closed_before).await.unwrap(), None);
 }
 
 #[tokio::test]

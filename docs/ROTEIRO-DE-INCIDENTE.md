@@ -198,9 +198,12 @@ mostra como levar a cópia e a chave até lá e como achar o projeto do compose.
    linhas de depois da hora da cópia e, com o Sync ainda parado, rode
    `qn-sync-server apagar-contas ID1 ID2 …` com a mesma `QN_DATABASE_URL`
    (no compose: `docker compose -p NOME -f ARQUIVO run --rm sync apagar-contas
-   ID1 ID2 …`). Ele apaga cada uma como o app faz, diz o que apagou e se recusa a
-   rodar com outro servidor gravando no banco. Guarde o log do Sync pelo menos
-   enquanto houver cópias guardadas de antes dele.
+   ID1 ID2 …`). Ele apaga cada uma como o app faz e diz o que apagou. Uma conta
+   que a cópia nem conhecia (criada depois dela) também fica marcada como apagada,
+   para que um aparelho dela não a recrie no próximo login. Com outro servidor
+   gravando no banco, ele se recusa antes de tocar em qualquer coisa, migrações
+   incluídas. Guarde o log do Sync pelo menos enquanto houver cópias guardadas de
+   antes dele.
 5. **Suba o Sync.** Ele cria uma geração nova do registro. Cada aparelho, no próximo
    login, vê a geração diferente (ou um registro que termina antes do ponto que ele
    já tinha lido) e reenvia sozinho: as edições e as notas novas (o que o servidor já

@@ -14,7 +14,8 @@ Volver al [README](README.es.md).
 ### v0.10.27: el servidor borra una cuenta entera
 
 - **El servidor del Sync puede borrar una cuenta entera.** Cuando la propia cuenta lo pide, firmado con sus dos claves, el servidor borra sus notas, sus dispositivos, su identidad, su tarjeta de claves, el uso guardado, su bandeja de entrada y las invitaciones que envió y todavía esperaban, y responde cuánto borró. Los otros dispositivos de la cuenta oyen que terminó y no pueden crearla de nuevo. El botón para pedirlo en la app llega en la próxima versión.
-- **Una copia restaurada no trae la cuenta de vuelta.** El servidor anota en el registro solo el id de cada cuenta borrada, y la guía de incidentes enseña a borrarlas de nuevo con `qn-sync-server apagar-contas` después de restaurar una copia anterior.
+- **Una copia restaurada no trae la cuenta de vuelta.** El servidor anota en el registro solo el id de cada cuenta borrada, y la guía de incidentes enseña a borrarlas de nuevo con `qn-sync-server apagar-contas` después de restaurar una copia anterior. Una cuenta que la copia ni conocía también queda marcada como borrada, y el comando se niega sin tocar la base si todavía hay un servidor en marcha.
+- **Nada vuelve por la puerta de atrás.** Un dispositivo de la cuenta que seguía conectado y envía algo justo después del borrado (el índice de notas, una invitación, la revocación de un dispositivo) es rechazado: la cuenta queda cerrada a toda escritura.
 
 Queda igual: las ediciones que la cuenta hizo en notas de otras personas siguen en esas notas, porque son contenido de ellas. El servidor y todos los dispositivos tienen que actualizarse juntos (protocolo 23).
 

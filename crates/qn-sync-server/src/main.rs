@@ -71,7 +71,8 @@ fn quotas_from_env() -> Result<Quotas, Box<dyn std::error::Error>> {
 /// Deletes again each account named in `ids` (32 hex digits each), as a
 /// deletion from the app does (see `Repo::delete_account`): for a backup
 /// restored from before those deletions. Takes the database as its only
-/// writer, so it refuses to run beside a server.
+/// writer before anything else (migrations included), so beside a server
+/// it refuses without touching the database.
 async fn delete_accounts_again(ids: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let accounts = ids
         .iter()
@@ -81,8 +82,7 @@ async fn delete_accounts_again(ids: &[String]) -> Result<(), Box<dyn std::error:
         })
         .collect::<Result<Vec<_>, _>>()?;
     let url = std::env::var("QN_DATABASE_URL").map_err(|_| "QN_DATABASE_URL is not set")?;
-    let repo = PgRepo::connect(&url).await?;
-    let _writer = repo.claim_sole_writer().await?;
+    let (repo, _writer) = PgRepo::connect_for_maintenance(&url).await?;
     for (id, account) in ids.iter().zip(accounts) {
         match repo.delete_account(account).await? {
             Some(d) => println!(
@@ -91,7 +91,7 @@ async fn delete_accounts_again(ids: &[String]) -> Result<(), Box<dyn std::error:
                 d.closed.devices.len(),
                 d.envelopes
             ),
-            None => println!("{id}: already closed, nothing to delete"),
+            None => println!("{id}: already deleted, nothing to do"),
         }
     }
     Ok(())
