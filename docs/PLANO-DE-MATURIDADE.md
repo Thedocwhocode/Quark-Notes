@@ -2833,13 +2833,17 @@ for publicada, e fica registrado aqui desde já.
    como "não lidos" no manifesto; nota que pode não ter chegado inteira (documento
    ainda não lido até o fim aqui, ou atualização que não abriu por falta de chave;
    migração 26) sai com o que há, marcada como talvez incompleta. A pasta leva o aviso `exportacao-incompleta.txt`
-   até terminar; uma falha que não consegue apagá-la diz onde ela ficou. *Apagar a conta
-   no servidor (8d2a) feito na v0.10.27 (protocolo 23):* o pedido assinado da própria
-   conta apaga notas, aparelhos, identidade, cartão, uso, caixa de entrada e convites
-   que ela mandou; fica só o id fechado (para os outros aparelhos não a recriarem) e a
-   linha do log com ele, usada para apagá-la de novo depois de restaurar uma cópia
-   (`qn-sync-server apagar-contas`). Falta a 8d2b (o botão no app, o comprovante e o
-   cofre local apagado com o diário) e a 8d3 (prazos de aviso no roteiro de incidente).
+   até terminar; uma falha que não consegue apagá-la diz onde ela ficou. *Prazos de aviso
+   (8d3) feitos:* o [roteiro de incidente](ROTEIRO-DE-INCIDENTE.md#prazos-de-aviso) tem a
+   tabela de quem avisa quem e em quanto tempo pela Resolução CD/ANPD nº 15/2024, pelo
+   GDPR (arts. 33 e 34, 72 horas para a autoridade) e pela HIPAA (164.404 a 164.410, 60
+   dias), com o que conta como descoberta, o adiamento pedido pela polícia e o registro
+   de todo incidente. *Apagar a conta no servidor (8d2a) feito na v0.10.27 (protocolo
+   23):* o pedido assinado da própria conta apaga notas, aparelhos, identidade, cartão,
+   uso, caixa de entrada e convites que ela mandou; fica só o id fechado (para os outros
+   aparelhos não a recriarem) e a linha do log com ele, usada para apagá-la de novo
+   depois de restaurar uma cópia (`qn-sync-server apagar-contas`). Falta a 8d2b (o botão
+   no app, o comprovante e o cofre local apagado com o diário).
 9. **Documento de conformidade** (`docs/CONFORMIDADE.md`): uma tabela que liga cada
    controle do código ao item de cada norma e à evidência que o prova (teste, log de CI,
    configuração), mais a lista do que só um auditor externo pode fazer.
