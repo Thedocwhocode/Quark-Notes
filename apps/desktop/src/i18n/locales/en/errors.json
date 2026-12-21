@@ -238,5 +238,6 @@
   "account_delete_offline": "To delete the account, the app must be connected to the sync server. Nothing was deleted; try again once online.",
   "account_delete_refused": "The server refused to delete the account: {{detail}} Nothing was deleted on this computer.",
   "account_delete_no_answer": "The server did not answer in time. Nothing was deleted on this computer; try again: if the account was already deleted, the app finds out.",
-  "account_delete_busy": "A request to delete the account is already waiting for the server's answer."
+  "account_delete_busy": "A request to delete the account is already waiting for the server's answer.",
+  "account_delete_sync_off": "Sync is off for this vault, but it has synced before: the server may still keep the account. Turn Sync back on to delete it there too. Nothing was deleted."
 }

@@ -388,7 +388,9 @@ impl Backend {
             .filter(|old| old.fingerprint == base.fingerprint)
         {
             base.account_closed |= old.account_closed;
-            base.account_deleted |= old.account_deleted;
+            // A deletion is the word of one server: another server may
+            // still keep the account, and must be asked itself.
+            base.account_deleted |= old.account_deleted && old.server == base.server;
         }
         // Likewise a notice the client recorded in between; dismissing it
         // clears the cache first (`dismiss_old_account_notice`).

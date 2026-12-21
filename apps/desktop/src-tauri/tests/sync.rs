@@ -673,5 +673,43 @@ async fn deleting_without_the_server_deletes_nothing() {
     assert_eq!(err.code, "account_delete_offline", "{err}");
     assert_eq!(a.b.status(), "unlocked");
     assert!(a.b.read_note(&n.id).is_ok());
+    // Sync turned off is not "never synced": the server may still keep
+    // the account, so nothing goes until sync is on again.
+    a.b.sync_disable().unwrap();
+    let err =
+        a.b.delete_account("pão de queijo às três da tarde", Some(downloads.path()))
+            .await
+            .unwrap_err();
+    assert_eq!(err.code, "account_delete_sync_off", "{err}");
+    assert!(a.b.read_note(&n.id).is_ok());
     assert_eq!(std::fs::read_dir(downloads.path()).unwrap().count(), 0);
+}
+
+/// A deletion is one server's word: the account's other computer, moved
+/// to another server afterwards, no longer reads as deleted, and deleting
+/// there asks the new server, which deletes what it keeps.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_deletion_heard_from_one_server_does_not_count_on_another() {
+    use quark_notes_desktop::account_delete::OnServer;
+    let (_, _, a, b, _) = one_vault_on_two("# Nota").await;
+    until("B online", || b.state() == "online").await;
+    a.b.delete_account("pão de queijo às três da tarde", None)
+        .await
+        .unwrap();
+    until("B told", || {
+        b.b.sync_info().map(|i| i.account_deleted).unwrap_or(false)
+    })
+    .await;
+    let other = serve().await;
+    assert!(!b.b.sync_enable(&other).unwrap().account_deleted);
+    until("B online on the other server", || b.state() == "online").await;
+    assert!(!b.b.sync_info().unwrap().account_deleted);
+    let report =
+        b.b.delete_account("cavalo correto bateria grampo", None)
+            .await
+            .unwrap();
+    let OnServer::Deleted(counts) = report.on_server else {
+        panic!("the other server was not asked: {report:?}");
+    };
+    assert_eq!(counts.devices, 1, "{counts:?}");
 }

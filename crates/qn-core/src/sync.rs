@@ -1595,6 +1595,16 @@ impl Workspace {
         Ok(Some(SyncConfig { server }))
     }
 
+    /// The server this vault last synced with, even while sync is off:
+    /// `None` only for a vault that never turned sync on, so the server
+    /// keeps nothing of it.
+    pub fn sync_server_ever(&self) -> Result<Option<String>> {
+        Ok(self
+            .store
+            .meta("sync_server")?
+            .map(|v| String::from_utf8_lossy(&v).into_owned()))
+    }
+
     /// Turns sync on with a server URL (`wss://…/v1/sync`). Creates this
     /// device's key the first time.
     pub fn enable_sync(&mut self, server: &str) -> Result<()> {

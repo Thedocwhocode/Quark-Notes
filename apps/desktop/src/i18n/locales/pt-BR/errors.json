@@ -238,5 +238,6 @@
   "account_delete_offline": "Para apagar a conta, o app precisa estar conectado ao servidor de sincronização. Nada foi apagado; tente de novo quando estiver online.",
   "account_delete_refused": "O servidor recusou apagar a conta: {{detail}} Nada foi apagado neste computador.",
   "account_delete_no_answer": "O servidor não respondeu a tempo. Nada foi apagado neste computador; tente de novo: se a conta já tiver sido apagada, o app fica sabendo.",
-  "account_delete_busy": "Já há um pedido para apagar a conta esperando a resposta do servidor."
+  "account_delete_busy": "Já há um pedido para apagar a conta esperando a resposta do servidor.",
+  "account_delete_sync_off": "O Sync está desligado neste cofre, mas ele já sincronizou: o servidor pode guardar a conta. Ligue o Sync de novo para apagá-la lá também. Nada foi apagado."
 }

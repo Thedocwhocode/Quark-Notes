@@ -108,15 +108,22 @@ impl Backend {
             .await
             .map_err(Msg::internal)?
             .map_err(user_error)?;
-        let (account, server) = self.with(|ws| {
+        let (account, server, ever) = self.with(|ws| {
             if !ask.is_for(ws) {
                 return Err(CoreError::StaleVault);
             }
-            Ok((ws.account().to_hex(), ws.sync_config()?.map(|c| c.server)))
+            Ok((
+                ws.account().to_hex(),
+                ws.sync_config()?.map(|c| c.server),
+                ws.sync_server_ever()?,
+            ))
         })?;
-        let on_server = match server {
-            None => OnServer::NoSync,
-            Some(_) => self.delete_on_server().await?,
+        let on_server = match (&server, ever) {
+            (Some(_), _) => self.delete_on_server().await?,
+            (None, None) => OnServer::NoSync,
+            // Synced once and turned off since: the server may still keep
+            // the account, so it is asked first, with sync on again.
+            (None, Some(_)) => return Err(Msg::new("account_delete_sync_off")),
         };
         // Gone on the server (or never there): the vault closes, which
         // stops sync, and its files go. Closing waits for a meeting to

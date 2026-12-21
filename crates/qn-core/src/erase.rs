@@ -27,7 +27,9 @@ use crate::Workspace;
 use crate::rotation::{DB_NEXT, HEADER_NEXT};
 use crate::workspace::{DB_FILE, HEADER_FILE, SCRATCH_DIR};
 
-/// The files a vault keeps its key in: wiped before they are removed.
+/// The files a vault keeps its key in: wiped before they are removed,
+/// with the temporary copy each is written through (`<name>.tmp`, left
+/// behind when the app stops mid-write) wiped too.
 const KEY_FILES: [&str; 2] = [HEADER_FILE, HEADER_NEXT];
 
 /// The database files (with SQLite's journal beside each), removed.
@@ -65,7 +67,9 @@ impl Workspace {
     pub fn erase_vault(dir: &Path, also: &[&str]) -> ErasedVault {
         let mut out = ErasedVault::default();
         for name in KEY_FILES {
-            gone(&mut out, name, wipe_and_remove(&dir.join(name)));
+            for file in [name.to_owned(), format!("{name}.tmp")] {
+                gone(&mut out, &file, wipe_and_remove(&dir.join(&file)));
+            }
         }
         for name in DB_FILES.iter().chain(also) {
             gone(&mut out, name, remove_file(&dir.join(name)));
@@ -159,11 +163,23 @@ mod tests {
         let dir = closed_vault(&root);
         std::fs::write(dir.join("idioma.json"), b"{}").unwrap();
         std::fs::write(dir.join(HEADER_NEXT), b"next").unwrap();
+        // Headers a stopped write left behind, under the writers' own names.
+        let tmp = format!("{HEADER_FILE}.tmp");
+        let next_tmp = format!("{HEADER_NEXT}.tmp");
+        std::fs::write(dir.join(&tmp), b"key").unwrap();
+        std::fs::write(dir.join(&next_tmp), b"key").unwrap();
         assert!(Workspace::exists(&dir));
         let out = Workspace::erase_vault(&dir, &["idioma.json"]);
         assert!(out.left.is_empty(), "{out:?}");
         assert!(out.folder_removed);
-        for name in [HEADER_FILE, HEADER_NEXT, DB_FILE, "idioma.json"] {
+        for name in [
+            HEADER_FILE,
+            HEADER_NEXT,
+            &tmp,
+            &next_tmp,
+            DB_FILE,
+            "idioma.json",
+        ] {
             assert!(out.removed.iter().any(|r| r == name), "{name}: {out:?}");
         }
         assert!(!dir.exists());
