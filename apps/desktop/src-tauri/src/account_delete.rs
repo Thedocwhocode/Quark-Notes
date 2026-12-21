@@ -235,12 +235,14 @@ impl Backend {
         &self,
         f: impl FnOnce(&mut Workspace) -> qn_core::Result<T>,
     ) -> CmdResult<T> {
-        let mut guard = self.lock_ws();
-        let ws = guard.as_mut().ok_or_else(locked)?;
-        if self.deleting.load(std::sync::atomic::Ordering::SeqCst) {
-            return Err(Msg::new("account_delete_in_progress"));
-        }
-        f(ws).map_err(user_error)
+        // `None` is the refusal, decided under the lock `with` takes.
+        self.with(|ws| {
+            if self.deleting.load(std::sync::atomic::Ordering::SeqCst) {
+                return Ok(None);
+            }
+            f(ws).map(Some)
+        })?
+        .ok_or_else(|| Msg::new("account_delete_in_progress"))
     }
 }
 
