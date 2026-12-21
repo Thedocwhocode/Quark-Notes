@@ -29,10 +29,11 @@ use axum::routing::get;
 pub use limits::{Ceiling, Limits, Quotas, Rate, SMALL_ITEM};
 pub use pg::PgRepo;
 pub use repo::{
-    Access, Appended, ClosedAccount, DOC_DELETED, Deletion, DeviceId, EnvelopeCaps, INBOX_FULL,
-    MAX_DEVICES, MemRepo, Repo, RepoError, RepoResult, SENT_FULL, Settling, StoredEnvelope,
+    Access, Appended, ClosedAccount, DOC_DELETED, DeletedAccount, Deletion, DeviceId, EnvelopeCaps,
+    INBOX_FULL, MAX_DEVICES, MemRepo, Repo, RepoError, RepoResult, SENT_FULL, Settling,
+    StoredEnvelope,
 };
-pub use watch::AlertRules;
+pub use watch::{AlertRules, log_filter};
 
 pub(crate) struct Shared<R: Repo> {
     pub repo: R,
@@ -166,6 +167,20 @@ async fn reap_untouched<R: Repo>(shared: &Shared<R>, cutoff: i64) -> RepoResult<
             return Ok(emptied);
         }
     }
+}
+
+/// The account id written as 32 hex digits (as the server logs a deleted
+/// account), or `None` if `text` is anything else.
+pub fn account_from_hex(text: &str) -> Option<qn_sync_proto::AccountId> {
+    let text = text.trim();
+    if text.len() != 32 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut id = [0u8; 16];
+    for (i, byte) in id.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(text.get(i * 2..i * 2 + 2)?, 16).ok()?;
+    }
+    Some(qn_sync_proto::Fixed(id))
 }
 
 /// Builds the HTTP app: `GET /v1/sync` (WebSocket) and `GET /health`.
@@ -308,4 +323,31 @@ async fn ws_handler<R: Repo>(
     ws.max_message_size(qn_sync_proto::MAX_FRAME)
         .max_frame_size(qn_sync_proto::MAX_FRAME)
         .on_upgrade(move |socket| conn::run(socket, shared, ip))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::account_from_hex;
+
+    /// An id reads back from the way the server logs it; anything else is
+    /// refused instead of deleting some other account.
+    #[test]
+    fn an_account_id_reads_from_its_hex() {
+        let id = qn_sync_proto::Fixed([0xab; 16]);
+        let logged: String = id.0.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(account_from_hex(&logged), Some(id));
+        assert_eq!(
+            account_from_hex(&format!(" {} ", logged.to_uppercase())),
+            Some(id)
+        );
+        for bad in [
+            "",
+            "ab",
+            &logged[1..],
+            &format!("{logged}0"),
+            &format!("{}zz", &logged[2..]),
+        ] {
+            assert_eq!(account_from_hex(bad), None, "{bad:?}");
+        }
+    }
 }

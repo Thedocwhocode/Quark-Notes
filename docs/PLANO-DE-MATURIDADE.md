@@ -2838,8 +2838,13 @@ for publicada, e fica registrado aqui desde já.
    tabela de quem avisa quem e em quanto tempo pela Resolução CD/ANPD nº 15/2024, pelo
    GDPR (arts. 33 e 34, 72 horas para a autoridade) e pela HIPAA (164.404 a 164.410, 60
    dias), com o que conta como descoberta, o adiamento pedido pela polícia e o registro
-   de todo incidente. Falta a 8d2 (apagar a conta e os dados do servidor com comprovante,
-   o diário junto).
+   de todo incidente. *Apagar a conta no servidor (8d2a) feito na v0.10.27 (protocolo
+   23):* o pedido assinado da própria conta apaga notas, aparelhos, identidade, cartão,
+   uso, caixa de entrada e convites que ela mandou; fica só o id fechado (para os outros
+   aparelhos não a recriarem) e a linha do log com ele, usada para apagá-la de novo
+   depois de restaurar uma cópia (`qn-sync-server apagar-contas`). Falta a 8d2b (o botão
+   no app, o comprovante, o cofre local apagado com o diário e o que os outros aparelhos
+   fazem ao ouvir `this account was deleted`).
 9. **Documento de conformidade** (`docs/CONFORMIDADE.md`): uma tabela que liga cada
    controle do código ao item de cada norma e à evidência que o prova (teste, log de CI,
    configuração), mais a lista do que só um auditor externo pode fazer.

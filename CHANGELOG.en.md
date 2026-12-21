@@ -11,6 +11,14 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.10.27: the server deletes a whole account
+
+- **The Sync server can delete a whole account.** When the account itself asks, signed with both of its keys, the server deletes its notes, devices, identity, key card, stored usage, inbox and the invites it sent that were still waiting, and answers with how much it deleted. The account's other devices are told it is over and cannot make it again. The button to ask for this in the app comes in the next version.
+- **A restored backup does not bring the account back.** The server logs only the id of each deleted account, and the incident runbook shows how to delete them again with `qn-sync-server apagar-contas` after restoring an older backup, as long as the Sync log is kept. That line is written even when the log level is turned down. An account the backup never knew is marked deleted too, and the command refuses without touching the database while a server is still running.
+- **Nothing comes back through the back door.** A device of the account that was still connected and sends something right after the deletion (the note index, an invite, a device revocation) is refused: the account stays closed to every write.
+
+Unchanged: the edits the account made in other people's notes stay in those notes, because they are their content. The server and every device must update together (protocol 23).
+
 ### v0.10.26: export everything
 
 - **Export everything.** In "Security", the "Your data" part has an "Export everything" button: it writes a new folder in Downloads with all your notes, of every kind, even those in the trash, the conversations with the assistant and the task list. Each note becomes a JSON file with all of it (text, comments, cells, records, dates and the folder it was in); text notes also come out in Markdown, code notes as text and mind maps as an outline. Attachments come out as their clean copy, references in CSL-JSON (the format Zotero and Mendeley read), and the `manifesto.json` file says what went where. Like emptying a filing cabinet into labelled boxes: you can take it to any other program. This is the right to data portability in GDPR and LGPD.

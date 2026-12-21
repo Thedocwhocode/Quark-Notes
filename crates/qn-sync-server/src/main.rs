@@ -26,10 +26,15 @@
 //!   got. Alerts themselves are log lines with target `qn_security::alert`,
 //!   and every security event a line with target `qn_security` (see
 //!   `docs/ROTEIRO-DE-INCIDENTE.md`).
+//!
+//! `qn-sync-server apagar-contas <id>...` deletes accounts again after a
+//! backup taken before their deletion was restored (each id as the 32 hex
+//! digits the server logged with `event="account_deleted"`): it needs
+//! `QN_DATABASE_URL`, runs with the server stopped, and says what it did.
 
 use std::net::SocketAddr;
 
-use qn_sync_server::{Apps, MemRepo, Options, PgRepo, Quotas, apps};
+use qn_sync_server::{Apps, MemRepo, Options, PgRepo, Quotas, Repo, apps};
 
 /// A whole number from environment variable `name`, or `None` when it is
 /// missing; a value that is not a number stops the server with a clear
@@ -63,15 +68,55 @@ fn quotas_from_env() -> Result<Quotas, Box<dyn std::error::Error>> {
     Ok(q)
 }
 
+/// Deletes again each account named in `ids` (32 hex digits each), as a
+/// deletion from the app does (see `Repo::delete_account`): for a backup
+/// restored from before those deletions. Takes the database as its only
+/// writer before anything else (migrations included), so beside a server
+/// it refuses without touching the database.
+async fn delete_accounts_again(ids: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let accounts = ids
+        .iter()
+        .map(|id| {
+            qn_sync_server::account_from_hex(id)
+                .ok_or_else(|| format!("not an account id (32 hex digits): {id:?}"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let url = std::env::var("QN_DATABASE_URL").map_err(|_| "QN_DATABASE_URL is not set")?;
+    let (repo, _writer) = PgRepo::connect_for_maintenance(&url).await?;
+    for (id, account) in ids.iter().zip(accounts) {
+        match repo.delete_account(account).await? {
+            Some(d) => println!(
+                "{id}: deleted ({} documents, {} devices, {} envelopes)",
+                d.closed.docs.len(),
+                d.closed.devices.len(),
+                d.envelopes
+            ),
+            None => println!("{id}: already deleted, nothing to do"),
+        }
+    }
+    Ok(())
+}
+
 /// Starts the sync server: listens on `QN_BIND`, keeps data in Postgres when
 /// `QN_DATABASE_URL` is set (and stops if it loses its claim on it) or in memory
 /// otherwise, and shuts down on Ctrl-C.
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // The arguments only choose to run `apagar-contas` instead of the
+    // server (the program's own path, `args[0]`, is never read): whoever can
+    // start the program with them already holds `QN_DATABASE_URL`, so they
+    // grant nothing.
+    // nosemgrep: rust.lang.security.args.args
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some((first, ids)) = args.split_first()
+        && first == "apagar-contas"
+    {
+        return delete_accounts_again(ids).await;
+    }
     tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
-        )
+        .with_env_filter(qn_sync_server::log_filter(
+            std::env::var("RUST_LOG").ok().as_deref(),
+        ))
         .init();
     let bind = std::env::var("QN_BIND").unwrap_or_else(|_| "127.0.0.1:8787".into());
     let name = std::env::var("QN_SERVER_NAME").unwrap_or_else(|_| "quark-notes".into());

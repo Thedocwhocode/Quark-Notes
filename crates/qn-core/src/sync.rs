@@ -21,8 +21,8 @@ use qn_crypto::{
 use qn_sync_proto::{
     AccountId, Auth, ClientMsg, DOC_DELETED, DeviceInfo, DocId, ErrorCode, Fixed, HEADER_OLDER,
     Item, ItemKind, MANIFEST_SALT, MAX_BASE, MAX_SMALL_BLOB, OWN_ACCOUNT_CLOSED,
-    PQ_SIGNATURE_REQUIRED, PROTOCOL_VERSION, QuotaLimit, Role, SMALL_ITEM, ServerMsg, Sub,
-    SubIntent, Usage, account_id, asset_salt, doc_id, doc_salt, to_hex,
+    OWN_ACCOUNT_DELETED, PQ_SIGNATURE_REQUIRED, PROTOCOL_VERSION, QuotaLimit, Role, SMALL_ITEM,
+    ServerMsg, Sub, SubIntent, Usage, account_id, asset_salt, doc_id, doc_salt, to_hex,
 };
 use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
@@ -1489,9 +1489,16 @@ const HEADER_SUPERSEDED: &str = "header_superseded";
 /// it in the connection's status to offer joining the new account.
 pub const ACCOUNT_CLOSED_TEXT: &str = "this account was closed after its keys were changed";
 
+/// How the client words the server's answer that this device's account was
+/// deleted from another device (protocol 23): there is no new account to
+/// join, so the window does not offer it. What this device then does with
+/// its own copy is phase 20 deliverable 8d2b.
+const ACCOUNT_DELETED_TEXT: &str = "this account was deleted from another device";
+
 /// The words the app shows for an error code from the server.
 fn error_text(code: ErrorCode, message: &str) -> String {
     let what = match code {
+        ErrorCode::AccountClosed if message == OWN_ACCOUNT_DELETED => ACCOUNT_DELETED_TEXT,
         ErrorCode::AccountClosed if message != OWN_ACCOUNT_CLOSED => {
             "that person changed their keys and their old account was closed"
         }
@@ -3002,9 +3009,12 @@ impl Workspace {
                 self.folded_shares_released(s, doc)
             }
             ServerMsg::KemCard { account, card } => self.card_received(s, account, card),
+            // The answer to deleting the account comes only to the session
+            // that asked for it, which reads it itself.
             ServerMsg::Header { .. }
             | ServerMsg::Pong
             | ServerMsg::AccountClosed
+            | ServerMsg::AccountDeleted { .. }
             | ServerMsg::KemCardStored => Ok(vec![]),
         }
     }
@@ -7518,8 +7528,25 @@ mod stale_tests {
         (s, note.id, doc, sent[0].0)
     }
 
-    /// A removal that cannot be written into the manifest does not stop
-    /// the poll: edits still go out, and the next poll writes it.
+    /// Hands the workspace the server's `AccountClosed` error with `message`.
+    fn told_closed(w: &mut Workspace, s: &mut SyncSession, message: &str) {
+        w.sync_handle(
+            s,
+            ServerMsg::Error {
+                code: ErrorCode::AccountClosed,
+                message: message.into(),
+                doc: None,
+            },
+        )
+        .unwrap();
+    }
+
+    /// Only the server's words about this vault's own account mark it as
+    /// closed by a change of keys; the same code about a contact does not.
+    /// Nor does an account deleted from another device (protocol 23): it is
+    /// not one moved to new keys, so this device is not marked as waiting
+    /// to join one (which would also hold its own key changes for ever),
+    /// and the words say it was deleted (CodeRabbit on PR 169).
     #[test]
     fn only_our_own_closed_account_marks_this_device_closed() {
         let d = tempfile::tempdir().unwrap();
@@ -7528,27 +7555,18 @@ mod stale_tests {
             .0;
         let mut s = SyncSession::ready_for_tests();
         // An envelope for a contact who changed keys: their account, not ours.
-        w.sync_handle(
-            &mut s,
-            ServerMsg::Error {
-                code: ErrorCode::AccountClosed,
-                message: OTHER_ACCOUNT_CLOSED.into(),
-                doc: None,
-            },
-        )
-        .unwrap();
+        told_closed(&mut w, &mut s, OTHER_ACCOUNT_CLOSED);
         assert!(!w.account_closed_here().unwrap());
         let said = s.changes.errors.last().unwrap();
         assert!(!said.contains(ACCOUNT_CLOSED_TEXT), "{said}");
-        w.sync_handle(
-            &mut s,
-            ServerMsg::Error {
-                code: ErrorCode::AccountClosed,
-                message: OWN_ACCOUNT_CLOSED.into(),
-                doc: None,
-            },
-        )
-        .unwrap();
+        told_closed(&mut w, &mut s, OWN_ACCOUNT_DELETED);
+        assert!(!w.account_closed_here().unwrap());
+        assert!(!s.changes.account_closed);
+        let said = s.changes.errors.last().unwrap();
+        assert!(said.contains(ACCOUNT_DELETED_TEXT), "{said}");
+        assert!(!said.contains(ACCOUNT_CLOSED_TEXT), "{said}");
+        assert!(!said.contains("changed their keys"), "{said}");
+        told_closed(&mut w, &mut s, OWN_ACCOUNT_CLOSED);
         assert!(w.account_closed_here().unwrap());
         assert!(
             s.changes
@@ -7559,6 +7577,8 @@ mod stale_tests {
         );
     }
 
+    /// A removal that cannot be written into the manifest does not stop
+    /// the poll: edits still go out, and the next poll writes it.
     #[test]
     fn a_removal_that_cannot_be_recorded_does_not_hold_up_the_poll() {
         let d = tempfile::tempdir().unwrap();

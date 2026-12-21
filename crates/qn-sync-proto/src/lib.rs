@@ -15,8 +15,9 @@ mod msg;
 
 pub use bytes::{Fixed, from_hex, to_hex};
 pub use ids::{
-    AccountId, DocId, MANIFEST_SALT, Salt, UpdateId, account_close_bytes, account_id, asset_salt,
-    auth_transcript, device_cert_bytes, device_revoke_bytes, doc_id, doc_salt,
+    AccountId, DocId, MANIFEST_SALT, Salt, UpdateId, account_close_bytes, account_delete_bytes,
+    account_id, asset_salt, auth_transcript, device_cert_bytes, device_revoke_bytes, doc_id,
+    doc_salt,
 };
 pub use msg::{
     Auth, ClientMsg, DeviceInfo, ErrorCode, Item, ItemKind, QuotaLimit, Role, ServerMsg, Sub,
@@ -150,7 +151,14 @@ pub use msg::{
 /// encrypted part. Nothing changes on the wire; the server and every device
 /// update together for the same reason as protocol 16: an app before it
 /// reads a manuscript as an empty text note.
-pub const PROTOCOL_VERSION: u16 = 22;
+///
+/// Protocol 23 (v0.10.27): an account can be deleted with what the server
+/// keeps of it (phase 20, deliverable 8d2: [`ClientMsg::DeleteAccount`],
+/// answered with [`ServerMsg::AccountDeleted`]). The server and every
+/// device update together: a device before it would not understand the
+/// answer, and the deleted account's other devices must hear that it is
+/// closed instead of logging in again.
+pub const PROTOCOL_VERSION: u16 = 23;
 /// The message of an [`ErrorCode::AccountClosed`] about the account this
 /// connection logged in as: another device changed the vault's keys and
 /// closed it. The same code with [`OTHER_ACCOUNT_CLOSED`] is about someone
@@ -158,6 +166,10 @@ pub const PROTOCOL_VERSION: u16 = 22;
 /// keys), and says nothing about ours. Servers since v0.9.25 send these
 /// exact words.
 pub const OWN_ACCOUNT_CLOSED: &str = "this account was closed";
+/// The message of an [`ErrorCode::AccountClosed`] about the account this
+/// connection logged in as when it was deleted, not moved to new keys
+/// (protocol 23): its other devices have no new account to join.
+pub const OWN_ACCOUNT_DELETED: &str = "this account was deleted";
 /// The message of an [`ErrorCode::AccountClosed`] about another account.
 pub const OTHER_ACCOUNT_CLOSED: &str = "that account was closed";
 /// The message of an [`ErrorCode::Forbidden`] refusing a

@@ -31,6 +31,26 @@ pub(crate) const LOG: &str = "qn_security";
 /// The target of an alert line: a kind of event passed its ceiling.
 pub(crate) const ALERT: &str = "qn_security::alert";
 
+/// The target of the line that names a deleted account (protocol 23): the
+/// one security line with a whole identifier, kept so that a restored
+/// backup can have the account deleted again (see the incident runbook).
+/// [`log_filter`] always lets it through.
+pub(crate) const DELETED_LOG: &str = "qn_security::account_deleted";
+
+/// The server's log filter: `env` (the value of `RUST_LOG`; `info` when it
+/// is not set or does not parse), with the deleted-account line always on.
+/// A quieter log (`RUST_LOG=warn`) must not lose the only record a restore
+/// has of which accounts to delete again (CodeRabbit on PR 169); being the
+/// most specific target, it also outranks `qn_security=off`.
+///
+/// > Analogy: the volume knob turns down the radio, not the fire alarm.
+pub fn log_filter(env: Option<&str>) -> tracing_subscriber::EnvFilter {
+    let always = format!("{DELETED_LOG}=info");
+    let asked = env.unwrap_or("info");
+    tracing_subscriber::EnvFilter::try_new(format!("{asked},{always}"))
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(format!("info,{always}")))
+}
+
 /// A kind of security event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Event {
@@ -235,6 +255,58 @@ impl Watch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a log with filter `env` writes of a deleted-account line, a
+    /// plain security line and a warning: the lines, as text.
+    fn logged_with(env: Option<&str>) -> String {
+        use std::sync::Arc;
+        /// A writer into a shared buffer, one per line written.
+        struct Sink(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for Sink {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .extend_from_slice(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let buf = Arc::new(Mutex::new(Vec::new()));
+        let out = buf.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_env_filter(log_filter(env))
+            .with_writer(move || Sink(out.clone()))
+            .with_ansi(false)
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::info!(target: DELETED_LOG, event = "account_deleted", "deleted line");
+            tracing::info!(target: LOG, "plain line");
+            tracing::warn!(target: LOG, "loud line");
+        });
+        let text = buf.lock().unwrap().clone();
+        String::from_utf8(text).unwrap()
+    }
+
+    #[test]
+    fn the_deleted_account_line_survives_a_quiet_log() {
+        for env in [None, Some("info"), Some("not a filter =="), Some("debug")] {
+            let got = logged_with(env);
+            for line in ["deleted line", "plain line", "loud line"] {
+                assert!(got.contains(line), "{env:?}: {line} missing in {got}");
+            }
+        }
+        let quiet = logged_with(Some("warn"));
+        assert!(quiet.contains("deleted line"), "{quiet}");
+        assert!(quiet.contains("account_deleted"), "{quiet}");
+        assert!(quiet.contains("loud line"), "{quiet}");
+        assert!(!quiet.contains("plain line"), "{quiet}");
+        let off = logged_with(Some("qn_security=off"));
+        assert!(off.contains("deleted line"), "{off}");
+        assert!(!off.contains("loud line"), "{off}");
+    }
 
     /// Small rules, so the tests count to a few: three events a minute, an
     /// hour of quiet.

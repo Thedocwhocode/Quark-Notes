@@ -16,8 +16,9 @@ use tokio_postgres::NoTls;
 
 use crate::limits::{Ceiling, passed};
 use crate::repo::{
-    Access, Appended, ClosedAccount, DOC_DELETED, Deletion, DeviceId, EnvelopeCaps, INBOX_FULL,
-    MAX_DEVICES, Repo, RepoError, RepoResult, SENT_FULL, Settling, StoredEnvelope, StoredItem, now,
+    Access, Appended, ClosedAccount, DOC_DELETED, DeletedAccount, Deletion, DeviceId, EnvelopeCaps,
+    INBOX_FULL, MAX_DEVICES, Repo, RepoError, RepoResult, SENT_FULL, Settling, StoredEnvelope,
+    StoredItem, now,
 };
 
 /// Ordered migrations. Never edit one that shipped; append a new one.
@@ -314,6 +315,80 @@ async fn add_usage(
     ))
 }
 
+/// Closes `account` inside transaction `t` (see [`Repo::close_account`]):
+/// logins are refused from then on, its devices revoked and what it owned
+/// deleted. `None` if it was already closed. The caller holds the counters
+/// mutex and commits.
+async fn close_rows(
+    t: &deadpool_postgres::Transaction<'_>,
+    account: AccountId,
+) -> RepoResult<Option<ClosedAccount>> {
+    let acc = account.0.as_slice();
+    let open = t
+        .query_opt("SELECT closed_at FROM qn_accounts WHERE id = $1", &[&acc])
+        .await
+        .map_err(db)?
+        .is_some_and(|r| r.get::<_, i64>(0) == 0);
+    if !open {
+        return Ok(None);
+    }
+    // The card goes with the account: no one seals for it again. Its
+    // pinned ML-DSA key goes too: a closed account never logs in, so
+    // nothing needs it, and a login with a close record from before
+    // ML-DSA then hears "closed" (and confirms) instead of a refusal.
+    t.execute(
+        "UPDATE qn_accounts SET closed_at = $2, kem_card = NULL, dsa_key = NULL WHERE id = $1",
+        &[&acc, &now().max(1)],
+    )
+    .await
+    .map_err(db)?;
+    let mut out = ClosedAccount::default();
+    for r in t
+        .query(
+            "SELECT id FROM qn_devices WHERE account = $1 ORDER BY id",
+            &[&acc],
+        )
+        .await
+        .map_err(db)?
+    {
+        out.devices.push(fixed(r.get(0))?);
+    }
+    t.execute(
+        "UPDATE qn_devices SET revoked = TRUE WHERE account = $1",
+        &[&acc],
+    )
+    .await
+    .map_err(db)?;
+    t.execute("DELETE FROM qn_headers WHERE account = $1", &[&acc])
+        .await
+        .map_err(db)?;
+    // Locking the rows waits for an append already writing to one of
+    // these documents, and holds back the next until this commits; the
+    // deletes below then see every update that made it in.
+    let docs = t
+        .query(
+            "SELECT id FROM qn_docs WHERE owner = $1 ORDER BY id FOR UPDATE",
+            &[&acc],
+        )
+        .await
+        .map_err(db)?;
+    for r in docs {
+        let id: Vec<u8> = r.get(0);
+        let members = delete_doc_rows(t, &id, acc).await?;
+        out.docs.push((fixed(id)?, members));
+    }
+    t.execute("DELETE FROM qn_members WHERE account = $1", &[&acc])
+        .await
+        .map_err(db)?;
+    t.execute("DELETE FROM qn_envelopes WHERE recipient = $1", &[&acc])
+        .await
+        .map_err(db)?;
+    t.execute("DELETE FROM qn_deleted_docs WHERE owner = $1", &[&acc])
+        .await
+        .map_err(db)?;
+    Ok(Some(out))
+}
+
 /// Deletes one document's log, members and row inside `t`, in the order
 /// the foreign keys need, takes what its log kept off its owner's count,
 /// and returns the members it had (sorted). Shared by closing an account
@@ -427,6 +502,29 @@ impl PgRepo {
     /// migrations. TLS to the database is not configured: keep the database
     /// on a private network or a Unix socket next to the server.
     pub async fn connect(url: &str) -> RepoResult<Self> {
+        let me = Self::open_pool(url)?;
+        me.migrate().await?;
+        Ok(me)
+    }
+
+    /// Connects for a maintenance command (`apagar-contas`) and claims the
+    /// database before anything else: a server that still serves it keeps
+    /// it, and the command refuses without touching it. [`PgRepo::connect`]
+    /// migrates first, and a migration fences whatever server still writes
+    /// (the step a new version takes over with); a command run beside the
+    /// live server must not do that. The claim then brings an older copy
+    /// up to date itself, with the database already its own.
+    ///
+    /// > Analogy: the janitor knocks before entering; the new tenant moves
+    /// > in with the key.
+    pub async fn connect_for_maintenance(url: &str) -> RepoResult<(Self, SoleWriter)> {
+        let me = Self::open_pool(url)?;
+        let writer = me.claim_sole_writer().await?;
+        Ok((me, writer))
+    }
+
+    /// The connection pool for `url`, with no migration and no claim.
+    fn open_pool(url: &str) -> RepoResult<Self> {
         let cfg = tokio_postgres::Config::from_str(url).map_err(db)?;
         let mgr = Manager::from_config(
             cfg,
@@ -442,7 +540,6 @@ impl PgRepo {
             generation: std::sync::atomic::AtomicI64::new(0),
             unclaimed_writes: false,
         };
-        me.migrate().await?;
         Ok(me)
     }
 
@@ -803,11 +900,13 @@ impl Repo for PgRepo {
             .map_err(db)?
         {
             Some(r) => {
-                if r.get::<_, Vec<u8>>(0) != identity.as_slice() {
-                    return Err(RepoError::Conflict("account id clash"));
-                }
+                // Closed first: a deleted account keeps only its id, with
+                // no identity to compare (protocol 23).
                 if r.get::<_, i64>(1) != 0 {
                     return Err(RepoError::Closed);
+                }
+                if r.get::<_, Vec<u8>>(0) != identity.as_slice() {
+                    return Err(RepoError::Conflict("account id clash"));
                 }
             }
             None => {
@@ -897,71 +996,87 @@ impl Repo for PgRepo {
         // them lands between the check and the deletes.
         let _g = self.counters.lock().await;
         fenced_tx!(self, t);
-        let acc = account.0.as_slice();
-        let open = t
-            .query_opt("SELECT closed_at FROM qn_accounts WHERE id = $1", &[&acc])
-            .await
-            .map_err(db)?
-            .is_some_and(|r| r.get::<_, i64>(0) == 0);
-        if !open {
+        let Some(out) = close_rows(&t, account).await? else {
             return Ok(None);
-        }
-        // The card goes with the account: no one seals for it again. Its
-        // pinned ML-DSA key goes too: a closed account never logs in, so
-        // nothing needs it, and a login with a close record from before
-        // ML-DSA then hears "closed" (and confirms) instead of a refusal.
-        t.execute(
-            "UPDATE qn_accounts SET closed_at = $2, kem_card = NULL, dsa_key = NULL WHERE id = $1",
-            &[&acc, &now().max(1)],
+        };
+        t.commit().await.map_err(db)?;
+        Ok(Some(out))
+    }
+
+    async fn delete_account(&self, account: AccountId) -> RepoResult<Option<DeletedAccount>> {
+        // The same mutex and transaction as a close: the deletion lands
+        // whole or not at all.
+        let _g = self.counters.lock().await;
+        fenced_tx!(self, t);
+        let acc = account.0.as_slice();
+        let none = Vec::<u8>::new();
+        // Deleted already: closed, with no identity left.
+        if t.query_opt(
+            "SELECT 1 FROM qn_accounts WHERE id = $1 AND closed_at <> 0 AND identity = $2",
+            &[&acc, &none],
         )
         .await
-        .map_err(db)?;
-        let mut out = ClosedAccount::default();
-        for r in t
+        .map_err(db)?
+        .is_some()
+        {
+            return Ok(None);
+        }
+        // Open, it is closed first, as a close does. Closed before, or not
+        // on record at all, there is nothing open left to close: that is
+        // `apagar-contas` on a restored backup, taken after a close or
+        // before the account was made (Codex on PR 169).
+        let mut closed = close_rows(&t, account).await?.unwrap_or_default();
+        // The devices go (a closed account never logs in, so nothing needs
+        // their revoked rows), and the envelopes it sent that still wait:
+        // invites and handovers from an account that is gone. The devices
+        // counted are the rows deleted, so an account closed before still
+        // reports its own (CodeRabbit on PR 169).
+        closed.devices = t
             .query(
                 "SELECT id FROM qn_devices WHERE account = $1 ORDER BY id",
                 &[&acc],
             )
             .await
             .map_err(db)?
-        {
-            out.devices.push(fixed(r.get(0))?);
-        }
-        t.execute(
-            "UPDATE qn_devices SET revoked = TRUE WHERE account = $1",
-            &[&acc],
-        )
-        .await
-        .map_err(db)?;
+            .into_iter()
+            .map(|r| fixed(r.get(0)))
+            .collect::<RepoResult<_>>()?;
+        t.execute("DELETE FROM qn_devices WHERE account = $1", &[&acc])
+            .await
+            .map_err(db)?;
+        // Its header too: a close deletes it, but a copy restored from
+        // before a close turned headers away could still hold one.
         t.execute("DELETE FROM qn_headers WHERE account = $1", &[&acc])
             .await
             .map_err(db)?;
-        // Locking the rows waits for an append already writing to one of
-        // these documents, and holds back the next until this commits; the
-        // deletes below then see every update that made it in.
-        let docs = t
-            .query(
-                "SELECT id FROM qn_docs WHERE owner = $1 ORDER BY id FOR UPDATE",
-                &[&acc],
+        let envelopes = t
+            .execute("DELETE FROM qn_envelopes WHERE sender = $1", &[&acc])
+            .await
+            .map_err(db)?;
+        // Only the id stays, closed, with nothing else: no identity, no
+        // dates, no usage (`closed_at` 1 is "closed", not a time). Its
+        // other devices then hear that it is closed instead of making it
+        // again and sending their copy back. An id not on record gets that
+        // row too: without it, a device still holding the account would
+        // make it again at its next login.
+        let kept = t
+            .execute(
+                "UPDATE qn_accounts SET identity = $2, created_at = 0, closed_at = 1, \
+                 used_bytes = 0, used_items = 0, kem_card = NULL, dsa_key = NULL WHERE id = $1",
+                &[&acc, &none],
             )
             .await
             .map_err(db)?;
-        for r in docs {
-            let id: Vec<u8> = r.get(0);
-            let members = delete_doc_rows(&t, &id, acc).await?;
-            out.docs.push((fixed(id)?, members));
+        if kept == 0 {
+            t.execute(
+                "INSERT INTO qn_accounts (id, identity, created_at, closed_at) VALUES ($1, $2, 0, 1)",
+                &[&acc, &none],
+            )
+            .await
+            .map_err(db)?;
         }
-        t.execute("DELETE FROM qn_members WHERE account = $1", &[&acc])
-            .await
-            .map_err(db)?;
-        t.execute("DELETE FROM qn_envelopes WHERE recipient = $1", &[&acc])
-            .await
-            .map_err(db)?;
-        t.execute("DELETE FROM qn_deleted_docs WHERE owner = $1", &[&acc])
-            .await
-            .map_err(db)?;
         t.commit().await.map_err(db)?;
-        Ok(Some(out))
+        Ok(Some(DeletedAccount { closed, envelopes }))
     }
 
     async fn delete_doc(
@@ -1073,6 +1188,11 @@ impl Repo for PgRepo {
         let _g = self.counters.lock().await;
         fenced_tx!(self, t);
         let (dev, acc) = (device.0.as_slice(), account.0.as_slice());
+        // A closed account has no devices to revoke, and a deleted one must
+        // not get tombstones back (Codex on PR 169).
+        if account_closed(&t, acc).await? {
+            return Err(RepoError::Closed);
+        }
         let n = t
             .execute(
                 "UPDATE qn_devices SET revoked = TRUE, revoke_sig = $3 WHERE id = $1 AND account = $2",
@@ -1192,6 +1312,12 @@ impl Repo for PgRepo {
         let _g = self.counters.lock().await;
         fenced_tx!(self, t);
         let acc = account.0.as_slice();
+        // Checked in the same transaction, under the mutex a close or a
+        // deletion takes: a device of the account that sends a header
+        // just after can no longer put one back (Codex on PR 169).
+        if account_closed(&t, acc).await? {
+            return Err(RepoError::Closed);
+        }
         let lk = lookup.0.as_slice();
         if let Some(r) = t
             .query_opt("SELECT account FROM qn_headers WHERE lookup = $1", &[&lk])
@@ -1789,7 +1915,11 @@ impl Repo for PgRepo {
         // its cap.
         let _g = self.counters.lock().await;
         fenced_tx!(self, t);
-        if account_closed(&t, to.0.as_slice()).await? {
+        // The sender too: a deleted account's envelopes went with it, and
+        // one sent just after must not come back (Codex on PR 169).
+        if account_closed(&t, to.0.as_slice()).await?
+            || account_closed(&t, from.0.as_slice()).await?
+        {
             return Err(RepoError::Closed);
         }
         let waiting = t

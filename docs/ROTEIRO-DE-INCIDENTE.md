@@ -34,7 +34,11 @@ Cada linha de segurança traz o tipo do evento (`event`), o número da conexão
 limite por endereço antes de abrir: ela ainda não tem número, então a linha traz só
 `event`, `ip` e o motivo. Nenhuma linha traz o conteúdo, uma chave ou
 um identificador inteiro: uma conta ou nota aparece no máximo pelos 4 primeiros bytes
-(`writer`, `doc`), o bastante para separar uma da outra no log. A página interna não
+(`writer`, `doc`), o bastante para separar uma da outra no log. A única exceção é a
+linha de conta apagada (alvo `qn_security::account_deleted`, `event="account_deleted"`):
+ela traz o id inteiro da conta, e nada mais dela, porque é o que permite apagá-la de
+novo depois de restaurar uma cópia (passo 4 da restauração). Essa linha sai sempre,
+qualquer que seja o `RUST_LOG`. A página interna não
 nomeia nada, só conta. Ela nunca vai para a porta pública: os números dizem a quem
 sonda o servidor até onde a sondagem chegou.
 
@@ -202,7 +206,7 @@ mostra como levar a cópia e a chave até lá e como achar o projeto do compose.
 2. **Pare todos os servidores do Sync que usam o banco.** O `sync` do compose
    (`docker compose -p NOME -f ARQUIVO stop sync`) e qualquer outro apontado para o
    mesmo banco (um deploy antigo, uma réplica, um de teste), e deixe-os parados até
-   o passo 4. A restauração recusa um banco com outras conexões abertas e, durante
+   o passo 5. A restauração recusa um banco com outras conexões abertas e, durante
    ela inteira, segura as travas que um servidor precisa para subir: um servidor que
    suba no meio espera ela acabar (até 30 minutos; passado isso, ele para com um
    erro no log e é só subi-lo de novo quando ela terminar), e só então completa as
@@ -224,7 +228,21 @@ mostra como levar a cópia e a chave até lá e como achar o projeto do compose.
    um servidor anterior às migrações da geração do registro (13) ou da trava de
    escrita também volta: a restauração pula a tabela que a cópia não tem, e o
    servidor completa as migrações ao subir, com a geração nascendo vazia (nova).
-4. **Suba o Sync.** Ele cria uma geração nova do registro. Cada aparelho, no próximo
+4. **Apague de novo as contas apagadas depois da cópia.** Uma conta apagada no app
+   não tem mais aparelho que reenvie o pedido, e a cópia a traz de volta inteira.
+   O servidor deixa no log uma linha `event="account_deleted"` com o id de cada
+   conta apagada (32 dígitos hexadecimais) e nada mais dela, mesmo com um `RUST_LOG`
+   mais baixo, como `warn`. Junte os ids das
+   linhas de depois da hora da cópia e, com o Sync ainda parado, rode
+   `qn-sync-server apagar-contas ID1 ID2 …` com a mesma `QN_DATABASE_URL`
+   (no compose: `docker compose -p NOME -f ARQUIVO run --rm sync apagar-contas
+   ID1 ID2 …`). Ele apaga cada uma como o app faz e diz o que apagou. Uma conta
+   que a cópia nem conhecia (criada depois dela) também fica marcada como apagada,
+   para que um aparelho dela não a recrie no próximo login. Com outro servidor
+   gravando no banco, ele se recusa antes de tocar em qualquer coisa, migrações
+   incluídas. Guarde o log do Sync pelo menos enquanto houver cópias guardadas de
+   antes dele.
+5. **Suba o Sync.** Ele cria uma geração nova do registro. Cada aparelho, no próximo
    login, vê a geração diferente (ou um registro que termina antes do ponto que ele
    já tinha lido) e reenvia sozinho: as edições e as notas novas (o que o servidor já
    tem não muda nada), as chaves mais novas das notas dele (e, quando a cópia parou
@@ -233,7 +251,7 @@ mostra como levar a cópia e a chave até lá e como achar o projeto do compose.
    dele, as revogações de aparelhos que ele fez, as notas que ele apagou para
    sempre e as limpezas do histórico ("esquecer versões antigas"), que a cópia
    tinha desfeito. O app não pede nada a ninguém.
-5. **Confira.** Um aparelho ligado à conta **depois** da restauração (ou uma
+6. **Confira.** Um aparelho ligado à conta **depois** da restauração (ou uma
    instalação limpa) só tem o que o servidor lhe entrega: abra nele uma nota editada
    depois da data da cópia, quando o aparelho que a editou já tiver entrado.
 

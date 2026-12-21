@@ -78,6 +78,13 @@ pub fn account_close_bytes(account: &AccountId) -> Vec<u8> {
     tagged("account-close", &[&account.0]).to_vec()
 }
 
+/// What the identity key signs to delete its account and what the server
+/// keeps of it (protocol 23). A tag of its own, so a signed close (an
+/// identity move) can never be replayed as a deletion, nor the reverse.
+pub fn account_delete_bytes(account: &AccountId) -> Vec<u8> {
+    tagged("account-delete", &[&account.0]).to_vec()
+}
+
 /// What the device key signs to log in: both nonces bind it to this
 /// connection, the server name stops relaying to another server.
 pub fn auth_transcript(
