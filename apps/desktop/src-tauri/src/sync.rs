@@ -387,6 +387,13 @@ impl Backend {
         Ok(handle)
     }
 
+    /// Whether a request to delete the account waits for its answer: lets
+    /// tests check that a step refused meanwhile left it alone.
+    #[cfg(test)]
+    pub(crate) fn deletion_awaited(&self) -> bool {
+        self.sync_state().deletion.is_some()
+    }
+
     /// Forgets a request to delete the account whose answer is no longer
     /// waited for.
     pub(crate) fn forget_deletion(&self) {

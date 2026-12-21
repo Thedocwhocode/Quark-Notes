@@ -18,6 +18,7 @@
 //! > says when and what was closed.
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use qn_core::{CoreError, DeletedOnServer, ErasedVault, Workspace};
@@ -95,7 +96,7 @@ impl Backend {
     /// once `password` is the vault's; `downloads` is where the receipt
     /// goes. See the module's notes for the order of the steps.
     pub async fn delete_account(
-        self: &std::sync::Arc<Self>,
+        self: &Arc<Self>,
         password: &str,
         downloads: Option<&Path>,
     ) -> CmdResult<AccountDeleteReport> {
@@ -109,15 +110,16 @@ impl Backend {
             .map_err(Msg::internal)?
             .map_err(user_error)?;
         // From here to the end the vault's keys cannot change (a change of
-        // the master key or joining new keys is refused, checked under this
-        // same lock), so the account read here is the one erased.
-        let (_frozen, account, server, ever) = {
+        // the master key or joining new keys takes the same mark first and
+        // is refused while this one holds it; one under way refuses this),
+        // so the account read here is the one erased.
+        let (frozen, account, server, ever) = {
             let mut guard = self.lock_ws();
             let ws = guard.as_mut().ok_or_else(locked)?;
             if !ask.is_for(ws) {
                 return Err(user_error(CoreError::StaleVault));
             }
-            let frozen = Frozen::take(self)?;
+            let frozen = Frozen::take(self, Pin::Deleting)?;
             (
                 frozen,
                 ws.account().to_hex(),
@@ -135,9 +137,12 @@ impl Backend {
         // Gone on the server (or never there): the vault closes, which
         // stops sync, and its files go. Closing waits for a meeting to
         // stop, so both run on the blocking pool.
-        let me = std::sync::Arc::clone(self);
+        let me = Arc::clone(self);
         let deleted_account = account.clone();
         let erased = tokio::task::spawn_blocking(move || {
+            // The mark goes with the work, so it holds until the files are
+            // gone even if the caller is dropped meanwhile.
+            let _frozen = frozen;
             // The keys are frozen since the account was read, so this only
             // confirms it; a vault that closed meanwhile is the same one
             // (closed, its keys cannot change; frozen, nor could they
@@ -231,50 +236,50 @@ impl Backend {
     }
 }
 
-impl Backend {
-    /// [`Backend::with`] for a call that changes the vault's keys: refused
-    /// while "Apagar a conta" is under way, checked under the vault's lock,
-    /// where the deletion reads the account it deletes.
-    pub(crate) fn with_keys_changing<T>(
-        &self,
-        f: impl FnOnce(&mut Workspace) -> qn_core::Result<T>,
-    ) -> CmdResult<T> {
-        // `None` is the refusal, decided under the lock `with` takes.
-        self.with(|ws| {
-            if self.deleting.load(std::sync::atomic::Ordering::SeqCst) {
-                return Ok(None);
-            }
-            f(ws).map(Some)
-        })?
-        .ok_or_else(|| Msg::new("account_delete_in_progress"))
+/// What holds the vault's keys still, in [`Backend::keys_pinned`].
+#[derive(Clone, Copy)]
+#[repr(u8)]
+pub(crate) enum Pin {
+    /// "Apagar a conta": the account read at its start is the one erased.
+    Deleting = 1,
+    /// A change of the master key or joining new keys
+    /// (`confirm_master_rotation`, `relink_device`).
+    ChangingKeys = 2,
+}
+
+/// The mark that "Apagar a conta" or a change of the keys is under way,
+/// held by one of them at a time and given back when it ends, however it
+/// ends. It keeps the backend alive, so a mark moved into a blocking
+/// worker outlives a caller dropped meanwhile.
+pub(crate) struct Frozen(Arc<Backend>);
+
+impl Frozen {
+    /// Takes the mark for `pin`, or refuses, saying who holds it, before
+    /// anything is touched (sync stopped, the server asked).
+    pub(crate) fn take(b: &Arc<Backend>, pin: Pin) -> CmdResult<Self> {
+        match b.keys_pinned.compare_exchange(
+            0,
+            pin as u8,
+            std::sync::atomic::Ordering::SeqCst,
+            std::sync::atomic::Ordering::SeqCst,
+        ) {
+            Ok(_) => Ok(Self(Arc::clone(b))),
+            Err(held) => Err(Msg::new(match (pin, held == Pin::Deleting as u8) {
+                (Pin::Deleting, true) => "account_delete_busy",
+                (Pin::Deleting, false) => "account_delete_keys_changing",
+                (Pin::ChangingKeys, true) => "account_delete_in_progress",
+                (Pin::ChangingKeys, false) => "keys_change_busy",
+            })),
+        }
     }
 }
 
-/// The mark that "Apagar a conta" is under way, taken by one deletion at a
-/// time and given back when it ends, however it ends.
-struct Frozen<'a>(&'a Backend);
-
-impl<'a> Frozen<'a> {
-    /// Takes the mark, or refuses when another deletion holds it.
-    fn take(b: &'a Backend) -> CmdResult<Self> {
-        b.deleting
-            .compare_exchange(
-                false,
-                true,
-                std::sync::atomic::Ordering::SeqCst,
-                std::sync::atomic::Ordering::SeqCst,
-            )
-            .map_err(|_| Msg::new("account_delete_busy"))?;
-        Ok(Self(b))
-    }
-}
-
-impl Drop for Frozen<'_> {
+impl Drop for Frozen {
     /// Gives the mark back.
     fn drop(&mut self) {
         self.0
-            .deleting
-            .store(false, std::sync::atomic::Ordering::SeqCst);
+            .keys_pinned
+            .store(0, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -295,28 +300,55 @@ mod tests {
     use super::*;
 
     /// While a deletion is under way the master key cannot change, and it
-    /// can again once the deletion ends.
+    /// can again once the deletion ends. The refusal comes before sync is
+    /// touched, so the deletion's wait for the server stays. And a change
+    /// of the keys under way refuses a deletion in turn.
     #[test]
     fn the_keys_stay_put_while_the_account_is_deleted() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _in_rt = rt.enter();
         let dir = tempfile::tempdir().unwrap();
-        let b = std::sync::Arc::new(Backend::new(
+        let b = Arc::new(Backend::new(
             dir.path().join("vault"),
             qn_engine_client::EngineClient::new(crate::backend::engine_path()),
             qn_core::KdfParams::insecure_fast(),
         ));
         b.create("pão de queijo às três da tarde").unwrap();
+        let server = b.sync_enable("ws://127.0.0.1:9").unwrap().server.unwrap();
         let words = b
             .begin_master_rotation("pão de queijo às três da tarde")
             .unwrap();
         let phrase = words.join(" ");
-        let frozen = Frozen::take(&b).unwrap();
+        let frozen = Frozen::take(&b, Pin::Deleting).unwrap();
         assert_eq!(
-            Frozen::take(&b).err().map(|m| m.code),
+            Frozen::take(&b, Pin::Deleting).err().map(|m| m.code),
             Some("account_delete_busy")
         );
+        let (tx, _rx) = tokio::sync::oneshot::channel();
+        b.await_deletion(&server, tx).unwrap();
         let err = b.confirm_master_rotation(&phrase).unwrap_err();
         assert_eq!(err.code, "account_delete_in_progress");
+        assert!(
+            b.deletion_awaited(),
+            "the refused change left the deletion's wait alone"
+        );
+        // Joining new keys is refused the same way, before the server is
+        // asked for their header.
+        let err = rt
+            .block_on(b.relink_device(&phrase, "pão de queijo às três da tarde"))
+            .unwrap_err();
+        assert_eq!(err.code, "account_delete_in_progress");
+        assert!(b.deletion_awaited());
         drop(frozen);
+        let changing = Frozen::take(&b, Pin::ChangingKeys).unwrap();
+        assert_eq!(
+            Frozen::take(&b, Pin::Deleting).err().map(|m| m.code),
+            Some("account_delete_keys_changing")
+        );
+        drop(changing);
         b.confirm_master_rotation(&phrase).unwrap();
     }
 

@@ -242,5 +242,7 @@
   "account_delete_sync_off": "O Sync está desligado neste cofre, mas ele já sincronizou: o servidor pode guardar a conta. Ligue o Sync de novo para apagá-la lá também. Nada foi apagado.",
   "account_delete_keys_changed": "As chaves do cofre mudaram enquanto o servidor apagava a conta antiga. O cofre deste computador, já com as chaves novas, ficou como está.",
   "account_delete_in_progress": "A conta está sendo apagada: a chave mestra não pode mudar agora.",
+  "account_delete_keys_changing": "As chaves do cofre estão sendo trocadas agora: apague a conta quando a troca terminar.",
+  "keys_change_busy": "Outra troca de chaves já está em andamento.",
   "account_delete_server_changed": "O servidor do Sync mudou enquanto a conta era apagada. Nada foi apagado; tente de novo."
 }
