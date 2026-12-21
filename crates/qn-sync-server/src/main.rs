@@ -102,6 +102,11 @@ async fn delete_accounts_again(ids: &[String]) -> Result<(), Box<dyn std::error:
 /// otherwise, and shuts down on Ctrl-C.
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // The arguments only choose to run `apagar-contas` instead of the
+    // server (the program's own path, `args[0]`, is never read): whoever can
+    // start the program with them already holds `QN_DATABASE_URL`, so they
+    // grant nothing.
+    // nosemgrep: rust.lang.security.args.args
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some((first, ids)) = args.split_first()
         && first == "apagar-contas"
