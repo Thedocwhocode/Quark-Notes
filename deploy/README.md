@@ -274,7 +274,7 @@ computador falaria com um banco local, não com o de produção.
 | `POSTGRES_PASSWORD` | (obrigatória) | Senha do usuário `quark` no Postgres |
 | `QN_SERVER_NAME` | `quark-notes-teste` | Nome assinado em cada login; os aparelhos conferem |
 | `QN_CLIENT_IP_HEADER` | `X-Forwarded-For` | Cabeçalho com o endereço real do cliente, preenchido pelo Traefik |
-| `RUST_LOG` | `info` | Nível de log do servidor; o registro de segurança sai com o alvo `qn_security` |
+| `RUST_LOG` | `info` | Nível de log do servidor; o registro de segurança sai com o alvo `qn_security`. A linha de conta apagada (`qn_security::account_deleted`) sai sempre, qualquer que seja o nível |
 | `QN_ADMIN_BIND` | `127.0.0.1:9787` (no compose) | Página interna com os contadores de segurança (`/metrics`), só dentro do contêiner; o que fazer com um alerta está no [roteiro de incidente](../docs/ROTEIRO-DE-INCIDENTE.md) |
 | `COMPOSE_PROFILES` | (vazio) | `backup` liga o serviço de backup imutável |
 | `QN_BACKUP_AGE_RECIPIENT` | (obrigatória com o backup) | Chave pública age (`age1...`) para a qual as cópias são cifradas; mais de uma, separadas por espaço. Nunca a secreta: o backup a recusa |

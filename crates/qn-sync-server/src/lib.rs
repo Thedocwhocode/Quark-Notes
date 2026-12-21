@@ -33,7 +33,7 @@ pub use repo::{
     INBOX_FULL, MAX_DEVICES, MemRepo, Repo, RepoError, RepoResult, SENT_FULL, Settling,
     StoredEnvelope,
 };
-pub use watch::AlertRules;
+pub use watch::{AlertRules, log_filter};
 
 pub(crate) struct Shared<R: Repo> {
     pub repo: R,

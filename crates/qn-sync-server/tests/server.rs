@@ -2335,6 +2335,8 @@ struct Ending {
     phone: Device,
     carol_dev: Device,
     l: Client,
+    /// A second session of the laptop itself, following Bob's note.
+    l2: Client,
     p: Client,
     b: Client,
     doc: DocId,
@@ -2352,6 +2354,7 @@ impl Ending {
         let phone = alice.device();
         let carol_dev = carol.device();
         let mut l = Client::login(addr, &alice, &laptop).await;
+        let mut l2 = Client::login(addr, &alice, &laptop).await;
         let p = Client::login(addr, &alice, &phone).await;
         let mut b = Client::login(addr, &bob, &bob.device()).await;
         drop(Client::login(addr, &carol, &carol_dev).await);
@@ -2372,6 +2375,13 @@ impl Ending {
         b.grant(bobs, alice.account(), Role::Editor, Some(1), 0)
             .await;
         assert!(matches!(b.recv().await, ServerMsg::Granted { .. }));
+        l2.subscribe(Sub {
+            doc: bobs,
+            salt: None,
+            since: 0,
+            intent: qn_sync_proto::SubIntent::Plain,
+        })
+        .await;
         // A key handed to Carol before the end, still waiting for her.
         l.send(ClientMsg::SendEnvelope {
             to: carol.account(),
@@ -2390,6 +2400,7 @@ impl Ending {
             phone,
             carol_dev,
             l,
+            l2,
             p,
             b,
             doc,
@@ -2408,14 +2419,22 @@ impl Ending {
         assert_eq!(self.l.recv().await, ServerMsg::Pong);
     }
 
-    /// After the answer: every session of Alice's ends, the phone told why,
-    /// Bob keeps his copy of her note read-only, and neither the laptop (nor
-    /// the phone, when `phone` is set) nor a newly certified device logs in
-    /// again.
-    async fn ended(&mut self, addr: SocketAddr, phone: bool) {
+    /// After the answer: every session of Alice's ends, the phone and the
+    /// laptop's second session told why (deleted when `deleted` is set,
+    /// closed otherwise; CodeRabbit on PR 169), Bob keeps his copy of her
+    /// note read-only, and neither the laptop (nor the phone, when
+    /// `deleted` is set) nor a newly certified device logs in again.
+    async fn ended(&mut self, addr: SocketAddr, deleted: bool) {
+        let words = if deleted {
+            qn_sync_proto::OWN_ACCOUNT_DELETED
+        } else {
+            qn_sync_proto::OWN_ACCOUNT_CLOSED
+        };
         assert!(self.l.closed().await);
-        self.p.expect_error(ErrorCode::AccountClosed).await;
-        assert!(self.p.closed().await);
+        for c in [&mut self.p, &mut self.l2] {
+            c.expect_refusal(ErrorCode::AccountClosed, words).await;
+            assert!(c.closed().await);
+        }
         assert_eq!(
             self.b.recv().await,
             ServerMsg::Revoked {
@@ -2425,13 +2444,13 @@ impl Ending {
         );
         let fresh = self.alice.device();
         let mut devices = vec![&self.laptop, &fresh];
-        if phone {
+        if deleted {
             devices.push(&self.phone);
         }
         for dev in devices {
             let (mut c, nonce) = Client::connect(addr).await;
             c.send_auth(&self.alice, dev, &nonce, None).await;
-            c.expect_error(ErrorCode::AccountClosed).await;
+            c.expect_refusal(ErrorCode::AccountClosed, words).await;
             assert!(c.closed().await);
         }
     }
@@ -3605,7 +3624,7 @@ async fn closing_is_refused_the_second_time_on<R: Repo>(repo: R) {
 /// sent are gone, nothing logs in as it again (not even with another
 /// identity under the same id), and neither a second deletion nor a close
 /// finds it open. What others sent it, and its documents, go as on a close.
-async fn deleting_leaves_only_a_closed_id_on<R: Repo>(repo: R) {
+async fn deleting_leaves_only_a_closed_id_on<R: Repo>(repo: &R) {
     use qn_sync_server::{EnvelopeCaps, RepoError};
     let account = qn_sync_proto::Fixed([0xd1; 16]);
     let device = qn_sync_proto::Fixed([0xd2; 32]);
@@ -3727,7 +3746,13 @@ async fn deleting_leaves_only_a_closed_id_on<R: Repo>(repo: R) {
         .await
         .unwrap()
         .expect("a closed account is deleted too");
-    assert_eq!(gone.closed, qn_sync_server::ClosedAccount::default());
+    assert_eq!(
+        gone.closed,
+        qn_sync_server::ClosedAccount {
+            devices: vec![its_device],
+            docs: vec![],
+        }
+    );
     assert_eq!(gone.envelopes, 1);
     assert_eq!(repo.identity(closed_before).await.unwrap(), None);
     assert!(repo.devices(closed_before).await.unwrap().is_empty());
@@ -3737,7 +3762,7 @@ async fn deleting_leaves_only_a_closed_id_on<R: Repo>(repo: R) {
 
 #[tokio::test]
 async fn deleting_leaves_only_a_closed_id_in_memory() {
-    deleting_leaves_only_a_closed_id_on(MemRepo::new()).await;
+    deleting_leaves_only_a_closed_id_on(&MemRepo::new()).await;
 }
 
 async fn deleting_leaves_only_a_closed_id(url: &str) {
@@ -3746,7 +3771,29 @@ async fn deleting_leaves_only_a_closed_id(url: &str) {
         .expect("connect to the test database")
         .writing_without_claim_for_tests();
     repo.reset_for_tests().await.expect("reset");
-    deleting_leaves_only_a_closed_id_on(repo).await;
+    deleting_leaves_only_a_closed_id_on(&repo).await;
+    // A copy restored from before closed accounts turned headers away can
+    // hold one for an account closed since: its deletion takes it too
+    // (CodeRabbit on PR 169).
+    let account = qn_sync_proto::Fixed([0xe4; 16]);
+    let lookup = qn_sync_proto::Fixed([0xe5; 32]);
+    assert!(
+        repo.register_device(account, [8; 64], qn_sync_proto::Fixed([0xe6; 32]), [2; 64])
+            .await
+            .unwrap()
+    );
+    assert!(repo.close_account(account).await.unwrap().is_some());
+    repo.execute_for_tests(&format!(
+        "INSERT INTO qn_headers (lookup, account, blob, updated_at, generation) \
+         VALUES ('\\x{}', '\\x{}', '\\x00', 0, 1)",
+        "e5".repeat(32),
+        "e4".repeat(16)
+    ))
+    .await
+    .expect("a header from before");
+    assert!(repo.header(lookup).await.unwrap().is_some());
+    assert!(repo.delete_account(account).await.unwrap().is_some());
+    assert_eq!(repo.header(lookup).await.unwrap(), None);
 }
 
 #[tokio::test]

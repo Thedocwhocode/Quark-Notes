@@ -34,7 +34,11 @@ Cada linha de segurança traz o tipo do evento (`event`), o número da conexão
 limite por endereço antes de abrir: ela ainda não tem número, então a linha traz só
 `event`, `ip` e o motivo. Nenhuma linha traz o conteúdo, uma chave ou
 um identificador inteiro: uma conta ou nota aparece no máximo pelos 4 primeiros bytes
-(`writer`, `doc`), o bastante para separar uma da outra no log. A página interna não
+(`writer`, `doc`), o bastante para separar uma da outra no log. A única exceção é a
+linha de conta apagada (alvo `qn_security::account_deleted`, `event="account_deleted"`):
+ela traz o id inteiro da conta, e nada mais dela, porque é o que permite apagá-la de
+novo depois de restaurar uma cópia (passo 4 da restauração). Essa linha sai sempre,
+qualquer que seja o `RUST_LOG`. A página interna não
 nomeia nada, só conta. Ela nunca vai para a porta pública: os números dizem a quem
 sonda o servidor até onde a sondagem chegou.
 
@@ -227,7 +231,8 @@ mostra como levar a cópia e a chave até lá e como achar o projeto do compose.
 4. **Apague de novo as contas apagadas depois da cópia.** Uma conta apagada no app
    não tem mais aparelho que reenvie o pedido, e a cópia a traz de volta inteira.
    O servidor deixa no log uma linha `event="account_deleted"` com o id de cada
-   conta apagada (32 dígitos hexadecimais) e nada mais dela. Junte os ids das
+   conta apagada (32 dígitos hexadecimais) e nada mais dela, mesmo com um `RUST_LOG`
+   mais baixo, como `warn`. Junte os ids das
    linhas de depois da hora da cópia e, com o Sync ainda parado, rode
    `qn-sync-server apagar-contas ID1 ID2 …` com a mesma `QN_DATABASE_URL`
    (no compose: `docker compose -p NOME -f ARQUIVO run --rm sync apagar-contas

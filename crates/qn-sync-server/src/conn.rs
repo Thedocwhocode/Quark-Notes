@@ -17,9 +17,9 @@ use qn_crypto::{DsaKey, KemCard, PublicIdentity};
 use qn_sync_proto::{
     AccountId, Auth, ClientMsg, DocId, ErrorCode, Fixed, Item, ItemKind, MANIFEST_SALT, MAX_BASE,
     MAX_DELETE_RECEIPT, MAX_FRAME, MAX_KEM_CARD, MAX_SMALL_BLOB, MAX_UPDATE, OTHER_ACCOUNT_CLOSED,
-    OWN_ACCOUNT_CLOSED, PQ_SIGNATURE_REQUIRED, PROTOCOL_VERSION, QuotaLimit, Role, ServerMsg, Sub,
-    SubIntent, UpdateId, Usage, account_close_bytes, account_delete_bytes, account_id,
-    auth_transcript, decode, device_cert_bytes, device_revoke_bytes, doc_id, encode,
+    OWN_ACCOUNT_CLOSED, OWN_ACCOUNT_DELETED, PQ_SIGNATURE_REQUIRED, PROTOCOL_VERSION, QuotaLimit,
+    Role, ServerMsg, Sub, SubIntent, UpdateId, Usage, account_close_bytes, account_delete_bytes,
+    account_id, auth_transcript, decode, device_cert_bytes, device_revoke_bytes, doc_id, encode,
     key_epoch_version, sealed_key_version,
 };
 use serde_bytes::ByteBuf;
@@ -400,6 +400,17 @@ pub(crate) async fn run<R: Repo>(socket: WebSocket, shared: Arc<Shared<R>>, ip: 
     shared.hub.sweep();
 }
 
+/// The words that tell a device its own account ended: deleted (protocol
+/// 23; a deleted account keeps no identity) or closed by a change of keys,
+/// which another device can join. Read when it is said, so a device of a
+/// deleted account is never sent to join a new one that does not exist.
+async fn own_closed_words<R: Repo>(repo: &R, account: AccountId) -> &'static str {
+    match repo.identity(account).await {
+        Ok(None) => OWN_ACCOUNT_DELETED,
+        _ => OWN_ACCOUNT_CLOSED,
+    }
+}
+
 impl<R: Repo> Conn<R> {
     /// Queues a message to the client; `Fatal` once the connection is gone.
     /// A wait for room in the queue (a client slow to read) is left out of
@@ -430,12 +441,7 @@ impl<R: Repo> Conn<R> {
     /// server keeps of it (`forget` true, protocol 23), tells every member
     /// of its documents and its other devices, answers, and ends the
     /// session.
-    async fn end_account(
-        &mut self,
-        account: AccountId,
-        device: DeviceId,
-        forget: bool,
-    ) -> Result<(), Fatal> {
+    async fn end_account(&mut self, account: AccountId, forget: bool) -> Result<(), Fatal> {
         // Each owned document's turn is held while it is deleted, so
         // no append, grant or envelope of a member lands half way;
         // taken in id order, like nobody else holds two at once.
@@ -467,8 +473,7 @@ impl<R: Repo> Conn<R> {
         };
         let Some(DeletedAccount { closed, envelopes }) = ended else {
             drop(turns);
-            self.error(ErrorCode::AccountClosed, OWN_ACCOUNT_CLOSED, None)
-                .await;
+            self.own_account_closed(account, None).await;
             return Err(Fatal);
         };
         // Members still following a deleted document keep their
@@ -486,13 +491,27 @@ impl<R: Repo> Conn<R> {
             }
         }
         drop(turns);
-        if forget {
+        // Every other session of the account ends, before the answer and
+        // whatever becomes of it (CodeRabbit on PR 169): a session that
+        // lives on keeps following other people's notes. That includes a
+        // second session of this same device, so this session's own
+        // listener goes first: it would hear its device too and answer
+        // after the reply below.
+        if let Some(inbox) = self.inbox.take() {
+            inbox.abort();
+        }
+        for d in &closed.devices {
+            let _ = self.shared.hub.account(account).send(*d);
+        }
+        let answered = if forget {
             // The id, for whoever restores a backup taken before now: the
             // account it names has to be deleted again (see the incident
-            // runbook). Nothing else about it is kept.
+            // runbook). Nothing else about it is kept. Its own target is
+            // always written, whatever `RUST_LOG` says (see
+            // `watch::log_filter`).
             let id: String = account.0.iter().map(|b| format!("{b:02x}")).collect();
             tracing::info!(
-                target: watch::LOG,
+                target: watch::DELETED_LOG,
                 event = "account_deleted",
                 account = %id,
                 "an account was deleted"
@@ -502,19 +521,20 @@ impl<R: Repo> Conn<R> {
                 devices: closed.devices.len() as u64,
                 envelopes,
             })
-            .await?;
+            .await
         } else {
             tracing::info!("an account was closed");
-            self.send(ServerMsg::AccountClosed).await?;
-        }
-        // The other sessions of this account end; this one ends
-        // after the answer.
-        for d in &closed.devices {
-            if *d != device {
-                let _ = self.shared.hub.account(account).send(*d);
-            }
-        }
+            self.send(ServerMsg::AccountClosed).await
+        };
+        answered?;
         Err(Fatal)
+    }
+
+    /// Tells this device its own account ended, in the words
+    /// [`own_closed_words`] picks.
+    async fn own_account_closed(&mut self, account: AccountId, doc: Option<DocId>) {
+        let words = own_closed_words(&self.shared.repo, account).await;
+        self.error(ErrorCode::AccountClosed, words, doc).await;
     }
 
     /// Sends the client an error and counts a strike against the connection.
@@ -660,8 +680,7 @@ impl<R: Repo> Conn<R> {
                 return Err(Fatal);
             }
             Err(RepoError::Closed) => {
-                self.error(ErrorCode::AccountClosed, OWN_ACCOUNT_CLOSED, None)
-                    .await;
+                self.own_account_closed(account, None).await;
                 return Err(Fatal);
             }
             Err(e) => return Err(e.into()),
@@ -716,7 +735,10 @@ impl<R: Repo> Conn<R> {
                             let closed =
                                 matches!(shared.repo.is_closed(account).await, Ok(true));
                             let (code, message) = if closed {
-                                (ErrorCode::AccountClosed, OWN_ACCOUNT_CLOSED)
+                                (
+                                    ErrorCode::AccountClosed,
+                                    own_closed_words(&shared.repo, account).await,
+                                )
                             } else {
                                 (ErrorCode::AuthFailed, "this device was revoked")
                             };
@@ -787,8 +809,7 @@ impl<R: Repo> Conn<R> {
                     // Closed or deleted from another device just before:
                     // this session ends with it.
                     Err(RepoError::Closed) => {
-                        self.error(ErrorCode::AccountClosed, OWN_ACCOUNT_CLOSED, None)
-                            .await;
+                        self.own_account_closed(account, None).await;
                         Ok(())
                     }
                     Err(e) => Err(e.into()),
@@ -1225,7 +1246,7 @@ impl<R: Repo> Conn<R> {
                         // The recipient's account, or this one, closed or
                         // deleted from another device just before.
                         let why = if self.shared.repo.is_closed(account).await? {
-                            OWN_ACCOUNT_CLOSED
+                            own_closed_words(&self.shared.repo, account).await
                         } else {
                             OTHER_ACCOUNT_CLOSED
                         };
@@ -1327,8 +1348,7 @@ impl<R: Repo> Conn<R> {
                 {
                     Ok(revoked) => revoked,
                     Err(RepoError::Closed) => {
-                        self.error(ErrorCode::AccountClosed, OWN_ACCOUNT_CLOSED, None)
-                            .await;
+                        self.own_account_closed(account, None).await;
                         return Ok(());
                     }
                     Err(e) => return Err(e.into()),
@@ -1354,7 +1374,7 @@ impl<R: Repo> Conn<R> {
                     self.error(ErrorCode::AuthFailed, why, None).await;
                     return Ok(());
                 }
-                self.end_account(account, device, false).await
+                self.end_account(account, false).await
             }
             ClientMsg::DeleteAccount {
                 signature,
@@ -1369,7 +1389,7 @@ impl<R: Repo> Conn<R> {
                     self.error(ErrorCode::AuthFailed, why, None).await;
                     return Ok(());
                 }
-                self.end_account(account, device, true).await
+                self.end_account(account, true).await
             }
             ClientMsg::Compact {
                 doc,
@@ -1562,8 +1582,7 @@ impl<R: Repo> Conn<R> {
                 {
                     Ok(()) => self.send(ServerMsg::KemCardStored).await,
                     Err(RepoError::Closed) => {
-                        self.error(ErrorCode::AccountClosed, OWN_ACCOUNT_CLOSED, None)
-                            .await;
+                        self.own_account_closed(account, None).await;
                         Ok(())
                     }
                     Err(RepoError::Conflict(why)) => {
@@ -1886,8 +1905,7 @@ impl<R: Repo> Conn<R> {
                     return Ok(());
                 }
                 Err(RepoError::Closed) => {
-                    self.error(ErrorCode::AccountClosed, OWN_ACCOUNT_CLOSED, Some(doc))
-                        .await;
+                    self.own_account_closed(account, Some(doc)).await;
                     return Err(Fatal);
                 }
                 Err(e) => return Err(e.into()),

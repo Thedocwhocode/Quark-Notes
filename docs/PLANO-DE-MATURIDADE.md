@@ -2843,7 +2843,8 @@ for publicada, e fica registrado aqui desde já.
    uso, caixa de entrada e convites que ela mandou; fica só o id fechado (para os outros
    aparelhos não a recriarem) e a linha do log com ele, usada para apagá-la de novo
    depois de restaurar uma cópia (`qn-sync-server apagar-contas`). Falta a 8d2b (o botão
-   no app, o comprovante e o cofre local apagado com o diário).
+   no app, o comprovante, o cofre local apagado com o diário e o que os outros aparelhos
+   fazem ao ouvir `this account was deleted`).
 9. **Documento de conformidade** (`docs/CONFORMIDADE.md`): uma tabela que liga cada
    controle do código ao item de cada norma e à evidência que o prova (teste, log de CI,
    configuração), mais a lista do que só um auditor externo pode fazer.

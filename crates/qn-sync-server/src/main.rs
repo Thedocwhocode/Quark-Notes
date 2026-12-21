@@ -114,9 +114,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return delete_accounts_again(ids).await;
     }
     tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
-        )
+        .with_env_filter(qn_sync_server::log_filter(
+            std::env::var("RUST_LOG").ok().as_deref(),
+        ))
         .init();
     let bind = std::env::var("QN_BIND").unwrap_or_else(|_| "127.0.0.1:8787".into());
     let name = std::env::var("QN_SERVER_NAME").unwrap_or_else(|_| "quark-notes".into());

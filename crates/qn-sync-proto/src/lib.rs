@@ -166,6 +166,10 @@ pub const PROTOCOL_VERSION: u16 = 23;
 /// keys), and says nothing about ours. Servers since v0.9.25 send these
 /// exact words.
 pub const OWN_ACCOUNT_CLOSED: &str = "this account was closed";
+/// The message of an [`ErrorCode::AccountClosed`] about the account this
+/// connection logged in as when it was deleted, not moved to new keys
+/// (protocol 23): its other devices have no new account to join.
+pub const OWN_ACCOUNT_DELETED: &str = "this account was deleted";
 /// The message of an [`ErrorCode::AccountClosed`] about another account.
 pub const OTHER_ACCOUNT_CLOSED: &str = "that account was closed";
 /// The message of an [`ErrorCode::Forbidden`] refusing a

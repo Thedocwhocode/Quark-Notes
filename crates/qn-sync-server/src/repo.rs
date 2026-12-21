@@ -863,8 +863,18 @@ impl Repo for MemRepo {
             }
             // Open, closed first. Closed before, or never seen (`close`
             // then marks the id closed), nothing open is left to close.
-            let closed = m.close(account).unwrap_or_default();
+            let mut closed = m.close(account).unwrap_or_default();
+            // The devices counted are the ones removed, so an account
+            // closed before still reports its own.
+            closed.devices = m
+                .devices
+                .iter()
+                .filter(|(_, d)| d.account == account)
+                .map(|(id, _)| *id)
+                .collect();
+            closed.devices.sort_by_key(|d| d.0);
             m.devices.retain(|_, d| d.account != account);
+            m.headers.retain(|_, (owner, _, _)| owner != &account);
             let before = m.envelopes.len();
             m.envelopes.retain(|_, (_, from, _, _)| from != &account);
             let envelopes = (before - m.envelopes.len()) as u64;

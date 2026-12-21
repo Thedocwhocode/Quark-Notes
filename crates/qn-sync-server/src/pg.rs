@@ -1025,11 +1025,28 @@ impl Repo for PgRepo {
         // on record at all, there is nothing open left to close: that is
         // `apagar-contas` on a restored backup, taken after a close or
         // before the account was made (Codex on PR 169).
-        let closed = close_rows(&t, account).await?.unwrap_or_default();
+        let mut closed = close_rows(&t, account).await?.unwrap_or_default();
         // The devices go (a closed account never logs in, so nothing needs
         // their revoked rows), and the envelopes it sent that still wait:
-        // invites and handovers from an account that is gone.
+        // invites and handovers from an account that is gone. The devices
+        // counted are the rows deleted, so an account closed before still
+        // reports its own (CodeRabbit on PR 169).
+        closed.devices = t
+            .query(
+                "SELECT id FROM qn_devices WHERE account = $1 ORDER BY id",
+                &[&acc],
+            )
+            .await
+            .map_err(db)?
+            .into_iter()
+            .map(|r| fixed(r.get(0)))
+            .collect::<RepoResult<_>>()?;
         t.execute("DELETE FROM qn_devices WHERE account = $1", &[&acc])
+            .await
+            .map_err(db)?;
+        // Its header too: a close deletes it, but a copy restored from
+        // before a close turned headers away could still hold one.
+        t.execute("DELETE FROM qn_headers WHERE account = $1", &[&acc])
             .await
             .map_err(db)?;
         let envelopes = t
