@@ -128,33 +128,39 @@ de quem é cada conta.
   revogá-lo).
 - Os metadados são dados pessoais. Decida logo se o incidente pode trazer risco ou dano
   relevante às pessoas, registre a decisão e o motivo, e conte os prazos abaixo **a
-  partir do dia em que se soube** do incidente (não do dia em que ele aconteceu).
+  partir do dia em que se soube** do incidente (não do dia em que ele aconteceu), a não
+  ser onde a tabela diz outra coisa.
 
 ### Prazos de aviso
 
 | Norma | Quem avisa quem | Prazo |
 |---|---|---|
-| LGPD, Resolução CD/ANPD nº 15/2024, art. 6º | controlador → ANPD | 3 dias úteis do conhecimento de que dados pessoais foram afetados; informações que faltarem, em até 20 dias úteis (§ 3º); em dobro para agente de pequeno porte (§ 8º) |
-| LGPD, Resolução CD/ANPD nº 15/2024, art. 9º | controlador → titulares | 3 dias úteis, mesma contagem; em dobro para agente de pequeno porte |
+| LGPD, Resolução CD/ANPD nº 15/2024, art. 6º | controlador → ANPD | 3 dias úteis do conhecimento de que dados pessoais foram afetados; as informações que faltarem, em até 20 dias úteis **contados da comunicação** à ANPD (§ 3º); em dobro (§ 8º) só para o agente de pequeno porte que tem direito ao tratamento diferenciado da Resolução CD/ANPD nº 2/2022 (não tem quem faz tratamento de alto risco, salvo o caso do art. 8º dela, nem quem passa dos limites de receita, própria ou do grupo) |
+| LGPD, Resolução CD/ANPD nº 15/2024, art. 9º | controlador → titulares | 3 dias úteis, contados como no art. 6º; em dobro só nas mesmas condições da linha acima |
 | GDPR, art. 33(1) | controlador → autoridade de controle | sem demora injustificada e, quando possível, em até 72 horas depois de tomar conhecimento; depois disso, com o motivo do atraso; dispensado se o risco às pessoas for improvável |
 | GDPR, art. 33(2) | operador → controlador | sem demora injustificada |
 | GDPR, art. 34(1) | controlador → titulares | sem demora injustificada, quando o risco às pessoas for alto |
 | HIPAA, 45 CFR 164.404(b) | entidade coberta → pessoas | sem demora injustificada e no máximo 60 dias corridos da descoberta |
 | HIPAA, 45 CFR 164.410(b) | parceiro de negócios → entidade coberta | sem demora injustificada e no máximo 60 dias corridos da descoberta |
-| HIPAA, 45 CFR 164.406(b) | entidade coberta → imprensa | mais de 500 moradores de um estado afetados: no mesmo prazo do aviso às pessoas |
-| HIPAA, 45 CFR 164.408(b) e (c) | entidade coberta → HHS | 500 pessoas ou mais: junto com o aviso às pessoas; menos de 500: num registro anual, até 60 dias depois do fim do ano |
+| HIPAA, 45 CFR 164.406(b) | entidade coberta → imprensa da área afetada | mais de 500 moradores de um estado ou jurisdição (o Distrito de Colúmbia, por exemplo) afetados: no mesmo prazo do aviso às pessoas |
+| HIPAA, 45 CFR 164.408(b) e (c) | entidade coberta → HHS | 500 pessoas ou mais: junto com o aviso às pessoas; menos de 500: cada incidente comunicado à parte, pelo portal do HHS, até 60 dias depois do fim do ano em que foi descoberto (manter a lista dos incidentes do ano não basta) |
 
 - **Descoberta**, para a HIPAA (164.404(a)(2)), é o primeiro dia em que o incidente foi
   conhecido, ou seria com diligência razoável, por qualquer pessoa da equipe ou agente
   da entidade (menos quem causou a violação).
-- Um pedido escrito da polícia pode adiar o aviso pelo prazo que ele indicar; um pedido
-  oral, por até 30 dias, salvo se vier por escrito (HIPAA, 164.412).
+- **Adiamento pedido pela polícia** (HIPAA, 164.412): só quando o agente declara que o
+  aviso atrapalharia uma investigação criminal ou poria em risco a segurança nacional.
+  Por escrito, vale o prazo que a declaração indicar. Oral, registre na hora a
+  declaração e a identidade do agente; o adiamento vale por no máximo 30 dias contados
+  dela, a não ser que nesse tempo chegue a declaração por escrito.
 - **Registro.** Todo incidente é registrado, avisado ou não: a Resolução nº 15/2024
   (art. 10) pede o registro guardado por pelo menos 5 anos, e o GDPR (art. 33(5)) pede a
   documentação de cada violação, com fatos, efeitos e medidas.
 - Quem precisa avisar é o controlador. Quando o Quark Notes roda num servidor de outra
   pessoa ou instituição, quem administra esse servidor avisa o controlador sem demora,
-  com o que o servidor sabe (os metadados acima), para os prazos dele começarem a contar.
+  com o que o servidor sabe (os metadados acima). Os prazos do controlador correm desde
+  que ele soube do incidente, por essa ou por qualquer outra fonte: o aviso do
+  administrador não recomeça um prazo que já corria.
 - Os números dos artigos são conferidos de novo contra os textos oficiais na entrega 9
   da fase 20 do [plano de maturidade](PLANO-DE-MATURIDADE.md).
 
