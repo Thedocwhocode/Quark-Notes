@@ -23,7 +23,7 @@ use std::time::Duration;
 use qn_core::{CoreError, DeletedOnServer, ErasedVault, Workspace};
 use serde::Serialize;
 
-use crate::backend::{Backend, CmdResult, save_export, user_error};
+use crate::backend::{Backend, CmdResult, locked, save_export, user_error};
 use crate::msg::Msg;
 use crate::sync::client_error;
 
@@ -109,19 +109,22 @@ impl Backend {
             .map_err(Msg::internal)?
             .map_err(user_error)?;
         // From here to the end the vault's keys cannot change (a change of
-        // the master key or joining new keys is refused), so the account
-        // read below is the one erased.
-        let _frozen = Frozen::take(self)?;
-        let (account, server, ever) = self.with(|ws| {
+        // the master key or joining new keys is refused, checked under this
+        // same lock), so the account read here is the one erased.
+        let (_frozen, account, server, ever) = {
+            let mut guard = self.lock_ws();
+            let ws = guard.as_mut().ok_or_else(locked)?;
             if !ask.is_for(ws) {
-                return Err(CoreError::StaleVault);
+                return Err(user_error(CoreError::StaleVault));
             }
-            Ok((
+            let frozen = Frozen::take(self)?;
+            (
+                frozen,
                 ws.account().to_hex(),
-                ws.sync_config()?.map(|c| c.server),
-                ws.sync_server_ever()?,
-            ))
-        })?;
+                ws.sync_config().map_err(user_error)?.map(|c| c.server),
+                ws.sync_server_ever().map_err(user_error)?,
+            )
+        };
         let on_server = match (&server, ever) {
             (Some(_), _) => self.delete_on_server().await?,
             (None, None) => OnServer::NoSync,
@@ -225,13 +228,19 @@ impl Backend {
 }
 
 impl Backend {
-    /// Refuses a change of the vault's keys while "Apagar a conta" is under
-    /// way: the account being deleted must stay the vault's own.
-    pub(crate) fn keys_may_change(&self) -> CmdResult<()> {
+    /// [`Backend::with`] for a call that changes the vault's keys: refused
+    /// while "Apagar a conta" is under way, checked under the vault's lock,
+    /// where the deletion reads the account it deletes.
+    pub(crate) fn with_keys_changing<T>(
+        &self,
+        f: impl FnOnce(&mut Workspace) -> qn_core::Result<T>,
+    ) -> CmdResult<T> {
+        let mut guard = self.lock_ws();
+        let ws = guard.as_mut().ok_or_else(locked)?;
         if self.deleting.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(Msg::new("account_delete_in_progress"));
         }
-        Ok(())
+        f(ws).map_err(user_error)
     }
 }
 
