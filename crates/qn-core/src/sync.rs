@@ -1041,7 +1041,9 @@ pub struct SyncSession {
     subscribing: HashMap<DocId, VecDeque<Subscribing>>,
     /// Notes followed again from the start of their log (older keys came
     /// in), until that subscription is answered: a live update before then
-    /// was sent to the subscription before it.
+    /// was sent to the subscription before it. Taking that subscription
+    /// back unsent ([`SyncSession::release`]) leaves the note here, so the
+    /// next poll's subscription reads from the start in its place.
     rereading: HashSet<DocId>,
     /// How many times parked documents were followed again.
     unparks: u64,
@@ -1471,6 +1473,11 @@ struct Subscribing {
     /// The place in the document's log it asked to read from: the cursor
     /// when it went out.
     since: u64,
+    /// Whether it went out to read the log again from the start (older
+    /// keys came in, see [`SyncSession::rereading`]): only its answer ends
+    /// that reading. One from before it, answered after a command took the
+    /// newer one back (see [`SyncSession::release`]), does not.
+    reread: bool,
 }
 
 /// Meta key: the generation of this vault's header that the server turned
@@ -2432,6 +2439,14 @@ impl Workspace {
                 if self.reread_wanted.contains(&doc) {
                     return Ok(vec![]);
                 }
+                // While the log is read again from the start, only the
+                // answer to the subscription that does it counts. One from
+                // before it (its newer one taken back unsent, see
+                // `SyncSession::release`) has the same head problem as
+                // above: the next poll follows it again from the start.
+                if s.rereading.contains(&doc) && !answered.is_some_and(|(sent, _)| sent.reread) {
+                    return Ok(vec![]);
+                }
                 // The answer to the subscription that reads it again from
                 // the start: live updates count again from here.
                 s.rereading.remove(&doc);
@@ -3390,6 +3405,7 @@ impl Workspace {
                 .push_back(Subscribing {
                     unparks: s.unparks,
                     since: sub_since,
+                    reread: s.rereading.contains(&doc),
                 });
             s.targets.insert(doc, target);
         }
@@ -8067,6 +8083,28 @@ mod stale_tests {
         assert!(!w.store.note_awaiting(&note_id).unwrap());
     }
 
+    /// A note with an update that did not open, whose log is put back to
+    /// be read again from the start, as an invite bringing older keys does.
+    fn owe_reading_from_the_start(w: &mut Workspace, note_id: &str, doc: DocId) {
+        w.store.set_note_missing(note_id).unwrap();
+        w.store.reset_cursor(&doc.0).unwrap();
+        w.store.retry_note_content(note_id).unwrap();
+        w.reread_wanted.insert(doc);
+    }
+
+    /// A live update at `seq` for `doc`, with a body that does not open.
+    fn live_update(doc: DocId, seq: u64) -> ServerMsg {
+        ServerMsg::Updates {
+            doc,
+            items: vec![Item {
+                seq,
+                data: ByteBuf::from(b"x".to_vec()),
+                kind: ItemKind::Data,
+            }],
+            live: true,
+        }
+    }
+
     /// Older keys came in and the log is to be read again from the start:
     /// what the subscription from before still brings (its updates, its
     /// answer) moves neither the cursor nor the note's mark, so the
@@ -8076,11 +8114,7 @@ mod stale_tests {
         let d = tempfile::tempdir().unwrap();
         let mut w = workspace(&d);
         let (mut s, note_id, doc) = one_edit_acked(&mut w);
-        w.store.set_note_missing(&note_id).unwrap();
-        // As when an invite brings the older keys.
-        w.store.reset_cursor(&doc.0).unwrap();
-        w.store.retry_note_content(&note_id).unwrap();
-        w.reread_wanted.insert(doc);
+        owe_reading_from_the_start(&mut w, &note_id, doc);
         let late = Item {
             seq: 5,
             data: ByteBuf::from(b"x".to_vec()),
@@ -8105,31 +8139,68 @@ mod stale_tests {
         // and is left for the new catch-up.
         w.sync_poll(&mut s).unwrap();
         assert!(s.subscribing.contains_key(&doc));
-        let queued = ServerMsg::Updates {
-            doc,
-            items: vec![Item {
-                seq: 7,
-                data: ByteBuf::from(b"x".to_vec()),
-                kind: ItemKind::Data,
-            }],
-            live: true,
-        };
-        w.sync_handle(&mut s, queued).unwrap();
+        w.sync_handle(&mut s, live_update(doc, 7)).unwrap();
         assert_eq!(w.store.cursor(&doc.0).unwrap(), 0);
         // Its answer counts, and live updates after it do too.
         w.sync_handle(&mut s, subscribed).unwrap();
         assert!(!w.store.note_awaiting(&note_id).unwrap());
-        let live = ServerMsg::Updates {
-            doc,
-            items: vec![Item {
-                seq: 12,
-                data: ByteBuf::from(b"x".to_vec()),
-                kind: ItemKind::Data,
-            }],
-            live: true,
-        };
-        w.sync_handle(&mut s, live).unwrap();
+        w.sync_handle(&mut s, live_update(doc, 12)).unwrap();
         assert_eq!(w.store.cursor(&doc.0).unwrap(), 12);
+    }
+
+    /// The subscription that reads a log again from the start is taken
+    /// back unsent (a share code typed wrong, say) while the one before it
+    /// is still unanswered: that older answer neither ends the reading nor
+    /// clears the note's mark, and a live update queued for it still waits
+    /// for the next reading from the start (CodeRabbit on PR 167).
+    #[test]
+    fn taking_back_a_reading_from_the_start_keeps_it_owed() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
+        // The subscription from before, still on its way.
+        s.subscribing
+            .entry(doc)
+            .or_default()
+            .push_back(Subscribing {
+                unparks: s.unparks,
+                since: 3,
+                reread: false,
+            });
+        owe_reading_from_the_start(&mut w, &note_id, doc);
+        let out = w.sync_poll(&mut s).unwrap();
+        let subscribe: Vec<ClientMsg> = out
+            .into_iter()
+            .filter(
+                |m| matches!(m, ClientMsg::Subscribe { docs } if docs.iter().any(|d| d.doc == doc)),
+            )
+            .collect();
+        assert_eq!(subscribe.len(), 1);
+        s.release(&subscribe);
+        let old = ServerMsg::Subscribed {
+            doc,
+            head: 9,
+            writable: true,
+        };
+        w.sync_handle(&mut s, old).unwrap();
+        assert!(s.rereading.contains(&doc));
+        assert!(w.store.note_awaiting(&note_id).unwrap());
+        assert_eq!(w.store.cursor(&doc.0).unwrap(), 0);
+        // The next poll reads it from the start again; what was queued for
+        // the old subscription is left for that catch-up.
+        w.sync_poll(&mut s).unwrap();
+        w.sync_handle(&mut s, live_update(doc, 7)).unwrap();
+        assert_eq!(w.store.cursor(&doc.0).unwrap(), 0);
+        assert!(w.store.note_awaiting(&note_id).unwrap());
+        // Its own answer ends the reading.
+        let answer = ServerMsg::Subscribed {
+            doc,
+            head: 9,
+            writable: true,
+        };
+        w.sync_handle(&mut s, answer).unwrap();
+        assert!(!s.rereading.contains(&doc));
+        assert!(!w.store.note_awaiting(&note_id).unwrap());
     }
 
     #[test]

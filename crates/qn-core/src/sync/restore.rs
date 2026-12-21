@@ -887,6 +887,7 @@ mod tests {
             .push_back(super::super::Subscribing {
                 unparks: s.unparks,
                 since,
+                reread: false,
             });
         s
     }
