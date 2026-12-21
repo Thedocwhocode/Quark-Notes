@@ -39,7 +39,7 @@
   "deleted_server_no_sync": "Esta bóveda nunca se sincronizó: el servidor no guardaba nada de ella.",
   "deleted_device": "La bóveda de este ordenador se eliminó, con los adjuntos, las reuniones y el diario de acceso.",
   "deleted_kept": "La bóveda no se eliminó por completo: estos archivos suyos no salieron: {{files}}. Mientras sigan ahí, la contraseña aún puede abrirla. Elimínalos tú y revisa la carpeta de la bóveda.",
-  "deleted_left": "La bóveda se eliminó, pero en su carpeta quedaron archivos que Quark Notes no conoce: {{files}}. No se tocaron; elimínalos tú si quieres.",
+  "deleted_left": "En la carpeta de la bóveda quedaron archivos que Quark Notes no conoce: {{files}}. No se tocaron; elimínalos tú si quieres.",
   "deleted_receipt": "Comprobante guardado en {{path}}.",
   "deleted_receipt_unsaved": "El comprobante no se guardó. {{why}} Cópialo abajo y guárdalo.",
   "deleted_copy": "Copiar el comprobante",

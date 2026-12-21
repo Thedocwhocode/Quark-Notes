@@ -256,6 +256,8 @@ describe("deleting the account", () => {
     await confirmDeletion(confirm);
     expect(await screen.findByShadowText(/não foi apagado por inteiro.*vault\.json \(Permission denied\)/)).toBeTruthy();
     expect(screen.getByShadowText(/não conhece: minhas-coisas\.txt/)).toBeTruthy();
+    // Nothing on the screen says the vault was deleted while it was not.
+    expect(screen.queryByShadowText(/cofre foi apagado/)).toBeNull();
     expect(screen.queryByShadowText(/com os anexos, as reuniões e o diário de acesso/)).toBeNull();
     fireEvent.click(screen.getByShadowRole("button", { name: "Continuar" }));
     expect(await screen.findByShadowText("Bem-vindo de volta")).toBeTruthy();

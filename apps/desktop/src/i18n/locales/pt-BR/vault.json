@@ -39,7 +39,7 @@
   "deleted_server_no_sync": "Este cofre nunca sincronizou: o servidor não guardava nada dele.",
   "deleted_device": "O cofre deste computador foi apagado, com os anexos, as reuniões e o diário de acesso.",
   "deleted_kept": "O cofre não foi apagado por inteiro: estes arquivos dele não saíram: {{files}}. Enquanto ficarem, a senha pode ainda abri-lo. Apague-os você mesmo e confira a pasta do cofre.",
-  "deleted_left": "O cofre foi apagado, mas ficaram na pasta dele arquivos que o Quark Notes não conhece: {{files}}. Eles não foram tocados; apague-os você mesmo se quiser.",
+  "deleted_left": "Ficaram na pasta do cofre arquivos que o Quark Notes não conhece: {{files}}. Eles não foram tocados; apague-os você mesmo se quiser.",
   "deleted_receipt": "Comprovante salvo em {{path}}.",
   "deleted_receipt_unsaved": "O comprovante não foi salvo. {{why}} Copie-o abaixo e guarde-o.",
   "deleted_copy": "Copiar o comprovante",
