@@ -171,13 +171,18 @@ function mostLinked(nodes: readonly GraphNode[], picked: number[], max: number):
   return picked.slice(0, max);
 }
 
+/** Splits text into what a reader sees as one character each: a joined
+ * emoji ("👩‍🔬"), a letter with its accent written apart, a flag. */
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
 /** `text` cut to fit `max` pixels as `measure` counts them, ending in
  * "…" when something was cut. A canvas asked to fit a longer title would
  * squeeze its letters instead, until a long title could not be read. Cuts
- * between whole characters, so an emoji or an accent is never split. */
+ * between whole characters as a reader sees them, so a joined emoji or an
+ * accent is never split. */
 export function fitLabel(text: string, max: number, measure: (s: string) => number): string {
   if (measure(text) <= max) return text;
-  const chars = Array.from(text);
+  const chars = Array.from(graphemes.segment(text), (g) => g.segment);
   const cut = (n: number) => chars.slice(0, n).join("").trimEnd() + "…";
   // The longest start that still fits with its "…": a binary search, so a
   // long title costs a few measures, not one per letter.

@@ -2,7 +2,7 @@
 //!
 //! ```sh
 //! qn-sync-server &            # in memory, 127.0.0.1:8787
-//! cargo run -p quark-notes-desktop --example demo_vault -- /tmp/qn-demo
+//! cargo run -p quark-notes-desktop --example demo_vault -- /tmp/qn-demo 2026-12-22
 //! QUARK_NOTES_DIR=/tmp/qn-demo/ana target/debug/quark-notes
 //! ```
 //!
@@ -350,12 +350,36 @@ struct Seeded {
     articles: Vec<String>,
     /// The trial's PDF.
     pdf: String,
+    /// The day the tasks fall on ([`seed_day`]).
+    day: String,
+}
+
+/// The day the tasks are seeded on, as `YYYY-MM-DD`: the second argument
+/// when given (the screenshots' own day, in the local calendar), or else
+/// today in UTC, which in the evening west of Greenwich is already
+/// tomorrow. Printed, so whoever takes the screenshots sees which it was.
+fn seed_day(asked: Option<String>) -> String {
+    let day = match asked {
+        Some(day) => {
+            let b = day.as_bytes();
+            let ok = b.len() == 10
+                && b[4] == b'-'
+                && b[7] == b'-'
+                && b.iter()
+                    .enumerate()
+                    .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit());
+            assert!(ok, "the day must be written as YYYY-MM-DD, not {day:?}");
+            day
+        }
+        None => today_utc(),
+    };
+    println!("tasks seeded on {day}");
+    day
 }
 
 /// Today as `YYYY-MM-DD` in UTC, from the system clock (days since 1970 to
-/// a civil date, H. Hinnant's method), so the tasks fall on the day the
-/// screenshots are taken.
-fn today() -> String {
+/// a civil date, H. Hinnant's method).
+fn today_utc() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -384,7 +408,7 @@ fn ops<T: serde::de::DeserializeOwned>(json: serde_json::Value) -> Vec<T> {
 /// guarded note.
 fn phases_11_to_20(ana: &Backend, s: &Seeded) {
     use serde_json::json;
-    let day = today();
+    let day = s.day.clone();
 
     // Phase 13: tasks typed as quick-entry lines.
     for line in [
@@ -720,13 +744,16 @@ fn phases_11_to_20(ana: &Backend, s: &Seeded) {
 
 #[tokio::main]
 async fn main() {
-    // The first argument is just where to write the demo vault; nothing here
-    // trusts it. (args()[0], the program's own path, is never read.)
+    // The first argument is just where to write the demo vault, the second
+    // the day the tasks fall on; nothing here trusts either. (args()[0],
+    // the program's own path, is never read.)
     // nosemgrep: rust.lang.security.args.args
-    let out: std::path::PathBuf = std::env::args()
-        .nth(1)
-        .expect("usage: demo_vault <folder>")
+    let mut args = std::env::args().skip(1);
+    let out: std::path::PathBuf = args
+        .next()
+        .expect("usage: demo_vault <folder> [YYYY-MM-DD]")
         .into();
+    let day = seed_day(args.next());
     std::fs::create_dir_all(&out).unwrap();
 
     // Ana: the vault the screenshots show.
@@ -758,6 +785,7 @@ async fn main() {
         cardio,
         articles,
         pdf: pdf_id,
+        day,
     };
     phases_11_to_20(&ana, &ids);
     ana.sync_enable(SERVER).unwrap();

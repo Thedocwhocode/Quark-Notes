@@ -751,7 +751,10 @@ impl Workspace {
     ///
     /// A box whose title the note already has as a task (open or done; one
     /// in the trash does not count) is skipped, so pressing the button
-    /// twice makes nothing new. The note's text is left as it is.
+    /// twice makes nothing new. So is a box whose title up to v0.10.31 was
+    /// another ("Mandar o resumo sexta #Tese" kept "sexta" in the title)
+    /// and that the note has under that title. The note's text is left as
+    /// it is.
     pub fn add_note_tasks(
         &mut self,
         note: &str,
@@ -779,13 +782,16 @@ impl Workspace {
             if said.is_some() && quick.repeat.is_some() {
                 quick = quick::parse(item, today, lang);
             }
+            // The title an older version gave this box, if it differs.
+            let legacy = qn_planner::quick::legacy_title(item, said.unwrap_or(today), lang);
+            let made_before = titles.contains(legacy.trim());
             let mut task = Task::from_quick(new_id(), quick);
             task.link = Some(note.to_owned());
             // A box with no title of its own (only a date, say) or one too
             // long to keep is left out rather than failing the whole page.
             // The cap counts only new tasks, so a second press makes the rest.
             match clean_task(task) {
-                Ok(task) if titles.insert(task.title.clone()) => {
+                Ok(task) if !made_before && titles.insert(task.title.clone()) => {
                     if fresh.len() < qn_planner::checklist::MAX_ITEMS {
                         fresh.push(task);
                     } else {

@@ -82,6 +82,11 @@ describe("graph dots", () => {
     // A space before the cut goes, and an emoji is never halved.
     expect(fitLabel("ab cdefghij", 40, measure)).toBe("ab…");
     expect(fitLabel("🧠🧠🧠🧠🧠", 30, measure)).toBe("🧠🧠…");
+    // Nor is a joined emoji, nor a letter whose accent is written apart,
+    // even when only a part of them would fit.
+    expect(fitLabel("👩‍🔬 sufixo", 30, measure)).toBe("…");
+    expect(fitLabel("👩‍🔬 sufixo", 40, measure)).toBe("👩‍🔬…");
+    expect(fitLabel("Cafe\u0301 com leite", 50, measure)).toBe("Caf…");
     // Nothing fits but the ellipsis itself.
     expect(fitLabel("Longo", 5, measure)).toBe("…");
   });

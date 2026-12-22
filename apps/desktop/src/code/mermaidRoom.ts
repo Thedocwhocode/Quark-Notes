@@ -7,7 +7,11 @@ import { ROOM_FUNCTION, type RoomReply } from "./mermaidDraw";
 /** The longest the room may take to open (Mermaid loads with it). */
 const OPEN_MS = 30_000;
 
-/** The longest one drawing may take before the room is closed. */
+/** The longest one drawing may wait before the room is closed. The frame
+ * runs on the app's own thread, so this ends a drawing left waiting (a
+ * load or a promise that never settles), not a long stretch of Mermaid's
+ * own layout work, which holds the window until it finishes; Mermaid's
+ * text and arrow limits keep that stretch short. */
 const DRAW_MS = 30_000;
 
 /** Why the room failed, for the message the preview shows. */
