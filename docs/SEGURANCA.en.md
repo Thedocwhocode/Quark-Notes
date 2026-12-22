@@ -2,6 +2,8 @@
 
 Back to the [README](../README.en.md)
 
+The [compliance document](CONFORMIDADE.md) (in Portuguese) maps each control to the standards (HIPAA, ISO 27001, SOC 2, GDPR, LGPD) and to the test that proves it.
+
 ## Security model
 
 ![Key hierarchy](diagrams/chaves.png)

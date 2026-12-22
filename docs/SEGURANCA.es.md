@@ -2,6 +2,8 @@
 
 Volver al [README](../README.es.md)
 
+El [documento de conformidad](CONFORMIDADE.md) (en portugués) relaciona cada control con las normas (HIPAA, ISO 27001, SOC 2, GDPR, LGPD) y con la prueba que lo demuestra.
+
 ## Modelo de seguridad
 
 ![Jerarquía de claves](diagrams/chaves.png)

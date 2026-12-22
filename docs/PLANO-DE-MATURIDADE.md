@@ -2860,7 +2860,11 @@ for publicada, e fica registrado aqui desde já.
    linhas, nomes e a chave do texto saem do cofre. Entrega 8e concluída.
 9. **Documento de conformidade** (`docs/CONFORMIDADE.md`): uma tabela que liga cada
    controle do código ao item de cada norma e à evidência que o prova (teste, log de CI,
-   configuração), mais a lista do que só um auditor externo pode fazer.
+   configuração), mais a lista do que só um auditor externo pode fazer. *Feito em
+   22/12/2026:* [CONFORMIDADE.md](CONFORMIDADE.md) liga os nove controles a testes, passos
+   do CI e documentos, com os números conferidos nos textos oficiais (eCFR, EUR-Lex,
+   Planalto, Resolução CD/ANPD nº 15/2024, AICPA e o Anexo A da ISO 27001:2022), os
+   limites conhecidos e o que fica fora do código.
 
 ### Segurança e conformidade
 
@@ -2881,7 +2885,11 @@ juntar. A tabela diz o que entra em cada entrega:
 
 Os números são os itens das normas para o auditor conferir, e não uma afirmação de que o app já cumpre cada um; a versão de cada norma
 usada (ISO 27001:2022, Critérios de Serviço de Confiança do AICPA de 2017 com a revisão
-de 2022) fica escrita no `docs/CONFORMIDADE.md`.
+de 2022) fica escrita no `docs/CONFORMIDADE.md`. A conferência da entrega 9 corrigiu e
+completou vários itens desta tabela (por exemplo, a HIPAA 164.310(d)(2)(i) para o
+descarte, o GDPR art. 25 e a LGPD art. 46, § 2º para a nota sensível, e a Resolução
+CD/ANPD nº 15/2024 para o prazo de aviso no Brasil): a tabela que vale é a do
+[CONFORMIDADE.md](CONFORMIDADE.md).
 
 ### O que fica para o auditor externo e para a parte jurídica
 
