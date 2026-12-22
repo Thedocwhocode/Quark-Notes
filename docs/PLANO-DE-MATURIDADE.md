@@ -2851,8 +2851,9 @@ for publicada, e fica registrado aqui desde já.
    uma chave para o som e outra para a transcrição e os nomes, além da cifra do cofre
    (migração 27); apagar a reunião, ou o som quando o prazo dele acaba, destrói a chave
    junto, e o registro de escrita do banco é esvaziado em seguida (com nova tentativa a
-   cada rodada da limpeza se um leitor o segura), então o que sobra no disco não abre
-   nem com a senha do cofre; as reuniões gravadas antes são seladas ao
+   cada rodada da limpeza se um leitor o segura; até o corte, as páginas velhas do
+   registro ficam protegidas só pela senha do cofre), e depois disso o que sobra no
+   disco não abre nem com a senha do cofre; as reuniões gravadas antes são seladas ao
    abrir o cofre. Falta a segunda parte: prazo de guarda também para a transcrição.
 9. **Documento de conformidade** (`docs/CONFORMIDADE.md`): uma tabela que liga cada
    controle do código ao item de cada norma e à evidência que o prova (teste, log de CI,
