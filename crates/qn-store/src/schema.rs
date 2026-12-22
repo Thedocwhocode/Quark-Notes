@@ -499,6 +499,20 @@ const MIGRATIONS: &[&str] = &[
         FROM notes n
         WHERE EXISTS (SELECT 1 FROM meta WHERE key = 'sync_server')
            OR EXISTS (SELECT 1 FROM sync_cursors)",
+    // 27: a meeting's own keys (phase 20, deliverable 8e). The kept sound
+    // is sealed with `sound_key`, the transcript lines and the names given
+    // to its speakers with `text_key`, each a random 256-bit key of that
+    // meeting alone, on top of the vault's own encryption. Erasing a part
+    // drops its key first: whatever of it a deleted page, the write-ahead
+    // log or an old disk block still holds can no longer be read, even with
+    // the vault's password. NULL is a meeting written before this, sealed
+    // when the vault next opens; an empty key is a part already erased.
+    // `samples` keeps the length of each piece of sound, since its sealed
+    // bytes are longer.
+    "ALTER TABLE meetings ADD COLUMN sound_key BLOB;
+    ALTER TABLE meetings ADD COLUMN text_key BLOB;
+    ALTER TABLE meeting_sound ADD COLUMN samples INTEGER NOT NULL DEFAULT 0;
+    UPDATE meeting_sound SET samples = length(pcm) / 2",
 ];
 
 /// Runs the migrations this database has not had yet, each with its version bump in one

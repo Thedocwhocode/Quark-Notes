@@ -2847,6 +2847,12 @@ for publicada, e fica registrado aqui desde já.
    digitada, espera o servidor confirmar (nada sai deste computador antes), apaga o cofre
    local com o diário de acesso e salva um comprovante em Downloads; os outros aparelhos
    mostram "Conta apagada" e apagam o próprio cofre pelo mesmo caminho, sem servidor.
+   *Apagamento pelas chaves (8e, primeira parte) feito na v0.10.29:* cada reunião tem
+   uma chave para o som e outra para a transcrição e os nomes, além da cifra do cofre
+   (migração 27); apagar a reunião, ou o som quando o prazo dele acaba, destrói a chave
+   junto, e o registro de escrita do banco é esvaziado em seguida, então o que sobra no
+   disco não abre nem com a senha do cofre; as reuniões gravadas antes são seladas ao
+   abrir o cofre. Falta a segunda parte: prazo de guarda também para a transcrição.
 9. **Documento de conformidade** (`docs/CONFORMIDADE.md`): uma tabela que liga cada
    controle do código ao item de cada norma e à evidência que o prova (teste, log de CI,
    configuração), mais a lista do que só um auditor externo pode fazer.

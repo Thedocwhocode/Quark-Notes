@@ -11,6 +11,13 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.10.29: cada reunión con claves propias
+
+- **Cada reunión con claves propias.** El sonido guardado de una reunión, su transcripción y los nombres dados a quienes hablaron quedan cifrados con claves solo de esa reunión, una para el sonido y otra para el texto, además del cifrado de la bóveda. Eliminar la reunión, o su sonido cuando vence el plazo, destruye la clave con ella: lo que quede en el disco de una versión antigua (una página borrada, el registro de escritura de la base) ya no se puede leer, ni con la contraseña de la bóveda.
+- **Las reuniones grabadas antes se sellan solas.** Al abrir la bóveda con esta versión, las reuniones ya guardadas reciben sus claves, una sola vez.
+
+Queda igual: una copia de la bóveda hecha antes de la eliminación (una copia de seguridad) aún tiene la clave, y un disco SSD puede guardar bloques antiguos que la app no alcanza; allí la clave sigue cifrada por la contraseña de la bóveda. Una app anterior a esta versión no abre la bóveda después de que esta la abrió, y avisa que la abrió una versión más nueva.
+
 ### v0.10.28: eliminar la cuenta en la app
 
 - **Eliminar la cuenta, en la app.** En "Seguridad", la parte "Eliminar la cuenta" elimina la cuenta en el servidor de Sync y la bóveda de este ordenador, con sus notas, adjuntos, reuniones y diario de acceso. Como es para siempre, la app pide tres cosas: abrir la parte (que recuerda usar "Exportar todo" antes), la contraseña de la bóveda y la palabra ELIMINAR escrita a mano.
