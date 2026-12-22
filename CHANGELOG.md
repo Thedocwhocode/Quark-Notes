@@ -9,6 +9,22 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.10.29] - 2026-12-22
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Cada reunião com chaves próprias.** O som guardado de uma reunião, a transcrição e os nomes dados a quem falou ficam cifrados com chaves só daquela reunião, uma para o som e outra para o texto, além da cifra do cofre. Apagar a reunião, ou o som quando o prazo dele acaba, destrói a chave junto, e o registro de escrita do banco é esvaziado em seguida (se outra leitura o segura naquele instante, o app tenta de novo a cada minuto, e até lá as páginas velhas desse registro ficam protegidas só pela senha do cofre). Depois disso, o que sobrar no disco de uma versão antiga, como uma página apagada, já não pode ser lido, nem com a senha do cofre. É como queimar a única chave de um cofre em vez de esvaziar gaveta por gaveta: o que ficou lá dentro continua trancado.
+- **As reuniões gravadas antes são seladas sozinhas.** Ao abrir o cofre nesta versão, as reuniões já guardadas ganham as chaves delas, uma vez só.
+
+Fica como está: uma cópia do cofre feita antes do apagamento (um backup) ainda tem a chave, e um disco SSD pode guardar blocos antigos que o app não alcança; ali a chave continua cifrada pela senha do cofre. Um app mais antigo que esta versão não abre o cofre depois que ela o abriu, e avisa que o cofre foi aberto por uma versão mais nova.
+
+### Adicionado
+
+- `qn-store`: migração 27 (`meetings.sound_key`, `meetings.text_key`, `meeting_sound.samples`); `MeetingPart` e `PartKey` (nulo = reunião antiga ainda não selada, 32 bytes = chave viva, vazio = parte apagada); som, linhas da transcrição e nomes selados com XChaCha20-Poly1305 (`qn_crypto::seal`), cada um amarrado à reunião, ao canal, à ordem ou ao tempo (`sound_aad`, `line_aad`, `name_aad`), de modo que um pedaço movido de lugar não abre; cada linha da transcrição também ao seu número na reunião (`meeting_lines.n`), então duas linhas ditas no mesmo instante não trocam de texto; `meeting_begin` cria as chaves (um som que não vai ser guardado nasce com a chave apagada) e as chaves vão ao banco emprestadas, sem cópia solta na memória; `meetings_tidy` apaga a chave do som junto com o som; `meeting_delete` e o prazo esvaziam o registro de escrita do SQLite (`forget_old_pages`, `wal_checkpoint(TRUNCATE)`), conferindo a resposta: se um leitor segurou o registro, o corte fica devido (`wal_owed`) e `meetings_tidy` tenta de novo a cada rodada; o `secure_delete` já zerava as linhas apagadas; `seal_plain_meetings`, chamado ao abrir o cofre, lê e sela numa só transação as reuniões escritas antes, e o registro é esvaziado em seguida; a duração guardada vem de `samples`, e não do tamanho selado.
+- Testes: `a_meeting_is_sealed_with_keys_of_its_own`, `the_sound_goes_with_its_key_and_the_transcript_stays`, `lines_said_at_the_same_moment_cannot_trade_places`, `an_old_page_held_by_a_reader_is_cut_on_the_next_round` e `meetings_written_before_their_keys_are_sealed_when_the_vault_opens`.
+
 ## [v0.10.28] - 2026-12-21
 
 ### Em linguagem simples
