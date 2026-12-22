@@ -11,6 +11,12 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.10.31: la transcripción sale de la pantalla en su día
+
+- **La transcripción sale de la pantalla en su día.** Con la ventana "Reunión" abierta, una transcripción que se estaba leyendo deja de mostrarse, y los botones "Leer" y "Resumir en una nota" desaparecen, en el momento en que vence su plazo, aunque la lista no se pueda volver a leer en ese instante. Si esa lectura falla, la app lo intenta de nuevo unos segundos después.
+- **"Detener el resumen" se queda mientras se escribe el acta.** Si el plazo de la transcripción vence durante un acta, ese botón sigue ahí hasta que el trabajo termine.
+- **Detener dos veces no corre el plazo.** Una segunda orden de detener la misma reunión ya no cambia su final ni sus plazos.
+
 ### v0.10.30: un plazo también para la transcripción
 
 - **Un plazo también para la transcripción.** Al empezar una reunión escrita, la ventana "Reunión" pregunta cuándo borrar la transcripción: solo cuando borres la reunión (como hasta ahora) o sola 7, 30, 90 o 365 días después del final. Cuando el plazo vence, las líneas y los nombres dados a quienes hablaron salen de la bóveda junto con la clave del texto, como ya pasa con el audio. El audio sigue con su propio plazo, que puede ser otro. La lista de reuniones muestra hasta cuándo queda la transcripción, o que ya se borró, y se actualiza sola cuando vence un plazo con la ventana abierta. La app los borra con la bóveda abierta: si la bóveda está cerrada ese día, ocurre la próxima vez que se abra.

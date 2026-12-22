@@ -231,6 +231,33 @@ async function openOneLine(meetingSpeakerName: Api["meetingSpeakerName"]) {
   fireEvent.click(await screen.findByShadowRole("button", { name: t("meeting:transcript_show") }));
 }
 
+/** The kept meeting with two lines whose transcript's day is `day`, as listed before it went. */
+const dueOn = (day: number): Meeting[] => [{ ...kept, lines: 2, deleteAfter: day + 600_000, transcriptDeleteAfter: day }];
+/** The same meeting as listed after its day erased the transcript. */
+const erasedOn = (day: number): Meeting[] => [{ ...kept, lines: 0, deleteAfter: day + 600_000, transcriptDeleteAfter: day, transcriptKept: false }];
+
+/** Runs `body` with timers the test moves, which also follow the real clock; real ones come back after. */
+async function withClock(body: () => Promise<void>) {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    await body();
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
+/** Lets the effects waiting to run arm their timers, then moves the clock `ms` on. */
+async function advance(ms: number) {
+  await act(async () => {});
+  await act(async () => vi.advanceTimersByTime(ms));
+}
+
+/** Waits until the first row says its transcript went. */
+async function rowSaysErased() {
+  const row = (await screen.findAllByShadowRole("group"))[0];
+  await waitFor(() => within(row).getByShadowText(new RegExp(t("meeting:row_text_erased"))));
+}
+
 describe("meeting transcript", () => {
   it("can't be asked for without a voice model, and is sent when asked", async () => {
     show(ready);
@@ -416,28 +443,56 @@ describe("meeting transcript", () => {
     expect(nextDeadline([overdue, { ...kept, deleteAfter: 2_000, transcriptDeleteAfter: 3_000 }], now)).toBe(2_000);
   });
 
-  it("reads the list again when it still shows a transcript past its day", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
+  it("reads the list again when it still shows a transcript past its day", () =>
+    withClock(async () => {
       const past = Date.now() - 1;
-      const meetingList = vi
-        .fn()
-        .mockResolvedValueOnce([{ ...kept, lines: 2, deleteAfter: past + 600_000, transcriptDeleteAfter: past }])
-        .mockResolvedValue([{ ...kept, lines: 0, deleteAfter: past + 600_000, transcriptDeleteAfter: past, transcriptKept: false }]);
+      const meetingList = vi.fn().mockResolvedValueOnce(dueOn(past)).mockResolvedValue(erasedOn(past));
       show(ready, [], { meetingList });
-      await screen.findByShadowRole("button", { name: t("meeting:transcript_show") });
+      await screen.findAllByShadowRole("group");
+      // Past its day, it is not offered even before the list says it went.
+      expect(screen.queryByShadowRole("button", { name: t("meeting:transcript_show") })).toBeNull();
       // The read again waits a moment, not the next day that never comes.
       await act(async () => {});
       expect(meetingList).toHaveBeenCalledTimes(1);
-      await act(async () => vi.advanceTimersByTime(5_000));
+      await advance(5_000);
       await waitFor(() => expect(meetingList).toHaveBeenCalledTimes(2));
-      const row = (await screen.findAllByShadowRole("group"))[0];
-      await waitFor(() => within(row).getByShadowText(new RegExp(t("meeting:row_text_erased"))));
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+      await rowSaysErased();
+    }));
 
+
+  it("tries again when the read at a transcript's day fails", () =>
+    withClock(async () => {
+      const soon = Date.now() + 1_000;
+      const meetingList = vi
+        .fn()
+        .mockResolvedValueOnce(dueOn(soon))
+        .mockRejectedValueOnce(new Error("cofre ocupado"))
+        .mockResolvedValue(erasedOn(soon));
+      show(ready, [], { meetingList });
+      await screen.findByShadowRole("button", { name: t("meeting:transcript_show") });
+      await advance(1_000);
+      await waitFor(() => expect(meetingList).toHaveBeenCalledTimes(2));
+      await advance(5_000);
+      await waitFor(() => expect(meetingList).toHaveBeenCalledTimes(3));
+      await rowSaysErased();
+    }));
+
+  it("stops showing an open transcript when its day comes, even if the list can't be read again", () =>
+    withClock(async () => {
+      const soon = Date.now() + 1_000;
+      const meetingList = vi
+        .fn()
+        .mockResolvedValueOnce([{ ...kept, lines: 1, deleteAfter: soon + 600_000, transcriptDeleteAfter: soon }])
+        .mockRejectedValue(new Error("cofre ocupado"));
+      const meetingTranscript = vi.fn().mockResolvedValue({ lines: [line(0, 1, "oi")], speakers: [] });
+      show(ready, [], { meetingList, meetingTranscript });
+      fireEvent.click(await screen.findByShadowRole("button", { name: t("meeting:transcript_show") }));
+      expect(await shownLines()).toEqual(["0:01 Você: oi"]);
+      await advance(1_000);
+      await waitFor(() => expect(screen.queryByShadowRole("log", { name: t("meeting:transcript_label") })).toBeNull());
+      expect(screen.queryByShadowRole("button", { name: t("meeting:transcript_show") })).toBeNull();
+      expect(screen.queryByShadowRole("button", { name: t("meeting:minutes_make") })).toBeNull();
+    }));
 
   it("marks in the list a transcript that lost lines", async () => {
     show(ready, [{ ...kept, lines: 3, transcriptIncomplete: true }]);
@@ -563,6 +618,25 @@ describe("meeting minutes", () => {
     expect(screen.queryByShadowRole("alert")).toBeNull();
     expect(onNoteMade).not.toHaveBeenCalled();
   });
+
+  it("keeps the stop of a running job when the transcript goes meanwhile", () =>
+    withClock(async () => {
+      const soon = Date.now() + 1_000;
+      const meeting = { ...transcribedMeeting, transcriptDeleteAfter: soon };
+      const meetingList = vi
+        .fn()
+        .mockResolvedValueOnce([meeting])
+        .mockResolvedValue([{ ...meeting, lines: 0, transcriptKept: false }]);
+      const meetingSummarize = vi.fn().mockReturnValue(new Promise<NoteSummary>(() => {}));
+      const askCancel = vi.fn().mockResolvedValue(undefined);
+      show(ready, [], { meetingList, meetingSummarize, askCancel });
+      fireEvent.click(await screen.findByShadowRole("button", { name: t("meeting:minutes_make") }));
+      await waitFor(() => expect(meetingSummarize).toHaveBeenCalled());
+      await advance(1_000);
+      await waitFor(() => expect(meetingList).toHaveBeenCalledTimes(2));
+      fireEvent.click(await screen.findByShadowRole("button", { name: t("meeting:minutes_stop") }));
+      expect(askCancel).toHaveBeenCalledWith(meetingSummarize.mock.calls[0][4]);
+    }));
 
   it("hands over a note made after the window closed", async () => {
     const { meetingSummarize, askCancel, onNoteMade, close, settle } = await startMinutes();

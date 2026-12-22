@@ -11,6 +11,12 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.10.31: the transcript leaves the screen on its day
+
+- **The transcript leaves the screen on its day.** With the "Meeting" window open, a transcript being read stops showing, and the "Read" and "Sum up in a note" buttons go, the moment its deadline passes, even if the list cannot be read again right then. If that read fails, the app tries again a few seconds later.
+- **"Stop the summary" stays while minutes are being written.** If the transcript's deadline passes during minutes, that button stays until the job ends.
+- **Stopping twice does not push the deadline.** A second stop for the same meeting no longer changes its end or its deadlines.
+
 ### v0.10.30: a deadline for the transcript too
 
 - **A deadline for the transcript too.** When a written meeting starts, the "Meeting" window asks when to erase the transcript: only when you delete the meeting (as before) or by itself 7, 30, 90 or 365 days after it ends. When the time runs out, the lines and the names given to the speakers leave the vault together with the text's key, as the sound already does. The sound keeps its own deadline, which may differ. The meetings list shows until when the transcript stays, or that it was erased, and updates itself when a deadline passes with the window open. The app erases them while the vault is open: if the vault is locked that day, it happens the next time the vault is opened.
