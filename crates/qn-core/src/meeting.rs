@@ -39,6 +39,9 @@ pub const SYSTEM_SOUND: u8 = 1;
 pub const MAX_MEETING_SECONDS: u64 = 4 * 3600;
 /// The longest the sound of a meeting may be kept, in days.
 pub const MAX_KEEP_DAYS: u32 = 90;
+/// The longest deadline a meeting's transcript may be given, in days; with
+/// none it stays until the person deletes the meeting.
+pub const MAX_TRANSCRIPT_DAYS: u32 = 365;
 /// The largest consent record the app may write down (JSON).
 pub const MAX_CONSENT_BYTES: usize = 4096;
 
@@ -78,6 +81,11 @@ pub struct Meeting {
     pub seconds: u64,
     /// Lines of transcript.
     pub lines: u64,
+    /// When the transcript and the speakers' names erase themselves, or
+    /// erased themselves; none keeps them until the meeting is deleted.
+    pub transcript_delete_after: Option<i64>,
+    /// The transcript is still kept: false once its time ran out.
+    pub transcript_kept: bool,
     /// Some lines of the transcript were lost (a slow or failing model,
     /// the vault closed while it was still reading).
     pub transcript_incomplete: bool,
@@ -162,6 +170,8 @@ impl From<qn_store::MeetingRow> for Meeting {
             delete_after: m.delete_after,
             seconds: samples / u64::from(m.rate.max(1)),
             lines: m.lines,
+            transcript_delete_after: m.text_delete_after,
+            transcript_kept: m.text_kept,
             transcript_incomplete: m.transcript_missing,
         }
     }
@@ -171,13 +181,16 @@ impl Workspace {
     /// Writes down a meeting starting at `now`, recording the microphone
     /// and, when `system_sound`, the computer's sound, with the consent
     /// record `consent`. `keep_days` keeps the sound for that many days
-    /// after the meeting ends; none discards it. Returns its id.
+    /// after the meeting ends; none discards it. `transcript_days` erases
+    /// the transcript and the speakers' names that many days after the end;
+    /// none keeps them until the meeting is deleted. Returns its id.
     pub fn meeting_begin(
         &mut self,
         now: i64,
         system_sound: bool,
         consent: &str,
         keep_days: Option<u32>,
+        transcript_days: Option<u32>,
     ) -> Result<String> {
         if consent.len() > MAX_CONSENT_BYTES
             || serde_json::from_str::<serde_json::Value>(consent).is_err()
@@ -186,6 +199,9 @@ impl Workspace {
         }
         if keep_days.is_some_and(|d| d == 0 || d > MAX_KEEP_DAYS) {
             return Err(CoreError::Invalid("meeting keep days".into()));
+        }
+        if transcript_days.is_some_and(|d| d == 0 || d > MAX_TRANSCRIPT_DAYS) {
+            return Err(CoreError::Invalid("meeting transcript days".into()));
         }
         let id = new_id();
         self.store.meeting_begin(&qn_store::MeetingRow {
@@ -203,6 +219,9 @@ impl Workspace {
             kept: [0, 0],
             lines: 0,
             transcript_missing: false,
+            // Counted from the start too, for the same reason.
+            text_delete_after: transcript_days.map(|d| now + i64::from(d) * DAY_MS),
+            text_kept: true,
         })?;
         Ok(id)
     }
@@ -227,15 +246,20 @@ impl Workspace {
         Ok(self.store.meeting_sound_put(id, source, seq, &pcm)?)
     }
 
-    /// Marks meeting `id` stopped at `now`; its kept sound now erases
-    /// itself the chosen number of days after this end. Returns false when
-    /// the meeting is gone.
+    /// Marks meeting `id` stopped at `now`; its kept sound and its
+    /// transcript now erase themselves the chosen number of days after this
+    /// end. Returns false when the meeting is gone.
     pub fn meeting_end(&mut self, id: &str, now: i64) -> Result<bool> {
         let Some(m) = self.store.meeting(id)? else {
             return Ok(false);
         };
-        let delete_after = m.delete_after.map(|d| d + (now - m.started_at).max(0));
-        Ok(self.store.meeting_end(id, now, delete_after)?)
+        let length = (now - m.started_at).max(0);
+        Ok(self.store.meeting_end(
+            id,
+            now,
+            m.delete_after.map(|d| d + length),
+            m.text_delete_after.map(|d| d + length),
+        )?)
     }
 
     /// Marks meeting `id` as being transcribed until it ends: if the app

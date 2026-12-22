@@ -12,6 +12,7 @@ import { ApiContext } from "../lib/context";
 import type { Meeting, MeetingLine, MeetingNow, MeetingStatus, MeetingTranscript, NoteSummary, VoiceEvent } from "../lib/types";
 import { t } from "../i18n";
 import { flip } from "../test/switch";
+import { pickSelect } from "../test/select";
 import { keptMeeting, meetingReady } from "../test/meeting";
 import { MeetingBanner, useMeetingNow } from "./MeetingBanner";
 import { MeetingDialog } from "./MeetingDialog";
@@ -89,7 +90,7 @@ describe("meeting window", () => {
     show(ready, [], { meetingStart }, onChanged);
     await screen.findByShadowText(t("meeting:discard_hint"));
     fireEvent.click(await startButton());
-    await waitFor(() => expect(meetingStart).toHaveBeenCalledWith({ systemSound: false, systemConfirmed: false, keepDays: null, transcribe: false }));
+    await waitFor(() => expect(meetingStart).toHaveBeenCalledWith({ systemSound: false, systemConfirmed: false, keepDays: null, transcribe: false, transcriptDays: null }));
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
   });
 
@@ -104,7 +105,7 @@ describe("meeting window", () => {
     fireEvent.click(confirm);
     await waitFor(async () => expect(((await startButton()) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(await startButton());
-    await waitFor(() => expect(meetingStart).toHaveBeenCalledWith({ systemSound: true, systemConfirmed: true, keepDays: 7, transcribe: false }));
+    await waitFor(() => expect(meetingStart).toHaveBeenCalledWith({ systemSound: true, systemConfirmed: true, keepDays: 7, transcribe: false, transcriptDays: null }));
   });
 
   it("cannot pick the computer's sound where this build has none, nor start during a dictation", async () => {
@@ -242,7 +243,21 @@ describe("meeting transcript", () => {
     await screen.findByShadowText(t("meeting:transcribe_hint"));
     flip(await screen.findByShadowRole("switch", { name: t("meeting:transcribe_switch") }), true);
     fireEvent.click(await startButton());
-    await waitFor(() => expect(meetingStart).toHaveBeenCalledWith({ systemSound: false, systemConfirmed: false, keepDays: null, transcribe: true }));
+    await waitFor(() => expect(meetingStart).toHaveBeenCalledWith({ systemSound: false, systemConfirmed: false, keepDays: null, transcribe: true, transcriptDays: null }));
+  });
+
+  it("gives the transcript the deadline chosen, kept until the meeting is deleted by default", async () => {
+    const meetingStart = vi.fn().mockResolvedValue(now);
+    show({ ...ready, transcriber: true, maxTranscriptDays: 90 }, [], { meetingStart });
+    expect(screen.queryByShadowText(t("meeting:transcript_days_label"))).toBeNull();
+    flip(await screen.findByShadowRole("switch", { name: t("meeting:transcribe_switch") }), true);
+    await waitFor(() => expect(document.body.querySelector("md-outlined-select")).not.toBeNull());
+    await pickSelect(document.body, "30");
+    await screen.findByShadowText(t("meeting:transcript_days_hint", { count: 30 }));
+    fireEvent.click(await startButton());
+    await waitFor(() =>
+      expect(meetingStart).toHaveBeenCalledWith({ systemSound: false, systemConfirmed: false, keepDays: null, transcribe: true, transcriptDays: 30 }),
+    );
   });
 
   it("shows the lines of the meeting being recorded as they come, each once, by who spoke", async () => {
@@ -360,6 +375,19 @@ describe("meeting transcript", () => {
     fireEvent.click(screen.getByShadowRole("button", { name: t("meeting:transcript_retry") }));
     await waitFor(() => expect(onVoice).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByShadowText(t("meeting:transcript_live_failed", { cause: "sem canal" }))).toBeNull());
+  });
+
+  it("says in the list until when a transcript is kept, and that it went", async () => {
+    const until = Date.UTC(2027, 0, 10, 9, 0);
+    show(ready, [
+      { ...kept, id: "a", lines: 2, transcriptDeleteAfter: until },
+      { ...kept, id: "b", startedAt: kept.startedAt - 1, transcriptDeleteAfter: until, transcriptKept: false },
+    ]);
+    const [a, b] = await screen.findAllByShadowRole("group");
+    within(a).getByShadowText(new RegExp(t("meeting:row_text_until", { date: "DATE" }).replace("DATE", ".+")));
+    expect(within(a).queryByShadowText(new RegExp(t("meeting:row_text_erased")))).toBeNull();
+    within(b).getByShadowText(new RegExp(t("meeting:row_text_erased")));
+    expect(within(b).queryByShadowRole("button", { name: t("meeting:transcript_show") })).toBeNull();
   });
 
   it("marks in the list a transcript that lost lines", async () => {

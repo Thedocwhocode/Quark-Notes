@@ -1350,6 +1350,10 @@ export interface Meeting {
   lines: number;
   /** Some lines could not be written down: the model fell behind, failed or was stopped. */
   transcriptIncomplete: boolean;
+  /** When the transcript and the speakers' names erase themselves, or erased themselves; null keeps them until the meeting is deleted. */
+  transcriptDeleteAfter: number | null;
+  /** The transcript is still kept: false once its time ran out. */
+  transcriptKept: boolean;
 }
 
 /** When a meeting began on this device's calendar, for its minutes (phase 20, deliverable 7). */
@@ -1424,6 +1428,8 @@ export interface MeetingStatus {
   voices: boolean;
   maxSeconds: number;
   maxKeepDays: number;
+  /** The longest deadline a transcript may be given, in days. */
+  maxTranscriptDays: number;
 }
 
 /** How a meeting is to be recorded, as the start dialog chose. */
@@ -1435,6 +1441,8 @@ export interface MeetingStart {
   keepDays: number | null;
   /** Write down what is said while it is said. */
   transcribe: boolean;
+  /** Days after the end when the transcript erases itself; null keeps it until the meeting is deleted. */
+  transcriptDays: number | null;
 }
 
 export interface AskModel {

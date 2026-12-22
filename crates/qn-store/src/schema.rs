@@ -517,6 +517,12 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE meeting_sound ADD COLUMN samples INTEGER NOT NULL DEFAULT 0;
     UPDATE meeting_sound SET samples = length(pcm) / 2;
     ALTER TABLE meeting_lines ADD COLUMN n INTEGER NOT NULL DEFAULT 0",
+    // 28: a deadline for a meeting's transcript too (phase 20, deliverable
+    // 8e, second part). `text_delete_after` is when the transcript lines
+    // and the speakers' names go by themselves, with `text_key`; NULL keeps
+    // them until the person deletes the meeting. It stays after they went,
+    // as the record of when.
+    "ALTER TABLE meetings ADD COLUMN text_delete_after INTEGER",
 ];
 
 /// Runs the migrations this database has not had yet, each with its version bump in one

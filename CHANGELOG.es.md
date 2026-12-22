@@ -11,6 +11,13 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.10.30: un plazo también para la transcripción
+
+- **Un plazo también para la transcripción.** Al empezar una reunión escrita, la ventana "Reunión" pregunta cuándo borrar la transcripción: solo cuando borres la reunión (como hasta ahora) o sola 7, 30, 90 o 365 días después del final. Cuando el plazo vence, las líneas y los nombres dados a quienes hablaron salen de la bóveda junto con la clave del texto, como ya pasa con el audio. El audio sigue con su propio plazo, que puede ser otro. La lista de reuniones muestra hasta cuándo queda la transcripción, o que ya se borró.
+- **El plazo queda registrado.** El registro de lo acordado en la reunión guarda también el plazo de la transcripción.
+
+Queda igual: lo que copiaste de la transcripción a una nota, y el acta escrita por el modelo, quedan en la nota y viven como las notas. Las reuniones grabadas antes de esta versión quedan sin plazo para la transcripción. Una app más antigua que esta versión no abre la bóveda después de que esta la abrió.
+
 ### v0.10.29: cada reunión con claves propias
 
 - **Cada reunión con claves propias.** El sonido guardado de una reunión, su transcripción y los nombres dados a quienes hablaron quedan cifrados con claves solo de esa reunión, una para el sonido y otra para el texto, además del cifrado de la bóveda. Eliminar la reunión, o su sonido cuando vence el plazo, destruye la clave con ella, y el registro de escritura de la base se vacía enseguida (si otra lectura lo retiene en ese momento, la app lo intenta de nuevo cada minuto, y hasta entonces las páginas viejas de ese registro quedan protegidas solo por la contraseña de la bóveda). Después, lo que quede en el disco de una versión antigua, como una página borrada, ya no se puede leer, ni con la contraseña de la bóveda.

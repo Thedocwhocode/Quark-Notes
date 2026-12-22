@@ -11,6 +11,13 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.10.30: a deadline for the transcript too
+
+- **A deadline for the transcript too.** When a written meeting starts, the "Meeting" window asks when to erase the transcript: only when you delete the meeting (as before) or by itself 7, 30, 90 or 365 days after it ends. When the time runs out, the lines and the names given to the speakers leave the vault together with the text's key, as the sound already does. The sound keeps its own deadline, which may differ. The meetings list shows until when the transcript stays, or that it was erased.
+- **The deadline is on record.** The record of what was agreed for the meeting now keeps the transcript's deadline too.
+
+Unchanged: what you copied from the transcript into a note, and the minutes written by the model, stay in the note and live as notes do. Meetings recorded before this version keep their transcripts with no deadline. An app older than this version will not open the vault after this one has.
+
 ### v0.10.29: each meeting with keys of its own
 
 - **Each meeting with keys of its own.** A meeting's kept sound, its transcript and the names given to its speakers are sealed with keys of that meeting alone, one for the sound and one for the text, on top of the vault's own encryption. Deleting the meeting, or its sound when its time runs out, destroys the key with it, and the database's write log is emptied right after (if another read holds it at that moment, the app tries again every minute, and until then the old pages in that log are protected only by the vault password). After that, whatever an old copy left on the disk, such as a deleted page, can no longer be read, not even with the vault password.

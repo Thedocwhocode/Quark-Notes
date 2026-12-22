@@ -2667,6 +2667,14 @@ impl Backend {
         if meeting.ended_at.is_none() {
             return Err(Msg::new("minutes_still_recording"));
         }
+        // A transcript past its day is never summed up into a note, even
+        // before the clean-up's next round takes it.
+        if meeting
+            .transcript_delete_after
+            .is_some_and(|d| d <= qn_core::now_ms())
+        {
+            return Err(Msg::new("minutes_no_lines"));
+        }
         let transcript = self.in_session(session, |ws| ws.meeting_transcript(id))?;
         if transcript.lines.iter().all(|l| l.text.trim().is_empty()) {
             return Err(Msg::new("minutes_no_lines"));

@@ -2854,7 +2854,10 @@ for publicada, e fica registrado aqui desde já.
    cada rodada da limpeza se um leitor o segura; até o corte, as páginas velhas do
    registro ficam protegidas só pela senha do cofre), e depois disso o que sobra no
    disco não abre nem com a senha do cofre; as reuniões gravadas antes são seladas ao
-   abrir o cofre. Falta a segunda parte: prazo de guarda também para a transcrição.
+   abrir o cofre. *Segunda parte feita na v0.10.30:* a transcrição também pode ter
+   prazo (só ao apagar a reunião, ou 7, 30, 90 ou 365 dias depois do fim), escolhido ao
+   começar a reunião e guardado no registro do consentimento (migração 28); vencido,
+   linhas, nomes e a chave do texto saem do cofre. Entrega 8e concluída.
 9. **Documento de conformidade** (`docs/CONFORMIDADE.md`): uma tabela que liga cada
    controle do código ao item de cada norma e à evidência que o prova (teste, log de CI,
    configuração), mais a lista do que só um auditor externo pode fazer.

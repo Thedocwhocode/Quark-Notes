@@ -26,6 +26,8 @@ import { MeetingTranscriptView } from "./MeetingTranscript";
 
 /** The choices for how long kept sound stays, in days (cut to the app's maximum). */
 const KEEP_DAYS = [1, 7, 30, 90] as const;
+/** The deadlines a transcript may be given, in days (cut to the app's maximum); none keeps it. */
+const TRANSCRIPT_DAYS = [7, 30, 90, 365] as const;
 
 
 
@@ -124,6 +126,13 @@ function MeetingRow({
       ? t("meeting:row_kept", { date: when(meeting.deleteAfter, locale) })
       : t("meeting:row_discarded");
   const canSave = !recording && meeting.kept && meeting.seconds > 0;
+  // A transcript given a deadline says until when, or that it went.
+  const textDeadline =
+    meeting.transcriptDeleteAfter === null
+      ? null
+      : meeting.transcriptKept
+        ? t("meeting:row_text_until", { date: when(meeting.transcriptDeleteAfter, locale) })
+        : t("meeting:row_text_erased");
   // The transcript opens under the row on demand; a meeting being recorded
   // shows its own above the list.
   const [reading, setReading] = useState(false);
@@ -147,6 +156,7 @@ function MeetingRow({
             {sources} · {sound}
             {canRead && ` · ${t("meeting:row_lines", { count: meeting.lines })}`}
             {!recording && meeting.transcriptIncomplete && ` · ${t("meeting:row_incomplete")}`}
+            {!recording && textDeadline && ` · ${textDeadline}`}
           </p>
         </div>
         {canRead && (
@@ -209,6 +219,10 @@ function StartForm({ status, onStart }: { status: MeetingStatus; onStart: (p: Pr
   const [transcribe, setTranscribe] = useState(false);
   const days = KEEP_DAYS.filter((d) => d <= status.maxKeepDays);
   const [keepDays, setKeepDays] = useState<number>(days.includes(7) ? 7 : days[0] ?? 1);
+  const textDays = TRANSCRIPT_DAYS.filter((d) => d <= status.maxTranscriptDays);
+  // "" keeps the transcript until the person deletes the meeting, as before.
+  const [transcriptDays, setTranscriptDays] = useState<string>("");
+  const writing = transcribe && status.transcriber;
   const ready = status.microphone && !status.dictating && (!system || confirmed);
   const start = () =>
     onStart(
@@ -218,7 +232,8 @@ function StartForm({ status, onStart }: { status: MeetingStatus; onStart: (p: Pr
           systemConfirmed: system && confirmed,
           keepDays: keep ? keepDays : null,
           // A model removed since the switch was turned on asks for no transcript.
-          transcribe: transcribe && status.transcriber,
+          transcribe: writing,
+          transcriptDays: writing && transcriptDays !== "" ? Number(transcriptDays) : null,
         })
         .then(() => undefined),
     );
@@ -254,11 +269,30 @@ function StartForm({ status, onStart }: { status: MeetingStatus; onStart: (p: Pr
       <p className="qn-text qn-muted" style={{ fontSize: 13 }}>
         {keep ? t("meeting:keep_hint", { count: keepDays }) : t("meeting:discard_hint")}
       </p>
-      <Switch checked={transcribe && status.transcriber} disabled={!status.transcriber} label={t("meeting:transcribe_switch")} onChange={setTranscribe} />
+      <Switch checked={writing} disabled={!status.transcriber} label={t("meeting:transcribe_switch")} onChange={setTranscribe} />
       <p className="qn-text qn-muted" style={{ fontSize: 13 }}>
         {status.transcriber ? t("meeting:transcribe_hint") : t("meeting:transcribe_no_model")}
       </p>
-      {system && transcribe && status.transcriber && (
+      {writing && (
+        <>
+          <Select<string>
+            label={t("meeting:transcript_days_label")}
+            value={transcriptDays}
+            style={{ maxWidth: 260 }}
+            options={[
+              { value: "", label: t("meeting:transcript_days_never") },
+              ...textDays.map((d) => ({ value: String(d), label: t("meeting:keep_days", { count: d }) })),
+            ]}
+            onChange={setTranscriptDays}
+          />
+          {transcriptDays !== "" && (
+            <p className="qn-text qn-muted" style={{ fontSize: 13 }}>
+              {t("meeting:transcript_days_hint", { count: Number(transcriptDays) })}
+            </p>
+          )}
+        </>
+      )}
+      {system && writing && (
         <p className="qn-text qn-muted" style={{ fontSize: 13 }}>
           {status.voices ? t("meeting:voices_hint") : t("meeting:voices_no_model")}
         </p>

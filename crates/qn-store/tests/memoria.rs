@@ -120,12 +120,22 @@ fn read_at(mem: &mut File, pos: u64, buf: &mut [u8]) {
 
 fn scan(masked: &[u8]) -> usize {
     let n = masked.len();
-    let regions = writable();
+    // Mappings that touch are read as one stretch: an allocation can run
+    // across the line between two of them (one heap page next to another
+    // mapping), and a copy split there would be missed by reading each on
+    // its own.
+    let mut regions: Vec<(u64, u64)> = Vec::new();
+    for (a, b, _) in writable() {
+        match regions.last_mut() {
+            Some((_, end)) if *end == a => *end = b,
+            _ => regions.push((a, b)),
+        }
+    }
     let mut mem = File::open("/proc/self/mem").unwrap();
     const PIECE: usize = 1 << 20;
     let mut buf = vec![0u8; PIECE + n];
     let mut hits = 0;
-    for (start, end, _) in regions {
+    for (start, end) in regions {
         let mut pos = start;
         while pos < end {
             let want = usize::try_from((end - pos).min((PIECE + n) as u64)).unwrap();
