@@ -106,6 +106,13 @@ fn a_transcript_erases_itself_the_chosen_days_after_the_meeting_ends() {
         "from the end"
     );
     assert!(m.transcript_kept);
+    // A second stop changes nothing: the days are counted from the end
+    // once, not once per stop.
+    assert!(ws.meeting_end(&id, end).unwrap());
+    let again = ws.meeting(&id).unwrap().unwrap();
+    assert_eq!(again.transcript_delete_after, Some(end + 7 * DAY));
+    assert_eq!(again.delete_after, m.delete_after);
+    assert_eq!(again.ended_at, Some(end));
 
     assert_eq!(ws.meetings_tidy(end + 7 * DAY - 1, None).unwrap(), 0);
     assert_eq!(ws.meetings_tidy(end + 7 * DAY, None).unwrap(), 1);

@@ -9,6 +9,22 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.10.31] - 2026-12-22
+
+### Em linguagem simples
+
+#### Corrigido
+
+- **A transcrição some da tela no dia certo.** Com a janela "Reunião" aberta, uma transcrição que estava sendo lida deixa de aparecer, e os botões "Ler" e "Resumir numa nota" somem, no momento em que o prazo dela vence, mesmo que a lista não consiga ser lida de novo naquela hora. Se essa releitura falhar, o app tenta de novo alguns segundos depois.
+- **"Parar o resumo" fica enquanto a ata está sendo escrita.** Se o prazo da transcrição vence durante uma ata, o botão de parar continua lá até o trabalho acabar.
+- **Parar duas vezes não empurra o prazo.** Uma segunda ordem de parar a mesma reunião não muda mais o fim nem os prazos dela.
+
+### Corrigido
+
+- `qn-core`: `Workspace::meeting_end` não muda uma reunião já encerrada (antes, repetir a parada somava a duração de novo aos dois prazos).
+- Desktop (`MeetingDialog.tsx`): `usePast` esconde a transcrição aberta e os botões de ler e de ata quando o prazo dela chega, sem depender da releitura; o botão "Parar o resumo" segue o trabalho em andamento, e não a existência de linhas; uma releitura que falha no prazo conta como nova tentativa (`deadlineTry`), refeita em 5 segundos.
+- Testes: `a_transcript_erases_itself_the_chosen_days_after_the_meeting_ends` cobre a parada repetida; três novos em `MeetingDialog.test.tsx` (nova tentativa, transcrição aberta que some no prazo, "Parar o resumo" que fica).
+
 ## [v0.10.30] - 2026-12-22
 
 ### Em linguagem simples

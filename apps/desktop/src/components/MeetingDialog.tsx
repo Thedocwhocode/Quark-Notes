@@ -55,6 +55,23 @@ export function nextDeadline(meetings: Meeting[], now: number): number | null {
   return next;
 }
 
+/**
+ * Whether the moment `at` has come, turning true by itself when it does
+ * (a farther moment is waited for in steps, the timer's limit). Lets a row
+ * stop offering what its deadline took without waiting for the list to be
+ * read again, which may fail.
+ */
+function usePast(at: number | null): boolean {
+  const [now, setNow] = useState(() => Date.now());
+  const past = at !== null && at <= now;
+  useEffect(() => {
+    if (at === null || past) return;
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(at - Date.now(), MAX_TIMER_MS));
+    return () => clearTimeout(timer);
+  }, [at, past, now]);
+  return past;
+}
+
 /** The deadlines a transcript may be given, in days (cut to the app's maximum); none keeps it. */
 const TRANSCRIPT_DAYS = [7, 30, 90, 365] as const;
 
@@ -165,7 +182,10 @@ function MeetingRow({
   // The transcript opens under the row on demand; a meeting being recorded
   // shows its own above the list.
   const [reading, setReading] = useState(false);
-  const canRead = !recording && meeting.lines > 0;
+  // Past its day, the transcript is no longer offered or shown, even
+  // before the list read again says it went.
+  const textGone = usePast(meeting.transcriptKept ? meeting.transcriptDeleteAfter : null);
+  const canRead = !recording && meeting.lines > 0 && !textGone;
   const minutes = useMinutes(meeting, title, onMinutesStart, owner);
   const save = () => {
     setConfirming(false);
@@ -193,16 +213,19 @@ function MeetingRow({
             {reading ? t("meeting:transcript_hide") : t("meeting:transcript_show")}
           </Button>
         )}
-        {canRead &&
-          (minutes.running ? (
-            <Button variant="text" onClick={minutes.stop}>
-              {t("meeting:minutes_stop")}
-            </Button>
-          ) : (
+        {/* A job already running keeps its stop, even when the transcript
+            went meanwhile: only a new job needs lines to read. */}
+        {minutes.running ? (
+          <Button variant="text" onClick={minutes.stop}>
+            {t("meeting:minutes_stop")}
+          </Button>
+        ) : (
+          canRead && (
             <Button variant="tonal" onClick={minutes.start}>
               {t("meeting:minutes_make")}
             </Button>
-          ))}
+          )
+        )}
         {canSave && (
           <Button variant="outlined" onClick={() => setConfirming(true)}>
             {t("meeting:save")}
@@ -412,13 +435,19 @@ export function MeetingDialog({
   // A kept sound or transcript whose day comes while the window is open is
   // read again at that moment: the read cleans up first, so the row says it
   // went and its buttons go, instead of offering what is no longer there.
+  // A read that fails counts as a new try: the list, still showing what is
+  // past its day, is read again after the short wait for overdue entries.
+  const [deadlineTry, setDeadlineTry] = useState(0);
   useEffect(() => {
     if (!open || !meetings) return;
     const due = nextDeadline(meetings, Date.now());
     if (due === null) return;
-    const timer = setTimeout(() => void readList(() => undefined), Math.min(due - Date.now(), MAX_TIMER_MS));
+    const timer = setTimeout(
+      () => void readList(() => setDeadlineTry((n) => n + 1)),
+      Math.min(due - Date.now(), MAX_TIMER_MS),
+    );
     return () => clearTimeout(timer);
-  }, [open, meetings, readList]);
+  }, [open, meetings, readList, deadlineTry]);
   /** Runs a button's call, then reads the list again and tells the notice. */
   const change = (p: Promise<void>) =>
     void act(p).then(() => {

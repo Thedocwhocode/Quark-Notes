@@ -248,11 +248,16 @@ impl Workspace {
 
     /// Marks meeting `id` stopped at `now`; its kept sound and its
     /// transcript now erase themselves the chosen number of days after this
-    /// end. Returns false when the meeting is gone.
+    /// end. Returns false when the meeting is gone. A meeting that has
+    /// already ended stays as it is: its deadlines were moved to count from
+    /// that end once, and a second stop must not move them again.
     pub fn meeting_end(&mut self, id: &str, now: i64) -> Result<bool> {
         let Some(m) = self.store.meeting(id)? else {
             return Ok(false);
         };
+        if m.ended_at.is_some() {
+            return Ok(true);
+        }
         let length = (now - m.started_at).max(0);
         Ok(self.store.meeting_end(
             id,
