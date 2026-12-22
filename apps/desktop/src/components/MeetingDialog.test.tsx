@@ -15,7 +15,7 @@ import { flip } from "../test/switch";
 import { pickSelect } from "../test/select";
 import { keptMeeting, meetingReady } from "../test/meeting";
 import { MeetingBanner, useMeetingNow } from "./MeetingBanner";
-import { MeetingDialog } from "./MeetingDialog";
+import { MeetingDialog, nextDeadline } from "./MeetingDialog";
 import { mergeLines, voicesOf } from "./MeetingTranscript";
 import { clock } from "../lib/clock";
 import { parseIso } from "../lib/tasks";
@@ -388,6 +388,29 @@ describe("meeting transcript", () => {
     expect(within(a).queryByShadowText(new RegExp(t("meeting:row_text_erased")))).toBeNull();
     within(b).getByShadowText(new RegExp(t("meeting:row_text_erased")));
     expect(within(b).queryByShadowRole("button", { name: t("meeting:transcript_show") })).toBeNull();
+  });
+
+  it("reads the list again when a transcript's day comes while the window is open", async () => {
+    const soon = Date.now() + 150;
+    const meetingList = vi
+      .fn()
+      .mockResolvedValueOnce([{ ...kept, lines: 2, deleteAfter: soon + 60_000, transcriptDeleteAfter: soon }])
+      .mockResolvedValue([{ ...kept, lines: 0, deleteAfter: soon + 60_000, transcriptDeleteAfter: soon, transcriptKept: false }]);
+    show(ready, [], { meetingList });
+    await screen.findByShadowRole("button", { name: t("meeting:transcript_show") });
+    await waitFor(() => expect(meetingList).toHaveBeenCalledTimes(2));
+    const row = (await screen.findAllByShadowRole("group"))[0];
+    await waitFor(() => within(row).getByShadowText(new RegExp(t("meeting:row_text_erased"))));
+    expect(within(row).queryByShadowRole("button", { name: t("meeting:transcript_show") })).toBeNull();
+  });
+
+  it("finds the nearest day still to come among kept sounds and transcripts of ended meetings", () => {
+    const now = 1_000;
+    const live = { ...kept, endedAt: null, deleteAfter: 1_100 };
+    const gone = { ...kept, kept: false, deleteAfter: 1_200, transcriptKept: false, transcriptDeleteAfter: 1_300 };
+    const past = { ...kept, deleteAfter: 900, transcriptDeleteAfter: 950 };
+    expect(nextDeadline([live, gone, past], now)).toBeNull();
+    expect(nextDeadline([gone, { ...kept, deleteAfter: 5_000, transcriptDeleteAfter: 2_000 }, { ...kept, deleteAfter: 3_000 }], now)).toBe(2_000);
   });
 
   it("marks in the list a transcript that lost lines", async () => {

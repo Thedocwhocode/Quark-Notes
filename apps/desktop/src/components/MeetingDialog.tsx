@@ -26,6 +26,21 @@ import { MeetingTranscriptView } from "./MeetingTranscript";
 
 /** The choices for how long kept sound stays, in days (cut to the app's maximum). */
 const KEEP_DAYS = [1, 7, 30, 90] as const;
+/** The longest wait a browser timer takes (about 24.8 days); a farther day is waited for in steps. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/** The nearest moment after `now` when a listed meeting's kept sound or transcript goes; none when nothing is due. */
+export function nextDeadline(meetings: Meeting[], now: number): number | null {
+  let next: number | null = null;
+  for (const m of meetings) {
+    if (m.endedAt === null) continue;
+    for (const day of [m.kept ? m.deleteAfter : null, m.transcriptKept ? m.transcriptDeleteAfter : null]) {
+      if (day !== null && day > now && (next === null || day < next)) next = day;
+    }
+  }
+  return next;
+}
+
 /** The deadlines a transcript may be given, in days (cut to the app's maximum); none keeps it. */
 const TRANSCRIPT_DAYS = [7, 30, 90, 365] as const;
 
@@ -380,6 +395,16 @@ export function MeetingDialog({
       setListError(null);
     };
   }, [open]);
+  // A kept sound or transcript whose day comes while the window is open is
+  // read again at that moment: the read cleans up first, so the row says it
+  // went and its buttons go, instead of offering what is no longer there.
+  useEffect(() => {
+    if (!open || !meetings) return;
+    const due = nextDeadline(meetings, Date.now());
+    if (due === null) return;
+    const timer = setTimeout(() => void readList(() => undefined), Math.min(due - Date.now(), MAX_TIMER_MS));
+    return () => clearTimeout(timer);
+  }, [open, meetings, readList]);
   /** Runs a button's call, then reads the list again and tells the notice. */
   const change = (p: Promise<void>) =>
     void act(p).then(() => {

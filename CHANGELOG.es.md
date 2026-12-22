@@ -13,7 +13,7 @@ Volver al [README](README.es.md).
 
 ### v0.10.30: un plazo también para la transcripción
 
-- **Un plazo también para la transcripción.** Al empezar una reunión escrita, la ventana "Reunión" pregunta cuándo borrar la transcripción: solo cuando borres la reunión (como hasta ahora) o sola 7, 30, 90 o 365 días después del final. Cuando el plazo vence, las líneas y los nombres dados a quienes hablaron salen de la bóveda junto con la clave del texto, como ya pasa con el audio. El audio sigue con su propio plazo, que puede ser otro. La lista de reuniones muestra hasta cuándo queda la transcripción, o que ya se borró.
+- **Un plazo también para la transcripción.** Al empezar una reunión escrita, la ventana "Reunión" pregunta cuándo borrar la transcripción: solo cuando borres la reunión (como hasta ahora) o sola 7, 30, 90 o 365 días después del final. Cuando el plazo vence, las líneas y los nombres dados a quienes hablaron salen de la bóveda junto con la clave del texto, como ya pasa con el audio. El audio sigue con su propio plazo, que puede ser otro. La lista de reuniones muestra hasta cuándo queda la transcripción, o que ya se borró, y se actualiza sola cuando vence un plazo con la ventana abierta.
 - **El plazo queda registrado.** El registro de lo acordado en la reunión guarda también el plazo de la transcripción.
 
 Queda igual: lo que copiaste de la transcripción a una nota, y el acta escrita por el modelo, quedan en la nota y viven como las notas. Las reuniones grabadas antes de esta versión quedan sin plazo para la transcripción. Una app más antigua que esta versión no abre la bóveda después de que esta la abrió.
