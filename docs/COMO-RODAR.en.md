@@ -33,7 +33,7 @@ QN_BIND=127.0.0.1:8787 cargo run -p qn-sync-server
 
 ```bash
 QN_BIND=127.0.0.1:8787 cargo run -p qn-sync-server &
-cargo run -p quark-notes-desktop --example demo_vault -- /tmp/qn-demo
+cargo run -p quark-notes-desktop --example demo_vault -- /tmp/qn-demo 2026-12-22  # the tasks' day, optional
 QUARK_NOTES_DIR=/tmp/qn-demo/ana pnpm --filter @quark/desktop tauri dev
 ```
 
