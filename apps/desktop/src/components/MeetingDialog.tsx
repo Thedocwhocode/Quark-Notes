@@ -29,13 +29,27 @@ const KEEP_DAYS = [1, 7, 30, 90] as const;
 /** The longest wait a browser timer takes (about 24.8 days); a farther day is waited for in steps. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
-/** The nearest moment after `now` when a listed meeting's kept sound or transcript goes; none when nothing is due. */
+/**
+ * How long to wait before reading the list again when it still shows a kept
+ * sound or transcript past its day (read just before the day, or the
+ * clean-up not done yet): soon, but not in a tight loop if the clean-up
+ * keeps failing.
+ */
+const OVERDUE_RETRY_MS = 5_000;
+
+/**
+ * The moment to read the list again: the nearest day after `now` when a
+ * listed meeting's kept sound or transcript goes, or a short wait when one
+ * still listed as kept is already past its day; none when nothing is due.
+ */
 export function nextDeadline(meetings: Meeting[], now: number): number | null {
   let next: number | null = null;
   for (const m of meetings) {
     if (m.endedAt === null) continue;
     for (const day of [m.kept ? m.deleteAfter : null, m.transcriptKept ? m.transcriptDeleteAfter : null]) {
-      if (day !== null && day > now && (next === null || day < next)) next = day;
+      if (day === null) continue;
+      const at = day > now ? day : now + OVERDUE_RETRY_MS;
+      if (next === null || at < next) next = at;
     }
   }
   return next;

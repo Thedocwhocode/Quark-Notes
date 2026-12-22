@@ -408,10 +408,36 @@ describe("meeting transcript", () => {
     const now = 1_000;
     const live = { ...kept, endedAt: null, deleteAfter: 1_100 };
     const gone = { ...kept, kept: false, deleteAfter: 1_200, transcriptKept: false, transcriptDeleteAfter: 1_300 };
-    const past = { ...kept, deleteAfter: 900, transcriptDeleteAfter: 950 };
-    expect(nextDeadline([live, gone, past], now)).toBeNull();
+    expect(nextDeadline([live, gone], now)).toBeNull();
     expect(nextDeadline([gone, { ...kept, deleteAfter: 5_000, transcriptDeleteAfter: 2_000 }, { ...kept, deleteAfter: 3_000 }], now)).toBe(2_000);
+    // One still listed as kept past its day is read again shortly, not never.
+    const overdue = { ...kept, deleteAfter: 900_000, transcriptDeleteAfter: 950 };
+    expect(nextDeadline([live, gone, overdue], now)).toBe(now + 5_000);
+    expect(nextDeadline([overdue, { ...kept, deleteAfter: 2_000, transcriptDeleteAfter: 3_000 }], now)).toBe(2_000);
   });
+
+  it("reads the list again when it still shows a transcript past its day", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const past = Date.now() - 1;
+      const meetingList = vi
+        .fn()
+        .mockResolvedValueOnce([{ ...kept, lines: 2, deleteAfter: past + 600_000, transcriptDeleteAfter: past }])
+        .mockResolvedValue([{ ...kept, lines: 0, deleteAfter: past + 600_000, transcriptDeleteAfter: past, transcriptKept: false }]);
+      show(ready, [], { meetingList });
+      await screen.findByShadowRole("button", { name: t("meeting:transcript_show") });
+      // The read again waits a moment, not the next day that never comes.
+      await act(async () => {});
+      expect(meetingList).toHaveBeenCalledTimes(1);
+      await act(async () => vi.advanceTimersByTime(5_000));
+      await waitFor(() => expect(meetingList).toHaveBeenCalledTimes(2));
+      const row = (await screen.findAllByShadowRole("group"))[0];
+      await waitFor(() => within(row).getByShadowText(new RegExp(t("meeting:row_text_erased"))));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
 
   it("marks in the list a transcript that lost lines", async () => {
     show(ready, [{ ...kept, lines: 3, transcriptIncomplete: true }]);

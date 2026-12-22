@@ -13,7 +13,7 @@ Back to the [README](README.en.md).
 
 ### v0.10.30: a deadline for the transcript too
 
-- **A deadline for the transcript too.** When a written meeting starts, the "Meeting" window asks when to erase the transcript: only when you delete the meeting (as before) or by itself 7, 30, 90 or 365 days after it ends. When the time runs out, the lines and the names given to the speakers leave the vault together with the text's key, as the sound already does. The sound keeps its own deadline, which may differ. The meetings list shows until when the transcript stays, or that it was erased, and updates itself when a deadline passes with the window open.
+- **A deadline for the transcript too.** When a written meeting starts, the "Meeting" window asks when to erase the transcript: only when you delete the meeting (as before) or by itself 7, 30, 90 or 365 days after it ends. When the time runs out, the lines and the names given to the speakers leave the vault together with the text's key, as the sound already does. The sound keeps its own deadline, which may differ. The meetings list shows until when the transcript stays, or that it was erased, and updates itself when a deadline passes with the window open. The app erases them while the vault is open: if the vault is locked that day, it happens the next time the vault is opened.
 - **The deadline is on record.** The record of what was agreed for the meeting now keeps the transcript's deadline too.
 
 Unchanged: what you copied from the transcript into a note, and the minutes written by the model, stay in the note and live as notes do. Meetings recorded before this version keep their transcripts with no deadline. An app older than this version will not open the vault after this one has.

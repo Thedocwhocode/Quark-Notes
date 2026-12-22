@@ -2658,24 +2658,33 @@ impl Backend {
         session: u64,
     ) -> CmdResult<NoteSummary> {
         let keep_going = || !cancelled.load(Ordering::Relaxed);
-        let meeting = self.in_session(session, |ws| {
-            ws.meeting(id)?
-                .ok_or_else(|| qn_core::CoreError::NotFound(id.to_owned()))
+        // The meeting and its transcript are read in one hold of the vault,
+        // so no clean-up or deadline slips between the two reads.
+        let (meeting, transcript) = self.in_session(session, |ws| {
+            let meeting = ws
+                .meeting(id)?
+                .ok_or_else(|| qn_core::CoreError::NotFound(id.to_owned()))?;
+            let transcript = match meeting.ended_at {
+                Some(_) => Some(ws.meeting_transcript(id)?),
+                None => None,
+            };
+            Ok((meeting, transcript))
         })?;
         // Known without the model: a meeting still recording has no end
         // to sum up, and one with no lines has nothing to read.
-        if meeting.ended_at.is_none() {
+        let Some(transcript) = transcript else {
             return Err(Msg::new("minutes_still_recording"));
-        }
+        };
         // A transcript past its day is never summed up into a note, even
-        // before the clean-up's next round takes it.
+        // before the clean-up's next round takes it: the clock is read
+        // after the lines were, so lines read before the day count only if
+        // the day has still not come.
         if meeting
             .transcript_delete_after
             .is_some_and(|d| d <= qn_core::now_ms())
         {
             return Err(Msg::new("minutes_no_lines"));
         }
-        let transcript = self.in_session(session, |ws| ws.meeting_transcript(id))?;
         if transcript.lines.iter().all(|l| l.text.trim().is_empty()) {
             return Err(Msg::new("minutes_no_lines"));
         }

@@ -3702,18 +3702,24 @@ impl Store {
 
     /// Housekeeping, run every minute while the vault is open and around
     /// each recording: closes the meetings left open by an app that stopped
-    /// mid-recording, other than `recording`, at the end of their kept sound
-    /// (their deadlines moved to count from there), then erases the kept
+    /// mid-recording, other than `recording`, at the end of what they kept,
+    /// the sound or the last line written, whichever goes later (their
+    /// deadlines moved to count from there), then erases the kept
     /// sound and the transcripts whose time ran out by `now` (the meeting
     /// stays, as the record that it happened and who agreed). The meeting
     /// being recorded is left alone. Returns how many parts went: a meeting
     /// that lost both its sound and its transcript counts twice.
     pub fn meetings_tidy(&mut self, now: i64, recording: Option<&str>) -> Result<u64> {
-        // How long a meeting's kept sound lasts, in milliseconds: its
-        // longest source.
-        const LENGTH_MS: &str = "COALESCE(
-            (SELECT MAX(s) FROM (SELECT SUM(samples) * 1000 / meetings.rate AS s
-             FROM meeting_sound WHERE meeting_id = meetings.id GROUP BY source)), 0)";
+        // How long a meeting left open is known to have lasted, in
+        // milliseconds: its longest source of kept sound or, when the sound
+        // was not kept (or lost pieces), the end of its last written line.
+        // Without the lines, a transcript whose sound was discarded would
+        // count its days from the start and could go before its time.
+        const LENGTH_MS: &str = "MAX(
+            COALESCE((SELECT MAX(s) FROM (SELECT SUM(samples) * 1000 / meetings.rate AS s
+                FROM meeting_sound WHERE meeting_id = meetings.id GROUP BY source)), 0),
+            COALESCE((SELECT MAX(end_ms) FROM meeting_lines
+                WHERE meeting_id = meetings.id), 0))";
         let lost = self.transaction(|db| {
             // Closed first, at the end of the sound it kept, with the
             // deadline moved to count from that end as a stop would have:
@@ -4241,8 +4247,10 @@ mod tests {
         kept_meeting(&mut s, "m1");
         let key = raw(&s, "SELECT sound_key FROM meetings WHERE id = ?1", "m1");
         assert_eq!(key.len(), 32);
-        assert_eq!(s.meetings_tidy(4_999, None).unwrap(), 0, "not yet");
-        assert_eq!(s.meetings_tidy(5_000, None).unwrap(), 1);
+        // Left open, it ends at its last line (20 ms in, later than its few
+        // samples of sound), and its day moves by as much.
+        assert_eq!(s.meetings_tidy(5_019, None).unwrap(), 0, "not yet");
+        assert_eq!(s.meetings_tidy(5_020, None).unwrap(), 1);
         assert!(
             raw(&s, "SELECT sound_key FROM meetings WHERE id = ?1", "m1").is_empty(),
             "the key is gone"
@@ -4429,6 +4437,38 @@ mod tests {
             "moved by the second of sound"
         );
         assert!(m.text_kept);
+
+        // Left open with its sound discarded: the deadline counts from the
+        // end of the last line written, not from the start.
+        s.meeting_begin(&MeetingRow {
+            id: "m3".into(),
+            started_at: 1_000,
+            ended_at: None,
+            rate: 16_000,
+            sources: 0b01,
+            consent: "{}".into(),
+            keep: false,
+            delete_after: None,
+            kept: [0, 0],
+            lines: 0,
+            transcript_missing: false,
+            text_delete_after: Some(3_000),
+            text_kept: true,
+        })
+        .unwrap();
+        let said = MeetingLineRow {
+            source: 0,
+            speaker: 0,
+            start_ms: 2_000,
+            end_ms: 2_500,
+            text: "fim".into(),
+        };
+        assert!(s.meeting_lines_put("m3", &[said]).unwrap());
+        assert_eq!(s.meetings_tidy(3_500, Some("other")).unwrap(), 0);
+        let m = s.meeting("m3").unwrap().unwrap();
+        assert_eq!(m.ended_at, Some(3_500), "ends at its last line");
+        assert_eq!(m.text_delete_after, Some(5_500));
+        assert!(m.text_kept && m.lines == 1, "kept until its own day");
     }
 
     /// A meeting written before migration 27 is sealed when the vault
