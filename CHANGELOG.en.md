@@ -11,6 +11,14 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.10.32: Mermaid draws in the real app, and four small fixes
+
+- **Mermaid diagrams show in the real app.** In a Mermaid code note, the diagram is now drawn beside the text in the installed app too; before, it only showed in the tests, and the app said "This text couldn't be drawn.". The app locks JavaScript's basic objects so no code can change them, and Mermaid's libraries need to touch them to load. Mermaid now works in a small room of its own, a hidden frame of the app, like a draftsman in a room next to an office whose furniture is bolted down: the office stays locked, and the drawing comes through the door ready. If the room doesn't open, or a drawing takes too long, the app says so plainly and tries again on the next drawing.
+- **The notes list no longer overlaps its rows.** With more notes than fit on screen, each row shrank and one note's text ran over the next; now each note keeps its height and the list scrolls.
+- **"Friday" followed by a project becomes a date.** In quick entry, "Send the abstract friday #Thesis p2" now sets Friday: project, label and priority after the day leave the title, so the day still ends the sentence.
+- **Long titles readable in the graph.** A long title was squeezed until it couldn't be read; now it is cut and ends in "…".
+- **"No lines yet" in the access diary.** With the diary empty, the Security window said "0 line"; now it says there are no lines yet.
+
 ### v0.10.31: the transcript leaves the screen on its day
 
 - **The transcript leaves the screen on its day.** With the "Meeting" window open, a transcript being read stops showing, and the "Read" and "Sum up in a note" buttons go, the moment its deadline passes, even if the list cannot be read again right then. If that read fails, the app tries again a few seconds later.

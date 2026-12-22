@@ -10,6 +10,7 @@
   "idle_never_warning": "Sem o fechamento automático, quem sentar diante deste computador com o cofre aberto lê as suas notas.",
   "access_title": "Diário de acesso",
   "access_intro": "Uma linha entra aqui cada vez que as notas sensíveis são abertas com a senha; depois, na primeira vez que cada uma delas é aberta nessa abertura, e em cada exportação, compartilhamento, retirada da marca, ida para a lixeira ou exclusão de uma delas neste aparelho. A linha é escrita antes do ato: sem ela o ato não acontece, e se o ato falhar depois a linha fica. As linhas só são acrescentadas, ficam no cofre e cada uma confere com a anterior: uma linha alterada ou tirada aparece abaixo. O diário é só deste aparelho.",
+  "access_holds_zero": "O diário confere: nenhuma linha ainda.",
   "access_holds_one": "O diário confere: {{count}} linha, nenhuma alterada.",
   "access_holds_other": "O diário confere: {{count}} linhas, nenhuma alterada.",
   "access_broken": "A linha {{line}} não confere com as anteriores: ela ou uma linha antes dela foi alterada ou tirada fora do app.",

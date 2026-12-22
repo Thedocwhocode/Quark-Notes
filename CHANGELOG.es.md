@@ -11,6 +11,14 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.10.32: Mermaid dibuja en la app de verdad, y cuatro arreglos pequeños
+
+- **El dibujo Mermaid aparece en la app de verdad.** En una nota de código en Mermaid, el diagrama ahora se dibuja junto al texto también en la app instalada; antes solo aparecía en las pruebas, y la app decía "No se pudo dibujar este texto.". La app bloquea los objetos básicos de JavaScript para que ningún código los cambie, y las bibliotecas de Mermaid necesitan tocarlos para cargar. Ahora Mermaid trabaja en una salita aparte, un marco oculto de la propia app, como un dibujante en una sala junto a una oficina con los muebles atornillados: la oficina sigue cerrada y el dibujo llega listo por la puerta. Si la salita no se abre, o un dibujo tarda demasiado, la app lo dice con palabras sencillas y lo intenta de nuevo en el siguiente dibujo.
+- **La lista de notas ya no superpone las filas.** Con más notas de las que caben en pantalla, cada fila se encogía y el texto de una pasaba sobre la siguiente; ahora cada nota mantiene su altura y la lista se desplaza.
+- **"Viernes" seguido de un proyecto se vuelve fecha.** En la entrada rápida, "Mandar el resumen viernes #Tesis p2" ahora marca el viernes: proyecto, etiqueta y prioridad después del día salen del título, así que el día sigue cerrando la frase.
+- **Títulos largos legibles en el grafo.** Un título largo se apretaba hasta no poder leerse; ahora se corta y termina en "…".
+- **"Ninguna línea todavía" en el diario de acceso.** Con el diario vacío, la ventana Seguridad decía "0 línea"; ahora dice que todavía no hay ninguna línea.
+
 ### v0.10.31: la transcripción sale de la pantalla en su día
 
 - **La transcripción sale de la pantalla en su día.** Con la ventana "Reunión" abierta, una transcripción que se estaba leyendo deja de mostrarse, y los botones "Leer" y "Resumir en una nota" desaparecen, en el momento en que vence su plazo, aunque la lista no se pueda volver a leer en ese instante. Si esa lectura falla, la app lo intenta de nuevo unos segundos después.

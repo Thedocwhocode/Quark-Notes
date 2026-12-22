@@ -12,7 +12,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { Button, IconButton, TextField, useDark } from "../ui";
 import { useT } from "../i18n";
 import type { Folder, Graph } from "../lib/types";
-import { Grid, type View, findNodes, fit, folderColors, labelled, panBy, radius, toScreen, toWorld, zoomAt } from "./view";
+import { Grid, type View, findNodes, fit, fitLabel, folderColors, labelled, panBy, radius, toScreen, toWorld, zoomAt } from "./view";
 
 /** How far one arrow key moves the camera, in pixels. */
 const STEP = 60;
@@ -22,6 +22,8 @@ const ZOOM = 1.25;
 const CLICK_SLOP = 4;
 /** Pixels of slack around a dot when pointing at it. */
 const HIT_SLACK = 4;
+/** Widest a dot's title is drawn, in pixels; a longer one ends in "…". */
+const LABEL_MAX = 220;
 
 /** The theme colors the drawing reads from the page. */
 function themeColors(el: Element) {
@@ -170,9 +172,9 @@ export function GraphCanvas({
       const n = nodes[i];
       const [sx, sy] = at(i);
       const y = sy + Math.max(1.5, radius(n.links) * v.scale) + 2;
-      const text = n.title || t("graph:untitled");
-      ctx.strokeText(text, sx, y, 220);
-      ctx.fillText(text, sx, y, 220);
+      const text = fitLabel(n.title || t("graph:untitled"), LABEL_MAX, (s) => ctx.measureText(s).width);
+      ctx.strokeText(text, sx, y);
+      ctx.fillText(text, sx, y);
     }
   }, [graph, hover, selected, lines, colorOf, t]);
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Grid, MAX_SCALE, MIN_SCALE, findNodes, fit, folderColors, labelled, panBy, radius, toScreen, toWorld, zoomAt } from "./view";
+import { Grid, MAX_SCALE, MIN_SCALE, findNodes, fit, fitLabel, folderColors, labelled, panBy, radius, toScreen, toWorld, zoomAt } from "./view";
 import type { Folder, GraphNode } from "../lib/types";
 
 /** A dot at (`x`, `y`) with `links` lines. */
@@ -71,6 +71,19 @@ describe("graph dots", () => {
     expect(labelled(nodes, v, 400, 400)).toEqual([1, 2]);
     expect(labelled(nodes, v, 400, 400, 1)).toEqual([1]);
     expect(labelled(nodes, { ...v, scale: 2 }, 400, 400)).toEqual([1, 2, 0]);
+  });
+
+  it("cuts a long title to fit with an ellipsis, between whole characters", () => {
+    // Ten pixels a character, as a canvas would measure.
+    const measure = (s: string) => Array.from(s).length * 10;
+    expect(fitLabel("Curto", 100, measure)).toBe("Curto");
+    expect(fitLabel("Título longo demais", 100, measure)).toBe("Título lo…");
+    expect(measure(fitLabel("Título longo demais", 100, measure))).toBeLessThanOrEqual(100);
+    // A space before the cut goes, and an emoji is never halved.
+    expect(fitLabel("ab cdefghij", 40, measure)).toBe("ab…");
+    expect(fitLabel("🧠🧠🧠🧠🧠", 30, measure)).toBe("🧠🧠…");
+    // Nothing fits but the ellipsis itself.
+    expect(fitLabel("Longo", 5, measure)).toBe("…");
   });
 
   it("finds notes by title, case and accents aside, most linked first", () => {

@@ -112,7 +112,11 @@ fn found_at(t: &[Token<'_>], i: usize, today: Date, lang: Lang) -> Option<(usize
     if let Some(m) = words::date_at(t, i, today, lang) {
         // Um dia da semana solto só conta no fim da linha, antes de uma
         // hora ou escrito com "-feira": "revisar segunda versão" não é data.
-        let at_end = t[i + m.len..].iter().all(|tok| tok.literal);
+        // Projeto, etiqueta e prioridade depois dele saem do título, então
+        // "mandar o resumo sexta #Tese p2" ainda termina na sexta.
+        let at_end = t[i + m.len..]
+            .iter()
+            .all(|tok| tok.literal || marker(tok).is_some());
         if !m.bare || at_end || words::time_at(t, i + m.len).is_some() {
             // O texto do aviso é a própria data, não a palavra de ligação.
             let raw = t[i + m.len - 1].raw.to_owned();
@@ -431,6 +435,11 @@ mod tests {
         assert_eq!(pt("Revisar na quinta o texto").due, Some(d(2026, 12, 10)));
         assert_eq!(pt("Revisar próxima segunda").due, Some(d(2026, 12, 14)));
         assert_eq!(pt("Revisar segunda que vem").due, Some(d(2026, 12, 14)));
+        // Markers after the weekday leave the title, so it still ends there.
+        let q = pt("Mandar o resumo sexta #Tese p2");
+        assert_eq!(q.due, Some(d(2026, 12, 11)));
+        assert_eq!(q.title, "Mandar o resumo");
+        assert_eq!(pt("Revisar segunda #Tese versão do texto").due, None);
     }
 
     #[test]

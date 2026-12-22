@@ -10,6 +10,7 @@
   "idle_never_warning": "Without the automatic close, anyone who sits at this computer while the vault is open can read your notes.",
   "access_title": "Access diary",
   "access_intro": "A line is added here each time the sensitive notes are opened with the password; then, the first time each of them is opened while they stay open, and each time one of them is exported, shared, unmarked, moved to the trash or deleted on this device. The line is written before the action: without it the action does not happen, and if the action then fails the line stays. Lines are only ever added, they stay in the vault, and each one is checked against the one before it: a line changed or taken out shows below. The diary belongs to this device only.",
+  "access_holds_zero": "The diary checks out: no lines yet.",
   "access_holds_one": "The diary checks out: {{count}} line, none changed.",
   "access_holds_other": "The diary checks out: {{count}} lines, none changed.",
   "access_broken": "Line {{line}} does not match the lines before it: it, or a line before it, was changed or taken out outside the app.",
