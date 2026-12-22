@@ -9,6 +9,24 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.10.30] - 2026-12-22
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Um prazo também para a transcrição.** Ao começar uma reunião escrita, a janela "Reunião" pergunta quando apagar a transcrição: só quando você apagar a reunião (como até agora) ou sozinha depois de 7, 30, 90 ou 365 dias do fim. Quando o prazo acaba, as linhas e os nomes dados a quem falou saem do cofre junto com a chave do texto, como já acontece com o som. O som segue com o prazo dele, que pode ser outro. A lista de reuniões mostra até quando a transcrição fica, ou que ela já foi apagada, e se atualiza sozinha quando um prazo vence com a janela aberta. O apagamento é feito pelo app com o cofre aberto: se o cofre estiver trancado no dia, ele acontece na próxima vez que o cofre for aberto. É como pôr uma data de descarte em cada pasta do arquivo, em vez de lembrar de olhar todas.
+- **O prazo fica registrado.** O registro do que foi combinado na reunião passa a guardar também o prazo da transcrição.
+
+Fica como está: o que você copiou da transcrição para uma nota, e a ata feita pelo modelo, ficam na nota; elas têm a vida das notas. Reuniões gravadas antes desta versão ficam sem prazo para a transcrição. Um app mais antigo que esta versão não abre o cofre depois que ela o abriu.
+
+### Adicionado
+
+- `qn-store`: migração 28 (`meetings.text_delete_after`); `MeetingRow::text_delete_after` e `text_kept`; `meeting_end` recebe o prazo do texto (mantido quando o texto já saiu); `meetings_tidy` fecha uma reunião deixada aberta no fim do som guardado ou da última linha escrita, o que vier depois (uma transcrição cujo som foi descartado não conta mais os dias desde o começo), e move os prazos para contar dali, apaga linhas e nomes vencidos e esvazia `text_key`, e passa a contar as partes apagadas; com o texto apagado, `meeting_lines` e `meeting_speakers` leem vazio e `meeting_lines_put` e `meeting_speaker_set` devolvem falso.
+- `qn-core`: `MAX_TRANSCRIPT_DAYS` (365); `Workspace::meeting_begin` recebe `transcript_days`; `Meeting::transcript_delete_after` e `transcript_kept`; `meeting_end` move os dois prazos para contar do fim.
+- Desktop: `MeetingStart::transcript_days` (ignorado sem transcrição) e `MeetingStatus::max_transcript_days`; o consentimento guarda `transcriptDays`; a ata lê a reunião e a transcrição numa só posse do cofre e recusa uma transcrição já vencida. Janela: seletor "Apagar a transcrição" e o prazo na linha de cada reunião, nas quatro línguas; `nextDeadline` relê a lista no momento em que o som ou a transcrição de uma reunião listada vence (em passos de até 24,8 dias, o limite de um temporizador), e em 5 segundos quando a lista ainda mostra guardado algo já vencido.
+- Testes: `the_transcript_goes_with_its_key_when_its_time_runs_out` (`qn-store`), `a_transcript_erases_itself_the_chosen_days_after_the_meeting_ends` (`qn-core`), `a_transcript_deadline_is_kept_only_with_a_transcript` (desktop) e cinco em `MeetingDialog.test.tsx` (com a releitura quando o prazo vence e quando a lista chega já vencida); `the_transcript_goes_with_its_key_when_its_time_runs_out` cobre também a reunião deixada aberta sem som.
+
 ## [v0.10.29] - 2026-12-22
 
 ### Em linguagem simples

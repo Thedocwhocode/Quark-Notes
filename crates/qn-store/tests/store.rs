@@ -1602,6 +1602,8 @@ fn meeting(id: &str, started_at: i64, keep: bool) -> MeetingRow {
         kept: [0, 0],
         lines: 0,
         transcript_missing: false,
+        text_delete_after: None,
+        text_kept: true,
     }
 }
 
@@ -1627,7 +1629,7 @@ fn a_kept_meeting_keeps_its_sound_in_order_per_source() {
     let m = s.meeting("m1").unwrap().expect("the meeting");
     assert_eq!(m.kept, [4, 1], "samples per source");
     assert_eq!(m.ended_at, None, "still recording");
-    assert!(s.meeting_end("m1", 5_000, Some(99_000)).unwrap());
+    assert!(s.meeting_end("m1", 5_000, Some(99_000), None).unwrap());
     let m = s.meeting("m1").unwrap().expect("the meeting");
     assert_eq!((m.ended_at, m.delete_after), (Some(5_000), Some(99_000)));
     assert_eq!(
@@ -1645,7 +1647,7 @@ fn a_discarded_meeting_keeps_no_sound_and_no_deadline() {
         "nothing kept"
     );
     assert!(meeting_sound(&s, "m1", 0).is_empty());
-    assert!(s.meeting_end("m1", 2_000, Some(9_000)).unwrap());
+    assert!(s.meeting_end("m1", 2_000, Some(9_000), None).unwrap());
     let m = s
         .meeting("m1")
         .unwrap()
@@ -1674,7 +1676,7 @@ fn deleting_a_meeting_erases_its_sound_and_refuses_late_pieces() {
         !s.meeting_sound_put("m1", 0, 1, &[3, 0]).unwrap(),
         "a late piece is dropped"
     );
-    assert!(!s.meeting_end("m1", 3_000, None).unwrap());
+    assert!(!s.meeting_end("m1", 3_000, None, None).unwrap());
     let ids: Vec<_> = s.meetings().unwrap().into_iter().map(|m| m.id).collect();
     assert_eq!(ids, ["m2"], "the other meeting is untouched");
 }
@@ -1796,11 +1798,11 @@ fn tidying_erases_expired_sound_and_closes_meetings_left_open() {
     // Kept until 10 s: its time runs out at the tidy below.
     s.meeting_begin(&meeting("expired", 1_000, true)).unwrap();
     assert!(s.meeting_sound_put("expired", 0, 0, &[1, 0]).unwrap());
-    assert!(s.meeting_end("expired", 2_000, Some(10_000)).unwrap());
+    assert!(s.meeting_end("expired", 2_000, Some(10_000), None).unwrap());
     // Kept until later: stays.
     s.meeting_begin(&meeting("later", 1_500, true)).unwrap();
     assert!(s.meeting_sound_put("later", 0, 0, &[1, 0]).unwrap());
-    assert!(s.meeting_end("later", 2_500, Some(50_000)).unwrap());
+    assert!(s.meeting_end("later", 2_500, Some(50_000), None).unwrap());
     // Left open by an app that stopped: 32,000 samples of the mic and
     // 16,000 of the system at 16 kHz, so it ends 2 s after it started.
     s.meeting_begin(&meeting("crashed", 3_000, true)).unwrap();
@@ -1896,7 +1898,7 @@ fn a_transcript_pending_when_the_app_stopped_is_closed_as_incomplete() {
         s.meeting_begin(&meeting(id, 1_000, false)).unwrap();
         assert!(s.meeting_transcript_pending(id).unwrap());
     }
-    assert!(s.meeting_end("stopped", 2_000, None).unwrap());
+    assert!(s.meeting_end("stopped", 2_000, None, None).unwrap());
     s.meetings_tidy(3_000, Some("live")).unwrap();
     let missing = |s: &Store, id: &str| s.meeting(id).unwrap().expect(id).transcript_missing;
     assert!(missing(&s, "left"), "the app stopped with pieces unwritten");
@@ -1904,7 +1906,7 @@ fn a_transcript_pending_when_the_app_stopped_is_closed_as_incomplete() {
     assert!(!missing(&s, "stopped"), "settled when it ended");
     // Ended now, its pending mark goes with the end: a later round leaves
     // it as it is.
-    assert!(s.meeting_end("live", 4_000, None).unwrap());
+    assert!(s.meeting_end("live", 4_000, None, None).unwrap());
     s.meetings_tidy(5_000, None).unwrap();
     assert!(!missing(&s, "live"));
     assert!(!s.meeting_transcript_pending("gone").unwrap());

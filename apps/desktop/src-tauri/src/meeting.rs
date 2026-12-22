@@ -38,8 +38,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use qn_core::{
-    MAX_KEEP_DAYS, MAX_MEETING_SECONDS, MAX_VOICES, MEETING_RATE, MICROPHONE, Meeting, MeetingLine,
-    MeetingTranscript, SYSTEM_SOUND,
+    MAX_KEEP_DAYS, MAX_MEETING_SECONDS, MAX_TRANSCRIPT_DAYS, MAX_VOICES, MEETING_RATE, MICROPHONE,
+    Meeting, MeetingLine, MeetingTranscript, SYSTEM_SOUND,
 };
 use qn_voice::audio::Resampler;
 use qn_voice::chunker::{Chunker, Timed};
@@ -196,6 +196,8 @@ pub struct MeetingStatus {
     pub voices: bool,
     pub max_seconds: u64,
     pub max_keep_days: u32,
+    /// The longest deadline a transcript may be given, in days.
+    pub max_transcript_days: u32,
 }
 
 /// How a meeting is to be recorded, as the window's start dialog asks.
@@ -211,6 +213,10 @@ pub struct MeetingStart {
     pub keep_days: Option<u32>,
     /// Write down what is said while it is said.
     pub transcribe: bool,
+    /// Erase the transcript and the speakers' names this many days after
+    /// the meeting ends; none keeps them until the person deletes the
+    /// meeting. Ignored without a transcript.
+    pub transcript_days: Option<u32>,
 }
 
 /// The record of what was agreed, kept with the meeting.
@@ -226,6 +232,8 @@ struct Consent<'a> {
     keep_days: Option<u32>,
     /// What was said is written down.
     transcribe: bool,
+    /// The transcript erases itself this many days after the end.
+    transcript_days: Option<u32>,
     /// The voices of the computer's sound are told apart (voiceprints in
     /// memory only).
     voices: bool,
@@ -251,6 +259,7 @@ impl Backend {
             voices: self.voiceprints_in(&st).is_some(),
             max_seconds: MAX_MEETING_SECONDS,
             max_keep_days: MAX_KEEP_DAYS,
+            max_transcript_days: MAX_TRANSCRIPT_DAYS,
         }
     }
 
@@ -307,6 +316,8 @@ impl Backend {
         } else {
             None
         };
+        // A deadline means something only for a transcript.
+        let transcript_days = how.transcript_days.filter(|_| how.transcribe);
         let consent = serde_json::to_string(&Consent {
             explained: true,
             microphone: true,
@@ -314,6 +325,7 @@ impl Backend {
             system_confirmed: how.system_sound && how.system_confirmed,
             keep_days: how.keep_days,
             transcribe: how.transcribe,
+            transcript_days,
             voices: voices.is_some(),
             app: env!("CARGO_PKG_VERSION"),
         })
@@ -323,7 +335,13 @@ impl Backend {
         let now = qn_core::now_ms();
         let id = self.with(|ws| {
             ws.meetings_tidy(now, None)?;
-            let id = ws.meeting_begin(now, how.system_sound, &consent, how.keep_days)?;
+            let id = ws.meeting_begin(
+                now,
+                how.system_sound,
+                &consent,
+                how.keep_days,
+                transcript_days,
+            )?;
             // Pending until it ends, so an app that stops mid-meeting
             // leaves it marked incomplete, not quietly short.
             if how.transcribe {
@@ -586,7 +604,9 @@ impl Backend {
     /// Meeting `id`'s transcript so far, with the names given to its
     /// speakers.
     pub fn meeting_transcript(&self, id: &str) -> CmdResult<MeetingTranscript> {
-        self.with(|ws| ws.meeting_transcript(id))
+        // Cleaned first, in the same step: a transcript past its day is
+        // never read, even when the clean-up's last round was before it.
+        self.meetings_tidied(qn_core::now_ms, |ws| ws.meeting_transcript(id))
     }
 
     /// Names voice `speaker` of `source` in meeting `id` as the person
@@ -1293,7 +1313,7 @@ mod tests {
         let id = {
             let mut ws = qn_core::Workspace::unlock(b.dir(), PW).unwrap();
             let id = ws
-                .meeting_begin(three_days_ago, false, "{}", Some(1))
+                .meeting_begin(three_days_ago, false, "{}", Some(1), None)
                 .unwrap();
             assert!(ws.meeting_sound_put(&id, 0, 0, &[0.3; 1600]).unwrap());
             assert!(ws.meeting_end(&id, three_days_ago + 1_000).unwrap());

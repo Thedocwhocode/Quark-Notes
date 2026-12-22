@@ -12,6 +12,7 @@ export const meetingReady: MeetingStatus = {
   transcriber: false,
   maxSeconds: 4 * 3600,
   maxKeepDays: 90,
+  maxTranscriptDays: 365,
   voices: false,
 };
 
@@ -28,4 +29,6 @@ export const keptMeeting: Meeting = {
   seconds: 2525,
   lines: 0,
   transcriptIncomplete: false,
+  transcriptDeleteAfter: null,
+  transcriptKept: true,
 };

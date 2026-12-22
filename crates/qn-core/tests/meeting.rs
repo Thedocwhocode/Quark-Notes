@@ -5,8 +5,8 @@ mod common;
 
 use common::fresh;
 use qn_core::{
-    MAX_KEEP_DAYS, MAX_LINE_BYTES, MAX_SPEAKER_CHARS, MAX_VOICES, MEETING_RATE, MICROPHONE,
-    MeetingLine, SYSTEM_SOUND, fit_line,
+    MAX_KEEP_DAYS, MAX_LINE_BYTES, MAX_SPEAKER_CHARS, MAX_TRANSCRIPT_DAYS, MAX_VOICES,
+    MEETING_RATE, MICROPHONE, MeetingLine, SYSTEM_SOUND, fit_line,
 };
 
 const CONSENT: &str = r#"{"explained":true,"systemConfirmed":true}"#;
@@ -15,7 +15,7 @@ const DAY: i64 = 86_400_000;
 #[test]
 fn a_discarded_meeting_writes_down_only_that_it_happened() {
     let (_d, mut ws) = fresh();
-    let id = ws.meeting_begin(1_000, false, CONSENT, None).unwrap();
+    let id = ws.meeting_begin(1_000, false, CONSENT, None, None).unwrap();
     assert!(
         !ws.meeting_sound_put(&id, MICROPHONE, 0, &[0.5; 160])
             .unwrap(),
@@ -38,7 +38,9 @@ fn a_discarded_meeting_writes_down_only_that_it_happened() {
 #[test]
 fn kept_sound_erases_itself_the_chosen_days_after_the_meeting_ends() {
     let (_d, mut ws) = fresh();
-    let id = ws.meeting_begin(1_000, true, CONSENT, Some(7)).unwrap();
+    let id = ws
+        .meeting_begin(1_000, true, CONSENT, Some(7), None)
+        .unwrap();
     assert_eq!(
         ws.meeting(&id).unwrap().unwrap().delete_after,
         Some(1_000 + 7 * DAY),
@@ -72,25 +74,82 @@ fn kept_sound_erases_itself_the_chosen_days_after_the_meeting_ends() {
     assert_eq!(m.seconds, 0, "the sound is gone");
 }
 
+/// A transcript given a deadline erases itself, names and all, that many
+/// days after the meeting ends; the sound keeps its own deadline and the
+/// record of the meeting stays.
+#[test]
+fn a_transcript_erases_itself_the_chosen_days_after_the_meeting_ends() {
+    let (_d, mut ws) = fresh();
+    let id = ws
+        .meeting_begin(1_000, true, CONSENT, Some(30), Some(7))
+        .unwrap();
+    assert_eq!(
+        ws.meeting(&id).unwrap().unwrap().transcript_delete_after,
+        Some(1_000 + 7 * DAY),
+        "from the start while recording"
+    );
+    let line = |text: &str| MeetingLine {
+        source: MICROPHONE,
+        speaker: 0,
+        start_ms: 0,
+        end_ms: 500,
+        text: text.into(),
+    };
+    assert!(ws.meeting_lines_put(&id, &[line("bom dia")]).unwrap());
+    assert!(ws.meeting_speaker_name(&id, MICROPHONE, 0, "Eu").unwrap());
+    let end = 1_000 + 3_600_000;
+    assert!(ws.meeting_end(&id, end).unwrap());
+    let m = ws.meeting(&id).unwrap().unwrap();
+    assert_eq!(
+        m.transcript_delete_after,
+        Some(end + 7 * DAY),
+        "from the end"
+    );
+    assert!(m.transcript_kept);
+
+    assert_eq!(ws.meetings_tidy(end + 7 * DAY - 1, None).unwrap(), 0);
+    assert_eq!(ws.meetings_tidy(end + 7 * DAY, None).unwrap(), 1);
+    let m = ws.meeting(&id).unwrap().expect("the record stays");
+    assert!(!m.transcript_kept);
+    assert_eq!(m.lines, 0);
+    let t = ws.meeting_transcript(&id).unwrap();
+    assert!(t.lines.is_empty() && t.speakers.is_empty(), "names go too");
+    assert!(
+        !ws.meeting_lines_put(&id, &[line("tarde demais")]).unwrap(),
+        "nothing more written"
+    );
+    assert_eq!(
+        m.delete_after,
+        Some(end + 30 * DAY),
+        "the sound keeps its own"
+    );
+    assert!(m.kept);
+}
+
 #[test]
 fn bad_starts_are_refused() {
     let (_d, mut ws) = fresh();
-    assert!(ws.meeting_begin(1, false, "not json", None).is_err());
+    assert!(ws.meeting_begin(1, false, "not json", None, None).is_err());
     assert!(
-        ws.meeting_begin(1, false, &format!("\"{}\"", "x".repeat(5000)), None)
+        ws.meeting_begin(1, false, &format!("\"{}\"", "x".repeat(5000)), None, None)
             .is_err(),
         "too big"
     );
-    assert!(ws.meeting_begin(1, false, CONSENT, Some(0)).is_err());
+    assert!(ws.meeting_begin(1, false, CONSENT, Some(0), None).is_err());
     assert!(
-        ws.meeting_begin(1, false, CONSENT, Some(MAX_KEEP_DAYS + 1))
+        ws.meeting_begin(1, false, CONSENT, Some(MAX_KEEP_DAYS + 1), None)
             .is_err()
     );
     assert!(
-        ws.meeting_begin(1, false, CONSENT, Some(MAX_KEEP_DAYS))
+        ws.meeting_begin(1, false, CONSENT, Some(MAX_KEEP_DAYS), None)
             .is_ok()
     );
-    let id = ws.meeting_begin(1, false, CONSENT, Some(1)).unwrap();
+    assert!(ws.meeting_begin(1, false, CONSENT, None, Some(0)).is_err());
+    assert!(
+        ws.meeting_begin(1, false, CONSENT, None, Some(MAX_TRANSCRIPT_DAYS + 1))
+            .is_err()
+    );
+    let id = ws.meeting_begin(1, false, CONSENT, Some(1), None).unwrap();
     assert!(
         ws.meeting_sound_put(&id, 2, 0, &[0.0]).is_err(),
         "no third source"
@@ -104,7 +163,9 @@ fn bad_starts_are_refused() {
 #[test]
 fn the_wav_has_one_channel_per_source_and_pads_the_shorter() {
     let (_d, mut ws) = fresh();
-    let id = ws.meeting_begin(1_000, true, CONSENT, Some(1)).unwrap();
+    let id = ws
+        .meeting_begin(1_000, true, CONSENT, Some(1), None)
+        .unwrap();
     // Mic: 3 samples in two pieces; system: 1 sample.
     assert!(
         ws.meeting_sound_put(&id, MICROPHONE, 0, &[0.5, -0.5])
@@ -131,7 +192,9 @@ fn the_wav_has_one_channel_per_source_and_pads_the_shorter() {
 #[test]
 fn a_microphone_only_wav_is_one_channel_across_many_blocks() {
     let (_d, mut ws) = fresh();
-    let id = ws.meeting_begin(1_000, false, CONSENT, Some(1)).unwrap();
+    let id = ws
+        .meeting_begin(1_000, false, CONSENT, Some(1), None)
+        .unwrap();
     // 10,000 samples in pieces of 3,000: more than one block of the writer.
     let all: Vec<f32> = (0..10_000).map(|i| (i % 200) as f32 / 1000.0).collect();
     for (seq, piece) in all.chunks(3_000).enumerate() {
@@ -155,7 +218,9 @@ fn a_microphone_only_wav_is_one_channel_across_many_blocks() {
 #[test]
 fn a_deleted_meeting_is_gone_with_its_sound() {
     let (_d, mut ws) = fresh();
-    let id = ws.meeting_begin(1_000, false, CONSENT, Some(1)).unwrap();
+    let id = ws
+        .meeting_begin(1_000, false, CONSENT, Some(1), None)
+        .unwrap();
     assert!(ws.meeting_sound_put(&id, MICROPHONE, 0, &[0.1]).unwrap());
     assert!(ws.meeting_delete(&id).unwrap());
     assert!(ws.meeting(&id).unwrap().is_none());
@@ -171,7 +236,9 @@ fn the_window_reads_a_meeting_by_these_names() {
     // The window's `Meeting` type (apps/desktop/src/lib/types.ts) uses
     // exactly these names; a change on either side breaks the list.
     let (_d, mut ws) = fresh();
-    let id = ws.meeting_begin(1_000, true, CONSENT, Some(1)).unwrap();
+    let id = ws
+        .meeting_begin(1_000, true, CONSENT, Some(1), None)
+        .unwrap();
     let m = ws.meeting(&id).unwrap().expect("the meeting");
     let json = serde_json::to_value(&m).unwrap();
     let mut names: Vec<&str> = json
@@ -194,7 +261,9 @@ fn the_window_reads_a_meeting_by_these_names() {
             "seconds",
             "startedAt",
             "systemSound",
-            "transcriptIncomplete"
+            "transcriptDeleteAfter",
+            "transcriptIncomplete",
+            "transcriptKept"
         ]
     );
 }
@@ -213,7 +282,7 @@ fn line(source: u8, start_ms: u64, text: &str) -> MeetingLine {
 #[test]
 fn the_transcript_stays_when_the_sound_is_discarded_and_goes_with_the_meeting() {
     let (_d, mut ws) = fresh();
-    let id = ws.meeting_begin(1_000, true, CONSENT, None).unwrap();
+    let id = ws.meeting_begin(1_000, true, CONSENT, None, None).unwrap();
     assert!(
         ws.meeting_lines_put(
             &id,
@@ -285,7 +354,7 @@ fn the_transcript_stays_when_the_sound_is_discarded_and_goes_with_the_meeting() 
 #[test]
 fn bad_lines_and_names_are_refused_and_long_lines_cut_on_a_character() {
     let (_d, mut ws) = fresh();
-    let id = ws.meeting_begin(1_000, false, CONSENT, None).unwrap();
+    let id = ws.meeting_begin(1_000, false, CONSENT, None, None).unwrap();
     assert!(ws.meeting_lines_put(&id, &[line(2, 0, "quem?")]).is_err());
     let mut backwards = line(MICROPHONE, 20, "ao contrário");
     backwards.end_ms = 10;
@@ -331,7 +400,7 @@ fn bad_lines_and_names_are_refused_and_long_lines_cut_on_a_character() {
 #[test]
 fn a_transcript_that_lost_lines_says_so_in_the_list() {
     let (_d, mut ws) = fresh();
-    let id = ws.meeting_begin(1_000, false, CONSENT, None).unwrap();
+    let id = ws.meeting_begin(1_000, false, CONSENT, None, None).unwrap();
     assert!(!ws.meeting(&id).unwrap().unwrap().transcript_incomplete);
     assert!(ws.meeting_transcript_incomplete(&id).unwrap());
     assert!(ws.meeting(&id).unwrap().unwrap().transcript_incomplete);
@@ -344,11 +413,11 @@ fn a_transcript_cut_short_by_the_app_stopping_says_so_when_closed() {
     let (_d, mut ws) = fresh();
     // Being transcribed when the app stopped: pieces heard were never
     // written.
-    let cut = ws.meeting_begin(1_000, false, CONSENT, None).unwrap();
+    let cut = ws.meeting_begin(1_000, false, CONSENT, None, None).unwrap();
     assert!(ws.meeting_transcript_begin(&cut).unwrap());
     // Not transcribed, and transcribed but stopped by the person.
-    let silent = ws.meeting_begin(2_000, false, CONSENT, None).unwrap();
-    let ended = ws.meeting_begin(3_000, false, CONSENT, None).unwrap();
+    let silent = ws.meeting_begin(2_000, false, CONSENT, None, None).unwrap();
+    let ended = ws.meeting_begin(3_000, false, CONSENT, None, None).unwrap();
     assert!(ws.meeting_transcript_begin(&ended).unwrap());
     assert!(ws.meeting_end(&ended, 4_000).unwrap());
     ws.meetings_tidy(10_000, None).unwrap();
@@ -371,7 +440,7 @@ fn the_line_shown_is_the_line_kept() {
     let fitted = fit_line(&long);
     assert!(fitted.len() <= MAX_LINE_BYTES && fitted.chars().all(|c| c == 'é'));
     let (_d, mut ws) = fresh();
-    let id = ws.meeting_begin(1_000, false, CONSENT, None).unwrap();
+    let id = ws.meeting_begin(1_000, false, CONSENT, None, None).unwrap();
     assert!(
         ws.meeting_lines_put(&id, &[line(MICROPHONE, 0, &long)])
             .unwrap()

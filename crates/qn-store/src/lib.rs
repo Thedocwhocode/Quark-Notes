@@ -303,6 +303,13 @@ pub struct MeetingRow {
     /// When the kept sound goes by itself (ms); stays after it went, as
     /// the record of when.
     pub delete_after: Option<i64>,
+    /// When the transcript and the speakers' names go by themselves (ms);
+    /// none keeps them until the meeting is deleted. Stays after they went,
+    /// as the record of when.
+    pub text_delete_after: Option<i64>,
+    /// The transcript is still here: false once its time ran out and its
+    /// key was erased.
+    pub text_kept: bool,
     /// Samples kept so far, per source (microphone, system).
     pub kept: [u64; 2],
     /// Lines of transcript written so far (deliverable 6).
@@ -3347,8 +3354,8 @@ impl Store {
         self.conn.execute(
             "INSERT INTO meetings
              (id, started_at, ended_at, rate, sources, consent, keep, delete_after,
-              sound_key, text_key)
-             VALUES (?1, ?2, NULL, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+              sound_key, text_key, text_delete_after)
+             VALUES (?1, ?2, NULL, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 m.id,
                 m.started_at,
@@ -3359,9 +3366,28 @@ impl Store {
                 m.delete_after,
                 sound_key.as_ref().map_or(&[][..], |k| &k.expose()[..]),
                 &text_key.expose()[..],
+                m.text_delete_after,
             ],
         )?;
         Ok(())
+    }
+
+    /// The key to write meeting `id`'s transcript with; none when the
+    /// meeting is gone or its transcript's time ran out, which takes
+    /// nothing more.
+    fn text_key_to_write(&self, id: &str) -> Result<Option<PartKey>> {
+        Ok(self
+            .meeting_key(id, MeetingPart::Text)?
+            .filter(|k| matches!(k, PartKey::Live(_))))
+    }
+
+    /// The key to read meeting `id`'s transcript with; none when the
+    /// meeting is gone or its transcript's time ran out, which leaves
+    /// nothing to read.
+    fn text_key_to_read(&self, id: &str) -> Result<Option<PartKey>> {
+        Ok(self
+            .meeting_key(id, MeetingPart::Text)?
+            .filter(|k| !matches!(k, PartKey::Erased)))
     }
 
     /// The key of `part` of meeting `id`; none when the meeting is gone.
@@ -3404,21 +3430,25 @@ impl Store {
     }
 
     /// Marks the meeting stopped at `ended_at`, with its sound kept until
-    /// `delete_after` (ignored when the sound is not kept). Returns false
-    /// when the meeting is gone.
+    /// `delete_after` (ignored when the sound is not kept) and its
+    /// transcript until `text_delete_after` (ignored once it went). Returns
+    /// false when the meeting is gone.
     pub fn meeting_end(
         &mut self,
         id: &str,
         ended_at: i64,
         delete_after: Option<i64>,
+        text_delete_after: Option<i64>,
     ) -> Result<bool> {
         // Its transcript, if any, is settled with the end: whatever it
         // lost was marked before this.
         let n = self.conn.execute(
             "UPDATE meetings SET ended_at = ?2, transcript_pending = 0,
-                 delete_after = CASE WHEN keep = 1 THEN ?3 ELSE delete_after END
+                 delete_after = CASE WHEN keep = 1 THEN ?3 ELSE delete_after END,
+                 text_delete_after = CASE WHEN length(text_key) > 0
+                     THEN ?4 ELSE text_delete_after END
              WHERE id = ?1",
-            params![id, ended_at, delete_after],
+            params![id, ended_at, delete_after, text_delete_after],
         )?;
         Ok(n == 1)
     }
@@ -3443,7 +3473,8 @@ impl Store {
                     (SELECT COALESCE(SUM(samples), 0) FROM meeting_sound
                      WHERE meeting_id = m.id AND source = 1),
                     (SELECT COUNT(*) FROM meeting_lines WHERE meeting_id = m.id),
-                    m.transcript_missing
+                    m.transcript_missing, m.text_delete_after,
+                    m.text_key IS NULL OR length(m.text_key) > 0
              FROM meetings m WHERE {filter} ORDER BY m.started_at DESC, m.id"
         ))?;
         let rows = st.query_map(p, |r| {
@@ -3459,6 +3490,8 @@ impl Store {
                 kept: [r.get::<_, i64>(8)? as u64, r.get::<_, i64>(9)? as u64],
                 lines: r.get::<_, i64>(10)? as u64,
                 transcript_missing: r.get(11)?,
+                text_delete_after: r.get(12)?,
+                text_kept: r.get(13)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -3491,11 +3524,11 @@ impl Store {
     }
 
     /// Adds `lines` to meeting `id`'s transcript, all or none. Returns
-    /// false, writing nothing, when the meeting is gone: lines heard after
-    /// the person deleted it are dropped.
+    /// false, writing nothing, when the meeting is gone or its transcript's
+    /// time ran out: lines heard after the person deleted it are dropped.
     pub fn meeting_lines_put(&mut self, id: &str, lines: &[MeetingLineRow]) -> Result<bool> {
         self.transaction(|db| {
-            let Some(key) = db.meeting_key(id, MeetingPart::Text)? else {
+            let Some(key) = db.text_key_to_write(id)? else {
                 return Ok(false);
             };
             // Numbered after the meeting's last line, inside the same
@@ -3550,7 +3583,7 @@ impl Store {
     /// Meeting `id`'s transcript in the order it was said: by time, the
     /// microphone first when two lines start together.
     pub fn meeting_lines(&self, id: &str) -> Result<Vec<MeetingLineRow>> {
-        let Some(key) = self.meeting_key(id, MeetingPart::Text)? else {
+        let Some(key) = self.text_key_to_read(id)? else {
             return Ok(Vec::new());
         };
         let mut st = self.conn.prepare(
@@ -3575,7 +3608,7 @@ impl Store {
 
     /// Names `speaker` of `source` in meeting `id` (0 for the source as a
     /// whole); none, or an empty name, takes the name away. Returns false
-    /// when the meeting is gone.
+    /// when the meeting is gone or its transcript's time ran out.
     pub fn meeting_speaker_set(
         &mut self,
         id: &str,
@@ -3584,7 +3617,7 @@ impl Store {
         name: Option<&str>,
     ) -> Result<bool> {
         self.transaction(|db| {
-            let Some(key) = db.meeting_key(id, MeetingPart::Text)? else {
+            let Some(key) = db.text_key_to_write(id)? else {
                 return Ok(false);
             };
             match name.filter(|n| !n.is_empty()) {
@@ -3613,7 +3646,7 @@ impl Store {
     /// and speaker. Each name is in a row that wipes it from the moment it
     /// is read.
     pub fn meeting_speakers(&self, id: &str) -> Result<Vec<MeetingSpeakerRow>> {
-        let Some(key) = self.meeting_key(id, MeetingPart::Text)? else {
+        let Some(key) = self.text_key_to_read(id)? else {
             return Ok(Vec::new());
         };
         let mut st = self.conn.prepare(
@@ -3669,17 +3702,24 @@ impl Store {
 
     /// Housekeeping, run every minute while the vault is open and around
     /// each recording: closes the meetings left open by an app that stopped
-    /// mid-recording, other than `recording`, at the end of their kept sound
-    /// (their deadline moved to count from there), then erases the kept
-    /// sound whose time ran out by `now` (the meeting stays, as the record
-    /// that it happened and who agreed). The meeting being recorded is left
-    /// alone. Returns how many meetings lost their sound.
+    /// mid-recording, other than `recording`, at the end of what they kept,
+    /// the sound or the last line written, whichever goes later (their
+    /// deadlines moved to count from there), then erases the kept
+    /// sound and the transcripts whose time ran out by `now` (the meeting
+    /// stays, as the record that it happened and who agreed). The meeting
+    /// being recorded is left alone. Returns how many parts went: a meeting
+    /// that lost both its sound and its transcript counts twice.
     pub fn meetings_tidy(&mut self, now: i64, recording: Option<&str>) -> Result<u64> {
-        // How long a meeting's kept sound lasts, in milliseconds: its
-        // longest source.
-        const LENGTH_MS: &str = "COALESCE(
-            (SELECT MAX(s) FROM (SELECT SUM(samples) * 1000 / meetings.rate AS s
-             FROM meeting_sound WHERE meeting_id = meetings.id GROUP BY source)), 0)";
+        // How long a meeting left open is known to have lasted, in
+        // milliseconds: its longest source of kept sound or, when the sound
+        // was not kept (or lost pieces), the end of its last written line.
+        // Without the lines, a transcript whose sound was discarded would
+        // count its days from the start and could go before its time.
+        const LENGTH_MS: &str = "MAX(
+            COALESCE((SELECT MAX(s) FROM (SELECT SUM(samples) * 1000 / meetings.rate AS s
+                FROM meeting_sound WHERE meeting_id = meetings.id GROUP BY source)), 0),
+            COALESCE((SELECT MAX(end_ms) FROM meeting_lines
+                WHERE meeting_id = meetings.id), 0))";
         let lost = self.transaction(|db| {
             // Closed first, at the end of the sound it kept, with the
             // deadline moved to count from that end as a stop would have:
@@ -3692,6 +3732,7 @@ impl Store {
                     "UPDATE meetings SET ended_at = started_at + {LENGTH_MS},
                          delete_after = CASE WHEN keep = 1
                              THEN delete_after + {LENGTH_MS} ELSE delete_after END,
+                         text_delete_after = text_delete_after + {LENGTH_MS},
                          transcript_missing = MAX(transcript_missing, transcript_pending),
                          transcript_pending = 0
                      WHERE ended_at IS NULL AND id IS NOT ?1"
@@ -3713,7 +3754,24 @@ impl Store {
                  WHERE keep = 1 AND delete_after <= ?1 AND id IS NOT ?2",
                 params![now, recording],
             )?;
-            Ok(lost as u64)
+            // The transcript and the names given to its speakers go the
+            // same way when their own time ran out, key and all.
+            const TEXT_DUE: &str = "length(text_key) > 0 AND text_delete_after <= ?1
+                 AND id IS NOT ?2";
+            for table in ["meeting_lines", "meeting_speakers"] {
+                db.conn.execute(
+                    &format!(
+                        "DELETE FROM {table} WHERE meeting_id IN
+                             (SELECT id FROM meetings WHERE {TEXT_DUE})"
+                    ),
+                    params![now, recording],
+                )?;
+            }
+            let lost_text = db.conn.execute(
+                &format!("UPDATE meetings SET text_key = X'' WHERE {TEXT_DUE}"),
+                params![now, recording],
+            )?;
+            Ok((lost + lost_text) as u64)
         })?;
         // A cut a reader held up before is tried again here, every round.
         if lost > 0 || self.wal_owed {
@@ -4088,6 +4146,8 @@ mod tests {
             kept: [0, 0],
             lines: 0,
             transcript_missing: false,
+            text_delete_after: None,
+            text_kept: true,
         })
         .unwrap();
         assert!(s.meeting_sound_put(id, 0, 0, b"SOMSOMSOMSOM").unwrap());
@@ -4187,8 +4247,10 @@ mod tests {
         kept_meeting(&mut s, "m1");
         let key = raw(&s, "SELECT sound_key FROM meetings WHERE id = ?1", "m1");
         assert_eq!(key.len(), 32);
-        assert_eq!(s.meetings_tidy(4_999, None).unwrap(), 0, "not yet");
-        assert_eq!(s.meetings_tidy(5_000, None).unwrap(), 1);
+        // Left open, it ends at its last line (20 ms in, later than its few
+        // samples of sound), and its day moves by as much.
+        assert_eq!(s.meetings_tidy(5_019, None).unwrap(), 0, "not yet");
+        assert_eq!(s.meetings_tidy(5_020, None).unwrap(), 1);
         assert!(
             raw(&s, "SELECT sound_key FROM meetings WHERE id = ?1", "m1").is_empty(),
             "the key is gone"
@@ -4292,6 +4354,121 @@ mod tests {
         assert_eq!(s.meetings_tidy(0, None).unwrap(), 0, "nothing new to erase");
         assert!(!s.wal_owed);
         assert_eq!(std::fs::metadata(&wal).unwrap().len(), 0, "the log is cut");
+    }
+
+    /// A transcript with a deadline goes by itself when its time runs out,
+    /// its lines, names and key with it, while the sound keeps its own
+    /// deadline; the deadline of a meeting left open moves to count from
+    /// the end of the sound it kept, as the sound's does.
+    #[test]
+    fn the_transcript_goes_with_its_key_when_its_time_runs_out() {
+        let mut s = Store::open_in_memory(&Key32::random().unwrap()).unwrap();
+        kept_meeting(&mut s, "m1");
+        assert!(
+            s.meeting_end("m1", 2_000, Some(50_000), Some(8_000))
+                .unwrap()
+        );
+        assert_eq!(s.meetings_tidy(7_999, None).unwrap(), 0, "not yet");
+        assert_eq!(s.meeting_lines("m1").unwrap().len(), 1);
+        assert_eq!(s.meetings_tidy(8_000, None).unwrap(), 1);
+        assert!(
+            raw(&s, "SELECT text_key FROM meetings WHERE id = ?1", "m1").is_empty(),
+            "the key is gone"
+        );
+        assert!(s.meeting_lines("m1").unwrap().is_empty());
+        assert!(s.meeting_speakers("m1").unwrap().is_empty());
+        let rows: i64 = s
+            .conn
+            .query_row(
+                "SELECT (SELECT count(*) FROM meeting_lines) + (SELECT count(*) FROM meeting_speakers)",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(rows, 0, "no sealed row left behind");
+        let m = s.meeting("m1").unwrap().unwrap();
+        assert!(!m.text_kept);
+        assert_eq!(
+            m.text_delete_after,
+            Some(8_000),
+            "kept as the record of when"
+        );
+        assert_eq!(m.lines, 0);
+        let late = MeetingLineRow {
+            source: 0,
+            speaker: 0,
+            start_ms: 30,
+            end_ms: 40,
+            text: "tarde".into(),
+        };
+        assert!(
+            !s.meeting_lines_put("m1", &[late]).unwrap(),
+            "nothing more written"
+        );
+        assert!(!s.meeting_speaker_set("m1", 1, 0, Some("Bia")).unwrap());
+        assert!(
+            s.meeting_end("m1", 2_000, Some(50_000), Some(90_000))
+                .unwrap()
+                && s.meeting("m1").unwrap().unwrap().text_delete_after == Some(8_000),
+            "an erased transcript keeps the date it went"
+        );
+        assert!(
+            s.meeting_sound_next("m1", 0, 0).unwrap().is_some(),
+            "the sound keeps its own deadline"
+        );
+        assert_eq!(s.meetings_tidy(50_000, None).unwrap(), 1);
+        assert!(s.meeting_sound_next("m1", 0, 0).unwrap().is_none());
+
+        // Left open: the deadline counts from the end of the sound kept,
+        // here a second of it.
+        kept_meeting(&mut s, "m2");
+        assert!(s.meeting_sound_put("m2", 0, 1, &[0u8; 32_000]).unwrap());
+        s.conn
+            .execute(
+                "UPDATE meetings SET text_delete_after = 3000 WHERE id = 'm2'",
+                [],
+            )
+            .unwrap();
+        assert_eq!(s.meetings_tidy(3_500, Some("other")).unwrap(), 0);
+        let m = s.meeting("m2").unwrap().unwrap();
+        assert_eq!(
+            m.text_delete_after,
+            Some(4_000),
+            "moved by the second of sound"
+        );
+        assert!(m.text_kept);
+
+        // Left open with its sound discarded: the deadline counts from the
+        // end of the last line written, not from the start.
+        s.meeting_begin(&MeetingRow {
+            id: "m3".into(),
+            started_at: 1_000,
+            ended_at: None,
+            rate: 16_000,
+            sources: 0b01,
+            consent: "{}".into(),
+            keep: false,
+            delete_after: None,
+            kept: [0, 0],
+            lines: 0,
+            transcript_missing: false,
+            text_delete_after: Some(3_000),
+            text_kept: true,
+        })
+        .unwrap();
+        let said = MeetingLineRow {
+            source: 0,
+            speaker: 0,
+            start_ms: 2_000,
+            end_ms: 2_500,
+            text: "fim".into(),
+        };
+        assert!(s.meeting_lines_put("m3", &[said]).unwrap());
+        assert_eq!(s.meetings_tidy(3_500, Some("other")).unwrap(), 0);
+        let m = s.meeting("m3").unwrap().unwrap();
+        assert_eq!(m.ended_at, Some(3_500), "ends at its last line");
+        assert_eq!(m.text_delete_after, Some(5_500));
+        assert!(m.text_kept && m.lines == 1, "kept until its own day");
     }
 
     /// A meeting written before migration 27 is sealed when the vault

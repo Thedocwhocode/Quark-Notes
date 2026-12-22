@@ -32,7 +32,7 @@ fn both(days: Option<u32>) -> MeetingStart {
         system_sound: true,
         system_confirmed: true,
         keep_days: days,
-        transcribe: false,
+        ..MeetingStart::default()
     }
 }
 
@@ -518,6 +518,44 @@ fn the_speakers_names_are_the_persons_to_give_and_to_take_away() {
     assert!(
         b.meeting_transcript(&m.id).is_err(),
         "gone with the meeting"
+    );
+}
+
+/// The deadline chosen for a transcript counts from the end of the
+/// meeting and is written in the consent record; without a transcript
+/// there is nothing to give a deadline to.
+#[test]
+fn a_transcript_deadline_is_kept_only_with_a_transcript() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = ready(tmp.path());
+    b.use_transcriber(Arc::new(CountingTranscriber));
+    assert_eq!(b.meeting_status().max_transcript_days, 365);
+    b.meeting_start(&MeetingStart {
+        transcribe: true,
+        transcript_days: Some(3),
+        ..mic_only(None)
+    })
+    .unwrap();
+    let m = b.meeting_stop().unwrap().expect("the meeting");
+    let end = m.ended_at.expect("stopped");
+    assert_eq!(m.transcript_delete_after, Some(end + 3 * 86_400_000));
+    assert!(m.transcript_kept);
+    assert!(m.consent.contains(r#""transcriptDays":3"#), "{}", m.consent);
+
+    b.meeting_start(&MeetingStart {
+        transcript_days: Some(3),
+        ..mic_only(None)
+    })
+    .unwrap();
+    let m = b.meeting_stop().unwrap().expect("the meeting");
+    assert_eq!(
+        m.transcript_delete_after, None,
+        "no transcript, no deadline"
+    );
+    assert!(
+        m.consent.contains(r#""transcriptDays":null"#),
+        "{}",
+        m.consent
     );
 }
 
