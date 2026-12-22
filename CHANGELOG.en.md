@@ -13,7 +13,7 @@ Back to the [README](README.en.md).
 
 ### v0.10.29: each meeting with keys of its own
 
-- **Each meeting with keys of its own.** A meeting's kept sound, its transcript and the names given to its speakers are sealed with keys of that meeting alone, one for the sound and one for the text, on top of the vault's own encryption. Deleting the meeting, or its sound when its time runs out, destroys the key with it: whatever an old copy left on the disk (a deleted page, the database's write log) can no longer be read, not even with the vault password.
+- **Each meeting with keys of its own.** A meeting's kept sound, its transcript and the names given to its speakers are sealed with keys of that meeting alone, one for the sound and one for the text, on top of the vault's own encryption. Deleting the meeting, or its sound when its time runs out, destroys the key with it, and the database's write log is emptied right after (if another read holds it at that moment, the app tries again every minute). Whatever an old copy left on the disk, such as a deleted page, can no longer be read, not even with the vault password.
 - **Meetings recorded before are sealed by themselves.** When this version opens the vault, the meetings already kept get their keys, once.
 
 Unchanged: a copy of the vault made before the deletion (a backup) still has the key, and an SSD may keep old blocks the app cannot reach; there the key stays sealed by the vault password. An app older than this version will not open the vault after this one has, and says it was opened by a newer version.

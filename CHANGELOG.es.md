@@ -13,7 +13,7 @@ Volver al [README](README.es.md).
 
 ### v0.10.29: cada reunión con claves propias
 
-- **Cada reunión con claves propias.** El sonido guardado de una reunión, su transcripción y los nombres dados a quienes hablaron quedan cifrados con claves solo de esa reunión, una para el sonido y otra para el texto, además del cifrado de la bóveda. Eliminar la reunión, o su sonido cuando vence el plazo, destruye la clave con ella: lo que quede en el disco de una versión antigua (una página borrada, el registro de escritura de la base) ya no se puede leer, ni con la contraseña de la bóveda.
+- **Cada reunión con claves propias.** El sonido guardado de una reunión, su transcripción y los nombres dados a quienes hablaron quedan cifrados con claves solo de esa reunión, una para el sonido y otra para el texto, además del cifrado de la bóveda. Eliminar la reunión, o su sonido cuando vence el plazo, destruye la clave con ella, y el registro de escritura de la base se vacía enseguida (si otra lectura lo retiene en ese momento, la app lo intenta de nuevo cada minuto). Lo que quede en el disco de una versión antigua, como una página borrada, ya no se puede leer, ni con la contraseña de la bóveda.
 - **Las reuniones grabadas antes se sellan solas.** Al abrir la bóveda con esta versión, las reuniones ya guardadas reciben sus claves, una sola vez.
 
 Queda igual: una copia de la bóveda hecha antes de la eliminación (una copia de seguridad) aún tiene la clave, y un disco SSD puede guardar bloques antiguos que la app no alcanza; allí la clave sigue cifrada por la contraseña de la bóveda. Una app anterior a esta versión no abre la bóveda después de que esta la abrió, y avisa que la abrió una versión más nueva.

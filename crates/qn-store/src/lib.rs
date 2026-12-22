@@ -434,12 +434,13 @@ impl PartKey {
         }
     }
 
-    /// The key as its column keeps it: NULL, 32 bytes or empty.
-    fn stored(&self) -> rusqlite::types::Value {
+    /// The key as its column keeps it: NULL, 32 bytes or empty. Borrowed,
+    /// so no copy of the key is left behind in memory unwiped.
+    fn column(&self) -> Option<&[u8]> {
         match self {
-            Self::Plain => rusqlite::types::Value::Null,
-            Self::Live(key) => rusqlite::types::Value::Blob(key.expose().to_vec()),
-            Self::Erased => rusqlite::types::Value::Blob(Vec::new()),
+            Self::Plain => None,
+            Self::Live(key) => Some(&key.expose()[..]),
+            Self::Erased => Some(&[]),
         }
     }
 
@@ -473,10 +474,11 @@ fn sound_aad(id: &str, source: u8, seq: u32) -> Vec<u8> {
     format!("qn-meeting-sound/v1\0{id}\0{source}\0{seq}").into_bytes()
 }
 
-/// What a transcript line is bound to: its meeting, who said it and when.
-fn line_aad(id: &str, l: &MeetingLineRow) -> Vec<u8> {
+/// What a transcript line is bound to: its meeting, its number `n` in it,
+/// who said it and when.
+fn line_aad(id: &str, n: i64, l: &MeetingLineRow) -> Vec<u8> {
     format!(
-        "qn-meeting-line/v1\0{id}\0{}\0{}\0{}\0{}",
+        "qn-meeting-line/v1\0{id}\0{n}\0{}\0{}\0{}\0{}",
         l.source, l.speaker, l.start_ms, l.end_ms
     )
     .into_bytes()
@@ -683,6 +685,9 @@ fn probe(memory_security: bool) -> Result<()> {
 
 pub struct Store {
     conn: Connection,
+    /// A deletion left pages in the write-ahead log that a reader kept
+    /// from being cut: the clean-up tries again on its next round.
+    wal_owed: bool,
 }
 
 impl Store {
@@ -756,8 +761,14 @@ impl Store {
         // 16 MiB vault; 256 KiB slowed the note list down.
         conn.pragma_update(None, "cache_size", -i64::from(cache_kib))?;
         schema::migrate(&conn)?;
-        let mut store = Self { conn };
+        let mut store = Self {
+            conn,
+            wal_owed: false,
+        };
         store.seal_plain_meetings()?;
+        // The log an app that stopped short left behind, and the plain
+        // pages the sealing just replaced, are emptied as the vault opens.
+        store.forget_old_pages();
         Ok(store)
     }
 
@@ -3212,13 +3223,13 @@ impl Store {
     /// gets an erased sound key. Run when the vault opens; one already
     /// sealed is left alone, so it runs once.
     fn seal_plain_meetings(&mut self) -> Result<()> {
-        let plain = self.ids(
-            "SELECT id FROM meetings WHERE sound_key IS NULL OR text_key IS NULL ORDER BY id",
-        )?;
-        if plain.is_empty() {
-            return Ok(());
-        }
+        // Read inside the transaction, which takes the write lock first:
+        // another copy of the app sealing the same vault at once either
+        // waits or finds nothing left, and nothing is sealed twice.
         self.transaction(|db| {
+            let plain = db.ids(
+                "SELECT id FROM meetings WHERE sound_key IS NULL OR text_key IS NULL ORDER BY id",
+            )?;
             for id in &plain {
                 db.seal_plain_meeting(id)?;
             }
@@ -3269,9 +3280,10 @@ impl Store {
                 params![id, source, seq, sealed],
             )?;
         }
+        // Numbered in the order the meeting reads them.
         let mut st = self.conn.prepare(
             "SELECT rowid, source, speaker, start_ms, end_ms, text FROM meeting_lines
-             WHERE meeting_id = ?1",
+             WHERE meeting_id = ?1 ORDER BY start_ms, source, rowid",
         )?;
         let lines: Vec<(i64, MeetingLineRow)> = st
             .query_map([id], |r| {
@@ -3287,12 +3299,13 @@ impl Store {
                 ))
             })?
             .collect::<rusqlite::Result<_>>()?;
-        for (rowid, line) in &lines {
+        for (n, (rowid, line)) in (1..).zip(&lines) {
             self.conn.execute(
-                "UPDATE meeting_lines SET text = ?2 WHERE rowid = ?1",
+                "UPDATE meeting_lines SET text = ?2, n = ?3 WHERE rowid = ?1",
                 params![
                     rowid,
-                    text.seal_value(&line_aad(id, line), line.text.as_bytes())?
+                    text.seal_value(&line_aad(id, n, line), line.text.as_bytes())?,
+                    n
                 ],
             )?;
         }
@@ -3318,7 +3331,7 @@ impl Store {
         }
         self.conn.execute(
             "UPDATE meetings SET sound_key = ?2, text_key = ?3 WHERE id = ?1",
-            params![id, sound.stored(), text.stored()],
+            params![id, sound.column(), text.column()],
         )?;
         Ok(())
     }
@@ -3485,19 +3498,28 @@ impl Store {
             let Some(key) = db.meeting_key(id, MeetingPart::Text)? else {
                 return Ok(false);
             };
+            // Numbered after the meeting's last line, inside the same
+            // transaction, so no two lines share a number.
+            let mut n: i64 = db.conn.query_row(
+                "SELECT COALESCE(MAX(n), 0) FROM meeting_lines WHERE meeting_id = ?1",
+                [id],
+                |r| r.get(0),
+            )?;
             let mut st = db.conn.prepare_cached(
-                "INSERT INTO meeting_lines (meeting_id, source, speaker, start_ms, end_ms, text)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO meeting_lines (meeting_id, source, speaker, start_ms, end_ms, text, n)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             )?;
             for l in lines {
-                let text = key.seal_value(&line_aad(id, l), l.text.as_bytes())?;
+                n += 1;
+                let text = key.seal_value(&line_aad(id, n, l), l.text.as_bytes())?;
                 st.execute(params![
                     id,
                     l.source,
                     l.speaker,
                     l.start_ms as i64,
                     l.end_ms as i64,
-                    text
+                    text,
+                    n
                 ])?;
             }
             Ok(true)
@@ -3532,8 +3554,8 @@ impl Store {
             return Ok(Vec::new());
         };
         let mut st = self.conn.prepare(
-            "SELECT source, speaker, start_ms, end_ms, text FROM meeting_lines
-             WHERE meeting_id = ?1 ORDER BY start_ms, source, rowid",
+            "SELECT source, speaker, start_ms, end_ms, text, n FROM meeting_lines
+             WHERE meeting_id = ?1 ORDER BY start_ms, source, n",
         )?;
         let mut rows = st.query([id])?;
         let mut out = Vec::new();
@@ -3545,7 +3567,7 @@ impl Store {
                 end_ms: r.get::<_, i64>(3)? as u64,
                 text: String::new(),
             };
-            line.text = key.open_text(&line_aad(id, &line), r.get_ref(4)?)?;
+            line.text = key.open_text(&line_aad(id, r.get(5)?, &line), r.get_ref(4)?)?;
             out.push(line);
         }
         Ok(out)
@@ -3621,7 +3643,7 @@ impl Store {
             .conn
             .execute("DELETE FROM meetings WHERE id = ?1", [id])?
             == 1;
-        if gone {
+        if gone || self.wal_owed {
             self.forget_old_pages();
         }
         Ok(gone)
@@ -3629,13 +3651,20 @@ impl Store {
 
     /// Empties the write-ahead log into the database and cuts it to
     /// nothing, so the pages a deletion replaced (a meeting's keys, for
-    /// one) are not left in it. Best effort: a reader holding the log open
-    /// only delays it to the next deletion, and the copies in the log are
-    /// sealed with the vault's key anyway.
-    fn forget_old_pages(&self) {
-        let _ = self
+    /// one) are not left in it. A reader holding the log open makes SQLite
+    /// answer "busy" instead of failing: the cut is then owed
+    /// (`wal_owed`) and [`Store::meetings_tidy`] tries again on each round
+    /// until it is done. Meanwhile the copies in the log are still sealed
+    /// with the vault's key.
+    fn forget_old_pages(&mut self) {
+        // The answer is one row: busy (1 when cut short), pages in the log,
+        // pages moved into the database.
+        let busy = self
             .conn
-            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+                r.get::<_, i64>(0)
+            });
+        self.wal_owed = !matches!(busy, Ok(0));
     }
 
     /// Housekeeping, run every minute while the vault is open and around
@@ -3651,7 +3680,7 @@ impl Store {
         const LENGTH_MS: &str = "COALESCE(
             (SELECT MAX(s) FROM (SELECT SUM(samples) * 1000 / meetings.rate AS s
              FROM meeting_sound WHERE meeting_id = meetings.id GROUP BY source)), 0)";
-        self.transaction(|db| {
+        let lost = self.transaction(|db| {
             // Closed first, at the end of the sound it kept, with the
             // deadline moved to count from that end as a stop would have:
             // the days promised are counted from the end of the meeting,
@@ -3685,12 +3714,12 @@ impl Store {
                 params![now, recording],
             )?;
             Ok(lost as u64)
-        })
-        .inspect(|lost| {
-            if *lost > 0 {
-                self.forget_old_pages();
-            }
-        })
+        })?;
+        // A cut a reader held up before is tried again here, every round.
+        if lost > 0 || self.wal_owed {
+            self.forget_old_pages();
+        }
+        Ok(lost)
     }
 
     // -------------------------------------------------------------- key/value
@@ -4081,14 +4110,17 @@ mod tests {
         );
     }
 
-    /// One column of one row, as its bytes.
-    fn raw(s: &Store, sql: &str, id: &str) -> Vec<u8> {
-        s.conn
-            .query_row(sql, [id], |r| match r.get_ref(0)? {
-                rusqlite::types::ValueRef::Text(t) => Ok(t.to_vec()),
-                v => Ok(v.as_blob()?.to_vec()),
-            })
-            .unwrap()
+    /// One column of one row, as its bytes, in a buffer wiped when
+    /// dropped (the column may be a key).
+    fn raw(s: &Store, sql: &str, id: &str) -> zeroize::Zeroizing<Vec<u8>> {
+        zeroize::Zeroizing::new(
+            s.conn
+                .query_row(sql, [id], |r| match r.get_ref(0)? {
+                    rusqlite::types::ValueRef::Text(t) => Ok(t.to_vec()),
+                    v => Ok(v.as_blob()?.to_vec()),
+                })
+                .unwrap(),
+        )
     }
 
     /// Whether `needle` appears anywhere in `hay`.
@@ -4180,6 +4212,86 @@ mod tests {
             )
             .unwrap();
         assert_eq!(left, 0);
+    }
+
+    /// Each line is sealed to its own number in the meeting: two lines said
+    /// at the same moment by the same voice cannot trade texts, and a
+    /// meeting whose sound is not kept has an erased sound key, not none.
+    #[test]
+    fn lines_said_at_the_same_moment_cannot_trade_places() {
+        let mut s = Store::open_in_memory(&Key32::random().unwrap()).unwrap();
+        kept_meeting(&mut s, "m1");
+        let twin = |text: &str| MeetingLineRow {
+            source: 0,
+            speaker: 0,
+            start_ms: 50,
+            end_ms: 60,
+            text: text.into(),
+        };
+        assert!(
+            s.meeting_lines_put("m1", &[twin("sim"), twin("não")])
+                .unwrap()
+        );
+        let said: Vec<String> = s
+            .meeting_lines("m1")
+            .unwrap()
+            .iter()
+            .map(|l| l.text.clone())
+            .collect();
+        assert_eq!(said, ["consulta de março", "sim", "não"]);
+        s.conn
+            .execute_batch(
+                "UPDATE meeting_lines SET text = (SELECT text FROM meeting_lines WHERE n = 3)
+                 WHERE n = 2",
+            )
+            .unwrap();
+        assert!(s.meeting_lines("m1").is_err(), "a text moved does not open");
+
+        let mut discarded = MeetingRow {
+            id: "m2".into(),
+            keep: false,
+            delete_after: None,
+            ..s.meeting("m1").unwrap().unwrap()
+        };
+        discarded.ended_at = None;
+        s.meeting_begin(&discarded).unwrap();
+        let kind: String = s
+            .conn
+            .query_row(
+                "SELECT typeof(sound_key) FROM meetings WHERE id = 'm2'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(kind, "blob", "erased, not a meeting still to seal");
+        assert!(raw(&s, "SELECT sound_key FROM meetings WHERE id = ?1", "m2").is_empty());
+    }
+
+    /// A reader holding the write-ahead log open keeps a deletion's old
+    /// pages from being cut: the cut is owed and the clean-up does it once
+    /// the reader is gone, even with nothing new to erase.
+    #[test]
+    fn an_old_page_held_by_a_reader_is_cut_on_the_next_round() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cofre.db");
+        let key = Key32::random().unwrap();
+        let mut s = Store::open(&path, &key).unwrap();
+        kept_meeting(&mut s, "m1");
+        let reader = Store::open(&path, &key).unwrap();
+        reader
+            .conn
+            .execute_batch("BEGIN; SELECT count(*) FROM meetings;")
+            .unwrap();
+        assert!(s.meeting_delete("m1").unwrap());
+        let wal = dir.path().join("cofre.db-wal");
+        assert!(s.wal_owed, "the reader held the log");
+        assert!(std::fs::metadata(&wal).unwrap().len() > 0);
+        assert_eq!(s.meetings_tidy(0, None).unwrap(), 0);
+        assert!(s.wal_owed, "still held");
+        reader.conn.execute_batch("COMMIT;").unwrap();
+        assert_eq!(s.meetings_tidy(0, None).unwrap(), 0, "nothing new to erase");
+        assert!(!s.wal_owed);
+        assert_eq!(std::fs::metadata(&wal).unwrap().len(), 0, "the log is cut");
     }
 
     /// A meeting written before migration 27 is sealed when the vault

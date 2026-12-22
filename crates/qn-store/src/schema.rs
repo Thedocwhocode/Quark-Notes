@@ -508,11 +508,15 @@ const MIGRATIONS: &[&str] = &[
     // the vault's password. NULL is a meeting written before this, sealed
     // when the vault next opens; an empty key is a part already erased.
     // `samples` keeps the length of each piece of sound, since its sealed
-    // bytes are longer.
+    // bytes are longer. `n` numbers a meeting's lines from 1, in the order
+    // written, so each line is sealed to its own place: two lines said at
+    // the same moment cannot trade texts. (The row number would not do: a
+    // VACUUM or a change of password may renumber it.)
     "ALTER TABLE meetings ADD COLUMN sound_key BLOB;
     ALTER TABLE meetings ADD COLUMN text_key BLOB;
     ALTER TABLE meeting_sound ADD COLUMN samples INTEGER NOT NULL DEFAULT 0;
-    UPDATE meeting_sound SET samples = length(pcm) / 2",
+    UPDATE meeting_sound SET samples = length(pcm) / 2;
+    ALTER TABLE meeting_lines ADD COLUMN n INTEGER NOT NULL DEFAULT 0",
 ];
 
 /// Runs the migrations this database has not had yet, each with its version bump in one
