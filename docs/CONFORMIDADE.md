@@ -144,6 +144,12 @@ confirmação daquela reunião. O que foi combinado (fontes, guarda do som, tran
 separação de vozes, prazo da transcrição, versão do app) fica registrado junto da
 reunião e continua lá mesmo depois de o som e o texto saírem (v0.10.13 e v0.10.30).
 
+O que o app registra é a confirmação de quem grava, a cada reunião, de que pode gravar o
+som do computador. Ele não registra o consentimento de cada participante nem quem o deu.
+Para provar o consentimento (GDPR, art. 7(1); LGPD, art. 8º, § 2º), a organização ainda
+precisa de um registro próprio, como o aviso no convite ou o aceite dito no começo da
+reunião; o registro do app ajuda a mostrar o que foi combinado, mas não basta sozinho.
+
 **Evidência.** `apps/desktop/src-tauri/tests/meeting.rs`:
 `no_meeting_starts_before_the_consent_explanation_and_it_is_remembered`,
 `a_kept_meeting_saves_each_source_on_its_own_channel` (recusa sem a confirmação do som
@@ -152,7 +158,7 @@ do computador), `a_discarded_meeting_keeps_only_the_record_of_what_was_agreed` e
 
 | HIPAA | ISO 27001 | SOC 2 | GDPR | LGPD |
 |---|---|---|---|---|
-| não se aplica diretamente | A.5.34† | P2.1†, P1.1 (aviso) | art. 6†, art. 7(1)† (provar o consentimento), art. 13 | art. 7º†, art. 8º, § 2º† (ônus da prova do consentimento) |
+| não se aplica diretamente | A.5.34† | P2.1†, P1.1 (aviso) | art. 6†, art. 7(1)† (provar o consentimento; o registro do app ajuda, não basta), art. 13 | art. 7º†, art. 8º, § 2º† (ônus da prova do consentimento; idem) |
 
 ### 6. Prazo de guarda e apagamento pelas chaves
 
@@ -280,10 +286,20 @@ externo e para a parte jurídica". Em resumo:
 - **HIPAA:** análise de risco da organização, políticas, treinamento e acordo de
   parceiro de negócios (BAA) com cada fornecedor que tocar em dado de saúde na versão em
   nuvem, inclusive a hospedagem.
-- **GDPR e LGPD:** registro das operações de tratamento (GDPR, art. 30), avaliação de
-  impacto para dados de saúde e de voz (GDPR, art. 35; LGPD, art. 38), encarregado
-  (GDPR, art. 37; LGPD, art. 41) e, para clientes na Europa, avaliar um representante lá
-  (GDPR, art. 27).
+- **GDPR e LGPD,** conforme o caso de cada organização:
+  - registro das operações de tratamento (GDPR, art. 30); a dispensa do art. 30(5) para
+    quem tem menos de 250 pessoas não vale para tratamento regular nem de dados de saúde;
+  - avaliação de impacto quando o tratamento for de alto risco, como dados de saúde em
+    larga escala (GDPR, art. 35(1) e 35(3)(b)), e o relatório de impacto quando a ANPD
+    pedir (LGPD, art. 38);
+  - encarregado quando a organização for autoridade pública ou quando a atividade
+    principal tratar dados de saúde em larga escala ou monitorar pessoas de forma regular
+    e sistemática em larga escala (GDPR, art. 37(1)); na LGPD o controlador indica um (art. 41), com a
+    dispensa da Resolução CD/ANPD nº 2/2022 (art. 11) para agentes de pequeno porte que
+    não façam tratamento de alto risco (dados de saúde em larga escala, por exemplo);
+  - representante na União Europeia para quem oferece o serviço a pessoas de lá sem
+    estar estabelecido lá (GDPR, art. 27), salvo tratamento ocasional, sem dados de
+    saúde em larga escala e de baixo risco (art. 27(2)(a)).
 - **No app local,** quem trata o dado é a pessoa que usa o app; o papel do projeto muda
   quando a versão em nuvem guardar dados de terceiros.
 

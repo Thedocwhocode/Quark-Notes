@@ -60,8 +60,34 @@ class Problems(unittest.TestCase):
         self.assertEqual(found, ["âncora que não existe: CONFORMIDADE.md#nada"])
 
     def test_a_bare_file_name_must_be_at_the_root_or_given_in_full(self):
-        found = C.problems("`a_test_that_exists` `memoria.rs` `deny.toml`", C.DOC.parent, {"a_test_that_exists"})
-        self.assertEqual(found, ["arquivo citado que não existe: memoria.rs"])
+        found = C.problems(
+            "`a_test_that_exists` `memoria.rs` `reader.css` `deny.toml` `meetings.consent`",
+            C.DOC.parent,
+            {"a_test_that_exists"},
+        )
+        self.assertEqual(
+            found,
+            ["arquivo citado que não existe: memoria.rs", "arquivo citado que não existe: reader.css"],
+        )
+
+    def test_each_name_in_an_evidence_is_a_test_of_its_files(self):
+        # `database` has no second `_`, and a helper is no test: both are
+        # checked against the file the evidence names.
+        ok = "- `crates/qn-sync-server/tests/server.rs`, `deleting_leaves_only_a_closed_id_in_memory` e `database`.\n"
+        self.assertEqual(C.evidence_problems(ok), [])
+        gone = (
+            "**Evidência.** `crates/qn-sync-server/tests/server.rs`: `databases`,\n"
+            "`deleting_leaves_only_a_closed_id_on`.\n\n"
+            "- `scripts/qualidade.py` (`gate`, `fuzz`) não cita arquivo Rust.\n"
+        )
+        where = "crates/qn-sync-server/tests/server.rs"
+        self.assertEqual(
+            C.evidence_problems(gone),
+            [
+                f"teste citado que não está em {where}: databases",
+                f"teste citado que não está em {where}: deleting_leaves_only_a_closed_id_on",
+            ],
+        )
 
     def test_a_document_that_cites_no_test_is_an_error(self):
         self.assertEqual(
@@ -89,12 +115,26 @@ fn real_one() {}
 // fn commented_out_test() {}
 /* fn in_a_block() { /* nested */ fn still_inside() {} } */
 fn after_the_block(x: &'static str) -> char { let _ = "fn in_a_string() {}"; let _ = r#"fn in_raw()"#; '"' }
+const BYTES: &[u8] = br#"um " fn in_raw_bytes() {} " dois"#;
 fn last_one<'a>(_: &'a str) {}
 """
         self.assertEqual(
             set(C.FN.findall(C.code_only(source))),
             {"real_one", "after_the_block", "last_one"},
         )
+
+    def test_only_functions_marked_as_tests_count_as_tests(self):
+        source = """
+#[test]
+fn plain() {}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "slow"]
+async fn awaited() {}
+fn helper() {}
+// #[test]
+// fn commented() {}
+"""
+        self.assertEqual(set(C.TEST_FN.findall(C.code_only(source))), {"plain", "awaited"})
 
 
 if __name__ == "__main__":

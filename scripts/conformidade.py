@@ -14,9 +14,14 @@ perceber. Este portão falha nesse caso:
 - cada link relativo do Markdown (`[x](ARQUIVO.md)`) existe, e a âncora dele
   (`ARQUIVO.md#secao`, ou `#secao` no próprio documento) é um título que
   existe no arquivo de destino;
-- cada nome de teste entre crases (minúsculas com `_`, como
-  `nothing_the_app_writes_is_in_clear`) é uma função declarada no código
-  Rust; uma declaração dentro de comentário ou de texto entre aspas não conta.
+- numa evidência (um item de lista, ou o parágrafo que começa com
+  "**Evidência.**") que cita um arquivo `.rs`, cada nome entre crases em
+  minúsculas (`database`, `nothing_the_app_writes_is_in_clear`) é um teste
+  declarado (`#[test]` ou `#[tokio::test]`) num desses arquivos; assim um
+  teste renomeado falha mesmo com um `_` só;
+- fora das evidências, cada nome de teste entre crases (minúsculas com pelo
+  menos dois `_`) é uma função declarada em algum lugar do código Rust;
+- uma declaração dentro de comentário ou de texto entre aspas não conta.
 
 Um documento que some, ou que não cita nada, também é erro: a ausência da
 evidência nunca conta como "nada a conferir".
@@ -45,7 +50,15 @@ TEST_NAME = re.compile(r"^[a-z][a-z0-9]*(?:_[a-z0-9]+){2,}$")
 # partir da raiz.
 PATH_LIKE = re.compile(
     r"^[A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+)+$"
-    r"|^[A-Za-z0-9_\-]+(?:\.[A-Za-z0-9_\-]+)*\.(?:rs|ts|tsx|toml|md|py|sh|yml|yaml|json)$"
+    r"|^[A-Za-z0-9_\-]+(?:\.[A-Za-z0-9_\-]+)*\."
+    r"(?:rs|ts|tsx|js|mjs|cjs|css|html|svg|png|toml|md|py|sh|yml|yaml|json|lock|sql|txt|csl|typ)$"
+)
+# Um nome em minúsculas, como os de teste e de passo do CI.
+IDENT = re.compile(r"^[a-z][a-z0-9_]*$")
+# Um teste Rust declarado: o atributo, outros atributos depois e a função.
+TEST_FN = re.compile(
+    r"#\[(?:tokio::)?test\b[^\]]*\]\s*(?:#\[[^\]]*\]\s*)*"
+    r"(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([a-z_][a-z0-9_]*)"
 )
 # Um título do Markdown.
 HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*#*\s*$", re.MULTILINE)
@@ -105,9 +118,11 @@ def code_only(source: str) -> str:
                     depth, i = depth - 1, i + 2
                 else:
                     i += 1
-        elif c == "r" and re.match(r'r#*"', source[i:]) and not (i and (source[i - 1].isalnum() or source[i - 1] == "_")):
-            hashes = re.match(r"r(#*)\"", source[i:]).group(1)
-            end = source.find('"' + hashes, i + len(hashes) + 2)
+        elif (raw := RAW.match(source, i)) and not (i and (source[i - 1].isalnum() or source[i - 1] == "_")):
+            # Texto cru (`r"..."`, `br#"..."#`, `cr"..."`): termina nas
+            # aspas seguidas do mesmo número de `#`.
+            hashes = raw.group(1)
+            end = source.find('"' + hashes, raw.end())
             i = n if end < 0 else end + 1 + len(hashes)
             out.append('""')
         elif c == '"':
@@ -127,6 +142,54 @@ def code_only(source: str) -> str:
 
 
 FN = re.compile(r"\bfn\s+([a-z_][a-z0-9_]*)")
+# O começo de um texto cru, com o prefixo de bytes ou de C se houver.
+RAW = re.compile(r'[bc]?r(#*)"')
+
+
+def evidence_units(text: str) -> list[str]:
+    """Os trechos de evidência: cada item de lista e cada parágrafo que
+    começa com "**Evidência.**", até o próximo item ou a próxima linha em
+    branco."""
+    units: list[str] = []
+    current: list[str] | None = None
+    for line in text.splitlines():
+        if line.startswith("- ") or line.startswith("**Evidência.**"):
+            if current:
+                units.append("\n".join(current))
+            current = [line]
+        elif not line.strip() or line.startswith(("#", "|")):
+            if current:
+                units.append("\n".join(current))
+            current = None
+        elif current is not None:
+            current.append(line)
+    if current:
+        units.append("\n".join(current))
+    return units
+
+
+def tests_in(rel: str) -> set[str]:
+    """Os testes declarados no arquivo Rust `rel` (vazio se ele não existe)."""
+    path = ROOT / rel
+    if not path.is_file():
+        return set()
+    return set(TEST_FN.findall(code_only(path.read_text(encoding="utf-8", errors="replace"))))
+
+
+def evidence_problems(text: str) -> list[str]:
+    """Cada nome citado numa evidência que cita arquivos `.rs` precisa ser
+    um teste declarado num desses arquivos."""
+    out: list[str] = []
+    for unit in evidence_units(text):
+        ticks = [tick.strip() for tick in TICKED.findall(unit)]
+        files = [tick for tick in ticks if tick.endswith(".rs") and PATH_LIKE.match(tick)]
+        if not files:
+            continue
+        declared = set().union(*(tests_in(f) for f in files))
+        for tick in ticks:
+            if IDENT.match(tick) and tick not in declared:
+                out.append(f"teste citado que não está em {', '.join(files)}: {tick}")
+    return out
 
 
 def defined_functions() -> set[str]:
@@ -153,6 +216,7 @@ def problems(text: str, base: Path, functions: set[str]) -> list[str]:
     for rel in sorted(paths):
         if not (ROOT / rel).exists():
             out.append(f"arquivo citado que não existe: {rel}")
+    out.extend(evidence_problems(text))
     for rel, anchor in sorted(links):
         target = (base / rel).resolve() if rel else None
         if target is not None and not target.exists():
