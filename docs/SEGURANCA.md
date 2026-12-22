@@ -2,6 +2,8 @@
 
 Voltar ao [README](../README.md)
 
+O [documento de conformidade](CONFORMIDADE.md) liga cada controle às normas (HIPAA, ISO 27001, SOC 2, GDPR, LGPD) e ao teste que o prova.
+
 ## Modelo de segurança
 
 ![Hierarquia de chaves](diagrams/chaves.png)

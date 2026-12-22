@@ -165,8 +165,11 @@ de quem é cada conta.
   com o que o servidor sabe (os metadados acima). Os prazos do controlador correm desde
   que ele soube do incidente, por essa ou por qualquer outra fonte: o aviso do
   administrador não recomeça um prazo que já corria.
-- Os números dos artigos são conferidos de novo contra os textos oficiais na entrega 9
-  da fase 20 do [plano de maturidade](PLANO-DE-MATURIDADE.md).
+- Os números dos artigos foram conferidos contra os textos oficiais em 22/12/2026; as
+  versões usadas estão no [documento de conformidade](CONFORMIDADE.md). A Lei nº
+  15.352/2026 mudou o nome da ANPD para Agência Nacional de Proteção de Dados (LGPD,
+  art. 55-A); a Resolução nº 15/2024 ainda usa o nome antigo, e os dois são o mesmo
+  órgão.
 
 ## Restaurar o backup
 

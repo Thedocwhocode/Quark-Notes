@@ -2,6 +2,8 @@
 
 返回 [README](../README.zh-CN.md)
 
+[合规文档](CONFORMIDADE.md)（葡萄牙语）把每项控制对应到相关标准（HIPAA、ISO 27001、SOC 2、GDPR、LGPD）以及证明它的测试。
+
 ## 安全模型
 
 ![密钥层级](diagrams/chaves.png)
