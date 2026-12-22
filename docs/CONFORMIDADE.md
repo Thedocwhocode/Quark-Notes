@@ -41,14 +41,20 @@ nomes se referem ao mesmo órgão.
 Cada controle tem três partes: o que o código faz, como provar que faz (o que um auditor
 pode rodar ou ler) e os itens das normas. Os itens marcados com † são o lugar principal;
 os outros completam. Os testes rodam com `cargo test` (Rust) e `npx vitest run` (janela)
-e estão todos no CI do repositório, no passo `gate` de `.github/workflows/ci.yml`.
+e estão no CI do repositório, no passo `gate` de `.github/workflows/ci.yml`. As
+variantes contra um banco de dados de verdade (`nothing_reaches_the_database_in_clear`
+e o teste `database` do servidor) rodam em outro passo, `sync-db`, que liga um banco (Postgres e pgrust)
+e define `QN_TEST_DATABASE_URL` e `QN_REQUIRE_DB=1`; sem essas variáveis, elas não
+conferem banco nenhum.
 
 ### 1. Cifra em repouso e em trânsito
 
 **O que faz.** O cofre local é um banco SQLCipher com chave de 256 bits derivada da
 senha (Argon2id e HKDF). As notas viajam pelo Sync cifradas de ponta a ponta, por cima
 do TLS. O som e a transcrição de cada reunião são selados também com chaves da própria
-reunião (v0.10.29). A memória com texto do cofre é apagada quando o cofre fecha.
+reunião (v0.10.29). A memória do núcleo em Rust com texto e chaves do cofre é apagada
+quando o cofre fecha; o texto mostrado na janela fica na memória do JavaScript até o app
+fechar (veja [Limites conhecidos](#limites-conhecidos)).
 
 **Evidência.**
 - `crates/qn-core/tests/disco_cofre.rs`, `nothing_the_app_writes_is_in_clear`: procura no
@@ -58,14 +64,15 @@ reunião (v0.10.29). A memória com texto do cofre é apagada quando o cofre fec
   e `nothing_reaches_the_database_in_clear`: o servidor e o banco dele não recebem nada
   em claro.
 - `crates/qn-store/tests/memoria.rs`, `leftovers_of_closed_vault_are_wiped`: depois de
-  fechar o cofre, a memória do processo não guarda o texto nem a chave.
+  fechar o banco do cofre, a memória de um processo de teste não guarda o texto nem a
+  chave. O teste não cobre a memória da janela do app.
 - `crates/qn-store/src/lib.rs`, `a_meeting_is_sealed_with_keys_of_its_own`.
 - Hierarquia de chaves em [SEGURANCA.md](SEGURANCA.md) e revisão das primitivas em
   [REVISAO-DAS-PRIMITIVAS.md](REVISAO-DAS-PRIMITIVAS.md).
 
 | HIPAA | ISO 27001 | SOC 2 | GDPR | LGPD |
 |---|---|---|---|---|
-| 164.312(a)(2)(iv)†, 164.312(e)(1)†, 164.312(e)(2)(ii) | A.8.24† | CC6.1†, CC6.7† | art. 32(1)(a)†; art. 34(3)(a) (dado cifrado dispensa avisar os titulares) | art. 46†; art. 48 § 3º (o juízo da gravidade considera se o dado estava protegido) |
+| 164.312(a)(2)(iv)†, 164.312(e)(1)†, 164.312(e)(2)(ii) | A.8.24† | CC6.1†, CC6.7† | art. 32(1)(a)†; art. 34(3)(a) (dispensa avisar os titulares só se a cifra torna o dado ininteligível para quem o obteve, o que não vale se a chave vazou junto) | art. 46†; art. 48 § 3º (o juízo da gravidade considera se o dado estava protegido) |
 
 ### 2. Diário de acesso às notas sensíveis
 
@@ -101,8 +108,9 @@ existirem, também terão de recusar notas marcadas (requisito registrado no
 - `apps/desktop/src-tauri/tests/sensitive_ai.rs`, `a_guarded_note_goes_to_the_model_here_even_with_the_cloud_on`.
 - `apps/desktop/src-tauri/tests/export_everything.rs`,
   `every_note_goes_out_whole_and_the_sensitive_ones_only_when_asked`.
-- Os demais casos em `sensitive_derived.rs`, `sensitive_library.rs` e
-  `sensitive_manuscript.rs`, na mesma pasta.
+- Os demais casos em `apps/desktop/src-tauri/tests/sensitive_derived.rs`,
+  `apps/desktop/src-tauri/tests/sensitive_library.rs` e
+  `apps/desktop/src-tauri/tests/sensitive_manuscript.rs`.
 
 | HIPAA | ISO 27001 | SOC 2 | GDPR | LGPD |
 |---|---|---|---|---|
@@ -181,8 +189,9 @@ servidor apaga de novo as contas já apagadas (`qn-sync-server apagar-contas`).
   `every_note_goes_out_whole_and_the_sensitive_ones_only_when_asked`.
 - `apps/desktop/src-tauri/tests/sync.rs`, `deleting_the_account_erases_this_computer_and_tells_the_other`.
 - `crates/qn-core/src/sync.rs`, `deleting_the_account_is_asked_once_and_its_answer_heard`.
-- `crates/qn-sync-server/tests/server.rs`, `deleting_leaves_only_a_closed_id_on`
-  (o servidor guarda só o id fechado da conta).
+- `crates/qn-sync-server/tests/server.rs`, `deleting_leaves_only_a_closed_id_in_memory`
+  e, contra um banco de verdade, o teste `database` do mesmo arquivo (passo `sync-db`):
+  o servidor guarda só o id fechado da conta.
 
 | HIPAA | ISO 27001 | SOC 2 | GDPR | LGPD |
 |---|---|---|---|---|
@@ -242,6 +251,9 @@ O que o código ainda não faz, para o auditor não ter de descobrir sozinho:
   chaves; um SSD pode guardar blocos antigos que o app não alcança (ali as chaves seguem
   cifradas pela senha do cofre). Enquanto o corte do registro de escrita estiver devido,
   as páginas antigas dele ficam protegidas só pela senha do cofre.
+- **Texto na janela.** O que a janela mostrou fica na memória do JavaScript, que não dá
+  para apagar, até o app fechar; trancar o cofre apaga as chaves da memória do núcleo em
+  Rust, não esse texto (achado 11 do [modelo de ameaças](MODELO-DE-AMEACAS.md)).
 - **O prazo vence com o cofre aberto.** A limpeza precisa da chave do cofre: se ele
   estiver trancado no dia, o som ou a transcrição saem na próxima vez que for aberto.
   Até lá, continuam cifrados pela chave da reunião e pela senha do cofre, e nada os lê.
@@ -279,7 +291,12 @@ externo e para a parte jurídica". Em resumo:
 
 1. Rode os testes citados: `cargo test --workspace` e, em `apps/desktop`, `npx vitest run`.
    Para um controle só, filtre pelo nome do teste, por exemplo
-   `cargo test -p qn-store the_transcript_goes_with_its_key`.
+   `cargo test -p qn-store the_transcript_goes_with_its_key`. As variantes com banco
+   precisam de um banco Postgres e das variáveis `QN_TEST_DATABASE_URL` e `QN_REQUIRE_DB=1`
+   (com `QN_REQUIRE_DB=1` e sem banco, o teste falha em vez de passar sem conferir):
+   `cargo test -p qn-sync-server --test server database` e
+   `cargo test -p qn-sync-client --test nada_em_claro database`. Ou leia o log do passo
+   `sync-db` no CI do commit auditado.
 2. Guarde o log do CI do commit auditado: a aba Actions do repositório mostra cada passo
    de `.github/workflows/ci.yml` e `.github/workflows/seguranca.yml` com data e resultado.
 3. Para as reuniões, a janela "Reunião" mostra o prazo do som e o da transcrição de
