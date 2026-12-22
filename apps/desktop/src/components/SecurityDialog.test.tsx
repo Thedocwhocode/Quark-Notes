@@ -91,6 +91,11 @@ describe("the access diary", () => {
     expect(screen.queryByRole("button", { name: "Mostrar linhas mais antigas" })).toBeNull();
   });
 
+  it("says an empty diary has no lines yet, not '0 linha'", async () => {
+    show(15, { accessLog: () => Promise.resolve([]), accessLogCheck: () => Promise.resolve({ lines: 0, broken_at: null }) });
+    expect(await screen.findByText("O diário confere: nenhuma linha ainda.")).toBeTruthy();
+  });
+
   it("says which line breaks the chain, or that lines were cut from the end", async () => {
     show(15, { accessLog: () => Promise.resolve([opened(5)]), accessLogCheck: () => Promise.resolve({ lines: 5, broken_at: 3 }) });
     expect(await screen.findByText(/A linha 3 não confere/)).toBeTruthy();

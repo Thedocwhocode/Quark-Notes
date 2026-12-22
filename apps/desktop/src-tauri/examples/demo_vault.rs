@@ -2,7 +2,7 @@
 //!
 //! ```sh
 //! qn-sync-server &            # in memory, 127.0.0.1:8787
-//! cargo run -p quark-notes-desktop --example demo_vault -- /tmp/qn-demo
+//! cargo run -p quark-notes-desktop --example demo_vault -- /tmp/qn-demo 2026-12-22
 //! QUARK_NOTES_DIR=/tmp/qn-demo/ana target/debug/quark-notes
 //! ```
 //!
@@ -21,6 +21,7 @@
 //!
 //! Nothing here is used by the app itself.
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -271,7 +272,15 @@ fn whiteboard() -> Vec<(String, String)> {
 
 /// Phase 9: folder icons and colors, the articles of "Cardiologia" with
 /// their PDFs, a cover chosen for the lesson and a template of Ana's own.
-fn phase_9(ana: &Backend, research: &str, classes: &str, personal: &str, lesson: &str) {
+/// Gives the "Cardiologia" folder, the article notes and the trial's PDF,
+/// which the later phases build on.
+fn phase_9(
+    ana: &Backend,
+    research: &str,
+    classes: &str,
+    personal: &str,
+    lesson: &str,
+) -> (String, Vec<String>, String) {
     ana.set_folder_style(research, Some("lucide:microscope"), Some("blue"))
         .unwrap();
     ana.set_folder_style(classes, Some("lucide:book-open"), Some("green"))
@@ -284,27 +293,32 @@ fn phase_9(ana: &Backend, research: &str, classes: &str, personal: &str, lesson:
     let report = ana.import_references(Some(&cardio.id), ARTICLES).unwrap();
     assert_eq!(report.added.len(), 6, "{report:?}");
     let trial = &report.added[0].id;
-    ana.attach_pdf(
-        trial,
-        "Silva 2024 - metformina.pdf",
-        &pdf(&[
-            &[
-                "Metformina e mortalidade cardiovascular em idosos",
-                "com diabetes tipo 2: ensaio clínico randomizado",
-                "",
-                "Resumo. Objetivo: avaliar se a metformina reduz a",
-                "mortalidade cardiovascular em idosos. Métodos: 1.240",
-                "participantes sorteados para metformina ou placebo,",
-                "seguidos por quatro anos.",
-            ],
-            &[
-                "Resultados. A mortalidade cardiovascular foi menor no",
-                "grupo da metformina (razão de riscos 0,82).",
-                "Conclusão: o benefício foi maior acima dos 75 anos.",
-            ],
-        ]),
-    )
-    .unwrap();
+    let added = ana
+        .attach_pdf(
+            trial,
+            "Silva 2024 - metformina.pdf",
+            &pdf(&[
+                &[
+                    "Metformina e mortalidade cardiovascular em idosos",
+                    "com diabetes tipo 2: ensaio clínico randomizado",
+                    "",
+                    "Resumo. Objetivo: avaliar se a metformina reduz a",
+                    "mortalidade cardiovascular em idosos. Métodos: 1.240",
+                    "participantes sorteados para metformina ou placebo,",
+                    "seguidos por quatro anos.",
+                ],
+                &[
+                    "Resultados. A mortalidade cardiovascular foi menor no",
+                    "grupo da metformina (razão de riscos 0,82).",
+                    "Conclusão: o benefício foi maior acima dos 75 anos.",
+                ],
+            ]),
+        )
+        .unwrap();
+    let pdf_id = match added {
+        qn_core::PdfAdded::Kept { attachment, .. }
+        | qn_core::PdfAdded::AlreadyKept { attachment, .. } => attachment.id,
+    };
     ana.attach_pdf(
         &report.added[1].id,
         "Oliveira 2023 - ICFEp.pdf",
@@ -318,17 +332,428 @@ fn phase_9(ana: &Backend, research: &str, classes: &str, personal: &str, lesson:
         .unwrap();
     ana.cover_save(None, "Pôster", qn_core::CoverKind::Scientific, POSTER)
         .unwrap();
+    let articles = report.added.iter().map(|n| n.id.clone()).collect();
+    (cardio.id, articles, pdf_id)
+}
+
+/// What phases 1 to 9 left in Ana's vault that the later ones point at.
+struct Seeded {
+    /// The "Pesquisa" folder.
+    research: String,
+    /// The research note in it.
+    research_note: String,
+    /// The lesson note in "Aulas".
+    lesson: String,
+    /// The "Cardiologia" folder.
+    cardio: String,
+    /// The article notes of "Cardiologia", in import order.
+    articles: Vec<String>,
+    /// The trial's PDF.
+    pdf: String,
+    /// The day the tasks fall on ([`seed_day`]).
+    day: String,
+}
+
+/// The day the tasks are seeded on, as `YYYY-MM-DD`: the second argument
+/// when given (the screenshots' own day, in the local calendar), or else
+/// today in UTC, which in the evening west of Greenwich is already
+/// tomorrow. Printed, so whoever takes the screenshots sees which it was.
+fn seed_day(asked: Option<String>) -> String {
+    let day = match asked {
+        Some(day) => {
+            let b = day.as_bytes();
+            let ok = b.len() == 10
+                && b[4] == b'-'
+                && b[7] == b'-'
+                && b.iter()
+                    .enumerate()
+                    .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit());
+            assert!(ok, "the day must be written as YYYY-MM-DD, not {day:?}");
+            day
+        }
+        None => today_utc(),
+    };
+    println!("tasks seeded on {day}");
+    day
+}
+
+/// Today as `YYYY-MM-DD` in UTC, from the system clock (days since 1970 to
+/// a civil date, H. Hinnant's method).
+fn today_utc() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let z = i64::try_from(secs / 86_400).unwrap() + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// Ops for one of the keyed notes, written as the window sends them.
+fn ops<T: serde::de::DeserializeOwned>(json: serde_json::Value) -> Vec<T> {
+    serde_json::from_value(json).expect("demo ops match the note's shape")
+}
+
+/// Phases 11 to 20, so every page the README shows has something on it:
+/// tasks for Today and the board, a table, a mind map, a dashboard, a
+/// Mermaid diagram, linked notes for the graph, an extraction matrix, a
+/// screening with its PRISMA counts, a manuscript, a review card and a
+/// guarded note.
+fn phases_11_to_20(ana: &Backend, s: &Seeded) {
+    use serde_json::json;
+    let day = s.day.clone();
+
+    // Phase 13: tasks typed as quick-entry lines.
+    for line in [
+        "Revisar o capítulo 2 hoje às 9 por 2 horas #Tese p1",
+        "Preparar a aula de arritmias hoje 14h 1h30min #Aulas",
+        "Ler a metanálise de ICFEp hoje 17h 45min #Leitura",
+        "Mandar o resumo ao congresso sexta #Tese p2",
+        "Responder à banca semana que vem #Tese",
+        "Atualizar a matriz de extração amanhã #Tese @revisao",
+        "Caminhada todo dia útil 7h 30min @saude",
+        "Pagar a conta de luz dia 5 @casa",
+    ] {
+        ana.tasks_add(line, &day, "pt-BR", Default::default())
+            .unwrap();
+    }
+
+    // Phase 11: a table of shifts.
+    let table = ana.create_note(Some(&s.research), "table").unwrap();
+    let mut t = vec![json!({"op":"setTitle","title":"Plantões de dezembro"})];
+    // Each column and row goes after the one before it, as typed: with no
+    // `after`, a new one would go first.
+    let mut prev: Option<&str> = None;
+    for (id, name, kind) in [
+        ("cdia", "Dia", "date"),
+        ("chosp", "Hospital", "select"),
+        ("choras", "Horas", "number"),
+        ("cpago", "Pago", "check"),
+        ("cobs", "Observação", "text"),
+    ] {
+        t.push(json!({"op":"addColumn","id":id,"name":name,"type":kind,"after":prev}));
+        prev = Some(id);
+    }
+    t.push(json!({"op":"setColumn","id":"chosp","options":["Central","Norte","Pronto-socorro"]}));
+    for (i, (d, h, hours, paid, note)) in [
+        ("2026-12-03", "Central", 12, true, "Sala vermelha"),
+        ("2026-12-08", "Norte", 6, true, ""),
+        ("2026-12-14", "Pronto-socorro", 12, false, "Troca com a Bia"),
+        ("2026-12-20", "Central", 24, false, "Fim de semana"),
+        ("2026-12-27", "Norte", 12, false, ""),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let row = format!("r{i}");
+        let after = i.checked_sub(1).map(|p| format!("r{p}"));
+        t.push(json!({"op":"addRow","id":row,"after":after}));
+        for (col, value) in [
+            ("cdia", json!(d)),
+            ("chosp", json!(h)),
+            ("choras", json!(hours)),
+            ("cpago", json!(paid)),
+            ("cobs", json!(note)),
+        ] {
+            t.push(json!({"op":"setCell","row":row,"col":col,"value":value}));
+        }
+    }
+    ana.table_apply(&table.id, ops(json!(t))).unwrap();
+
+    // Phase 11: a mind map of the thesis.
+    let map = ana.create_note(Some(&s.research), "mindmap").unwrap();
+    let mut m =
+        vec![json!({"op":"setText","id":"root","text":"Tese: memória em modelos pequenos"})];
+    let mut last: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
+    for (id, parent, text) in [
+        ("n1", "root", "Pergunta"),
+        ("n11", "n1", "O que cabe nos pesos?"),
+        ("n12", "n1", "Quando buscar fora?"),
+        ("n2", "root", "Métodos"),
+        ("n21", "n2", "Ajuste fino com LoRA"),
+        ("n22", "n2", "Recuperação (RAG)"),
+        ("n23", "n2", "Três braços de avaliação"),
+        ("n3", "root", "Dados"),
+        ("n31", "n3", "2.560 questões validadas"),
+        ("n32", "n3", "Livro-texto como corpus"),
+        ("n4", "root", "Resultados esperados"),
+        ("n41", "n4", "Acurácia por braço"),
+        ("n42", "n4", "Custo por resposta"),
+    ] {
+        // After its last sibling so far, so the branches keep this order.
+        let after = last.insert(parent, id);
+        m.push(json!({"op":"addNode","id":id,"parent":parent,"text":text,"after":after}));
+    }
+    ana.mindmap_apply(&map.id, ops(json!(m))).unwrap();
+
+    // Phase 11: a Mermaid diagram as a code note.
+    let code = ana.create_note(Some(&s.research), "code").unwrap();
+    ana.code_apply(
+        &code.id,
+        ops(json!([
+            {"op":"setTitle","title":"Fluxo da revisão sistemática"},
+            {"op":"setLang","lang":"Mermaid"},
+        ])),
+    )
+    .unwrap();
+    ana.set_note_text(
+        &code.id,
+        "flowchart TD\n    A[Busca nas bases] --> B[Remover duplicatas]\n    \
+         B --> C{Título e resumo}\n    C -->|incluir| D[Texto completo]\n    \
+         C -->|excluir| X[Fora]\n    D --> E[Matriz de extração]\n    \
+         E --> F[Síntese e manuscrito]\n",
+    )
+    .unwrap();
+
+    // Phase 18: notes linked to each other, for backlinks and the graph.
+    let index = ana.create_note(Some(&s.research), "doc").unwrap();
+    let link = |id: &str| format!("[[qn:{id}]]");
+    ana.set_note_text(
+        &index.id,
+        &format!(
+            "# Índice da pesquisa\n\nPonto de partida: {}.\n\nA aula que nasceu daqui: {}.\n\n\
+             Artigos-chave: {} e {}.\n\nO mapa da tese: {}.\n",
+            link(&s.research_note),
+            link(&s.lesson),
+            link(&s.articles[0]),
+            link(&s.articles[1]),
+            link(&map.id),
+        ),
+    )
+    .unwrap();
+    let ideas = ana.create_note(Some(&s.research), "doc").unwrap();
+    ana.set_note_text(
+        &ideas.id,
+        &format!(
+            "# Ideias soltas\n\nVoltar ao {} antes da qualificação.\n\n\
+             Ligar a metformina ({}) ao capítulo de resultados.\n",
+            link(&index.id),
+            link(&s.articles[0]),
+        ),
+    )
+    .unwrap();
+
+    // Phase 11: a dashboard of the week.
+    let board = ana.create_note(None, "dashboard").unwrap();
+    ana.dashboard_apply(
+        &board.id,
+        ops(json!([
+            {"op":"setTitle","title":"Minha semana"},
+            {"op":"addBlock","id":"b1","kind":"counter","w":3,"h":1,"source":{"count":"openTasks"}},
+            {"op":"addBlock","id":"b2","after":"b1","kind":"counter","w":3,"h":1,"source":{"count":"dueWeek"}},
+            {"op":"addBlock","id":"b3","after":"b2","kind":"counter","w":3,"h":1,"source":{"count":"doneWeek"}},
+            {"op":"addBlock","id":"b4","after":"b3","kind":"counter","w":3,"h":1,"source":{"count":"notes"}},
+            {"op":"addBlock","id":"b5","after":"b4","kind":"tasks","w":6,"h":3,"source":{}},
+            {"op":"addBlock","id":"b6","after":"b5","kind":"list","w":6,"h":3,
+             "source":{"folder":s.research,"limit":5}},
+            {"op":"addBlock","id":"b7","after":"b6","kind":"note","w":12,"h":3,
+             "source":{"note":index.id}},
+        ])),
+    )
+    .unwrap();
+
+    // Phase 16: an extraction matrix over the cardiology articles.
+    let matrix = ana.create_note(Some(&s.cardio), "matrix").unwrap();
+    let mut x = vec![json!({"op":"setTitle","title":"Matriz: cardiologia no idoso"})];
+    let mut prev: Option<&str> = None;
+    for (id, name, ask) in [
+        ("cdes", "Desenho", "Qual o desenho do estudo?"),
+        ("cn", "Participantes", "Quantos participantes?"),
+        (
+            "cdesf",
+            "Desfecho principal",
+            "Qual o desfecho principal e o efeito?",
+        ),
+    ] {
+        x.push(json!({"op":"addColumn","id":id,"name":name,"ask":ask,"after":prev}));
+        prev = Some(id);
+    }
+    let cells: [[(&str, Option<u32>, &str); 3]; 3] = [
+        [
+            (
+                "Ensaio clínico randomizado",
+                Some(1),
+                "ensaio clínico randomizado",
+            ),
+            ("1.240", Some(1), "1.240 participantes sorteados"),
+            ("Mortalidade CV, RR 0,82", Some(2), "razão de riscos 0,82"),
+        ],
+        [
+            (
+                "Revisão sistemática e metanálise",
+                Some(1),
+                "Revisão sistemática e metanálise",
+            ),
+            ("38 ensaios", Some(1), "38 ensaios"),
+            ("Hospitalização por IC", None, ""),
+        ],
+        [("Coorte", None, ""), ("", None, ""), ("", None, "")],
+    ];
+    for (i, (article, row)) in s.articles.iter().zip(cells).enumerate() {
+        let id = format!("r{i}");
+        let after = i.checked_sub(1).map(|p| format!("r{p}"));
+        x.push(json!({"op":"addRow","id":id,"note":article,"after":after}));
+        for ((text, page, quote), col) in row.into_iter().zip(["cdes", "cn", "cdesf"]) {
+            if !text.is_empty() {
+                x.push(json!({"op":"setCell","row":id,"col":col,"text":text,
+                              "page":page,"quote":quote}));
+            }
+        }
+    }
+    ana.matrix_apply(&matrix.id, ops(json!(x))).unwrap();
+
+    // Phase 16: a screening with its PRISMA counts.
+    let screening = ana.create_note(Some(&s.cardio), "screening").unwrap();
+    ana.screening_apply(
+        &screening.id,
+        ops(json!([
+            {"op":"setTitle","title":"Revisão: metformina em idosos"},
+            {"op":"addReason","id":"x1","label":"População fora do escopo"},
+            {"op":"addReason","id":"x2","label":"Desenho não elegível","after":"x1"},
+        ])),
+    )
+    .unwrap();
+    let mut ris = String::new();
+    for (i, (title, author, year)) in [
+        ("Metformin and frailty in older adults", "Costa, R.", 2022),
+        ("Glycemic control after 80: a cohort", "Nakamura, H.", 2021),
+        ("Metformin in pregnancy outcomes", "Lopez, M.", 2020),
+        (
+            "SGLT2 inhibitors versus metformin in the elderly",
+            "Schmidt, K.",
+            2023,
+        ),
+        ("Case report: lactic acidosis", "Ahmed, S.", 2019),
+        (
+            "Deprescribing metformin in nursing homes",
+            "Brown, L.",
+            2024,
+        ),
+        ("Metformin and cognitive decline", "Rossi, P.", 2023),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        // Writing to a String never fails.
+        let _ = write!(
+            ris,
+            "TY  - JOUR\nTI  - {title}\nAU  - {author}\nPY  - {year}\n\
+             JO  - Demo Journal\nDO  - 10.5555/demo.{i}\nER  - \n\n"
+        );
+    }
+    ana.screening_import(&screening.id, "PubMed", &day, &ris)
+        .unwrap();
+    let records = ana.screening_read(&screening.id).unwrap().records;
+    let mut d = Vec::new();
+    for (i, r) in records.iter().enumerate() {
+        let (verdict, reason) = match i {
+            2 => ("exclude", "x1"),
+            4 => ("exclude", "x2"),
+            6 => ("maybe", ""),
+            _ => ("include", ""),
+        };
+        d.push(json!({"op":"decide","stage":"ta","record":r.id,
+                      "verdict":verdict,"reason":reason}));
+        // The full texts of those let in: three in, one out.
+        if verdict == "include" {
+            let (verdict, reason) = if i == 3 {
+                ("exclude", "x2")
+            } else {
+                ("include", "")
+            };
+            d.push(json!({"op":"decide","stage":"ft","record":r.id,
+                          "verdict":verdict,"reason":reason}));
+        }
+    }
+    ana.screening_apply(&screening.id, ops(json!(d))).unwrap();
+
+    // Phase 17: a manuscript with three chapters and a word goal.
+    let thesis = ana.create_note(Some(&s.research), "manuscript").unwrap();
+    ana.manuscript_apply(
+        &thesis.id,
+        ops(json!([
+            {"op":"setTitle","title":"Tese de doutorado"},
+            {"op":"setGoal","words":40000},
+        ])),
+    )
+    .unwrap();
+    for (section, title, body) in [
+        (
+            "s1",
+            "Introdução",
+            "Modelos de linguagem pequenos cabem num notebook, mas esquecem. \
+             Esta tese pergunta o que vale guardar nos pesos e o que vale buscar \
+             fora, em perguntas de medicina de emergência. Na clínica, a mesma \
+             pergunta muda com cada ensaio novo .cite {silva2024} e cada revisão \
+             .cite {oliveira2023}; um modelo que só lembra o que viu fica para \
+             trás .cite {souza2019}.",
+        ),
+        (
+            "s2",
+            "Métodos",
+            "Três braços: livro fechado, recuperação de trechos e memória \
+             ajustada com LoRA, avaliados nas mesmas 2.560 questões.",
+        ),
+        (
+            "s3",
+            "Resultados",
+            "A recuperação venceu nas perguntas de dose; a memória, nas de \
+             raciocínio em várias etapas.",
+        ),
+    ] {
+        let chapter = ana
+            .manuscript_add_chapter(&thesis.id, section, title, 1)
+            .unwrap();
+        ana.set_note_text(&chapter.id, &format!("# {title}\n\n{body}\n"))
+            .unwrap();
+    }
+
+    // Phase 16: a passage of the trial's PDF marked and made a review card.
+    let made = ana
+        .add_pdf_highlight(
+            &s.pdf,
+            2,
+            &[qn_core::HighlightRect {
+                x: 0.115,
+                y: 0.083,
+                w: 0.5,
+                h: 0.047,
+            }],
+            "A mortalidade cardiovascular foi menor no grupo da metformina (razão de riscos 0,82).",
+        )
+        .unwrap();
+    ana.set_review(&s.pdf, &made.highlight.id, true).unwrap();
+
+    // Phase 20: a guarded note, behind the second password.
+    let case = ana.create_note(Some(&s.cardio), "doc").unwrap();
+    ana.set_note_text(
+        &case.id,
+        "# Caso clínico (anonimizado)\n\nPaciente de 82 anos, ICFEp, em uso de \
+         metformina. Discutir na reunião de quinta.\n",
+    )
+    .unwrap();
+    ana.note_sensitive_set(&case.id, true).unwrap();
 }
 
 #[tokio::main]
 async fn main() {
-    // The first argument is just where to write the demo vault; nothing here
-    // trusts it. (args()[0], the program's own path, is never read.)
+    // The first argument is just where to write the demo vault, the second
+    // the day the tasks fall on; nothing here trusts either. (args()[0],
+    // the program's own path, is never read.)
     // nosemgrep: rust.lang.security.args.args
-    let out: std::path::PathBuf = std::env::args()
-        .nth(1)
-        .expect("usage: demo_vault <folder>")
+    let mut args = std::env::args().skip(1);
+    let out: std::path::PathBuf = args
+        .next()
+        .expect("usage: demo_vault <folder> [YYYY-MM-DD]")
         .into();
+    let day = seed_day(args.next());
     std::fs::create_dir_all(&out).unwrap();
 
     // Ana: the vault the screenshots show.
@@ -339,6 +764,7 @@ async fn main() {
     let personal = ana.create_folder("Pessoal", None).unwrap();
     let n = ana.create_note(Some(&research.id), "doc").unwrap();
     ana.set_note_text(&n.id, RESEARCH).unwrap();
+    let first_note = n.id.clone();
     let lesson = ana.create_note(Some(&classes.id), "doc").unwrap();
     ana.set_note_text(&lesson.id, LESSON).unwrap();
     let n = ana.create_note(Some(&personal.id), "doc").unwrap();
@@ -350,7 +776,18 @@ async fn main() {
     }
     let meeting = ana.create_note(None, "doc").unwrap();
     ana.set_note_text(&meeting.id, MEETING).unwrap();
-    phase_9(&ana, &research.id, &classes.id, &personal.id, &lesson.id);
+    let (cardio, articles, pdf_id) =
+        phase_9(&ana, &research.id, &classes.id, &personal.id, &lesson.id);
+    let ids = Seeded {
+        research: research.id.clone(),
+        research_note: first_note.clone(),
+        lesson: lesson.id.clone(),
+        cardio,
+        articles,
+        pdf: pdf_id,
+        day,
+    };
+    phases_11_to_20(&ana, &ids);
     ana.sync_enable(SERVER).unwrap();
     until("ana online", || online(&ana)).await;
 

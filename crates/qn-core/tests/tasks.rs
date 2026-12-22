@@ -426,6 +426,32 @@ fn a_notes_open_boxes_become_linked_tasks_once() {
 }
 
 #[test]
+fn a_box_made_before_the_weekday_rule_changed_is_not_made_again() {
+    let (_d, mut ws) = fresh();
+    let note = ws.create_note(None, NoteKind::Doc).unwrap().id;
+    // Up to v0.10.31 this box kept "sexta" in its title; the task made
+    // then still counts as the box's task.
+    let made = ws
+        .add_note_tasks(&note, "- [ ] Mandar o resumo", today(), Lang::Pt)
+        .unwrap();
+    let shown = made.added[0].clone();
+    let mut edited = shown.clone();
+    edited.title = "Mandar o resumo sexta".into();
+    ws.update_task(shown, edited).unwrap();
+    let again = ws
+        .add_note_tasks(
+            &note,
+            "- [ ] Mandar o resumo sexta #Tese p2",
+            today(),
+            Lang::Pt,
+        )
+        .unwrap();
+    assert!(again.added.is_empty());
+    assert_eq!(again.skipped, 1);
+    assert_eq!(linked(&mut ws, &note), vec!["Mandar o resumo sexta"]);
+}
+
+#[test]
 fn a_box_from_a_meetings_minutes_counts_from_the_meeting_day() {
     let (_d, mut ws) = fresh();
     let note = ws.create_note(None, NoteKind::Doc).unwrap().id;

@@ -12,7 +12,13 @@ export default defineConfig({
   clearScreen: false,
   server: { port: 1420, strictPort: true },
   envPrefix: ["VITE_", "TAURI_ENV_"],
-  build: { target: "es2022", sourcemap: false },
+  build: {
+    target: "es2022",
+    sourcemap: false,
+    // Two pages: the app, and the hidden frame Mermaid draws in
+    // (src/code/mermaidFrame.ts), which needs a window of its own.
+    rollupOptions: { input: { main: "index.html", mermaid: "mermaid-frame.html" } },
+  },
   test: {
     environment: "jsdom",
     globals: false,

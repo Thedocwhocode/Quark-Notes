@@ -67,6 +67,20 @@ describe("vault graph", () => {
     expect(screen.getByShadowRole("application", { name: "2 notas · 1 ligação" })).toBeTruthy();
   });
 
+  it("cuts a long title so it stays readable, ending in an ellipsis", async () => {
+    // The stand-in canvas measures 7 pixels per character, so the 220-pixel
+    // room for a title holds 31 characters with the "…".
+    const long = "Uma revisão sistemática muito longa sobre metformina em idosos";
+    const graph: Graph = { nodes: [dot("a", long, 0, 0, 1), dot("b", "Krebs", 100, 0, 1)], edges: [[0, 1]], total: 2, center: null };
+    show(vi.fn(() => Promise.resolve(graph)));
+    await screen.findByShadowText("2 notas · 1 ligação");
+    // A note found is always titled in the drawing.
+    fireEvent.input(screen.getByShadowLabelText("Encontrar no grafo"), { target: { value: "metformina" } });
+    fireEvent.click(await screen.findByShadowRole("button", { name: long }));
+    await waitFor(() => expect(canvas.texts).toContain("Uma revisão sistemática muito…"));
+    expect(canvas.texts).not.toContain(long);
+  });
+
   it("asks again with each filter", async () => {
     const graphVault = vi.fn(() => Promise.resolve(pair));
     const { container } = show(graphVault);

@@ -10,6 +10,7 @@
   "idle_never_warning": "Sin el cierre automático, quien se siente ante esta computadora con la bóveda abierta lee sus notas.",
   "access_title": "Diario de acceso",
   "access_intro": "Se añade aquí una línea cada vez que las notas sensibles se abren con la contraseña; después, la primera vez que cada una de ellas se abre mientras siguen abiertas, y cada vez que una de ellas se exporta, se comparte, se desmarca, va a la papelera o se elimina en este dispositivo. La línea se escribe antes del acto: sin ella el acto no ocurre, y si el acto falla después la línea queda. Las líneas solo se añaden, quedan en la bóveda y cada una se comprueba con la anterior: una línea cambiada o quitada aparece abajo. El diario es solo de este dispositivo.",
+  "access_holds_zero": "El diario cuadra: ninguna línea todavía.",
   "access_holds_one": "El diario cuadra: {{count}} línea, ninguna cambiada.",
   "access_holds_other": "El diario cuadra: {{count}} líneas, ninguna cambiada.",
   "access_broken": "La línea {{line}} no cuadra con las anteriores: ella, o una línea anterior, se cambió o se quitó fuera de la app.",

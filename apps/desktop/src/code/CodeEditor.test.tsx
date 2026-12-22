@@ -19,12 +19,16 @@ import { ApiContext } from "../lib/context";
 import type { CodeOp, CodeView, NoteSummary, TextEdit } from "../lib/types";
 
 // Mermaid can't draw in the test window: this stand-in "draws" the text it
-// gets, so a test can see which text reached the drawing.
+// gets, so a test can see which text reached the drawing. It draws here,
+// in place of the app's hidden drawing room (mermaidRoom.ts).
 const mermaid = vi.hoisted(() => ({
   initialize: vi.fn(),
   render: vi.fn((_id: string, text: string) => Promise.resolve({ svg: `<svg><text>${text.length}</text></svg>` })),
 }));
-vi.mock("mermaid", () => ({ default: mermaid }));
+vi.mock("./mermaidRoom", async (original) => {
+  const { drawer } = await import("./mermaidDraw");
+  return { ...(await original<typeof import("./mermaidRoom")>()), drawInRoom: drawer(() => Promise.resolve(mermaid)) };
+});
 
 // The real grammars, with a way for one test to make a load fail.
 vi.mock("./languages", async (original) => {

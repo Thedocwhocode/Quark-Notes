@@ -96,7 +96,17 @@ fn marker(tok: &Token<'_>) -> Option<Found> {
 /// O que começa no pedaço `i`, testando na ordem que resolve as
 /// ambiguidades: "toda segunda" é repetição antes de ser data, "até
 /// sexta" é fim antes de ser data, "2h" é hora antes de ser duração.
-fn found_at(t: &[Token<'_>], i: usize, today: Date, lang: Lang) -> Option<(usize, Found)> {
+///
+/// `markers_close` diz se projeto, etiqueta e prioridade depois de um dia
+/// da semana solto ainda o deixam no fim da linha (a regra desde a
+/// v0.10.32); sem isso, vale a regra anterior, que [`legacy_title`] usa.
+fn found_at(
+    t: &[Token<'_>],
+    i: usize,
+    today: Date,
+    lang: Lang,
+    markers_close: bool,
+) -> Option<(usize, Found)> {
     if let Some(f) = marker(&t[i]) {
         return Some((1, f));
     }
@@ -112,7 +122,11 @@ fn found_at(t: &[Token<'_>], i: usize, today: Date, lang: Lang) -> Option<(usize
     if let Some(m) = words::date_at(t, i, today, lang) {
         // Um dia da semana solto só conta no fim da linha, antes de uma
         // hora ou escrito com "-feira": "revisar segunda versão" não é data.
-        let at_end = t[i + m.len..].iter().all(|tok| tok.literal);
+        // Projeto, etiqueta e prioridade depois dele saem do título, então
+        // "mandar o resumo sexta #Tese p2" ainda termina na sexta.
+        let at_end = t[i + m.len..]
+            .iter()
+            .all(|tok| tok.literal || (markers_close && marker(tok).is_some()));
         if !m.bare || at_end || words::time_at(t, i + m.len).is_some() {
             // O texto do aviso é a própria data, não a palavra de ligação.
             let raw = t[i + m.len - 1].raw.to_owned();
@@ -181,6 +195,20 @@ fn keep_first<T>(slot: &mut Option<T>, value: T) -> bool {
 /// Lê uma linha da entrada rápida. `today` é a data de quem escreve;
 /// `lang` decide a ordem de dia e mês em "03/04".
 pub fn parse(input: &str, today: Date, lang: Lang) -> QuickTask {
+    parse_with(input, today, lang, true)
+}
+
+/// O título que a linha teria até a v0.10.31, quando um dia da semana
+/// solto seguido de projeto, etiqueta ou prioridade ficava no título
+/// ("Mandar o resumo sexta"). Serve para reconhecer uma tarefa feita
+/// antes com esse título e não criá-la de novo.
+pub fn legacy_title(input: &str, today: Date, lang: Lang) -> String {
+    parse_with(input, today, lang, false).title
+}
+
+/// [`parse`], com a regra do dia da semana solto escolhida por
+/// `markers_close` (veja [`found_at`]).
+fn parse_with(input: &str, today: Date, lang: Lang, markers_close: bool) -> QuickTask {
     let toks = words::tokenize(input);
     let t = &toks.list;
     let mut out = QuickTask::default();
@@ -194,7 +222,7 @@ pub fn parse(input: &str, today: Date, lang: Lang) -> QuickTask {
     let mut i = 0;
     while i < t.len() {
         let Some((len, found)) = (!t[i].literal)
-            .then(|| found_at(t, i, today, lang))
+            .then(|| found_at(t, i, today, lang, markers_close))
             .flatten()
         else {
             i += 1;
@@ -431,6 +459,18 @@ mod tests {
         assert_eq!(pt("Revisar na quinta o texto").due, Some(d(2026, 12, 10)));
         assert_eq!(pt("Revisar próxima segunda").due, Some(d(2026, 12, 14)));
         assert_eq!(pt("Revisar segunda que vem").due, Some(d(2026, 12, 14)));
+        // Markers after the weekday leave the title, so it still ends there.
+        let q = pt("Mandar o resumo sexta #Tese p2");
+        assert_eq!(q.due, Some(d(2026, 12, 11)));
+        assert_eq!(q.title, "Mandar o resumo");
+        assert_eq!(pt("Revisar segunda #Tese versão do texto").due, None);
+        // The title the rule before gave, to know a task made back then.
+        let old = |s: &str| legacy_title(s, today(), Lang::Pt);
+        assert_eq!(
+            old("Mandar o resumo sexta #Tese p2"),
+            "Mandar o resumo sexta"
+        );
+        assert_eq!(old("Ler o capítulo até sexta"), "Ler o capítulo");
     }
 
     #[test]

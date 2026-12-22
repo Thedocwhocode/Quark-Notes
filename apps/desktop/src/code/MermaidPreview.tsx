@@ -5,9 +5,10 @@
 //
 // Safety: Mermaid runs in its strictest mode (no clicks, no scripts, labels
 // as plain SVG text, none of which a diagram's own `%%{init}%%` line can
-// loosen), and the finished drawing is shown as a picture (an <img> of the
-// SVG), so even a drawing that slipped something past Mermaid
-// could run nothing and load nothing: a picture can't run code.
+// loosen), in a hidden frame of its own (mermaidRoom.ts), and the finished
+// drawing is shown as a picture (an <img> of the SVG), so even a drawing
+// that slipped something past Mermaid could run nothing and load nothing:
+// a picture can't run code.
 //
 // Analogy: a draftsman at the next desk. You dictate "A goes to B"; when
 // you pause, they redraw the sketch and hold it up. If what you said makes
@@ -16,74 +17,14 @@ import { useEffect, useRef, useState } from "react";
 import { Button, useDark } from "../ui";
 import { useT } from "../i18n";
 import { errorText } from "../lib/api";
+import { MAX_TEXT } from "./mermaidDraw";
+import { RoomError, drawInRoom } from "./mermaidRoom";
 
 /** How long the typing must pause before the drawing is redone. */
 const WAIT_MS = 400;
 
-/** The most text Mermaid draws (its own `maxTextSize`, kept as the default). */
-const MAX_TEXT = 50_000;
-
-/** The most arrows one drawing may have (Mermaid's `maxEdges`, kept as the default). */
-const MAX_EDGES = 500;
-
 /** The longest error shown; Mermaid's messages can quote the whole line. */
 const MAX_ERROR = 600;
-
-/** Settings a diagram's own `%%{init: …}%%` line may not change: Mermaid's
- * own list, plus the labels mode and the sanitizer's settings. */
-const LOCKED = ["secure", "securityLevel", "startOnLoad", "maxTextSize", "suppressErrorRendering", "maxEdges", "htmlLabels", "dompurifyConfig"];
-
-type Mermaid = (typeof import("mermaid"))["default"];
-
-// One Mermaid for the whole app, loaded on first use.
-let loading: Promise<Mermaid> | null = null;
-/** Mermaid itself, loaded (once) as its own chunk the first time a diagram is drawn. */
-function loadMermaid(): Promise<Mermaid> {
-  loading ??= import("mermaid").then(
-    (m) => m.default,
-    (e: unknown) => {
-      // A failed load is tried again next time, not remembered forever.
-      loading = null;
-      throw e;
-    },
-  );
-  return loading;
-}
-
-// Mermaid keeps one global setup and draws in a scratch element of the
-// page, so drawings are made one at a time, in order.
-let queue: Promise<unknown> = Promise.resolve();
-let drawn = 0;
-
-/** Draws `text` as SVG text in the app's light or dark colors. Throws
- * Mermaid's error when the text is not a diagram it can draw. */
-export function drawMermaid(text: string, dark: boolean): Promise<string> {
-  const job = queue.then(async () => {
-    const mermaid = await loadMermaid();
-    mermaid.initialize({
-      startOnLoad: false,
-      secure: LOCKED,
-      securityLevel: "strict",
-      htmlLabels: false,
-      suppressErrorRendering: true,
-      maxTextSize: MAX_TEXT,
-      maxEdges: MAX_EDGES,
-      theme: dark ? "dark" : "default",
-    });
-    const id = `qn-mermaid-${++drawn}`;
-    try {
-      return (await mermaid.render(id, text)).svg;
-    } finally {
-      // Mermaid removes its scratch element itself; this covers the cases
-      // where an error left it behind.
-      document.getElementById(id)?.remove();
-      document.getElementById(`d${id}`)?.remove();
-    }
-  });
-  // The next drawing waits for this one, whether it worked or not.
-  queue = job.catch(() => undefined);
-  return job;
-}
 
 /** The SVG as a picture address (a blob, which has no length limit as a
  * data address has): shown by an <img>, it can't run anything. The caller
@@ -99,11 +40,13 @@ export interface MermaidPreviewProps {
   onStarter?: () => void;
   /** How long typing must pause before redrawing (tests use 0). */
   wait?: number;
+  /** What draws the text (tests draw in their own window). */
+  draw?: (text: string, dark: boolean) => Promise<string>;
 }
 
 /** The drawing of `text`, redone a moment after it stops changing. The last
  * good drawing stays while the text has an error, under the error message. */
-export function MermaidPreview({ text, onStarter, wait = WAIT_MS }: MermaidPreviewProps) {
+export function MermaidPreview({ text, onStarter, wait = WAIT_MS, draw = drawInRoom }: MermaidPreviewProps) {
   const { t } = useT();
   const dark = useDark();
   const [picture, setPicture] = useState<string | null>(null);
@@ -140,7 +83,7 @@ export function MermaidPreview({ text, onStarter, wait = WAIT_MS }: MermaidPrevi
     }
     const timer = setTimeout(() => {
       setBusy(true);
-      drawMermaid(text, dark).then(
+      draw(text, dark).then(
         (svg) => {
           if (mine !== asked.current) return;
           setPicture(asPicture(svg));
@@ -149,7 +92,11 @@ export function MermaidPreview({ text, onStarter, wait = WAIT_MS }: MermaidPrevi
         },
         (e: unknown) => {
           if (mine !== asked.current) return;
-          const message = errorText(e);
+          const message = !(e instanceof RoomError)
+            ? errorText(e)
+            : e.why === "slow"
+              ? t("code:diagram_room_slow")
+              : t("code:diagram_room_closed");
           setProblem(message.length > MAX_ERROR ? `${message.slice(0, MAX_ERROR)}…` : message);
           setBusy(false);
         },
@@ -162,7 +109,7 @@ export function MermaidPreview({ text, onStarter, wait = WAIT_MS }: MermaidPrevi
       // nothing would free.
       asked.current += 1;
     };
-  }, [text, dark, empty, wait, t]);
+  }, [text, dark, empty, wait, draw, t]);
 
   return (
     <section className="qn-mermaid" aria-label={t("code:diagram_label")} aria-busy={busy}>
