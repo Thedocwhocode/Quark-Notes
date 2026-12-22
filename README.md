@@ -175,10 +175,14 @@ ABNT.
 ## Uma IA que não sai do seu computador
 
 Toda a IA é opcional e roda neste computador: llama.cpp com Gemma 4 ou Qwen3,
-Whisper para a voz e EmbeddingGemma 2 para a busca por sentido (no Windows, o
-e5-small). Os modelos são
+Whisper para a voz e EmbeddingGemma 2 para a busca por sentido. Os modelos são
 baixados uma vez e conferidos por SHA-256. A nuvem só entra se você ligar, com a sua
 própria chave.
+
+> **No Windows**, o servidor do modelo de linguagem (Gemma 4 ou Qwen3) ainda não
+> roda: perguntas, resumos e tradução pedem Linux ou macOS, ou a nuvem com a sua
+> chave, e o resumo de reuniões, que nunca vai para a nuvem, pede Linux ou macOS. Ditado, transcrição de reuniões e a busca por sentido
+> (com o e5-small) funcionam no Windows também.
 
 - **Pergunte às notas.** A resposta vem com citações que abrem a nota de origem.
 - **Busca por sentido.** "Hipertensão" encontra a nota que fala em "pressão alta", e "curva de sobrevida" acha a figura dentro do PDF.
@@ -245,7 +249,7 @@ lacrado que de fato viaja.
 
 - **Trava por inatividade**: o cofre fecha sozinho depois do tempo que você escolher, e as chaves saem da memória.
 - **Exportar tudo e apagar a conta**: todas as notas numa pasta, em formatos abertos, e a conta apagada no app e no servidor, com comprovante.
-- **Prazos de guarda**: o som e a transcrição de uma reunião se apagam no dia escolhido.
+- **Prazos de guarda**: o som e a transcrição de uma reunião se apagam no dia escolhido; se o cofre estiver trancado nesse dia, na próxima vez que ele for aberto.
 - **PDFs num processo isolado** e imagens redesenhadas sem metadados, para um arquivo malicioso não alcançar o cofre.
 
 Controles pensados para HIPAA, ISO 27001, SOC 2 e GDPR/LGPD estão mapeados em
@@ -287,8 +291,8 @@ em qualquer computador recente.
 | Notas, cofre, tarefas e Sync | 4 GB | ~150 MB |
 | Busca por sentido (EmbeddingGemma 2 ou e5-small) | 4 a 8 GB | 0,3 a 0,55 GB |
 | Ditado e reuniões (Whisper) | 4 GB | 61 a 575 MB, mais 28 MB para separar vozes |
-| IA leve · Gemma 4 E2B | 8 GB | ~2,8 GB |
-| IA padrão · Gemma 4 E4B | 16 GB | ~4,6 GB |
+| IA leve · Gemma 4 E2B (Linux e macOS) | 8 GB | ~2,8 GB |
+| IA padrão · Gemma 4 E4B (Linux e macOS) | 16 GB | ~4,6 GB |
 
 Com GPU (Vulkan, CUDA ou Metal) as respostas saem bem mais rápido. A tabela completa,
 com Qwen3 e estimativas de velocidade, está no

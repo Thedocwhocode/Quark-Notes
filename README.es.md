@@ -177,10 +177,14 @@ lista en ABNT.
 ## Una IA que no sale de tu computadora
 
 Toda la IA es opcional y corre en esta computadora: llama.cpp con Gemma 4 o Qwen3,
-Whisper para la voz y EmbeddingGemma 2 para la búsqueda por significado (en
-Windows, e5-small). Los modelos
+Whisper para la voz y EmbeddingGemma 2 para la búsqueda por significado. Los modelos
 se descargan una vez y se verifican por SHA-256. La nube solo entra si la activas,
 con tu propia llave.
+
+> **En Windows**, el servidor del modelo de lenguaje (Gemma 4 o Qwen3) todavía no
+> corre: preguntas, resúmenes y traducción piden Linux o macOS, o la nube con tu
+> propia llave, y el resumen de reuniones, que nunca va a la nube, pide Linux o macOS. El dictado, la transcripción de reuniones y
+> la búsqueda por significado (con e5-small) funcionan también en Windows.
 
 - **Pregunta a tus notas.** La respuesta trae citas que abren la nota de origen.
 - **Búsqueda por significado.** "Hipertensión" encuentra la nota que habla de "presión alta", y "curva de supervivencia" encuentra la figura dentro del PDF.
@@ -247,7 +251,7 @@ sellado que de verdad viaja.
 
 - **Cierre por inactividad**: la bóveda se cierra sola después del tiempo que elijas, y las llaves salen de la memoria.
 - **Exportar todo y borrar la cuenta**: todas las notas en una carpeta, en formatos abiertos, y la cuenta borrada en la app y en el servidor, con comprobante.
-- **Plazos de conservación**: el sonido y la transcripción de una reunión se borran el día elegido.
+- **Plazos de conservación**: el sonido y la transcripción de una reunión se borran el día elegido; si la bóveda está cerrada ese día, la próxima vez que se abra.
 - **PDF en un proceso aislado** e imágenes redibujadas sin metadatos, para que un archivo malicioso no alcance la bóveda.
 
 Los controles pensados para HIPAA, ISO 27001, SOC 2 y GDPR/LGPD están mapeados en
@@ -289,8 +293,8 @@ corre en cualquier computadora reciente.
 | Notas, bóveda, tareas y Sync | 4 GB | ~150 MB |
 | Búsqueda por significado (EmbeddingGemma 2 o e5-small) | 4 a 8 GB | 0,3 a 0,55 GB |
 | Dictado y reuniones (Whisper) | 4 GB | 61 a 575 MB, más 28 MB para separar voces |
-| IA ligera · Gemma 4 E2B | 8 GB | ~2,8 GB |
-| IA por defecto · Gemma 4 E4B | 16 GB | ~4,6 GB |
+| IA ligera · Gemma 4 E2B (Linux y macOS) | 8 GB | ~2,8 GB |
+| IA por defecto · Gemma 4 E4B (Linux y macOS) | 16 GB | ~4,6 GB |
 
 Con GPU (Vulkan, CUDA o Metal) las respuestas salen mucho más rápido. La tabla
 completa, con Qwen3 y estimaciones de velocidad, está en el

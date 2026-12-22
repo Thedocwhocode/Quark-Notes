@@ -178,10 +178,14 @@ build the list in ABNT style.
 ## An AI that never leaves your computer
 
 All AI is optional and runs on this computer: llama.cpp with Gemma 4 or Qwen3,
-Whisper for voice and EmbeddingGemma 2 for search by meaning (e5-small on
-Windows). Models are
+Whisper for voice and EmbeddingGemma 2 for search by meaning. Models are
 downloaded once and checked by SHA-256. The cloud only comes in if you switch it
 on, with your own key.
+
+> **On Windows**, the language model server (Gemma 4 or Qwen3) does not run yet:
+> questions, summaries and translation need Linux or macOS, or the cloud with your
+> own key, and meeting summaries, which never go to the cloud, need Linux or macOS. Dictation, meeting transcripts and search by
+> meaning (with e5-small) work on Windows too.
 
 - **Ask your notes.** The answer comes with citations that open the source note.
 - **Search by meaning.** "Hypertension" finds the note that says "high blood pressure", and "survival curve" finds the figure inside the PDF.
@@ -248,7 +252,7 @@ sealed envelope that actually travels.
 
 - **Idle lock**: the vault closes by itself after the time you choose, and the keys leave memory.
 - **Export everything and delete the account**: all notes in a folder, in open formats, and the account deleted in the app and on the server, with a receipt.
-- **Retention deadlines**: a meeting's sound and transcript erase themselves on the chosen day.
+- **Retention deadlines**: a meeting's sound and transcript erase themselves on the chosen day; if the vault is locked that day, the next time it is opened.
 - **PDFs in an isolated process** and images redrawn without metadata, so a malicious file never reaches the vault.
 
 Controls designed with HIPAA, ISO 27001, SOC 2 and GDPR/LGPD in mind are mapped in
@@ -290,8 +294,8 @@ Without AI, it runs on any recent computer.
 | Notes, vault, tasks and Sync | 4 GB | ~150 MB |
 | Search by meaning (EmbeddingGemma 2 or e5-small) | 4 to 8 GB | 0.3 to 0.55 GB |
 | Dictation and meetings (Whisper) | 4 GB | 61 to 575 MB, plus 28 MB to tell voices apart |
-| Light AI · Gemma 4 E2B | 8 GB | ~2.8 GB |
-| Default AI · Gemma 4 E4B | 16 GB | ~4.6 GB |
+| Light AI · Gemma 4 E2B (Linux and macOS) | 8 GB | ~2.8 GB |
+| Default AI · Gemma 4 E4B (Linux and macOS) | 16 GB | ~4.6 GB |
 
 With a GPU (Vulkan, CUDA or Metal) answers come much faster. The full table, with
 Qwen3 and speed estimates, is in the

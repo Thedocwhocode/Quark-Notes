@@ -152,7 +152,9 @@ _本文译自 v0.10.32 版葡萄牙语 README。如有出入，以葡萄牙语�
 
 ## 不离开你电脑的 AI
 
-所有 AI 功能都是可选的，并在这台电脑上运行：llama.cpp 搭配 Gemma 4 或 Qwen3，Whisper 负责语音，EmbeddingGemma 2 负责语义搜索（Windows 上使用 e5-small）。模型只下载一次，并用 SHA-256 校验。只有你自己开启并使用自己的密钥时，云端才会参与。
+所有 AI 功能都是可选的，并在这台电脑上运行：llama.cpp 搭配 Gemma 4 或 Qwen3，Whisper 负责语音，EmbeddingGemma 2 负责语义搜索。模型只下载一次，并用 SHA-256 校验。只有你自己开启并使用自己的密钥时，云端才会参与。
+
+> **在 Windows 上**，语言模型服务器（Gemma 4 或 Qwen3）暂时还不能运行：提问、摘要和翻译需要 Linux 或 macOS，或使用你自己密钥的云端；会议摘要从不交给云端，需要 Linux 或 macOS。听写、会议转写和语义搜索（使用 e5-small）在 Windows 上同样可用。
 
 - **向笔记提问。** 回答附带引用，点击即可打开来源笔记。
 - **语义搜索。** 搜"高血压"能找到写着"血压偏高"的笔记，搜"生存曲线"能找到 PDF 里的那张图。
@@ -213,7 +215,7 @@ _本文译自 v0.10.32 版葡萄牙语 README。如有出入，以葡萄牙语�
 
 - **闲置锁定**：经过你设定的时间后保险库自动关闭，钥匙离开内存。
 - **全部导出和删除账户**：所有笔记以开放格式导出到一个文件夹；账户在应用和服务器上一并删除，并附带回执。
-- **保留期限**：会议的声音和转写在选定的日子自动删除。
+- **保留期限**：会议的声音和转写在选定的日子自动删除；如果当天保险库是锁着的，则在下次打开时删除。
 - **PDF 在隔离进程中读取**，图片去除元数据后重新绘制，恶意文件无法触及保险库。
 
 为 HIPAA、ISO 27001、SOC 2 和 GDPR/LGPD 设计的控制措施整理在 **[合规](docs/CONFORMIDADE.md)**（葡萄牙语）中；这并不是认证。钥匙如何配合、每种攻击如何被挡住：**[Quark Notes 的安全](docs/SEGURANCA.zh-CN.md)**。
@@ -250,8 +252,8 @@ _本文译自 v0.10.32 版葡萄牙语 README。如有出入，以葡萄牙语�
 | 笔记、保险库、任务和同步 | 4 GB | 约 150 MB |
 | 语义搜索（EmbeddingGemma 2 或 e5-small） | 4 至 8 GB | 0.3 至 0.55 GB |
 | 听写和会议（Whisper） | 4 GB | 61 至 575 MB，区分说话人另需 28 MB |
-| 轻量 AI · Gemma 4 E2B | 8 GB | 约 2.8 GB |
-| 默认 AI · Gemma 4 E4B | 16 GB | 约 4.6 GB |
+| 轻量 AI · Gemma 4 E2B（Linux 和 macOS） | 8 GB | 约 2.8 GB |
+| 默认 AI · Gemma 4 E4B（Linux 和 macOS） | 16 GB | 约 4.6 GB |
 
 有 GPU（Vulkan、CUDA 或 Metal）时回答会快很多。包含 Qwen3 和速度估算的完整表格见[成熟度计划](docs/PLANO-DE-MATURIDADE.md#requisitos-para-rodar)（葡萄牙语）。
 
