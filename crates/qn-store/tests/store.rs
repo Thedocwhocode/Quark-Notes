@@ -2077,6 +2077,31 @@ fn a_search_treats_the_guarded_notes_before_its_limit() {
     assert!(!guarded.contains("open"));
 }
 
+/// More notes match than the search keeps: the passage is cut only for
+/// the ones kept, after the ranking, and each kept note shows its own
+/// passage, never a neighbour's.
+#[test]
+fn each_kept_hit_shows_its_own_passage_when_more_notes_match_than_are_kept() {
+    let s = mem();
+    for i in 0..60 {
+        let id = format!("n{i}");
+        s.put_note(&note(&id, None, 1)).unwrap();
+        s.index_text(
+            &id,
+            &format!("Nota {i}"),
+            &format!("texto palavra marca{i}x"),
+        )
+        .unwrap();
+    }
+    let hits = s.search("palavra", 50).unwrap();
+    assert_eq!(hits.len(), 50);
+    for (id, passage) in &hits {
+        let own = format!("marca{}x", &id[1..]);
+        assert!(passage.contains("[palavra]"), "{id}: {passage}");
+        assert!(passage.contains(&own), "{id}: {passage}");
+    }
+}
+
 /// Found by its title alone, a guarded note's place tells nothing of its
 /// text (phase 20, 8b2): it comes after the notes searched in full, in
 /// title order, and keeps that place when its text grows, as bm25 (which

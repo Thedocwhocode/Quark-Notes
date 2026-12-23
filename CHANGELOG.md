@@ -9,6 +9,19 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.10.33] - 2026-12-23
+
+### Em linguagem simples
+
+#### Corrigido
+
+- **A busca fica mais rápida num cofre grande.** Quando uma palavra aparece em muitas notas, o app preparava o trecho de amostra de todas elas, embora a lista mostre só as 50 primeiras; agora prepara só o das que aparecem. É como fotocopiar só a prateleira que vai ser emprestada, e não a biblioteca inteira. Num cofre de teste com 10 mil notas que têm a mesma palavra, a segunda busca caiu de cerca de 300 para cerca de 190 milissegundos. O que a lista mostra não muda.
+
+### Corrigido
+
+- `qn-store` (`Store::search_fts`, usado por `search`, `search_scoped` e `search_question`): o `snippet()` do FTS5 era calculado para cada linha que casava, antes do `ORDER BY ... LIMIT`, porque o SQLite monta a linha inteira antes de ordenar. Agora a subconsulta ordena por `bm25`, título e id, guarda o `rowid` das linhas mantidas pelo `LIMIT`, e o trecho é cortado depois, numa subconsulta por esse `rowid`, só para elas. A coluna `searched` marca as linhas buscadas por inteiro; uma nota protegida achada pelo título continua sem trecho, seja qual for o título. O teste `ten_thousand_notes_index_without_holding_the_vault`, que às vezes passava de 500 ms numa máquina lenta do CI, ficou com folga sem mudar o limite.
+- Teste novo: `each_kept_hit_shows_its_own_passage_when_more_notes_match_than_are_kept` (60 notas casam, 50 ficam, cada uma com o próprio trecho).
+
 ## [v0.10.32] - 2026-12-22
 
 ### Em linguagem simples
