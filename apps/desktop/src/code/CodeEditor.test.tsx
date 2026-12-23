@@ -82,7 +82,7 @@ async function cm(): Promise<EditorView> {
 // The conditions waited on are the same; only the patience grows.
 patientWaits();
 
-describe("code note editor", { timeout: 20_000 }, () => {
+describe("code note editor", () => {
   it("opens with the name, language and code, and counts the lines", async () => {
     show();
     const editor = await cm();
