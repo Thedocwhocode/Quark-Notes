@@ -4,7 +4,7 @@
 
 **[Português](README.md) · [English](README.en.md) · Español · [简体中文](README.zh-CN.md)**
 
-_Traducido del README en portugués en la versión v0.10.32. Si difieren, la versión en portugués es la referencia._
+_Traducido del README en portugués en la versión v0.10.33. Si difieren, la versión en portugués es la referencia._
 
 ### Escribe como en un libro, investiga como en un laboratorio y comparte sin entregar la llave.
 
@@ -15,7 +15,7 @@ dispositivo. El servidor solo lleva sobres sellados.
 
 [![ci](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml)
 [![seguridad](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml)
-[![versión](https://img.shields.io/badge/versi%C3%B3n-v0.10.32-3949ab?style=flat-square)](CHANGELOG.es.md)
+[![versión](https://img.shields.io/badge/versi%C3%B3n-v0.10.33-3949ab?style=flat-square)](CHANGELOG.es.md)
 [![licencia](https://img.shields.io/badge/licencia-propietaria-555555?style=flat-square)](#licencias)
 [![motor](https://img.shields.io/badge/motor-GPL--3.0-2e7d32?style=flat-square)](engine/LICENSE)
 

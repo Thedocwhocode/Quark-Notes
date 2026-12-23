@@ -4,7 +4,7 @@
 
 **[Português](README.md) · English · [Español](README.es.md) · [简体中文](README.zh-CN.md)**
 
-_Translated from the Portuguese README at v0.10.32. If the two differ, the Portuguese version is the reference._
+_Translated from the Portuguese README at v0.10.33. If the two differ, the Portuguese version is the reference._
 
 ### Write like a book, research like a lab, and share without handing over the key.
 
@@ -15,7 +15,7 @@ device. The server only carries sealed envelopes.
 
 [![ci](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml)
 [![security](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml)
-[![version](https://img.shields.io/badge/version-v0.10.32-3949ab?style=flat-square)](CHANGELOG.en.md)
+[![version](https://img.shields.io/badge/version-v0.10.33-3949ab?style=flat-square)](CHANGELOG.en.md)
 [![license](https://img.shields.io/badge/license-proprietary-555555?style=flat-square)](#licenses)
 [![engine](https://img.shields.io/badge/engine-GPL--3.0-2e7d32?style=flat-square)](engine/LICENSE)
 

@@ -4,7 +4,7 @@
 
 **[Português](README.md) · [English](README.en.md) · [Español](README.es.md) · 简体中文**
 
-_本文译自 v0.10.32 版葡萄牙语 README。如有出入，以葡萄牙语版本为准。_
+_本文译自 v0.10.33 版葡萄牙语 README。如有出入，以葡萄牙语版本为准。_
 
 ### 像写书一样写作，像在实验室一样研究，分享时不交出钥匙。
 
@@ -13,7 +13,7 @@ _本文译自 v0.10.32 版葡萄牙语 README。如有出入，以葡萄牙语�
 
 [![ci](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml)
 [![安全](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml)
-[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-v0.10.32-3949ab?style=flat-square)](CHANGELOG.zh-CN.md)
+[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-v0.10.33-3949ab?style=flat-square)](CHANGELOG.zh-CN.md)
 [![许可证](https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81-%E4%B8%93%E6%9C%89-555555?style=flat-square)](#许可证)
 [![引擎](https://img.shields.io/badge/%E5%BC%95%E6%93%8E-GPL--3.0-2e7d32?style=flat-square)](engine/LICENSE)
 
