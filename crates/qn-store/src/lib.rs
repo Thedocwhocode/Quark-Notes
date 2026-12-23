@@ -2852,15 +2852,26 @@ impl Store {
     /// always below zero), in title order, so neither its place nor its
     /// snippet tells anything of what is in it. Like a sealed envelope
     /// filed by the name on it, never by how heavy it is.
+    ///
+    /// The passage is cut only for the `limit` rows kept, after the ranking:
+    /// cut for every match, a word found in all of 10,000 notes cost 10,000
+    /// cuts to show 50, like photocopying a whole library to lend one shelf.
+    /// `searched` marks the rows of the first branch, the ones that may show
+    /// a passage; a guarded note found by its title never gets one, whatever
+    /// its title is.
     fn search_fts(&self, fts: &str, limit: u32, guarded: Guarded) -> Result<Vec<(String, String)>> {
         if fts.is_empty() {
             return Ok(Vec::new());
         }
         let mut st = self.conn.prepare(concat!(
             guarded_folders!(),
-            "SELECT id, snip FROM (
-               SELECT f.note_id AS id, snippet(notes_fts, 2, char(1), char(2), '…', 12) AS snip,
-                      bm25(notes_fts, 0.0, 4.0, 1.0) AS rank, '' AS title
+            "SELECT top.id, CASE WHEN top.searched = 1 THEN (
+                 SELECT snippet(notes_fts, 2, char(1), char(2), '…', 12)
+                 FROM notes_fts WHERE notes_fts MATCH ?1 AND rowid = top.r
+               ) ELSE '' END
+             FROM (
+               SELECT f.rowid AS r, f.note_id AS id,
+                      bm25(notes_fts, 0.0, 4.0, 1.0) AS rank, '' AS title, 1 AS searched
                FROM notes_fts f JOIN notes n ON n.id = f.note_id
                WHERE notes_fts MATCH ?1 AND n.trashed_at IS NULL AND n.kind IN ",
             note_kinds!(),
@@ -2868,14 +2879,16 @@ impl Store {
             note_is_guarded!(),
             ")
                UNION ALL
-               SELECT f.note_id, '', 0.0, n.title
+               SELECT f.rowid, f.note_id, 0.0, n.title, 0
                FROM notes_fts f JOIN notes n ON n.id = f.note_id
                WHERE notes_fts MATCH ?4 AND ?3 = 1 AND n.trashed_at IS NULL AND n.kind IN ",
             note_kinds!(),
             " AND ",
             note_is_guarded!(),
             "
-             ) ORDER BY rank, title, id LIMIT ?2"
+               ORDER BY rank, title, id LIMIT ?2
+             ) AS top
+             ORDER BY top.rank, top.title, top.id"
         ))?;
         let title = format!("title : ({fts})");
         let rows = st.query_map(params![fts, limit, guarded.code(), title], |r| {

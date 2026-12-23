@@ -11,6 +11,10 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.10.33: búsqueda más rápida en una bóveda grande
+
+- **La búsqueda es más rápida en una bóveda grande.** Cuando una palabra aparece en muchas notas, la app preparaba el fragmento de muestra de todas ellas, aunque la lista solo muestra las 50 primeras; ahora prepara solo el de las que aparecen. Es como fotocopiar solo el estante que se va a prestar, y no la biblioteca entera. En una bóveda de prueba con 10 mil notas que tienen la misma palabra, la segunda búsqueda bajó de unos 300 a unos 190 milisegundos. Lo que muestra la lista no cambia.
+
 ### v0.10.32: Mermaid dibuja en la app de verdad, y cuatro arreglos pequeños
 
 - **El dibujo Mermaid aparece en la app de verdad.** En una nota de código en Mermaid, el diagrama ahora se dibuja junto al texto también en la app instalada; antes solo aparecía en las pruebas, y la app decía "No se pudo dibujar este texto.". La app congela `Object.prototype`, el molde común de todos los objetos de JavaScript, para que ningún código lo cambie, y las bibliotecas de Mermaid necesitan construir sobre él para cargar. Ahora Mermaid trabaja en una salita aparte, un marco oculto de la propia app, como un dibujante en una sala junto a una oficina con los muebles atornillados: la oficina sigue cerrada y el dibujo llega listo por la puerta. La salita es de la propia app y no es una barrera de seguridad aparte: la protección de Mermaid sigue siendo su modo más estricto y el dibujo mostrado como imagen. Si la salita no se abre, o un dibujo tarda demasiado, la app lo dice con palabras sencillas y lo intenta de nuevo en el siguiente dibujo.
