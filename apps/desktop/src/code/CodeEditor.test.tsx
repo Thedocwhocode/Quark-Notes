@@ -6,8 +6,8 @@
 // that fails to load leaves the code plain; a Mermaid note shows its
 // diagram beside the text, redrawn as it changes, with a starter example
 // when empty.
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { act, configure, fireEvent, getConfig, render, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
 import { EditorView } from "@codemirror/view";
 import { language } from "@codemirror/language";
@@ -15,6 +15,7 @@ import { CodeEditor } from "./CodeEditor";
 import { grammar, LANGUAGES, keepable, MERMAID } from "./languages";
 import { fakeApi } from "../test/app";
 import { pickSelect } from "../test/select";
+import { patientWaits } from "../test/waits";
 import { ApiContext } from "../lib/context";
 import type { CodeOp, CodeView, NoteSummary, TextEdit } from "../lib/types";
 
@@ -79,14 +80,9 @@ async function cm(): Promise<EditorView> {
 // (more on a busy CI machine). The default one-second wait then gets only
 // a few looks: give each wait, and each test, room for the slow machine.
 // The conditions waited on are the same; only the patience grows.
-let asyncUtilTimeout = 1000;
-beforeAll(() => {
-  asyncUtilTimeout = getConfig().asyncUtilTimeout;
-  configure({ asyncUtilTimeout: 5000 });
-});
-afterAll(() => configure({ asyncUtilTimeout }));
+patientWaits();
 
-describe("code note editor", { timeout: 20_000 }, () => {
+describe("code note editor", () => {
   it("opens with the name, language and code, and counts the lines", async () => {
     show();
     const editor = await cm();
