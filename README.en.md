@@ -4,20 +4,27 @@
 
 **[Português](README.md) · English · [Español](README.es.md) · [简体中文](README.zh-CN.md)**
 
-_Translated from the Portuguese README at v0.9.17. If the two differ, the Portuguese version is the reference._
+_Translated from the Portuguese README at v0.10.33. If the two differ, the Portuguese version is the reference._
 
-### Write like a book, draw like a whiteboard, and share without handing over the key.
+### Write like a book, research like a lab, and share without handing over the key.
 
 A notes app for people who write seriously: documents with a typographic preview,
-an infinite canvas, a library of papers and an AI that runs on your own computer.
-Everything is encrypted on the device. The server only carries sealed envelopes.
+an infinite canvas, the day's tasks, the whole literature review up to an ABNT
+thesis, and an AI that runs on your own computer. Everything is encrypted on the
+device. The server only carries sealed envelopes.
 
 [![ci](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml)
 [![security](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml)
-[![version](https://img.shields.io/badge/version-v0.9.17-3949ab?style=flat-square)](CHANGELOG.en.md)
+[![version](https://img.shields.io/badge/version-v0.10.33-3949ab?style=flat-square)](CHANGELOG.en.md)
 [![license](https://img.shields.io/badge/license-proprietary-555555?style=flat-square)](#licenses)
 [![engine](https://img.shields.io/badge/engine-GPL--3.0-2e7d32?style=flat-square)](engine/LICENSE)
+
 [![zero knowledge](https://img.shields.io/badge/zero-knowledge-c62828?style=flat-square&logo=letsencrypt&logoColor=white)](docs/SEGURANCA.en.md)
+[![post-quantum](https://img.shields.io/badge/post--quantum-ML--KEM%20%C2%B7%20ML--DSA-6a1b9a?style=flat-square)](docs/SEGURANCA.en.md)
+[![offline first](https://img.shields.io/badge/offline-first-00695c?style=flat-square)](#three-wishes-that-usually-fight)
+[![local AI](https://img.shields.io/badge/AI-on%20device-ef6c00?style=flat-square)](#an-ai-that-never-leaves-your-computer)
+[![platforms](https://img.shields.io/badge/Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-desktop-37474f?style=flat-square)](#requirements)
+[![languages](https://img.shields.io/badge/languages-pt%20%C2%B7%20en%20%C2%B7%20es%20%C2%B7%20zh-1565c0?style=flat-square)](#in-four-languages)
 
 [![Rust](https://img.shields.io/badge/Rust-000000?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org)
 [![Tauri 2](https://img.shields.io/badge/Tauri-2-24c8db?style=flat-square&logo=tauri&logoColor=white)](https://tauri.app)
@@ -26,8 +33,10 @@ Everything is encrypted on the device. The server only carries sealed envelopes.
 [![Loro CRDT](https://img.shields.io/badge/Loro-CRDT-ff7a00?style=flat-square)](https://loro.dev)
 [![SQLCipher](https://img.shields.io/badge/SQLCipher-003b57?style=flat-square&logo=sqlite&logoColor=white)](https://www.zetetic.net/sqlcipher/)
 [![WebAssembly](https://img.shields.io/badge/WebAssembly-654ff0?style=flat-square&logo=webassembly&logoColor=white)](https://webassembly.org)
+[![llama.cpp](https://img.shields.io/badge/llama.cpp-local-333333?style=flat-square)](https://github.com/ggml-org/llama.cpp)
+[![Typst](https://img.shields.io/badge/Typst-239dad?style=flat-square&logo=typst&logoColor=white)](https://typst.app)
 
-**[See the app](#write-documents-not-just-text) · [Get started](#start-in-four-commands) · [Security](docs/SEGURANCA.en.md) · [What's new](CHANGELOG.en.md) · [Contributing](#contributing)**
+**[See the app](#write-documents-not-just-text) · [Research](#from-search-to-thesis-without-leaving-the-vault) · [Requirements](#requirements) · [Get started](#start-in-four-commands) · [Security](docs/SEGURANCA.en.md) · [What's new](CHANGELOG.en.md)**
 
 ![Editor with live preview](docs/screenshots/02-editor-e-previa.png)
 
@@ -37,96 +46,175 @@ Everything is encrypted on the device. The server only carries sealed envelopes.
 
 ## Three wishes that usually fight
 
-Notes apps tend to make you pick two out of three: **beautiful writing**
-(Notion, Bear), **real privacy** (Standard Notes, Notesnook) and **working
-offline** (Obsidian, Logseq). Quark Notes keeps all three.
+Notes apps usually make you pick two of three: **beautiful writing** (Notion,
+Bear), **real privacy** (Standard Notes, Notesnook) and **working offline**
+(Obsidian, Logseq). Quark Notes keeps all three.
 
-Picture a padlocked notebook you carry everywhere. It works with no signal. When
-someone needs to read a page, you hand them the key to that page, and the
-courier who carries the notebook from one device to another never sees what is
-written in it.
+Think of a padlocked notebook you carry everywhere. It works with no signal.
+When someone needs to read a page, you hand that person the key to that page,
+and the courier who carries the notebook from one device to another never sees
+what is written.
 
-| 📴 Offline first | 🔐 Zero knowledge | 📐 Documents, not just text | 🧠 AI on your device |
+| 📴 Offline first | 🔐 Zero knowledge | 🎓 Built for research | 🧠 AI on your device |
 |:---:|:---:|:---:|:---:|
-| The vault lives on your computer. The cloud is optional. | The server stores and relays encrypted blobs and never holds a key. | Variables, boxes, columns, tables and formulas in Quarkdown, with a live preview. | Questions, translation, summaries and dictation run here, without sending text to anyone. |
+| The vault lives on your computer. The cloud is optional. | The server stores and relays encrypted blobs without ever holding a key. | From PRISMA screening to an ABNT thesis, with citations checked. | Questions, summaries, dictation and meetings run here, sending text to no one. |
+
+![Feature map](docs/diagrams/funcionalidades.png)
 
 ## Write documents, not just text
 
 The editor speaks [Quarkdown](https://github.com/iamgio/quarkdown): the Markdown
-you already know, plus functions to build a real document. There is nothing to
-memorise; the toolbar buttons write the syntax for you, and the preview shows the
-finished page as you type.
+you already know, plus functions to build a real document. The toolbar buttons
+write the syntax for you, and the preview shows the finished page as you type.
+Comments pinned to the words and suggested changes, with accept and reject, let
+two people review the same text.
 
 | | |
 |:---:|:---:|
 | ![Typographic preview](docs/screenshots/03-previa.png) | ![Note cover gallery](docs/screenshots/24-galeria-de-capas.png) |
-| **Preview.** Boxes, columns, a table, a formula and a loop, drawn by the Quarkdown engine. | **Covers.** Each template already shows the note's own details; the one you pick becomes its thumbnail in the list. |
+| **Preview.** Boxes, columns, a table, a formula and a loop, drawn by the Quarkdown engine. | **Covers.** Each template already shows the note's own data; the chosen one becomes the list thumbnail. |
 
 <details>
 <summary><b>Make your own cover template</b></summary>
 
 ![Cover template editor with preview](docs/screenshots/25-editor-de-modelo.png)
 
-Write the cover in Quarkdown and watch the live preview, filled with this note's
-details. A long title shrinks until it fits and, if it still doesn't, is cut to
-the lines that fit, without hiding the authors or the date.
+Write the cover in Quarkdown and see the live preview with this note's data. A
+long title shrinks until it fits and, if it still doesn't, is cut at the lines
+that fit, without hiding the authors or the date.
 
 </details>
 
-## Think on an infinite canvas
+## Each idea in the shape it needs
 
-Next to your notes sits a whiteboard written in Rust and compiled to WebAssembly.
-It syncs through the same mechanism as the notes, so two people can draw together
-without stepping on each other.
+Not everything is a paragraph. A note can be a table, a mind map, a dashboard, a
+piece of code or an infinite canvas, and each one is encrypted and synced like the
+others. Two people edit at the same time without stepping on each other.
+
+| | |
+|:---:|:---:|
+| ![Table note](docs/screenshots/31-tabela.png) | ![Mind map](docs/screenshots/32-mapa-mental.png) |
+| **Table.** Text, number, date, select and checkbox columns; sorting and filtering never touch what is stored. | **Mind map.** Tab makes a child, Enter a sibling; drag to rearrange and turn it into an outline in one click. |
+| ![Dashboard with blocks](docs/screenshots/33-painel.png) | ![Mermaid diagram beside the code](docs/screenshots/34-mermaid.png) |
+| **Dashboard.** Blocks on a 12-column grid: a note, recent notes, the week's tasks and counters. | **Code and Mermaid.** Colors for 142 languages; in Mermaid, the diagram is drawn beside the text. |
+
+<details>
+<summary><b>The infinite canvas</b></summary>
 
 | | |
 |:---:|:---:|
 | ![Infinite canvas](docs/screenshots/04-quadro-branco.png) | ![Arranging the canvas in words](docs/screenshots/20-organizar-quadro.png) |
-| **Canvas.** Shapes, arrows and text, with undo and redo that respect changes from other devices. | **Arrange.** Say in your own words what to connect, align or add; it all goes in at once, and Ctrl+Z undoes it. |
+| **Canvas.** Shapes, arrows, text and notes as cards, in Rust compiled to WebAssembly. | **Arrange.** Say in your own words what to link, align or add; Ctrl+Z undoes it. |
 | ![Pasting a Mermaid flowchart](docs/screenshots/18-colar-mermaid.png) | ![The diagram on the canvas](docs/screenshots/19-diagrama-no-quadro.png) |
-| **Diagram.** Paste a Mermaid flowchart, or ask for one from a note. | **Result.** It becomes shapes you edit like any other, below what was already drawn. |
+| **Diagram.** Paste a Mermaid flowchart, or ask for one from a note. | **Result.** It becomes shapes you edit like the others. |
+
+</details>
+
+## Link your ideas
+
+Type `[[` and pick a note: the link is born there, and the target note gets the
+list of who points to it. The graph shows the whole network, with filters by
+folder, kind and date, and suggests similar notes that don't know each other yet.
+When you want to show the result, export the notes as a static website that opens
+in any browser.
+
+![Note graph](docs/screenshots/35-grafo.png)
+
+## Your day, in the same vault
+
+A full planner, encrypted like the notes and needing no internet.
+
+| | |
+|:---:|:---:|
+| ![Tasks on a Kanban board](docs/screenshots/26-tarefas-quadro.png) | ![The day's agenda](docs/screenshots/27-hoje.png) |
+| **Tasks.** One-line quick entry in four languages ("Send the summary friday #Thesis p2"), projects as a list or Kanban, subtasks and repeats. | **Today.** Drag a task onto the 15-minute grid and see whether the day still fits the planned hours. |
+| ![Pomodoro](docs/screenshots/28-pomodoro.png) | ![Note tasks](docs/screenshots/30-tarefas-da-nota.png) |
+| **Pomodoro.** Focus tied to a task, against its estimate; closing the window doesn't lose the count. | **Note tasks.** `- [ ]` boxes become tasks in one click, and each task opens the note it came from. |
+
+<details>
+<summary><b>Reminders and QR codes</b></summary>
+
+![QR code](docs/screenshots/29-qr-code.png)
+
+**Reminders** arrive through the system itself, even with the window minimized or
+the vault locked (then without saying which task). **QR codes** from a link or
+text, made on this computer, as PNG or SVG.
+
+</details>
+
+## From search to thesis, without leaving the vault
+
+For people who live on papers: each step of the literature review has its own
+tool, and what comes out of one goes into the next.
+
+![From search to thesis](docs/diagrams/pesquisa.png)
+
+| | |
+|:---:|:---:|
+| ![Systematic review screening](docs/screenshots/38-triagem.png) | ![PRISMA 2020 diagram](docs/screenshots/39-prisma.png) |
+| **Screening.** Imports searches (RIS, BibTeX, CSL-JSON), removes duplicates and decides on title, abstract and full text; two blind reviewers, with Cohen's kappa. | **PRISMA 2020.** The diagram draws itself with counts that add up; export as SVG and CSV. |
+| ![PDF reader with a highlight](docs/screenshots/36-leitor-pdf.png) | ![Extraction matrix](docs/screenshots/37-matriz.png) |
+| **PDF reader.** The PDF stays encrypted in the vault; a highlight becomes a note or a review card. | **Extraction matrix.** One row per paper, one column per variable, each answer with its page and passage; the local AI can suggest. |
+| ![Spaced review](docs/screenshots/40-revisao.png) | ![Manuscript in chapters](docs/screenshots/41-manuscrito.png) |
+| **Spaced review.** Highlights come back at the right time, on the FSRS schedule. | **Manuscript.** The thesis in chapters, with word goals, versions to compare and output as an ABNT PDF (Typst) and DOCX. |
+
+![Check references](docs/screenshots/42-conferir-referencias.png)
+
+**Check references** finds citations with no reference, references never cited and
+retracted papers (from the Retraction Watch database, downloaded only with your
+permission). Cite by typing `@doi:` or `@pmid:`, bring in your Zotero library and
+build the list in ABNT style.
+
+<details>
+<summary><b>The paper library</b></summary>
+
+| | |
+|:---:|:---:|
+| ![Paper library of a folder](docs/screenshots/22-biblioteca.png) | ![Paper record open beside the text](docs/screenshots/23-ficha-do-artigo.png) |
+| **Library.** The papers in a table, filtered by text, study type and year. | **Record.** Title, authors, journal, DOI and study type, read from the PDF or from the internet, with your permission. |
+
+</details>
 
 ## An AI that never leaves your computer
 
-All the AI is optional and runs on this computer (llama.cpp with Gemma 4 or Qwen3, Whisper
-and a model for search by meaning). The models are downloaded once and checked by
-SHA-256. The cloud only comes in if you turn it on, with your own key.
+All AI is optional and runs on this computer: llama.cpp with Gemma 4 or Qwen3,
+Whisper for voice and EmbeddingGemma 2 for search by meaning. Models are
+downloaded once and checked by SHA-256. The cloud only comes in if you switch it
+on, with your own key.
+
+> **On Windows**, the language model server (Gemma 4 or Qwen3) does not run yet:
+> questions, summaries and translation need Linux or macOS, or the cloud with your
+> own key, and meeting summaries, which never go to the cloud, need Linux or macOS. Dictation, meeting transcripts and search by
+> meaning (with e5-small) work on Windows too.
 
 - **Ask your notes.** The answer comes with citations that open the source note.
-- **Search by meaning.** "Hypertension" finds the note that talks about "high blood pressure".
-- **Assistant.** Summarises the note, lists its tasks or writes a passage, which only goes where you choose.
-- **Translation.** A new note in the language you pick, with the formatting kept.
-- **Voice.** Dictate a note or transcribe an audio file.
+- **Search by meaning.** "Hypertension" finds the note that says "high blood pressure", and "survival curve" finds the figure inside the PDF.
+- **Assistant and translation.** Summarizes, lists tasks, writes a passage or translates the note, always in a copy you choose where to place.
+- **Dictation from anywhere.** A shortcut records, Whisper writes, and the text becomes a note or goes to the clipboard.
+- **Meetings.** Microphone and system sound on separate channels, live transcript, numbered voices and a summary with decisions and tasks.
+
+![The meeting never leaves your computer](docs/diagrams/reuniao.png)
 
 | | |
 |:---:|:---:|
-| ![Writing assistant in a note](docs/screenshots/21-assistente.png) | ![Translate note dialog](docs/screenshots/17-traduzir-nota.png) |
-| **Assistant.** Summarise, list the tasks or write a passage. | **Translate.** The original stays as it is; the translation goes into the same folder. |
+| ![Voice window](docs/screenshots/43-voz.png) | ![Meeting window](docs/screenshots/44-reuniao.png) |
+| **Voice.** Models, the global shortcut and the voice separator (28 MB), all downloaded and deleted here. | **Meeting.** Consent before recording, a notice fixed on screen and the sound erased on the deadline you choose. |
 
-## Your scientific library
-
-For people who live on papers: the Scientific tab turns a folder into a library.
+<details>
+<summary><b>Assistant and translation</b></summary>
 
 | | |
 |:---:|:---:|
-| ![A folder's paper library](docs/screenshots/22-biblioteca.png) | ![Paper record open beside the text](docs/screenshots/23-ficha-do-artigo.png) |
-| **Library.** The papers in a table, filtered by text, study type and year. | **Record.** Title, authors, journal, DOI and study type, read from the PDF or from the internet, with your permission. |
+| ![Text assistant in the note](docs/screenshots/21-assistente.png) | ![Translate note window](docs/screenshots/17-traduzir-nota.png) |
+| **Assistant.** Summarize, task list or write a passage. | **Translate.** The original stays as it is; the translation goes into the same folder. |
 
-- **PDFs in the vault**, encrypted like the notes and synced to your other devices.
-- **Search inside the PDFs**, by word and by meaning.
-- **Structured summary** (PICOT, or the outline that fits the study type), written by the local AI.
-- **References** in BibTeX, RIS and CSL-JSON, to and from Zotero, Mendeley or EndNote.
-- **Folders with an icon and a colour**, to spot each subject at a glance.
-- **Extraction matrix**: one row per article and one column per variable, each answer can carry the page and excerpt that back it up; exports to CSV and spreadsheet.
-- **Systematic review screening**: imports the databases' searches (RIS, BibTeX, CSL-JSON), removes duplicates, decides on title and abstract and then on full text, with a reason, and draws the PRISMA 2020 diagram with counts that add up; two reviewers screen blind, with the disagreements side by side, the team's settlement and Cohen's kappa; exports to SVG and CSV.
-- **Spaced review of highlights**: a PDF highlight becomes a card in one click, and the Review tab brings it back at the right time, with the FSRS algorithm's schedule and your answer (Forgot, Hard, Good, Easy) deciding when it returns.
-- **Manuscript in chapters**: the thesis or article as an outline of notes, one per chapter, section or subsection, each with its words counted and a goal, and the whole's goal on a bar; exports everything in order to one Markdown file.
+</details>
 
 ## Share without handing over the vault's key
 
-Every note has its own key. Sharing means handing over a copy of it, sealed for
-the other person. Removing someone changes the key, and whoever left can no
-longer read anything that comes after.
+Each note has its own key. Sharing means handing over a copy of it, sealed for the
+other person. Removing someone changes the key, and whoever left reads nothing that
+comes after.
 
 | | |
 |:---:|:---:|
@@ -134,67 +222,84 @@ longer read anything that comes after.
 | **Roles.** Each person joins as a reader or an editor, with a name only you see. | **Read-only.** The lock is not just visual: the core refuses the edit and the server refuses the write. |
 
 <details>
-<summary><b>Contacts, invitations, sync and devices</b></summary>
+<summary><b>Contacts, invites, sync and devices</b></summary>
 
 | | |
 |:---:|:---:|
-| ![Verified contacts](docs/screenshots/07-contatos.png) | ![Invitation received](docs/screenshots/09-convite.png) |
-| **Contacts.** Fingerprints checked in person (trust on first use, TOFU). | **Invitation.** The recipient sees who it came from and whether that person is already known. |
+| ![Verified contacts](docs/screenshots/07-contatos.png) | ![Invite received](docs/screenshots/09-convite.png) |
+| **Contacts.** Fingerprints checked in person (trust on first use, TOFU). | **Invite.** The recipient sees who sent it and whether that person is already known. |
 | ![Sync](docs/screenshots/06-sincronizacao.png) | ![Linked devices](docs/screenshots/08-aparelhos.png) |
-| **Sync.** Turn it on and off whenever you like. | **Devices.** The account's list, with revocation for a lost device. |
+| **Sync.** Turn it on and off whenever you like. | **Devices.** The account's list, with revocation of a lost device. |
 
 </details>
 
 ## A vault that defends itself
 
-Your password opens the vault through Argon2id and never leaves the device. A
-weak password is refused, repeated mistakes make you wait, and 24 words recover
-everything if you forget the password. Three scanners and 32 attack tests watch
-every change.
+The password opens the vault with Argon2id and never leaves the device; 24 words
+recover everything if it is forgotten. Invites use a hybrid envelope (X25519 with
+ML-KEM-1024) and a double signature (Ed25519 with ML-DSA-87), so that a quantum
+computer of the future cannot open what travels today.
 
 | | |
 |:---:|:---:|
-| ![Unlocking the vault](docs/screenshots/01-desbloqueio.png) | ![Weak password refused](docs/screenshots/11-senha-fraca.png) |
-| **Unlock.** Nothing sits in plain text on disk. | **Weak password.** The meter explains why, and the button stays locked. |
+| ![Locked sensitive note](docs/screenshots/45-nota-sensivel.png) | ![Access diary](docs/screenshots/46-diario-de-acesso.png) |
+| **Sensitive notes.** A locked drawer inside the vault: the clinical case asks for the password again, stays out of search and previews, and never goes to the cloud AI. | **Access diary.** Each opening, export or share of a sensitive note becomes a line, and the diary shows whether any was tampered with. |
 
-How the keys fit together, what the server sees and how each attack is stopped:
+![What the server sees of this note](docs/screenshots/47-playground.png)
+
+**What the server sees.** A playground shows, side by side, the note and the
+sealed envelope that actually travels.
+
+- **Idle lock**: the vault closes by itself after the time you choose, and the keys leave memory.
+- **Export everything and delete the account**: all notes in a folder, in open formats, and the account deleted in the app and on the server, with a receipt.
+- **Retention deadlines**: a meeting's sound and transcript erase themselves on the chosen day; if the vault is locked that day, the next time it is opened.
+- **PDFs in an isolated process** and images redrawn without metadata, so a malicious file never reaches the vault.
+
+Controls designed with HIPAA, ISO 27001, SOC 2 and GDPR/LGPD in mind are mapped in
+**[Compliance](docs/CONFORMIDADE.md)** (in Portuguese); this is not a
+certification. How the keys fit together and how each attack is stopped:
 **[Quark Notes security](docs/SEGURANCA.en.md)**.
+
+<details>
+<summary><b>Unlocking and weak passwords</b></summary>
+
+| | |
+|:---:|:---:|
+| ![Vault unlock](docs/screenshots/01-desbloqueio.png) | ![Weak password refused](docs/screenshots/11-senha-fraca.png) |
+| **Unlock.** Nothing is left in plain text on disk. | **Weak password.** The meter explains why, and the button stays locked. |
+
+</details>
 
 ## In four languages
 
 | | |
 |:---:|:---:|
-| ![Choosing the language at sign-in](docs/screenshots/15-escolher-idioma.png) | ![The app in Simplified Chinese](docs/screenshots/16-app-em-chines.png) |
-| **Portuguese, English, Spanish and Simplified Chinese**, switched without restarting. | **Your notes don't change.** Only the interface switches language. |
+| ![Choosing the language at the start](docs/screenshots/15-escolher-idioma.png) | ![The app in Simplified Chinese](docs/screenshots/16-app-em-chines.png) |
+| **Portuguese, English, Spanish and Simplified Chinese**, switched without restarting. | **Notes don't change.** Only the interface switches language. |
 
-## Everything that already works
+## Requirements
 
-<details>
-<summary><b>Full feature map</b></summary>
+The app measures memory and the graphics card the first time the AI is opened and
+suggests the model that fits, like a car that switches to eco mode by itself.
+Without AI, it runs on any recent computer.
 
-![Feature map](docs/diagrams/funcionalidades.png)
-
-| Area | What already works |
+| System | Version |
 |---|---|
-| **Writing** | Quarkdown with a live preview, button-driven editor, a catalogue of the engine's 88 functions, folders with icon and colour, pinned notes, search by word and by meaning, trash and Quarkdown covers. |
-| **Infinite canvas** | Shapes, arrows and text in Rust/WASM; undo that respects other devices; diagrams from a note or from Mermaid; requests in words that the canvas checks before applying. |
-| **Local AI** | Ask your notes with citations, translation, the editor's Assistant, dictation and transcription with Whisper, structured summaries of papers. Optional cloud, with your key. |
-| **Scientific** | Library per folder, encrypted PDFs in the vault, search inside the PDFs, CSL-JSON records, DOI from Crossref or OpenAlex with permission, optional GROBID, BibTeX and RIS. |
-| **Tasks** | One-line quick entry in four languages, Inbox, Upcoming, projects as a list or a Kanban board, subtasks, repeats and a 30-day trash, all encrypted and synced. |
-| **Today** | The day planner: drag a task onto the 15-minute grid to book its time, pull a block's edge to change its length and see in a bar whether the day still fits your planned hours; also by week. |
-| **Pomodoro** | 25-minute focus and 5- and 15-minute breaks, with adjustable times; link a focus to a task and the time goes to it, against the estimate. The clock runs in the vault, so closing the window loses nothing. |
-| **QR codes** | A link or a text becomes a QR code as you type, made on this computer; copy it as a picture or save it as PNG or SVG, with four levels of error correction. |
-| **Reminders** | Choose when each task reminds you (at the time, minutes before, or days before at a set hour) and the notice comes from the system itself, even with the window minimized; so does the end of a focus. Works offline and can hide the task's text. |
-| **Tasks in notes** | Every text note shows the tasks linked to it; `- [ ]` boxes become tasks in one click, without repeats, and so does the Assistant's Task list. In the Tasks tab, one click on the note's name next to a task opens the note it came from. |
-| **Tables** | A table note with text, number, date, select and checkbox columns; sort and filter without touching what is stored, and two people can edit different cells at once without losing anything. |
-| **Mind maps** | The central idea on the left and branches to the right; Tab adds a child, Enter a sibling, drag to rearrange, fold branches and turn the map into an outline in one click. |
-| **Dashboards** | A page built from blocks on a 12-column grid: a note, recent notes, this week's tasks and counters, all kept current on their own and arranged from the keyboard too. |
-| **Code notes** | Code snippets colored for 142 languages (Python, R, Julia, SQL, LaTeX and others first), with line numbers and "Copy code"; the app keeps and colors code, never runs it. In Mermaid, the diagram is drawn beside the text. |
-| **Security** | SQLCipher vault, key hierarchy with Argon2id and HKDF, BIP39 recovery phrase, passwords wiped from memory. |
-| **Sync** | Optional, over WebSocket, with devices linked by a phrase, revocation and history pruning. |
-| **Sharing** | Per note, with roles, verified contacts and a key change when someone is removed. |
+| **Windows** | 10 or 11, 64-bit (WebView2 ships with the system) |
+| **macOS** | Intel or Apple Silicon; system sound in meetings needs macOS 14.6+ |
+| **Linux** | x64 with WebKitGTK 4.1 (Ubuntu 22.04+, Fedora 38+); sound through PulseAudio or PipeWire |
 
-</details>
+| To use | Memory | Extra disk |
+|---|---|---|
+| Notes, vault, tasks and Sync | 4 GB | ~150 MB |
+| Search by meaning (EmbeddingGemma 2 or e5-small) | 4 to 8 GB | 0.3 to 0.55 GB |
+| Dictation and meetings (Whisper) | 4 GB | 61 to 575 MB, plus 28 MB to tell voices apart |
+| Light AI · Gemma 4 E2B (Linux and macOS) | 8 GB | ~2.8 GB |
+| Default AI · Gemma 4 E4B (Linux and macOS) | 16 GB | ~4.6 GB |
+
+With a GPU (Vulkan, CUDA or Metal) answers come much faster. The full table, with
+Qwen3 and speed estimates, is in the
+[maturity plan](docs/PLANO-DE-MATURIDADE.md#requisitos-para-rodar) (in Portuguese).
 
 ## Why not another app?
 
@@ -214,21 +319,18 @@ sources and where the others are ahead: **[full comparison](docs/COMPARACAO.en.m
 
 ![Maturity plan phases](docs/diagrams/plano-maturidade.png)
 
-The [maturity plan](docs/PLANO-DE-MATURIDADE.md) (in Portuguese) has twenty-one
-phases, each delivering something that works on its own. The next ones bring an
-audit of the cryptography, AI models and agents (with a panel to turn on access
-for outside agents through MCP and the CLI), a day planner, tools for master's
-degrees, PhDs and papers (ABNT references, literature reviews and thesis
-assembly) backlinks with a note graph, publishing notes on the web and, last, before
-the deploy, local AI that also sees and hears, meeting recording and summaries on
-the device, and security controls designed with HIPAA, ISO 27001, SOC 2 and GDPR
-in mind. What changes in each version is in the
-**[CHANGELOG](CHANGELOG.en.md)**.
+The [maturity plan](docs/PLANO-DE-MATURIDADE.md) (in Portuguese) has 21 phases,
+each delivering something that works on its own, and nearly all of them are
+already in the app. Next is phase 0: the sync server on the VPS, with TLS, backups
+and a penetration test. After it come the panel to connect outside AI agents (MCP,
+CLI and the AI of your choice with your own key), folder views, a template gallery,
+the link shortener and publishing notes by link. What changes in each version is
+in the **[CHANGELOG](CHANGELOG.en.md)**.
 
 ## Start in four commands
 
 With stable Rust (plus the `wasm32-unknown-unknown` target and `wasm-bindgen-cli`),
-Node 22+ with pnpm and, on Linux, the WebKitGTK libraries:
+Node 22+ with pnpm 10 and, on Linux, the WebKitGTK libraries:
 
 ```bash
 pnpm install
@@ -245,10 +347,11 @@ sync server and the local AI are in **[How to run](docs/COMO-RODAR.en.md)**.
 | To learn about | Read |
 |---|---|
 | How the pieces fit together, from React to the relay | [Architecture](docs/ARQUITETURA.en.md) |
-| Keys, threats, scanners and penetration testing | [Security](docs/SEGURANCA.en.md) |
+| Keys, threats, scanners and penetration testing | [Security](docs/SEGURANCA.en.md) · [Threat model](docs/MODELO-DE-AMEACAS.md) (pt) |
+| The HIPAA, ISO 27001, SOC 2 and GDPR/LGPD controls | [Compliance](docs/CONFORMIDADE.md) (pt) |
 | Building, running, testing and the no-regression gate | [How to run](docs/COMO-RODAR.en.md) |
+| Dates, repeats and the tasks' quick entry | [Planner](docs/PLANEJADOR.md) (pt) |
 | The comparison with 15 apps, with sources | [Comparison](docs/COMPARACAO.en.md) |
-| The AI, voice and canvas ideas under study | [Next steps](docs/PROXIMOS-PASSOS.en.md) |
 | What changed in each version, and why | [CHANGELOG](CHANGELOG.en.md) |
 
 ## Contributing
@@ -269,8 +372,9 @@ original Quarkdown is by [iamgio/quarkdown](https://github.com/iamgio/quarkdown)
 `qd-engine` is an independent rewrite in Rust. The license of each dependency and
 of each downloaded model is in [`docs/LICENCAS.md`](docs/LICENCAS.md).
 
-The meeting recorder and the global dictation shortcut on the way are inspired by
+The meeting recorder and the global dictation shortcut are inspired by
 [Meetily](https://github.com/Zackriya-Solutions/meetily), by Zackriya Solutions,
 and [OpenWhispr](https://github.com/OpenWhispr/openwhispr), both under the MIT
-license. We use the ideas, not the code, and the credit is also in
-[`docs/LICENCAS.md`](docs/LICENCAS.md).
+license. We use the ideas, not the code. The voice separator uses the CAM++ model
+from 3D-Speaker, distributed by [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx),
+both under Apache-2.0. The credits are also in [`docs/LICENCAS.md`](docs/LICENCAS.md).
