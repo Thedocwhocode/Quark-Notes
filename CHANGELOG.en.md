@@ -11,6 +11,10 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.10.33: faster search in a large vault
+
+- **Faster search in a large vault.** When a word appears in many notes, the app prepared the sample passage of all of them, though the list shows only the first 50; now it prepares only those that appear. Like photocopying only the shelf being lent, not the whole library. In a test vault of 10,000 notes holding the same word, the second search dropped from about 300 to about 190 milliseconds. What the list shows does not change.
+
 ### v0.10.32: Mermaid draws in the real app, and four small fixes
 
 - **Mermaid diagrams show in the real app.** In a Mermaid code note, the diagram is now drawn beside the text in the installed app too; before, it only showed in the tests, and the app said "This text couldn't be drawn.". The app freezes `Object.prototype`, the common mould of every JavaScript object, so no code can change it, and Mermaid's libraries need to build on top of it to load. Mermaid now works in a small room of its own, a hidden frame of the app, like a draftsman in a room next to an office whose furniture is bolted down: the office stays locked, and the drawing comes through the door ready. The room belongs to the app itself and is not a separate security barrier: Mermaid's protection is still its strictest mode and the drawing shown as a picture. If the room doesn't open, or a drawing takes too long, the app says so plainly and tries again on the next drawing.
