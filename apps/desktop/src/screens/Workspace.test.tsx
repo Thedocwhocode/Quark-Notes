@@ -11,6 +11,7 @@ import { fakeApi, off } from "../test/app";
 import { ready } from "../test/askStatus";
 import { keptMeeting, meetingReady } from "../test/meeting";
 import { NO_THESIS } from "../manuscript/model";
+import { patientWaits } from "../test/waits";
 
 // pdf.js can't draw in the test window: the reader gets a three-page file.
 vi.mock("../pdf/engine", () => ({
@@ -28,6 +29,13 @@ vi.mock("../pdf/engine", () => ({
     destroy: async () => undefined,
   }),
 }));
+
+// Each test here draws the whole app, whose Material controls each carry a
+// shadow root, so one shadow-DOM query takes a good part of a second on a
+// busy CI machine, and the one-second default wait got too few looks there
+// (the look at what the server sees failed once on the CI, Dec 23, and once
+// on a first local run). The same screens are awaited, with more patience.
+patientWaits();
 
 const note: NoteSummary = {
   id: "n1",
