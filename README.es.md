@@ -320,10 +320,11 @@ fuentes y dónde los otros van por delante: **[comparación completa](docs/COMPA
 
 El [plan de madurez](docs/PLANO-DE-MATURIDADE.md) (en portugués) tiene 21 fases,
 cada una entregando algo que funciona por sí solo, y casi todas ya están en la app.
-La siguiente es la fase 0: el servidor de sincronización en la VPS, con TLS, copias
-de seguridad y prueba de penetración. Después llegan el panel para conectar agentes
-de IA externos (MCP, CLI y la IA que elijas con tu propia llave), vistas de carpeta,
-galería de plantillas, el acortador de enlaces y la publicación de notas por enlace.
+Por ahora la app corre solo en tu computadora, sin VPS: la fase 0 (el servidor de
+sincronización en la VPS) y la puerta de apertura están en pausa, y el servidor
+sigue opcional para quien quiera correr el suyo. Aún por venir: el panel para conectar
+agentes de IA externos (MCP, CLI y la IA que elijas con tu propia llave), vistas de
+carpeta y galería de plantillas.
 Lo que cambia en cada versión está en el **[CHANGELOG](CHANGELOG.es.md)**.
 
 ## Empieza con cuatro comandos
