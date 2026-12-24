@@ -322,7 +322,7 @@ sources and where the others are ahead: **[full comparison](docs/COMPARACAO.en.m
 The [maturity plan](docs/PLANO-DE-MATURIDADE.md) (in Portuguese) has 21 phases,
 each delivering something that works on its own, and nearly all of them are
 already in the app. For now the app runs only on your computer, with no VPS: phase 0
-(the sync server on the VPS) and the opening gate left the plan, and the server stays
+(the sync server on the VPS) and the opening gate are paused, and the server stays
 optional for anyone who wants to run their own. Still to come: the panel to connect
 outside AI agents (MCP, CLI and the AI of your choice with your own key), folder views
 and a template gallery. What changes in each version is

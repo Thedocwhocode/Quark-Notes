@@ -60,11 +60,18 @@ segue o mesmo princípio: o áudio é transcrito no próprio aparelho.
 
 ## As fases
 
+> **Em pausa desde 24/12/2026:** por decisão do dono do projeto, o app roda só no
+> computador de cada pessoa, sem VPS. A fase 0 e o portão de abertura (fase 8), que
+> dependem do Sync na VPS, estão em pausa, assim como o que esperava por eles (o
+> encurtador de link, o Weblate e o LibreTranslate). O texto dessas fases fica como
+> estava, para quando voltarem. O servidor de sincronização segue no repositório,
+> opcional para quem quiser rodar o seu.
+
 ![Fases do plano de maturidade](diagrams/plano-maturidade.png)
 
 | Fase | Entrega | Depende de | Hardware extra |
 |---|---|---|---|
-| 0 | Sync rodando na VPS da Hostinger, com TLS e backup | nada | nenhum |
+| 0 | Sync rodando na VPS da Hostinger, com TLS e backup (em pausa) | nada | nenhum |
 | 1 | README em pt-BR, inglês, espanhol e chinês | nada | nenhum |
 | 2 | Busca semântica nas notas | nada | nenhum (4 GB de RAM bastam) |
 | 3 | Ditado e transcrição de áudio com Whisper local | nada | ~1 GB de RAM |
@@ -146,6 +153,8 @@ real encontrada na pesquisa.
 > sentido; juntas erram muito menos que qualquer uma sozinha.
 
 ## Fase 0 · Ambiente de teste na VPS
+
+> **Em pausa desde 24/12/2026:** sem VPS por ora; veja o aviso em [As fases](#as-fases).
 
 **Objetivo:** testar o Sync com aparelhos de verdade, numa rede de verdade, antes de
 qualquer usuário externo. A VPS da Hostinger que já roda o Dokploy recebe o servidor
@@ -439,6 +448,9 @@ Os testes usam um servidor falso local. Com isso os quatro itens da fase estão 
 faltam os prints novos do README, que precisam do app rodando com um modelo baixado.
 
 ## Fase 8 · Portão de abertura
+
+> **Em pausa desde 24/12/2026:** o primeiro item pede o Sync na VPS, que está em
+> pausa; veja o aviso em [As fases](#as-fases).
 
 **Objetivo:** uma lista objetiva do que precisa estar verdadeiro antes de abrir o
 projeto para outras pessoas. O estado de cada item, com a prova e o que falta,

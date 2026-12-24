@@ -321,7 +321,7 @@ fuentes y dónde los otros van por delante: **[comparación completa](docs/COMPA
 El [plan de madurez](docs/PLANO-DE-MATURIDADE.md) (en portugués) tiene 21 fases,
 cada una entregando algo que funciona por sí solo, y casi todas ya están en la app.
 Por ahora la app corre solo en tu computadora, sin VPS: la fase 0 (el servidor de
-sincronización en la VPS) y la puerta de apertura salieron del plan, y el servidor
+sincronización en la VPS) y la puerta de apertura están en pausa, y el servidor
 sigue opcional para quien quiera correr el suyo. Aún por venir: el panel para conectar
 agentes de IA externos (MCP, CLI y la IA que elijas con tu propia llave), vistas de
 carpeta y galería de plantillas.

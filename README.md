@@ -319,7 +319,7 @@ fontes e onde os outros estão na frente: **[comparação completa](docs/COMPARA
 O [plano de maturidade](docs/PLANO-DE-MATURIDADE.md) tem 21 fases, cada uma
 entregando algo que funciona sozinho, e quase todas já estão no app. Por ora o app
 roda só no seu computador, sem VPS: a fase 0 (o servidor de sincronização na VPS) e
-o portão de abertura saíram do plano, e o servidor segue opcional para quem quiser
+o portão de abertura estão em pausa, e o servidor segue opcional para quem quiser
 rodar o seu. Ainda por vir: o painel para ligar agentes de IA externos (MCP, CLI e a
 IA da sua escolha com a sua chave), visões de pasta e galeria de modelos. O que muda a cada versão fica no
 **[CHANGELOG](CHANGELOG.md)**.
