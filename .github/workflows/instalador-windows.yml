@@ -1,0 +1,77 @@
+name: instalador-windows
+
+# O instalador do Quark Notes para Windows (NSIS, um .exe), feito numa
+# máquina Windows do GitHub e guardado como artefato desta execução por 30
+# dias. Leva o app e o motor qd-engine; não leva o llama-server, que ainda
+# não roda no Windows (as perguntas às notas usam a nuvem com a chave da
+# pessoa, ou ficam para Linux e macOS). O instalador não é assinado: o
+# Windows avisa na primeira vez ("O Windows protegeu o computador").
+#
+# Roda quando alguém pede (aba Actions ou API), quando uma tag v* é criada e
+# nos PRs que mudam este arquivo, para que a receita seja testada antes de
+# entrar na main.
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - .github/workflows/instalador-windows.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: instalador-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: instalador-windows
+          workspaces: |
+            engine
+            .
+      - name: wasm-bindgen CLI (same version as the crate)
+        run: |
+          want=$(grep -E '^wasm-bindgen *=' crates/qn-canvas/Cargo.toml | sed -E 's/.*"=?([0-9.]+)".*/\1/')
+          if [ "$(wasm-bindgen --version 2>/dev/null | awk '{print $2}')" != "$want" ]; then
+            cargo install wasm-bindgen-cli --version "$want" --locked
+          fi
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Front-end dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Engine (qd-engine) as the app's sidecar
+        run: ./scripts/stage-engine.sh release
+      - name: Canvas (WebAssembly)
+        run: ./scripts/build-canvas.sh release
+      - name: Installer (NSIS)
+        run: pnpm --filter @quark/desktop tauri build --bundles nsis
+      - name: Installer's checksum
+        run: |
+          cd target/release/bundle/nsis
+          sha256sum ./*.exe | tee SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quark-notes-windows
+          path: |
+            target/release/bundle/nsis/*.exe
+            target/release/bundle/nsis/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
