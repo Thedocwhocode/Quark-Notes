@@ -510,6 +510,9 @@ mod tests {
             ("Exam May 3", Lang::En, d(2027, 5, 3)),
             ("Exam on the 15th of March", Lang::En, d(2027, 3, 15)),
             ("Exam 15 december", Lang::En, d(2026, 12, 15)),
+            // O ano escrito vale, por longe que esteja.
+            ("Revisão 15 de março de 2100", Lang::Pt, d(2100, 3, 15)),
+            ("Exam March 15, 2100", Lang::En, d(2100, 3, 15)),
         ];
         for (input, lang, due) in cases {
             let q = parse(input, today(), lang);
@@ -517,6 +520,10 @@ mod tests {
             assert_eq!(q.title.split(' ').count(), 1, "{input}: {q:?}");
             assert!(q.issues.is_empty(), "{input}: {q:?}");
         }
+        // Um número solto depois do mês não é o ano.
+        let q = pt("Escrever até 15 de março 2000 palavras");
+        assert_eq!(q.due, Some(d(2027, 3, 15)), "{q:?}");
+        assert_eq!(q.title, "Escrever 2000 palavras");
         // Uma repetição de ano pega o dia e o mês escritos.
         assert_eq!(
             pt("Aniversário todo ano 9 de março").repeat.unwrap().every,
@@ -539,6 +546,14 @@ mod tests {
             ("Congresso 15 e 16 de março", Lang::Pt),
             ("Congresso dia 15 e 16 de março", Lang::Pt),
             ("Trip March 15 to April 2", Lang::En),
+            ("Viagem dia 15 de março a 20 de abril", Lang::Pt),
+            (
+                "Viagem 15 de março de 2027 a 20 de abril de 2027",
+                Lang::Pt,
+            ),
+            // Um ano do passado conta uma história, não um prazo.
+            ("Ler sobre a revolta de 15 de março de 1964", Lang::Pt),
+            ("Ler sobre o dia 15 de março de 1964", Lang::Pt),
             ("Chapter 3 may need work", Lang::En),
             ("Troops march 15 miles", Lang::En),
             ("Trip March 15 to 20", Lang::En),

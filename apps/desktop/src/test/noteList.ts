@@ -13,6 +13,7 @@ export function listProps(notes: NoteSummary[], over: Partial<NoteListProps> = {
   const none = () => undefined;
   return {
     title: "Notas",
+    place: "all",
     notes,
     selectedId: null,
     folders: [],

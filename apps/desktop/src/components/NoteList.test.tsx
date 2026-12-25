@@ -205,9 +205,20 @@ describe("a long list", () => {
     act(() => made.at(-1)?.near());
     expect(rows()).toHaveLength(70);
     const before = made.length;
-    rerender(<NoteList {...listProps(many(90), { title: "Artigos" })} />);
+    // Two folders may have the same name: the place tells them apart.
+    rerender(<NoteList {...listProps(many(90), { place: "folder b" })} />);
     expect(rows()).toHaveLength(ROWS_PER_STEP);
     expect(made.length).toBe(before + 1);
+  });
+
+  it("starts over on the way back too, after a place too short to grow", () => {
+    const made = watchers();
+    const { rerender } = render(<NoteList {...listProps(many(200))} />);
+    act(() => made.at(-1)?.near());
+    expect(rows()).toHaveLength(2 * ROWS_PER_STEP);
+    rerender(<NoteList {...listProps(many(3), { place: "folder b" })} />);
+    rerender(<NoteList {...listProps(many(200))} />);
+    expect(rows()).toHaveLength(ROWS_PER_STEP);
   });
 
   it("goes on watching the last row when the notes change order", () => {

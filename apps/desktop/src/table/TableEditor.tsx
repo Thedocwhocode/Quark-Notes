@@ -377,12 +377,12 @@ function Cell({
         locale={locale}
         writable={writable}
         onStep={onStep}
-        onDone={(text, stay) => {
+        onDone={(text, stay, wroteIn) => {
           if (text === null) {
             onEdit(false);
             return true;
           }
-          const parsed = parseCell(col, text, locale);
+          const parsed = parseCell(col, text, wroteIn);
           if (parsed === undefined) {
             onBad(text);
             // Enter and Tab keep the field open to try again; leaving it drops the edit.
@@ -424,14 +424,18 @@ function CellField({
   locale: string;
   writable: () => boolean;
   onStep: (back: boolean) => void;
-  onDone: (text: string | null, stay: boolean) => boolean;
+  /** `wroteIn` is the language the text was started in, which reads its numbers. */
+  onDone: (text: string | null, stay: boolean, wroteIn: string) => boolean;
 }) {
   const { t } = useT();
-  const [draft, setDraft] = useState(() => cellDraft(value, locale));
+  // The app's language may change under an open field: "1.234" would then
+  // read as another number, so the field keeps the one it opened in.
+  const [wroteIn] = useState(locale);
+  const [draft, setDraft] = useState(() => cellDraft(value, wroteIn));
   const done = useRef(false);
   /** Ends the edit once, whichever of Enter, Escape, a choice or leaving comes first. */
   const finish = (text: string | null, stay = false) => {
-    if (!done.current) done.current = onDone(text, stay);
+    if (!done.current) done.current = onDone(text, stay, wroteIn);
   };
   // A field taken off the screen while typing (the note closed, or its
   // sensitive drawer shut) gets no blur in every webview: what was typed is

@@ -1164,6 +1164,7 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
       <>
       <NoteList
         title={title}
+        place={JSON.stringify(place)}
         notes={listed}
         covers={covers}
         snippets={snippets}

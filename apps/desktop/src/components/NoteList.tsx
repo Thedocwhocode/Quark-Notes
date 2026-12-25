@@ -82,6 +82,8 @@ const AHEAD = "1200px 0px";
 function useRowsDrawn(pane: { current: HTMLElement | null }, place: string, notes: NoteSummary[]): number {
   const count = notes.length;
   const [drawn, setDrawn] = useState({ place, rows: ROWS_PER_STEP });
+  // Kept at once, so that coming back to a place starts over too.
+  if (drawn.place !== place) setDrawn({ place, rows: ROWS_PER_STEP });
   const rows = drawn.place === place ? drawn.rows : ROWS_PER_STEP;
   // Another note may come to be the last one drawn, and it is the one to watch.
   const lastId = notes[Math.min(rows, count) - 1]?.id;
@@ -104,6 +106,8 @@ function useRowsDrawn(pane: { current: HTMLElement | null }, place: string, note
 
 export interface NoteListProps {
   title: string;
+  /** Tells this place from every other: two folders may have the same title. */
+  place: string;
   notes: NoteSummary[];
   snippets?: Record<string, string>;
   /** Notes the search found by meaning only. */
@@ -139,12 +143,12 @@ export interface NoteListProps {
  * dates, each note's menu (pin, move, share, trash or restore) and the buttons for a new
  * note or canvas. */
 export function NoteList(props: NoteListProps) {
-  const { title, notes, snippets, byMeaning, pdfPages, images, figures, covers, selectedId, folders, inTrash, canCreate, onSelect, onCreate, library, onLibrary } = props;
+  const { place, title, notes, snippets, byMeaning, pdfPages, images, figures, covers, selectedId, folders, inTrash, canCreate, onSelect, onCreate, library, onLibrary } = props;
   const { t, locale } = useT();
   const [menu, setMenu] = useState<{ el: HTMLElement; note: NoteSummary } | null>(null);
   const [moveMenu, setMoveMenu] = useState<{ el: HTMLElement; note: NoteSummary } | null>(null);
   const pane = useRef<HTMLDivElement>(null);
-  const drawn = useRowsDrawn(pane, `${inTrash} ${title}`, notes);
+  const drawn = useRowsDrawn(pane, place, notes);
 
   return (
     <div ref={pane} style={{ height: "100%", display: "flex", flexDirection: "column", background: "var(--qn-list)", borderRight: "1px solid var(--md-sys-color-outline-variant)" }}>

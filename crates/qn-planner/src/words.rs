@@ -645,6 +645,11 @@ fn numeric_date(s: &str, today: Date, lang: Lang) -> Option<Option<Date>> {
     Some(date)
 }
 
+/// Os meses em inglês, a língua que põe o mês antes do dia ("March 15").
+const ENGLISH_MONTHS: &[&str] = &[
+    "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december",
+];
+
 /// O mês de um nome por extenso em português, inglês ou espanhol, já
 /// dobrado.
 fn month_of(s: &str) -> Option<u32> {
@@ -697,65 +702,86 @@ fn opens_a_span(t: &[Token<'_>], i: usize) -> bool {
             .is_some()
 }
 
+/// O que há num pedaço que pode abrir um dia com o mês por extenso.
+enum NamedMonth {
+    /// Uma data.
+    Date(DateMatch),
+    /// Um dia escrito que não marca a tarefa: parte de um intervalo ou de
+    /// uma lista, ou um ano do passado ("a revolta de 15 de março de
+    /// 1964"). Fica todo no título; "dia 15" sozinho seria outro dia.
+    Text,
+    /// Nada disso.
+    No,
+}
+
+/// Se antes do pedaço `end` termina um dia, um mês ou o ano de um mês
+/// ("15", "15 de março", "15 de março de 2027").
+fn date_ends_before(t: &[Token<'_>], end: usize) -> bool {
+    let month = |i: usize| word(t, i).and_then(month_of).is_some();
+    let Some(last) = end.checked_sub(1) else {
+        return false;
+    };
+    let year = number_at(t, last).is_some_and(|y| (1000..=9999).contains(&y));
+    let of = usize::from(last >= 1 && is_one_of(t, last - 1, &["de", "del", "of"]));
+    month(last)
+        || month_day_number(t, last).is_some()
+        || year && last.checked_sub(of + 1).is_some_and(month)
+}
+
 /// Uma data com o mês por extenso: "15 de março", "dia 1º de maio de 2027",
-/// "15th of March", "March 15, 2027". O fim de um intervalo ("15 a 20 de
-/// março") não é uma data sozinho, e a frase fica no título.
-fn named_month_date(t: &[Token<'_>], i: usize, today: Date) -> Option<DateMatch> {
-    let lead = usize::from(is_one_of(t, i, &["dia", "day"]));
-    let j = i + lead;
+/// "15th of March", "March 15, 2027".
+fn named_month(t: &[Token<'_>], i: usize, today: Date) -> NamedMonth {
+    let j = i + usize::from(is_one_of(t, i, &["dia", "day"]));
+    let month_at = |k: usize| word(t, k).and_then(month_of);
     let (day, month, at, joined, mut end) = if let Some(day) = month_day_number(t, j) {
         let of = usize::from(is_one_of(t, j + 1, &["de", "of"]));
         let at = j + 1 + of;
-        (day, word(t, at).and_then(month_of)?, at, of == 1, at + 1)
+        let Some(month) = month_at(at) else {
+            return NamedMonth::No;
+        };
+        (day, month, at, of == 1, at + 1)
     } else {
         // O mês antes do dia só se escreve em inglês.
-        let month = word(t, j)
-            .filter(|s| {
-                [
-                    "january",
-                    "february",
-                    "march",
-                    "april",
-                    "may",
-                    "june",
-                    "july",
-                    "august",
-                    "september",
-                    "october",
-                    "november",
-                    "december",
-                ]
-                .contains(s)
-            })
-            .and_then(month_of)?;
-        (month_day_number(t, j + 1)?, month, j, false, j + 2)
+        let english = is_one_of(t, j, ENGLISH_MONTHS);
+        match (month_at(j), month_day_number(t, j + 1)) {
+            (Some(month), Some(day)) if english => (day, month, j, false, j + 2),
+            _ => return NamedMonth::No,
+        }
     };
-    let day_or_month =
-        |i: usize| month_day_number(t, i).is_some() || word(t, i).and_then(month_of).is_some();
-    if j >= 2 && is_one_of(t, j - 1, SPAN) && day_or_month(j - 2)
-        || is_one_of(t, end, SPAN) && day_or_month(end + 1)
-    {
-        return None;
-    }
-    let of = usize::from(is_one_of(t, end, &["de", "del", "of"]));
-    let year = number_at(t, end + of).filter(|y| (2000..2100).contains(y));
-    if year.is_some() {
-        end += of + 1;
-    }
     let raw = t[at].raw;
     // "Marco" é também um nome e "marco teórico": sem "de" antes, só com
     // cedilha é o mês.
     if !joined && word(t, at) == Some("marco") && !raw.to_lowercase().contains('ç') {
-        return None;
+        return NamedMonth::No;
+    }
+    // Com "de" ou uma vírgula antes, o número é o ano, qualquer que seja.
+    // Solto, só um ano próximo: "15 de março 2000 palavras" não tem ano.
+    let of = usize::from(is_one_of(t, end, &["de", "del", "of"]));
+    let written = of == 1 || t[end - 1].raw.ends_with(',');
+    let now = today.ymd().0;
+    let year = number_at(t, end + of)
+        .filter(|y| (1000..=9999).contains(y))
+        .map(|y| y as i32)
+        .filter(|y| written || (now - 1..=now + 20).contains(y));
+    if year.is_some() {
+        end += of + 1;
+    }
+    let starts_after_one = j
+        .checked_sub(1)
+        .is_some_and(|before| is_one_of(t, before, SPAN) && date_ends_before(t, before));
+    let one_follows = is_one_of(t, end, SPAN)
+        && (month_day_number(t, end + 1).is_some() || month_at(end + 1).is_some());
+    if starts_after_one || one_follows || year.is_some_and(|y| y < 2000) {
+        return NamedMonth::Text;
     }
     // "May" e "march" em minúsculas são também verbos: contam só no fim da
     // linha, antes de uma hora ou com "on", como um dia da semana solto.
     let verb = !joined && matches!(raw, "may" | "march");
-    Some(DateMatch {
+    NamedMonth::Date(DateMatch {
         len: end - i,
         skip: 0,
         date: match year {
-            Some(y) => Date::from_ymd(y as i32, month, day),
+            Some(y) => Date::from_ymd(y, month, day),
             None => month_day(today, month, day),
         },
         bare: verb && year.is_none(),
@@ -782,8 +808,10 @@ fn date_core(
         })
     };
     if rules == Rules::Now {
-        if let Some(m) = named_month_date(t, i, today) {
-            return Some(m);
+        match named_month(t, i, today) {
+            NamedMonth::Date(m) => return Some(m),
+            NamedMonth::Text => return None,
+            NamedMonth::No => {}
         }
         if opens_a_span(t, i) {
             return None;

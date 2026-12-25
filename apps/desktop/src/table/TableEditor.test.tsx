@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
 import { TableEditor } from "./TableEditor";
 import { fakeApi } from "../test/app";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
+import { setLocale } from "../i18n";
 import type { NoteSummary, TableOp, TableView } from "../lib/types";
 
 const TABLE: TableView = {
@@ -145,6 +146,22 @@ describe("table note editor", () => {
     fireEvent.keyDown(screen.getByShadowRole("textbox", { name: "Célula da coluna Ano" }), { key: "Tab" });
     expect(document.activeElement?.getAttribute("aria-label")).toBe("Célula da coluna Ano: 1.962");
     expect(tableApply).not.toHaveBeenCalled();
+  });
+
+  it("reads a number in the language its field was opened in, if the language changes meanwhile", async () => {
+    const { tableApply } = show({}, false, { ...TABLE, rows: [{ id: "r1", cells: { a: "Popper", y: 1.234 } }] });
+    fireEvent.click(await screen.findByShadowRole("button", { name: /Célula da coluna Ano: 1,234/ }));
+    const field = screen.getByShadowRole("textbox", { name: "Célula da coluna Ano" }) as HTMLInputElement;
+    expect(field.value).toBe("1,234");
+    // The saved language is read as the app starts, and may arrive late.
+    act(() => setLocale("en"));
+    try {
+      fireEvent.blur(field);
+      expect(await screen.findByShadowText("1.234")).toBeTruthy();
+      expect(tableApply).not.toHaveBeenCalled();
+    } finally {
+      act(() => setLocale("pt-BR"));
+    }
   });
 
   it("leaves Tab to a date's own field, where it goes from the day to the month", async () => {
