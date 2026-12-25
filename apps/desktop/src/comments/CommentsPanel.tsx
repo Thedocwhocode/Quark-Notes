@@ -327,7 +327,7 @@ export function CommentsPanel({
         minHeight: 0,
       }}
     >
-      <header style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 8px 8px 16px" }}>
+      <header style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 8px 8px 12px" }}>
         <Icon name="forum" size={20} />
         <span style={{ flex: 1, font: "var(--md-sys-typescale-title-small)" }}>{t("comments:title")}</span>
         <IconButton size="small" icon="close" label={t("comments:close")} onClick={onClose} />

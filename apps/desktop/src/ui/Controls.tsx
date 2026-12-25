@@ -51,14 +51,18 @@ export interface CheckboxProps {
   label?: ReactNode;
   "aria-label"?: string;
   disabled?: boolean;
+  /** The box itself starts at the row's edge, in line with what sits below it:
+   * the room Material leaves around it for the finger goes outside. */
+  flush?: boolean;
 }
 
 /** A Material checkbox, with its label beside it when one is given. */
-export function Checkbox({ checked, onChange, label, disabled, ...rest }: CheckboxProps) {
+export function Checkbox({ checked, onChange, label, disabled, flush, ...rest }: CheckboxProps) {
   const name = rest["aria-label"] ?? (typeof label === "string" ? label : undefined);
   const box = (
     <md-checkbox
       {...rest}
+      className={flush ? "qn-check-flush" : undefined}
       aria-label={name}
       checked={checked}
       disabled={disabled}

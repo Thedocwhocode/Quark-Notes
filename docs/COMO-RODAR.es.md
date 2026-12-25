@@ -2,6 +2,9 @@
 
 Volver al [README](../README.es.md)
 
+Esta guía ejecuta la app desde el código. Los instaladores de Windows, macOS y Linux
+existen, pero todavía no se han publicado; mira [Publicar una versión](PUBLICAR-VERSAO.md)
+(en portugués).
 
 **Requisitos previos:** Rust estable (con el target `wasm32-unknown-unknown` y el
 `wasm-bindgen-cli` de la misma versión del crate), Node 22+ con pnpm, y las bibliotecas
@@ -48,6 +51,8 @@ la invitación como editor).
 ```
 
 Ejecuta formato, clippy con `-D warnings` y las pruebas de los dos workspaces Rust
-(cerca de 180 pruebas), verifica el catálogo del motor contra el frontend, compila la
-pizarra en WASM y ejecuta typecheck, lint y las 144 pruebas del frontend. La CI ejecuta la
-misma barrera y prueba el servidor contra Postgres y pgrust.
+(cerca de 2.700 en diciembre de 2026), verifica el catálogo del motor contra el frontend,
+compila la pizarra en WASM y ejecuta typecheck, lint y las pruebas del frontend (cerca de
+1.350). Por último, comprueba la calidad del código, las licencias de las dependencias y los
+scripts de publicación. La CI ejecuta la misma barrera y prueba el servidor contra Postgres y
+pgrust.

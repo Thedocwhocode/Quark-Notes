@@ -13,7 +13,7 @@ só carrega envelopes lacrados.
 
 [![ci](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml)
 [![segurança](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml)
-[![versão](https://img.shields.io/badge/vers%C3%A3o-v0.10.33-3949ab?style=flat-square)](CHANGELOG.md)
+[![versão](https://img.shields.io/badge/vers%C3%A3o-v0.11.3-3949ab?style=flat-square)](CHANGELOG.md)
 [![licença](https://img.shields.io/badge/licen%C3%A7a-propriet%C3%A1ria-555555?style=flat-square)](#licenças)
 [![motor](https://img.shields.io/badge/motor-GPL--3.0-2e7d32?style=flat-square)](engine/LICENSE)
 
@@ -34,7 +34,7 @@ só carrega envelopes lacrados.
 [![llama.cpp](https://img.shields.io/badge/llama.cpp-local-333333?style=flat-square)](https://github.com/ggml-org/llama.cpp)
 [![Typst](https://img.shields.io/badge/Typst-239dad?style=flat-square&logo=typst&logoColor=white)](https://typst.app)
 
-**[Veja o app](#escreva-documentos-não-só-texto) · [Pesquisa](#da-busca-à-tese-sem-sair-do-cofre) · [Requisitos](#requisitos) · [Comece agora](#comece-em-quatro-comandos) · [Segurança](docs/SEGURANCA.md) · [Novidades](CHANGELOG.md)**
+**[Veja o app](#escreva-documentos-não-só-texto) · [Pesquisa](#da-busca-à-tese-sem-sair-do-cofre) · [Requisitos](#requisitos) · [Comece agora](#comece-em-quatro-comandos) · [Segurança](docs/SEGURANCA.md) · [Novidades](CHANGELOG.md) · [Como foi feito](#como-desenvolvemos)**
 
 ![Editor com prévia ao vivo](docs/screenshots/02-editor-e-previa.png)
 
@@ -149,18 +149,19 @@ e o que sai de uma entra na próxima.
 | | |
 |:---:|:---:|
 | ![Triagem da revisão sistemática](docs/screenshots/38-triagem.png) | ![Diagrama PRISMA 2020](docs/screenshots/39-prisma.png) |
-| **Triagem.** Importa as buscas (RIS, BibTeX, CSL-JSON), tira duplicados e decide por título, resumo e texto completo; dois revisores às cegas, com kappa de Cohen. | **PRISMA 2020.** O diagrama se desenha com contas que fecham; exporta em SVG e CSV. |
+| **Triagem.** Importa as buscas (RIS, BibTeX, CSL-JSON), tira duplicados e decide por título, resumo e texto completo, com o resumo escrito embaixo do título; dois revisores às cegas, com kappa de Cohen. | **PRISMA 2020.** O diagrama se desenha com contas que fecham; exporta em SVG e CSV. |
 | ![Leitor de PDF com destaque](docs/screenshots/36-leitor-pdf.png) | ![Matriz de extração](docs/screenshots/37-matriz.png) |
 | **Leitor de PDF.** O PDF fica cifrado no cofre; um destaque vira nota ou cartão de revisão. | **Matriz de extração.** Uma linha por artigo, uma coluna por variável, cada resposta com a página e o trecho; a IA local pode sugerir. |
 | ![Revisão espaçada](docs/screenshots/40-revisao.png) | ![Manuscrito em capítulos](docs/screenshots/41-manuscrito.png) |
-| **Revisão espaçada.** Os destaques voltam na hora certa, com a agenda do FSRS. | **Manuscrito.** A tese em capítulos, com metas de palavras, versões para comparar e saída em PDF ABNT (Typst) e DOCX. |
+| **Revisão espaçada.** O destaque volta na hora certa, pela agenda do FSRS, e o cartão pergunta antes de mostrar o trecho. | **Manuscrito.** A tese em capítulos, com metas de palavras, versões para comparar e saída em PDF ABNT (Typst) e DOCX. |
 
 ![Conferir referências](docs/screenshots/42-conferir-referencias.png)
 
 **Conferir referências** acha citações sem referência, referências nunca citadas e
 artigos retratados (pela base da Retraction Watch, baixada só com a sua permissão).
 Cite digitando `@doi:` ou `@pmid:`, traga a biblioteca do Zotero e gere a lista na
-ABNT.
+ABNT. O dia de cada busca entra como você escreve (24/12/2026 ou 2026-12-24), e o app o
+repete por extenso para você conferir.
 
 <details>
 <summary><b>A biblioteca de artigos</b></summary>
@@ -181,10 +182,11 @@ própria chave.
 
 > **No Windows**, o servidor do modelo de linguagem (Gemma 4 ou Qwen3) ainda não
 > roda: perguntas, resumos e tradução pedem Linux ou macOS, ou a nuvem com a sua
-> chave, e o resumo de reuniões, que nunca vai para a nuvem, pede Linux ou macOS. Ditado, transcrição de reuniões e a busca por sentido
-> (com o e5-small) funcionam no Windows também.
+> chave. O resumo de reuniões, que nunca vai para a nuvem, pede Linux ou macOS.
+> Ditado, transcrição de reuniões e a busca por sentido (com o e5-small) funcionam no
+> Windows também.
 
-- **Pergunte às notas.** A resposta vem com citações que abrem a nota de origem.
+- **Pergunte às notas.** A resposta vem com citações que abrem a nota de origem. "Lembre que…" guarda uma lembrança no cofre para as próximas conversas.
 - **Busca por sentido.** "Hipertensão" encontra a nota que fala em "pressão alta", e "curva de sobrevida" acha a figura dentro do PDF.
 - **Assistente e tradução.** Resume, lista tarefas, escreve um trecho ou traduz a nota, sempre numa cópia que você escolhe onde entra.
 - **Ditado de qualquer lugar.** Um atalho grava, o Whisper escreve, e o texto vira nota ou vai para a área de transferência.
@@ -212,6 +214,10 @@ própria chave.
 Cada nota tem a sua própria chave. Compartilhar é entregar uma cópia dela, selada
 para a outra pessoa. Remover alguém troca a chave, e quem saiu não lê mais nada
 do que vier depois.
+
+Compartilhar e ligar um segundo aparelho passam por um servidor de sincronização. Ainda
+não existe um público: quem quiser essa parte roda o seu, com o
+[passo a passo](docs/COMO-RODAR.md). Todo o resto do app funciona sem ele.
 
 | | |
 |:---:|:---:|
@@ -250,7 +256,9 @@ lacrado que de fato viaja.
 - **Trava por inatividade**: o cofre fecha sozinho depois do tempo que você escolher, e as chaves saem da memória.
 - **Exportar tudo e apagar a conta**: todas as notas numa pasta, em formatos abertos, e a conta apagada no app e no servidor, com comprovante.
 - **Prazos de guarda**: o som e a transcrição de uma reunião se apagam no dia escolhido; se o cofre estiver trancado nesse dia, na próxima vez que ele for aberto.
-- **PDFs num processo isolado** e imagens redesenhadas sem metadados, para um arquivo malicioso não alcançar o cofre.
+- **PDFs num processo separado** e imagens redesenhadas sem metadados, para um arquivo malicioso ficar longe do cofre. No Linux o sistema ainda tranca esse processo (seccomp e, nos kernels que o têm, Landlock); no macOS ele tem limites de arquivo e de processador, e no Windows essa tranca ainda falta.
+- **Chaves trocadas quando for preciso**: 24 palavras novas se você achar que as antigas vazaram, e "Esquecer versões anteriores" para limpar o histórico de uma nota.
+- **Antivírus do computador**: se houver ClamAV ou Microsoft Defender, o app pode consultá-lo antes de salvar a cópia de um anexo. O Defender pode mandar o arquivo à Microsoft, conforme a configuração do Windows, e nesse caso o app pergunta antes.
 
 Controles pensados para HIPAA, ISO 27001, SOC 2 e GDPR/LGPD estão mapeados em
 **[Conformidade](docs/CONFORMIDADE.md)**; isso não é uma certificação. Como as
@@ -276,27 +284,59 @@ chaves se encaixam e como cada ataque é barrado:
 
 ## Requisitos
 
-O app mede a memória e a placa de vídeo na primeira vez que a IA é aberta e sugere
-o modelo que cabe, como um carro que liga o modo econômico sozinho. Sem IA, ele roda
-em qualquer computador recente.
+Na primeira vez que a IA é aberta, o app mede a memória e os núcleos do processador e
+sugere o modelo que cabe, como um carro que liga o modo econômico sozinho. Sem IA, ele
+roda em qualquer computador recente.
 
 | Sistema | Versão |
 |---|---|
 | **Windows** | 10 ou 11, 64 bits (o WebView2 já vem no sistema) |
-| **macOS** | Intel ou Apple Silicon; o som do sistema nas reuniões pede macOS 14.6+ |
+| **macOS** | 11 ou mais novo, Intel ou Apple Silicon; o som do sistema nas reuniões pede macOS 14.6+ |
 | **Linux** | x64 com WebKitGTK 4.1 (Ubuntu 22.04+, Fedora 38+); som por PulseAudio ou PipeWire |
 
 | Para usar | Memória | Disco extra |
 |---|---|---|
 | Notas, cofre, tarefas e Sync | 4 GB | ~150 MB |
-| Busca por sentido (EmbeddingGemma 2 ou e5-small) | 4 a 8 GB | 0,3 a 0,55 GB |
+| Busca por sentido (EmbeddingGemma 2 ou e5-small) | 4 a 8 GB | 0,3 a 0,5 GB, mais 0,55 GB para achar imagens |
 | Ditado e reuniões (Whisper) | 4 GB | 61 a 575 MB, mais 28 MB para separar vozes |
 | IA leve · Gemma 4 E2B (Linux e macOS) | 8 GB | ~2,8 GB |
 | IA padrão · Gemma 4 E4B (Linux e macOS) | 16 GB | ~4,6 GB |
 
-Com GPU (Vulkan, CUDA ou Metal) as respostas saem bem mais rápido. A tabela completa,
-com Qwen3 e estimativas de velocidade, está no
+Num computador com processador Intel ou AMD, o modelo de linguagem precisa das instruções
+AVX2, presentes nos Intel desde 2013 e nos AMD desde 2015; se faltarem, o app avisa. O
+instalador usa a placa de vídeo no macOS (Metal) e só o processador no Linux. Para usar
+Vulkan ou CUDA, compile o servidor do modelo como diz o
+[guia de contribuição](CONTRIBUTING.md#ia-local-em-modo-de-desenvolvimento). A tabela
+completa, com Qwen3 e estimativas de velocidade, está no
 [plano de maturidade](docs/PLANO-DE-MATURIDADE.md#requisitos-para-rodar).
+
+## Instaladores e atualizações
+
+> **Ainda não há versão publicada para baixar.** Os instaladores já são montados e abertos
+> numa máquina de cada sistema, mas nenhum foi publicado. Até lá, o caminho é
+> [rodar pelo código](#comece-em-quatro-comandos).
+
+| Sistema | Instalador |
+|---|---|
+| **Windows** 10 e 11, 64 bits | `.exe` |
+| **macOS**, Apple Silicon e Intel | `.dmg`, um para cada chip |
+| **Linux** x64 | `.AppImage` para qualquer distribuição recente, `.deb` para Debian e Ubuntu |
+
+**Atualizações assinadas.** O app procura uma versão nova no máximo a cada 12 horas e
+mostra um cartão no canto da tela. Você clica para baixar e clica de novo para reiniciar.
+É como uma caixa de remédio lacrada: o pacote só abre se o lacre for o do Quark Notes e o
+lote for o anunciado. O aviso se desliga em **Segurança > Versão do app**.
+
+**O aviso na primeira abertura.** O projeto ainda não tem os certificados pagos da
+Microsoft e da Apple, então o sistema dirá que não conhece o fabricante. No Windows, clique
+em *Mais informações* e *Executar assim mesmo*; no macOS, em *Ajustes do Sistema >
+Privacidade e Segurança > Abrir Mesmo Assim*. Os detalhes estão em
+**[Publicar uma versão](docs/PUBLICAR-VERSAO.md)**.
+
+**A abertura.** Ao abrir o app, um buraco negro acende e um livro de magia solta seis
+símbolos: medicina, inteligência artificial, ciência, física, matemática e redes neurais.
+O campo da senha já está pronto por trás, e a primeira tecla ou clique encerra a cena. Ela
+não toca se o seu sistema pede menos movimento.
 
 ## Por que não outro app?
 
@@ -316,13 +356,19 @@ fontes e onde os outros estão na frente: **[comparação completa](docs/COMPARA
 
 ![Fases do plano de maturidade](docs/diagrams/plano-maturidade.png)
 
-O [plano de maturidade](docs/PLANO-DE-MATURIDADE.md) tem 21 fases, cada uma
-entregando algo que funciona sozinho, e quase todas já estão no app. Por ora o app
-roda só no seu computador, sem VPS: a fase 0 (o servidor de sincronização na VPS) e
-o portão de abertura estão em pausa, e o servidor segue opcional para quem quiser
-rodar o seu. Ainda por vir: o painel para ligar agentes de IA externos (MCP, CLI e a
-IA da sua escolha com a sua chave), visões de pasta e galeria de modelos. O que muda a cada versão fica no
-**[CHANGELOG](CHANGELOG.md)**.
+O [plano de maturidade](docs/PLANO-DE-MATURIDADE.md) tem 21 fases, de 0 a 20, cada uma
+entregando algo que funciona sozinho. A maior parte já está no app. O que falta:
+
+| Estado | O quê |
+|---|---|
+| **Em pausa** desde 24/12/2026 | O servidor de sincronização na VPS (fase 0), o portão de abertura (fase 8) e o encurtador de link (fase 13). Por ora o app roda só no computador de cada pessoa. |
+| **Pela metade** | Fase 11: os cinco tipos de nota estão prontos; faltam visões de pasta, etiquetas, galeria de modelos, modo de leitura, IA para melhorar, encurtar ou continuar um texto e o painel para ligar agentes de fora (MCP, CLI e a IA da sua escolha com a sua chave). |
+| **Falta trancar** | O leitor de PDF no Windows e no macOS como já é no Linux (fase 14). |
+| **Falta levar ao Windows** | O modelo de linguagem local. |
+| **Espera uma nuvem paga** | Publicar notas por link (fase 19). Exportar o site já funciona. |
+
+A lista comentada está em **[Próximos passos](docs/PROXIMOS-PASSOS.md)**, e o que muda a
+cada versão, no **[CHANGELOG](CHANGELOG.md)**.
 
 ## Comece em quatro comandos
 
@@ -349,7 +395,9 @@ sincronização e a IA local estão em **[Como rodar](docs/COMO-RODAR.md)**.
 | Compilar, rodar, testar e o portão de não regressão | [Como rodar](docs/COMO-RODAR.md) |
 | Datas, repetições e a entrada rápida das tarefas | [Planejador](docs/PLANEJADOR.md) |
 | A comparação com 15 apps, com fontes | [Comparação](docs/COMPARACAO.md) |
+| Como sai um instalador e como ele é assinado | [Publicar uma versão](docs/PUBLICAR-VERSAO.md) |
 | O que mudou em cada versão, com o motivo | [CHANGELOG](CHANGELOG.md) |
+| O caminho do projeto, decisão por decisão | [História](docs/HISTORIA.md) |
 
 ## Contribuir
 
@@ -376,3 +424,50 @@ Usamos as ideias, não o código. O separador de vozes usa o modelo CAM++ do
 3D-Speaker, distribuído pelo [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx),
 ambos sob a Apache-2.0. Os créditos ficam também em
 [`docs/LICENCAS.md`](docs/LICENCAS.md).
+
+## Como desenvolvemos
+
+O Quark Notes foi escrito por uma pessoa e uma IA (o Claude Code), em conversa. É como uma
+obra com um dono e um mestre de obras: o dono diz o que a casa precisa ter e aprova cada
+etapa; o mestre propõe, constrói e mostra a parede no prumo. Entre a v0.1, de 30/11/2026, e
+a v0.11.3, de 25/12/2026, o [CHANGELOG](CHANGELOG.md) registra 169 versões.
+
+### O caminho e as decisões
+
+| Quando | O que entrou | O problema | O que se decidiu, e por quê |
+|---|---|---|---|
+| 30/11 · v0.1 | Cofre cifrado, motor de documentos, quadro, sincronização | O motor é GPL e o app não | O motor roda como processo separado e conversa por mensagens, sem dividir código |
+| 30/11 · v0.2 | Papéis, troca de chave, revogação | Quem saía de uma nota seguia lendo o que vinha depois | Remover alguém passa a trocar a chave da nota |
+| 30/11 · v0.2.8 | O plano de maturidade | Muita coisa a fazer, sem ordem | Fases que entregam, cada uma, algo que funciona sozinho |
+| 30/11 e 01/12 · v0.3 a v0.5 | Busca por sentido, voz, perguntas às notas, memória | O plano pedia extensões em C dentro do banco | Modelo em Rust puro e tabela comum, porque o projeto proíbe código `unsafe`; o app busca primeiro e o modelo responde depois, com citações |
+| 01 e 02/12 · v0.6 a v0.8 | Quatro idiomas, assistente, diagramas | Um modelo pequeno erra | O modelo propõe, o núcleo confere e um Ctrl+Z desfaz; a nuvem só com a chave da pessoa |
+| 02/12 · v0.9.0 a v0.9.16 | Biblioteca científica | O PDF pode trazer dados de outro artigo | Cada dado diz de onde veio, e a internet só com permissão |
+| 03 a 06/12 · v0.9.18 a v0.9.57 | Auditoria da criptografia | Regras garantidas só pelo servidor | Modelo de ameaças antes do código: edições assinadas, chaves pós-quânticas, apagar de verdade |
+| 06 e 07/12 · v0.9.58 a v0.9.67 | Defesa contra arquivos | Um PDF pode atacar quem o lê | O servidor nunca interpreta arquivos; o aparelho lê PDFs num processo separado |
+| 07 a 11/12 · v0.9.68 a v0.9.79 | Tarefas, tabela, mapa mental, painel, código | A inspiração das tarefas é AGPL | Sala limpa: primeiro a [especificação](docs/PLANEJADOR.md), depois o código, sem copiar nada |
+| 11 a 14/12 · v0.9.82 a v0.9.98 | ABNT, leitor de PDF, PRISMA, tese | O estilo ABNT pronto seguia a norma de 2002 | Estilo próprio, e o Typst para paginar a tese |
+| 14 e 15/12 · v0.9.99 a v0.10.5 | Links, grafo, site | Um link pode contar o título de uma nota secreta | O link guarda só o código da nota; publicar começa por exportar um site, de graça |
+| 15 a 22/12 · v0.10.6 a v0.10.31 | Gemma 4, reuniões, notas sensíveis | Qual modelo usar por padrão? | Medir: 50 perguntas em três modelos, na mesma máquina, e o resultado decide |
+| 22 a 25/12 · v0.10.32 a v0.11.3 | Teste de ponta a ponta, marca, instaladores | Hospedar o servidor agora ou não | Por ora, sem VPS: o app roda no computador de cada um, com instalador e atualização assinada |
+
+### Quem fez o quê
+
+| A pessoa | A IA | As máquinas |
+|---|---|---|
+| Diz o que o app precisa e em que ordem | Pesquisa as opções e escreve o plano | O portão roda formatação, testes e licenças a cada mudança |
+| Escolhe quando há mais de um caminho | Escreve o código, os testes e estes textos | Três scanners procuram segredos, código perigoso e dependências com falha |
+| Aprova cada dependência nova | Audita o próprio trabalho e registra o que achou | Um revisor automático (CodeRabbit) comenta os pull requests |
+| Autoriza a entrada na `main` e publica | Corrige, com um teste que falha sem a correção | Um fuzzer tenta entradas estragadas, toda semana e a cada mudança |
+
+A regra que sustenta tudo é a do teste: uma correção só vale se existe um teste que falha
+quando ela é desfeita. Sem isso, "corrigido" seria só a palavra de quem corrigiu.
+
+### Erros que ensinaram
+
+- **Passar no teste não é funcionar no app.** O diagrama Mermaid aparecia nos testes e falhava no app instalado (v0.10.32). Depois, um uso de ponta a ponta achou o que os testes não viam: a lista parava 15,8 segundos com 2.000 artigos, e "1.500" virava 1,5 numa tabela (v0.10.34).
+- **Medir também acha defeito.** Ao comparar modelos, os três erraram as mesmas duas perguntas. A culpa era da busca, não deles (v0.10.6).
+- **O óbvio pode ser de outro.** O DOI impresso num PDF podia ser o de um artigo citado, e o app recusava o arquivo como repetido. Agora só vale o DOI dos dados do próprio PDF (v0.9.5).
+- **Promessa se confere.** "Apagar para sempre" ainda deixava cópias cifradas no servidor. A auditoria achou, e a v0.9.45 passou a apagá-las lá também.
+
+A versão longa, com as opções que ficaram de fora, está em **[A história do Quark
+Notes](docs/HISTORIA.md)**.

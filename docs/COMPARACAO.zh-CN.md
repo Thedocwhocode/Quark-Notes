@@ -27,11 +27,12 @@
 
 **其他应用领先的地方，** 以及这对路线图的启示：
 
-- **反向链接和图谱**（Logseq、Heptabase、SiYuan）是做知识管理的人的基础。
-- **可见的版本历史**（Obsidian Sync、AFFiNE、Heptabase）。Loro 已经保存了这些历史；只差一个界面。
+- **可见的版本历史**（Obsidian Sync、AFFiNE、Heptabase）。这里只有手稿会保存可比较的版本；其他笔记还没有这个界面。
 - **移动应用和网页剪藏**（几乎所有应用都有）是内容进入的主要入口。
-- **网页发布**（Joplin、Logseq、Notesnook），用来把笔记展示给不使用这个应用的人。
-- **AI 和 MCP** 在 2026 年已成为标配（Notion、Joplin、Bear、Heptabase、Craft），但几乎都在云端运行，而且没有 E2EE。
+- **通过链接发布**（Joplin、Notesnook），用来把笔记展示给不使用这个应用的人。在这里可以导出网站，并托管到任何地方。
+- **AI 和 MCP** 在 2026 年已成为标配（Notion、Joplin、Bear、Heptabase、Craft），但几乎都在云端运行，而且没有 E2EE。这里的 AI 在设备上运行，只有用户自己开启并使用自己的密钥时才会用到云端；MCP 已列入计划（第 11 阶段）。
+
+调研之后，应用加入了笔记之间的链接、反向引用和关系图（v0.9.99 至 v0.10.4），它们以前也在这份清单上。
 
 <details>
 <summary>对比的信息来源</summary>

@@ -35,11 +35,13 @@ aqui cada nota tem a sua chave, os seus membros e os seus papéis.
 
 **Onde os outros estão na frente,** e o que isso ensina para o roadmap:
 
-- **Backlinks e grafo** (Logseq, Heptabase, SiYuan) são a base de quem organiza conhecimento.
-- **Histórico de versões visível** (Obsidian Sync, AFFiNE, Heptabase). O Loro já guarda esse histórico; falta a tela.
+- **Histórico de versões visível** (Obsidian Sync, AFFiNE, Heptabase). Aqui só o manuscrito guarda versões para comparar; as outras notas ainda não têm essa tela.
 - **Apps mobile e web clipper** (quase todos) são a principal porta de entrada de conteúdo.
-- **Publicação na web** (Joplin, Logseq, Notesnook) para mostrar uma nota a quem não usa o app.
-- **IA e MCP** viraram padrão em 2026 (Notion, Joplin, Bear, Heptabase, Craft), quase sempre na nuvem e sem E2EE.
+- **Publicação por link** (Joplin, Notesnook) para mostrar uma nota a quem não usa o app. Aqui dá para exportar um site e hospedar onde quiser.
+- **IA e MCP** viraram padrão em 2026 (Notion, Joplin, Bear, Heptabase, Craft), quase sempre na nuvem e sem E2EE. A IA daqui roda no aparelho, e a nuvem só entra se a pessoa ligar, com a própria chave; o MCP está planejado (fase 11).
+
+Desde a pesquisa, o app ganhou links entre notas, referências de volta e grafo (v0.9.99 a
+v0.10.4), que antes estavam nesta lista.
 
 <details>
 <summary>Fontes da comparação</summary>

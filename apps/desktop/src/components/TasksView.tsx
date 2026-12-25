@@ -130,13 +130,13 @@ export function TasksView({ version, onOpenNote }: { version: number; onOpenNote
 
   return (
     <div style={{ display: "grid", gridTemplateColumns: "220px minmax(0, 1fr)", height: "100%", minWidth: 0 }}>
-      <nav aria-label={t("tasks:views_label")} style={{ borderRight: "1px solid var(--md-sys-color-outline-variant)", padding: 8, overflow: "auto", display: "flex", flexDirection: "column", gap: 2 }}>
+      <nav aria-label={t("tasks:views_label")} style={{ borderRight: "1px solid var(--md-sys-color-outline-variant)", padding: "16px 8px 8px", overflow: "auto", display: "flex", flexDirection: "column", gap: 2 }}>
         {(["inbox", "upcoming", "done", "trash"] as const).map((kind) => (
           <NavButton key={kind} selected={view.kind === kind} onClick={() => setView({ kind })}>
             {t(`tasks:view_${kind}`)}
           </NavButton>
         ))}
-        <p className="qn-caption qn-muted" style={{ margin: "12px 8px 4px" }}>
+        <p className="qn-caption qn-muted" style={{ margin: "12px 12px 4px" }}>
           {t("tasks:projects")}
         </p>
         {projectTree(list?.projects ?? []).map(({ project: p, depth, name }) => (
@@ -145,7 +145,7 @@ export function TasksView({ version, onOpenNote }: { version: number; onOpenNote
           </NavButton>
         ))}
         {newProject === null ? (
-          <Button icon="add" onClick={() => setNewProject("")}>
+          <Button icon="add" onClick={() => setNewProject("")} className="qn-side-add">
             {t("tasks:new_project")}
           </Button>
         ) : (
@@ -160,9 +160,9 @@ export function TasksView({ version, onOpenNote }: { version: number; onOpenNote
           </form>
         )}
       </nav>
-      <section aria-label={title} style={{ display: "flex", flexDirection: "column", gap: 12, padding: 16, overflow: "auto", minWidth: 0 }}>
+      <section aria-label={title} style={{ display: "flex", flexDirection: "column", gap: 12, padding: "12px 16px 16px", overflow: "auto", minWidth: 0 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-          <h2 className="qn-text" style={{ fontSize: 20, fontWeight: 650, flex: 1, margin: 0 }}>
+          <h2 className="qn-page-title" style={{ flex: 1 }}>
             {title}
           </h2>
           {project && (
@@ -195,18 +195,8 @@ function NavButton({ selected, onClick, indent = 0, children }: { selected: bool
       type="button"
       aria-current={selected ? "page" : undefined}
       onClick={onClick}
-      className="qn-text"
-      style={{
-        textAlign: "left",
-        border: 0,
-        borderRadius: 999,
-        padding: "6px 12px",
-        paddingLeft: 12 + indent * 14,
-        fontSize: 14,
-        cursor: "pointer",
-        background: selected ? "var(--md-sys-color-secondary-container)" : "transparent",
-        color: "var(--md-sys-color-on-surface)",
-      }}
+      className={selected ? "qn-side-choice qn-selected" : "qn-side-choice"}
+      style={indent ? { paddingInlineStart: 12 + indent * 14 } : undefined}
     >
       {children}
     </button>
@@ -489,10 +479,11 @@ function ReminderField({
         : t("tasks:remind_needs_day")
       : null;
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+    <div className="qn-captioned">
+      <span aria-hidden="true">{t("tasks:remind_label")}</span>
+      <div className="qn-remind">
         <Select dense aria-label={t("tasks:remind_label")} value={choice} onChange={onChoice} options={choices.map((c) => ({ value: c, label: label(c) }))} />
-        {choice.startsWith("d") && <NativeField label={t("tasks:remind_time")} type="time" value={at} onValue={onAt} />}
+        {choice.startsWith("d") && <NativeField label={t("tasks:remind_time")} hideLabel type="time" value={at} onValue={onAt} />}
       </div>
       {hint && <span className="qn-caption qn-muted">{hint}</span>}
     </div>
@@ -585,7 +576,7 @@ function QuickEntry({ place, run, compact = false, onDone }: { place: NewTaskPla
   }
   return (
     <form onSubmit={add} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-      <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+      <div className="qn-field-row">
         <TextField
           autoFocus={!!place.parent}
           label={place.parent ? t("tasks:subtask_label") : t("tasks:quick_label")}
@@ -662,29 +653,32 @@ function TaskEditor({ ctx, task: live }: { ctx: Ctx; task: Task }) {
     if (await ctx.run(() => api.tasksUpdate(task, next))) ctx.setEditing((open) => (open === task.id ? null : open));
   };
   return (
-    <form onSubmit={save} aria-label={t("tasks:edit_label", { title: task.title })} style={{ display: "flex", flexDirection: "column", gap: 8, padding: "8px 8px 12px 48px" }}>
+    <form onSubmit={save} aria-label={t("tasks:edit_label", { title: task.title })} style={{ display: "flex", flexDirection: "column", gap: 12, padding: "8px 8px 12px 48px" }}>
       <TextField label={t("tasks:field_title")} value={draft.title} onValue={set("title")} maxLength={MAX_TITLE} autoFocus />
       <TextField label={t("tasks:field_note")} value={draft.note} onValue={set("note")} maxLength={MAX_NOTE} multiline rows={3} />
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+      <div className="qn-pairs">
         <NativeField label={t("tasks:field_due")} type="date" value={draft.due} onValue={set("due")} />
         <NativeField label={t("tasks:field_time")} type="time" value={draft.at} onValue={set("at")} />
-        <Select
-          dense
-          aria-label={t("tasks:field_priority")}
-          value={draft.priority}
-          onChange={(p) => setDraft((d) => ({ ...d, priority: p }))}
-          options={PRIORITIES.map((p) => ({ value: p, label: t(`tasks:priority_${p}`) }))}
+        <div className="qn-captioned">
+          <span aria-hidden="true">{t("tasks:field_priority")}</span>
+          <Select
+            dense
+            aria-label={t("tasks:field_priority")}
+            value={draft.priority}
+            onChange={(p) => setDraft((d) => ({ ...d, priority: p }))}
+            options={PRIORITIES.map((p) => ({ value: p, label: t(`tasks:priority_${p}`) }))}
+          />
+        </div>
+        <ReminderField
+          choice={draft.remind}
+          at={draft.remindAt}
+          kept={task.remind ?? null}
+          due={draft.due}
+          time={draft.due ? draft.at : ""}
+          onChoice={(c) => setDraft((d) => ({ ...d, remind: c }))}
+          onAt={set("remindAt")}
         />
       </div>
-      <ReminderField
-        choice={draft.remind}
-        at={draft.remindAt}
-        kept={task.remind ?? null}
-        due={draft.due}
-        time={draft.due ? draft.at : ""}
-        onChoice={(c) => setDraft((d) => ({ ...d, remind: c }))}
-        onAt={set("remindAt")}
-      />
       {live.link && (
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
           <span className="qn-caption qn-muted">{t("notetasks:linked_to")}</span>
@@ -696,9 +690,9 @@ function TaskEditor({ ctx, task: live }: { ctx: Ctx; task: Task }) {
           </Button>
         </div>
       )}
-      <div style={{ display: "flex", gap: 8 }}>
-        <TextField label={t("tasks:field_labels")} value={draft.labels} onValue={set("labels")} style={{ flex: 1 }} />
-        <TextField label={t("tasks:field_project")} value={draft.project} onValue={set("project")} maxLength={200} style={{ flex: 1 }} />
+      <div className="qn-pairs">
+        <TextField label={t("tasks:field_labels")} value={draft.labels} onValue={set("labels")} />
+        <TextField label={t("tasks:field_project")} value={draft.project} onValue={set("project")} maxLength={200} />
       </div>
       <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
         <Button onClick={() => ctx.setEditing(null)}>{t("tasks:cancel")}</Button>
@@ -710,18 +704,18 @@ function TaskEditor({ ctx, task: live }: { ctx: Ctx; task: Task }) {
   );
 }
 
-/** A native day or time field (the Material text field has neither), named by its label. */
-function NativeField({ label, type, value, onValue }: { label: string; type: "date" | "time"; value: string; onValue: (v: string) => void }) {
+/** A native day or time field (the Material text field has neither), named by its label,
+ * which `hideLabel` leaves only to screen readers. */
+function NativeField({ label, hideLabel, type, value, onValue }: { label: string; hideLabel?: boolean; type: "date" | "time"; value: string; onValue: (v: string) => void }) {
   const { t } = useT();
   return (
-    <label className="qn-caption" style={{ display: "flex", flexDirection: "column", gap: 2, color: "var(--md-sys-color-on-surface-variant)" }}>
-      {label}
+    <label className="qn-captioned">
+      <span className={hideLabel ? "qn-sr-only" : undefined}>{label}</span>
       <span className="qn-native" data-empty={value ? undefined : type === "date" ? t("tasks:no_date") : t("tasks:no_time")}>
         <input
           type={type}
           value={value}
           onChange={(e) => onValue(e.target.value)}
-          style={{ font: "inherit", fontSize: 14, padding: "6px 8px", borderRadius: 8, border: "1px solid var(--md-sys-color-outline)", background: "transparent", color: "var(--md-sys-color-on-surface)" }}
         />
       </span>
     </label>

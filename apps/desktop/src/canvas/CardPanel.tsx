@@ -23,8 +23,8 @@ export function CardPanel({ note, editor, onOpen, onClose }: { note: NoteSummary
       tabIndex={-1}
       role="dialog"
       aria-label={t("canvas:card_panel", { title: note.title || t("canvas:card_untitled") })}
-      className="qn-paper"
-      style={{ position: "absolute", top: 68, right: 12, bottom: 12, width: "min(560px, 60%)", zIndex: 4, display: "flex", flexDirection: "column", border: "1px solid var(--md-sys-color-outline-variant)", borderRadius: 16, boxShadow: "0 6px 24px rgba(0,0,0,0.12)", overflow: "hidden", outline: "none" }}
+      className="qn-paper qn-cv-card"
+      style={{ border: "1px solid var(--md-sys-color-outline-variant)", borderRadius: 16, boxShadow: "0 6px 24px rgba(0,0,0,0.12)", overflow: "hidden", outline: "none" }}
       onKeyDown={(e) => {
         // Escape closes, unless the editor inside already used it.
         if (e.key === "Escape" && !e.defaultPrevented) {

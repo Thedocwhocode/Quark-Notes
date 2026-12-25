@@ -376,7 +376,7 @@ export function ReferencePanel({
   return (
     <section
       aria-label={t("reference:title")}
-      style={{ padding: "4px 12px 6px", borderBottom: "1px solid var(--md-sys-color-outline-variant)" }}
+      style={{ flexShrink: 0, padding: "4px 12px 6px", borderBottom: "1px solid var(--md-sys-color-outline-variant)" }}
     >
       <RetractionAlert noteId={noteId} version={version} />
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>

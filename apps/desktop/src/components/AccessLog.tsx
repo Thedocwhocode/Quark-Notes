@@ -98,11 +98,11 @@ export function AccessLog({ open }: { open: boolean }) {
             {check.broken_at > check.lines ? t("security:access_cut") : t("security:access_broken", { line: check.broken_at })}
           </Alert>
         ))}
-      {lines && lines.length === 0 && <p className="qn-text" style={{ margin: 0 }}>{t("security:access_empty")}</p>}
+      {lines && lines.length === 0 && <p className="qn-small">{t("security:access_empty")}</p>}
       {lines && lines.length > 0 && (
         <ol aria-label={t("security:access_title")} style={{ margin: 0, paddingLeft: 0, listStyle: "none", maxHeight: 280, overflowY: "auto" }}>
           {lines.map((l) => (
-            <li key={l.seq} className="qn-text" style={{ display: "flex", gap: 8, padding: "4px 0" }}>
+            <li key={l.seq} className="qn-small" style={{ display: "flex", gap: 8, padding: "4px 0" }}>
               <span className="qn-muted" style={{ whiteSpace: "nowrap" }}>
                 {dayAndTime(l.at, locale)}
               </span>
@@ -115,7 +115,7 @@ export function AccessLog({ open }: { open: boolean }) {
         </ol>
       )}
       {more && (
-        <Button disabled={loading} onClick={older} style={{ alignSelf: "flex-start" }}>
+        <Button disabled={loading} onClick={older} className="qn-text-start">
           {t("security:access_older")}
         </Button>
       )}

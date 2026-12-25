@@ -101,7 +101,8 @@ function SnackbarSurface({ onClose, autoHideDuration, children }: { onClose: () 
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false);
       }}
     >
-      {children}
+      {/* Words alone would float over the page with nothing behind them. */}
+      {typeof children === "string" ? <Alert severity="info">{children}</Alert> : children}
     </div>,
     document.body,
   );
@@ -148,6 +149,9 @@ function mdElement(host: HTMLElement) {
 
 type Described = HTMLElement & { ariaDescribedByElements?: Element[] | null };
 
+/** Room in pixels between a tip and the window's edge. */
+const EDGE = 4;
+
 /**
  * A plain tip shown on hover or keyboard focus after a short delay, above the
  * element (below it when there is no room). Escape hides it. Its text is also
@@ -158,6 +162,7 @@ export function Tooltip({ title, children, enterDelay = 400 }: { title: ReactNod
   const id = useId();
   const anchor = useRef<HTMLSpanElement>(null);
   const desc = useRef<HTMLSpanElement>(null);
+  const tip = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ x: number; y: number; below: boolean } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -231,8 +236,15 @@ export function Tooltip({ title, children, enterDelay = 400 }: { title: ReactNod
   useLayoutEffect(() => {
     if (!open || !anchor.current) return;
     const r = anchor.current.getBoundingClientRect();
-    const below = r.top < 40;
-    setPos({ x: r.left + r.width / 2, y: below ? r.bottom + 6 : r.top - 6, below });
+    // The tip is drawn (this runs before the screen shows it) and then placed:
+    // a long one is several lines tall and needs that much room above.
+    const { height = 0, width = 0 } = tip.current?.getBoundingClientRect() ?? {};
+    const below = r.top < height + 6 + EDGE;
+    const half = width / 2 + EDGE;
+    const middle = r.left + r.width / 2;
+    // Near a side of the window the tip stops at the edge instead of leaving it.
+    const x = Math.max(half, Math.min(middle, window.innerWidth - half));
+    setPos({ x, y: below ? r.bottom + 6 : r.top - 6, below });
   }, [open]);
 
   useEffect(() => {
@@ -260,13 +272,13 @@ export function Tooltip({ title, children, enterDelay = 400 }: { title: ReactNod
         </span>
       )}
       {open &&
-        pos &&
         createPortal(
           <div
+            ref={tip}
             role="tooltip"
             aria-hidden="true"
-            className={["qn-tooltip", pos.below ? "qn-below" : ""].join(" ").trim()}
-            style={{ left: pos.x, top: pos.y }}
+            className={["qn-tooltip", pos?.below ? "qn-below" : ""].join(" ").trim()}
+            style={{ left: pos?.x ?? 0, top: pos?.y ?? 0 }}
           >
             {title}
           </div>,

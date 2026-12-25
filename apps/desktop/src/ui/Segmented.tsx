@@ -53,7 +53,7 @@ export function Segmented<T extends string>({ value, onChange, options, dense, v
           >
             <md-focus-ring inward />
             <md-ripple />
-            {on && !o.icon && <Icon name="check" size={18} />}
+            {on && !o.icon && <Icon name="check" size={18} className="qn-segment-tick" />}
             {o.icon && <Icon name={o.icon} size={dense ? 18 : 20} />}
             {o.text && <span>{o.text}</span>}
           </button>

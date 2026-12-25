@@ -80,11 +80,9 @@ export function NoticesDialog({ open, onClose }: { open: boolean; onClose: () =>
             <p className="qn-caption qn-muted" style={{ margin: 0 }}>
               {t("notices:private_hint")}
             </p>
-            <div>
-              <Button icon="notifications" disabled={testing} onClick={test}>
-                {t("notices:test")}
-              </Button>
-            </div>
+            <Button icon="notifications" disabled={testing} onClick={test} className="qn-text-start">
+              {t("notices:test")}
+            </Button>
           </>
         )}
         {tested && <Alert severity="info">{t("notices:tested")}</Alert>}

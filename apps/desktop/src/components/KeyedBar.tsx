@@ -44,8 +44,11 @@ export function KeyedBar({
         label={label}
         onCommit={onTitle}
       />
-      {children}
-      <NoteShareButtons onShare={onShare} onPlayground={onPlayground} />
+      {/* The buttons move to a second line together, never one or two alone. */}
+      <div className="qn-mx-tools">
+        {children}
+        <NoteShareButtons onShare={onShare} onPlayground={onPlayground} />
+      </div>
     </div>
   );
 }

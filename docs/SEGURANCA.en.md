@@ -12,7 +12,7 @@ The analogy is a building with a master key cabinet:
 
 1. **The password** opens the key cabinet, via Argon2id. It never leaves the device and is wiped from memory right after use.
 2. **The master key** stays in the cabinet and derives, with HKDF, the keys for each purpose (local vault, identity, sync).
-3. **Each note** has its own key. Sharing a note means handing over a copy of that key, sealed to the other person's X25519 public key.
+3. **Each note** has its own key. Sharing a note means handing over a copy of that key, sealed to the other person with a hybrid envelope (X25519 and ML-KEM-1024). A new invite waits until the person has an ML-KEM key; someone already on the note who has not opened a version of the app that has one gets the copy with X25519 alone.
 4. **Each device** has an Ed25519 identity that signs the authentication of every connection; the server checks the signature without being able to read the content.
 
 What the server sees: random identifiers, sizes and timestamps. What it

@@ -142,7 +142,7 @@ inclua o arquivo no PR. Um modelo novo precisa da licença revisada na tabela
 | Idioma | Documentação, README e mensagens ao usuário em **português**; identificadores e comentários de código em inglês. |
 | Commits | [Conventional Commits](https://www.conventionalcommits.org/pt-br/): `feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`. Assunto curto, no imperativo ou descritivo, em português. |
 | Rust | `cargo fmt` e `cargo clippy -- -D warnings` sem avisos. Sem `unwrap()` em caminho de produção que lide com entrada externa. |
-| Frontend | TypeScript estrito, componentes MUI, testes com Vitest e Testing Library. |
+| Frontend | TypeScript estrito, componentes Material Web embrulhados em `apps/desktop/src/ui`, testes com Vitest e Testing Library. |
 | Versões | A entrada do CHANGELOG usa `vX.Y.Z`; o que muda no formato do cofre ou do protocolo exige versão nova e migração. |
 
 ## Regras de segurança que não se negociam

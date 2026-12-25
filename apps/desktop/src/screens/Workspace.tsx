@@ -1241,7 +1241,8 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
         }
         onPurge={(note) => setDialog({ kind: "purge", note })}
       />
-      <div style={{ minWidth: 0, height: "100%", display: "flex", flexDirection: "column", background: "var(--md-sys-color-surface-container-low)" }}>
+      {/* With every panel of a note open, this column scrolls; the window itself never does. */}
+      <div style={{ minWidth: 0, height: "100%", display: "flex", flexDirection: "column", overflow: "hidden auto", background: "var(--md-sys-color-surface-container-low)" }}>
         {showLibrary ? (
           <LibraryView
             title={title}

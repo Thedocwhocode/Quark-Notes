@@ -140,7 +140,7 @@ export function StylePanel({ state, ...a }: { state: CanvasState } & StyleAction
   const sketchy = kinds.some((k) => k !== "text" && k !== "freedraw");
 
   return (
-    <div className="qn-paper" style={{ padding: 12, width: 244, border: "1px solid var(--md-sys-color-outline-variant)", borderRadius: 20, boxShadow: "0 6px 24px rgba(0,0,0,0.08)" }}
+    <div className="qn-paper qn-cv-style" style={{ padding: 12, width: 244, border: "1px solid var(--md-sys-color-outline-variant)", borderRadius: 20, boxShadow: "0 6px 24px rgba(0,0,0,0.08)" }}
 
       aria-label={t("canvas:style")}
       onPointerDown={(e) => e.stopPropagation()}>
@@ -212,7 +212,7 @@ export function StylePanel({ state, ...a }: { state: CanvasState } & StyleAction
       )}
       {hasArrow && (
         <Section label={t("canvas:arrowheads")}>
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             <Choice<Arrowhead | "none">
               label={t("canvas:arrow_start")}
               value={s.startArrowhead ?? "none"}

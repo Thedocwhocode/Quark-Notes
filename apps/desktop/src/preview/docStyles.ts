@@ -2,11 +2,13 @@
 // engine emits semantic classes (qd-box, qd-row…) and leaves the look to us.
 export const DOC_CSS = `
 :host { display: block; color: var(--qn-ink); font-family: var(--qn-serif, var(--qn-sans)); }
-.qd-doc { max-width: 720px; margin: 0 auto; padding: 32px 40px 30vh; line-height: 1.65; font-size: 16px; }
+.qd-doc { max-width: 720px; margin: 0 auto; padding: 24px 32px 30vh; line-height: 1.65; font-size: 16px; }
 .qd-doc.qd-doctype-paged { background: var(--qn-page); box-shadow: 0 1px 0 var(--qn-rule), 0 12px 40px rgba(0,0,0,.06); margin: 24px auto; padding: 56px 64px; min-height: 900px; }
 .qd-doc.qd-doctype-slides > h1, .qd-doc.qd-doctype-slides > h2 { border-top: 1px dashed var(--qn-rule); padding-top: 32px; margin-top: 48px; }
 .qd-layout-latex { font-family: "Latin Modern Roman", "CMU Serif", Georgia, serif; text-align: justify; hyphens: auto; }
 h1, h2, h3, h4, h5, h6 { font-family: var(--qn-sans); line-height: 1.25; margin: 1.6em 0 .5em; letter-spacing: -.01em; }
+/* The page's first line starts at its top margin, level with the text beside it. */
+.qd-doc > :first-child, .qd-doc > :first-child > :first-child { margin-top: 0; }
 h1 { font-size: 1.9em; } h2 { font-size: 1.45em; } h3 { font-size: 1.2em; }
 .qd-number { color: var(--qn-muted); margin-right: .4em; font-variant-numeric: tabular-nums; }
 p { margin: .7em 0; }

@@ -111,7 +111,7 @@ export function GraphView({
   return (
     <section aria-label={t("graph:title")} style={{ display: "flex", flexDirection: "column", gap: 8, height: "100%", padding: "12px 16px", boxSizing: "border-box" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-        <h2 className="qn-headline" style={{ margin: 0, flex: 1 }}>{t("graph:title")}</h2>
+        <h2 className="qn-page-title" style={{ flex: 1 }}>{t("graph:title")}</h2>
         <span className="qn-caption qn-muted" aria-live="polite">{pending ? t("graph:loading") : summary}</span>
       </div>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>

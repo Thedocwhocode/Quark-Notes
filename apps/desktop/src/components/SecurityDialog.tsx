@@ -62,7 +62,7 @@ export function SecurityDialog({ open, onClose, onDeleted = () => undefined, upd
   return (
     <Dialog open={open} onClose={onClose} title={t("security:title")} actions={<Button onClick={onClose}>{t("security:close")}</Button>}>
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-        <p className="qn-text" style={{ margin: 0 }}>
+        <p className="qn-small">
           {t("security:idle_intro")}
         </p>
         {minutes !== null && (

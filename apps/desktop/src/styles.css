@@ -49,7 +49,8 @@ body { background: var(--qn-paper); color: var(--qn-ink); font-family: var(--qn-
    words ("Sem data") are shown instead, and then the parts to fill are faint. */
 .qn-native { position: relative; display: inline-flex; min-width: 0; }
 /* Wide enough for "Sem hora", which is longer than the "12:30" it stands for. */
-.qn-native > input[type="time"] { min-width: 84px !important; }
+.qn-native > input { box-sizing: border-box; height: 36px; min-width: 0; padding: 0 8px; font: 14px/20px var(--qn-sans); border: 1px solid var(--md-sys-color-outline); border-radius: 4px; background: transparent; color: var(--md-sys-color-on-surface); }
+.qn-native > input[type="time"] { min-width: 84px; }
 .qn-native[data-empty]:not(:focus-within) > input { color: transparent !important; }
 .qn-native[data-empty]:not(:focus-within)::after {
   content: attr(data-empty); position: absolute; inset: 0 auto 0 9px; display: flex; align-items: center;
@@ -86,7 +87,7 @@ body { line-height: 1.5; }
 
 /* The table note (phase 11): a title bar, a scrolling grid of typed cells. */
 .qn-table-editor { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.qn-table-bar { display: flex; align-items: center; gap: 12px; padding: 12px 16px 8px; }
+.qn-table-bar { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 12px 16px 0; margin-bottom: 8px; }
 .qn-table-title { flex: 1; min-width: 0; font: 650 22px/1.3 var(--md-ref-typeface-brand, inherit); border: none; background: transparent; color: var(--md-sys-color-on-surface); outline: none; }
 .qn-table-filter { display: flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: var(--md-sys-color-surface-container-high); color: var(--md-sys-color-on-surface-variant); }
 .qn-table-filter input { border: none; background: transparent; color: var(--md-sys-color-on-surface); outline: none; width: 160px; font: inherit; }
@@ -107,6 +108,8 @@ body { line-height: 1.5; }
 .qn-table td.qn-table-check { text-align: center; min-width: 60px; }
 .qn-table td.qn-table-editing input, .qn-table td.qn-table-editing select { width: 100%; height: 34px; box-sizing: border-box; padding: 4px 8px; border: 2px solid var(--md-sys-color-primary); background: var(--md-sys-color-surface); color: var(--md-sys-color-on-surface); font: inherit; }
 .qn-table-foot { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+/* The words of the first button start where the title and the table do. */
+.qn-table-foot > md-text-button:first-child { margin-inline-start: -12px; }
 .qn-table-note { font-size: 13px; color: var(--md-sys-color-on-surface-variant); }
 .qn-table-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 24px 16px; }
 .qn-table-menu { display: flex; flex-direction: column; gap: 10px; padding: 12px; }
@@ -115,7 +118,7 @@ body { line-height: 1.5; }
 .qn-table-menu-row { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 /* Mind map note (phase 11): ideas as cards on a canvas, joined by curves. */
 .qn-mindmap-editor { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.qn-mindmap-bar { display: flex; align-items: center; gap: 4px; padding: 12px 16px 4px; }
+.qn-mindmap-bar { display: flex; align-items: center; gap: 4px; min-height: 52px; padding: 12px 16px 0; margin-bottom: 4px; }
 .qn-mindmap-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 650 22px/1.3 var(--md-ref-typeface-brand, inherit); color: var(--md-sys-color-on-surface); }
 .qn-mindmap-hint, .qn-mindmap-count { margin: 0; padding: 0 16px 8px; font-size: 12px; color: var(--md-sys-color-on-surface-variant); }
 .qn-mindmap-count { padding: 6px 16px 10px; }
@@ -130,7 +133,7 @@ body { line-height: 1.5; }
 .qn-mindmap-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .qn-mindmap-empty { color: var(--md-sys-color-on-surface-variant); font-style: italic; }
 .qn-mindmap-input { flex: 1; min-width: 0; font: inherit; border: none; background: transparent; color: inherit; outline: none; }
-.qn-mindmap-fold { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 4px; border: none; border-radius: 999px; background: var(--md-sys-color-surface-container-highest); color: var(--md-sys-color-on-surface-variant); font: 600 11px/1 inherit; cursor: pointer; }
+.qn-mindmap-fold { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 4px; border: none; border-radius: 999px; background: var(--md-sys-color-surface-container-highest); color: var(--md-sys-color-on-surface-variant); font: 600 11px/1 var(--qn-sans); cursor: pointer; }
 /* Where a dragged idea would land: a bar above or below, or the whole card for a child. */
 .qn-mindmap-drop-before { box-shadow: 0 -3px 0 var(--md-sys-color-primary); }
 .qn-mindmap-drop-after { box-shadow: 0 3px 0 var(--md-sys-color-primary); }
@@ -139,8 +142,8 @@ body { line-height: 1.5; }
 /* Dashboard (phase 11): blocks in reading order on a 12-column grid, each
    spanning its own width and height; rows grow to fit, never overlap. */
 .qn-dash-editor, .qn-mx-editor { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.qn-dash-bar, .qn-mx-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 12px 16px 4px; }
-.qn-dash-title, .qn-code-title, .qn-mx-title { flex: 1; min-width: 0; font: 650 22px/1.3 var(--md-ref-typeface-brand, inherit); border: none; background: transparent; color: var(--md-sys-color-on-surface); outline: none; }
+.qn-dash-bar, .qn-mx-bar { display: flex; align-items: center; align-content: center; flex-wrap: wrap; gap: 8px; min-height: 52px; padding: 12px 16px 0; margin-bottom: 4px; }
+.qn-dash-title, .qn-code-title, .qn-mx-title { flex: 1; min-width: 0; height: 40px; font: 650 22px/1.3 var(--md-ref-typeface-brand, inherit); border: none; background: transparent; color: var(--md-sys-color-on-surface); outline: none; }
 .qn-dash-title:focus-visible, .qn-code-title:focus-visible, .qn-mx-title:focus-visible, .qn-dash-field:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 2px; border-radius: 8px; }
 .qn-dash-hint, .qn-dash-count, .qn-mx-count { margin: 0; padding: 0 16px 8px; font-size: 12px; color: var(--md-sys-color-on-surface-variant); }
 .qn-dash-count, .qn-mx-count { padding: 6px 16px 10px; }
@@ -152,6 +155,12 @@ body { line-height: 1.5; }
    its page and, for a reading not yet checked, a quiet mark. The layout of
    the bar, title, scroll and count is shared with the dashboard above. */
 .qn-mx-title { min-width: 160px; }
+/* The bar's buttons are one group: beside the title while they fit, else all on
+   the next lines, starting at the page's edge like the title. */
+.qn-mx-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: 100%; }
+/* Six tabs fit in the pane of a window of the app's own size; in a narrower one they scroll. */
+.qn-sc-editor md-tabs { margin-inline: 10px; }
+.qn-sc-editor md-primary-tab { padding-inline: 6px; }
 /* The model filling the matrix: a status line with Stop, then the report. */
 .qn-mx-filling { display: flex; align-items: center; gap: 10px; padding: 0 16px 8px; font-size: 13px; color: var(--md-sys-color-on-surface-variant); }
 .qn-mx-fill-line { margin: 0; }
@@ -164,7 +173,7 @@ body { line-height: 1.5; }
 .qn-mx-colname { display: block; width: 100%; padding: 8px 10px; border: none; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 span.qn-mx-colname { cursor: default; }
 .qn-mx-article-box { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px 6px 10px; font-weight: 400; }
-.qn-mx-article-title { padding: 0; border: none; background: transparent; color: inherit; font: 600 14px/1.35 inherit; text-align: left; overflow-wrap: anywhere; }
+.qn-mx-article-title { padding: 0; border: none; background: transparent; color: inherit; font: 600 14px/1.35 var(--qn-sans); text-align: left; overflow-wrap: anywhere; }
 button.qn-mx-article-title { cursor: pointer; color: var(--md-sys-color-primary); }
 .qn-mx-article-meta { display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; color: var(--md-sys-color-on-surface-variant); }
 .qn-mx-missing { display: inline-flex; align-items: center; gap: 2px; color: var(--md-sys-color-error); }
@@ -181,7 +190,8 @@ button.qn-mx-cell:hover { background: var(--md-sys-color-surface-container-high)
 .qn-mx-dialog-ask, .qn-mx-dialog-note { margin: 0 0 8px; font-size: 13px; color: var(--md-sys-color-on-surface-variant); }
 .qn-mx-dialog-fields { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
 .qn-mx-dialog-tools { display: flex; gap: 4px; margin-top: 8px; }
-.qn-mx-pick { list-style: none; margin: 8px 0 0; padding: 0; max-height: 50vh; overflow: auto; }
+/* 16px wider to each side than its boxes, so the ring of a focused one is not cut. */
+.qn-mx-pick { list-style: none; margin: 8px -16px 0; padding: 0 16px; max-height: 50vh; overflow: auto; }
 .qn-mx-pick-text { display: flex; flex-direction: column; }
 .qn-mx-pick-meta { font-size: 12px; color: var(--md-sys-color-on-surface-variant); }
 /* Screening (phase 16, deliverable 3): record list, panels and the PRISMA flow diagram. */
@@ -198,7 +208,6 @@ button.qn-mx-cell:hover { background: var(--md-sys-color-surface-container-high)
 .qn-sc-item-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
 .qn-sc-reason { flex: 1; min-width: 0; font: inherit; border: none; background: transparent; color: var(--md-sys-color-on-surface); padding: 6px 4px; }
 .qn-sc-reason:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 2px; border-radius: 6px; }
-.qn-sc-add { display: flex; align-items: center; gap: 8px; }
 .qn-sc-stagebar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 8px; padding: 8px 12px; border-radius: 12px; background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
 .qn-sc-stagebar > span { flex: 1; min-width: 200px; }
 .qn-sc-heading { margin: 12px 0 0; font-size: 15px; font-weight: 600; color: var(--md-sys-color-on-surface); }
@@ -221,7 +230,7 @@ button.qn-mx-cell:hover { background: var(--md-sys-color-surface-container-high)
 .qn-ms-depth-2 { margin-inline-start: 24px; }
 .qn-ms-depth-3 { margin-inline-start: 48px; }
 .qn-ms-level { flex: none; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--md-sys-color-on-surface-variant); }
-.qn-ms-title { flex: 1; min-width: 120px; padding: 0; border: none; background: transparent; color: inherit; font: 600 15px/1.35 inherit; text-align: start; overflow-wrap: anywhere; }
+.qn-ms-title { flex: 1; min-width: 120px; padding: 0; border: none; background: transparent; color: inherit; font: 600 15px/1.35 var(--qn-sans); text-align: start; overflow-wrap: anywhere; }
 button.qn-ms-title { cursor: pointer; color: var(--md-sys-color-primary); }
 .qn-ms-title:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 2px; border-radius: 4px; }
 /* The meeting notice's time opens the meetings window: a plain text button
@@ -242,7 +251,7 @@ button.qn-meeting-open:focus-visible { outline: 2px solid var(--md-sys-color-on-
    button. */
 .qn-ms-versions { margin-top: 20px; display: flex; flex-direction: column; gap: 8px; }
 .qn-ms-versions-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-.qn-ms-versions-head h3 { margin: 0; font: 600 15px/1.35 inherit; }
+.qn-ms-versions-head h3 { margin: 0; font: 600 15px/1.35 var(--qn-sans); }
 .qn-ms-version-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .qn-ms-version { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 6px 10px; border-radius: 12px; border: 1px solid var(--md-sys-color-outline-variant); }
 .qn-ms-compare-sides { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
@@ -258,7 +267,7 @@ button.qn-meeting-open:focus-visible { outline: 2px solid var(--md-sys-color-on-
 /* Code note (phase 11): name, language and copy on top, the code below
    filling the rest, a quiet line count and reminder at the foot. */
 .qn-code-editor { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.qn-code-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 12px 16px 8px; }
+.qn-code-bar { display: flex; align-items: center; align-content: center; flex-wrap: wrap; gap: 8px; min-height: 52px; padding: 12px 16px 0; margin-bottom: 8px; }
 .qn-code-title { min-width: 160px; }
 .qn-code-body { display: flex; flex: 1; min-height: 0; }
 .qn-code-host { flex: 1; min-width: 0; min-height: 0; margin: 0 16px; }

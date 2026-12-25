@@ -11,6 +11,17 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.11.3: every screen on the same ruler
+
+- **Everything lines up.** Checkboxes, fields, buttons and titles had no line in common: each screen had its own. It is like pictures on a wall: each one is straight by itself, but without a single line the room looks crooked. Now every screen uses the same margins, the titles sit at the same height, and what stands beside a field is centred on it.
+- **The boxes in "Export as a website" are one to a line.** They were glued side by side, and it was hard to tell which box belonged to which note. The Zotero list got the same care.
+- **The board's toolbar is no longer cut off.** In a narrow window it takes more lines, and no tool disappears. A note card opened beside it starts below the tools, not over them.
+- **The board's style panel fits inside itself.** "Dotted" ran past the edge and longer words broke into two lines. Now every choice has the same width, and the panel scrolls in a short window.
+- **Editing a task on the task board shows whole fields.** In the narrow card each field has a line of its own; in the list, which is wide, they stay two to a line.
+- **The notice in the board and in the code editor has a background.** It used to show as loose letters over the menu.
+- **A button's tip stays inside the window.** Near a side it stops at the edge, and with no room above it shows below.
+- **Opening every panel of a note no longer pushes the window.** The note's column scrolls by itself, and the arrows that open and close the panels are in line. The note's text always keeps room of its own, however many panels you open.
+
 ### v0.11.2: the app can recognize the Quark Notes seal
 
 - **The app can now recognize the Quark Notes seal.** The previous version brought the update machinery, but the template for checking the seal was missing, and without it the app did not even look for new versions. Now the template (the public key) goes inside every installer. A package with any other seal is refused. If you installed a test copy made before this version, download the next installer by hand; from then on, the app tells you by itself.

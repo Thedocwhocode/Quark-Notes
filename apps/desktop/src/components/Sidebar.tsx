@@ -107,6 +107,10 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
       return n;
     });
 
+  // The arrow takes room only when some folder opens; without one, the
+  // folders line up with the places above them.
+  const nested = tree.some((n) => n.children.length > 0);
+
   const renderNode = (node: TreeNode, depth: number) => {
     const id = node.folder.id;
     const selected = place.kind === "folder" && place.id === id;
@@ -132,9 +136,10 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
             e.preventDefault();
             setMenu({ el: e.currentTarget, folder: node.folder });
           }}
+          style={{ gap: 12 }}
           start={
             <>
-              <span
+              {nested && <span
                 aria-hidden
                 className="qn-tree-toggle"
                 style={{ width: 20, display: "inline-flex", visibility: node.children.length ? "visible" : "hidden" }}
@@ -144,8 +149,8 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
                 }}
               >
                 <Icon name={isOpen ? "keyboard_arrow_down" : "chevron_right"} size={18} />
-              </span>
-              <FolderIcon icon={node.folder.icon} color={node.folder.color} open={selected} size={18} />
+              </span>}
+              <FolderIcon icon={node.folder.icon} color={node.folder.color} open={selected} size={20} />
             </>
           }
           headline={node.folder.name}
@@ -168,7 +173,7 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
     <div style={{ height: "100%", display: "flex", flexDirection: "column", background: "var(--qn-sidebar)", borderRight: "1px solid var(--md-sys-color-outline-variant)" }}>
       {/* The name and the lock on one line, the tools on their own line, so
           the name never wraps however many tools the vault turns on. */}
-      <div style={{ display: "flex", alignItems: "center", paddingLeft: 16, paddingRight: 12, paddingTop: 16, paddingBottom: hasTools ? 0 : 8 }}>
+      <div style={{ display: "flex", alignItems: "center", paddingLeft: 20, paddingRight: 13, paddingTop: 16, paddingBottom: hasTools ? 0 : 8 }}>
         {/* i18n-ignore: the product name */}
         <p className="qn-text" style={{ fontWeight: 750, letterSpacing: "-0.02em", flex: 1, whiteSpace: "nowrap" }}>Quark Notes</p>
         <LanguageMenu />
@@ -177,7 +182,7 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
         </Tooltip>
       </div>
       {hasTools && (
-        <div role="group" aria-label={t("sidebar:tools")} style={{ display: "flex", alignItems: "center", gap: 2, paddingLeft: 8, paddingRight: 12, paddingBottom: 8 }}>
+        <div role="group" aria-label={t("sidebar:tools")} className="qn-tool-row" style={{ padding: "0 14px 8px 15px" }}>
           {onSemantic && (
             <Tooltip title={t("sidebar:semantic")}>
               <IconButton size="small" onClick={onSemantic} label={t("sidebar:semantic")} icon="manage_search" />
@@ -215,13 +220,13 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
           )}
         </div>
       )}
-      <form style={{ marginLeft: 12, marginRight: 12, marginBottom: 8, paddingLeft: 8, paddingRight: 8, display: "flex", alignItems: "center", gap: 4, borderRadius: 16, background: "color-mix(in srgb, var(--md-sys-color-on-surface) 6%, transparent)" }}
+      <form style={{ margin: "0 8px 8px", padding: "0 12px", display: "flex", alignItems: "center", gap: 12, borderRadius: 16, background: "color-mix(in srgb, var(--md-sys-color-on-surface) 6%, transparent)" }}
 
         onSubmit={(e) => {
           e.preventDefault();
           if (query.trim()) onPlace({ kind: "search", query: query.trim() });
         }}>
-        <Icon name="search" size={18} style={{ color: "var(--md-sys-color-on-surface-variant)" }} />
+        <Icon name="search" style={{ color: "var(--md-sys-color-on-surface-variant)" }} />
         <input
           className="qn-search-input"
           placeholder={t("sidebar:search")}
@@ -243,7 +248,7 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
         <ListItem selected={place.kind === "graph"} onClick={() => onPlace({ kind: "graph" })} start={<Icon name="hub" />} headline={t("sidebar:graph")} />
         <ListItem selected={place.kind === "qr"} onClick={() => onPlace({ kind: "qr" })} start={<Icon name="qr_code" />} headline={t("sidebar:qr")} />
       </List>
-      <div style={{ display: "flex", alignItems: "center", paddingLeft: 16, paddingRight: 16, marginTop: 8 }}>
+      <div style={{ display: "flex", alignItems: "center", paddingLeft: 20, paddingRight: 13, marginTop: 8 }}>
         <p className="qn-caption" style={{ flex: 1, color: "var(--md-sys-color-on-surface-variant)", fontSize: 11 }}>
           {t("sidebar:folders")}
         </p>
@@ -254,7 +259,7 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
       <List dense style={{ padding: "0 8px", flex: 1, overflow: "auto" }}>
         {tree.map((n) => renderNode(n, 0))}
         {tree.length === 0 && (
-          <p className="qn-text" style={{ paddingLeft: 16, paddingRight: 16, paddingTop: 8, paddingBottom: 8, fontSize: 13, color: "var(--md-sys-color-on-surface-variant)" }}>{t("sidebar:no_folders")}</p>
+          <p className="qn-text" style={{ padding: "8px 12px", fontSize: 13, color: "var(--md-sys-color-on-surface-variant)" }}>{t("sidebar:no_folders")}</p>
         )}
       </List>
       <List dense style={{ padding: "0 8px 8px" }}>

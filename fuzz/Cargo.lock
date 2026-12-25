@@ -570,7 +570,7 @@ dependencies = [
 
 [[package]]
 name = "qn-crypto"
-version = "0.11.2"
+version = "0.11.3"
 dependencies = [
  "argon2",
  "base64",
@@ -618,7 +618,7 @@ dependencies = [
 
 [[package]]
 name = "qn-imagem"
-version = "0.11.2"
+version = "0.11.3"
 dependencies = [
  "flate2",
  "thiserror",
@@ -627,7 +627,7 @@ dependencies = [
 
 [[package]]
 name = "qn-sync-proto"
-version = "0.11.2"
+version = "0.11.3"
 dependencies = [
  "ciborium",
  "serde",

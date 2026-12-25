@@ -4,7 +4,7 @@
 
 **[Português](README.md) · [English](README.en.md) · [Español](README.es.md) · 简体中文**
 
-_本文译自 v0.10.33 版葡萄牙语 README。如有出入，以葡萄牙语版本为准。_
+_本文译自 v0.11.3 版葡萄牙语 README。如有出入，以葡萄牙语版本为准。_
 
 ### 像写书一样写作，像在实验室一样研究，分享时不交出钥匙。
 
@@ -13,7 +13,7 @@ _本文译自 v0.10.33 版葡萄牙语 README。如有出入，以葡萄牙语�
 
 [![ci](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml)
 [![安全](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml)
-[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-v0.10.33-3949ab?style=flat-square)](CHANGELOG.zh-CN.md)
+[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-v0.11.3-3949ab?style=flat-square)](CHANGELOG.zh-CN.md)
 [![许可证](https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81-%E4%B8%93%E6%9C%89-555555?style=flat-square)](#许可证)
 [![引擎](https://img.shields.io/badge/%E5%BC%95%E6%93%8E-GPL--3.0-2e7d32?style=flat-square)](engine/LICENSE)
 
@@ -34,7 +34,7 @@ _本文译自 v0.10.33 版葡萄牙语 README。如有出入，以葡萄牙语�
 [![llama.cpp](https://img.shields.io/badge/llama.cpp-local-333333?style=flat-square)](https://github.com/ggml-org/llama.cpp)
 [![Typst](https://img.shields.io/badge/Typst-239dad?style=flat-square&logo=typst&logoColor=white)](https://typst.app)
 
-**[看看应用](#写文档而不只是文字) · [科研](#从检索到论文) · [运行要求](#运行要求) · [马上开始](#四条命令即可开始) · [安全](docs/SEGURANCA.zh-CN.md) · [更新内容](CHANGELOG.zh-CN.md)**
+**[看看应用](#写文档而不只是文字) · [科研](#从检索到论文) · [运行要求](#运行要求) · [马上开始](#四条命令即可开始) · [安全](docs/SEGURANCA.zh-CN.md) · [更新内容](CHANGELOG.zh-CN.md) · [开发历程](#我们如何开发它)**
 
 ![带实时预览的编辑器](docs/screenshots/02-editor-e-previa.png)
 
@@ -130,15 +130,15 @@ _本文译自 v0.10.33 版葡萄牙语 README。如有出入，以葡萄牙语�
 | | |
 |:---:|:---:|
 | ![系统综述筛选](docs/screenshots/38-triagem.png) | ![PRISMA 2020 流程图](docs/screenshots/39-prisma.png) |
-| **筛选。** 导入检索结果（RIS、BibTeX、CSL-JSON），去重，再按标题、摘要和全文判定；两位审稿人盲审，并计算 Cohen's kappa。 | **PRISMA 2020。** 流程图自动绘制，数字前后对得上；可导出为 SVG 和 CSV。 |
+| **筛选。** 导入检索结果（RIS、BibTeX、CSL-JSON），去重，再按标题、摘要和全文判定，摘要就写在标题下方；两位审稿人盲审，并计算 Cohen's kappa。 | **PRISMA 2020。** 流程图自动绘制，数字前后对得上；可导出为 SVG 和 CSV。 |
 | ![带高亮的 PDF 阅读器](docs/screenshots/36-leitor-pdf.png) | ![数据提取矩阵](docs/screenshots/37-matriz.png) |
 | **PDF 阅读器。** PDF 加密保存在保险库中；一段高亮可以变成笔记或复习卡片。 | **数据提取矩阵。** 每篇论文一行、每个变量一列，每个答案都附页码和原文片段；本地 AI 可以给出建议。 |
 | ![间隔复习](docs/screenshots/40-revisao.png) | ![分章节的手稿](docs/screenshots/41-manuscrito.png) |
-| **间隔复习。** 高亮按 FSRS 的安排在合适的时间回来。 | **手稿。** 论文按章节组织，有字数目标、可比较的版本，并可输出 ABNT 格式的 PDF（Typst）和 DOCX。 |
+| **间隔复习。** 高亮按 FSRS 的安排在合适的时间回来，卡片会先提问，再显示原文片段。 | **手稿。** 论文按章节组织，有字数目标、可比较的版本，并可输出 ABNT 格式的 PDF（Typst）和 DOCX。 |
 
 ![核对参考文献](docs/screenshots/42-conferir-referencias.png)
 
-**核对参考文献**会找出没有对应条目的引用、从未被引用的条目，以及已撤稿的论文（依据 Retraction Watch 数据库，只在你同意后下载）。输入 `@doi:` 或 `@pmid:` 即可引用，可导入你的 Zotero 文库，并生成 ABNT 格式的参考文献表。
+**核对参考文献**会找出没有对应条目的引用、从未被引用的条目，以及已撤稿的论文（依据 Retraction Watch 数据库，只在你同意后下载）。输入 `@doi:` 或 `@pmid:` 即可引用，可导入你的 Zotero 文库，并生成 ABNT 格式的参考文献表。每次检索的日期可以按你的语言习惯书写，也可以写成 2026-12-24，应用会用文字复述一遍供你核对。
 
 <details>
 <summary><b>论文文库</b></summary>
@@ -156,7 +156,7 @@ _本文译自 v0.10.33 版葡萄牙语 README。如有出入，以葡萄牙语�
 
 > **在 Windows 上**，语言模型服务器（Gemma 4 或 Qwen3）暂时还不能运行：提问、摘要和翻译需要 Linux 或 macOS，或使用你自己密钥的云端；会议摘要从不交给云端，需要 Linux 或 macOS。听写、会议转写和语义搜索（使用 e5-small）在 Windows 上同样可用。
 
-- **向笔记提问。** 回答附带引用，点击即可打开来源笔记。
+- **向笔记提问。** 回答附带引用，点击即可打开来源笔记。写"Remember that …"，就会在保险库里留下一条记忆，供以后的对话使用。
 - **语义搜索。** 搜"高血压"能找到写着"血压偏高"的笔记，搜"生存曲线"能找到 PDF 里的那张图。
 - **助手和翻译。** 摘要、列任务、写一段文字或翻译笔记，结果总是放在你选择的副本里。
 - **随处听写。** 一个快捷键开始录音，Whisper 写成文字，文字变成笔记或进入剪贴板。
@@ -182,6 +182,8 @@ _本文译自 v0.10.33 版葡萄牙语 README。如有出入，以葡萄牙语�
 ## 分享时不交出保险库的钥匙
 
 每篇笔记都有自己的钥匙。分享就是把这把钥匙的副本封好交给对方。移除某人时会更换钥匙，离开的人再也读不到之后的任何内容。
+
+分享和关联第二台设备都要经过同步服务器。目前还没有公共服务器：需要这部分功能的人可以按[步骤说明](docs/COMO-RODAR.zh-CN.md)自己运行一个。应用的其他功能都不需要它。
 
 | | |
 |:---:|:---:|
@@ -216,7 +218,9 @@ _本文译自 v0.10.33 版葡萄牙语 README。如有出入，以葡萄牙语�
 - **闲置锁定**：经过你设定的时间后保险库自动关闭，钥匙离开内存。
 - **全部导出和删除账户**：所有笔记以开放格式导出到一个文件夹；账户在应用和服务器上一并删除，并附带回执。
 - **保留期限**：会议的声音和转写在选定的日子自动删除；如果当天保险库是锁着的，则在下次打开时删除。
-- **PDF 在隔离进程中读取**，图片去除元数据后重新绘制，恶意文件无法触及保险库。
+- **PDF 在单独的进程中读取**，图片去除元数据后重新绘制，让恶意文件远离保险库。在 Linux 上，系统还会锁住这个进程（seccomp，以及内核支持时的 Landlock）；在 macOS 上它有文件和处理器限制；在 Windows 上还缺少这道锁。
+- **需要时更换钥匙**：如果你怀疑旧的 24 个单词已经泄露，可以换成新的；"忘记早期版本"可以清理一篇笔记的历史。
+- **电脑自带的杀毒软件**：如果装有 ClamAV 或 Microsoft Defender，应用可以在保存附件副本之前先询问它。根据 Windows 的设置，Defender 可能会把文件发送给微软，遇到这种情况应用会先问你。
 
 为 HIPAA、ISO 27001、SOC 2 和 GDPR/LGPD 设计的控制措施整理在 **[合规](docs/CONFORMIDADE.md)**（葡萄牙语）中；这并不是认证。钥匙如何配合、每种攻击如何被挡住：**[Quark Notes 的安全](docs/SEGURANCA.zh-CN.md)**。
 
@@ -239,23 +243,39 @@ _本文译自 v0.10.33 版葡萄牙语 README。如有出入，以葡萄牙语�
 
 ## 运行要求
 
-第一次打开 AI 时，应用会测量内存和显卡，并推荐合适的模型，就像一辆会自动切换到节能模式的车。不用 AI 的话，任何较新的电脑都能运行。
+第一次打开 AI 时，应用会测量内存和处理器核心数，并推荐合适的模型，就像一辆会自动切换到节能模式的车。不用 AI 的话，任何较新的电脑都能运行。
 
 | 系统 | 版本 |
 |---|---|
 | **Windows** | 10 或 11，64 位（系统自带 WebView2） |
-| **macOS** | Intel 或 Apple Silicon；会议中录制系统声音需要 macOS 14.6+ |
+| **macOS** | 11 或更新版本，Intel 或 Apple Silicon；会议中录制系统声音需要 macOS 14.6+ |
 | **Linux** | x64，需要 WebKitGTK 4.1（Ubuntu 22.04+、Fedora 38+）；声音通过 PulseAudio 或 PipeWire |
 
 | 用途 | 内存 | 额外磁盘 |
 |---|---|---|
 | 笔记、保险库、任务和同步 | 4 GB | 约 150 MB |
-| 语义搜索（EmbeddingGemma 2 或 e5-small） | 4 至 8 GB | 0.3 至 0.55 GB |
+| 语义搜索（EmbeddingGemma 2 或 e5-small） | 4 至 8 GB | 0.3 至 0.5 GB，搜索图片另需 0.55 GB |
 | 听写和会议（Whisper） | 4 GB | 61 至 575 MB，区分说话人另需 28 MB |
 | 轻量 AI · Gemma 4 E2B（Linux 和 macOS） | 8 GB | 约 2.8 GB |
 | 默认 AI · Gemma 4 E4B（Linux 和 macOS） | 16 GB | 约 4.6 GB |
 
-有 GPU（Vulkan、CUDA 或 Metal）时回答会快很多。包含 Qwen3 和速度估算的完整表格见[成熟度计划](docs/PLANO-DE-MATURIDADE.md#requisitos-para-rodar)（葡萄牙语）。
+在使用 Intel 或 AMD 处理器的电脑上，语言模型需要 AVX2 指令集：Intel 从 2013 年起、AMD 从 2015 年起的处理器都具备；如果缺少，应用会说明。安装包在 macOS 上使用显卡（Metal），在 Linux 上只使用处理器。要使用 Vulkan 或 CUDA，请按[贡献指南](CONTRIBUTING.md#ia-local-em-modo-de-desenvolvimento)（葡萄牙语）自行编译模型服务器。包含 Qwen3 和速度估算的完整表格见[成熟度计划](docs/PLANO-DE-MATURIDADE.md#requisitos-para-rodar)（葡萄牙语）。
+
+## 安装包与更新
+
+> **目前还没有可供下载的正式版本。** 安装包已经能在每个系统的机器上构建并打开，但还没有发布过任何一个。在那之前，请[从源代码运行](#四条命令即可开始)。
+
+| 系统 | 安装包 |
+|---|---|
+| **Windows** 10 和 11，64 位 | `.exe` |
+| **macOS**，Apple Silicon 和 Intel | `.dmg`，每种芯片各一个 |
+| **Linux** x64 | `.AppImage` 适用于任何较新的发行版，`.deb` 适用于 Debian 和 Ubuntu |
+
+**带签名的更新。** 应用最多每 12 小时查找一次新版本，并在屏幕一角显示一张卡片。你点一下开始下载，再点一下重启。这就像一盒封好的药：只有封条是 Quark Notes 的、批号也与公告一致，包裹才会打开。可以在**安全 > 应用版本**中关闭这项提醒。
+
+**第一次打开时的警告。** 项目还没有微软和苹果的付费证书，所以系统会说它不认识开发者。在 Windows 上，点击*更多信息*，再点*仍要运行*；在 macOS 上，前往*系统设置 > 隐私与安全性 > 仍要打开*。详情见**[发布一个版本](docs/PUBLICAR-VERSAO.md)**（葡萄牙语）。
+
+**开场动画。** 打开应用时，黑洞亮起，一本魔法书放出六个符号：医学、人工智能、科学、物理、数学和神经网络。密码栏早已在后面准备好，按下第一个键或第一次点击就会结束动画。如果你的系统要求减少动态效果，它就不会播放。
 
 ## 为什么不用别的应用？
 
@@ -274,7 +294,17 @@ _本文译自 v0.10.33 版葡萄牙语 README。如有出入，以葡萄牙语�
 
 ![成熟度计划的各个阶段](docs/diagrams/plano-maturidade.png)
 
-[成熟度计划](docs/PLANO-DE-MATURIDADE.md)（葡萄牙语）共有 21 个阶段，每个阶段都交付能独立使用的功能，其中几乎全部已经进入应用。目前应用只在你的电脑上运行，不使用 VPS：阶段 0（把同步服务器部署到 VPS）和开放门槛已暂停，同步服务器仍是可选的，想自己运行的人可以自行部署。接下来还有：连接外部 AI 代理的面板（MCP、CLI，以及用你自己的密钥接入你选择的 AI）、文件夹视图和模板库。每个版本的变化见 **[CHANGELOG](CHANGELOG.zh-CN.md)**。
+[成熟度计划](docs/PLANO-DE-MATURIDADE.md)（葡萄牙语）共有 21 个阶段（0 到 20），每个阶段都交付能独立使用的功能，其中大部分已经进入应用。还缺的部分：
+
+| 状态 | 内容 |
+|---|---|
+| **暂停**，自 2026 年 12 月 24 日起 | 部署在 VPS 上的同步服务器（阶段 0）、开放门槛（阶段 8）和短链接工具（阶段 13）。目前应用只在每个人自己的电脑上运行。 |
+| **完成一半** | 阶段 11：五种笔记类型已经做好；还缺文件夹视图、标签、模板库、阅读模式、用来改进、缩短或续写文字的 AI，以及连接外部代理的面板（MCP、CLI，以及用你自己的密钥接入你选择的 AI）。 |
+| **还要加锁** | Windows 和 macOS 上的 PDF 阅读进程，做到像 Linux 上那样（阶段 14）。 |
+| **还要带到 Windows** | 本地语言模型。 |
+| **等待付费云端** | 通过链接发布笔记（阶段 19）。导出网站已经可用。 |
+
+带说明的清单见**[下一步计划](docs/PROXIMOS-PASSOS.zh-CN.md)**，每个版本的变化见 **[CHANGELOG](CHANGELOG.zh-CN.md)**。
 
 ## 四条命令即可开始
 
@@ -299,7 +329,9 @@ pnpm --filter @quark/desktop tauri dev
 | 编译、运行、测试和防回归关卡 | [如何运行](docs/COMO-RODAR.zh-CN.md) |
 | 任务的日期、重复和快速输入 | [计划工具](docs/PLANEJADOR.md)（葡萄牙语） |
 | 与 15 款应用的对比及资料来源 | [对比](docs/COMPARACAO.zh-CN.md) |
+| 安装包如何产生、如何签名 | [发布一个版本](docs/PUBLICAR-VERSAO.md)（葡萄牙语） |
 | 每个版本改了什么、为什么改 | [CHANGELOG](CHANGELOG.zh-CN.md) |
+| 项目走过的路，一个决定接一个决定 | [历史](docs/HISTORIA.zh-CN.md) |
 
 ## 参与贡献
 
@@ -315,3 +347,45 @@ pnpm --filter @quark/desktop tauri dev
 整个仓库为专有软件，**但** `engine/` 文件夹除外：它是一个独立程序，采用 GPL-3.0-only 许可（见 [`engine/LICENSE`](engine/LICENSE)）。应用只把引擎作为独立进程使用，不与其共享任何代码。原版 Quarkdown 出自 [iamgio/quarkdown](https://github.com/iamgio/quarkdown)；`qd-engine` 是用 Rust 独立重写的版本。每个依赖和每个下载模型的许可证见 [`docs/LICENCAS.md`](docs/LICENCAS.md)。
 
 会议录制和全局听写快捷键的灵感来自 Zackriya Solutions 的 [Meetily](https://github.com/Zackriya-Solutions/meetily) 和 [OpenWhispr](https://github.com/OpenWhispr/openwhispr)，两者均采用 MIT 许可证。我们借鉴的是思路，而不是代码。说话人分离器使用 3D-Speaker 的 CAM++ 模型，由 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 分发，两者均采用 Apache-2.0 许可证。致谢也列在 [`docs/LICENCAS.md`](docs/LICENCAS.md) 中。
+
+## 我们如何开发它
+
+Quark Notes 由一个人和一个 AI（Claude Code）在对话中写成。这就像一处工地，有房主，也有工头：房主说明房子需要什么，并批准每个阶段；工头提出方案、动手建造，再证明墙是直的。从 2026 年 11 月 30 日的 v0.1 到 2026 年 12 月 25 日的 v0.11.3，[葡萄牙语 CHANGELOG](CHANGELOG.md) 记录了 169 个版本。
+
+### 走过的路与做出的决定
+
+| 时间 | 加入了什么 | 遇到的问题 | 决定了什么，为什么 |
+|---|---|---|---|
+| 11 月 30 日 · v0.1 | 加密保险库、文档引擎、画板、同步 | 引擎是 GPL，应用不是 | 引擎作为独立进程运行，只通过消息通信，不共享代码 |
+| 11 月 30 日 · v0.2 | 角色、更换钥匙、吊销 | 离开一篇笔记的人还能读到后来的内容 | 移除某人时更换笔记的钥匙 |
+| 11 月 30 日 · v0.2.8 | 成熟度计划 | 要做的事很多，却没有顺序 | 分成多个阶段，每个阶段都交付能独立使用的东西 |
+| 11 月 30 日至 12 月 1 日 · v0.3 至 v0.5 | 语义搜索、语音、向笔记提问、记忆 | 原计划要在数据库里加载 C 扩展 | 用纯 Rust 的模型和普通数据表，因为项目禁止 `unsafe` 代码；应用先搜索，模型再回答，并附上引用 |
+| 12 月 1 日至 2 日 · v0.6 至 v0.8 | 四种语言、助手、图表 | 小模型会出错 | 模型提议，核心检查，一次 Ctrl+Z 即可撤销；云端只用本人自己的密钥 |
+| 12 月 2 日 · v0.9.0 至 v0.9.16 | 科研文库 | PDF 里可能带着另一篇论文的数据 | 每项数据都注明来源，联网必须先获得允许 |
+| 12 月 3 日至 6 日 · v0.9.18 至 v0.9.57 | 加密审计 | 有些规则只靠服务器保证 | 先写威胁模型，再写代码：带签名的编辑、后量子密钥、真正的删除 |
+| 12 月 6 日至 7 日 · v0.9.58 至 v0.9.67 | 防范恶意文件 | PDF 可能攻击读取它的程序 | 服务器从不解析文件；设备在单独的进程中读取 PDF |
+| 12 月 7 日至 11 日 · v0.9.68 至 v0.9.79 | 任务、表格、思维导图、仪表板、代码 | 任务功能的灵感来自一个 AGPL 项目 | 净室做法：先写[规格说明](docs/PLANEJADOR.md)（葡萄牙语），再写代码，不抄任何内容 |
+| 12 月 11 日至 14 日 · v0.9.82 至 v0.9.98 | ABNT、PDF 阅读器、PRISMA、学位论文 | 现成的 ABNT 样式遵循的是 2002 年的标准 | 自己编写样式，并用 Typst 为论文排版 |
+| 12 月 14 日至 15 日 · v0.9.99 至 v0.10.5 | 链接、关系图、网站 | 链接可能泄露一篇秘密笔记的标题 | 链接只保存笔记的编号；发布先从免费导出网站开始 |
+| 12 月 15 日至 22 日 · v0.10.6 至 v0.10.31 | Gemma 4、会议、敏感笔记 | 默认用哪个模型？ | 实测：在同一台机器上让三个模型回答 50 个问题，由结果决定 |
+| 12 月 22 日至 25 日 · v0.10.32 至 v0.11.3 | 端到端测试、品牌、安装包 | 现在要不要托管服务器 | 暂时不用 VPS：应用在每个人的电脑上运行，配有安装包和带签名的更新 |
+
+### 谁做了什么
+
+| 人 | AI | 机器 |
+|---|---|---|
+| 说明应用需要什么，以及先后顺序 | 调研各种方案并写出计划 | 关卡在每次改动时检查格式、测试和许可证 |
+| 有多条路可走时做选择 | 编写代码、测试和这些文档 | 三个扫描器查找密钥、危险代码和有漏洞的依赖 |
+| 批准每一个新依赖 | 审计自己的工作，并记录发现的问题 | 自动审阅工具（CodeRabbit）在 pull request 中留言 |
+| 批准合并到 `main`，并负责发布 | 修复问题，并附上一个没有修复就会失败的测试 | 模糊测试器每周以及每次改动时尝试损坏的输入 |
+
+支撑这一切的是测试规则：只有存在一个撤销修复后就会失败的测试，这个修复才算数。否则，"已修复"只是修复者的一面之词。
+
+### 教会我们的错误
+
+- **通过测试不等于在应用里能用。** Mermaid 图在测试中能显示，在安装好的应用里却失败了（v0.10.32）。后来，从头到尾实际使用一遍，又发现了测试看不到的问题：有 2,000 篇论文时列表会卡住 15.8 秒；在葡萄牙语里表示一千五百的"1.500"，在表格里变成了 1.5（v0.10.34）。
+- **测量也能发现缺陷。** 比较模型时，三个模型都答错了同样的两个问题。错的是搜索，不是模型（v0.10.6）。
+- **看似显然的东西可能属于别人。** PDF 上印的 DOI 可能是某篇被引论文的，应用因此把文件当作重复而拒绝。现在只认 PDF 自身数据中的 DOI（v0.9.5）。
+- **承诺要经得起检查。** "永久删除"曾经仍在服务器上留下加密副本。审计发现了这一点，从 v0.9.45 起，那里的副本也会被删除。
+
+更长的版本，包括没有采用的方案，见**[Quark Notes 的故事](docs/HISTORIA.zh-CN.md)**。

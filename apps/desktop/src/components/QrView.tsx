@@ -115,8 +115,8 @@ export function QrView() {
   const ready = preview.kind === "svg" && preview.text === text && preview.level === level && !busy;
 
   return (
-    <div style={{ height: "100%", overflow: "auto", padding: 24, display: "flex", flexDirection: "column", gap: 16, maxWidth: 720 }}>
-      <span className="qn-headline">{t("qr:title")}</span>
+    <div className="qn-page" style={{ height: "100%", overflow: "auto", maxWidth: 720 }}>
+      <h2 className="qn-page-title">{t("qr:title")}</h2>
       <TextField label={t("qr:text")} value={text} onValue={setText} multiline rows={4} spellCheck={false} />
       <p className="qn-caption qn-muted" style={{ display: "flex", gap: 8, alignItems: "center", margin: 0 }}>
         <Icon name="warning" />

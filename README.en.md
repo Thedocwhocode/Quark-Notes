@@ -4,7 +4,7 @@
 
 **[Português](README.md) · English · [Español](README.es.md) · [简体中文](README.zh-CN.md)**
 
-_Translated from the Portuguese README at v0.10.33. If the two differ, the Portuguese version is the reference._
+_Translated from the Portuguese README at v0.11.3. If the two differ, the Portuguese version is the reference._
 
 ### Write like a book, research like a lab, and share without handing over the key.
 
@@ -15,7 +15,7 @@ device. The server only carries sealed envelopes.
 
 [![ci](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml)
 [![security](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml)
-[![version](https://img.shields.io/badge/version-v0.10.33-3949ab?style=flat-square)](CHANGELOG.en.md)
+[![version](https://img.shields.io/badge/version-v0.11.3-3949ab?style=flat-square)](CHANGELOG.en.md)
 [![license](https://img.shields.io/badge/license-proprietary-555555?style=flat-square)](#licenses)
 [![engine](https://img.shields.io/badge/engine-GPL--3.0-2e7d32?style=flat-square)](engine/LICENSE)
 
@@ -36,7 +36,7 @@ device. The server only carries sealed envelopes.
 [![llama.cpp](https://img.shields.io/badge/llama.cpp-local-333333?style=flat-square)](https://github.com/ggml-org/llama.cpp)
 [![Typst](https://img.shields.io/badge/Typst-239dad?style=flat-square&logo=typst&logoColor=white)](https://typst.app)
 
-**[See the app](#write-documents-not-just-text) · [Research](#from-search-to-thesis-without-leaving-the-vault) · [Requirements](#requirements) · [Get started](#start-in-four-commands) · [Security](docs/SEGURANCA.en.md) · [What's new](CHANGELOG.en.md)**
+**[See the app](#write-documents-not-just-text) · [Research](#from-search-to-thesis-without-leaving-the-vault) · [Requirements](#requirements) · [Get started](#start-in-four-commands) · [Security](docs/SEGURANCA.en.md) · [What's new](CHANGELOG.en.md) · [How it was made](#how-we-built-it)**
 
 ![Editor with live preview](docs/screenshots/02-editor-e-previa.png)
 
@@ -152,18 +152,19 @@ tool, and what comes out of one goes into the next.
 | | |
 |:---:|:---:|
 | ![Systematic review screening](docs/screenshots/38-triagem.png) | ![PRISMA 2020 diagram](docs/screenshots/39-prisma.png) |
-| **Screening.** Imports searches (RIS, BibTeX, CSL-JSON), removes duplicates and decides on title, abstract and full text; two blind reviewers, with Cohen's kappa. | **PRISMA 2020.** The diagram draws itself with counts that add up; export as SVG and CSV. |
+| **Screening.** Imports searches (RIS, BibTeX, CSL-JSON), removes duplicates and decides on title, abstract and full text, with the abstract written under the title; two blind reviewers, with Cohen's kappa. | **PRISMA 2020.** The diagram draws itself with counts that add up; export as SVG and CSV. |
 | ![PDF reader with a highlight](docs/screenshots/36-leitor-pdf.png) | ![Extraction matrix](docs/screenshots/37-matriz.png) |
 | **PDF reader.** The PDF stays encrypted in the vault; a highlight becomes a note or a review card. | **Extraction matrix.** One row per paper, one column per variable, each answer with its page and passage; the local AI can suggest. |
 | ![Spaced review](docs/screenshots/40-revisao.png) | ![Manuscript in chapters](docs/screenshots/41-manuscrito.png) |
-| **Spaced review.** Highlights come back at the right time, on the FSRS schedule. | **Manuscript.** The thesis in chapters, with word goals, versions to compare and output as an ABNT PDF (Typst) and DOCX. |
+| **Spaced review.** A highlight comes back at the right time, on the FSRS schedule, and the card asks before it shows the passage. | **Manuscript.** The thesis in chapters, with word goals, versions to compare and output as an ABNT PDF (Typst) and DOCX. |
 
 ![Check references](docs/screenshots/42-conferir-referencias.png)
 
 **Check references** finds citations with no reference, references never cited and
 retracted papers (from the Retraction Watch database, downloaded only with your
 permission). Cite by typing `@doi:` or `@pmid:`, bring in your Zotero library and
-build the list in ABNT style.
+build the list in ABNT style. The day of each search goes in the way you write it, in
+your language's order or as 2026-12-24, and the app repeats it in words so you can check.
 
 <details>
 <summary><b>The paper library</b></summary>
@@ -184,10 +185,11 @@ on, with your own key.
 
 > **On Windows**, the language model server (Gemma 4 or Qwen3) does not run yet:
 > questions, summaries and translation need Linux or macOS, or the cloud with your
-> own key, and meeting summaries, which never go to the cloud, need Linux or macOS. Dictation, meeting transcripts and search by
-> meaning (with e5-small) work on Windows too.
+> own key. Meeting summaries, which never go to the cloud, need Linux or macOS.
+> Dictation, meeting transcripts and search by meaning (with e5-small) work on
+> Windows too.
 
-- **Ask your notes.** The answer comes with citations that open the source note.
+- **Ask your notes.** The answer comes with citations that open the source note. "Remember that…" keeps a memory in the vault for the next conversations.
 - **Search by meaning.** "Hypertension" finds the note that says "high blood pressure", and "survival curve" finds the figure inside the PDF.
 - **Assistant and translation.** Summarizes, lists tasks, writes a passage or translates the note, always in a copy you choose where to place.
 - **Dictation from anywhere.** A shortcut records, Whisper writes, and the text becomes a note or goes to the clipboard.
@@ -215,6 +217,10 @@ on, with your own key.
 Each note has its own key. Sharing means handing over a copy of it, sealed for the
 other person. Removing someone changes the key, and whoever left reads nothing that
 comes after.
+
+Sharing and linking a second device go through a sync server. There is no public one yet:
+anyone who wants this part runs their own, following the
+[step by step](docs/COMO-RODAR.en.md). Everything else in the app works without it.
 
 | | |
 |:---:|:---:|
@@ -253,7 +259,9 @@ sealed envelope that actually travels.
 - **Idle lock**: the vault closes by itself after the time you choose, and the keys leave memory.
 - **Export everything and delete the account**: all notes in a folder, in open formats, and the account deleted in the app and on the server, with a receipt.
 - **Retention deadlines**: a meeting's sound and transcript erase themselves on the chosen day; if the vault is locked that day, the next time it is opened.
-- **PDFs in an isolated process** and images redrawn without metadata, so a malicious file never reaches the vault.
+- **PDFs in a separate process** and images redrawn without metadata, to keep a malicious file away from the vault. On Linux the system also locks that process down (seccomp and, on kernels that have it, Landlock); on macOS it has file and processor limits, and on Windows that lock is still missing.
+- **Keys changed when you need it**: 24 new words if you think the old ones leaked, and "Forget earlier versions" to clean a note's history.
+- **The computer's own antivirus**: if ClamAV or Microsoft Defender is there, the app can ask it before saving a copy of an attachment. Defender may send the file to Microsoft, depending on how Windows is set up, and in that case the app asks you first.
 
 Controls designed with HIPAA, ISO 27001, SOC 2 and GDPR/LGPD in mind are mapped in
 **[Compliance](docs/CONFORMIDADE.md)** (in Portuguese); this is not a
@@ -279,27 +287,59 @@ certification. How the keys fit together and how each attack is stopped:
 
 ## Requirements
 
-The app measures memory and the graphics card the first time the AI is opened and
-suggests the model that fits, like a car that switches to eco mode by itself.
+The first time the AI is opened, the app measures the memory and the processor's cores
+and suggests the model that fits, like a car that switches to eco mode by itself.
 Without AI, it runs on any recent computer.
 
 | System | Version |
 |---|---|
 | **Windows** | 10 or 11, 64-bit (WebView2 ships with the system) |
-| **macOS** | Intel or Apple Silicon; system sound in meetings needs macOS 14.6+ |
+| **macOS** | 11 or newer, Intel or Apple Silicon; system sound in meetings needs macOS 14.6+ |
 | **Linux** | x64 with WebKitGTK 4.1 (Ubuntu 22.04+, Fedora 38+); sound through PulseAudio or PipeWire |
 
 | To use | Memory | Extra disk |
 |---|---|---|
 | Notes, vault, tasks and Sync | 4 GB | ~150 MB |
-| Search by meaning (EmbeddingGemma 2 or e5-small) | 4 to 8 GB | 0.3 to 0.55 GB |
+| Search by meaning (EmbeddingGemma 2 or e5-small) | 4 to 8 GB | 0.3 to 0.5 GB, plus 0.55 GB to find images |
 | Dictation and meetings (Whisper) | 4 GB | 61 to 575 MB, plus 28 MB to tell voices apart |
 | Light AI · Gemma 4 E2B (Linux and macOS) | 8 GB | ~2.8 GB |
 | Default AI · Gemma 4 E4B (Linux and macOS) | 16 GB | ~4.6 GB |
 
-With a GPU (Vulkan, CUDA or Metal) answers come much faster. The full table, with
-Qwen3 and speed estimates, is in the
+On a computer with an Intel or AMD processor, the language model needs the AVX2
+instructions, present in Intel chips since 2013 and AMD chips since 2015; if they are
+missing, the app says so. The installer uses the graphics card on macOS (Metal) and only
+the processor on Linux. To use Vulkan or CUDA, compile the model server as the
+[contributing guide](CONTRIBUTING.md#ia-local-em-modo-de-desenvolvimento) (in Portuguese)
+explains. The full table, with Qwen3 and speed estimates, is in the
 [maturity plan](docs/PLANO-DE-MATURIDADE.md#requisitos-para-rodar) (in Portuguese).
+
+## Installers and updates
+
+> **There is no published version to download yet.** The installers are already built and
+> opened on a machine of each system, but none has been published. Until then, the way is
+> to [run it from the code](#start-in-four-commands).
+
+| System | Installer |
+|---|---|
+| **Windows** 10 and 11, 64-bit | `.exe` |
+| **macOS**, Apple Silicon and Intel | `.dmg`, one for each chip |
+| **Linux** x64 | `.AppImage` for any recent distribution, `.deb` for Debian and Ubuntu |
+
+**Signed updates.** The app looks for a new version at most every 12 hours and shows a
+card in the corner of the screen. You click to download and click again to restart. It is
+like a sealed medicine box: the package only opens if the seal is Quark Notes' own and the
+batch is the one announced. The notice can be turned off in **Security > App version**.
+
+**The warning on first opening.** The project does not have the paid certificates from
+Microsoft and Apple yet, so the system will say it does not know the maker. On Windows,
+click *More info* and *Run anyway*; on macOS, go to *System Settings > Privacy & Security >
+Open Anyway*. The details are in **[Publishing a version](docs/PUBLICAR-VERSAO.md)** (in
+Portuguese).
+
+**The opening.** When the app opens, a black hole lights up and a magic book releases six
+symbols: medicine, artificial intelligence, science, physics, mathematics and neural
+networks. The password field is already waiting behind it, and the first key or click ends
+the scene. It does not play if your system asks for less motion.
 
 ## Why not another app?
 
@@ -319,14 +359,20 @@ sources and where the others are ahead: **[full comparison](docs/COMPARACAO.en.m
 
 ![Maturity plan phases](docs/diagrams/plano-maturidade.png)
 
-The [maturity plan](docs/PLANO-DE-MATURIDADE.md) (in Portuguese) has 21 phases,
-each delivering something that works on its own, and nearly all of them are
-already in the app. For now the app runs only on your computer, with no VPS: phase 0
-(the sync server on the VPS) and the opening gate are paused, and the server stays
-optional for anyone who wants to run their own. Still to come: the panel to connect
-outside AI agents (MCP, CLI and the AI of your choice with your own key), folder views
-and a template gallery. What changes in each version is
-in the **[CHANGELOG](CHANGELOG.en.md)**.
+The [maturity plan](docs/PLANO-DE-MATURIDADE.md) (in Portuguese) has 21 phases, from 0 to
+20, each delivering something that works on its own. Most of it is already in the app.
+What is missing:
+
+| Status | What |
+|---|---|
+| **Paused** since December 24, 2026 | The sync server on a VPS (phase 0), the opening gate (phase 8) and the link shortener (phase 13). For now the app runs only on each person's computer. |
+| **Halfway** | Phase 11: the five note types are ready; folder views, tags, a template gallery, a reading mode, AI to improve, shorten or continue a text, and the panel to connect outside agents (MCP, CLI and the AI of your choice with your own key) are missing. |
+| **Still to lock down** | The PDF reader on Windows and macOS, the way it already is on Linux (phase 14). |
+| **Still to bring to Windows** | The local language model. |
+| **Waiting for a paid cloud** | Publishing notes by link (phase 19). Exporting the site already works. |
+
+The list with comments is in **[Next steps](docs/PROXIMOS-PASSOS.en.md)**, and what changes
+in each version is in the **[CHANGELOG](CHANGELOG.en.md)**.
 
 ## Start in four commands
 
@@ -353,7 +399,9 @@ sync server and the local AI are in **[How to run](docs/COMO-RODAR.en.md)**.
 | Building, running, testing and the no-regression gate | [How to run](docs/COMO-RODAR.en.md) |
 | Dates, repeats and the tasks' quick entry | [Planner](docs/PLANEJADOR.md) (pt) |
 | The comparison with 15 apps, with sources | [Comparison](docs/COMPARACAO.en.md) |
+| How an installer comes out and how it is signed | [Publishing a version](docs/PUBLICAR-VERSAO.md) (pt) |
 | What changed in each version, and why | [CHANGELOG](CHANGELOG.en.md) |
+| The project's path, decision by decision | [History](docs/HISTORIA.en.md) |
 
 ## Contributing
 
@@ -379,3 +427,51 @@ and [OpenWhispr](https://github.com/OpenWhispr/openwhispr), both under the MIT
 license. We use the ideas, not the code. The voice separator uses the CAM++ model
 from 3D-Speaker, distributed by [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx),
 both under Apache-2.0. The credits are also in [`docs/LICENCAS.md`](docs/LICENCAS.md).
+
+## How we built it
+
+Quark Notes was written by one person and one AI (Claude Code), in conversation. It is
+like a building site with an owner and a master builder: the owner says what the house
+needs and approves each stage; the builder proposes, builds and shows that the wall is
+straight. Between v0.1, on November 30, 2026, and v0.11.3, on December 25, 2026, the
+[Portuguese CHANGELOG](CHANGELOG.md) records 169 versions.
+
+### The path and the decisions
+
+| When | What came in | The problem | What was decided, and why |
+|---|---|---|---|
+| Nov 30 · v0.1 | Encrypted vault, document engine, canvas, sync | The engine is GPL and the app is not | The engine runs as a separate process and talks through messages, sharing no code |
+| Nov 30 · v0.2 | Roles, key change, revocation | Whoever left a note kept reading what came next | Removing someone now changes the note's key |
+| Nov 30 · v0.2.8 | The maturity plan | A lot to do, in no order | Phases that each deliver something that works on its own |
+| Nov 30 and Dec 1 · v0.3 to v0.5 | Search by meaning, voice, questions to the notes, memory | The plan called for C extensions inside the database | A model in pure Rust and an ordinary table, because the project forbids `unsafe` code; the app searches first and the model answers after, with citations |
+| Dec 1 and 2 · v0.6 to v0.8 | Four languages, assistant, diagrams | A small model makes mistakes | The model proposes, the core checks and one Ctrl+Z undoes it; the cloud only with the person's own key |
+| Dec 2 · v0.9.0 to v0.9.16 | Scientific library | A PDF may carry another paper's data | Every piece of data says where it came from, and the internet only with permission |
+| Dec 3 to 6 · v0.9.18 to v0.9.57 | Encryption audit | Rules enforced only by the server | A threat model before the code: signed edits, post-quantum keys, deleting for real |
+| Dec 6 and 7 · v0.9.58 to v0.9.67 | Defense against files | A PDF can attack whoever reads it | The server never interprets files; the device reads PDFs in a separate process |
+| Dec 7 to 11 · v0.9.68 to v0.9.79 | Tasks, table, mind map, dashboard, code | The inspiration for the tasks is AGPL | Clean room: first the [specification](docs/PLANEJADOR.md) (in Portuguese), then the code, copying nothing |
+| Dec 11 to 14 · v0.9.82 to v0.9.98 | ABNT, PDF reader, PRISMA, thesis | The ready-made ABNT style followed the 2002 standard | Our own style, and Typst to lay out the thesis pages |
+| Dec 14 and 15 · v0.9.99 to v0.10.5 | Links, graph, website | A link can give away the title of a secret note | The link stores only the note's code; publishing starts with exporting a website, for free |
+| Dec 15 to 22 · v0.10.6 to v0.10.31 | Gemma 4, meetings, sensitive notes | Which model should be the default? | Measure: 50 questions on three models, on the same machine, and the result decides |
+| Dec 22 to 25 · v0.10.32 to v0.11.3 | End-to-end test, brand, installers | Host the server now or not | No VPS for now: the app runs on each person's computer, with an installer and signed updates |
+
+### Who did what
+
+| The person | The AI | The machines |
+|---|---|---|
+| Says what the app needs, and in what order | Researches the options and writes the plan | The gate runs formatting, tests and licenses on every change |
+| Chooses when there is more than one way | Writes the code, the tests and these texts | Three scanners look for secrets, dangerous code and vulnerable dependencies |
+| Approves each new dependency | Audits its own work and records what it found | An automatic reviewer (CodeRabbit) comments on the pull requests |
+| Authorizes what enters `main`, and publishes | Fixes, with a test that fails without the fix | A fuzzer tries broken inputs, every week and on every change |
+
+The rule that holds it all up is the test rule: a fix only counts if there is a test that
+fails when the fix is undone. Without that, "fixed" would only be the word of whoever fixed it.
+
+### Mistakes that taught us
+
+- **Passing the test is not the same as working in the app.** The Mermaid diagram showed up in the tests and failed in the installed app (v0.10.32). Later, using the app from end to end found what the tests did not see: the list froze for 15.8 seconds with 2,000 papers, and "1.500", which is one thousand five hundred in Portuguese, became 1.5 in a table (v0.10.34).
+- **Measuring finds defects too.** When we compared models, all three got the same two questions wrong. The fault was in the search, not in them (v0.10.6).
+- **The obvious may belong to someone else.** The DOI printed in a PDF could be that of a cited paper, and the app refused the file as a duplicate. Now only the DOI in the PDF's own data counts (v0.9.5).
+- **Promises get checked.** "Delete forever" still left encrypted copies on the server. The audit found it, and v0.9.45 started deleting them there too.
+
+The long version, with the options that were left out, is in **[The story of Quark
+Notes](docs/HISTORIA.en.md)**.

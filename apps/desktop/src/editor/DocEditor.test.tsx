@@ -95,6 +95,14 @@ function withSuggestion(text: string) {
 }
 
 describe("DocEditor", () => {
+  it("keeps room for the text when the panels around it are open", async () => {
+    setup("# Pauta");
+    const row = (await screen.findByTestId("editor")).parentElement!;
+    expect(row.style.minHeight).toBe("240px");
+    // From 0px: starting from the text's length, a long note would push the window.
+    expect(row.style.flex).toBe("1 1 0px");
+  });
+
   it("applies another device's change without sending it back", async () => {
     const { api, store, bump } = setup("# Pauta\nitem 1");
     await waitFor(() => expect(cm().state.doc.toString()).toContain("item 1"));

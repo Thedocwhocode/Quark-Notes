@@ -152,6 +152,8 @@ md-menu-item { --md-menu-item-one-line-container-height: 40px; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  /* In a row wider than its words the segments share it: no empty tail. */
+  flex: 1 1 auto;
   gap: 6px;
   min-width: 40px;
   height: 40px;
@@ -313,7 +315,7 @@ md-outlined-select.qn-select-dense { --md-outlined-field-top-space: 6px; --md-ou
 }
 .qn-tooltip-anchor { display: inline-flex; }
 .qn-tooltip {
-  position: fixed; z-index: 1500; transform: translate(-50%, -100%); max-width: 260px; padding: 4px 8px; pointer-events: none;
+  position: fixed; z-index: 1500; transform: translate(-50%, -100%); width: max-content; max-width: 260px; padding: 4px 8px; pointer-events: none;
   border-radius: 4px; background: var(--md-sys-color-inverse-surface); color: var(--md-sys-color-inverse-on-surface);
   font: 400 12px/16px var(--qn-sans);
 }
@@ -390,3 +392,78 @@ md-outlined-select.qn-select-dense { --md-outlined-field-top-space: 6px; --md-ou
   display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 16px; border-radius: 20px;
   box-shadow: 0 6px 24px rgb(0 0 0 / 0.2);
 }
+
+/* One ruler for every screen. The three columns share the line of their titles
+   (its middle 32px from the top), a page starts 16px from its edge, the sidebar
+   and the note list keep their icons and words 20px from theirs, and what
+   stands in one row has one height: 56px a field, 36px a dense one or a button. */
+.qn-page { box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; padding: 12px 16px 16px; }
+.qn-page-title { display: flex; align-items: center; min-height: 40px; margin: 0; font: 650 22px/1.3 var(--md-ref-typeface-brand, inherit); letter-spacing: -0.01em; }
+/* Small icon buttons in a row of their own, 30px from one to the next, so the
+   nine kinds of note fit in one line of the list. */
+.qn-tool-row { display: flex; flex-wrap: wrap; align-items: center; }
+.qn-tool-row .qn-icon-small { --md-icon-button-state-layer-width: 30px; width: 30px; }
+/* A full-size text field (56px) with what stands beside it: in the middle of the
+   field's box, not of the box plus the help and the count under it. */
+.qn-field-row { display: flex; align-items: flex-start; gap: 8px; }
+.qn-field-row > :is(md-filled-button, md-filled-tonal-button, md-outlined-button, md-text-button) { flex-shrink: 0; margin-block: 10px; }
+.qn-field-row > .qn-segmented { flex-shrink: 0; margin-block: 8px; }
+.qn-field-row > .qn-icon-small { flex-shrink: 0; margin-block: 12px; }
+/* A text button alone under a text: its words start where the text does. */
+.qn-text-start { align-self: flex-start; margin-inline-start: -12px; }
+/* The same in the tasks' side list, whose rows are padded like the button. */
+.qn-side-add { align-self: flex-start; }
+/* A form in two equal columns; fields in one row share the top edge. Where half
+   the width is too little for a date, as in a card of the task board, one column. */
+.qn-pairs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, max(180px, calc(50% - 7px))), 1fr)); gap: 8px 12px; align-items: start; }
+/* The reminder and its time, side by side while "7 dias antes" fits in a line. */
+.qn-remind { display: flex; flex-wrap: wrap; gap: 8px; }
+.qn-remind > * { flex: 1 1 84px; }
+.qn-captioned > .qn-remind > md-outlined-select.qn-select-dense { flex: 999 1 140px; }
+/* A dense field under its name. */
+.qn-captioned { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 12px; line-height: 16px; color: var(--md-sys-color-on-surface-variant); }
+.qn-captioned md-outlined-select.qn-select-dense { flex: 1; min-width: 0; width: 100%; }
+.qn-captioned > .qn-native > input { width: 100%; padding: 0 15px; font-size: 13px; }
+.qn-captioned > .qn-native[data-empty]::after { left: 16px; font-size: 13px; }
+/* A view or project in the tasks' side list, like a row of the sidebar. */
+.qn-side-choice {
+  flex-shrink: 0; min-height: 32px; padding: 0 12px; border: 0; border-radius: var(--md-sys-shape-corner-medium, 12px);
+  background: transparent; color: var(--md-sys-color-on-surface); font: 14px/20px var(--qn-sans); text-align: start; cursor: pointer;
+}
+.qn-side-choice.qn-selected { background: var(--qn-selected); color: var(--qn-on-selected); }
+.qn-side-choice:focus-visible { outline: 3px solid var(--md-sys-color-secondary); outline-offset: -3px; }
+/* Material keeps 15px around the box as room for the finger; the touch area
+   itself does not depend on it, so the box can start at the row's edge. */
+md-checkbox.qn-check-flush, .qn-control-label > md-checkbox { margin-inline-start: 0; }
+/* Room for the ring around a focused box, which would touch the words. */
+.qn-control-label > md-checkbox { margin-inline-end: 4px; }
+/* The pomodoro's three starts: the focus on its own line, the two breaks under it. */
+.qn-phases { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: 100%; }
+.qn-phases > :first-child { grid-column: 1 / -1; }
+/* Lists of checkboxes: one to a line. */
+.qn-site-notes { display: flex; flex-direction: column; align-items: flex-start; }
+.qn-zotero { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.qn-zotero > * { margin: 0; }
+.qn-zotero > .qn-alert { align-self: stretch; }
+.qn-zotero-list { list-style: none; padding: 0; align-self: stretch; }
+/* The planner's own text sizes. */
+.qn-body { font-size: 14px; line-height: 20px; }
+.qn-label { font: 500 12px/16px var(--qn-sans); }
+/* What floats over the top of a board: the tools in the middle, sharing at the
+   end, the style panel under them. The empty space between lets the board work. */
+.qn-cv-top { position: absolute; inset: 12px 12px 64px; z-index: 3; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; }
+.qn-cv-bar { align-self: stretch; display: grid; grid-template-columns: 1fr auto 1fr; align-items: start; gap: 8px; }
+.qn-cv-tools { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px; padding: 4px; border: 1px solid var(--md-sys-color-outline-variant); border-radius: 20px; box-shadow: 0 6px 24px rgba(0,0,0,0.08); pointer-events: auto; }
+.qn-cv-share { grid-column: 3; justify-self: end; display: flex; border-radius: 16px; margin-top: 4px; pointer-events: auto; }
+/* Under the tools, however many lines they take: the style panel at the start and
+   an open card at the end, over it, going down past the layer to the board's foot. */
+.qn-cv-body { position: relative; align-self: stretch; flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: flex-start; }
+.qn-cv-card { position: absolute; z-index: 1; inset: 0 0 -52px auto; width: min(560px, 60%); display: flex; flex-direction: column; pointer-events: auto; }
+/* The panel is one column: every choice takes its whole width, and the tint
+   and the weight say which one is on, since a tick would push the words out. It scrolls when the
+   window is short, and the zoom under it stays in reach. */
+.qn-cv-style { box-sizing: border-box; min-height: 0; overflow: hidden auto; pointer-events: auto; }
+.qn-cv-style .qn-segmented { display: flex; }
+.qn-cv-style .qn-segment { flex: 1 1 auto; padding: 0 4px; font-size: 13px; white-space: nowrap; }
+.qn-cv-style .qn-segment-tick { display: none; }
+.qn-cv-style .qn-selected { font-weight: 700; }
