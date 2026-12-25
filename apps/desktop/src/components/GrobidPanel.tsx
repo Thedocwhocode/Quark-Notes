@@ -77,7 +77,7 @@ export function GrobidPanel({
           </Button>
         </div>
       ) : (
-        <form onSubmit={save} style={{ display: "flex", flexDirection: "row", gap: 8, alignItems: "flex-start" }}>
+        <form onSubmit={save} className="qn-field-row">
           <TextField
             label={t("reference:grobid_url_label")}
             helperText={t("reference:grobid_url_hint")}

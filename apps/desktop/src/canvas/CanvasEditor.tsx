@@ -685,12 +685,6 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, vaultVersio
 
   return (
     <div style={{ position: "relative", flex: 1, minHeight: 0, overflow: "hidden", userSelect: "none", WebkitUserSelect: "none", background: dark ? "#121212" : "#fff" }}>
-      {(onShare || onPlayground) && (
-        <div className="qn-paper qn-outline" style={{ position: "absolute", top: 12, right: 12, zIndex: 3, borderRadius: 16, display: "flex" }}>
-          {onPlayground && <PlaygroundButton onClick={onPlayground} />}
-          {onShare && <ShareButton onClick={onShare} />}
-        </div>
-      )}
       <div style={{ position: "absolute", inset: 0, outline: "none", filter: dark ? DARK_FILTER : "none" }}
         ref={wrapRef}
         tabIndex={0}
@@ -758,57 +752,69 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, vaultVersio
         </div>
       )}
 
-      {ui && (
-        <>
-          <div className="qn-paper" style={{ position: "absolute", top: 12, left: "50%", transform: "translateX(-50%)", display: "flex", alignItems: "center", gap: 2, padding: 4, border: "1px solid var(--md-sys-color-outline-variant)", borderRadius: 20, boxShadow: "0 6px 24px rgba(0,0,0,0.08)" }}
-
-            role="toolbar"
-            aria-label={t("canvas:tools")}>
-            <Tooltip title={t("canvas:with_shortcut", { label: ui.toolLocked ? t("canvas:keep_tool_on") : t("canvas:keep_tool_hint"), keys: "Q" })}>
-              <IconButton
-                toggle
-                selected={ui.toolLocked}
-                variant={ui.toolLocked ? "tonal" : "standard"}
-                label={t("canvas:keep_tool")}
-                icon={ui.toolLocked ? "lock" : "lock_open"}
-                iconSize={20}
-                onClick={() => run((app) => app.set_tool_locked(!ui.toolLocked))}
-              />
-            </Tooltip>
-            <Divider vertical style={{ height: 20, margin: "0 2px", alignSelf: "center" }} />
-            {TOOLS.map((tool) => {
-              const label = t(`canvas:tool_${tool.name}`);
-              const keys = tool.keys.length > 1 ? t("canvas:key_or", { first: tool.keys[0], second: tool.keys[1] }) : tool.keys[0];
-              return (
-                <Tooltip key={tool.tool} title={t("canvas:with_shortcut", { label, keys })}>
-                  <IconButton
-                    toggle
-                    selected={ui.tool === tool.tool}
-                    variant={ui.tool === tool.tool ? "filled" : "standard"}
-                    label={label}
-                    onClick={() => {
-                      run((app) => void app.set_tool(tool.tool));
-                      wrapRef.current?.focus();
-                    }}
-                  >
-                    {tool.icon}
-                  </IconButton>
-                </Tooltip>
-              );
-            })}
-            <Divider vertical style={{ height: 20, margin: "0 2px", alignSelf: "center" }} />
-            <Tooltip title={t("canvas:diagram_hint")}>
-              <IconButton label={t("canvas:diagram")} icon="account_tree" iconSize={20} onClick={() => setDiagramOpen(true)} />
-            </Tooltip>
-            <Tooltip title={t("canvas:arrange_hint")}>
-              <IconButton label={t("canvas:arrange")} icon="auto_awesome_mosaic" iconSize={20} onClick={() => setArrangeOpen(true)} />
-            </Tooltip>
-            <Tooltip title={t("canvas:cards_hint")}>
-              <IconButton label={t("canvas:cards_add")} icon="note_add" iconSize={20} onClick={() => setPickerOpen(true)} />
-            </Tooltip>
-          </div>
-
-          <div style={{ position: "absolute", top: 68, left: 12 }}>
+      {/* What floats over the top of the board. In a narrow window the tools
+          take a second line, and what is under them moves down with them. */}
+      <div className="qn-cv-top">
+        <div className="qn-cv-bar">
+          {ui && (
+            <div
+              className="qn-paper qn-cv-tools"
+              role="toolbar"
+              aria-label={t("canvas:tools")}
+            >
+              <Tooltip title={t("canvas:with_shortcut", { label: ui.toolLocked ? t("canvas:keep_tool_on") : t("canvas:keep_tool_hint"), keys: "Q" })}>
+                <IconButton
+                  toggle
+                  selected={ui.toolLocked}
+                  variant={ui.toolLocked ? "tonal" : "standard"}
+                  label={t("canvas:keep_tool")}
+                  icon={ui.toolLocked ? "lock" : "lock_open"}
+                  iconSize={20}
+                  onClick={() => run((app) => app.set_tool_locked(!ui.toolLocked))}
+                />
+              </Tooltip>
+              <Divider vertical style={{ height: 20, margin: "0 2px", alignSelf: "center" }} />
+              {TOOLS.map((tool) => {
+                const label = t(`canvas:tool_${tool.name}`);
+                const keys = tool.keys.length > 1 ? t("canvas:key_or", { first: tool.keys[0], second: tool.keys[1] }) : tool.keys[0];
+                return (
+                  <Tooltip key={tool.tool} title={t("canvas:with_shortcut", { label, keys })}>
+                    <IconButton
+                      toggle
+                      selected={ui.tool === tool.tool}
+                      variant={ui.tool === tool.tool ? "filled" : "standard"}
+                      label={label}
+                      onClick={() => {
+                        run((app) => void app.set_tool(tool.tool));
+                        wrapRef.current?.focus();
+                      }}
+                    >
+                      {tool.icon}
+                    </IconButton>
+                  </Tooltip>
+                );
+              })}
+              <Divider vertical style={{ height: 20, margin: "0 2px", alignSelf: "center" }} />
+              <Tooltip title={t("canvas:diagram_hint")}>
+                <IconButton label={t("canvas:diagram")} icon="account_tree" iconSize={20} onClick={() => setDiagramOpen(true)} />
+              </Tooltip>
+              <Tooltip title={t("canvas:arrange_hint")}>
+                <IconButton label={t("canvas:arrange")} icon="auto_awesome_mosaic" iconSize={20} onClick={() => setArrangeOpen(true)} />
+              </Tooltip>
+              <Tooltip title={t("canvas:cards_hint")}>
+                <IconButton label={t("canvas:cards_add")} icon="note_add" iconSize={20} onClick={() => setPickerOpen(true)} />
+              </Tooltip>
+            </div>
+          )}
+          {(onShare || onPlayground) && (
+            <div className="qn-paper qn-outline qn-cv-share">
+              {onPlayground && <PlaygroundButton onClick={onPlayground} />}
+              {onShare && <ShareButton onClick={onShare} />}
+            </div>
+          )}
+        </div>
+        <div className="qn-cv-body">
+          {ui && (
             <StylePanel
               state={ui}
               onStyle={(s: CanvasStyle) => run((app) => app.set_style(JSON.stringify(s)))}
@@ -817,8 +823,31 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, vaultVersio
               onDelete={() => run((app) => app.delete_selection())}
               onLock={() => run((app) => app.toggle_lock())}
             />
-          </div>
+          )}
+          {panel && noteEditor && (
+            <CardPanel
+              note={panel.note}
+              editor={
+                !panelLocked ? (
+                  noteEditor(panel.note.id, panel.readOnly, panelSaved)
+                ) : unlock ? (
+                  // Keyed by the note, so the box starts empty for each one.
+                  <SensitiveLock key={`lock:${panel.note.id}`} title={panel.note.title} unlock={unlock} />
+                ) : (
+                  <p className="qn-text qn-muted" style={{ padding: 16 }}>
+                    {t("errors:sensitive_locked")}
+                  </p>
+                )
+              }
+              onOpen={onOpenNote && (() => onOpenNote(panel.note.id))}
+              onClose={closePanel}
+            />
+          )}
+        </div>
+      </div>
 
+      {ui && (
+        <>
           <div style={{ position: "absolute", bottom: 12, left: 12, display: "flex", gap: 8 }}>
             <div className="qn-paper" style={{ display: "flex", alignItems: "center", border: "1px solid var(--md-sys-color-outline-variant)", borderRadius: 16 }}>
               <Tooltip title={t("canvas:with_shortcut", { label: t("canvas:zoom_out"), keys: "Ctrl −" })}>
@@ -901,25 +930,6 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, vaultVersio
         }}
         onAdd={(ids) => addCards(ids)}
       />
-      {panel && noteEditor && (
-        <CardPanel
-          note={panel.note}
-          editor={
-            !panelLocked ? (
-              noteEditor(panel.note.id, panel.readOnly, panelSaved)
-            ) : unlock ? (
-              // Keyed by the note, so the box starts empty for each one.
-              <SensitiveLock key={`lock:${panel.note.id}`} title={panel.note.title} unlock={unlock} />
-            ) : (
-              <p className="qn-text qn-muted" style={{ padding: 16 }}>
-                {t("errors:sensitive_locked")}
-              </p>
-            )
-          }
-          onOpen={onOpenNote && (() => onOpenNote(panel.note.id))}
-          onClose={closePanel}
-        />
-      )}
       <Snackbar open={!!notice} onClose={() => setNotice(null)}>
         {notice}
       </Snackbar>

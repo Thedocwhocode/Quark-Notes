@@ -96,7 +96,7 @@ export function NoteTasks({
   return (
     <section
       aria-label={t("notetasks:title")}
-      style={{ padding: "4px 12px 6px", borderBottom: "1px solid var(--md-sys-color-outline-variant)" }}
+      style={{ flexShrink: 0, padding: "4px 12px 6px", borderBottom: "1px solid var(--md-sys-color-outline-variant)" }}
     >
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <Icon name="task_alt" size={18} />
@@ -124,8 +124,9 @@ export function NoteTasks({
           {linked.length > 0 && (
             <ul aria-label={t("notetasks:list_label")} style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 2 }}>
               {linked.map((task) => (
-                <li key={task.id} style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <li key={task.id} style={{ display: "flex", alignItems: "center", gap: 12, minHeight: 32 }}>
                   <Checkbox
+                    flush
                     checked={!!task.done_on}
                     aria-label={task.done_on ? t("tasks:reopen_label", { title: task.title }) : t("tasks:complete_label", { title: task.title })}
                     onChange={(on) => void run(() => (on ? api.tasksComplete(task.id, todayIso()) : api.tasksReopen(task.id)))}
@@ -138,7 +139,7 @@ export function NoteTasks({
               ))}
             </ul>
           )}
-          <form onSubmit={add} style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <form onSubmit={add} className="qn-field-row">
             <TextField
               label={t("notetasks:add_label")}
               placeholder={t("tasks:quick_placeholder")}

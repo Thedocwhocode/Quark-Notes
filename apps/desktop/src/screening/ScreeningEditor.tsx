@@ -118,7 +118,7 @@ export function ScreeningEditor({
   };
 
   return (
-    <div className="qn-mx-editor">
+    <div className="qn-mx-editor qn-sc-editor">
       <KeyedBar
         title={view.title}
         readOnly={readOnly}

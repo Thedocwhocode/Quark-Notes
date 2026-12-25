@@ -158,7 +158,7 @@ export function UpdatePanel({ updates }: { updates: Updates }) {
       <p className="qn-text qn-strong" style={{ margin: 0 }}>
         {t("updates:title")}
       </p>
-      <p className="qn-text" style={{ margin: 0 }}>
+      <p className="qn-small">
         {view.ready ? t("updates:current", { version: view.current }) : t("updates:current_source", { version: view.current })}
       </p>
       {view.ready && (

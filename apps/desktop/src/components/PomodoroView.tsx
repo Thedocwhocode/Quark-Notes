@@ -116,10 +116,10 @@ export function PomodoroView({ pomodoro, version }: { pomodoro: Pomodoro; versio
   };
 
   return (
-    <div style={{ height: "100%", overflow: "auto", padding: 24, display: "flex", flexDirection: "column", gap: 24, maxWidth: 640 }}>
-      <h1 className="qn-headline" style={{ margin: 0 }}>
+    <div className="qn-page" style={{ height: "100%", overflow: "auto", gap: 24, maxWidth: 640 }}>
+      <h2 className="qn-page-title">
         {t("pomodoro:title")}
-      </h1>
+      </h2>
       {error && (
         <Alert severity="error" onClose={() => setError(null)}>
           {error}
@@ -174,7 +174,7 @@ export function PomodoroView({ pomodoro, version }: { pomodoro: Pomodoro; versio
             options={[{ value: "", label: t("pomodoro:no_task") }, ...open.map((x) => ({ value: x.id, label: x.title }))]}
             style={{ width: "100%" }}
           />
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
+          <div className="qn-phases">
             {PHASES.map((p) => (
               <Button
                 key={p}
@@ -197,7 +197,7 @@ export function PomodoroView({ pomodoro, version }: { pomodoro: Pomodoro; versio
 
       <form onSubmit={save} aria-label={t("pomodoro:settings_label")} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         <span className="qn-title">{t("pomodoro:settings")}</span>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(140px, 1fr))", gap: 12 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 12 }}>
           {FIELDS.map(({ key, min, max }) => (
             <TextField
               key={key}

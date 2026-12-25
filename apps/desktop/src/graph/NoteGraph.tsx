@@ -60,7 +60,9 @@ export function NoteGraph({
   return (
     <section
       aria-label={t("graph:note_title")}
-      style={{ padding: "4px 12px 6px", borderTop: "1px solid var(--md-sys-color-outline-variant)" }}
+      // 8px at the foot: the touch area of the arrow reached 2px past 6, and
+      // the note's column scrolled by them with nothing to show.
+      style={{ flexShrink: 0, padding: "4px 12px 8px", borderTop: "1px solid var(--md-sys-color-outline-variant)" }}
     >
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <Icon name="hub" size={18} />
@@ -73,6 +75,7 @@ export function NoteGraph({
         <span style={{ flex: 1 }} />
         {open && (
           <Segmented
+            dense
             value={String(steps)}
             onChange={(v) => setSteps(v === "1" ? 1 : 2)}
             options={[

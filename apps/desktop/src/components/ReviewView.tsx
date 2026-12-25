@@ -190,8 +190,8 @@ export function ReviewView({ version, onOpen }: { version: number; onOpen: (card
   }
 
   return (
-    <div style={{ height: "100%", overflow: "auto", padding: 24, display: "flex", flexDirection: "column", gap: 16, maxWidth: 760 }}>
-      <span className="qn-headline">{t("review:title")}</span>
+    <div className="qn-page" style={{ height: "100%", overflow: "auto", maxWidth: 760 }}>
+      <h2 className="qn-page-title">{t("review:title")}</h2>
       {error && (
         <Alert severity="error" onClose={() => setError(null)}>
           {error}

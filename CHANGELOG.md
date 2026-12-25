@@ -9,6 +9,31 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.11.3] - 2026-12-25
+
+### Em linguagem simples
+
+#### Corrigido
+
+- **Tudo na mesma régua.** Caixas de seleção, campos, botões e títulos não seguiam uma linha comum: cada tela tinha a sua. É como quadros na parede: cada um está reto sozinho, mas, sem uma linha única, a sala parece torta. Agora todas as telas usam as mesmas margens, os títulos ficam na mesma altura e o que está ao lado de um campo fica no meio dele.
+- **As caixas de "Exportar como site" ficam uma por linha.** Elas apareciam coladas lado a lado, e era difícil saber qual caixa era de qual nota. A lista do Zotero recebeu o mesmo cuidado.
+- **A barra do quadro não sai mais cortada.** Numa janela estreita, ela quebra em mais linhas, e nenhuma ferramenta some. Um cartão de nota aberto ao lado começa embaixo delas, e não por cima.
+- **O painel de estilo do quadro cabe nele mesmo.** "Pontilhado" passava da borda e "À mão" quebrava em duas linhas. Agora todas as escolhas têm a mesma largura, e o painel rola quando a janela é baixa.
+- **O aviso do quadro e do editor de código tem fundo.** Ele aparecia como letras soltas por cima do menu.
+- **A dica de um botão não sai mais da janela.** Perto da borda ela para no limite e, sem espaço em cima, aparece embaixo.
+- **Abrir todos os painéis de uma nota não empurra mais a janela.** A coluna da nota rola sozinha, e as setas de abrir e fechar ficam uma embaixo da outra. O texto da nota guarda sempre um espaço para ele, por mais painéis que você abra.
+
+### Corrigido
+
+- `src/ui/ui.css`: um bloco único de medidas (`qn-page`, `qn-page-title`, `qn-tool-row`, `qn-field-row`, `qn-pairs`, `qn-text-start`), usado pelas telas no lugar de margens escritas em cada uma.
+- `src/ui/Feedback.tsx` (`Tooltip`): mede a si mesma antes de escolher o lugar. Teste: `stays inside the window and goes below only when it does not fit above`.
+- `src/canvas/CanvasEditor.tsx`: as ferramentas, o botão de compartilhar e o painel de estilo ficam num fluxo, e não em posições fixas. O cartão aberto (`CardPanel.tsx`) entra no mesmo fluxo. Teste: `opens a card under the tools, not at a fixed height over them`.
+- `src/ui/Feedback.tsx` (`Snackbar`): um texto sozinho ganha a superfície de um aviso, venha de que tela vier. Teste: `puts words given alone on a surface, and leaves an alert as it is`.
+- `examples/demo_vault.rs`: os artigos da triagem de demonstração têm resumo, para as capturas do README mostrarem a etapa como ela é.
+- `src/screens/Workspace.tsx`, `src/editor/DocEditor.tsx` e `src/components/NoteBacklinks.tsx`: quem rola é a coluna da nota ou a lista, nunca a janela. A linha do texto tem no mínimo 240 px. Teste: `keeps room for the text when the panels around it are open`.
+- `src/styles.css`: quatro regras de letra que o navegador descartava inteiras (`font: 600 15px/1.35 inherit` não é válido) valem de novo, nos títulos do manuscrito e da matriz e no mapa mental.
+- Testes novos em `src/ui/layout.test.ts`: `has a rule for every class a screen uses`, `names a font the browser can read in every short form`, `puts one checkbox to a line in the lists of notes to pick`, `puts an open card under the board's tools, however many lines they take` e `centres what stands beside a text field on the field's box, not on its help`.
+
 ## [v0.11.2] - 2026-12-25
 
 ### Em linguagem simples

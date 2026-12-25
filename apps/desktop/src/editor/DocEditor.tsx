@@ -556,7 +556,9 @@ export function DocEditor({
   const showPreview = mode !== "edit";
 
   return (
-    <div style={{ height: "100%", display: "flex", flexDirection: "column", minWidth: 0 }}>
+    // Gives way to the panels around it, but never below what its own parts
+    // need, the text's 240px among them; then the column scrolls.
+    <div style={{ height: "100%", minHeight: "min-content", display: "flex", flexDirection: "column", minWidth: 0 }}>
       <FunctionBar
         catalog={catalog}
         getView={getView}
@@ -594,7 +596,8 @@ export function DocEditor({
       {tasksVersion !== undefined && loaded && (
         <NoteTasks noteId={noteId} version={tasksVersion + tasksMade} readText={readText} flush={afterFlush} />
       )}
-      <div style={{ flex: 1, display: "flex", minHeight: 0, position: "relative" }}
+      {/* From 0px, not from the text's length: a long note scrolls in here. */}
+      <div style={{ flex: "1 1 0px", display: "flex", minHeight: 240, position: "relative" }}
         ref={area}>
         {!loaded && (
           <div style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center" }}>

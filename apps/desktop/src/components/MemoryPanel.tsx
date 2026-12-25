@@ -90,7 +90,7 @@ export function MemoryPanel({ onBack }: { onBack: () => void }) {
         {t("memory:intro")}
       </p>
       <form onSubmit={add}>
-        <div style={{ display: "flex", flexDirection: "row", gap: 8, alignItems: "flex-start" }}>
+        <div className="qn-field-row">
           <TextField
             label={t("memory:new_label")}
             placeholder={t("memory:new_placeholder")}

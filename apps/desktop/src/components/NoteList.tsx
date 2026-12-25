@@ -152,7 +152,7 @@ export function NoteList(props: NoteListProps) {
 
   return (
     <div ref={pane} style={{ height: "100%", display: "flex", flexDirection: "column", background: "var(--qn-list)", borderRight: "1px solid var(--md-sys-color-outline-variant)" }}>
-      <div style={{ display: "flex", alignItems: "center", paddingLeft: 16, paddingRight: 16, paddingTop: 16, paddingBottom: canCreate ? 0 : 8, gap: 4 }}>
+      <div style={{ display: "flex", alignItems: "center", paddingLeft: 20, paddingRight: 14, paddingTop: 16, paddingBottom: canCreate ? 0 : 8, gap: 4 }}>
         <p className="qn-text" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: 700, flex: 1 }}>
           {title}
         </p>
@@ -165,7 +165,7 @@ export function NoteList(props: NoteListProps) {
       {canCreate && (
         // The buttons for a new note sit on their own row, so the place's
         // title keeps the width of the pane however many kinds there are.
-        <div style={{ display: "flex", flexWrap: "wrap", paddingLeft: 12, paddingRight: 12, paddingBottom: 8, gap: 4 }}>
+        <div className="qn-tool-row" style={{ padding: "0 15px 8px 14px" }}>
           {CREATED.map((kind) => {
             // The plain note's button says just "new note"; the others
             // name their kind and say what it holds.

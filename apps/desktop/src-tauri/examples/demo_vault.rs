@@ -621,22 +621,14 @@ fn phases_11_to_20(ana: &Backend, s: &Seeded) {
     )
     .unwrap();
     let mut ris = String::new();
-    for (i, (title, author, year)) in [
-        ("Metformin and frailty in older adults", "Costa, R.", 2022),
-        ("Glycemic control after 80: a cohort", "Nakamura, H.", 2021),
-        ("Metformin in pregnancy outcomes", "Lopez, M.", 2020),
-        (
-            "SGLT2 inhibitors versus metformin in the elderly",
-            "Schmidt, K.",
-            2023,
-        ),
-        ("Case report: lactic acidosis", "Ahmed, S.", 2019),
-        (
-            "Deprescribing metformin in nursing homes",
-            "Brown, L.",
-            2024,
-        ),
-        ("Metformin and cognitive decline", "Rossi, P.", 2023),
+    for (i, (title, author, year, abstract_)) in [
+        ("Metformin and frailty in older adults", "Costa, R.", 2022, "Made-up record for the demo. We followed 412 adults over 75 for three years. Those on metformin had a slower rise in frailty score than those on other drugs."),
+        ("Glycemic control after 80: a cohort", "Nakamura, H.", 2021, "Made-up record for the demo. In 1,050 people over 80, tight control did not lower deaths and doubled episodes of low blood sugar."),
+        ("Metformin in pregnancy outcomes", "Lopez, M.", 2020, "Made-up record for the demo. A trial of metformin in 300 pregnant women with type 2 diabetes, with birth weight as the main outcome."),
+        ("SGLT2 inhibitors versus metformin in the elderly", "Schmidt, K.", 2023, "Made-up record for the demo. A comparison of two first choices in 640 people over 70, with hospital stays for heart failure as the main outcome."),
+        ("Case report: lactic acidosis", "Ahmed, S.", 2019, "Made-up record for the demo. One patient of 84 with kidney failure who kept taking metformin."),
+        ("Deprescribing metformin in nursing homes", "Brown, L.", 2024, "Made-up record for the demo. In 22 nursing homes, stopping metformin in frail residents did not raise blood sugar beyond the agreed limit."),
+        ("Metformin and cognitive decline", "Rossi, P.", 2023, "Made-up record for the demo. Memory tests every year in 890 adults over 65, with and without metformin."),
     ]
     .into_iter()
     .enumerate()
@@ -645,7 +637,8 @@ fn phases_11_to_20(ana: &Backend, s: &Seeded) {
         let _ = write!(
             ris,
             "TY  - JOUR\nTI  - {title}\nAU  - {author}\nPY  - {year}\n\
-             JO  - Demo Journal\nDO  - 10.5555/demo.{i}\nER  - \n\n"
+             JO  - Demo Journal\nDO  - 10.5555/demo.{i}\n\
+             AB  - {abstract_}\nER  - \n\n"
         );
     }
     ana.screening_import(&screening.id, "PubMed", &day, &ris)

@@ -299,6 +299,15 @@ function openCardOf(board: HTMLElement, id: string) {
   fireEvent.keyDown(board, { key: "Enter" });
 }
 
+// A board with the card of DOC on it, open beside the drawing.
+async function withCardOpen() {
+  const ready = await setup();
+  dropNote(ready.board, DOC);
+  await waitFor(() => expect(texts[DOC]?.title).toBe("Introdução"));
+  openCardOf(ready.board, DOC);
+  return { ...ready, panel: await screen.findByShadowRole("dialog", { name: "Nota Introdução ao lado do quadro" }) };
+}
+
 describe("CanvasEditor", () => {
   it("takes the merged drawing from the vault when another device changed it, once the user is idle", async () => {
     const { api, bump } = await setup();
@@ -525,6 +534,12 @@ describe("CanvasEditor", () => {
     expect(await screen.findByShadowRole("dialog", { name: "Nota Introdução ao lado do quadro" })).toBeTruthy();
   });
 
+  it("opens a card under the tools, not at a fixed height over them", async () => {
+    const { panel } = await withCardOpen();
+    expect(panel.parentElement!.previousElementSibling).toBe(screen.getByShadowRole("toolbar", { name: "Ferramentas" }).parentElement);
+    expect(panel.style.top).toBe("");
+  });
+
   it("drops a card opening that the vault changed under, so a trashed note never opens beside the board", async () => {
     const { api, board, synced } = await setup();
     dropNote(board, DOC);
@@ -541,11 +556,7 @@ describe("CanvasEditor", () => {
   });
 
   it("keeps a save from the panel on its card when an older read of the vault comes back later", async () => {
-    const { api, board } = await setup();
-    dropNote(board, DOC);
-    await waitFor(() => expect(texts[DOC]?.title).toBe("Introdução"));
-    openCardOf(board, DOC);
-    const panel = await screen.findByShadowRole("dialog", { name: "Nota Introdução ao lado do quadro" });
+    const { api, board, panel } = await withCardOpen();
     // A second card's read waits on the vault, holding DOC as it was.
     let release: () => void = () => {};
     const gate = new Promise<void>((done) => (release = done));

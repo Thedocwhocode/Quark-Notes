@@ -315,10 +315,14 @@ export function NoteBacklinks({
     <section
       aria-label={t("backlinks:title")}
       style={{
+        // Only the lists scroll, under the heading: a scroll bar beside the
+        // arrow pushed it out of line with the other panels' arrows.
+        display: "flex",
+        flexDirection: "column",
+        flexShrink: 0,
         padding: "4px 12px 6px",
         borderTop: "1px solid var(--md-sys-color-outline-variant)",
         maxHeight: open ? "40%" : undefined,
-        overflowY: "auto",
       }}
     >
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -342,7 +346,7 @@ export function NoteBacklinks({
       </div>
       <PanelMessages notice={notice} error={error} onCloseError={() => setError(null)} />
       {open && linked && mentions && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 6 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 6, minHeight: 0, overflowY: "auto" }}>
           <h3 className="qn-caption" style={{ margin: 0 }}>{t("backlinks:linked")}</h3>
           {linked.notes.length > 0 ? list(linked, false) : <p className="qn-caption qn-muted" style={{ margin: 0 }}>{t("backlinks:linked_none")}</p>}
           {more(linked)}

@@ -11,6 +11,16 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.11.3: todas las pantallas con la misma regla
+
+- **Todo alineado.** Casillas, campos, botones y títulos no seguían una línea común: cada pantalla tenía la suya. Es como los cuadros en la pared: cada uno está recto por separado, pero sin una línea única la sala parece torcida. Ahora todas las pantallas usan los mismos márgenes, los títulos quedan a la misma altura y lo que está al lado de un campo queda centrado en él.
+- **Las casillas de "Exportar como sitio web" van una por línea.** Aparecían pegadas unas a otras, y costaba saber qué casilla era de qué nota. La lista de Zotero recibió el mismo cuidado.
+- **La barra de la pizarra ya no sale cortada.** En una ventana estrecha ocupa más líneas, y ninguna herramienta desaparece. Una tarjeta de nota abierta al lado empieza debajo de ellas, y no encima.
+- **El panel de estilo de la pizarra cabe en sí mismo.** Las opciones largas se salían del borde o se partían en dos líneas. Ahora todas tienen el mismo ancho, y el panel se desplaza cuando la ventana es baja.
+- **El aviso de la pizarra y del editor de código tiene fondo.** Aparecía como letras sueltas encima del menú.
+- **La ayuda de un botón ya no se sale de la ventana.** Cerca del borde se detiene en el límite y, sin espacio arriba, aparece abajo.
+- **Abrir todos los paneles de una nota ya no empuja la ventana.** La columna de la nota se desplaza sola, y las flechas de abrir y cerrar quedan alineadas. El texto de la nota siempre conserva su espacio, por muchos paneles que abras.
+
 ### v0.11.2: la app ya reconoce el precinto de Quark Notes
 
 - **La app ya sabe reconocer el precinto de Quark Notes.** La versión anterior trajo la máquina de actualizar, pero faltaba el molde para comprobar el precinto, y sin él la app ni siquiera buscaba versiones nuevas. Ahora el molde (la clave pública) va dentro de cada instalador. Un paquete con otro precinto se rechaza. Si instalaste una copia de prueba hecha antes de esta versión, descarga a mano el próximo instalador; a partir de ahí, la app avisa sola.

@@ -139,7 +139,7 @@ export function ShareDialog({
               return api.noteMembers(note.id);
             });
           }}>
-          <div style={{ display: "flex", gap: 8 }}>
+          <div className="qn-field-row">
             <TextField
               label={t("share:code_label")}
               placeholder="qn1:…" // i18n-ignore: the code's own prefix
@@ -151,12 +151,11 @@ export function ShareDialog({
               type="submit"
               variant="filled"
               disabled={busy || !online || !code.trim()}
-              style={{ alignSelf: "center" }}
             >
               {t("share:submit")}
             </Button>
           </div>
-          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <div className="qn-field-row">
           <TextField
             label={t("share:name_label")}
             placeholder={t("share:name_placeholder")}

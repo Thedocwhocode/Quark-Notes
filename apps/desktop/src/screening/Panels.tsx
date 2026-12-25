@@ -139,7 +139,7 @@ export function ReasonsPanel({
       </ul>
       {!readOnly && (
         <form
-          className="qn-sc-add"
+          className="qn-field-row"
           onSubmit={(e) => {
             e.preventDefault();
             add();

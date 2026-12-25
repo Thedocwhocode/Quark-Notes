@@ -331,7 +331,7 @@ export function GraphCanvas({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6, height, minHeight: 0 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
+      <div className="qn-field-row">
         <div style={{ flex: "1 1 200px", minWidth: 160 }}>
           <TextField label={t("graph:find")} value={query} onValue={setQuery} maxLength={200} />
         </div>

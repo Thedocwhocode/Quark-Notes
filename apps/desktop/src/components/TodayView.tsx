@@ -101,7 +101,7 @@ export function TodayView({ version }: { version: number }) {
           the row that takes the rest of the height while an error shows. */}
       <div>
         <header style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, padding: "12px 16px", borderBottom: "1px solid var(--md-sys-color-outline-variant)" }}>
-          <h2 className="qn-title" style={{ margin: 0, marginRight: 8 }}>
+          <h2 className="qn-page-title" style={{ marginRight: 8 }}>
             {dayTitle(day, today, t("today:today"))}
           </h2>
           {/* Keyed by the view: the Material button keeps its first label in its own
@@ -214,8 +214,8 @@ function SideList({ day, today, tasks, run, book }: { day: string; today: string
               }}
               style={{ padding: 8, borderRadius: 12, background: "var(--md-sys-color-surface-container)", cursor: "grab" }}
             >
-              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                <Checkbox checked={false} aria-label={t("tasks:complete_label", { title: task.title })} onChange={() => void run(() => api.tasksComplete(task.id, todayIso()))} />
+              <div style={{ display: "flex", alignItems: "center", gap: 12, minHeight: 32 }}>
+                <Checkbox flush checked={false} aria-label={t("tasks:complete_label", { title: task.title })} onChange={() => void run(() => api.tasksComplete(task.id, todayIso()))} />
                 <span className="qn-body" style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{task.title}</span>
                 {late && <span className="qn-caption" style={{ color: "var(--md-sys-color-error)" }}>{t("today:late")}</span>}
               </div>
@@ -328,8 +328,7 @@ function TimeInput({ label, value, clearable, onCommit }: { label: string; value
         onKeyDown={(e) => {
           if (e.key === "Enter") commit(e.currentTarget);
         }}
-        style={{ font: "inherit", fontSize: 14, padding: "4px 6px", borderRadius: 8, border: "1px solid var(--md-sys-color-outline)", background: "transparent", color: "var(--md-sys-color-on-surface)", minWidth: 0 }}
-      />
+              />
     </span>
   );
 }

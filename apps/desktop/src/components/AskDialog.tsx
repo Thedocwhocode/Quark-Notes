@@ -723,7 +723,7 @@ export function AskDialog({
           {!showModels && s && view === "ask" && (
             <>
               <form onSubmit={ask}>
-                <div style={{ display: "flex", flexDirection: "row", gap: 8, alignItems: "flex-start" }}>
+                <div className="qn-field-row">
                   <TextField
                     autoFocus
                     label={t("ask:question_label")}
