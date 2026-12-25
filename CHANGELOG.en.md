@@ -11,6 +11,11 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.11.0: installers, and updates for whoever installs
+
+- **Quark Notes has installers.** Windows, Mac (Apple and Intel chips) and Linux each get their own file, built and opened on a machine of that system before it is handed out. Since the app does not yet have the paid certificates from Microsoft and Apple, the system warns, the first time, that it does not know the maker.
+- **Whoever installed it gets the new versions.** When one comes out, a card appears in the corner of the screen. You click to download and click again to restart; your notes stay as they are. It is like a sealed medicine box: the app opens the package only if the seal is the Quark Notes one and the batch is the one announced. In "Security" you see the version in use, check at once, or turn the notice off.
+
 ### v0.10.35: a brand and an opening
 
 - **Quark Notes has a brand and an opening.** When the app opens, a black hole lights up, a spellbook appears, and six symbols fly out of it: medicine, artificial intelligence, science, physics, mathematics and neural networks. Then comes the name and, last, the password screen, with the picture beside it. It is like a theater curtain with the stage already set: the password field is ready from the start, and the first key or click ends the opening. It plays once each time the app opens, not when the vault closes by itself, and it does not play if your system asks for less motion.

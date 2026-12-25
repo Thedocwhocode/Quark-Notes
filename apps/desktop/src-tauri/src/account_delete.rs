@@ -154,8 +154,15 @@ impl Backend {
                 Err(e) => return Err(e),
             }
             me.lock();
-            let erased =
-                Workspace::erase_vault(me.dir(), &[crate::locale::FILE, crate::locale::SIDE]);
+            let erased = Workspace::erase_vault(
+                me.dir(),
+                &[
+                    crate::locale::FILE,
+                    crate::locale::SIDE,
+                    crate::updates::FILE,
+                    crate::updates::SIDE,
+                ],
+            );
             // The closed vault's reminders and Pomodoro end are not told.
             me.notices_erased();
             Ok(erased)

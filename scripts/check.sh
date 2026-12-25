@@ -101,4 +101,8 @@ step "Licenças"
 python3 -m unittest -q scripts/licencas_test.py
 python3 scripts/licencas.py --check
 
+# 9. Publicação: a conferência dos instaladores antes de virarem versão.
+step "Publicação"
+python3 -m unittest -q scripts/publicar_test.py
+
 step "Tudo verde"

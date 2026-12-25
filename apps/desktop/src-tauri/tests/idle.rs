@@ -154,8 +154,11 @@ fn a_meeting_being_recorded_keeps_the_vault_open() {
     assert!(!b.idle_check(after(t0, 60 * MIN)));
     assert_eq!(b.status(), "unlocked");
     assert!(b.meeting_status().recording.is_some(), "still recording");
+    // Nor does a new version cut it.
+    assert_eq!(b.may_restart().unwrap_err().code, "update_while_recording");
 
     b.meeting_stop().unwrap();
+    b.may_restart().unwrap();
     // The count starts again from the last look made while recording.
     assert!(!b.idle_check(after(t0, 70 * MIN)));
     assert!(b.idle_check(after(t0, 75 * MIN)));

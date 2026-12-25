@@ -3,7 +3,7 @@
 // (automatic logoff), kept at once on this device only (the vault's local
 // part, not synced: each computer has its own risk), and the access diary
 // of the sensitive notes (8c), "Seus dados": everything exported in
-// open formats (8d), and "Apagar a conta" (8d2b).
+// open formats (8d), "Apagar a conta" (8d2b), and the app's version (v0.11.0).
 import { useEffect, useState } from "react";
 import { Alert, Button, Dialog, Select } from "../ui";
 import { useApi } from "../lib/context";
@@ -12,6 +12,7 @@ import { useT } from "../i18n";
 import { AccessLog } from "./AccessLog";
 import { ExportEverything } from "./ExportEverything";
 import { DeleteAccount } from "./DeleteAccount";
+import { UpdatePanel, type Updates } from "./Updates";
 import type { AccountDeleteReport } from "../lib/types";
 
 /** The waits offered, in minutes; 0 is never. Rust takes up to 480. */
@@ -19,7 +20,7 @@ const IDLE_CHOICES = [0, 5, 10, 15, 30, 60, 120, 240, 480] as const;
 
 /** The dialog of this device's protections, open while `open` is true;
  * `onDeleted` gets the report once "Apagar a conta" erased the vault. */
-export function SecurityDialog({ open, onClose, onDeleted = () => undefined }: { open: boolean; onClose: () => void; onDeleted?: (r: AccountDeleteReport) => void }) {
+export function SecurityDialog({ open, onClose, onDeleted = () => undefined, updates }: { open: boolean; onClose: () => void; onDeleted?: (r: AccountDeleteReport) => void; updates?: Updates }) {
   const api = useApi();
   const { t } = useT();
   const [minutes, setMinutes] = useState<number | null>(null);
@@ -81,6 +82,7 @@ export function SecurityDialog({ open, onClose, onDeleted = () => undefined }: {
           </>
         )}
         {error && <Alert severity="error">{error}</Alert>}
+        {updates && <UpdatePanel updates={updates} />}
         <AccessLog open={open} />
         <ExportEverything open={open} />
         <DeleteAccount open={open} onDeleted={onDeleted} />

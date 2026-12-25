@@ -9,6 +9,26 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.11.0] - 2026-12-25
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **O Quark Notes ganhou instaladores.** Windows, Mac (chip Apple e Intel) e Linux têm cada um o seu arquivo, montado e aberto numa máquina daquele sistema antes de ser entregue. Como o app ainda não tem os certificados pagos da Microsoft e da Apple, o sistema avisa, na primeira vez, que não conhece o fabricante.
+- **Quem instalou recebe as versões novas.** Quando sai uma, um cartão aparece no canto da tela. Você clica para baixar e clica de novo para reiniciar; as notas ficam como estão. É como uma caixa de remédio lacrada: o app só abre o pacote se o lacre for o do Quark Notes e se o lote for o anunciado. Em "Segurança", você vê a versão em uso, procura na hora ou desliga o aviso.
+
+### Adicionado
+
+- `src-tauri/src/updates.rs`, com os comandos `update_view`, `update_look`, `update_set_auto`, `update_download` e `update_install`. Dependência nova: `tauri-plugin-updater` 2.14.1 (Apache-2.0 ou MIT), chamada só do Rust, sem permissão nova para a janela. `requireSignedVersion` recusa um arquivo antigo anunciado como novo. A escolha fica em `atualizacao.json`, ao lado do cofre, e some com ele em "Apagar a conta". Testes: `the_app_looks_by_itself_only_when_allowed_and_not_often`, `a_file_that_is_not_the_projects_is_told_apart_from_no_connection`, `updates_come_signed_from_the_projects_page_only`, `the_choice_about_new_versions_is_kept_and_a_damaged_file_is_a_no` e `a_meeting_being_recorded_keeps_the_vault_open`.
+- `src/components/Updates.tsx`: `UpdateCard`, no canto da área de trabalho, e `UpdatePanel`, em "Segurança". Testes: `downloads and installs only on a click, one step at a time`, `says why a file was refused and lets the person try again`, `stays quiet when the look nobody asked for fails` e `offers nothing in a copy run from the source code`.
+- `.github/workflows/instaladores.yml` monta os pacotes nos três sistemas, abre cada um e, quando disparado na `main`, deixa um rascunho assinado na página de versões. `scripts/publicar.py` confere os arquivos e as assinaturas e escreve o `latest.json` (`scripts/publicar_test.py`). O passo a passo está em `docs/PUBLICAR-VERSAO.md`.
+- Os instaladores levam as licenças de terceiros, a GPL do motor com o endereço do código-fonte e a licença do llama.cpp.
+
+### Mudado
+
+- A versão do programa agora é a do CHANGELOG; antes ele dizia 0.1.0. Ela fica só em `Cargo.toml`, e `the_apps_version_is_the_newest_in_the_changelog` impede que os dois se separem.
+
 ## [v0.10.35] - 2026-12-25
 
 ### Em linguagem simples
@@ -20,7 +40,7 @@ com os nomes dos arquivos e das funções. Cada correção tem um teste que falh
 
 ### Adicionado
 
-- `apps/desktop/src/brand/`: `BrandScene` e `useOpening` (`BrandScene.tsx`), a animação só em CSS (`brand.css`), a cena e os símbolos em WebP (121 KB os dois) e o ícone `icon.svg`. Nenhuma dependência nova. Testes: `plays once, with the form ready behind it`, `ends on its own`, `gives way to the first key or click` e `does not play for who asks the system for less motion`.
+- `apps/desktop/src/brand/`: `BrandScene` e `useOpening` (`BrandScene.tsx`), a animação só em CSS (`brand.css`), a cena e os símbolos em WebP (121 KB os dois) e o ícone `icon.svg`. Nenhuma dependência nova. Testes: `plays once, with the form ready behind it`, `ends on its own`, `gives way to the first key or click`, `keeps the cursor in the password field on a click over the picture` e `does not play for who asks the system for less motion`.
 - `buildSite` (`src/site/build.ts`) grava `icone.svg` no site exportado. `check_site` (`src-tauri/src/site.rs`) só aceita esse arquivo com o texto exato do ícone do app, porque um SVG pode levar código. Testes: `the_only_picture_a_site_takes_is_the_apps_icon` e `puts the content policy on every page and no script anywhere`.
 
 ### Mudado

@@ -1075,3 +1075,18 @@ fn a_manuscript_version_is_kept_compared_and_saved_in_the_shape_the_window_reads
     .unwrap();
     assert_eq!(err["code"], "version_empty");
 }
+
+#[test]
+fn the_choice_about_new_versions_is_kept_and_a_damaged_file_is_a_no() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("vault");
+    let b = backend(&dir);
+    assert!(b.updates_auto(), "yes until the person says no");
+    b.set_updates_auto(false).unwrap();
+    assert!(!backend(&dir).updates_auto());
+    b.set_updates_auto(true).unwrap();
+    assert!(b.updates_auto());
+    assert!(!dir.join("atualizacao.json.novo").exists());
+    std::fs::write(dir.join("atualizacao.json"), b"{nope").unwrap();
+    assert!(!b.updates_auto());
+}

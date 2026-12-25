@@ -11,6 +11,11 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.11.0: instaladores, y actualizaciones para quien instala
+
+- **Quark Notes tiene instaladores.** Windows, Mac (chip Apple e Intel) y Linux tienen cada uno su archivo, montado y abierto en una máquina de ese sistema antes de entregarse. Como la app aún no tiene los certificados de pago de Microsoft y Apple, el sistema avisa, la primera vez, de que no conoce al fabricante.
+- **Quien la instaló recibe las versiones nuevas.** Cuando sale una, aparece una tarjeta en la esquina de la pantalla. Haces clic para descargar y otra vez para reiniciar; tus notas quedan como están. Es como una caja de medicamento precintada: la app solo abre el paquete si el precinto es el de Quark Notes y el lote es el anunciado. En "Seguridad" ves la versión en uso, buscas al momento o desactivas el aviso.
+
 ### v0.10.35: una marca y una apertura
 
 - **Quark Notes tiene una marca y una apertura.** Al abrir la app, un agujero negro se enciende, aparece un libro de magia y de él salen seis símbolos: medicina, inteligencia artificial, ciencia, física, matemáticas y redes neuronales. Después viene el nombre y, por último, la pantalla de la contraseña, con la imagen al lado. Es como el telón de un teatro con el escenario ya montado: el campo de la contraseña está listo desde el principio, y la primera tecla o clic termina la apertura. Se ve una vez cada vez que se abre la app, no cuando la bóveda se cierra sola, y no se ve si tu sistema pide menos movimiento.

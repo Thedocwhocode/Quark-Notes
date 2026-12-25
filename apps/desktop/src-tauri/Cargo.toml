@@ -36,6 +36,10 @@ tauri-plugin-global-shortcut = "=2.4.1"
 # entrega 4). Licença "Apache-2.0 OR MIT". Só o Rust escreve; a janela não
 # lê nem escreve a área de transferência por ele.
 tauri-plugin-clipboard-manager = "=2.5.0"
+# Versões novas do app (v0.11.0): procura, baixa, confere a assinatura e
+# troca o programa instalado. Licença "Apache-2.0 OR MIT". Chamado só do
+# Rust: a janela não ganha permissão de atualizar nada por conta própria.
+tauri-plugin-updater = "=2.14.1"
 qn-core.workspace = true
 qn-semantic = { path = "../../../crates/qn-semantic", features = ["modelo", "baixar"] }
 qn-voice = { path = "../../../crates/qn-voice", features = ["whisper", "baixar", "arquivos", "falantes"] }

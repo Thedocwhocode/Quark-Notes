@@ -653,6 +653,8 @@ async fn deleting_a_vault_that_never_synced_stays_on_this_computer() {
     // The app's language sits beside the vault, and goes with it.
     std::fs::write(a.b.dir().join("idioma.json"), "\"pt-BR\"").unwrap();
     std::fs::write(a.b.dir().join("idioma.json.novo"), "\"en\"").unwrap();
+    // So does the choice about new versions.
+    a.b.set_updates_auto(false).unwrap();
     let downloads = tempfile::tempdir().unwrap();
     let report =
         a.b.delete_account("pão de queijo às três da tarde", Some(downloads.path()))
@@ -661,6 +663,14 @@ async fn deleting_a_vault_that_never_synced_stays_on_this_computer() {
     assert_eq!(report.on_server, OnServer::NoSync);
     assert!(
         report.erased.removed.iter().any(|f| f == "idioma.json"),
+        "{report:?}"
+    );
+    assert!(
+        report
+            .erased
+            .removed
+            .iter()
+            .any(|f| f == "atualizacao.json"),
         "{report:?}"
     );
     assert!(report.erased.left.is_empty(), "{report:?}");

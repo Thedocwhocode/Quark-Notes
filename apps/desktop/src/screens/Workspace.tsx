@@ -56,6 +56,7 @@ import { InboxDialog } from "../components/InboxDialog";
 import { TrustDialog } from "../components/TrustDialog";
 import { ChangePasswordDialog } from "../components/ChangePasswordDialog";
 import { SecurityDialog } from "../components/SecurityDialog";
+import { UpdateCard, useUpdates } from "../components/Updates";
 import { useIdleLock } from "../lib/idle";
 import {
   guardedFolderIds,
@@ -233,6 +234,7 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
   // A stop asked from the notice and not answered yet: a second click waits.
   const [meetingStopping, setMeetingStopping] = useState(false);
   // The meeting being recorded, for the notice that stays on screen.
+  const updates = useUpdates(api);
   const meeting = useMeetingNow(api);
   const [askOpen, setAskOpen] = useState(false);
   // Bumped each time the assistant's window closes: a model may have been
@@ -1530,7 +1532,8 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
           showMade(id, folder, (opened) => doneNotice(t, kept, opened));
         }}
       />
-      <SecurityDialog open={securityOpen} onClose={() => setSecurityOpen(false)} onDeleted={onDeleted} />
+      <UpdateCard updates={updates} />
+      <SecurityDialog updates={updates} open={securityOpen} onClose={() => setSecurityOpen(false)} onDeleted={onDeleted} />
       <ChangePasswordDialog
         open={passwordOpen}
         onClose={() => setPasswordOpen(false)}

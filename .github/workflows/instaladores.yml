@@ -1,0 +1,211 @@
+name: instaladores
+
+# Monta os instaladores de Windows, macOS e Linux.
+#
+# - Num PR que mexe no empacotamento: só monta, sem chave e sem publicar. Os
+#   instaladores ficam 7 dias na página da execução, para testar.
+# - À mão, na main (Actions > instaladores > Run workflow): monta, assina,
+#   confere tudo (scripts/publicar.py) e deixa um RASCUNHO na página de
+#   versões. Ninguém o vê nem recebe a atualização até o dono clicar em
+#   "Publish release", que também cria a etiqueta da versão.
+#
+# A chave de assinatura fica nos segredos do repositório
+# (TAURI_SIGNING_PRIVATE_KEY e a senha); docs/PUBLICAR-VERSAO.md explica.
+# Os trabalhos que compilam só leem o repositório; só o último, que não
+# compila nada, pode escrever na página de versões.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/instaladores.yml
+      - apps/desktop/src-tauri/tauri*.conf.json
+      - apps/desktop/src-tauri/Cargo.toml
+      - apps/desktop/src-tauri/Entitlements.plist
+      - apps/desktop/src-tauri/Info.plist
+      - apps/desktop/src-tauri/icons/**
+      - apps/desktop/src-tauri/src/updates.rs
+      - scripts/publicar.py
+      - scripts/stage-*.sh
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: instaladores-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
+
+jobs:
+  montar:
+    name: montar (${{ matrix.nome }})
+    runs-on: ${{ matrix.maquina }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # No Windows, sem o llama-server: ele ainda não roda lá
+          # (crates/qn-ask/src/sidecar.rs).
+          - { nome: windows-x64, maquina: windows-latest, pacotes: nsis, completo: "" }
+          - { nome: macos-aarch64, maquina: macos-latest, pacotes: "app,dmg", completo: sim }
+          - { nome: macos-x64, maquina: macos-15-intel, pacotes: "app,dmg", completo: sim }
+          # A mais antiga que o WebKitGTK 4.1 aceita: o programa feito aqui
+          # abre nela e nas mais novas; o contrário não vale.
+          - { nome: linux-x64, maquina: ubuntu-22.04, pacotes: "appimage,deb", completo: sim }
+    env:
+      MACOSX_DEPLOYMENT_TARGET: ${{ startsWith(matrix.nome, 'macos') && '11.0' || '' }}
+    steps:
+      - name: Só a main vira versão
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Rode este workflow na main."
+          exit 1
+      - uses: actions/checkout@v7
+      - name: Bibliotecas do sistema (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update || echo "::warning::apt-get update failed for a source; installing with the lists it fetched"
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev libasound2-dev patchelf xdg-utils ninja-build
+      - name: Ninja (macOS)
+        if: runner.os == 'macOS'
+        run: command -v ninja || brew install ninja
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: instaladores-${{ matrix.nome }}
+          workspaces: |
+            engine
+            .
+      - name: wasm-bindgen CLI (a mesma versão do crate)
+        run: |
+          want=$(grep -E '^wasm-bindgen *=' crates/qn-canvas/Cargo.toml | sed -E 's/.*"=?([0-9.]+)".*/\1/')
+          if [ "$(wasm-bindgen --version 2>/dev/null | awk '{print $2}')" != "$want" ]; then
+            cargo install wasm-bindgen-cli --version "$want" --locked
+          fi
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Motor, quadro e servidor do modelo
+        run: |
+          ./scripts/stage-engine.sh release
+          ./scripts/build-canvas.sh release
+          if [ -n "${{ matrix.completo }}" ]; then ./scripts/stage-llama.sh; fi
+      - name: Montar
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name == 'workflow_dispatch' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.event_name == 'workflow_dispatch' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        working-directory: apps/desktop
+        run: |
+          args=(--ci --bundles "${{ matrix.pacotes }}")
+          [ -n "${{ matrix.completo }}" ] && args+=(--config src-tauri/tauri.completo.conf.json)
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] || { echo "::error::Falta o segredo TAURI_SIGNING_PRIVATE_KEY (docs/PUBLICAR-VERSAO.md)."; exit 1; }
+            args+=(--config src-tauri/tauri.assinado.conf.json)
+          else
+            unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+          fi
+          pnpm exec tauri build "${args[@]}" -- --locked
+      - name: Juntar os arquivos
+        run: |
+          mkdir -p saida
+          versao=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          b=target/release/bundle
+          for f in "$b"/nsis/*-setup.exe* "$b"/dmg/*.dmg "$b"/appimage/*.AppImage* "$b"/deb/*.deb*; do
+            if [ -f "$f" ]; then cp "$f" saida/; fi
+          done
+          # O pacote de atualização do Mac sai sem versão nem processador no nome.
+          arq="${{ matrix.nome == 'macos-aarch64' && 'aarch64' || 'x64' }}"
+          for f in "$b"/macos/*.app.tar.gz "$b"/macos/*.app.tar.gz.sig; do
+            if [ -f "$f" ]; then
+              case "$f" in *.sig) s=.sig ;; *) s="" ;; esac
+              cp "$f" "saida/Quark Notes_${versao}_${arq}.app.tar.gz$s"
+            fi
+          done
+          ls -la saida
+          [ -n "$(ls -A saida)" ]
+      - name: O programa instalado abre e o motor responde (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y ./saida/*.deb xvfb dbus-x11
+          test -x /usr/bin/qd-engine && test -x /usr/bin/llama-server
+          /usr/bin/llama-server --version 2>&1 | head -2
+          export QUARK_NOTES_DIR="$RUNNER_TEMP/cofre"
+          code=0
+          timeout 25 xvfb-run -a dbus-run-session -- quark-notes > saida-app.txt 2>&1 || code=$?
+          cat saida-app.txt
+          # 124: ainda estava aberto quando o tempo acabou, que é o certo.
+          [ "$code" = 124 ]
+      - name: O programa instalado abre (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem saida\*-setup.exe | Select-Object -First 1
+          $p = Start-Process $setup.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "o instalador saiu com $($p.ExitCode)" }
+          $dir = Join-Path $env:LOCALAPPDATA 'Quark Notes'
+          Get-ChildItem $dir
+          if (-not (Test-Path (Join-Path $dir 'qd-engine.exe'))) { throw 'falta o motor' }
+          $env:QUARK_NOTES_DIR = Join-Path $env:RUNNER_TEMP 'cofre'
+          $app = Start-Process (Join-Path $dir 'quark-notes.exe') -PassThru
+          Start-Sleep 20
+          if ($app.HasExited) { throw "o app fechou sozinho com $($app.ExitCode)" }
+          Stop-Process -Id $app.Id
+      - name: O programa abre (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          app="target/release/bundle/macos/Quark Notes.app"
+          codesign --verify --deep --strict "$app"
+          "$app/Contents/MacOS/llama-server" --version 2>&1 | head -2
+          QUARK_NOTES_DIR="$RUNNER_TEMP/cofre" "$app/Contents/MacOS/quark-notes" > saida-app.txt 2>&1 &
+          pid=$!
+          sleep 20
+          cat saida-app.txt
+          kill -0 "$pid"
+          kill "$pid"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: instalador-${{ matrix.nome }}
+          path: saida/*
+          if-no-files-found: error
+          retention-days: 7
+
+  rascunho:
+    name: rascunho da versão
+    if: github.event_name == 'workflow_dispatch'
+    needs: montar
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          path: saida
+          pattern: instalador-*
+          merge-multiple: true
+      - name: Conferir e escrever o latest.json
+        run: |
+          python3 scripts/publicar.py arrumar saida
+          python3 scripts/publicar.py conferir saida
+      - name: Rascunho na página de versões
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="v$(python3 scripts/publicar.py versao)"
+          if gh release view "$v" >/dev/null 2>&1; then
+            echo "::error::A versão $v já existe. Suba o número em Cargo.toml e no CHANGELOG."
+            exit 1
+          fi
+          gh release create "$v" --draft --target "$GITHUB_SHA" --title "Quark Notes $v" \
+            --notes-file docs/NOTAS-DA-VERSAO.md saida/*

@@ -1,12 +1,13 @@
 // Thin typed wrapper over the Tauri commands. Every call crosses into Rust,
 // where the vault, the database and the engine live; the web view never
 // holds keys.
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { isAppMessage, messageText } from "../i18n";
 import { vaultLocks } from "./session";
 import type {
   AccessCheck,
+  UpdateView,
   AccountDeleteReport,
   ExportedAll,
   AccessLine,
@@ -168,6 +169,19 @@ export const api = {
   /** The person did something in the window: Rust starts its count of
    * the time unused again (see `idle.ts`). */
   vaultTouch: () => invoke<void>("vault_touch"),
+  /** This version of the app and where a newer one stands. */
+  updateView: () => invoke<UpdateView>("update_view"),
+  /** Looks for a newer version: now when the person `asked`, else only if allowed and due. */
+  updateLook: (asked: boolean) => invoke<UpdateView>("update_look", { asked }),
+  updateSetAuto: (auto: boolean) => invoke<void>("update_set_auto", { auto }),
+  /** Downloads the version found and checks its signature; `onProgress` gets the percentage. */
+  updateDownload: (onProgress: (percent: number) => void) => {
+    const progress = new Channel<number>();
+    progress.onmessage = onProgress;
+    return invoke<void>("update_download", { progress });
+  },
+  /** Installs the downloaded version, closes the vault and opens the app again. */
+  updateInstall: () => invoke<void>("update_install"),
   /** This device's wait in minutes before the vault closes by itself; 0 is never. */
   vaultIdleMinutes: () => invoke<number>("vault_idle_minutes"),
   vaultSetIdleMinutes: (minutes: number) =>

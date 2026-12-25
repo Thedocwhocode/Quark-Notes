@@ -1,0 +1,17 @@
+{
+  "title": "Versão do app",
+  "current": "Você usa a versão {{version}}.",
+  "current_source": "Você usa a versão {{version}}, aberta a partir do código-fonte. Ela não se atualiza sozinha.",
+  "auto": "Avisar quando houver versão nova",
+  "auto_hint": "Ao abrir o cofre, no máximo a cada 12 horas, o app pergunta ao GitHub qual é a versão mais nova. Nada seu vai no pedido, mas o GitHub vê o endereço de internet de quem pergunta. Baixar e instalar só acontecem quando você clica.",
+  "look": "Procurar agora",
+  "newest": "Você já tem a versão mais nova.",
+  "found": "A versão {{version}} está disponível",
+  "download_hint": "Você usa a {{current}}. O app confere a assinatura do arquivo antes de instalar.",
+  "download": "Baixar",
+  "downloading": "Baixando a versão nova",
+  "downloaded": "A versão {{version}} está pronta para instalar",
+  "restart_hint": "O cofre se fecha e o app abre de novo, já atualizado a partir da {{current}}. Suas notas ficam como estão.",
+  "restart": "Reiniciar e atualizar",
+  "not_now": "Agora não"
+}

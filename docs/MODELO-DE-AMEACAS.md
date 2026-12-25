@@ -42,6 +42,7 @@ adivinhar a senha contra o Argon2id.
 | **Ex-membro, depois de removido** | O que já tinha recebido até a remoção | Edições feitas depois da remoção: a nota troca de chave, o envelope novo não leva o nome dele (`crates/qn-crypto/src/epoch.rs`), e cada editor só envia edições depois de ler a troca. O limite que resta é o do achado 12 |
 | **Provedor de IA na nuvem, só se você ligar** | Tudo o que a tarefa pedida envia: a pergunta e até seis trechos das notas, a nota inteira para traduzir ou desenhar, o texto das primeiras páginas de um PDF (`crates/qn-ask/src/cloud.rs`) | Notas que nenhuma tarefa enviou. Com a nuvem desligada, nenhuma tarefa de IA envia conteúdo para fora: o modelo local roda num processo próprio, ligado ao app só por um socket privado |
 | **Crossref, OpenAlex, GROBID e Hugging Face** | Crossref e OpenAlex: o DOI que você pediu para buscar, a cada clique. GROBID: as duas primeiras páginas do PDF, só no servidor que você configurou e confirmou pelo nome. Hugging Face: qual modelo foi baixado e de qual endereço | Qualquer outro conteúdo |
+| **GitHub (página de versões)** | Desde a v0.11.0, o app instalado pede um arquivo público, igual para todos, ao abrir o cofre, no máximo a cada 12 horas, para saber se há versão nova. O pedido não leva nome, nota nem a versão em uso, mas o GitHub vê o endereço de internet e a hora. Dá para desligar em "Segurança" |
 
 ## O que já está bem resolvido
 
@@ -86,6 +87,14 @@ Estes pontos foram conferidos no código e não pedem mudança:
 - **Nada em arquivo temporário:** voz, busca semântica e motor do Quarkdown trabalham
   só em memória; o modelo local recebe o texto por um socket numa pasta `0700`, que é
   apagada ao fechar (`crates/qn-ask/src/sidecar.rs`).
+- **Atualização assinada:** o app só instala um arquivo assinado com a chave do projeto e
+  cuja assinatura diz a mesma versão anunciada (`requireSignedVersion`), então quem
+  tomasse a página de versões não conseguiria entregar um programa próprio nem uma versão
+  antiga como se fosse nova. Baixar e instalar pedem um clique, o cofre se fecha antes de o
+  app reabrir e nada disso acontece durante uma gravação (`src-tauri/src/updates.rs`). O que
+  sobra: quem tiver a chave privada **e** a página de versões entrega o que quiser. A chave
+  fica nos segredos do GitHub Actions, lida só pelo trabalho que o dono dispara na `main`
+  ([como publicar](PUBLICAR-VERSAO.md)).
 - **Janela sem rede:** a política de segurança da janela só permite falar com o
   próprio app, e o front-end não grava nada em `localStorage` nem em `IndexedDB`.
 

@@ -1,0 +1,17 @@
+{
+  "title": "应用版本",
+  "current": "你正在使用版本 {{version}}。",
+  "current_source": "你正在使用从源代码运行的版本 {{version}}，它不会自行更新。",
+  "auto": "有新版本时提醒我",
+  "auto_hint": "打开保险库时，应用最多每 12 小时向 GitHub 询问一次最新版本。请求中不含你的任何内容，但 GitHub 能看到发出请求的网络地址。只有在你点击后才会下载和安装。",
+  "look": "立即检查",
+  "newest": "你已经在使用最新版本。",
+  "found": "版本 {{version}} 可用",
+  "download_hint": "你正在使用 {{current}}。安装前，应用会检查文件的签名。",
+  "download": "下载",
+  "downloading": "正在下载新版本",
+  "downloaded": "版本 {{version}} 可以安装了",
+  "restart_hint": "保险库会关闭，应用会重新打开，并从 {{current}} 更新。你的笔记保持不变。",
+  "restart": "重启并更新",
+  "not_now": "暂不"
+}

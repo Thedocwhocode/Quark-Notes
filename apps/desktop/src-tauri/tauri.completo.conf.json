@@ -1,6 +1,9 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "bundle": {
-    "externalBin": ["binaries/qd-engine", "binaries/llama-server"]
+    "externalBin": ["binaries/qd-engine", "binaries/llama-server"],
+    "resources": {
+      "binaries/llama.cpp-LICENSE.txt": "licencas/llama.cpp/LICENSE.txt"
+    }
   }
 }
