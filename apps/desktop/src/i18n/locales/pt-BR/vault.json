@@ -32,6 +32,7 @@
   "linking": "Buscando o cofre…",
   "link": "Vincular este aparelho",
   "closed_idle": "O cofre se fechou sozinho depois de um tempo sem uso. Digite a senha para continuar.",
+  "closed_update": "A atualização não terminou: o sistema não abriu o instalador. O app continua na versão atual e suas notas estão como estavam. Digite a senha para continuar.",
   "deleted_title": "Conta apagada",
   "deleted_subtitle": "Veja o que foi apagado e guarde o comprovante.",
   "deleted_server": "O servidor de sincronização apagou a conta. Notas: {{notes}}. Aparelhos: {{devices}}. Convites: {{invites}}.",

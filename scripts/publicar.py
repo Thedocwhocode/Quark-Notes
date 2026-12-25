@@ -14,6 +14,7 @@ lá, com o lacre do laboratório e com o lote escrito na nota.
 Uso:
   scripts/publicar.py versao                  imprime a versão do app
   scripts/publicar.py arrumar PASTA           tira os espaços dos nomes
+  scripts/publicar.py assinaveis PASTA        lista os arquivos que levam assinatura
   scripts/publicar.py conferir PASTA          confere e escreve latest.json e SHA256SUMS
 """
 
@@ -128,12 +129,19 @@ def main(args: list[str]) -> int:
     if args == ["versao"]:
         print(versao())
         return 0
-    if len(args) != 2 or args[0] not in ("arrumar", "conferir"):
+    if len(args) != 2 or args[0] not in ("arrumar", "assinaveis", "conferir"):
         print(__doc__, file=sys.stderr)
         return 2
     pasta = Path(args[1])
     if args[0] == "arrumar":
         arrumar(pasta)
+        return 0
+    if args[0] == "assinaveis":
+        try:
+            print(*(um_so(pasta, fim) for fim in PLATAFORMAS), sep="\n")
+        except Recusa as e:
+            print(f"Não dá para assinar: {e}", file=sys.stderr)
+            return 1
         return 0
     agora = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:

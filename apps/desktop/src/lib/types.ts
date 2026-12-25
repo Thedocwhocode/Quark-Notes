@@ -2242,6 +2242,8 @@ export interface UpdateView {
   auto: boolean;
   /** The newer version found, if any. */
   found: string | null;
+  /** That version is on its way. */
+  downloading: boolean;
   /** That version is here and its signature was checked. */
   downloaded: boolean;
 }

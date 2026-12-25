@@ -12,6 +12,8 @@
   "downloading": "Descargando la versión nueva",
   "downloaded": "La versión {{version}} está lista para instalar",
   "restart_hint": "La bóveda se cierra y la app se abre de nuevo, actualizada desde la {{current}}. Tus notas quedan como están.",
+  "installing": "Instalando la versión nueva",
+  "installing_hint": "La bóveda se cierra y la app se abre de nuevo sola. Si el sistema pide la contraseña de administrador, es para instalar el archivo ya comprobado.",
   "restart": "Reiniciar y actualizar",
   "not_now": "Ahora no"
 }

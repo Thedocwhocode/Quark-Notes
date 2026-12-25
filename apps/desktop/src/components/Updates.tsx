@@ -4,9 +4,10 @@
 // the same two clicks: download, then restart. Rust does the work and
 // checks the signature (`src-tauri/src/updates.rs`); here are only the words.
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Button, Progress, Switch } from "../ui";
+import { Alert, Button, Dialog, Progress, Switch } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText, type Api } from "../lib/api";
+import { vaultLocks } from "../lib/session";
 import { useT } from "../i18n";
 import type { UpdateView } from "../lib/types";
 
@@ -22,10 +23,15 @@ export interface Updates {
   install: () => void;
 }
 
+/** How often the window asks about a download that began before it was here
+ * (the vault was locked and opened again meanwhile). */
+const ASK_EVERY_MS = 2_000;
+
 /** Where the new versions stand. On opening it lets Rust look by itself, which
  * happens only if the person allows it and it is time; a look that fails then
- * says nothing, because nobody asked for it. */
-export function useUpdates(api: Api): Updates {
+ * says nothing, because nobody asked for it. `onClosed` runs when the update
+ * failed after closing the vault (Windows refused to open the installer). */
+export function useUpdates(api: Api, onClosed: () => void): Updates {
   const [view, setView] = useState<UpdateView | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
   const [installing, setInstalling] = useState(false);
@@ -39,6 +45,12 @@ export function useUpdates(api: Api): Updates {
       alive = false;
     };
   }, [api]);
+  const underWay = progress === null && !!view?.downloading;
+  useEffect(() => {
+    if (!underWay) return;
+    const timer = setInterval(() => api.updateView().then(setView, () => undefined), ASK_EVERY_MS);
+    return () => clearInterval(timer);
+  }, [api, underWay]);
   const download = useCallback(() => {
     setError(null);
     setProgress(0);
@@ -52,11 +64,15 @@ export function useUpdates(api: Api): Updates {
     setError(null);
     setInstalling(true);
     // On success the app closes and opens again: only a refusal comes back.
-    api.updateInstall().catch((e) => {
+    api.updateInstall().catch(async (e) => {
       setError(errorText(e));
       setInstalling(false);
+      const status = await api.vaultStatus().catch(() => "unlocked");
+      if (status === "unlocked") return;
+      vaultLocks.mark();
+      onClosed();
     });
-  }, [api]);
+  }, [api, onClosed]);
   return { view, setView, progress, installing, error, download, install };
 }
 
@@ -74,8 +90,8 @@ function UpdateSteps({ updates }: { updates: Updates }) {
         {view.downloaded ? t("updates:restart_hint", { current: view.current }) : t("updates:download_hint", { current: view.current })}
       </p>
       {error && <Alert severity="error">{error}</Alert>}
-      {progress !== null ? (
-        <Progress kind="linear" value={progress / 100} aria-label={t("updates:downloading")} />
+      {progress !== null || view.downloading ? (
+        <Progress kind="linear" value={progress === null ? undefined : progress / 100} aria-label={t("updates:downloading")} />
       ) : (
         <div>
           <Button variant="filled" disabled={installing} onClick={view.downloaded ? install : download}>
@@ -88,16 +104,27 @@ function UpdateSteps({ updates }: { updates: Updates }) {
 }
 
 /** The card in the corner, there while a new version waits; "Agora não"
- * puts it away until the vault opens again. */
+ * puts it away until the vault opens again. While the new version is being
+ * installed a dialog covers the window, so nothing is typed that the
+ * restart would lose. */
 export function UpdateCard({ updates }: { updates: Updates }) {
   const { t } = useT();
   const [away, setAway] = useState(false);
-  if (away || !updates.view?.found) return null;
   return (
-    <section className="qn-paper qn-outline qn-update-card" aria-label={t("updates:title")}>
-      <UpdateSteps updates={updates} />
-      <Button onClick={() => setAway(true)}>{t("updates:not_now")}</Button>
-    </section>
+    <>
+      {!away && updates.view?.found && (
+        <section className="qn-paper qn-outline qn-update-card" aria-label={t("updates:title")}>
+          <UpdateSteps updates={updates} />
+          <Button onClick={() => setAway(true)}>{t("updates:not_now")}</Button>
+        </section>
+      )}
+      <Dialog open={updates.installing} size="xs" title={t("updates:installing")}>
+        <p className="qn-text" style={{ margin: 0 }}>
+          {t("updates:installing_hint")}
+        </p>
+        <Progress kind="linear" aria-label={t("updates:installing")} />
+      </Dialog>
+    </>
   );
 }
 

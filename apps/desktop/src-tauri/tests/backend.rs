@@ -1090,3 +1090,23 @@ fn the_choice_about_new_versions_is_kept_and_a_damaged_file_is_a_no() {
     std::fs::write(dir.join("atualizacao.json"), b"{nope").unwrap();
     assert!(!b.updates_auto());
 }
+
+#[test]
+fn opening_the_app_again_does_not_look_for_a_new_version_again() {
+    const HOUR: i64 = 60 * 60 * 1000;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("vault");
+    let t0 = 1_800_000_000_000;
+    assert!(backend(&dir).updates_take_turn(t0).unwrap());
+    let again = backend(&dir);
+    assert!(!again.updates_take_turn(t0 + 11 * HOUR).unwrap());
+    // The person's choice does not start the count again, nor the reverse.
+    again.set_updates_auto(true).unwrap();
+    assert!(!again.updates_take_turn(t0 + 11 * HOUR).unwrap());
+    assert!(again.updates_take_turn(t0 + 12 * HOUR).unwrap());
+    again.set_updates_auto(false).unwrap();
+    assert!(!again.updates_take_turn(t0 + 48 * HOUR).unwrap());
+    // A file written before the time was kept there still holds the choice.
+    std::fs::write(dir.join("atualizacao.json"), br#"{"auto":true}"#).unwrap();
+    assert!(again.updates_take_turn(t0 + 48 * HOUR).unwrap());
+}

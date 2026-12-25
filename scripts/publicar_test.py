@@ -5,6 +5,8 @@
 """
 
 import base64
+import contextlib
+import io
 import sys
 import tempfile
 import unittest
@@ -55,6 +57,16 @@ class Publicar(unittest.TestCase):
         with self.assertRaises(P.Recusa) as e:
             self.montar(**k)
         self.assertIn(trecho, str(e.exception))
+
+    def test_what_is_signed_is_what_the_app_downloads(self):
+        saida = io.StringIO()
+        with contextlib.redirect_stdout(saida):
+            self.assertEqual(P.main(["assinaveis", str(self.pasta)]), 0)
+        nomes = {Path(linha).name for linha in saida.getvalue().splitlines()}
+        self.assertEqual(nomes, {f"Quark-Notes_1.2.3{fim}" for fim in P.PLATAFORMAS})
+        (self.pasta / "Quark-Notes_1.2.3_amd64.deb").unlink()
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(P.main(["assinaveis", str(self.pasta)]), 1)
 
     def test_every_platform_gets_its_file_and_seal(self):
         latest = self.montar()

@@ -14,7 +14,7 @@ Back to the [README](README.en.md).
 ### v0.11.0: installers, and updates for whoever installs
 
 - **Quark Notes has installers.** Windows, Mac (Apple and Intel chips) and Linux each get their own file, built and opened on a machine of that system before it is handed out. Since the app does not yet have the paid certificates from Microsoft and Apple, the system warns, the first time, that it does not know the maker.
-- **Whoever installed it gets the new versions.** When one comes out, a card appears in the corner of the screen. You click to download and click again to restart; your notes stay as they are. It is like a sealed medicine box: the app opens the package only if the seal is the Quark Notes one and the batch is the one announced. In "Security" you see the version in use, check at once, or turn the notice off.
+- **Whoever installed it gets the new versions.** When one comes out, a card appears in the corner of the screen. You click to download and click again to restart; your notes stay as they are. It is like a sealed medicine box: the app opens the package only if the seal is the Quark Notes one and the batch is the one announced. In "Security" you see the version in use, check at once, or turn the notice off. The app asks at most every 12 hours, even if you open it ten times a day, and never restarts in the middle of a recording.
 
 ### v0.10.35: a brand and an opening
 

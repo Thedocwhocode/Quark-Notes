@@ -19,8 +19,9 @@
 //! courier may carry it, but the nurse opens it only if the seal is the
 //! laboratory's and the batch on the seal is the batch on the label.
 
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use tauri::utils::platform::bundle_type;
 use tauri::{AppHandle, Manager};
@@ -28,20 +29,31 @@ use tauri_plugin_updater::{Error, Update, UpdaterExt};
 
 use crate::backend::{Backend, CmdResult};
 use crate::msg::Msg;
+use crate::voice::VoiceState;
 
-/// How long between two looks the app makes by itself.
-pub const LOOK_EVERY: Duration = Duration::from_secs(12 * 60 * 60);
+/// How long between two looks the app makes by itself, in milliseconds.
+const LOOK_EVERY_MS: i64 = 12 * 60 * 60 * 1000;
 
 /// Longest wait for the answer about the newest version.
 const LOOK_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// Longest silence in the middle of a download before it counts as lost.
+const SILENCE: Duration = Duration::from_secs(60);
+
 pub(crate) const FILE: &str = "atualizacao.json";
 pub(crate) const SIDE: &str = "atualizacao.json.novo";
 
-/// The person's choice, in a small file beside the vault, like the language.
-#[derive(serde::Serialize, serde::Deserialize)]
+/// Held while [`FILE`] is read and written back.
+static SAVING: Mutex<()> = Mutex::new(());
+
+/// The person's choice and the time of the last look, in a small file
+/// beside the vault, like the language. The time outlives the app: opening
+/// it ten times a day still asks GitHub twice at most.
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct Saved {
     auto: bool,
+    #[serde(default)]
+    looked: Option<i64>,
 }
 
 /// What the window shows about versions.
@@ -54,6 +66,8 @@ pub struct UpdateView {
     pub ready: bool,
     /// The app looks for a new version by itself.
     pub auto: bool,
+    /// The version found is on its way.
+    pub downloading: bool,
     /// The newer version found, if any.
     pub found: Option<String>,
     /// That version is downloaded and its signature was checked.
@@ -65,24 +79,31 @@ pub struct UpdateView {
 struct Desk {
     found: Option<Update>,
     file: Option<Arc<Vec<u8>>>,
-    looked: Option<Instant>,
+    downloading: bool,
 }
 
 /// Where the updates stand in this run of the app.
 #[derive(Default)]
-pub struct Updates(Mutex<Desk>);
+pub struct Updates {
+    desk: Mutex<Desk>,
+    /// The new version is already in this one's place and only the restart
+    /// is missing. Held while installing, so two clicks install once.
+    placed: Mutex<bool>,
+}
 
 impl Updates {
     /// The desk, behind its lock. A panic elsewhere never poisons it for good.
     fn desk(&self) -> MutexGuard<'_, Desk> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.desk.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 /// Whether a look the app makes by itself is due: allowed by the person and
-/// none made in the last [`LOOK_EVERY`].
-fn due(auto: bool, looked: Option<Instant>, now: Instant) -> bool {
-    auto && looked.is_none_or(|then| now.saturating_duration_since(then) >= LOOK_EVERY)
+/// none made in the last [`LOOK_EVERY_MS`]. A last look in the future, from
+/// a clock since corrected, does not count.
+fn due(saved: Saved, now: i64) -> bool {
+    let recent = |then: i64| (0..LOOK_EVERY_MS).contains(&now.saturating_sub(then));
+    saved.auto && !saved.looked.is_some_and(recent)
 }
 
 /// Why the updater failed, in words the window has in every language.
@@ -103,20 +124,29 @@ fn problem(e: &Error) -> Msg {
 }
 
 impl Backend {
-    /// Whether the app may look for a new version by itself. Yes until the
-    /// person says no; a file that cannot be read counts as a no, so a
-    /// refusal is never undone by a damaged file.
-    pub fn updates_auto(&self) -> bool {
-        match std::fs::read(self.dir().join(FILE)) {
-            Ok(bytes) => serde_json::from_slice::<Saved>(&bytes).is_ok_and(|s| s.auto),
-            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
-        }
+    /// What is kept about new versions. Looking is allowed until the person
+    /// says no; a file that cannot be read counts as a no, so a refusal is
+    /// never undone by a damaged file.
+    fn updates_saved(&self) -> Saved {
+        let (auto, looked) = match std::fs::read(self.dir().join(FILE)) {
+            Ok(bytes) => {
+                return serde_json::from_slice(&bytes).unwrap_or(Saved {
+                    auto: false,
+                    looked: None,
+                });
+            }
+            Err(e) => (e.kind() == std::io::ErrorKind::NotFound, None),
+        };
+        Saved { auto, looked }
     }
 
-    /// Keeps that choice. The new bytes take the old file's place in one
+    /// Changes what is kept. The new bytes take the old file's place in one
     /// rename, so a write cut short changes nothing.
-    pub fn set_updates_auto(&self, auto: bool) -> CmdResult<()> {
-        let bytes = serde_json::to_vec(&Saved { auto }).map_err(Msg::internal)?;
+    fn save_updates(&self, change: impl FnOnce(&mut Saved)) -> CmdResult<()> {
+        let _one = SAVING.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut saved = self.updates_saved();
+        change(&mut saved);
+        let bytes = serde_json::to_vec(&saved).map_err(Msg::internal)?;
         let side = self.dir().join(SIDE);
         std::fs::create_dir_all(self.dir())
             .and_then(|()| std::fs::write(&side, bytes))
@@ -127,22 +157,57 @@ impl Backend {
             })
     }
 
-    /// Whether a meeting or a dictation is being recorded, or is starting or
-    /// ending right now: installing would cut it.
-    fn recording(&self) -> bool {
+    /// Whether the app may look for a new version by itself.
+    pub fn updates_auto(&self) -> bool {
+        self.updates_saved().auto
+    }
+
+    /// Keeps that choice.
+    pub fn set_updates_auto(&self, auto: bool) -> CmdResult<()> {
+        self.save_updates(|s| s.auto = auto)
+    }
+
+    /// Counts a look the app makes by itself at `now`, when one is due.
+    /// False when it is not: the app then asks nothing.
+    pub fn updates_take_turn(&self, now: i64) -> CmdResult<bool> {
+        let is_due = due(self.updates_saved(), now);
+        if is_due {
+            self.save_updates(|s| s.looked = Some(now))?;
+        }
+        Ok(is_due)
+    }
+
+    /// The voice, held still, or a refusal while a meeting or a dictation is
+    /// being recorded, is starting or is ending: a restart would cut it.
+    fn silent_voice(&self) -> CmdResult<MutexGuard<'_, VoiceState>> {
+        let busy = || Msg::new("update_while_recording");
         let voice = match self.voice.try_lock() {
             Ok(v) => v,
             Err(TryLockError::Poisoned(p)) => p.into_inner(),
-            Err(TryLockError::WouldBlock) => return true,
+            Err(TryLockError::WouldBlock) => return Err(busy()),
         };
-        voice.meeting.is_some() || voice.dictation.is_some()
+        if voice.meeting.is_some() || voice.dictation.is_some() {
+            return Err(busy());
+        }
+        Ok(voice)
     }
 
-    /// Refuses the change of version while something is being recorded.
-    pub fn may_restart(&self) -> CmdResult<()> {
-        if self.recording() {
-            return Err(Msg::new("update_while_recording"));
+    /// Runs `put`, which puts the new version in this one's place, and
+    /// closes the vault for the restart; `placed` tells whether `put` was
+    /// done in an earlier try. Refuses while something is being recorded,
+    /// also when the recording began during `put`: on Linux it waits for
+    /// the administrator's password, and the person may go on working.
+    pub fn change_version(
+        &self,
+        placed: &mut bool,
+        put: impl FnOnce() -> CmdResult<()>,
+    ) -> CmdResult<()> {
+        drop(self.silent_voice()?);
+        if !*placed {
+            put()?;
+            *placed = true;
         }
+        self.close_under(self.silent_voice()?);
         Ok(())
     }
 }
@@ -156,7 +221,25 @@ fn ready(app: &AppHandle) -> bool {
         .get("updater")
         .and_then(|u| u.get("pubkey")?.as_str())
         .unwrap_or_default();
-    !key.is_empty() && bundle_type().is_some()
+    let inside = std::env::current_exe().is_ok_and(|exe| from_package(&exe));
+    !key.is_empty() && bundle_type().is_some() && inside
+}
+
+/// Whether the program at `exe` came in a package. Only macOS needs the
+/// path: there Tauri takes any build for an installed one, and updating a
+/// build folder would replace the folder.
+fn from_package(exe: &Path) -> bool {
+    !cfg!(target_os = "macos") || in_app_folder(exe)
+}
+
+/// Whether `exe` sits where a macOS app keeps its program.
+#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
+fn in_app_folder(exe: &Path) -> bool {
+    let mut up = exe.ancestors().skip(1);
+    up.next().is_some_and(|d| d.ends_with("Contents/MacOS"))
+        && up
+            .nth(1)
+            .is_some_and(|d| d.extension().is_some_and(|e| e == "app"))
 }
 
 /// Where things stand now, for the window.
@@ -167,6 +250,7 @@ pub(crate) fn view(app: &AppHandle, b: &Backend) -> UpdateView {
         current: app.package_info().version.to_string(),
         ready: ready(app),
         auto: b.updates_auto(),
+        downloading: desk.downloading,
         found: desk.found.as_ref().map(|u| u.version.clone()),
         downloaded: desk.file.is_some(),
     }
@@ -176,32 +260,26 @@ pub(crate) fn view(app: &AppHandle, b: &Backend) -> UpdateView {
 /// look happens only when [`due`]. A version already found stays found when
 /// a later look fails.
 pub(crate) async fn look(app: &AppHandle, b: &Arc<Backend>, asked: bool) -> CmdResult<UpdateView> {
-    let updates = app.state::<Updates>();
-    let wanted = {
-        let mut desk = updates.desk();
-        let now = Instant::now();
-        let wanted = ready(app) && (asked || due(b.updates_auto(), desk.looked, now));
-        if wanted {
-            desk.looked = Some(now);
-        }
-        wanted
-    };
-    if wanted {
+    if ready(app) && (asked || b.updates_take_turn(qn_core::now_ms())?) {
         let closing = Arc::clone(b);
-        let leaving = app.clone();
         let found = app
             .updater_builder()
             .timeout(LOOK_TIMEOUT)
-            // Windows only: the installer is running and the app ends here.
-            .on_before_exit(move || {
-                closing.lock();
-                leaving.cleanup_before_exit();
-            })
+            .configure_client(|c| c.read_timeout(SILENCE))
+            // Windows only: the app ends as soon as the installer opens.
+            .on_before_exit(move || closing.lock())
             .build()
             .map_err(|e| problem(&e))?
             .check()
             .await
-            .map_err(|e| problem(&e))?;
+            .map_err(|e| {
+                // GitHub was not even reached: the turn is given back.
+                if !asked && matches!(&e, Error::Reqwest(e) if e.is_connect()) {
+                    let _ = b.save_updates(|s| s.looked = None);
+                }
+                problem(&e)
+            })?;
+        let updates = app.state::<Updates>();
         let mut desk = updates.desk();
         // The seal too: a release put right after a bad file keeps its number.
         let same = matches!((&desk.found, &found), (Some(a), Some(b))
@@ -213,6 +291,11 @@ pub(crate) async fn look(app: &AppHandle, b: &Arc<Backend>, asked: bool) -> CmdR
                 update.timeout = None;
                 update
             });
+            drop(desk);
+            *updates
+                .placed
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = false;
         }
     }
     Ok(view(app, b))
@@ -220,15 +303,17 @@ pub(crate) async fn look(app: &AppHandle, b: &Arc<Backend>, asked: bool) -> CmdR
 
 /// Downloads the version found and checks its signature; `progress` gets
 /// the percentage each time it changes. A file already here is not
-/// downloaded again.
-pub(crate) async fn download(app: &AppHandle, progress: impl Fn(u8)) -> CmdResult<()> {
+/// downloaded again, and one on its way is not asked for twice.
+pub(crate) async fn download(app: &AppHandle, b: &Backend, progress: impl Fn(u8)) -> CmdResult<()> {
     let updates = app.state::<Updates>();
     let update = {
-        let desk = updates.desk();
-        if desk.file.is_some() {
+        let mut desk = updates.desk();
+        if desk.file.is_some() || desk.downloading {
             return Ok(());
         }
-        desk.found.clone().ok_or_else(|| Msg::new("update_none"))?
+        let update = desk.found.clone().ok_or_else(|| Msg::new("update_none"))?;
+        desk.downloading = true;
+        update
     };
     let (mut got, mut told) = (0u64, None);
     let file = update
@@ -243,13 +328,14 @@ pub(crate) async fn download(app: &AppHandle, progress: impl Fn(u8)) -> CmdResul
             },
             || (),
         )
-        .await
-        .map_err(|e| {
-            // The next opening looks again: what is wrong may be the answer kept.
-            updates.desk().looked = None;
-            problem(&e)
-        })?;
+        .await;
     let mut desk = updates.desk();
+    desk.downloading = false;
+    let file = file.map_err(|e| {
+        // The next opening looks again: what is wrong may be the answer kept.
+        let _ = b.save_updates(|s| s.looked = None);
+        problem(&e)
+    })?;
     // A look made meanwhile may have found another version: this file is
     // then not its file.
     if desk
@@ -270,21 +356,28 @@ fn percent(got: u64, total: Option<u64>) -> Option<u8> {
 }
 
 /// Puts the downloaded version in this one's place, closes the vault and
-/// opens the app again. On failure the vault stays open and nothing
-/// changed. On Windows the app ends inside `install`, after closing the
-/// vault (see [`look`]), and the installer opens the new one.
+/// opens the app again. On Windows the app ends inside `install`, with the
+/// vault closed just before (see [`look`]), and the installer opens the new
+/// one; if the system refuses to open the installer, the app stays, with
+/// the vault closed.
 pub(crate) fn install(app: &AppHandle, b: &Backend) -> CmdResult<()> {
+    let updates = app.state::<Updates>();
     let (update, file) = {
-        let updates = app.state::<Updates>();
         let desk = updates.desk();
         match (&desk.found, &desk.file) {
             (Some(u), Some(f)) => (u.clone(), Arc::clone(f)),
             _ => return Err(Msg::new("update_none")),
         }
     };
-    b.may_restart()?;
-    update.install(file.as_slice()).map_err(|e| problem(&e))?;
-    b.lock();
+    {
+        let mut placed = updates
+            .placed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        b.change_version(&mut placed, || {
+            update.install(file.as_slice()).map_err(|e| problem(&e))
+        })?;
+    }
     app.restart()
 }
 
@@ -294,13 +387,25 @@ mod tests {
 
     #[test]
     fn the_app_looks_by_itself_only_when_allowed_and_not_often() {
-        let start = Instant::now();
-        let later = start + LOOK_EVERY;
-        assert!(due(true, None, start));
-        assert!(!due(false, None, start));
-        assert!(!due(true, Some(start), start + LOOK_EVERY / 2));
-        assert!(due(true, Some(start), later));
-        assert!(!due(false, Some(start), later));
+        let start = 1_000_000_000_000;
+        let saved = |auto, looked| Saved { auto, looked };
+        assert!(due(saved(true, None), start));
+        assert!(!due(saved(false, None), start));
+        assert!(!due(saved(true, Some(start)), start + LOOK_EVERY_MS - 1));
+        assert!(due(saved(true, Some(start)), start + LOOK_EVERY_MS));
+        assert!(!due(saved(false, Some(start)), start + LOOK_EVERY_MS));
+        // The clock was wrong and went back: the app is not mute for years.
+        assert!(due(saved(true, Some(start)), start - 1));
+    }
+
+    #[test]
+    fn only_a_program_inside_an_app_folder_is_an_installed_mac_app() {
+        let app = |p: &str| in_app_folder(Path::new(p));
+        assert!(app(
+            "/Applications/Quark Notes.app/Contents/MacOS/quark-notes"
+        ));
+        assert!(!app("/code/Quark-Notes/target/debug/quark-notes"));
+        assert!(!app("/code/Contents/MacOS/quark-notes"));
     }
 
     #[test]

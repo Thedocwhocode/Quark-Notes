@@ -12,6 +12,8 @@
   "downloading": "Baixando a versão nova",
   "downloaded": "A versão {{version}} está pronta para instalar",
   "restart_hint": "O cofre se fecha e o app abre de novo, já atualizado a partir da {{current}}. Suas notas ficam como estão.",
+  "installing": "Instalando a versão nova",
+  "installing_hint": "O cofre se fecha e o app abre de novo sozinho. Se o sistema pedir a senha de administrador, é para instalar o arquivo já conferido.",
   "restart": "Reiniciar e atualizar",
   "not_now": "Agora não"
 }

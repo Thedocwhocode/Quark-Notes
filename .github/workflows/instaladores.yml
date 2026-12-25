@@ -9,10 +9,12 @@ name: instaladores
 #   versões. Ninguém o vê nem recebe a atualização até o dono clicar em
 #   "Publish release", que também cria a etiqueta da versão.
 #
-# A chave de assinatura fica nos segredos do repositório
-# (TAURI_SIGNING_PRIVATE_KEY e a senha); docs/PUBLICAR-VERSAO.md explica.
-# Os trabalhos que compilam só leem o repositório; só o último, que não
-# compila nada, pode escrever na página de versões.
+# A chave de assinatura (TAURI_SIGNING_PRIVATE_KEY e a senha) fica no ambiente
+# "publicacao" do GitHub, que só a main pode usar; docs/PUBLICAR-VERSAO.md
+# explica. São três trabalhos, para que nenhum tenha tudo na mão:
+#   montar    compila código de terceiros, sem chave e sem poder escrever;
+#   assinar   tem a chave, não compila nada e só lê o repositório;
+#   rascunho  escreve na página de versões, sem a chave.
 on:
   workflow_dispatch:
   pull_request:
@@ -72,6 +74,14 @@ jobs:
         run: |
           sudo apt-get update || echo "::warning::apt-get update failed for a source; installing with the lists it fetched"
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev libasound2-dev patchelf xdg-utils ninja-build
+      # O bash do Windows põe na frente o Perl do Git, sem os módulos de que a
+      # montagem do OpenSSL precisa; o Strawberry, que a máquina traz, os tem.
+      - name: Perl completo (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          perl='C:\Strawberry\perl\bin\perl.exe'
+          "$perl" -MLocale::Maketext::Simple -MIPC::Cmd -e 'print "$^V\n"'
+          echo "OPENSSL_SRC_PERL=$perl" >> "$GITHUB_ENV"
       - name: Ninja (macOS)
         if: runner.os == 'macOS'
         run: command -v ninja || brew install ninja
@@ -102,42 +112,43 @@ jobs:
           ./scripts/build-canvas.sh release
           if [ -n "${{ matrix.completo }}" ]; then ./scripts/stage-llama.sh; fi
       - name: Montar
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name == 'workflow_dispatch' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.event_name == 'workflow_dispatch' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         working-directory: apps/desktop
         run: |
           args=(--ci --bundles "${{ matrix.pacotes }}")
           [ -n "${{ matrix.completo }}" ] && args+=(--config src-tauri/tauri.completo.conf.json)
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] || { echo "::error::Falta o segredo TAURI_SIGNING_PRIVATE_KEY (docs/PUBLICAR-VERSAO.md)."; exit 1; }
-            args+=(--config src-tauri/tauri.assinado.conf.json)
-          else
-            unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
-          fi
           pnpm exec tauri build "${args[@]}" -- --locked
       - name: Juntar os arquivos
         run: |
           mkdir -p saida
           versao=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
           b=target/release/bundle
-          for f in "$b"/nsis/*-setup.exe* "$b"/dmg/*.dmg "$b"/appimage/*.AppImage* "$b"/deb/*.deb*; do
+          for f in "$b"/nsis/*-setup.exe "$b"/dmg/*.dmg "$b"/appimage/*.AppImage "$b"/deb/*.deb; do
             if [ -f "$f" ]; then cp "$f" saida/; fi
           done
-          # O pacote de atualização do Mac sai sem versão nem processador no nome.
-          arq="${{ matrix.nome == 'macos-aarch64' && 'aarch64' || 'x64' }}"
-          for f in "$b"/macos/*.app.tar.gz "$b"/macos/*.app.tar.gz.sig; do
-            if [ -f "$f" ]; then
-              case "$f" in *.sig) s=.sig ;; *) s="" ;; esac
-              cp "$f" "saida/Quark Notes_${versao}_${arq}.app.tar.gz$s"
-            fi
-          done
+          # A atualização do Mac é o próprio app num .tar.gz, sem os arquivos
+          # "._" que o tar do macOS acrescenta e que quebrariam a assinatura.
+          if [ "$RUNNER_OS" = macOS ]; then
+            arq="${{ matrix.nome == 'macos-aarch64' && 'aarch64' || 'x64' }}"
+            COPYFILE_DISABLE=1 tar --no-xattrs -czf "saida/Quark Notes_${versao}_${arq}.app.tar.gz" \
+              -C "$b/macos" "Quark Notes.app"
+          fi
           ls -la saida
           [ -n "$(ls -A saida)" ]
+      # É por ele que a maioria das distribuições recebe as atualizações.
+      - name: O AppImage abre (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y xvfb dbus-x11
+          chmod +x saida/*.AppImage
+          code=0
+          QUARK_NOTES_DIR="$RUNNER_TEMP/cofre-appimage" APPIMAGE_EXTRACT_AND_RUN=1 \
+            timeout 40 xvfb-run -a dbus-run-session -- saida/*.AppImage > saida-app.txt 2>&1 || code=$?
+          cat saida-app.txt
+          [ "$code" = 124 ]
       - name: O programa instalado abre e o motor responde (Linux)
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get install -y ./saida/*.deb xvfb dbus-x11
+          sudo apt-get install -y ./saida/*.deb
           test -x /usr/bin/qd-engine && test -x /usr/bin/llama-server
           /usr/bin/llama-server --version 2>&1 | head -2
           export QUARK_NOTES_DIR="$RUNNER_TEMP/cofre"
@@ -164,7 +175,10 @@ jobs:
       - name: O programa abre (macOS)
         if: runner.os == 'macOS'
         run: |
-          app="target/release/bundle/macos/Quark Notes.app"
+          # Aberto do pacote de atualização: prova também que ele sai inteiro.
+          mkdir "$RUNNER_TEMP/app"
+          tar -xzf saida/*.app.tar.gz -C "$RUNNER_TEMP/app"
+          app="$RUNNER_TEMP/app/Quark Notes.app"
           codesign --verify --deep --strict "$app"
           "$app/Contents/MacOS/llama-server" --version 2>&1 | head -2
           QUARK_NOTES_DIR="$RUNNER_TEMP/cofre" "$app/Contents/MacOS/quark-notes" > saida-app.txt 2>&1 &
@@ -180,13 +194,12 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  rascunho:
-    name: rascunho da versão
+  assinar:
+    name: assinar
     if: github.event_name == 'workflow_dispatch'
     needs: montar
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    environment: publicacao
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v7
@@ -194,10 +207,44 @@ jobs:
           path: saida
           pattern: instalador-*
           merge-multiple: true
-      - name: Conferir e escrever o latest.json
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      # Sem os scripts dos pacotes: aqui só interessa o assinador do Tauri.
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Assinar
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
+          [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] || { echo "::error::Falta o segredo TAURI_SIGNING_PRIVATE_KEY no ambiente publicacao (docs/PUBLICAR-VERSAO.md)."; exit 1; }
           python3 scripts/publicar.py arrumar saida
-          python3 scripts/publicar.py conferir saida
+          versao=$(python3 scripts/publicar.py versao)
+          python3 scripts/publicar.py assinaveis saida | while IFS= read -r f; do
+            apps/desktop/node_modules/.bin/tauri signer sign --app-version "$versao" "$f" < /dev/null > /dev/null
+          done
+      - name: Conferir e escrever o latest.json
+        run: python3 scripts/publicar.py conferir saida
+      - uses: actions/upload-artifact@v7
+        with:
+          name: versao-assinada
+          path: saida/*
+          if-no-files-found: error
+          retention-days: 7
+
+  rascunho:
+    name: rascunho da versão
+    needs: assinar
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: versao-assinada
+          path: saida
       - name: Rascunho na página de versões
         env:
           GH_TOKEN: ${{ github.token }}

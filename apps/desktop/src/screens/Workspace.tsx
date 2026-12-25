@@ -111,15 +111,20 @@ interface CoverCache {
   map: Map<string, { at: number; cover: CoverRendered | null }>;
 }
 
+/** Why the vault closed without the person asking: unused for a while, or an
+ * update that did not go through. */
+export type LockedWhy = "idle" | "update";
+
 /** The open vault: the sidebar, the note list and the open note's editor, with the
  * dialogs and sync events that change them.
  * `onLocked` runs once the vault locks, `onDeleted` once "Apagar a conta"
  * erased it. */
-export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onLocked: (idle?: boolean) => void; onDeleted?: (r: AccountDeleteReport) => void }) {
+export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onLocked: (why?: LockedWhy) => void; onDeleted?: (r: AccountDeleteReport) => void }) {
   const api = useApi();
   const { t } = i18n.useT();
   // Rust closes the vault when it sits unused; this follows it to the unlock screen.
-  const closedIdle = useCallback(() => onLocked(true), [onLocked]);
+  const closedIdle = useCallback(() => onLocked("idle"), [onLocked]);
+  const closedUpdating = useCallback(() => onLocked("update"), [onLocked]);
   useIdleLock(api, closedIdle);
   // The drawer of sensitive notes, opened with the password (phase 20, 8b).
   const gate = useSensitiveGate(api);
@@ -234,7 +239,7 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
   // A stop asked from the notice and not answered yet: a second click waits.
   const [meetingStopping, setMeetingStopping] = useState(false);
   // The meeting being recorded, for the notice that stays on screen.
-  const updates = useUpdates(api);
+  const updates = useUpdates(api, closedUpdating);
   const meeting = useMeetingNow(api);
   const [askOpen, setAskOpen] = useState(false);
   // Bumped each time the assistant's window closes: a model may have been

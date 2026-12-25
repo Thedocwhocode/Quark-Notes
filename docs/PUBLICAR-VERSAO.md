@@ -25,14 +25,19 @@ O comando pede uma senha e cria dois arquivos:
 
 | Arquivo | O que é | Onde vai |
 |---|---|---|
-| `quark-notes.key` | a chave **privada**, o carimbo | segredo do GitHub e uma cópia guardada fora dele |
+| `quark-notes.key` | a chave **privada**, o carimbo | segredo do ambiente `publicacao` no GitHub e uma cópia guardada fora dele |
 | `quark-notes.key.pub` | a chave **pública**, que só confere | `plugins.updater.pubkey` em `apps/desktop/src-tauri/tauri.conf.json` |
 
-1. No GitHub, abra **Settings > Secrets and variables > Actions > New repository
-   secret** e crie dois segredos: `TAURI_SIGNING_PRIVATE_KEY`, com o conteúdo do
-   arquivo `quark-notes.key`, e `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, com a senha.
-2. Guarde uma cópia da chave e da senha num gerenciador de senhas.
-3. Coloque o conteúdo de `quark-notes.key.pub` no `pubkey`, num PR comum.
+1. No GitHub, abra **Settings > Environments > New environment** e crie o ambiente
+   `publicacao`. Em **Deployment branches and tags**, escolha *Selected branches and tags*
+   e acrescente só a `main`. É a sala onde o carimbo fica trancado: um trabalho rodado em
+   outro ramo não entra nela.
+2. Dentro desse ambiente, em **Environment secrets**, crie dois segredos:
+   `TAURI_SIGNING_PRIVATE_KEY`, com o conteúdo do arquivo `quark-notes.key`, e
+   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, com a senha. Não os crie em *Repository secrets*:
+   lá, quem pudesse enviar um ramo ao repositório conseguiria lê-los.
+3. Guarde uma cópia da chave e da senha num gerenciador de senhas.
+4. Coloque o conteúdo de `quark-notes.key.pub` no `pubkey`, num PR comum.
 
 **Se a chave se perder**, os apps já instalados nunca mais aceitam uma atualização: cada
 pessoa teria de baixar o instalador de novo, à mão. **Se ela vazar**, quem a tiver e
@@ -54,10 +59,10 @@ atualização e a conferência do passo 3 abaixo recusa a versão.
    discordarem. Se o que a pessoa precisa saber ao instalar mudou, atualize
    [`NOTAS-DA-VERSAO.md`](NOTAS-DA-VERSAO.md).
 2. Depois da mesclagem, em **Actions > instaladores > Run workflow**, rode na `main`.
-3. O trabalho monta os quatro pacotes em máquinas de cada sistema, abre o programa em
-   cada uma, assina, e `scripts/publicar.py` confere se todos vieram, se foram assinados com
-   a chave do app e se a assinatura é desta versão. Só então deixa um **rascunho** em
-   **Releases**.
+3. O workflow monta os pacotes em máquinas de cada sistema e abre o programa em cada uma.
+   Depois, um trabalho à parte, que não compila nada, assina; `scripts/publicar.py` confere
+   se todos vieram, se foram assinados com a chave do app e se a assinatura é desta versão.
+   Só então um terceiro, sem a chave, deixa um **rascunho** em **Releases**.
 4. Baixe do rascunho o instalador do seu sistema, instale e use.
 5. Clique em **Publish release**. É esse clique que entrega a versão a todos. Deixe
    marcado "Set as the latest release" e desmarcado "Set as a pre-release": o app só

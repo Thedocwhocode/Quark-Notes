@@ -122,9 +122,10 @@ async fn update_set_auto(b: B<'_>, auto: bool) -> CmdResult<()> {
 #[tauri::command]
 async fn update_download(
     app: tauri::AppHandle,
+    b: B<'_>,
     progress: tauri::ipc::Channel<u8>,
 ) -> CmdResult<()> {
-    updates::download(&app, |p| {
+    updates::download(&app, b.inner(), |p| {
         let _ = progress.send(p);
     })
     .await

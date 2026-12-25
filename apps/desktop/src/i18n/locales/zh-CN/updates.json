@@ -12,6 +12,8 @@
   "downloading": "正在下载新版本",
   "downloaded": "版本 {{version}} 可以安装了",
   "restart_hint": "保险库会关闭，应用会重新打开，并从 {{current}} 更新。你的笔记保持不变。",
+  "installing": "正在安装新版本",
+  "installing_hint": "保险库会关闭，应用会自动重新打开。如果系统要求输入管理员密码，那是为了安装已检查过的文件。",
   "restart": "重启并更新",
   "not_now": "暂不"
 }

@@ -32,6 +32,7 @@
   "linking": "Buscando la bóveda…",
   "link": "Vincular este dispositivo",
   "closed_idle": "La bóveda se cerró sola tras un tiempo sin uso. Escribe la contraseña para continuar.",
+  "closed_update": "La actualización no terminó: el sistema no abrió el instalador. La app sigue en la versión actual y tus notas están como estaban. Escribe la contraseña para continuar.",
   "deleted_title": "Cuenta eliminada",
   "deleted_subtitle": "Mira lo que se eliminó y guarda el comprobante.",
   "deleted_server": "El servidor de sincronización eliminó la cuenta. Notas: {{notes}}. Dispositivos: {{devices}}. Invitaciones: {{invites}}.",

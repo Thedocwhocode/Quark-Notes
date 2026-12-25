@@ -8,13 +8,13 @@ import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
 import type { UpdateView } from "../lib/types";
 
-const none: UpdateView = { current: "0.11.0", ready: true, auto: true, found: null, downloaded: false };
+const none: UpdateView = { current: "0.11.0", ready: true, auto: true, found: null, downloading: false, downloaded: false };
 const found: UpdateView = { ...none, found: "0.12.0" };
 const here: UpdateView = { ...found, downloaded: true };
 
 /** The card and the "Segurança" dialog over one state, as the workspace has them. */
-function Both({ api, dialog }: { api: Api; dialog: boolean }) {
-  const updates = useUpdates(api);
+function Both({ api, dialog, onClosed }: { api: Api; dialog: boolean; onClosed: () => void }) {
+  const updates = useUpdates(api, onClosed);
   return (
     <>
       <UpdateCard updates={updates} />
@@ -26,11 +26,13 @@ function Both({ api, dialog }: { api: Api; dialog: boolean }) {
 /** Shows them over the given calls. */
 function show(calls: Partial<Api>, dialog = false) {
   const api = fakeApi({ vaultIdleMinutes: () => Promise.resolve(15), ...calls });
+  const onClosed = vi.fn();
   render(
     <ApiContext.Provider value={api}>
-      <Both api={api} dialog={dialog} />
+      <Both api={api} dialog={dialog} onClosed={onClosed} />
     </ApiContext.Provider>,
   );
+  return onClosed;
 }
 
 const button = (name: string) => screen.findByShadowRole("button", { name });
@@ -60,6 +62,36 @@ describe("new versions", () => {
     expect(updateInstall).not.toHaveBeenCalled();
     fireEvent.click(await button("Reiniciar e atualizar"));
     expect(updateInstall).toHaveBeenCalledTimes(1);
+    // Nothing can be typed that the restart would lose.
+    const cover = (await screen.findByText(/o app abre de novo sozinho/)).closest("md-dialog") as Element & { open: boolean };
+    expect(cover.open).toBe(true);
+  });
+
+  it("follows a download that began before the vault was locked and opened again", async () => {
+    let now: UpdateView = { ...found, downloading: true };
+    const updateDownload = vi.fn(() => Promise.resolve());
+    show({ updateLook: () => Promise.resolve(now), updateView: () => Promise.resolve(now), updateDownload });
+    await screen.findByText("A versão 0.12.0 está disponível");
+    expect(screen.queryByText("Baixar")).toBeNull();
+    now = here;
+    await screen.findByText("A versão 0.12.0 está pronta para instalar", undefined, { timeout: 4000 });
+    expect(updateDownload).not.toHaveBeenCalled();
+  });
+
+  it("goes to the unlock screen when the update failed with the vault already closed", async () => {
+    const refused = { updateLook: () => Promise.resolve(here), updateInstall: () => Promise.reject({ code: "update_failed", params: { detail: "x" } }) };
+    const onClosed = show({ ...refused, vaultStatus: () => Promise.resolve("locked" as const) });
+    fireEvent.click(await button("Reiniciar e atualizar"));
+    await waitFor(() => expect(onClosed).toHaveBeenCalledTimes(1));
+  });
+
+  it("stays and says why when the update failed with the vault open", async () => {
+    const refused = { updateLook: () => Promise.resolve(here), updateInstall: () => Promise.reject({ code: "update_while_recording" }) };
+    const onClosed = show({ ...refused, vaultStatus: () => Promise.resolve("unlocked" as const) });
+    fireEvent.click(await button("Reiniciar e atualizar"));
+    await screen.findByText(/Há uma gravação em andamento/);
+    expect(await button("Reiniciar e atualizar")).toBeTruthy();
+    expect(onClosed).not.toHaveBeenCalled();
   });
 
   it("says why a file was refused and lets the person try again", async () => {

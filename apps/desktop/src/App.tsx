@@ -6,7 +6,7 @@ import { useT } from "./i18n";
 import { useNoticeZone } from "./lib/reminders";
 import type { AccountDeleteReport, VaultStatus } from "./lib/types";
 import { AccountDeleted, CreateVault, LinkDevice, Recover, Unlock } from "./screens/Vault";
-import { WorkspaceScreen } from "./screens/Workspace";
+import { WorkspaceScreen, type LockedWhy } from "./screens/Workspace";
 
 /** Whether the system asks for a dark theme, following it when it changes. */
 function usePrefersDark(): boolean {
@@ -31,7 +31,7 @@ export function App({ api }: { api: Api }) {
   const [recovering, setRecovering] = useState(false);
   const [linking, setLinking] = useState(false);
   // The vault closed by itself for being unused: the unlock screen says so.
-  const [closedIdle, setClosedIdle] = useState(false);
+  const [closedWhy, setClosedWhy] = useState<LockedWhy | null>(null);
   // "Apagar a conta" just erased the vault: what it did shows before the
   // first screen.
   const [deleted, setDeleted] = useState<AccountDeleteReport | null>(null);
@@ -76,9 +76,9 @@ export function App({ api }: { api: Api }) {
       <Recover onDone={() => { setRecovering(false); setStatus("unlocked"); }} onCancel={() => setRecovering(false)} />
     ) : (
       <Unlock
-        notice={closedIdle ? t("vault:closed_idle") : null}
+        notice={closedWhy === "idle" ? t("vault:closed_idle") : closedWhy === "update" ? t("vault:closed_update") : null}
         onDone={() => {
-          setClosedIdle(false);
+          setClosedWhy(null);
           setStatus("unlocked");
         }}
         onRecover={() => setRecovering(true)}
@@ -87,8 +87,8 @@ export function App({ api }: { api: Api }) {
   } else {
     screen = (
       <WorkspaceScreen
-        onLocked={(idle) => {
-          setClosedIdle(!!idle);
+        onLocked={(why) => {
+          setClosedWhy(why ?? null);
           setStatus("locked");
         }}
         onDeleted={(report) => {

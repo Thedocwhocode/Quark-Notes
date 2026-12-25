@@ -12,6 +12,8 @@
   "downloading": "Downloading the new version",
   "downloaded": "Version {{version}} is ready to install",
   "restart_hint": "The vault closes and the app opens again, updated from {{current}}. Your notes stay as they are.",
+  "installing": "Installing the new version",
+  "installing_hint": "The vault closes and the app opens again by itself. If the system asks for the administrator password, it is to install the file already checked.",
   "restart": "Restart and update",
   "not_now": "Not now"
 }

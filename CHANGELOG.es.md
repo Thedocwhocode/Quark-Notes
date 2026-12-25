@@ -14,7 +14,7 @@ Volver al [README](README.es.md).
 ### v0.11.0: instaladores, y actualizaciones para quien instala
 
 - **Quark Notes tiene instaladores.** Windows, Mac (chip Apple e Intel) y Linux tienen cada uno su archivo, montado y abierto en una máquina de ese sistema antes de entregarse. Como la app aún no tiene los certificados de pago de Microsoft y Apple, el sistema avisa, la primera vez, de que no conoce al fabricante.
-- **Quien la instaló recibe las versiones nuevas.** Cuando sale una, aparece una tarjeta en la esquina de la pantalla. Haces clic para descargar y otra vez para reiniciar; tus notas quedan como están. Es como una caja de medicamento precintada: la app solo abre el paquete si el precinto es el de Quark Notes y el lote es el anunciado. En "Seguridad" ves la versión en uso, buscas al momento o desactivas el aviso.
+- **Quien la instaló recibe las versiones nuevas.** Cuando sale una, aparece una tarjeta en la esquina de la pantalla. Haces clic para descargar y otra vez para reiniciar; tus notas quedan como están. Es como una caja de medicamento precintada: la app solo abre el paquete si el precinto es el de Quark Notes y el lote es el anunciado. En "Seguridad" ves la versión en uso, buscas al momento o desactivas el aviso. La app pregunta como máximo cada 12 horas, aunque la abras diez veces al día, y nunca se reinicia en mitad de una grabación.
 
 ### v0.10.35: una marca y una apertura
 

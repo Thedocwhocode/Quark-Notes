@@ -91,10 +91,11 @@ Estes pontos foram conferidos no código e não pedem mudança:
   cuja assinatura diz a mesma versão anunciada (`requireSignedVersion`), então quem
   tomasse a página de versões não conseguiria entregar um programa próprio nem uma versão
   antiga como se fosse nova. Baixar e instalar pedem um clique, o cofre se fecha antes de o
-  app reabrir e nada disso acontece durante uma gravação (`src-tauri/src/updates.rs`). O que
+  app reabrir e o app nunca reinicia durante uma gravação (`src-tauri/src/updates.rs`). O que
   sobra: quem tiver a chave privada **e** a página de versões entrega o que quiser. A chave
-  fica nos segredos do GitHub Actions, lida só pelo trabalho que o dono dispara na `main`
-  ([como publicar](PUBLICAR-VERSAO.md)).
+  fica num ambiente do GitHub que só a `main` usa, e só a recebe o trabalho que assina: ele
+  não compila nada, e os que compilam código de terceiros não a veem. Essa trava depende de o
+  dono criar o ambiente como descrito em [como publicar](PUBLICAR-VERSAO.md).
 - **Janela sem rede:** a política de segurança da janela só permite falar com o
   próprio app, e o front-end não grava nada em `localStorage` nem em `IndexedDB`.
 
