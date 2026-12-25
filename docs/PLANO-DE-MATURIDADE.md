@@ -2956,8 +2956,8 @@ jeito; os controles de conformidade são médios e o documento é pequeno.
 ## Requisitos para rodar
 
 O app se adapta à máquina, como um carro que liga o modo econômico sozinho: na
-primeira vez que a IA é aberta, ele mede RAM e GPU e sugere um perfil, que pode ser
-trocado depois.
+primeira vez que a IA é aberta, ele mede a memória e os núcleos do processador e sugere um
+perfil, que pode ser trocado depois. A memória da placa de vídeo ainda não é medida.
 
 | Perfil | O que faz | Mínimo | Recomendado | Disco extra |
 |---|---|---|---|---|
@@ -3000,14 +3000,19 @@ a 3 KB. Quem tem 10 mil notas divididas em cerca de 5 trechos guarda 50 mil veto
 | macOS | Intel e Apple Silicon | Metal no Apple Silicon | Em Mac Intel a IA roda só em CPU; recomendar o 4B |
 | Linux x64 | WebKitGTK 4.1 (Ubuntu 22.04+, Fedora 38+) | Vulkan ou CUDA | AppImage e .deb; a WebKitGTK é a única dependência do sistema |
 
+> **Situação em 25/12/2026:** o instalador leva o `llama-server` para processador no Linux
+> e com Metal no macOS; no Windows ele ainda não roda. Vulkan e CUDA pedem compilar com
+> `scripts/stage-llama.sh vulkan` ou `cuda`. O Whisper roda só no processador.
+
 ### Dependências (todas dentro do instalador)
 
 - **SQLCipher**: compilado dentro do binário (`bundled-sqlcipher-vendored-openssl`).
-- **sqlite-vec**: ligado estaticamente e registrado com `sqlite3_auto_extension`.
-- **ONNX Runtime** (via fastembed 7): roda os modelos de embedding.
+- **candle**: roda o multilingual-e5-small em Rust puro. O plano previa o sqlite-vec e o
+  ONNX Runtime; a v0.3.0 trocou os dois por ele e por uma tabela comum no cofre. O
+  EmbeddingGemma 2 roda no `llama-server`.
 - **whisper.cpp** (via `whisper-rs`): roda a transcrição dentro do núcleo.
 - **llama.cpp** (`llama-server`): um binário por plataforma, entregue como sidecar.
-- **Modelos** (GGUF, ggml e ONNX): baixados sob demanda do Hugging Face, com
+- **Modelos** (GGUF, ggml e safetensors; o separador de vozes é ONNX, lido pelo tract): baixados sob demanda do Hugging Face, com
   verificação SHA-256, para o instalador continuar pequeno. Licenças: Qwen3 Apache 2.0,
   multilingual-e5 MIT, Whisper MIT; Gemma 4 e EmbeddingGemma 2 Apache 2.0 (fase 20).
   Modelos com licença própria (como o primeiro EmbeddingGemma e o MedGemma) só entram

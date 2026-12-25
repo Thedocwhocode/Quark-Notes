@@ -2,6 +2,8 @@
 
 Voltar ao [README](../README.md)
 
+Este guia roda o app pelo código. Os instaladores de Windows, macOS e Linux existem, mas
+ainda não foram publicados; veja [Publicar uma versão](PUBLICAR-VERSAO.md).
 
 **Pré-requisitos:** Rust estável (com o alvo `wasm32-unknown-unknown` e o
 `wasm-bindgen-cli` da mesma versão do crate), Node 22+ com pnpm, e as bibliotecas
@@ -48,6 +50,7 @@ o convite como editor).
 ```
 
 Ele roda formatação, clippy com `-D warnings` e testes dos dois workspaces Rust
-(cerca de 180 testes), confere o catálogo do motor contra o frontend, compila o
-quadro em WASM e roda typecheck, lint e os 144 testes do frontend. A CI roda o
-mesmo portão e testa o servidor contra Postgres e pgrust.
+(perto de 2.700 em dezembro de 2026), confere o catálogo do motor contra o frontend,
+compila o quadro em WASM e roda typecheck, lint e os testes do frontend (perto de 1.350).
+Por fim, confere a qualidade do código, as licenças das dependências e os scripts de
+publicação. A CI roda o mesmo portão e testa o servidor contra Postgres e pgrust.

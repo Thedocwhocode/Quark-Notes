@@ -3,63 +3,68 @@
 Volver al [README](../README.es.md)
 
 
-El camino completo hasta que la app esté madura para abrirse está en el
-[plan de madurez](PLANO-DE-MATURIDADE.md), en veintiuna fases (de la 0 a la 20) que entregan,
-cada una, algo que funciona por sí solo. Una de ellas, la fase 9, trae la pestaña **Científico**: una
-biblioteca de artículos en la que la IA local completa los metadatos y un resumen
-estructurado (PICOT u otro marco adecuado), con carpetas personalizadas con iconos y
-colores y portadas hechas en Quarkdown.
+El camino completo está en el [plan de madurez](PLANO-DE-MATURIDADE.md) (en portugués), en
+veintiuna fases (de la 0 a la 20) que entregan, cada una, algo que funciona por sí solo. Esta
+página resume lo que ya se construyó y lo que falta. Cómo llegamos hasta aquí está en la
+[historia](HISTORIA.es.md).
 
 ![Fases del plan de madurez](diagrams/plano-maturidade.png)
 
-La próxima frontera es una **capa de IA que respeta el conocimiento cero**: lo
-predeterminado es ejecutar todo en el dispositivo, y la nube solo entra si tú la activas.
+La regla de la IA sigue igual: **todo corre en el dispositivo, y la nube solo entra si tú la
+activas**.
 
-![Capa de IA planeada](diagrams/camada-ia.png)
+![Capa de IA](diagrams/camada-ia.png)
 
-La idea central es tratar al agente como **un colaborador más del CRDT**. Así
-como Bia y Caio editan la misma nota sin pisarse, el agente escribe
-a través de Loro: cada cambio entra en el historial, puede deshacerse con Ctrl+Z y
-se sincroniza cifrado como cualquier otra edición.
+El agente se trata como **un colaborador más**. Así como Bia y Caio editan la misma nota sin
+pisarse, lo que él escribe entra por Loro, puede deshacerse con Ctrl+Z y se sincroniza cifrado
+como cualquier otra edición.
 
-### 1. Agentes con Rig
+### Lo que ya está en la app
 
-- **[`rig`](https://github.com/0xPlaygrounds/rig) 0.47** como orquestador: agentes con herramientas tipadas, streaming y más de 20 proveedores, entre ellos **Ollama** y **llama.cpp** para modelos locales. La nube opcional (Anthropic, con la clave de la propia persona) habla directo con la API, con el mismo cliente HTTP de las descargas.
-- Las herramientas del agente son funciones Rust del propio núcleo (leer nota, insertar fragmento, crear elemento en la pizarra, buscar), y no acceso libre al disco.
-- Un servidor **MCP** (`rig-rmcp`, sobre `rmcp`) para que agentes externos usen la bóveda, siempre con el permiso de quien tiene la bóveda abierta.
-- En el plan (fase 11): en Configuración, activar la CLI local o el MCP por la nube para agentes, y elegir la IA preferida con la propia clave (BYOK): Anthropic, OpenAI, Gemini o cualquier endpoint compatible con OpenAI. Todo empieza apagado, y la clave se guarda cifrada solo en el dispositivo y se envía solo al proveedor elegido.
-- Precaución registrada: Rig todavía es pre-1.0 y rompe la API entre versiones, así que queda detrás de un trait nuestro.
-- Hecho en la v0.4.0: el proveedor llama.cpp de Rig responde las preguntas a tus notas, detrás del trait `Llm` del crate `qn-ask`. Falta el agente con herramientas.
+| Idea | Dónde quedó |
+|---|---|
+| Preguntas a las notas, con citas, y recuerdos | v0.4.0 y v0.5.0 |
+| Resumen, lista de tareas, traducción, diagramas y acciones en la pizarra | v0.6 y v0.7 |
+| Búsqueda por significado en texto, en imágenes adjuntas y en figuras de PDF | v0.3.0, v0.10.8 a v0.10.11 |
+| Referencias en ABNT e importación desde el Zotero de esta computadora | v0.9.82 y v0.9.83 |
+| Lector de PDF con resaltados y repaso espaciado | v0.9.87 a v0.9.92 |
+| Matriz de extracción, cribado a ciegas y tesis en PDF y Word | v0.9.86 a v0.9.96 |
+| Comentarios y sugerencias anclados a las palabras | v0.9.97 y v0.9.98 |
+| Enlaces, referencias de vuelta y grafo | v0.9.99 a v0.10.4 |
+| Exportar las notas como sitio | v0.10.5 |
+| Dictado desde cualquier lugar y reuniones grabadas, transcritas y resumidas | v0.10.12 en adelante |
+| Instaladores y actualizaciones firmadas | v0.11.0 (ninguno publicado todavía) |
 
-### 2. Escritura inteligente por voz
+### Lo que falta
 
-El dictado y la transcripción de audio locales ya están en la app desde la v0.3.1. Falta conectar la voz con las preguntas de la fase 4 y con el paso de pulir.
+**Para agentes y modelos de fuera (fase 11)**
 
-- Transcripción local con **[`whisper-rs`](https://github.com/tazz4843/whisper-rs)** (whisper.cpp). El modelo `small` ocupa cerca de 466 MiB y cubre bien el portugués de Brasil.
-- Alternativa más ligera con **Parakeet TDT 0.6B v3** vía `parakeet-rs` o `transcribe-rs`. Salvedad: fue entrenado en portugués europeo, así que el acento brasileño debe medirse antes de convertirse en el predeterminado.
-- El flujo es "dictar, transcribir, pulir": el texto crudo entra en la nota y el agente propone la versión revisada como una sugerencia que aceptas o rechazas.
+- Un servidor **MCP** y una **CLI** (`qn`) para que los agentes usen la bóveda, con un panel que crea tokens por carpeta y con vencimiento. Todo apagado al principio.
+- La **IA que elijas con tu propia llave** (BYOK): OpenAI, Gemini o cualquier dirección compatible. Hoy la nube opcional habla solo con Anthropic.
+- El MCP por la nube solo entra si hay un diseño en el que el servidor siga sin leer nada.
 
-### 3. Agente creador de gráficos en la pizarra
+**Para escribir y organizar (fase 11)**
 
-- El modelo no dibuja píxeles ni HTML. Emite **acciones tipadas** (crear forma, conectar, alinear, agrupar) que `qn-canvas` valida antes de aplicar, en el mismo espíritu del agent starter kit de tldraw.
-- Para diagramas, el modelo puede emitir Mermaid, que se convierte en elementos editables, como en el "texto a diagrama" de Excalidraw, con un bucle de reparación cuando la sintaxis falla.
-- Una imagen del área visible entra solo como contexto, y la fuente de verdad es el JSON de las formas.
+- Vistas de una carpeta en tarjetas, tabla, kanban y calendario; etiquetas y relaciones entre notas.
+- Galería de plantillas, modo de lectura y central de comandos.
+- IA para mejorar, acortar o continuar un texto, siempre como sugerencia.
 
-### 4. Búsqueda semántica y citas
+**Para la voz y la búsqueda**
 
-- Embeddings locales con **[`fastembed`](https://github.com/Anush008/fastembed-rs) 7.8** y modelos multilingües (multilingual-e5, bge-m3), con el índice guardado dentro de la bóveda cifrada.
-- Citas con **[`hayagriva`](https://github.com/typst/hayagriva)**: lista ABNT hecha en la v0.9.82; falta la pantalla para elegir otros estilos CSL. Importación desde Zotero por la API local hecha en la v0.9.83; la Web API (la biblioteca en la nube de Zotero) queda para después.
+- Preguntar a las notas hablando, y pulir un dictado con el modelo.
+- "Pregunta a tus notas" todavía no lee imágenes, solo el texto.
+- Una pantalla para elegir otros estilos de cita además de ABNT, y la biblioteca de Zotero en la nube.
 
-### Otras funcionalidades que sugiere la investigación
+**Para distribuir**
 
-| Funcionalidad | Por qué importa | Encaje en la arquitectura |
-|---|---|---|
-| Backlinks y grafo | Base de quien organiza conocimiento | Índice local derivado del CRDT (fase 18) |
-| Línea de tiempo de versiones | Recuperar lo que se borró | Loro ya guarda el historial |
-| Comentarios en hilo | Revisión entre editor y lector | Comentarios como otro documento CRDT de la nota |
-| Adjuntos cifrados y anotación de PDF | Lectura científica | Clave por archivo, como las notas |
-| Flashcards con repetición espaciada | Estudio (por ejemplo, medicina) | Tarjetas generadas a partir de las notas |
-| Publicación en la web | Mostrar una nota a quien no usa la app | Exporta HTML del motor y publica por enlace (fase 19, primero una evaluación) |
-| Reuniones e IA que ve y oye | Grabar, transcribir y resumir reuniones y buscar figuras y audio | Gemma 4 y EmbeddingGemma 2 locales, Whisper con separación por hablante y controles para HIPAA, ISO 27001, SOC 2 y GDPR (fase 20, inspirada en Meetily) |
-| App móvil y web clipper | Capturar en el celular y en el navegador | Tauri 2 ya soporta móvil |
-| Espejo en Markdown y PDF paginado | No atar a nadie a un formato cerrado | Exportación mediante el motor |
+- La primera versión publicada y los certificados de pago de Microsoft y Apple.
+- El modelo de lenguaje en Windows y el cierre del lector de PDF en Windows y macOS.
+- En pausa desde el 24/12/2026: el servidor de sincronización en la VPS, la puerta de apertura y el acortador de enlaces.
+- Publicar una nota por enlace, en una versión de pago en la nube (fase 19).
+
+**Ideas sin fase asignada**
+
+| Idea | Por qué importa |
+|---|---|
+| Línea de tiempo de versiones de cualquier nota | Recuperar lo que se borró; hoy solo el manuscrito guarda versiones |
+| App móvil y captura desde el navegador | Guardar una idea lejos de la computadora |

@@ -2,6 +2,9 @@
 
 Back to the [README](../README.en.md)
 
+This guide runs the app from the code. The installers for Windows, macOS and Linux exist,
+but have not been published yet; see [Publishing a version](PUBLICAR-VERSAO.md) (in
+Portuguese).
 
 **Prerequisites:** stable Rust (with the `wasm32-unknown-unknown` target and
 `wasm-bindgen-cli` at the same version as the crate), Node 22+ with pnpm, and the WebKitGTK
@@ -48,6 +51,7 @@ the invite as an editor).
 ```
 
 It runs formatting, clippy with `-D warnings` and the tests of both Rust workspaces
-(about 180 tests), checks the engine catalog against the frontend, builds the
-canvas to WASM and runs typecheck, lint and the 144 frontend tests. CI runs the
+(close to 2,700 in December 2026), checks the engine catalog against the frontend, builds
+the canvas to WASM and runs typecheck, lint and the frontend tests (close to 1,350).
+Finally, it checks code quality, dependency licenses and the publishing scripts. CI runs the
 same gate and tests the server against Postgres and pgrust.

@@ -12,7 +12,7 @@ La analogía es la de un edificio con un llavero maestro:
 
 1. **La contraseña** abre el llavero, vía Argon2id. Nunca sale del dispositivo y se borra de la memoria justo después de usarse.
 2. **La clave maestra** queda en el llavero y deriva, con HKDF, las claves de cada función (bóveda local, identidad, sincronización).
-3. **Cada nota** tiene su propia clave. Compartir una nota es entregar una copia de esa clave, sellada para la clave pública X25519 de la otra persona.
+3. **Cada nota** tiene su propia clave. Compartir una nota es entregar una copia de esa clave, sellada para la otra persona con un sobre híbrido (X25519 y ML-KEM-1024).
 4. **Cada dispositivo** tiene una identidad Ed25519 que firma la autenticación de cada conexión; el servidor verifica la firma sin poder leer el contenido.
 
 Lo que ve el servidor: identificadores aleatorios, tamaños y horarios. Lo que

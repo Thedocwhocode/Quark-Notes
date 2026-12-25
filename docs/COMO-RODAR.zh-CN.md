@@ -2,6 +2,7 @@
 
 返回 [README](../README.zh-CN.md)
 
+本指南说明如何从源代码运行应用。Windows、macOS 和 Linux 的安装包已经做好，但尚未发布；见[发布一个版本](PUBLICAR-VERSAO.md)（葡萄牙语）。
 
 **前置条件：** 稳定版 Rust（带 `wasm32-unknown-unknown` 目标，以及与 crate 版本一致的 `wasm-bindgen-cli`）、Node 22+ 及 pnpm，以及在 Linux 上供 Tauri 使用的 WebKitGTK 库。
 
@@ -43,4 +44,4 @@ QUARK_NOTES_DIR=/tmp/qn-demo/ana pnpm --filter @quark/desktop tauri dev
 ./scripts/check.sh
 ```
 
-它会对两个 Rust 工作区运行格式化、带 `-D warnings` 的 clippy 和测试（约 180 个测试），对照前端检查引擎函数目录，把画板编译为 WASM，并运行前端的类型检查、lint 和 144 个测试。CI 运行同一个关卡，并在 Postgres 和 pgrust 上测试服务器。
+它会对两个 Rust 工作区运行格式化、带 `-D warnings` 的 clippy 和测试（截至 2026 年 12 月约 2,700 个测试），对照前端检查引擎函数目录，把画板编译为 WASM，并运行前端的类型检查、lint 和测试（约 1,350 个）。最后还会检查代码质量、依赖的许可证和发布脚本。CI 运行同一个关卡，并在 Postgres 和 pgrust 上测试服务器。
