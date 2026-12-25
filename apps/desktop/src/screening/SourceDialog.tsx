@@ -176,8 +176,9 @@ export function SourceDialog({
         <TextField
           label={t("screening:source_date")}
           placeholder={t("screening:source_date_placeholder")}
-          // The day in words: 05/03 is March to some and May to others.
-          helperText={day ? fmt.date(new Date(`${day}T12:00:00`).getTime(), { dateStyle: "long" }) : t("screening:source_date_hint")}
+          // The day in words: 05/03 is March to some and May to others. A day
+          // of the calendar, not a moment here: read and written in UTC.
+          helperText={day ? fmt.date(new Date(`${day}T00:00:00Z`), { dateStyle: "long", timeZone: "UTC" }) : t("screening:source_date_hint")}
           error={day === null}
           errorText={t("screening:source_date_invalid")}
           value={date}

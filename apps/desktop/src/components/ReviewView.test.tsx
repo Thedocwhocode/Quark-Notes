@@ -40,14 +40,18 @@ function show(api: Partial<Api>, onOpen = vi.fn()) {
       <ReviewView version={version} onOpen={onOpen} />
     </ApiContext.Provider>
   );
-  const { rerender } = render(at(0));
+  const { rerender, unmount } = render(at(0));
   // A sync that changed the account's list: the tab reads its queue again.
   const synced = (version: number) => rerender(at(version));
-  return { onOpen, synced };
+  return { onOpen, synced, unmount };
 }
 
 /** Asks to see the passage of the card on screen, once it is there. */
 const reveal = async () => fireEvent.click(await screen.findByShadowRole("button", { name: "Mostrar o trecho" }));
+
+/** The words of the button with the focus; nothing when no button has it (the
+ * page itself holds every word on screen, so it does not count). */
+const focused = () => (document.activeElement?.matches("md-filled-button") ? document.activeElement.textContent?.trim() : undefined);
 
 /** Shows the tab with a first read of the queue that fails and a second
  * that gives the due card, and waits for the warning. */
@@ -126,7 +130,7 @@ describe("ReviewView", () => {
     // Back again, it is asked again, and the keyboard is where the card is.
     await screen.findByShadowRole("button", { name: "Mostrar o trecho" });
     hidden();
-    expect(document.activeElement?.textContent).toContain("Mostrar o trecho");
+    expect(focused()).toBe("Mostrar o trecho");
   });
 
   it("shows the loading sign while the first read is on its way", () => {
@@ -218,6 +222,31 @@ describe("ReviewView", () => {
     fireEvent.click(await screen.findByShadowRole("button", { name: `Fácil: volta ${waitText(15, "pt-BR")}` }));
     expect(await screen.findByShadowText(/Tudo revisado por agora/)).toBeTruthy();
     expect(reviewQueue).toHaveBeenCalledTimes(2);
+  });
+
+  it("takes the keyboard to the next card when the queue is slow to come back, unless the person moved on", async () => {
+    for (const moved of [false, true]) {
+      let back: (q: ReviewQueue) => void = () => undefined;
+      const reviewQueue = vi
+        .fn<() => Promise<ReviewQueue>>()
+        .mockResolvedValueOnce(due)
+        .mockImplementationOnce(() => new Promise((resolve) => (back = resolve)));
+      const { unmount } = show({ reviewQueue, reviewAnswer: vi.fn(async () => null) });
+      const elsewhere = document.body.appendChild(document.createElement("button"));
+      await reveal();
+      fireEvent.click(await screen.findByShadowRole("button", { name: `Fácil: volta ${waitText(15, "pt-BR")}` }));
+      // No card on screen while the queue is read again.
+      await waitFor(() => expect(screen.queryByShadowRole("region", { name: "Cartão de revisão" })).toBeNull());
+      await waitFor(() => expect(reviewQueue).toHaveBeenCalledTimes(2));
+      if (moved) elsewhere.focus();
+      back({ ...due, due: [{ ...card, id: "c2" }] });
+      const next = await screen.findByShadowRole("button", { name: "Mostrar o trecho" });
+      await waitFor(() => expect(next.isConnected).toBe(true));
+      if (moved) expect(document.activeElement).toBe(elsewhere);
+      else expect(focused()).toBe("Mostrar o trecho");
+      elsewhere.remove();
+      unmount();
+    }
   });
 
   it("offers to try again when the queue could not be read", async () => {

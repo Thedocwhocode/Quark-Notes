@@ -137,10 +137,14 @@ export function ReviewView({ version, onOpen }: { version: number; onOpen: (card
   const section = useRef<HTMLElement>(null);
   const follow = useRef(false);
   useEffect(() => {
-    if (!follow.current) return;
+    // While the queue is read again there is no card: the focus waits for it.
+    if (!follow.current || !queue) return;
     follow.current = false;
+    // The person may have gone somewhere else meanwhile: they stay there.
+    const at = document.activeElement;
+    if (at && at !== document.body && !section.current?.contains(at)) return;
     section.current?.querySelector<HTMLElement>("[data-next]")?.focus();
-  }, [open, card]);
+  }, [open, card, queue]);
 
   /** Sends the answer to the card on screen; the vault gives back the queue
    * that follows. One answer at a time, so a double click is one answer.

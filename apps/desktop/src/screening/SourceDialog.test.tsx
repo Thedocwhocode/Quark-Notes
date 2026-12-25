@@ -105,6 +105,20 @@ describe("the dialog of a search", () => {
     expect(onSave).toHaveBeenCalledWith("s1", "PubMed", "2026-03-05");
   });
 
+  it("says the very day it stores, also where the clocks skipped that day", async () => {
+    // Samoa crossed the date line: there, 30 December 2011 never was.
+    vi.stubEnv("TZ", "Pacific/Apia");
+    try {
+      expect(new Date("2011-12-30T12:00:00").getDate()).toBe(31);
+      show({ kind: "edit", source: PUBMED });
+      const dialog = await findDialog("Busca");
+      fireEvent.input(within(dialog).getByShadowLabelText("Dia da busca"), { target: { value: "30/12/2011" } });
+      expect(await screen.findByShadowText("30 de dezembro de 2011")).toBeTruthy();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("lists the notes a failed import could not trash", async () => {
     const notes = [
       { id: "n1", title: "Sono e pressão" },
