@@ -9,6 +9,18 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.11.2] - 2026-12-25
+
+### Em linguagem simples
+
+#### Mudado
+
+- **O app já sabe reconhecer o lacre do Quark Notes.** A versão anterior trouxe a máquina de atualizar, mas faltava o molde para conferir o lacre, e sem ele o app nem procurava versões novas. Agora o molde (a chave pública) vai dentro de cada instalador. Um pacote com outro lacre é recusado. Se você instalou uma cópia de teste feita antes desta versão, baixe o próximo instalador à mão; dali em diante, o app avisa sozinho.
+
+### Mudado
+
+- `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`): a chave pública de assinatura do projeto. A privada fica só no ambiente `publicacao` do GitHub e na cópia guardada por quem mantém o projeto. Teste: `test_the_app_carries_a_whole_public_key`, em `scripts/publicar_test.py`, confere que a chave está inteira e que é a pública.
+
 ## [v0.11.1] - 2026-12-25
 
 ### Em linguagem simples

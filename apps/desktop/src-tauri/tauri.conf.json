@@ -53,7 +53,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDNBMTkzREUxNDA3OUNFRUMKUldUc3pubEE0VDBaT2tockREQS91YkV5VFRwcStoc1F4UTRyN09TUUVscURiQkpSU3ZaM2RpWGwK",
       "endpoints": ["https://github.com/Thedocwhocode/Quark-Notes/releases/latest/download/latest.json"],
       "requireSignedVersion": true,
       "windows": { "installMode": "passive" }

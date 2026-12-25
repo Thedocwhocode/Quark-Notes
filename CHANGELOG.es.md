@@ -11,6 +11,10 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.11.2: la app ya reconoce el precinto de Quark Notes
+
+- **La app ya sabe reconocer el precinto de Quark Notes.** La versión anterior trajo la máquina de actualizar, pero faltaba el molde para comprobar el precinto, y sin él la app ni siquiera buscaba versiones nuevas. Ahora el molde (la clave pública) va dentro de cada instalador. Un paquete con otro precinto se rechaza. Si instalaste una copia de prueba hecha antes de esta versión, descarga a mano el próximo instalador; a partir de ahí, la app avisa sola.
+
 ### v0.11.1: el cribado muestra el resumen y las tarjetas preguntan primero
 
 - **El cribado muestra el resumen.** La etapa se llama "Título y resumen", pero el resumen que venía en el archivo de la búsqueda solo aparecía al abrir cada artículo. Ahora está debajo del título, junto a los botones de decisión. Antes era como corregir un examen leyendo solo el nombre del estudiante. Si el registro no tiene resumen, el cribado lo dice, y el de un artículo sensible solo aparece con el cajón abierto.

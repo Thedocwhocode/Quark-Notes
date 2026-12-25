@@ -11,6 +11,10 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.11.2: the app can recognize the Quark Notes seal
+
+- **The app can now recognize the Quark Notes seal.** The previous version brought the update machinery, but the template for checking the seal was missing, and without it the app did not even look for new versions. Now the template (the public key) goes inside every installer. A package with any other seal is refused. If you installed a test copy made before this version, download the next installer by hand; from then on, the app tells you by itself.
+
 ### v0.11.1: screening with the abstract in view, and cards that ask first
 
 - **The screening shows the abstract.** The stage is called "Title and abstract", but the abstract that came in the search's file showed only when you opened each article. Now it sits under the title, just above "Include", "Exclude" and "Maybe". Before, it was like grading an exam by reading only the student's name. If the record has no abstract, the screening says so, and a sensitive article's shows only with the drawer open.

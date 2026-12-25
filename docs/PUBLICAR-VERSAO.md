@@ -47,8 +47,10 @@ versões tudo o que você não reconhecer, crie uma chave nova, publique um inst
 ela e avise as pessoas para baixá-lo à mão, porque os apps antigos seguem confiando na
 chave velha.
 
-Enquanto o `pubkey` está vazio, os instaladores funcionam, mas o app não procura
-atualização e a conferência do passo 3 abaixo recusa a versão.
+A chave pública do projeto está no `pubkey` desde a v0.11.2. Um instalador montado antes
+dela funciona, mas não procura atualização: quem o usa baixa o próximo à mão. O teste
+`test_the_app_carries_a_whole_public_key` reprova uma chave cortada na cópia ou a privada
+no lugar dela.
 
 ## A cada versão
 
