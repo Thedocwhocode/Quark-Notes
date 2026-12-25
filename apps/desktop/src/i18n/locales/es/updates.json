@@ -1,0 +1,19 @@
+{
+  "title": "Versión de la app",
+  "current": "Usas la versión {{version}}.",
+  "current_source": "Usas la versión {{version}}, abierta desde el código fuente. No se actualiza sola.",
+  "auto": "Avisar cuando haya una versión nueva",
+  "auto_hint": "Al abrir la bóveda, como máximo cada 12 horas, la app pregunta a GitHub cuál es la versión más nueva. Nada tuyo va en la solicitud, pero GitHub ve la dirección de internet de quien pregunta. Descargar e instalar solo ocurren cuando haces clic.",
+  "look": "Buscar ahora",
+  "newest": "Ya tienes la versión más nueva.",
+  "found": "La versión {{version}} está disponible",
+  "download_hint": "Usas la {{current}}. La app comprueba la firma del archivo antes de instalarlo.",
+  "download": "Descargar",
+  "downloading": "Descargando la versión nueva",
+  "downloaded": "La versión {{version}} está lista para instalar",
+  "restart_hint": "La bóveda se cierra y la app se abre de nuevo, actualizada desde la {{current}}. Tus notas quedan como están.",
+  "installing": "Instalando la versión nueva",
+  "installing_hint": "La bóveda se cierra y la app se abre de nuevo sola. Si el sistema pide la contraseña de administrador, es para instalar el archivo ya comprobado.",
+  "restart": "Reiniciar y actualizar",
+  "not_now": "Ahora no"
+}

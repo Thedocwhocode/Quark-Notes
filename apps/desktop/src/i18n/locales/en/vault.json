@@ -32,6 +32,7 @@
   "linking": "Fetching the vault…",
   "link": "Link this device",
   "closed_idle": "The vault closed by itself after a while unused. Enter the password to go on.",
+  "closed_update": "The update did not finish: the system did not open the installer. The app is still on the current version and your notes are as they were. Enter the password to go on.",
   "deleted_title": "Account deleted",
   "deleted_subtitle": "See what was deleted and keep the receipt.",
   "deleted_server": "The sync server deleted the account. Notes: {{notes}}. Devices: {{devices}}. Invites: {{invites}}.",

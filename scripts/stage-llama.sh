@@ -90,4 +90,6 @@ cmake -S "$src" -B "$build" -G Ninja "${flags[@]}" >/dev/null
 cmake --build "$build" --config Release --target llama-server -j "$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
 mkdir -p "$(dirname "$out")"
 cp "$build/bin/llama-server$ext" "$out"
+# The license that must travel with the program (tauri.completo.conf.json).
+cp "$src/LICENSE" "$(dirname "$out")/llama.cpp-LICENSE.txt"
 echo "staged $(basename "$out") ($LLAMA_TAG, $backend)"

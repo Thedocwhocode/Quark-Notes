@@ -32,6 +32,7 @@
   "linking": "正在获取保险库…",
   "link": "关联此设备",
   "closed_idle": "保险库闲置一段时间后已自动关闭。请输入密码继续。",
+  "closed_update": "更新未完成：系统没有打开安装程序。应用仍是当前版本，你的笔记保持原样。请输入密码继续。",
   "deleted_title": "账户已删除",
   "deleted_subtitle": "查看已删除的内容，并保存凭证。",
   "deleted_server": "同步服务器已删除该账户。笔记：{{notes}}。设备：{{devices}}。邀请：{{invites}}。",

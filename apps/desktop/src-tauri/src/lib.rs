@@ -22,6 +22,7 @@ pub mod shortcut;
 pub mod site;
 pub mod sync;
 pub mod tasks;
+pub mod updates;
 pub mod voice;
 pub mod zotero;
 
@@ -95,6 +96,44 @@ async fn vault_lock(b: B<'_>) -> CmdResult<()> {
 async fn vault_touch(b: B<'_>) -> CmdResult<()> {
     b.idle_touch();
     Ok(())
+}
+/// This version of the app and where a newer one stands (`updates.rs`).
+#[tauri::command]
+async fn update_view(app: tauri::AppHandle, b: B<'_>) -> CmdResult<updates::UpdateView> {
+    blocking(&b, move |b| Ok(updates::view(&app, b))).await
+}
+/// Looks for a newer version: at once when the person `asked`, or only when
+/// it is time and allowed.
+#[tauri::command]
+async fn update_look(
+    app: tauri::AppHandle,
+    b: B<'_>,
+    asked: bool,
+) -> CmdResult<updates::UpdateView> {
+    updates::look(&app, b.inner(), asked).await
+}
+/// Keeps whether the app looks for new versions by itself.
+#[tauri::command]
+async fn update_set_auto(b: B<'_>, auto: bool) -> CmdResult<()> {
+    blocking(&b, move |b| b.set_updates_auto(auto)).await
+}
+/// Downloads the version found and checks its signature, telling the
+/// percentage on `progress`.
+#[tauri::command]
+async fn update_download(
+    app: tauri::AppHandle,
+    b: B<'_>,
+    progress: tauri::ipc::Channel<u8>,
+) -> CmdResult<()> {
+    updates::download(&app, b.inner(), |p| {
+        let _ = progress.send(p);
+    })
+    .await
+}
+/// Installs the downloaded version, closes the vault and opens the app again.
+#[tauri::command]
+async fn update_install(app: tauri::AppHandle, b: B<'_>) -> CmdResult<()> {
+    blocking(&b, move |b| updates::install(&app, b)).await
 }
 /// This device's wait in minutes before the vault closes by itself; 0 is never.
 #[tauri::command]
@@ -2140,6 +2179,9 @@ pub fn run() {
         // Where the shortcut leaves what was said when another app is in
         // focus. Written only from Rust; the window cannot read it.
         .plugin(tauri_plugin_clipboard_manager::init())
+        // New versions of the app (`updates.rs`), only from Rust too.
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updates::Updates::default())
         .setup(|app| {
             let dir: std::path::PathBuf = match std::env::var_os("QUARK_NOTES_DIR") {
                 Some(d) => d.into(),
@@ -2469,6 +2511,11 @@ pub fn run() {
             share_accept,
             share_decline,
             vault_link,
+            update_view,
+            update_look,
+            update_set_auto,
+            update_download,
+            update_install,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Quark Notes");

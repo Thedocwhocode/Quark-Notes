@@ -1,0 +1,43 @@
+/* The vault screens: the brand's picture on the left, the form on the right.
+   In a narrow window only the form stays. */
+.qn-door { position: relative; height: 100%; overflow: hidden; background: var(--md-sys-color-surface); }
+.qn-door-form { position: absolute; inset: 0 0 0 50%; display: grid; place-items: center; padding: 16px; overflow: auto; }
+.qn-brand {
+  position: absolute; inset: 0 50% 0 0; z-index: 1; overflow: hidden;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: radial-gradient(circle at 50% 45%, #15112f, #07060f 75%);
+}
+.qn-brand-stage { position: relative; flex: none; width: min(50vw, 78vh); aspect-ratio: 1; }
+.qn-brand-scene, .qn-brand-subject { position: absolute; inset: 0; width: 100%; height: 100%; user-select: none; }
+/* The picture's edges melt into the background. */
+.qn-brand-scene { -webkit-mask-image: radial-gradient(closest-side, #000 84%, transparent); mask-image: radial-gradient(closest-side, #000 84%, transparent); }
+/* Hides the book until its turn in the opening. */
+.qn-brand-veil { position: absolute; inset: 0; opacity: 0; background: linear-gradient(transparent 60%, #0b0919 72%); }
+.qn-brand-name { position: relative; margin: -4vh 0 0; font-size: clamp(28px, 5vh, 48px); font-weight: 700; letter-spacing: -0.02em; color: #f8ead0; text-shadow: 0 0 28px rgb(255 180 92 / 0.45); }
+
+@media (max-width: 760px) {
+  .qn-brand { display: none; }
+  .qn-door-form { inset: 0; }
+}
+/* The picture already says the name: the form keeps it for screen readers. */
+@media (min-width: 760.02px) {
+  .qn-door-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
+
+/* The opening, in 2.7 s (OPENING_MS in BrandScene.tsx). */
+.qn-opening .qn-brand { animation: qn-aside 500ms cubic-bezier(0.3, 0, 0.1, 1) 2000ms backwards; }
+.qn-opening .qn-brand-scene { animation: qn-ignite 800ms ease-out backwards; }
+.qn-opening .qn-brand-veil { animation: qn-unveil 450ms ease-out 450ms backwards; }
+.qn-opening .qn-brand-subject { animation: qn-fly 600ms cubic-bezier(0.2, 0.8, 0.2, 1) calc(700ms + var(--qn-order) * 90ms) backwards; }
+.qn-opening .qn-brand-name { animation: qn-rise 450ms ease-out 1450ms backwards; }
+.qn-opening .qn-door-form { animation: qn-enter 500ms ease-out 2200ms backwards; }
+/* No picture to wait for: the form is there at once. */
+@media (max-width: 760px) {
+  .qn-opening .qn-door-form { animation: none; }
+}
+@keyframes qn-aside { from { right: 0; } }
+@keyframes qn-ignite { from { opacity: 0; transform: scale(0.82); filter: brightness(2.2); } }
+@keyframes qn-unveil { from { opacity: 1; } }
+@keyframes qn-fly { from { opacity: 0; transform: translate(var(--qn-from)) scale(0.1); } }
+@keyframes qn-rise { from { opacity: 0; transform: translateY(12px); } }
+@keyframes qn-enter { from { opacity: 0; transform: translateX(24px); } }

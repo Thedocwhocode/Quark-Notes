@@ -21,6 +21,7 @@
 // before the plates are made.
 import DOMPurify from "dompurify";
 import katex from "katex";
+import icon from "../brand/icon.svg?raw";
 import { DOC_CSS } from "../preview/docStyles";
 import { safeEngineCss, sanitize } from "../preview/Preview";
 import type { SiteFile, SitePage } from "../lib/types";
@@ -135,6 +136,9 @@ export function cleanBody(html: string, pages: ReadonlySet<string>): string {
   });
 }
 
+/** The app's icon, shown on the browser's tab. Rust takes this name only with this very picture. */
+const SITE_ICON = "icone.svg";
+
 /** One finished page around `body`. */
 function document_(title: string, body: string, css: string | null, labels: SiteLabels): string {
   const extra = css ? `\n<link rel="stylesheet" href="${escapeHtml(css)}">` : "";
@@ -146,6 +150,7 @@ function document_(title: string, body: string, css: string | null, labels: Site
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>${escapeHtml(title)}</title>
+<link rel="icon" type="image/svg+xml" href="${SITE_ICON}">
 <link rel="stylesheet" href="estilo.css">${extra}
 </head>
 <body>
@@ -205,5 +210,6 @@ export function buildSite(pages: SitePage[], labels: SiteLabels): SiteFile[] {
     files.push({ name: page.file, text: document_(page.title, cleanBody(page.html, names), sheet, labels) });
     if (sheet) files.push({ name: sheet, text: css });
   }
+  files.push({ name: SITE_ICON, text: icon });
   return files;
 }

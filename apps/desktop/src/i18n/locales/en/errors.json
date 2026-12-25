@@ -246,5 +246,11 @@
   "account_delete_in_progress": "The account is being deleted: the master key cannot change now.",
   "account_delete_keys_changing": "The vault's keys are being changed right now: delete the account once that is done.",
   "keys_change_busy": "Another change of keys is already under way.",
-  "account_delete_server_changed": "The Sync server changed while the account was being deleted. Nothing was deleted; try again."
+  "account_delete_server_changed": "The Sync server changed while the account was being deleted. Nothing was deleted; try again.",
+  "update_unreachable": "Couldn't ask for the newest version. Check your connection and try again.",
+  "update_bad_signature": "The downloaded file does not carry the Quark Notes signature. It was discarded and nothing was installed.",
+  "update_failed": "The update did not finish and the app stays on the current version: {{detail}}",
+  "update_none": "There is no new version downloaded to install.",
+  "update_while_recording": "A recording is in progress. Finish it and update afterwards.",
+  "update_choice_save_failed": "Couldn't save that choice: {{detail}}"
 }

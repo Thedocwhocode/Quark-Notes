@@ -243,5 +243,11 @@
   "account_delete_in_progress": "账户正在删除中：现在不能更改主密钥。",
   "account_delete_keys_changing": "保险库的密钥正在更换中：请在更换完成后再删除账户。",
   "keys_change_busy": "另一项密钥更换已在进行中。",
-  "account_delete_server_changed": "删除账户期间同步服务器发生了变化。未删除任何内容；请重试。"
+  "account_delete_server_changed": "删除账户期间同步服务器发生了变化。未删除任何内容；请重试。",
+  "update_unreachable": "无法查询最新版本。请检查网络连接后重试。",
+  "update_bad_signature": "下载的文件没有 Quark Notes 的签名，已被丢弃，未安装任何内容。",
+  "update_failed": "更新未完成，应用仍为当前版本：{{detail}}",
+  "update_none": "没有已下载的新版本可供安装。",
+  "update_while_recording": "正在录音。请先结束录音，然后再更新。",
+  "update_choice_save_failed": "无法保存该选择：{{detail}}"
 }

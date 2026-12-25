@@ -25,6 +25,13 @@ Os nomes dos ícones são os dos próprios conjuntos, em inglês. Alguns ícones
 Healthicons têm `_` no nome; no app eles aparecem com `-` (por exemplo,
 `blister-pills-round-x16`), porque o cofre só guarda letras minúsculas, números e `-`.
 
+## Marca e imagem da abertura
+
+A cena do buraco negro com o livro (`apps/desktop/src/brand/scene.webp` e `symbols.webp`)
+foi gerada por inteligência artificial, com o Nano Banana pela ElevenLabs, a pedido do
+dono do projeto, e depois separada em camadas. O ícone (`icon.svg`) foi escrito
+direto em SVG a partir dela.
+
 ## Ícones da interface
 
 Os ícones dos botões do app são do [Material Symbols](https://fonts.google.com/icons)

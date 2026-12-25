@@ -26,8 +26,12 @@ use crate::backend::{Backend, first_free, windows_device};
 use crate::msg::Msg;
 
 /// Most files one site has: a page and a style sheet for each note, the
-/// list of pages and the shared style sheet.
-const MAX_SITE_FILES: usize = 2 * qn_core::MAX_SITE_NOTES + 2;
+/// list of pages, the shared style sheet and the icon.
+const MAX_SITE_FILES: usize = 2 * qn_core::MAX_SITE_NOTES + 3;
+
+/// The one picture a site has, for the browser's tab: its name and its
+/// whole text. An SVG can hold code, so no other one is taken.
+const SITE_ICON: (&str, &str) = ("icone.svg", include_str!("../../src/brand/icon.svg"));
 /// Most bytes one site takes, all files together.
 const MAX_SITE_BYTES: usize = 256 * 1024 * 1024;
 /// Longest file name, with its ending.
@@ -111,7 +115,7 @@ impl Backend {
 
 /// Writes `files` to a new folder in `dir`, and says where it is. Each
 /// name must be one the site's builder makes (`a`-`z`, `0`-`9` and `-`,
-/// ending in `.html` or `.css`), given once, with an `index.html` among
+/// ending in `.html` or `.css`) or the app's own icon, given once, with an `index.html` among
 /// them; no file may hold a `<script` tag, which no page of the site has.
 /// Nothing is written unless every file passes; a folder left half written
 /// by a failed write is taken away again.
@@ -146,7 +150,8 @@ fn check_site(files: &[SiteFile]) -> CmdResult<()> {
     let mut names = std::collections::HashSet::new();
     let mut total = 0usize;
     for f in files {
-        if !site_name(&f.name) || !names.insert(f.name.as_str()) {
+        let icon = (f.name.as_str(), f.text.as_str()) == SITE_ICON;
+        if !(icon || site_name(&f.name)) || !names.insert(f.name.as_str()) {
             return bad("nome de arquivo do site");
         }
         total = total.saturating_add(f.text.len());
@@ -306,6 +311,14 @@ mod tests {
             );
         }
         assert!(check_site(&[file("index.html", "<p>scripts são proibidos</p>")]).is_ok());
+    }
+
+    #[test]
+    fn the_only_picture_a_site_takes_is_the_apps_icon() {
+        let site = |name, text| check_site(&[file("index.html", "x"), file(name, text)]);
+        assert!(site("icone.svg", SITE_ICON.1).is_ok());
+        assert!(site("icone.svg", "<svg onload=\"x()\"/>").is_err());
+        assert!(site("outro.svg", SITE_ICON.1).is_err());
     }
 
     #[test]

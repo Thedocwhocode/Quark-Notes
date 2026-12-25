@@ -2232,3 +2232,18 @@ export interface ExportedAll {
   /** Notes written with what is here, part of whose content may still be on its way. */
   incomplete: number;
 }
+
+/** This version of the app and where a newer one stands (`updates.rs`). */
+export interface UpdateView {
+  current: string;
+  /** This copy can update itself: installed, not run from the source code. */
+  ready: boolean;
+  /** The app looks for new versions by itself. */
+  auto: boolean;
+  /** The newer version found, if any. */
+  found: string | null;
+  /** That version is on its way. */
+  downloading: boolean;
+  /** That version is here and its signature was checked. */
+  downloaded: boolean;
+}

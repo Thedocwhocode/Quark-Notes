@@ -1,0 +1,19 @@
+{
+  "title": "App version",
+  "current": "You are using version {{version}}.",
+  "current_source": "You are using version {{version}}, run from the source code. It does not update itself.",
+  "auto": "Tell me when there is a new version",
+  "auto_hint": "When the vault opens, at most every 12 hours, the app asks GitHub which version is the newest. Nothing of yours goes in the request, but GitHub sees the internet address that asks. Downloading and installing happen only when you click.",
+  "look": "Check now",
+  "newest": "You already have the newest version.",
+  "found": "Version {{version}} is available",
+  "download_hint": "You are using {{current}}. The app checks the file's signature before installing it.",
+  "download": "Download",
+  "downloading": "Downloading the new version",
+  "downloaded": "Version {{version}} is ready to install",
+  "restart_hint": "The vault closes and the app opens again, updated from {{current}}. Your notes stay as they are.",
+  "installing": "Installing the new version",
+  "installing_hint": "The vault closes and the app opens again by itself. If the system asks for the administrator password, it is to install the file already checked.",
+  "restart": "Restart and update",
+  "not_now": "Not now"
+}

@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::{PW, RATE, RecordedMic, after, backend, tone};
+use quark_notes_desktop::backend::Backend;
 use quark_notes_desktop::idle::IdleClock;
 use quark_notes_desktop::meeting::MeetingStart;
 
@@ -142,21 +143,66 @@ fn a_touch_while_closed_does_nothing() {
     );
 }
 
+/// An open vault with a microphone and the notice about recording already read.
+fn ready_to_record(dir: &std::path::Path) -> Arc<Backend> {
+    let b = backend(dir);
+    b.set_microphone(Arc::new(RecordedMic(tone(2.0, RATE))));
+    b.meeting_explained().unwrap();
+    b
+}
+
 #[test]
 fn a_meeting_being_recorded_keeps_the_vault_open() {
     let tmp = tempfile::tempdir().unwrap();
-    let b = backend(tmp.path());
-    b.set_microphone(Arc::new(RecordedMic(tone(2.0, RATE))));
-    b.meeting_explained().unwrap();
+    let b = ready_to_record(tmp.path());
     b.meeting_start(&MeetingStart::default()).unwrap();
     let t0 = IdleClock::now();
     b.idle_touch_at(t0);
     assert!(!b.idle_check(after(t0, 60 * MIN)));
     assert_eq!(b.status(), "unlocked");
     assert!(b.meeting_status().recording.is_some(), "still recording");
+    // Nor does a new version cut it: it is not even put in place.
+    let refused = b.change_version(&mut false, || panic!("installed while recording"));
+    assert_eq!(refused.unwrap_err().code, "update_while_recording");
 
     b.meeting_stop().unwrap();
     // The count starts again from the last look made while recording.
     assert!(!b.idle_check(after(t0, 70 * MIN)));
     assert!(b.idle_check(after(t0, 75 * MIN)));
+}
+
+#[test]
+fn a_new_version_waits_for_a_recording_that_began_while_it_was_put_in_place() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = ready_to_record(tmp.path());
+    let mut placed = false;
+    // The system asks for the administrator's password; a meeting begins.
+    let refused = b.change_version(&mut placed, || {
+        b.meeting_start(&MeetingStart::default()).map(|_| ())
+    });
+    assert_eq!(refused.unwrap_err().code, "update_while_recording");
+    assert!(
+        placed,
+        "the new version is there, only the restart is missing"
+    );
+    assert_eq!(b.status(), "unlocked");
+    assert!(b.meeting_status().recording.is_some(), "still recording");
+
+    b.meeting_stop().unwrap();
+    b.change_version(&mut placed, || panic!("installed twice"))
+        .unwrap();
+    assert_eq!(b.status(), "locked", "closed for the restart");
+}
+
+#[test]
+fn a_new_version_that_could_not_be_put_in_place_leaves_the_vault_open() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let mut placed = false;
+    let refused = b.change_version(&mut placed, || {
+        Err(quark_notes_desktop::msg::Msg::new("update_failed"))
+    });
+    assert_eq!(refused.unwrap_err().code, "update_failed");
+    assert!(!placed);
+    assert_eq!(b.status(), "unlocked");
 }
