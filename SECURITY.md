@@ -8,7 +8,7 @@ grave que existe aqui, e agradecemos muito quem a encontrar.
 
 | Versão | Recebe correções de segurança |
 |---|---|
-| `main` (última v0.2.x) | ✅ |
+| A mais nova do [CHANGELOG](CHANGELOG.md), que é a de `main` | ✅ |
 | Anteriores | ❌ |
 
 ## Como relatar uma vulnerabilidade
