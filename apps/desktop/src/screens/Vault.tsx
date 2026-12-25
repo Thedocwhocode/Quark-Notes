@@ -1,7 +1,9 @@
 // The three doors into the vault. The password and the 24 words never
 // leave this device: they are handed to Rust, which derives the keys.
 import { useState, type FormEvent, type ReactNode } from "react";
-import { Alert, Button, Checkbox, Icon, TextField } from "../ui";
+import { Alert, Button, Checkbox, TextField } from "../ui";
+import { BrandScene, useOpening } from "../brand/BrandScene";
+import icon from "../brand/icon.svg";
 import { useApi } from "../lib/context";
 import { useT } from "../i18n";
 import { errorText } from "../lib/api";
@@ -9,27 +11,31 @@ import { NewPasswordField, PasswordField, usePasswordCheck, usePasswordSubmit } 
 import { LanguageMenu } from "../components/LanguagePicker";
 import type { AccountDeleteReport } from "../lib/types";
 
-/** The card every vault screen sits in: the app's name, the language menu, a title and
- * a subtitle. */
+/** The card every vault screen sits in, beside the brand's picture: the app's name, the
+ * language menu, a title and a subtitle. */
 function Shell({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
+  const opening = useOpening();
   return (
-    <div style={{ height: "100%", display: "grid", placeItems: "center", background: "var(--md-sys-color-surface)", padding: 16, overflow: "auto" }}>
-      <div className="qn-paper qn-outline" style={{ width: "100%", maxWidth: 440, padding: 32, borderRadius: 24 }}>
-        <div style={{ display: "flex", flexDirection: "row", gap: 12, alignItems: "center", marginBottom: 16 }}>
-          <div style={{ width: 36, height: 36, borderRadius: 16, background: "var(--md-sys-color-primary)", color: "#fff", display: "grid", placeItems: "center" }}>
-            <Icon name="lock" />
+    <div className={opening ? "qn-door qn-opening" : "qn-door"}>
+      <BrandScene />
+      <div className="qn-door-form">
+        <div className="qn-paper qn-outline" style={{ width: "100%", maxWidth: 440, padding: 32, borderRadius: 24 }}>
+          <div style={{ display: "flex", flexDirection: "row", gap: 12, alignItems: "center", marginBottom: 16 }}>
+            <img src={icon} alt="" width={40} height={40} />
+            <div style={{ flex: 1 }}>
+              {/* i18n-ignore: the product name */}
+              <p className="qn-title qn-door-name">Quark Notes</p>
+            </div>
+            <LanguageMenu />
           </div>
-          {/* i18n-ignore: the product name */}
-          <p className="qn-title" style={{ flex: 1 }}>Quark Notes</p>
-          <LanguageMenu />
+          <p className="qn-headline" style={{ marginBottom: 4 }}>
+            {title}
+          </p>
+          <p className="qn-text qn-muted" style={{ marginBottom: 24, fontSize: 14 }}>
+            {subtitle}
+          </p>
+          {children}
         </div>
-        <p className="qn-headline" style={{ marginBottom: 4 }}>
-          {title}
-        </p>
-        <p className="qn-text qn-muted" style={{ marginBottom: 24, fontSize: 14 }}>
-          {subtitle}
-        </p>
-        {children}
       </div>
     </div>
   );

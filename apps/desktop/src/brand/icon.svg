@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Quark Notes</title>
+  <rect width="512" height="512" rx="116" fill="#1b1548"/>
+  <g transform="rotate(-22 256 205)" fill="none" stroke-width="30">
+    <path d="M68 205a188 54 0 0 1 376 0" stroke="#d9602f"/>
+    <circle cx="256" cy="205" r="112" fill="#050409" stroke="#ffb45c" stroke-width="12"/>
+    <path d="M68 205a188 54 0 0 0 376 0" stroke="#f79a3e"/>
+    <path d="M150 249a188 54 0 0 0 212 0" stroke="#ffd27a"/>
+  </g>
+  <path d="M74 356 256 396l182-40v74L256 470 74 430z" fill="#c8462b"/>
+  <path d="M256 384c-44-38-104-50-164-44v66c60-6 120 4 164 38z" fill="#fff6e3"/>
+  <path d="M256 384c44-38 104-50 164-44v66c-60-6-120 4-164 38z" fill="#f3e2c2"/>
+</svg>

@@ -63,7 +63,7 @@ describe("site dialog", () => {
     // In the list's order, with the fixed words for left-out links.
     expect(sitePages).toHaveBeenCalledWith(["a", "c"], t("site:unpublished"), t("site:untitled"), false);
     const files = saveSite.mock.calls[0][0] as SiteFile[];
-    expect(files.map((f) => f.name)).toEqual(["index.html", "estilo.css", "a.html", "c.html"]);
+    expect(files.map((f) => f.name)).toEqual(["index.html", "estilo.css", "a.html", "c.html", "icone.svg"]);
     for (const f of files) expect(f.text.toLowerCase()).not.toContain("<script");
     expect(files[2].text).toContain('<a href="c.html">c</a>');
     expect(await screen.findByShadowText(t("site:saved", { path: "/home/eu/Downloads/site-quark-notes" }))).toBeTruthy();

@@ -70,7 +70,7 @@ describe("buildSite", () => {
   const byName = new Map(files.map((f) => [f.name, f.text]));
 
   it("makes the list of pages, the shared styles and each page", () => {
-    expect(files.map((f) => f.name)).toEqual(["index.html", "estilo.css", "pagina-a.html", "pagina-a.css", "pagina-c.html"]);
+    expect(files.map((f) => f.name)).toEqual(["index.html", "estilo.css", "pagina-a.html", "pagina-a.css", "pagina-c.html", "icone.svg"]);
     const index = byName.get("index.html")!;
     expect(index).toContain('<a href="pagina-a.html">A &lt;b&gt;</a>');
     expect(index).toContain("<title>Páginas &lt;do site&gt;</title>");
@@ -82,6 +82,7 @@ describe("buildSite", () => {
       if (f.name.endsWith(".html")) {
         expect(f.text).toContain(`<meta http-equiv="Content-Security-Policy" content="${SITE_CSP}">`);
         expect(f.text).toContain('<a href="index.html">Início</a>');
+        expect(f.text).toContain('<link rel="icon" type="image/svg+xml" href="icone.svg">');
       }
     }
     expect(SITE_CSP).toContain("default-src 'none'");

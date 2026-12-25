@@ -11,6 +11,11 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.10.35: a brand and an opening
+
+- **Quark Notes has a brand and an opening.** When the app opens, a black hole lights up, a spellbook appears, and six symbols fly out of it: medicine, artificial intelligence, science, physics, mathematics and neural networks. Then comes the name and, last, the password screen, with the picture beside it. It is like a theater curtain with the stage already set: the password field is ready from the start, and the first key or click ends the opening. It plays once each time the app opens, not when the vault closes by itself, and it does not play if your system asks for less motion.
+- **A new icon on the computer and on the browser tab.** The installed program and the sites you export show the book with the black hole.
+
 ### v0.10.34: a list that does not freeze, dates with month names, and safer tables
 
 - **The notes list no longer freezes in a vault with many articles.** The app drew every note at once and measured each article's cover before letting you do anything. Now it draws the first 60, brings the next ones as you scroll, and makes a few covers at a time, like a waiter who brings dishes as they are ready instead of holding the door shut until the whole banquet is done. In a test vault of 2,000 articles, opening the list froze the window for 15.8 seconds; now the longest pause was 0.1 seconds on opening and 0.18 seconds on scrolling.

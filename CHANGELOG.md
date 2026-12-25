@@ -9,6 +9,25 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.10.35] - 2026-12-25
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **O Quark Notes tem uma marca e uma abertura.** Ao abrir o app, um buraco negro acende, um livro de magia aparece e dele saem seis símbolos: medicina, inteligência artificial, ciência, física, matemática e redes neurais. Depois vem o nome e, por fim, a tela da senha, com a imagem ao lado. É como a cortina de um teatro com o palco já montado: o campo da senha está pronto desde o começo, e a primeira tecla ou clique encerra a abertura. Ela toca uma vez a cada vez que o app abre, não quando o cofre se fecha sozinho, e não toca se o seu sistema pede menos movimento.
+- **Ícone novo no computador e na aba do navegador.** O programa instalado e os sites que você exporta mostram o livro com o buraco negro.
+
+### Adicionado
+
+- `apps/desktop/src/brand/`: `BrandScene` e `useOpening` (`BrandScene.tsx`), a animação só em CSS (`brand.css`), a cena e os símbolos em WebP (121 KB os dois) e o ícone `icon.svg`. Nenhuma dependência nova. Testes: `plays once, with the form ready behind it`, `ends on its own`, `gives way to the first key or click` e `does not play for who asks the system for less motion`.
+- `buildSite` (`src/site/build.ts`) grava `icone.svg` no site exportado. `check_site` (`src-tauri/src/site.rs`) só aceita esse arquivo com o texto exato do ícone do app, porque um SVG pode levar código. Testes: `the_only_picture_a_site_takes_is_the_apps_icon` e `puts the content policy on every page and no script anywhere`.
+
+### Mudado
+
+- `Shell` (`src/screens/Vault.tsx`) mostra a marca ao lado do cartão em todas as telas do cofre; em janelas de até 760 px fica só o cartão.
+- Os ícones de `src-tauri/icons` saem de `src/brand/icon.svg`, com `npx tauri icon`.
+
 ## [v0.10.34] - 2026-12-25
 
 ### Em linguagem simples
