@@ -25,5 +25,22 @@
   "link_copy": "Copy address",
   "link_copied": "Copied",
   "link_failed": "Couldn't create the linked note ({{error}}).",
-  "cite_sensitive": "It is in a sensitive note: open the drawer to cite it"
+  "cite_sensitive": "It is in a sensitive note: open the drawer to cite it",
+  "find": "Find in the note",
+  "find_replace_with": "Replace with",
+  "find_next": "Next",
+  "find_previous": "Previous",
+  "find_all": "All",
+  "find_case": "Match case",
+  "find_regexp": "Regular expression",
+  "find_word": "Whole word",
+  "find_replace": "Replace",
+  "find_replace_all": "Replace all",
+  "find_close": "Close the search",
+  "find_current": "current match",
+  "find_on_line": "on line",
+  "find_replaced_line": "replaced match on line $",
+  "find_replaced_all": "replaced $ matches",
+  "goto_line": "Go to line",
+  "goto_go": "Go"
 }

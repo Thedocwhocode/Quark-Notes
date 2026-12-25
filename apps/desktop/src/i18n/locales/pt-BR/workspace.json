@@ -20,7 +20,7 @@
   "trash_no_edit": "Notas na lixeira não podem ser editadas",
   "no_note_open": "Nenhuma nota aberta",
   "trash_restore_hint": "Restaure a nota para voltar a editá-la.",
-  "empty_hint": "Escolha uma nota ou crie uma nova. Suas notas ficam cifradas neste computador.",
+  "empty_hint": "Escolha uma nota na lista ou crie uma nova ({{keys}}). Suas notas ficam cifradas neste computador.",
   "new_folder": "Nova pasta",
   "create": "Criar",
   "rename_folder": "Renomear pasta",

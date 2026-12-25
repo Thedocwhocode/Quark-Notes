@@ -17,7 +17,7 @@
   "copied": "Esquema copiado. Pégalo en una nota o en otra aplicación.",
   "to_note": "Crear una nota de texto con el esquema",
   "refused": "Un cambio no se guardó. Cierra este aviso para volver a leer el mapa como está guardado; copiar el esquema y crear la nota quedan en pausa hasta entonces.",
-  "hint": "Tab: hija · Enter: hermana (hija en la idea central) · F2: editar · Supr: eliminar · Espacio: plegar · Alt+↑↓: mover · Esc: salir del mapa",
+  "hint": "Escribe y sigue: Enter abre la siguiente idea, Tab abre una hija · F2: editar · Supr: eliminar · Espacio: plegar · Alt+↑↓: mover · Esc: salir del mapa",
   "hint_read": "Flechas: recorrer las ideas · Espacio: plegar o desplegar una rama",
   "full": "El mapa ya tiene {{max}} ideas, el máximo.",
   "too_deep": "Una rama puede tener hasta {{max}} niveles.",

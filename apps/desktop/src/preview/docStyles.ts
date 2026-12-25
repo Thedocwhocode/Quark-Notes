@@ -29,7 +29,10 @@ table.qd-table { border-collapse: collapse; margin: 1em 0; width: 100%; font-fam
 table.qd-table th, table.qd-table td { border-bottom: 1px solid var(--qn-rule); padding: 6px 10px; text-align: left; }
 table.qd-table th { font-weight: 650; }
 li.qd-task { list-style: none; margin-left: -1.2em; }
-li.qd-task input { margin-right: .5em; accent-color: var(--qn-accent); }
+/* Drawn here: the browser's own box, disabled in the page, is almost invisible. */
+li.qd-task input { appearance: none; -webkit-appearance: none; box-sizing: border-box; width: 1em; height: 1em; margin: 0 .5em 0 0; vertical-align: -.12em; border: 1.5px solid var(--qn-muted); border-radius: 3px; background: transparent; }
+li.qd-task input:checked { border-color: var(--qn-accent); background: var(--qn-accent); }
+li.qd-task input:checked::after { content: ""; display: block; width: .22em; height: .5em; margin: .04em auto 0; border: solid var(--qn-page); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .qd-box { border: 1px solid var(--qn-rule); border-left: 4px solid var(--qn-muted); border-radius: 8px; margin: 1.2em 0; overflow: hidden; font-family: var(--qn-sans); }
 .qd-box-title { font-weight: 650; padding: 8px 14px; background: var(--qn-code-bg); }
 .qd-box-body { padding: 4px 14px; }

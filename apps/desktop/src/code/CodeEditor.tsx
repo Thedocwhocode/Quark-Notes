@@ -24,11 +24,12 @@ import { ReloadNotice } from "../components/ReloadNotice";
 import { NoteShareButtons } from "../components/ShareButton";
 import { TitleField } from "../components/TitleField";
 import { changesToEdits, type EditQueue } from "../editor/edits";
+import { closeStaleFind, findLook, findWords } from "../editor/find";
 import { fromStore, lockable, phrases, textQueue, useRemoteText, useTextRecovery } from "../editor/syncedText";
 import { useOrderedView, type KeyedEditorProps } from "../lib/useOrderedView";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
-import { useT } from "../i18n";
+import { useT, type I18n } from "../i18n";
 import type { CodeOp, CodeView } from "../lib/types";
 import { codeLook } from "./theme";
 import { grammar, keepable, LANGUAGES, MERMAID } from "./languages";
@@ -40,6 +41,9 @@ const MAX_TITLE = 200;
 /** The picker's value for plain text: not a language name the vault keeps
  * (it holds a colon), so it never stands for a real language. */
 const PLAIN = "plain:";
+
+/** The words the editor shows by itself: its name, its hint and the find panel's. */
+const editorWords = (t: I18n["t"]) => [phrases(t("code:text_label"), t("code:placeholder")), findWords(t)];
 
 /** The note after one change to its name or language, as the vault keeps it. */
 function applyOp(view: CodeView, op: CodeOp): CodeView {
@@ -124,7 +128,7 @@ export function CodeEditor({
         doc: first.body,
         extensions: [
           lock.current.of(lockable(latest.current.readOnly)),
-          words.current.of(phrases(latest.current.t("code:text_label"), latest.current.t("code:placeholder"))),
+          words.current.of(editorWords(latest.current.t)),
           colors.current.of([]),
           lineNumbers(),
           highlightActiveLineGutter(),
@@ -137,6 +141,7 @@ export function CodeEditor({
           indentUnit.of("    "),
           keymap.of([...closeBracketsKeymap, ...searchKeymap, ...historyKeymap, indentWithTab, ...defaultKeymap]),
           codeLook,
+          findLook,
           EditorView.updateListener.of((u) => {
             if (!u.docChanged) return;
             setLines(u.state.doc.lines);
@@ -181,7 +186,8 @@ export function CodeEditor({
   }, [locked, opened]);
 
   useEffect(() => {
-    cm.current?.dispatch({ effects: words.current.reconfigure(phrases(t("code:text_label"), t("code:placeholder"))) });
+    closeStaleFind(cm.current);
+    cm.current?.dispatch({ effects: words.current.reconfigure(editorWords(t)) });
   }, [t, opened]);
 
   // Switching to Mermaid (or opening a Mermaid note) draws the text as it

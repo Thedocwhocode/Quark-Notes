@@ -3,7 +3,8 @@
 // node by node in the vault (crates/qn-core/src/mindmap.rs).
 //
 // The keyboard does most of the work: Tab adds a child, Enter a sibling,
-// Delete removes, F2 edits, the arrows walk the tree, Alt with an arrow
+// typing goes on from one idea to the next (Enter opens another beside it,
+// Tab one under it), Delete removes, F2 edits, the arrows walk the tree, Alt with an arrow
 // moves a node among its siblings and Space folds a branch. A node can also
 // be dragged onto another: onto its top edge to go before it, its bottom
 // edge to go after it, its middle to become its last child. The map turns
@@ -77,8 +78,8 @@ export function MindmapEditor({
   // the name typed is kept as leaving the field would. A layout cleanup
   // runs before the map's writer lets go, so the change still joins its
   // queue. Set to the newest `commit` below, on every render.
-  const commitRef = useRef<() => void>(() => {});
-  useLayoutEffect(() => () => commitRef.current(), []);
+  const commitRef = useRef<() => unknown>(() => {});
+  useLayoutEffect(() => () => void commitRef.current(), []);
   const [notice, setNotice] = useState<string | null>(null);
   // Folds opened or closed on this screen only, when the map may only be read.
   const [peek, setPeek] = useState<Record<string, boolean>>({});
@@ -89,9 +90,12 @@ export function MindmapEditor({
   // The node focus should move to once it is drawn, when the keyboard
   // moved the choice.
   const follow = useRef<string | null>(null);
-  // Set once an edit is saved or dropped, so the blur that follows the
-  // input's removal does not save it a second time (or save a dropped one).
-  const settled = useRef(true);
+  // The idea being named, until its edit is saved or dropped, so the blur
+  // that follows the input's removal does not save it a second time (or save
+  // a dropped one, or end the edit of the idea opened next).
+  const open = useRef<string | null>(null);
+  // The idea just added and not named yet: left with no name, it goes away.
+  const fresh = useRef<string | null>(null);
   // The last drop worked out while dragging, so a pointer that keeps moving
   // over the same zone does not rebuild the tree on every dragover.
   const lastDrop = useRef<{ view: MindmapView; key: string; op: MindmapOp | null } | null>(null);
@@ -119,7 +123,7 @@ export function MindmapEditor({
     // A map that turns read-only drops the edit and drag under way, which
     // the vault would refuse anyway.
     if (!readOnly) return;
-    settled.current = true;
+    open.current = null;
     dragged.current = null;
     setEditing(null);
     setHover(null);
@@ -137,7 +141,7 @@ export function MindmapEditor({
 
   /** Starts editing node `id`, its text as it stands. */
   const edit = (id: string, draft: string) => {
-    settled.current = false;
+    open.current = id;
     choose(id, false);
     setEditing({ id, draft });
   };
@@ -153,6 +157,7 @@ export function MindmapEditor({
     if (view.nodes.find((n) => n.id === parent)?.fold) ops.unshift({ op: "setFold", id: parent, fold: false });
     write(ops);
     // The new node's input takes focus by itself; focus follows once it closes.
+    fresh.current = id;
     edit(id, "");
   };
   const addChild = (id = selected) => addUnder(id);
@@ -179,17 +184,33 @@ export function MindmapEditor({
     if (readOnly) setPeek((m) => ({ ...m, [id]: !p.node.fold }));
     else write([{ op: "setFold", id, fold: !p.node.fold }]);
   };
-  const commit = () => {
-    if (!editing || settled.current) return;
-    settled.current = true;
-    if (readOnly) return setEditing(null);
+  /** Takes off the idea just added that was left with no name, and goes back
+   * to the one before it. False when `id` is not one: nothing is done. */
+  const dropFresh = (id: string): boolean => {
+    const p = drawing.placed.get(id);
+    if (fresh.current !== id || !p?.node.parent || p.kids.length > 0) return false;
+    const siblings = drawing.placed.get(p.node.parent)?.kids ?? [];
+    write([{ op: "removeNode", id }]);
+    choose(siblings[siblings.indexOf(id) - 1] ?? p.node.parent);
+    return true;
+  };
+  /** Ends the edit under way, keeping what was typed. Gives the idea when it
+   * had no name before and has one now: the person is writing the map, and
+   * the next idea may follow. */
+  const commit = (): string | null => {
+    if (!editing || open.current !== editing.id) return null;
+    open.current = null;
+    setEditing(null);
+    if (readOnly) return null;
     const node = view.nodes.find((n) => n.id === editing.id);
     // A node is one line: a pasted tab or other control character becomes a
     // space, since the vault refuses them and would drop the whole edit.
     const text = editing.draft.replace(/\p{Cc}/gu, " ");
+    if (!text.trim() && dropFresh(editing.id)) return null;
+    fresh.current = null;
     if (node && text !== node.text) write([{ op: "setText", id: editing.id, text }]);
     choose(editing.id);
-    setEditing(null);
+    return node && !node.text.trim() && text.trim() ? editing.id : null;
   };
   commitRef.current = commit;
 
@@ -253,6 +274,13 @@ export function MindmapEditor({
       remove(id);
     } else if (e.key === "F2") {
       e.preventDefault();
+      edit(id, drawing.placed.get(id)?.node.text ?? "");
+    } else if ([...e.key].length === 1 && (e.getModifierState("AltGraph") || !(e.ctrlKey || e.metaKey || e.altKey))) {
+      // Letters typed on a chosen idea go on its name, never nowhere.
+      e.preventDefault();
+      edit(id, `${drawing.placed.get(id)?.node.text ?? ""}${e.key}`.slice(0, MAX_TEXT));
+    } else if (e.key === "Dead" || e.key === "Process") {
+      // An accent, or an input method, under way: it ends in the field.
       edit(id, drawing.placed.get(id)?.node.text ?? "");
     }
   };
@@ -409,7 +437,8 @@ export function MindmapEditor({
                     placeholder={t("mindmap:placeholder")}
                     aria-label={t("mindmap:text_label")}
                     onChange={(e) => setEditing({ id: node.id, draft: e.target.value })}
-                    onBlur={commit}
+                    onFocus={(e) => e.currentTarget.setSelectionRange(e.currentTarget.value.length, e.currentTarget.value.length)}
+                    onBlur={() => void commit()}
                     onKeyDown={(e) => {
                       // The keys that add or walk nodes only type while editing.
                       e.stopPropagation();
@@ -417,11 +446,13 @@ export function MindmapEditor({
                       if (e.nativeEvent.isComposing) return;
                       if (e.key === "Enter" || e.key === "Tab") {
                         e.preventDefault();
-                        commit();
+                        const named = commit();
+                        if (named && !e.shiftKey) (e.key === "Enter" ? addSibling : addChild)(named);
                       } else if (e.key === "Escape") {
-                        settled.current = true;
-                        choose(node.id);
+                        open.current = null;
                         setEditing(null);
+                        if (!dropFresh(node.id)) choose(node.id);
+                        fresh.current = null;
                       }
                     }}
                   />

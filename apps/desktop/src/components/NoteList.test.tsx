@@ -236,4 +236,11 @@ describe("a long list", () => {
     render(<NoteList {...listProps(many(200))} />);
     expect(rows()).toHaveLength(200);
   });
+
+  it("writes the time in the color of the words beside it, never fainter", () => {
+    const now = Date.now();
+    render(<NoteList {...listProps([{ ...listedNote("n1", "Artigo"), updated_at: now }])} />);
+    let el: HTMLElement | null = screen.getByShadowText(formatWhen(now));
+    for (; el && !el.classList.contains("qn-note-item"); el = el.parentElement) expect([el.style.opacity, el.tagName === "SPAN" ? el.style.color : ""]).toEqual(["", ""]);
+  });
 });

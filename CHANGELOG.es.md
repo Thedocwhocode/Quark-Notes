@@ -11,6 +11,18 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.11.4: los primeros minutos con la app
+
+Una prueba hecha como quien abre la app por primera vez encontró estos puntos.
+
+- **La búsqueda ya no escribe dentro de la nota.** Con una nota abierta, al ir a "Hoy" (o Tareas, Pomodoro, Repaso, Grafo, código QR) y buscar una palabra, solo la primera letra quedaba en la búsqueda: el resto caía en la nota, y un Ctrl+A para limpiar podía borrar el texto. Es como una llamada transferida a mitad de la frase: sigues hablando, pero con otra persona. Ahora la nota solo toma el cursor cuando nadie está escribiendo. La pizarra y la caja de contraseña de las notas sensibles recibieron el mismo cuidado.
+- **El párrafo después de una lista queda fuera de la lista.** Al salir de la lista con Enter y seguir escribiendo, la frase quedaba pegada al último elemento, en la vista previa y en el PDF. Ahora queda una línea en blanco entre los dos. Las notas escritas antes no cambian: en ellas, pon una línea en blanco después de la lista.
+- **El mapa mental sigue el ritmo de quien escribe.** Enter guarda la idea y abre la siguiente; Tab abre una hija. Antes se perdía lo que se escribía después del Enter. Una idea nueva sin nombre desaparece sola, y las letras escritas sobre una idea elegida entran en su nombre.
+- **Buscar dentro de la nota habla tu idioma.** El panel de Ctrl+F venía en inglés y con el aspecto crudo del navegador.
+- **"Buscar ahora" ya no culpa a tu internet.** Cuando todavía no hay una versión publicada para tu computadora, la app lo dice.
+- **Lo que estaba demasiado tenue ahora se lee.** La casilla de tarea en la vista previa, la pista de la idea central, los nombres y pistas de los campos vacíos y la hora en la lista de notas tienen contraste suficiente.
+- **Nuevo: botón "Nueva nota" en la pantalla vacía, y Ctrl+N en cualquier pantalla** (⌘N en Mac). La pantalla decía "crea una nueva", pero no mostraba dónde.
+
 ### v0.11.3: todas las pantallas con la misma regla
 
 - **Todo alineado.** Casillas, campos, botones y títulos no seguían una línea común: cada pantalla tenía la suya. Es como los cuadros en la pared: cada uno está recto por separado, pero sin una línea única la sala parece torcida. Ahora todas las pantallas usan los mismos márgenes, los títulos quedan a la misma altura y lo que está al lado de un campo queda centrado en él.

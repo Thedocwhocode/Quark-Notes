@@ -69,13 +69,14 @@ describe("mind map note editor", () => {
     fireEvent.keyDown(await screen.findByShadowRole("treeitem", { name: "Dados" }), { key: "Tab" });
     const field = screen.getByShadowRole("textbox", { name: "Texto da ideia" });
     fireEvent.change(field, { target: { value: "Survey 2025" } });
-    fireEvent.keyDown(field, { key: "Enter" });
+    fireEvent.blur(field);
     expect(await screen.findByShadowRole("treeitem", { name: "Survey 2025" })).toBeTruthy();
     await waitFor(() => expect(sent(mindmapApply)).toHaveLength(2));
     const [add, text] = sent(mindmapApply);
     expect(add).toMatchObject({ op: "addNode", parent: "d", text: "" });
     expect(text).toEqual({ op: "setText", id: (add as { id: string }).id, text: "Survey 2025" });
-    // Saving once is enough: the input's blur on the way out saves nothing more.
+    // Saving once is enough: another blur on the way out saves nothing more.
+    fireEvent.blur(field);
     await new Promise((r) => setTimeout(r, 20));
     expect(sent(mindmapApply)).toHaveLength(2);
   });
@@ -96,9 +97,13 @@ describe("mind map note editor", () => {
     await waitFor(() => expect(sent(mindmapApply)[0]).toMatchObject({ op: "addNode", parent: "root", after: "m" }));
     fireEvent.keyDown(item("Tese"), { key: "Enter" });
     fireEvent.keyDown(screen.getByShadowRole("textbox", { name: "Texto da ideia" }), { key: "Escape" });
-    await waitFor(() => expect(sent(mindmapApply)[1]).toMatchObject({ op: "addNode", parent: "root", after: "d" }));
-    // Escape drops the edit: no text is saved for either.
-    expect(sent(mindmapApply).some((op) => op.op === "setText")).toBe(false);
+    await waitFor(() => expect(sent(mindmapApply)).toHaveLength(4));
+    const [one, dropped, two, droppedToo] = sent(mindmapApply);
+    expect(two).toMatchObject({ op: "addNode", parent: "root", after: "d" });
+    // Escape drops the edit, and the idea never named goes with it.
+    expect(dropped).toEqual({ op: "removeNode", id: one.id });
+    expect(droppedToo).toEqual({ op: "removeNode", id: two.id });
+    expect(screen.getByShadowText("4 ideias")).toBeTruthy();
   });
 
   it("renames with F2, cancels with Escape and removes with Delete", async () => {
@@ -147,7 +152,7 @@ describe("mind map note editor", () => {
     expect(screen.getByShadowRole("button", { name: "Abrir ramo (1 ideia escondida)" })).toBeTruthy();
     fireEvent.keyDown(item("Método"), { key: "Tab" });
     fireEvent.keyDown(screen.getByShadowRole("textbox", { name: "Texto da ideia" }), { key: "Escape" });
-    await waitFor(() => expect(sent(mindmapApply)).toHaveLength(3));
+    await waitFor(() => expect(sent(mindmapApply)).toHaveLength(4));
     const ops = sent(mindmapApply);
     expect(ops[0]).toEqual({ op: "setFold", id: "m", fold: true });
     expect(ops[1]).toEqual({ op: "setFold", id: "m", fold: false });
@@ -380,5 +385,53 @@ describe("mind map note editor", () => {
     fireEvent.keyDown(await screen.findByShadowRole("treeitem", { name: "Tese" }), { key: "Tab" });
     expect(await screen.findByShadowText("O mapa já tem 2.000 ideias, o máximo.")).toBeTruthy();
     expect(mindmapApply).not.toHaveBeenCalled();
+  });
+
+  /** The field of the idea being named; types `text` in it and presses `key`. */
+  const type = (text: string, key: string) => {
+    const field = screen.getByShadowRole("textbox", { name: "Texto da ideia" });
+    expect(document.activeElement).toBe(field);
+    fireEvent.change(field, { target: { value: text } });
+    fireEvent.keyDown(field, { key });
+  };
+
+  it("goes on from one idea to the next while they are typed, losing none", async () => {
+    const empty: MindmapView = { nodes: [{ id: "root", parent: null, text: "", fold: false }] };
+    const { mindmapApply } = show({}, false, empty);
+    fireEvent.keyDown(await screen.findByShadowRole("treeitem"), { key: "F2" });
+    type("Choque", "Enter");
+    type("Cardiogênico", "Enter");
+    type("Distributivo", "Tab");
+    type("Séptico", "Enter");
+    // Nothing more to say: Enter on an empty idea ends it and leaves none behind.
+    type("", "Enter");
+    expect(screen.queryByShadowRole("textbox")).toBeNull();
+    const levels = ["Choque", "Cardiogênico", "Distributivo", "Séptico"].map((n) => [n, item(n).getAttribute("aria-level")]);
+    expect(levels).toEqual([["Choque", "1"], ["Cardiogênico", "2"], ["Distributivo", "2"], ["Séptico", "3"]]);
+    expect(screen.getByShadowText("4 ideias")).toBeTruthy();
+    expect(item("Séptico").getAttribute("aria-selected")).toBe("true");
+    await waitFor(() => expect(sent(mindmapApply).filter((op) => op.op === "setText")).toHaveLength(4));
+  });
+
+  it("only ends the edit when an idea that had a name gets another", async () => {
+    const { mindmapApply } = show();
+    fireEvent.keyDown(await screen.findByShadowRole("treeitem", { name: "Dados" }), { key: "F2" });
+    type("Achados", "Enter");
+    expect(screen.queryByShadowRole("textbox")).toBeNull();
+    await waitFor(() => expect(sent(mindmapApply)).toEqual([{ op: "setText", id: "d", text: "Achados" }]));
+  });
+
+  it("puts letters typed on a chosen idea in its name, and leaves shortcuts alone", async () => {
+    show();
+    const dados = await screen.findByShadowRole("treeitem", { name: "Dados" });
+    fireEvent.keyDown(dados, { key: "c", ctrlKey: true });
+    expect(screen.queryByShadowRole("textbox")).toBeNull();
+    fireEvent.keyDown(dados, { key: "2" });
+    const field = screen.getByShadowRole("textbox", { name: "Texto da ideia" }) as HTMLInputElement;
+    expect([field.value, field.selectionStart]).toEqual(["Dados2", 6]);
+    fireEvent.keyDown(field, { key: "Escape" });
+    // An accent under way opens the field and is not written twice.
+    fireEvent.keyDown(item("Dados"), { key: "Dead" });
+    expect((screen.getByShadowRole("textbox", { name: "Texto da ideia" }) as HTMLInputElement).value).toBe("Dados");
   });
 });

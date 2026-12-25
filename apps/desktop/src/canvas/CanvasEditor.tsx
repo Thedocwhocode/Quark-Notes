@@ -10,6 +10,7 @@ import { Alert, Button, Divider, Icon, IconButton, Progress, Snackbar, Tooltip, 
 import { useApi } from "../lib/context";
 import { useT } from "../i18n";
 import { PlaygroundButton, ShareButton } from "../components/ShareButton";
+import { isTyping } from "../lib/typing";
 import { errorText } from "../lib/api";
 import type { NoteSummary } from "../lib/types";
 import { carriesNote, droppedNote } from "../lib/noteDrag";
@@ -319,7 +320,8 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, vaultVersio
         };
         loop();
         sync();
-        wrapRef.current.focus();
+        // Not from a search being typed while the board loaded.
+        if (!isTyping()) wrapRef.current.focus();
       } catch (e) {
         if (alive) setFailed(errorText(e));
       }

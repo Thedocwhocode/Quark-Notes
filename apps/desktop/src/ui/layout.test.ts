@@ -7,6 +7,11 @@ import css from "./ui.css?raw";
 import appCss from "../styles.css?raw";
 import brandCss from "../brand/brand.css?raw";
 import pdfCss from "../pdf/reader.css?raw";
+import { DOC_CSS } from "../preview/docStyles";
+import { contrast } from "../lib/folderStyle";
+import { colorTokens } from "./tokens";
+import textLook from "../editor/quarkdown.ts?raw";
+import codeLook from "../code/theme.ts?raw";
 
 const sheets = css + appCss + brandCss + pdfCss;
 
@@ -95,5 +100,41 @@ describe("the look of the screens", () => {
     for (const button of ["md-filled-button", "md-filled-tonal-button", "md-outlined-button", "md-text-button"]) beside(button, "", 36);
     beside("div", "qn-segmented", 40);
     beside("md-icon-button", "qn-icon-small", 32);
+  });
+
+  /** The value of `prop` in the rule of `source` written for exactly `selector`. */
+  function rule(source: string, selector: string, prop: string): string | undefined {
+    for (const [, heads, body] of source.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (!heads.split(",").some((h) => h.trim() === selector)) continue;
+      const found = body.split(";").find((d) => d.trim().startsWith(`${prop}:`));
+      if (found) return found.slice(found.indexOf(":") + 1).trim();
+    }
+  }
+
+  for (const dark of [false, true]) {
+    it(`writes the hints of empty fields in a color that reads well, ${dark ? "dark" : "light"}`, () => {
+      const tokens = colorTokens(dark);
+      const [light, night] = appCss.split(':root[data-theme="dark"]');
+      const own = [...(dark ? night : light).matchAll(/(--qn-[\w-]+): (#[0-9a-f]{6});/g)].map(([, k, v]) => [k, v]);
+      const all: Record<string, string> = { ...tokens, ...Object.fromEntries(own) };
+      /** The color `value` stands for. */
+      const color = (value: string | undefined) => all[/var\((--[\w-]+)\)/.exec(value ?? "")?.[1] ?? ""] ?? `unknown: ${value}`;
+      const role = (name: string) => all[`--md-sys-color-${name}`];
+      const hint = color(rule(css, "input::placeholder", "color"));
+      expect(rule(css, "input::placeholder", "opacity")).toBe("1");
+      // A note's title, the table's filter.
+      for (const under of ["surface-container-low", "surface-container-high"]) expect(contrast(hint, role(under)), under).toBeGreaterThanOrEqual(4.5);
+      // The central idea's hint takes the color of its own paint, shown and typed over.
+      for (const s of [".qn-mindmap-root .qn-mindmap-empty", ".qn-mindmap-input::placeholder"]) expect(rule(appCss, s, "color"), s).toBe("inherit");
+      expect(contrast(color(rule(appCss, ".qn-mindmap-root", "color")), color(rule(appCss, ".qn-mindmap-root", "background")))).toBeGreaterThanOrEqual(4.5);
+      // The task box of the page is drawn by the app, not by the browser.
+      expect(rule(DOC_CSS, "li.qd-task input", "appearance")).toBe("none");
+      const box = color(rule(DOC_CSS, "li.qd-task input", "border"));
+      for (const under of [role("surface-container-low"), all["--qn-page"]]) expect(contrast(box, under), under).toBeGreaterThanOrEqual(3);
+    });
+  }
+
+  it("writes the hints of the text and code editors in the same color as the others", () => {
+    for (const look of [textLook, codeLook]) expect(look).toMatch(/"\.cm-placeholder": \{ color: "var\(--md-sys-color-on-surface-variant\)" \}/);
   });
 });

@@ -1,13 +1,14 @@
 // Quarkdown on top of CodeMirror's Markdown: function-call highlighting and
 // a "live preview" that hides Markdown marks on lines the cursor is not on,
 // so the note reads like a formatted page while staying plain text.
-import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { insertNewlineContinueMarkup, markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
-import { type Extension, RangeSetBuilder, type EditorState } from "@codemirror/state";
+import { ChangeSet, type EditorState, type Extension, Prec, RangeSetBuilder, type StateCommand, type Transaction } from "@codemirror/state";
 import {
   Decoration,
   type DecorationSet,
   EditorView,
+  keymap,
   MatchDecorator,
   ViewPlugin,
   type ViewUpdate,
@@ -183,6 +184,7 @@ export const editorTheme = EditorView.theme({
   ".cm-content": { maxWidth: "760px", margin: "0 auto", padding: "0 32px", caretColor: "var(--qn-accent)" },
   ".cm-line": { padding: "0" },
   ".cm-cursor": { borderLeftColor: "var(--qn-accent)", borderLeftWidth: "2px" },
+  ".cm-placeholder": { color: "var(--md-sys-color-on-surface-variant)" },
   ".cm-selectionBackground, &.cm-focused .cm-selectionBackground, ::selection": {
     backgroundColor: "var(--qn-selection) !important",
   },
@@ -208,10 +210,44 @@ export const editorTheme = EditorView.theme({
   ".cm-completionInfo": { fontFamily: "var(--qn-sans)", padding: "8px 12px", maxWidth: "280px" },
 });
 
+/** Whether `text` holds nothing but blank space and quote marks. */
+const isBlank = (text: string) => !/[^\s>]/.test(text);
+
+/** Enter on an empty item leaves the list, and leaves a blank line behind it.
+ * The library's own Enter only takes the marker off, and Markdown reads the
+ * next line, glued under the last item, as part of that item: on the page
+ * and in the exported PDF the new paragraph ended up inside the bullet. */
+export const leaveList: StateCommand = ({ state, dispatch }) => {
+  const { main, ranges } = state.selection;
+  const line = state.doc.lineAt(main.head);
+  if (ranges.length > 1 || !main.empty || line.number === 1 || !/^[\s>]*(?:[-*+]|\d+[.)])(?:\s+\[[ xX]\])?\s*$/.test(line.text)) return false;
+  let taken: Transaction | undefined;
+  insertNewlineContinueMarkup({ state, dispatch: (tr) => (taken = tr) });
+  if (!taken) return false;
+  const after = taken.state.doc.lineAt(taken.state.selection.main.head);
+  // Still in a list (one level up), or a blank line is there already.
+  if (!isBlank(after.text) || after.number !== line.number || isBlank(state.doc.line(line.number - 1).text)) {
+    dispatch(taken);
+    return true;
+  }
+  const blank = ChangeSet.of({ from: after.from, insert: `${after.text}${state.lineBreak}` }, taken.state.doc.length, state.lineBreak);
+  dispatch(
+    state.update({
+      changes: taken.changes.compose(blank),
+      selection: { anchor: after.to + after.length + 1 },
+      scrollIntoView: true,
+      userEvent: "input",
+    }),
+  );
+  return true;
+};
+
 /** The editor's Quarkdown language: Markdown without indented code blocks, function
  * calls, named arguments and math highlighted, the live preview and line wrapping. */
 export function quarkdown(): Extension {
   return [
+    // Ahead of the Enter `markdown` brings, which would run first.
+    Prec.highest(keymap.of([{ key: "Enter", run: leaveList }])),
     // The engine has no indented code blocks: indentation is how a call's
     // body is written. Without this, a `.box` body looks like code.
     markdown({ base: markdownLanguage, extensions: [{ remove: ["IndentedCode"] }] }),

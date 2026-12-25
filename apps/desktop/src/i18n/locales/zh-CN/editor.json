@@ -25,5 +25,22 @@
   "link_copy": "复制地址",
   "link_copied": "已复制",
   "link_failed": "无法创建链接的笔记（{{error}}）。",
-  "cite_sensitive": "它在一条敏感笔记中：打开抽屉后才能引用"
+  "cite_sensitive": "它在一条敏感笔记中：打开抽屉后才能引用",
+  "find": "在笔记中查找",
+  "find_replace_with": "替换为",
+  "find_next": "下一个",
+  "find_previous": "上一个",
+  "find_all": "全部",
+  "find_case": "区分大小写",
+  "find_regexp": "正则表达式",
+  "find_word": "全字匹配",
+  "find_replace": "替换",
+  "find_replace_all": "全部替换",
+  "find_close": "关闭查找",
+  "find_current": "当前匹配",
+  "find_on_line": "位于行",
+  "find_replaced_line": "已替换第 $ 行的匹配项",
+  "find_replaced_all": "已替换 $ 处",
+  "goto_line": "转到行",
+  "goto_go": "转到"
 }

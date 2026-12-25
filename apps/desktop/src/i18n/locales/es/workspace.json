@@ -20,7 +20,7 @@
   "trash_no_edit": "Las notas en la papelera no se pueden editar",
   "no_note_open": "Ninguna nota abierta",
   "trash_restore_hint": "Restaura la nota para volver a editarla.",
-  "empty_hint": "Elige una nota o crea una nueva. Tus notas quedan cifradas en esta computadora.",
+  "empty_hint": "Elige una nota de la lista o crea una nueva ({{keys}}). Tus notas quedan cifradas en esta computadora.",
   "new_folder": "Nueva carpeta",
   "create": "Crear",
   "rename_folder": "Renombrar carpeta",

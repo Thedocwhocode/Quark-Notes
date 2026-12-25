@@ -26,4 +26,17 @@ describe("SensitiveLock", () => {
     await waitFor(() => expect(unlock).toHaveBeenCalledWith("errada"));
     expect(await screen.findByShadowText("Senha incorreta.")).toBeTruthy();
   });
+
+  it("takes the cursor when it opens, but not from a search being typed", async () => {
+    const search = document.body.appendChild(document.createElement("input"));
+    search.focus();
+    const first = render(<SensitiveLock title="" unlock={vi.fn()} />);
+    await passwordInput();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(document.activeElement).toBe(search);
+    first.unmount();
+    search.remove();
+    render(<SensitiveLock title="" unlock={vi.fn()} />);
+    await waitFor(() => expect(document.activeElement?.tagName.toLowerCase()).toBe("md-outlined-text-field"));
+  });
 });

@@ -205,7 +205,8 @@ md-linear-progress[class*="qn-tone-"], md-circular-progress[class*="qn-tone-"] {
 md-linear-progress { width: 100%; border-radius: 2px; }
 md-divider.qn-divider-vertical { width: 1px; height: auto; align-self: stretch; margin: 6px 2px; background: var(--md-sys-color-outline-variant); }
 .qn-search-input { flex: 1; min-width: 0; padding: 6px 0; border: 0; outline: none; background: transparent; color: inherit; font: 14px/20px var(--qn-sans); }
-.qn-search-input::placeholder { color: var(--md-sys-color-on-surface-variant); }
+/* A hint in an empty field is read like any other text; the browser's own grey is too pale here. */
+input::placeholder, textarea::placeholder { color: var(--md-sys-color-on-surface-variant); opacity: 1; }
 .qn-list-item.qn-note-item { display: block; padding: 10px 12px; }
 md-dialog [slot="actions"] { display: flex; align-items: center; gap: 8px; width: 100%; flex-wrap: wrap; }
 .qn-rows { display: flex; flex-direction: column; }

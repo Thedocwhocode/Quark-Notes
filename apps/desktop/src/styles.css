@@ -132,6 +132,9 @@ body { line-height: 1.5; }
 .qn-mindmap-node:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 2px; }
 .qn-mindmap-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .qn-mindmap-empty { color: var(--md-sys-color-on-surface-variant); font-style: italic; }
+/* The central idea is painted: its hint takes the color made for that paint. */
+.qn-mindmap-root .qn-mindmap-empty, .qn-mindmap-input::placeholder { color: inherit; }
+.qn-mindmap-input::placeholder { font-style: italic; }
 .qn-mindmap-input { flex: 1; min-width: 0; font: inherit; border: none; background: transparent; color: inherit; outline: none; }
 .qn-mindmap-fold { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 4px; border: none; border-radius: 999px; background: var(--md-sys-color-surface-container-highest); color: var(--md-sys-color-on-surface-variant); font: 600 11px/1 var(--qn-sans); cursor: pointer; }
 /* Where a dragged idea would land: a bar above or below, or the whole card for a child. */

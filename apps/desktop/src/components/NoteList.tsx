@@ -215,7 +215,7 @@ export function NoteList(props: NoteListProps) {
                   {n.pinned && <Icon name="keep_fill" size={14} style={{ color: "var(--md-sys-color-primary)" }} />}
                 </div>
                 <p className="qn-text" style={{ fontSize: 13, color: "var(--md-sys-color-on-surface-variant)", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden", marginTop: 2 }}>
-                  <span style={{ color: "var(--md-sys-color-on-surface)", opacity: 0.6, marginRight: 6 }}>
+                  <span style={{ marginRight: 6 }}>
                     {formatWhen(n.updated_at, Date.now(), locale)}
                   </span>
                   {byMeaning?.[n.id] && (
