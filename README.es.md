@@ -4,7 +4,7 @@
 
 **[Português](README.md) · [English](README.en.md) · Español · [简体中文](README.zh-CN.md)**
 
-_Traducido del README en portugués en la versión v0.11.2. Si difieren, la versión en portugués es la referencia._
+_Traducido del README en portugués en la versión v0.11.3. Si difieren, la versión en portugués es la referencia._
 
 ### Escribe como en un libro, investiga como en un laboratorio y comparte sin entregar la llave.
 
@@ -15,7 +15,7 @@ dispositivo. El servidor solo lleva sobres sellados.
 
 [![ci](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml)
 [![seguridad](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml)
-[![versión](https://img.shields.io/badge/versi%C3%B3n-v0.11.2-3949ab?style=flat-square)](CHANGELOG.es.md)
+[![versión](https://img.shields.io/badge/versi%C3%B3n-v0.11.3-3949ab?style=flat-square)](CHANGELOG.es.md)
 [![licencia](https://img.shields.io/badge/licencia-propietaria-555555?style=flat-square)](#licencias)
 [![motor](https://img.shields.io/badge/motor-GPL--3.0-2e7d32?style=flat-square)](engine/LICENSE)
 
@@ -184,8 +184,9 @@ con tu propia llave.
 
 > **En Windows**, el servidor del modelo de lenguaje (Gemma 4 o Qwen3) todavía no
 > corre: preguntas, resúmenes y traducción piden Linux o macOS, o la nube con tu
-> propia llave, y el resumen de reuniones, que nunca va a la nube, pide Linux o macOS. El dictado, la transcripción de reuniones y
-> la búsqueda por significado (con e5-small) funcionan también en Windows.
+> propia llave. El resumen de reuniones, que nunca va a la nube, pide Linux o macOS.
+> El dictado, la transcripción de reuniones y la búsqueda por significado (con
+> e5-small) funcionan también en Windows.
 
 - **Pregunta a tus notas.** La respuesta trae citas que abren la nota de origen. "Recuerda que…" guarda un recuerdo en la bóveda para las próximas conversaciones.
 - **Búsqueda por significado.** "Hipertensión" encuentra la nota que habla de "presión alta", y "curva de supervivencia" encuentra la figura dentro del PDF.
@@ -432,8 +433,8 @@ ambos bajo Apache-2.0. Los créditos también están en [`docs/LICENCAS.md`](doc
 Quark Notes lo escribieron una persona y una IA (Claude Code), conversando. Es como una
 obra con un dueño y un maestro de obras: el dueño dice qué necesita la casa y aprueba cada
 etapa; el maestro propone, construye y muestra que la pared está a plomo. Entre la v0.1,
-del 30/11/2026, y la v0.11.2, del 25/12/2026, el [CHANGELOG en portugués](CHANGELOG.md)
-registra 168 versiones.
+del 30/11/2026, y la v0.11.3, del 25/12/2026, el [CHANGELOG en portugués](CHANGELOG.md)
+registra 169 versiones.
 
 ### El camino y las decisiones
 
@@ -451,7 +452,7 @@ registra 168 versiones.
 | 11 a 14/12 · v0.9.82 a v0.9.98 | ABNT, lector de PDF, PRISMA, tesis | El estilo ABNT ya hecho seguía la norma de 2002 | Un estilo propio, y Typst para paginar la tesis |
 | 14 y 15/12 · v0.9.99 a v0.10.5 | Enlaces, grafo, sitio | Un enlace puede contar el título de una nota secreta | El enlace guarda solo el código de la nota; publicar empieza por exportar un sitio, gratis |
 | 15 a 22/12 · v0.10.6 a v0.10.31 | Gemma 4, reuniones, notas sensibles | ¿Qué modelo usar por defecto? | Medir: 50 preguntas en tres modelos, en la misma máquina, y el resultado decide |
-| 22 a 25/12 · v0.10.32 a v0.11.2 | Prueba de extremo a extremo, marca, instaladores | Alojar el servidor ahora o no | Por ahora, sin VPS: la app corre en la computadora de cada uno, con instalador y actualización firmada |
+| 22 a 25/12 · v0.10.32 a v0.11.3 | Prueba de extremo a extremo, marca, instaladores | Alojar el servidor ahora o no | Por ahora, sin VPS: la app corre en la computadora de cada uno, con instalador y actualización firmada |
 
 ### Quién hizo qué
 

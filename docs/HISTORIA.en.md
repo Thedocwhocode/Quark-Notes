@@ -167,7 +167,7 @@ Each new library was approved before going in: `hayagriva` on December 11, PDF.j
 
 ## 11. The app in the user's hands
 
-*December 22 to 25, 2026 · v0.10.32 to v0.11.2*
+*December 22 to 25, 2026 · v0.10.32 to v0.11.3*
 
 - **Using it for real.** When the installed app was opened, Mermaid failed, even though it passed the tests (v0.10.32). An end-to-end test later brought a list of fixes (v0.10.34).
 - **No VPS, for now.** On December 24 the project's owner decided that the app runs only on each person's computer. The server stays in the repository, for anyone who wants to run their own.
@@ -175,6 +175,7 @@ Each new library was approved before going in: `hayagriva` on December 11, PDF.j
 - **Installers and signed updates (v0.11.0).** Whoever controls the signing key controls what enters everyone's computer. So the work was split in three: the job that compiles does not see the key, the one that signs does not compile, and the one that publishes does not have the key. Publishing is a person's click.
 - **Feedback from use (v0.11.1).** The screening did not show the abstract in the "Title and abstract" stage, the date was accepted in only one format, and the review card gave the answer together with the question. All three were fixed.
 - **The public key went into the app (v0.11.2).** On December 25, 2026, no version had been published for download.
+- **Everything on the same ruler (v0.11.3).** The project owner noticed boxes, fields and buttons out of line. Each screen had its own margins. The measures moved to a single place, and a test warns when a screen uses a style that does not exist.
 
 ## What the mistakes taught us
 

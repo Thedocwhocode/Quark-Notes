@@ -123,7 +123,7 @@ do computador e um [roteiro de incidente](ROTEIRO-DE-INCIDENTE.md).
 
 - **Sala limpa.** A inspiração do planejador, o OpenTodo, é AGPL: copiar um trecho obrigaria a abrir o app inteiro sob a mesma licença. Por isso veio primeiro uma [especificação própria](PLANEJADOR.md), e o código foi escrito a partir dela, sem o original aberto ao lado.
 - **Cada nota no seu formato.** Tabela, mapa mental, painel, código e Mermaid. A gravação é feita célula a célula, ideia a ideia ou bloco a bloco, para dois aparelhos editarem ao mesmo tempo sem perder nada.
-- **O vidro.** O dono do projeto pediu para avaliar a biblioteca glisse, de efeito de vidro. Ela traz componentes com estilo próprio, que brigariam com os do Material Web, então o efeito foi feito com o CSS que o app já tinha, só nas superfícies flutuantes (v0.9.81).
+- **O vidro.** A pessoa pediu para avaliar a biblioteca glisse, de efeito de vidro. Ela traz componentes com estilo próprio, que brigariam com os do Material Web, então o efeito foi feito com o CSS que o app já tinha, só nas superfícies flutuantes (v0.9.81).
 
 ## 8. Da referência à tese
 
@@ -166,14 +166,15 @@ FSRS e Typst em 13/12.
 
 ## 11. O app na mão de quem usa
 
-*22 a 25/12/2026 · v0.10.32 a v0.11.2*
+*22 a 25/12/2026 · v0.10.32 a v0.11.3*
 
 - **Usar de verdade.** Ao abrir o app instalado, o Mermaid falhou, embora passasse nos testes (v0.10.32). Um teste de ponta a ponta trouxe depois uma lista de correções (v0.10.34).
-- **Sem VPS, por ora.** Em 24/12 o dono do projeto decidiu que o app roda só no computador de cada pessoa. O servidor segue no repositório, para quem quiser rodar o seu.
+- **Sem VPS, por ora.** Em 24/12 a pessoa decidiu que o app roda só no computador de cada pessoa. O servidor segue no repositório, para quem quiser rodar o seu.
 - **Uma cara própria.** A marca e a abertura, com um buraco negro, um livro de magia e seis símbolos (v0.10.35).
 - **Instaladores e atualização assinada (v0.11.0).** Quem controla a chave de assinatura controla o que entra no computador de todos. Por isso o trabalho foi repartido em três: o que compila não vê a chave, o que assina não compila, e o que publica não tem a chave. A publicação é um clique de uma pessoa.
 - **O retorno do uso (v0.11.1).** A triagem não mostrava o resumo na etapa "Título e resumo", a data só valia num formato e o cartão de revisão entregava a resposta junto com a pergunta. Os três foram corrigidos.
 - **A chave pública entrou no app (v0.11.2).** Em 25/12/2026, nenhuma versão tinha sido publicada para baixar.
+- **Tudo na mesma régua (v0.11.3).** A pessoa notou caixas, campos e botões fora de linha. Cada tela tinha as próprias margens. As medidas passaram para um lugar só, e um teste avisa quando uma tela usa um estilo que não existe.
 
 ## O que os erros ensinaram
 

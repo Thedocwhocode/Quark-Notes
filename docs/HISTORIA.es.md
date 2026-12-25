@@ -124,7 +124,7 @@ antivirus de la computadora y una [guía de incidentes](ROTEIRO-DE-INCIDENTE.md)
 
 - **Sala limpia.** La inspiración del planificador, OpenTodo, es AGPL: copiar un fragmento obligaría a abrir la app entera bajo la misma licencia. Por eso vino primero una [especificación propia](PLANEJADOR.md) (en portugués), y el código se escribió a partir de ella, sin el original abierto al lado.
 - **Cada nota en su forma.** Tabla, mapa mental, panel, código y Mermaid. Se guarda celda por celda, idea por idea o bloque por bloque, para que dos dispositivos editen a la vez sin perder nada.
-- **El vidrio.** El dueño del proyecto pidió evaluar la biblioteca glisse, de efecto de vidrio. Trae componentes con estilo propio, que chocarían con los de Material Web, así que el efecto se hizo con el CSS que la app ya tenía, solo en las superficies flotantes (v0.9.81).
+- **El vidrio.** La persona pidió evaluar la biblioteca glisse, de efecto de vidrio. Trae componentes con estilo propio, que chocarían con los de Material Web, así que el efecto se hizo con el CSS que la app ya tenía, solo en las superficies flotantes (v0.9.81).
 
 ## 8. De la referencia a la tesis
 
@@ -167,14 +167,15 @@ y Typst el 13/12.
 
 ## 11. La app en manos de quien la usa
 
-*22 a 25/12/2026 · v0.10.32 a v0.11.2*
+*22 a 25/12/2026 · v0.10.32 a v0.11.3*
 
 - **Usarla de verdad.** Al abrir la app instalada, Mermaid falló, aunque pasaba en las pruebas (v0.10.32). Una prueba de extremo a extremo trajo después una lista de correcciones (v0.10.34).
-- **Sin VPS, por ahora.** El 24/12 el dueño del proyecto decidió que la app corre solo en la computadora de cada persona. El servidor sigue en el repositorio, para quien quiera ejecutar el suyo.
+- **Sin VPS, por ahora.** El 24/12 la persona decidió que la app corre solo en la computadora de cada persona. El servidor sigue en el repositorio, para quien quiera ejecutar el suyo.
 - **Una cara propia.** La marca y la apertura, con un agujero negro, un libro de magia y seis símbolos (v0.10.35).
 - **Instaladores y actualización firmada (v0.11.0).** Quien controla la llave de firma controla lo que entra en la computadora de todos. Por eso el trabajo se repartió en tres: el que compila no ve la llave, el que firma no compila y el que publica no tiene la llave. Publicar es el clic de una persona.
 - **Lo que devolvió el uso (v0.11.1).** El cribado no mostraba el resumen en la etapa "Título y resumen", la fecha valía solo en un formato y la tarjeta de repaso daba la respuesta junto con la pregunta. Los tres se corrigieron.
 - **La llave pública entró en la app (v0.11.2).** El 25/12/2026, ninguna versión se había publicado para descargar.
+- **Todo con la misma regla (v0.11.3).** La persona notó casillas, campos y botones fuera de línea. Cada pantalla tenía sus propios márgenes. Las medidas pasaron a un solo lugar, y una prueba avisa cuando una pantalla usa un estilo que no existe.
 
 ## Qué enseñaron los errores
 
