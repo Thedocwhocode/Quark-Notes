@@ -48,7 +48,8 @@ atualização e a conferência do passo 3 abaixo recusa a versão.
 ## A cada versão
 
 1. Num PR, suba o número em `Cargo.toml` (`[workspace.package]`), rode
-   `cargo check` para o `Cargo.lock` acompanhar e escreva a versão no `CHANGELOG`. O
+   `cargo check` na raiz e `cargo update --workspace` em `fuzz/`, para os dois
+   `Cargo.lock` acompanharem, e escreva a versão no `CHANGELOG`. O
    teste `the_apps_version_is_the_newest_in_the_changelog` reprova se os dois
    discordarem. Se o que a pessoa precisa saber ao instalar mudou, atualize
    [`NOTAS-DA-VERSAO.md`](NOTAS-DA-VERSAO.md).
