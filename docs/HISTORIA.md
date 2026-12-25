@@ -191,7 +191,7 @@ FSRS e Typst em 13/12.
 
 ## O que ficou em aberto
 
-- **A licença do app.** Hoje ele é proprietário e só o motor é GPL-3.0. Abrir o projeto exige essa decisão.
+- **A licença do app.** Hoje ele é proprietário e só o motor é GPL-3.0. Em 25/12/2026 ficou decidido que ele segue fechado enquanto um grupo pequeno de convidados testa; a escolha volta à mesa depois disso.
 - **A primeira publicação**, os certificados pagos da Microsoft e da Apple e o servidor na VPS.
 - **O modelo de linguagem no Windows** e a tranca do leitor de PDF no Windows e no macOS.
 - **O resto da fase 11**: visões de pasta, etiquetas, galeria de modelos e agentes de fora.

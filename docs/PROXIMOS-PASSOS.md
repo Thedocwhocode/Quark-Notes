@@ -5,7 +5,7 @@ Voltar ao [README](../README.md)
 
 O caminho completo está no [plano de maturidade](PLANO-DE-MATURIDADE.md), em vinte e uma
 fases (de 0 a 20) que entregam, cada uma, algo que funciona sozinho. Esta página resume o que
-já saiu do papel e o que falta. Como chegamos até aqui está na [história](HISTORIA.md).
+já saiu do papel e o que ficou para depois. Como chegamos até aqui está na [história](HISTORIA.md).
 
 ![Fases do plano de maturidade](diagrams/plano-maturidade.png)
 
@@ -33,7 +33,10 @@ sincroniza cifrado como qualquer outra edição.
 | Ditado de qualquer lugar e reuniões gravadas, transcritas e resumidas | v0.10.12 em diante |
 | Instaladores e atualizações assinadas | v0.11.0 (nenhum publicado ainda) |
 
-### O que falta
+### Guardado para depois do teste
+
+O app vai primeiro a um grupo pequeno de convidados. Nada desta lista está em andamento: o
+que eles contarem decide o que entra e em que ordem.
 
 **Para agentes e modelos de fora (fase 11)**
 

@@ -5,7 +5,7 @@ Volver al [README](../README.es.md)
 
 El camino completo está en el [plan de madurez](PLANO-DE-MATURIDADE.md) (en portugués), en
 veintiuna fases (de la 0 a la 20) que entregan, cada una, algo que funciona por sí solo. Esta
-página resume lo que ya se construyó y lo que falta. Cómo llegamos hasta aquí está en la
+página resume lo que ya se construyó y lo que quedó para después. Cómo llegamos hasta aquí está en la
 [historia](HISTORIA.es.md).
 
 ![Fases del plan de madurez](diagrams/plano-maturidade.png)
@@ -35,7 +35,10 @@ como cualquier otra edición.
 | Dictado desde cualquier lugar y reuniones grabadas, transcritas y resumidas | v0.10.12 en adelante |
 | Instaladores y actualizaciones firmadas | v0.11.0 (ninguno publicado todavía) |
 
-### Lo que falta
+### Guardado para después de la prueba
+
+La app va primero a un grupo pequeño de personas invitadas. Nada de esta lista está en
+marcha: lo que cuenten decide qué entra y en qué orden.
 
 **Para agentes y modelos de fuera (fase 11)**
 

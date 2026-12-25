@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/logo.webp" width="260" alt="Logo do Quark Notes: um livro aberto sob um buraco negro, com os símbolos da medicina, da inteligência artificial, da ciência, da física, da matemática e das redes neurais em volta">
+
 # Quark Notes
 
 **Português · [English](README.en.md) · [Español](README.es.md) · [简体中文](README.zh-CN.md)**
@@ -356,19 +358,22 @@ fontes e onde os outros estão na frente: **[comparação completa](docs/COMPARA
 
 ![Fases do plano de maturidade](docs/diagrams/plano-maturidade.png)
 
-O [plano de maturidade](docs/PLANO-DE-MATURIDADE.md) tem 21 fases, de 0 a 20, cada uma
-entregando algo que funciona sozinho. A maior parte já está no app. O que falta:
+O [plano de maturidade](docs/PLANO-DE-MATURIDADE.md) dividiu a construção em fases, cada uma
+entregando algo que funciona sozinho. O que já está no app:
 
-| Estado | O quê |
+| Frente | O que você já pode fazer |
 |---|---|
-| **Em pausa** desde 24/12/2026 | O servidor de sincronização na VPS (fase 0), o portão de abertura (fase 8) e o encurtador de link (fase 13). Por ora o app roda só no computador de cada pessoa. |
-| **Pela metade** | Fase 11: os cinco tipos de nota estão prontos; faltam visões de pasta, etiquetas, galeria de modelos, modo de leitura, IA para melhorar, encurtar ou continuar um texto e o painel para ligar agentes de fora (MCP, CLI e a IA da sua escolha com a sua chave). |
-| **Falta trancar** | O leitor de PDF no Windows e no macOS como já é no Linux (fase 14). |
-| **Falta levar ao Windows** | O modelo de linguagem local. |
-| **Espera uma nuvem paga** | Publicar notas por link (fase 19). Exportar o site já funciona. |
+| **Escrever** | Documentos com prévia, quadro, tabela, mapa mental, painel e código; comentários, sugestões e links entre notas. |
+| **Pesquisar** | Da triagem PRISMA e da matriz de extração à tese em ABNT, em PDF e Word. |
+| **Organizar o dia** | Tarefas, agenda, pomodoro e QR code. |
+| **Usar a IA no aparelho** | Perguntas com citações, resumo, tradução, ditado e reuniões (o modelo de linguagem local ainda não roda no Windows). |
+| **Proteger e compartilhar** | Cofre cifrado e compartilhamento por nota, com papéis. Compartilhar pede um servidor de sincronização, que hoje cada pessoa roda por conta própria. |
+| **Levar para fora** | Uma pasta de notas vira um site, sem servidor. |
 
-A lista comentada está em **[Próximos passos](docs/PROXIMOS-PASSOS.md)**, e o que muda a
-cada versão, no **[CHANGELOG](CHANGELOG.md)**.
+**Agora é a vez de quem testa.** O app segue fechado e vai primeiro a um grupo pequeno de
+convidados; o que eles contarem decide o que vem depois. As ideias guardadas estão em
+**[Próximos passos](docs/PROXIMOS-PASSOS.md)**, e o que muda a cada versão, no
+**[CHANGELOG](CHANGELOG.md)**.
 
 ## Comece em quatro comandos
 

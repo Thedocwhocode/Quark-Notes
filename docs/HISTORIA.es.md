@@ -192,7 +192,7 @@ y Typst el 13/12.
 
 ## Qué queda abierto
 
-- **La licencia de la app.** Hoy es propietaria y solo el motor es GPL-3.0. Abrir el proyecto exige esa decisión.
+- **La licencia de la app.** Hoy es propietaria y solo el motor es GPL-3.0. El 25/12/2026 se decidió que siga cerrada mientras un grupo pequeño de personas invitadas la prueba; la elección vuelve a la mesa después.
 - **La primera publicación**, los certificados de pago de Microsoft y Apple y el servidor en la VPS.
 - **El modelo de lenguaje en Windows** y el cierre del lector de PDF en Windows y macOS.
 - **El resto de la fase 11**: vistas de carpeta, etiquetas, galería de plantillas y agentes de fuera.

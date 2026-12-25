@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/logo.webp" width="260" alt="Logo de Quark Notes: un libro abierto bajo un agujero negro, rodeado por los símbolos de la medicina, la inteligencia artificial, la ciencia, la física, las matemáticas y las redes neuronales">
+
 # Quark Notes
 
 **[Português](README.md) · [English](README.en.md) · Español · [简体中文](README.zh-CN.md)**
@@ -359,20 +361,22 @@ fuentes y dónde los otros van por delante: **[comparación completa](docs/COMPA
 
 ![Fases del plan de madurez](docs/diagrams/plano-maturidade.png)
 
-El [plan de madurez](docs/PLANO-DE-MATURIDADE.md) (en portugués) tiene 21 fases, de la 0 a
-la 20, cada una entregando algo que funciona por sí solo. La mayor parte ya está en la app.
-Lo que falta:
+El [plan de madurez](docs/PLANO-DE-MATURIDADE.md) (en portugués) dividió la construcción en
+fases, cada una entregando algo que funciona por sí solo. Lo que ya está en la app:
 
-| Estado | Qué |
+| Frente | Lo que ya puedes hacer |
 |---|---|
-| **En pausa** desde el 24/12/2026 | El servidor de sincronización en la VPS (fase 0), la puerta de apertura (fase 8) y el acortador de enlaces (fase 13). Por ahora la app corre solo en la computadora de cada persona. |
-| **A medias** | Fase 11: los cinco tipos de nota están listos; faltan las vistas de carpeta, las etiquetas, la galería de plantillas, el modo de lectura, la IA para mejorar, acortar o continuar un texto y el panel para conectar agentes de fuera (MCP, CLI y la IA que elijas con tu propia llave). |
-| **Falta encerrar** | El lector de PDF en Windows y macOS, como ya está en Linux (fase 14). |
-| **Falta llevar a Windows** | El modelo de lenguaje local. |
-| **Espera una nube de pago** | Publicar notas por enlace (fase 19). Exportar el sitio ya funciona. |
+| **Escribir** | Documentos con vista previa, pizarra, tabla, mapa mental, panel y código; comentarios, sugerencias y enlaces entre notas. |
+| **Investigar** | Del cribado PRISMA y la matriz de extracción a la tesis en ABNT, en PDF y Word. |
+| **Organizar el día** | Tareas, agenda, pomodoro y código QR. |
+| **Usar la IA en el dispositivo** | Preguntas con citas, resumen, traducción, dictado y reuniones (el modelo de lenguaje local todavía no corre en Windows). |
+| **Proteger y compartir** | Bóveda cifrada y uso compartido por nota, con roles. Compartir pide un servidor de sincronización, que hoy cada persona ejecuta por su cuenta. |
+| **Llevarlo fuera** | Una carpeta de notas se vuelve un sitio, sin servidor. |
 
-La lista comentada está en **[Próximos pasos](docs/PROXIMOS-PASSOS.es.md)**, y lo que
-cambia en cada versión, en el **[CHANGELOG](CHANGELOG.es.md)**.
+**Ahora es el turno de quienes prueban.** La app sigue cerrada y va primero a un grupo
+pequeño de personas invitadas; lo que cuenten decide lo que viene después. Las ideas
+guardadas están en **[Próximos pasos](docs/PROXIMOS-PASSOS.es.md)**, y lo que cambia en cada
+versión, en el **[CHANGELOG](CHANGELOG.es.md)**.
 
 ## Empieza con cuatro comandos
 
