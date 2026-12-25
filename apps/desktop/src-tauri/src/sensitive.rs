@@ -789,6 +789,94 @@ pub(crate) fn notes_of<'a>(
         .collect()
 }
 
+/// One line of the access diary, for the window (phase 20, 8c).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct AccessLineDto {
+    /// Its place in the diary, from 1.
+    pub seq: i64,
+    /// When, in milliseconds since 1970.
+    pub at: i64,
+    /// What was done: "drawer", "open", "export", "share", "unmark",
+    /// "trash" or "erase".
+    pub action: String,
+    /// The note or folder; empty for the drawer.
+    pub target: String,
+    /// Its title then.
+    pub title: String,
+    /// More about it ("pdf", "site"…), often empty.
+    pub detail: String,
+}
+
+impl From<qn_core::AccessLine> for AccessLineDto {
+    fn from(l: qn_core::AccessLine) -> Self {
+        Self {
+            seq: l.seq,
+            at: l.at,
+            action: l.action,
+            target: l.target,
+            title: l.title,
+            detail: l.detail,
+        }
+    }
+}
+
+/// What checking the diary found: how many lines, and the first one that
+/// does not hold (one past the last when lines were cut from the end).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct AccessCheckDto {
+    pub lines: i64,
+    pub broken_at: Option<i64>,
+}
+
+impl Backend {
+    /// Up to `limit` lines of the access diary, newest first, from before
+    /// line `before`. Titles only, as the note list shows them with the
+    /// drawer closed, so no drawer is asked for.
+    pub fn access_log(&self, before: Option<i64>, limit: u32) -> CmdResult<Vec<AccessLineDto>> {
+        self.with(|ws| {
+            Ok(ws
+                .access_log(before, limit.min(500))?
+                .into_iter()
+                .map(Into::into)
+                .collect())
+        })
+    }
+
+    /// Checks the whole access diary's chain.
+    pub fn access_log_check(&self) -> CmdResult<AccessCheckDto> {
+        self.with(|ws| {
+            let c = ws.access_log_check()?;
+            Ok(AccessCheckDto {
+                lines: c.lines,
+                broken_at: c.broken_at,
+            })
+        })
+    }
+}
+
+/// Whether `target`'s note is guarded: for a file, the note it belongs to.
+fn target_guarded(ws: &Workspace, target: Target<'_>) -> qn_core::Result<bool> {
+    match target {
+        Target::Item(id) => ws.note_guarded(id),
+        Target::FileOf(id) => ws.attachment_guarded(id),
+    }
+}
+
+/// Writes `action` on note `id` in the access diary when the note is
+/// guarded (phase 20, 8c): for a change that needs no drawer (to the
+/// trash, deleted for good), written before it is made, under the vault's
+/// lock with it.
+pub(crate) fn log_if_guarded(
+    ws: &mut Workspace,
+    id: &str,
+    action: AccessAction,
+) -> qn_core::Result<()> {
+    if ws.note_guarded(id)? {
+        ws.log_access(action, id, "")?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{hide_comments_unless_open, hide_guarded_excerpts, hold_guarded_answers, notes_of};
@@ -979,92 +1067,4 @@ mod tests {
         });
         assert!(failed.is_err());
     }
-}
-
-/// One line of the access diary, for the window (phase 20, 8c).
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
-pub struct AccessLineDto {
-    /// Its place in the diary, from 1.
-    pub seq: i64,
-    /// When, in milliseconds since 1970.
-    pub at: i64,
-    /// What was done: "drawer", "open", "export", "share", "unmark",
-    /// "trash" or "erase".
-    pub action: String,
-    /// The note or folder; empty for the drawer.
-    pub target: String,
-    /// Its title then.
-    pub title: String,
-    /// More about it ("pdf", "site"…), often empty.
-    pub detail: String,
-}
-
-impl From<qn_core::AccessLine> for AccessLineDto {
-    fn from(l: qn_core::AccessLine) -> Self {
-        Self {
-            seq: l.seq,
-            at: l.at,
-            action: l.action,
-            target: l.target,
-            title: l.title,
-            detail: l.detail,
-        }
-    }
-}
-
-/// What checking the diary found: how many lines, and the first one that
-/// does not hold (one past the last when lines were cut from the end).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
-pub struct AccessCheckDto {
-    pub lines: i64,
-    pub broken_at: Option<i64>,
-}
-
-impl Backend {
-    /// Up to `limit` lines of the access diary, newest first, from before
-    /// line `before`. Titles only, as the note list shows them with the
-    /// drawer closed, so no drawer is asked for.
-    pub fn access_log(&self, before: Option<i64>, limit: u32) -> CmdResult<Vec<AccessLineDto>> {
-        self.with(|ws| {
-            Ok(ws
-                .access_log(before, limit.min(500))?
-                .into_iter()
-                .map(Into::into)
-                .collect())
-        })
-    }
-
-    /// Checks the whole access diary's chain.
-    pub fn access_log_check(&self) -> CmdResult<AccessCheckDto> {
-        self.with(|ws| {
-            let c = ws.access_log_check()?;
-            Ok(AccessCheckDto {
-                lines: c.lines,
-                broken_at: c.broken_at,
-            })
-        })
-    }
-}
-
-/// Whether `target`'s note is guarded: for a file, the note it belongs to.
-fn target_guarded(ws: &Workspace, target: Target<'_>) -> qn_core::Result<bool> {
-    match target {
-        Target::Item(id) => ws.note_guarded(id),
-        Target::FileOf(id) => ws.attachment_guarded(id),
-    }
-}
-
-/// Writes `action` on note `id` in the access diary when the note is
-/// guarded (phase 20, 8c): for a change that needs no drawer (to the
-/// trash, deleted for good), written before it is made, under the vault's
-/// lock with it.
-pub(crate) fn log_if_guarded(
-    ws: &mut Workspace,
-    id: &str,
-    action: AccessAction,
-) -> qn_core::Result<()> {
-    if ws.note_guarded(id)? {
-        ws.log_access(action, id, "")?;
-    }
-    Ok(())
 }
