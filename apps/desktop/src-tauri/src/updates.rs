@@ -221,7 +221,7 @@ fn ready(app: &AppHandle) -> bool {
         .get("updater")
         .and_then(|u| u.get("pubkey")?.as_str())
         .unwrap_or_default();
-    let inside = std::env::current_exe().is_ok_and(|exe| from_package(&exe));
+    let inside = tauri::process::current_binary(&app.env()).is_ok_and(|exe| from_package(&exe));
     !key.is_empty() && bundle_type().is_some() && inside
 }
 
