@@ -44,6 +44,22 @@ body { background: var(--qn-paper); color: var(--qn-ink); font-family: var(--qn-
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: var(--qn-rule); border-radius: 10px; border: 3px solid transparent; background-clip: padding-box; }
 .qn-preview { height: 100%; overflow: auto; }
+/* An empty date or time field. WebKitGTK draws today's date and the time now
+   in it, in the color of a real value: until the field is in use, its own
+   words ("Sem data") are shown instead, and then the parts to fill are faint. */
+.qn-native { position: relative; display: inline-flex; min-width: 0; }
+/* Wide enough for "Sem hora", which is longer than the "12:30" it stands for. */
+.qn-native > input[type="time"] { min-width: 84px !important; }
+.qn-native[data-empty]:not(:focus-within) > input { color: transparent !important; }
+.qn-native[data-empty]:not(:focus-within)::after {
+  content: attr(data-empty); position: absolute; inset: 0 auto 0 9px; display: flex; align-items: center;
+  font-size: 14px; white-space: nowrap; color: var(--md-sys-color-on-surface-variant); pointer-events: none;
+}
+/* In a table's cell an empty date is just an empty cell. */
+.qn-native-empty:not(:focus) { color: transparent !important; }
+.qn-native[data-empty]:focus-within > input, .qn-native-empty:focus { color: var(--md-sys-color-outline) !important; font-style: italic; }
+/* The address of a link the app does not open, under the preview. */
+.qn-outside { position: sticky; bottom: 0; margin: 0; overflow-wrap: anywhere; }
 .qn-words { font-family: var(--qn-mono); }
 :root { --qn-warning: #a86a00; --qn-success: #2e7d32; }
 :root[data-theme="dark"] { --qn-warning: #f0b45a; --qn-success: #7ccf86; }
@@ -82,6 +98,8 @@ body { line-height: 1.5; }
 .qn-table th, .qn-table td { border: 1px solid var(--md-sys-color-outline-variant); padding: 0; min-width: 120px; max-width: 320px; height: 34px; vertical-align: middle; }
 .qn-table th { background: var(--md-sys-color-surface-container); position: sticky; top: 0; z-index: 1; }
 .qn-table .qn-table-tools { min-width: 0; border: none; background: transparent; }
+.qn-table td.qn-table-tools { white-space: nowrap; }
+.qn-table-confirm { margin-inline-start: 4px; font-size: 13px; color: var(--md-sys-color-error); }
 .qn-table-head, .qn-table-cell { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 34px; padding: 4px 8px; border: none; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .qn-table-head { font-weight: 650; }
 .qn-table-head:hover, .qn-table-cell:hover { background: var(--md-sys-color-surface-container-highest); }

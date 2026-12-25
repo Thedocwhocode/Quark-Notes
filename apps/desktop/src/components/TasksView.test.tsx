@@ -164,9 +164,15 @@ describe("tasks tab", () => {
     fireEvent.input(await within(form).findByLabelText("Hora do lembrete"), { target: { value: "" } });
     expect(await within(form).findByShadowText("Escolha a hora do lembrete.")).toBeTruthy();
     await waitFor(() => expect((within(form).getByShadowRole("button", { name: "Salvar" }).getRootNode() as ShadowRoot).host).toHaveProperty("disabled", true));
+    // An empty field says so, since a webview may draw the time now in it.
+    const empty = (label: string) => within(form).getByLabelText(label).parentElement?.getAttribute("data-empty");
+    expect(empty("Hora do lembrete")).toBe("Sem hora");
+    expect(empty("Data")).toBeNull();
     fireEvent.input(within(form).getByLabelText("Hora do lembrete"), { target: { value: "07:30" } });
+    expect(empty("Hora do lembrete")).toBeNull();
     // Clearing the day leaves the reminder nothing to count from.
     fireEvent.input(within(form).getByLabelText("Data"), { target: { value: "" } });
+    expect(empty("Data")).toBe("Sem data");
     expect(await within(form).findByShadowText("O lembrete só vale com uma data.")).toBeTruthy();
     fireEvent.input(within(form).getByLabelText("Data"), { target: { value: "2026-12-20" } });
     fireEvent.click(within(form).getByShadowRole("button", { name: "Salvar" }));

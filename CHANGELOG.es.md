@@ -11,6 +11,23 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.10.34: una lista que no se congela, fechas con el nombre del mes y tablas más seguras
+
+- **La lista de notas ya no se congela en una bóveda con muchos artículos.** La app dibujaba todas las notas de una vez y medía la portada de cada artículo antes de dejarte hacer nada. Ahora dibuja las primeras 60, trae las siguientes a medida que te desplazas y hace pocas portadas a la vez, como un camarero que trae los platos según salen, en vez de no abrir la puerta de la cocina hasta que el banquete entero esté listo. En una bóveda de prueba con 2.000 artículos, abrir la lista congelaba la ventana 15,8 segundos; ahora la pausa más larga fue de 0,1 segundos al abrir y de 0,18 segundos al desplazarse.
+- **"15 de marzo" se vuelve fecha.** En la entrada rápida, un día con el nombre del mes ahora se lee en español, portugués e inglés, con o sin el año ("Examen el 15 de marzo a las 8"). Un día que no existe da un aviso, y un intervalo ("del 15 al 20 de marzo") se queda en el título, sin fecha.
+- **En portugués, "a quinta edição" (la quinta edición) ya no es un jueves.** Los días de la semana en portugués también son ordinales, y el título perdía palabras. Las casillas de notas que ya se habían vuelto tareas con el título antiguo no se vuelven tareas repetidas.
+- **"1.500" en una tabla es mil quinientos.** El número se lee como lo escribe tu idioma; antes "1.500" se guardaba como 1,5 y "1.234,56" se rechazaba. Un valor que no cabe en la columna ahora aparece escrito en el aviso. **Revisa las tablas antiguas:** un "1.500" escrito antes de esta versión quedó guardado como 1,5, y la app no puede saber cuál de los dos querías.
+- **Tab pasa a la celda siguiente.** Antes llevaba al botón de eliminar la fila, y un Enter la borraba sin preguntar. Ahora Tab avanza, Shift+Tab retrocede, y eliminar una fila con contenido pide un segundo clic. En una fecha, Tab sigue pasando del día al mes y al año.
+- **Una fecha o una hora vacía lo dice.** El editor de tareas y la vista del día dibujaban la fecha de hoy y la hora actual en un campo vacío, como si estuvieran puestas. Ahora muestran "Sin fecha" y "Sin hora" hasta que entras en ellos.
+- **La cursiva y la negrita caben en las mismas palabras.** Ctrl+I sobre una palabra en negrita quitaba la mitad de la negrita; ahora añade la cursiva, y cada atajo quita solo su propia marca.
+- **Fórmula e Imagen conservan las palabras seleccionadas.** El texto seleccionado entra en la fórmula, con las llaves de LaTeX, o pasa a ser la descripción de la imagen, en vez de cambiarse por un ejemplo.
+- **Un enlace a un sitio ya no es un botón muerto.** Al hacer clic en la vista previa aparece la dirección, con un botón para copiarla. La app sigue sin abrir el navegador por su cuenta.
+- **La biblioteca avisa cuando no busca dentro de los PDF.** Esa búsqueda necesita la Búsqueda por significado. Mientras está apagada, el filtro ya no promete el texto de los PDF y ofrece un botón para activarla.
+- **Una entrada de BibTeX con errores ya no deja fuera el archivo entero.** Las buenas entran, y la app nombra las que quedaron fuera por línea y clave. La importación de una revisión sigue siendo todo o nada, porque su diagrama PRISMA cuenta cada registro.
+- **Vincular un segundo dispositivo espera al primero.** Justo después de activar la sincronización, el servidor podía responder que no conocía tus 24 palabras. Ahora la app vuelve a preguntar durante unos 7 segundos antes de decirlo.
+- **Los rechazos del servidor y los archivos dañados se explican en tu idioma.** El código para compartir equivocado, el archivo de referencias dañado y las solicitudes que rechaza el servidor ya no muestran texto en inglés.
+- **El cero va en plural en portugués.** "0 linha" ahora es "0 linhas" en toda la app.
+
 ### v0.10.33: búsqueda más rápida en una bóveda grande
 
 - **La búsqueda es más rápida en una bóveda grande.** Cuando una palabra aparece en muchas notas, la app preparaba el fragmento de muestra de todas ellas, aunque la lista solo muestra las 50 primeras; ahora prepara solo el de las que aparecen. Es como fotocopiar solo el estante que se va a prestar, y no la biblioteca entera. En una bóveda de prueba con 10 mil notas que tienen la misma palabra, la segunda búsqueda bajó de unos 300 a unos 190 milisegundos. Lo que muestra la lista no cambia.

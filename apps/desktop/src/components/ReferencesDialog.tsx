@@ -28,6 +28,9 @@ export function exportName(folder: string, format: ReferenceFormat): string {
   return `${base || "referencias"}.${EXTENSION[format]}`;
 }
 
+/** How many broken entries an import names; the rest are counted. */
+const BROKEN_NAMED = 5;
+
 /** "Importar referências" or "Exportar referências" for `folder`: reads a BibTeX, RIS
  * or CSL-JSON library into notes, or saves the folder's references in one of them. */
 export function ReferencesDialog({
@@ -65,7 +68,7 @@ export function ReferencesDialog({
   onLeft?: (folderId: string, notes: LeftNote[]) => void;
 }) {
   const api = useApi();
-  const { t } = useT();
+  const { t, fmt } = useT();
   const open = !!folder;
   const file = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
@@ -94,6 +97,13 @@ export function ReferencesDialog({
     setSaved(null);
     setLeftOut(null);
   }, [open, mode]);
+
+  /** The first broken entries by line and key, and how many more there are. */
+  const brokenList = (broken: ImportReport["broken"]) => {
+    const named = broken.slice(0, BROKEN_NAMED).map((b) => (b.key ? t("references:broken_entry", { line: b.line, key: b.key }) : t("references:broken_line", { line: b.line })));
+    const more = broken.length - named.length;
+    return fmt.list(more > 0 ? [...named, t("references:broken_more", { count: more })] : named);
+  };
 
   async function importFile(f: File | undefined) {
     if (!f || !folder) return;
@@ -228,11 +238,12 @@ export function ReferencesDialog({
             onChange={(e) => void importFile(e.target.files?.[0])}
           />
           {report && (
-            <Alert severity={report.added.length > 0 ? "success" : "info"}>
+            <Alert severity={report.broken.length > 0 ? "warning" : report.added.length > 0 ? "success" : "info"}>
               {report.added.length > 0
                 ? t("references:imported", { count: report.added.length })
                 : t("references:nothing_new")}
               {report.duplicates > 0 && " " + t("references:duplicates", { count: report.duplicates })}
+              {report.broken.length > 0 && " " + t("references:broken", { count: report.broken.length, list: brokenList(report.broken) })}
             </Alert>
           )}
           {folder && (

@@ -36,7 +36,7 @@ export function FloatingMenu({ view, top, left, catalog }: FloatingMenuProps) {
       {btn(t("workspace:format_code"), "code", () => toggleWrap(view, "`"))}
       {highlight && btn(t("workspace:format_highlight"), "border_color", () => insertFunction(view, highlight))}
       {btn(t("workspace:format_link"), "link", () => insertTemplate(view, TEMPLATES.link))}
-      {btn(t("workspace:format_formula"), "function", () => insertTemplate(view, "$ ${1:$SEL} $"))}
+      {btn(t("workspace:format_formula"), "function", () => insertTemplate(view, TEMPLATES.math))}
       <Divider vertical />
       <Tooltip title={t("workspace:more_styles")}>
         <IconButton size="small" onMouseDown={keep} onClick={(e) => setMore(e.currentTarget)} label={t("workspace:more_styles")} icon="more_horiz" aria-haspopup="menu" />

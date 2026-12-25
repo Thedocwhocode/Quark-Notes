@@ -572,10 +572,12 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
         // the row of attachments reads again. The record is left alone, so a
         // filling under way there is not cut short by a piece arriving.
         if (e.incoming.length > 0) setArriving((m) => bumped(m, e.incoming));
-        if (e.errors.length > 0)
-          setError(
-            i18n.t("workspace:sync_unreadable", { detail: e.errors[0] }),
-          );
+        // The server's refusals have phrases of their own; anything else
+        // is a change that could not be read, and comes first.
+        const refusals = e.refusals ?? [];
+        const unread = e.errors.find((text) => !refusals.some((r) => r.text === text));
+        if (unread !== undefined) setError(i18n.t("workspace:sync_unreadable", { detail: unread }));
+        else if (refusals.length > 0) setError(i18n.t(`workspace:refused_${refusals[0].code}`));
       })
       .then(
         (u) => {
@@ -1164,6 +1166,7 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
       <>
       <NoteList
         title={title}
+        place={JSON.stringify(place)}
         notes={listed}
         covers={covers}
         snippets={snippets}
@@ -1239,6 +1242,8 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
               setOpenNote(n);
               setLibrary(false);
             }}
+            semantic={semanticOpen}
+            onSemantic={() => setSemanticOpen(true)}
             onClose={() => setLibrary(false)}
           />
         ) : openNote && place.kind !== "trash" ? (

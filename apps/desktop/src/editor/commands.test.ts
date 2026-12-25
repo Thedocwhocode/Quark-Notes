@@ -4,7 +4,7 @@ import { EditorView } from "@codemirror/view";
 import fns from "../test/fixtures/functions.json";
 import { buildCatalog } from "../lib/catalog";
 import type { FunctionInfo } from "../lib/types";
-import { insertFunction, toggleLinePrefix, toggleWrap } from "./commands";
+import { insertFunction, insertTemplate, TEMPLATES, toggleLinePrefix, toggleWrap } from "./commands";
 import { livePreviewDecorations, quarkdown } from "./quarkdown";
 
 const catalog = buildCatalog(fns as FunctionInfo[]);
@@ -24,6 +24,18 @@ describe("format commands", () => {
     expect(v.state.doc.toString()).toBe("olá mundo");
   });
 
+  it("adds italic to bold and bold to italic, and takes off only the one asked for", () => {
+    const v = makeView("**negrito**", 2, 9);
+    toggleWrap(v, "*");
+    expect(v.state.doc.toString()).toBe("***negrito***");
+    toggleWrap(v, "**");
+    expect(v.state.doc.toString()).toBe("*negrito*");
+    toggleWrap(v, "**");
+    expect(v.state.doc.toString()).toBe("***negrito***");
+    toggleWrap(v, "*");
+    expect(v.state.doc.toString()).toBe("**negrito**");
+  });
+
   it("sets, swaps and clears line prefixes", () => {
     const v = makeView("Título", 0);
     toggleLinePrefix(v, "# ");
@@ -32,6 +44,37 @@ describe("format commands", () => {
     expect(v.state.doc.toString()).toBe("## Título");
     toggleLinePrefix(v, "## ");
     expect(v.state.doc.toString()).toBe("Título");
+  });
+});
+
+describe("insertTemplate", () => {
+  it("puts the selected text inside a formula, braces and all", () => {
+    const v = makeView("a dose \\frac{a}{b} aqui", 7, 18);
+    insertTemplate(v, TEMPLATES.math);
+    expect(v.state.doc.toString()).toBe("a dose $ \\frac{a}{b} $ aqui");
+  });
+
+  it("makes the selected text an image's description, and waits for the file", () => {
+    const v = makeView("Curva de sobrevida", 0, 18);
+    insertTemplate(v, TEMPLATES.image);
+    expect(v.state.doc.toString()).toMatch(/^!\[Curva de sobrevida\]\(.+\)$/);
+    const sel = v.state.selection.main;
+    expect(v.state.sliceDoc(sel.to, sel.to + 1)).toBe(")");
+    expect(sel.empty).toBe(false);
+  });
+
+  it("leaves the lines of the selected text as they are", () => {
+    const v = makeView("  a\n\tb", 2, 6);
+    insertTemplate(v, TEMPLATES.math);
+    expect(v.state.doc.toString()).toBe("  $ a\n\tb $");
+  });
+
+  it("offers an example to type over when nothing is selected", () => {
+    const v = makeView("", 0);
+    insertTemplate(v, TEMPLATES.math);
+    expect(v.state.doc.toString()).toBe("$ x^2 $");
+    const sel = v.state.selection.main;
+    expect(v.state.sliceDoc(sel.from, sel.to)).toBe("x^2");
   });
 });
 

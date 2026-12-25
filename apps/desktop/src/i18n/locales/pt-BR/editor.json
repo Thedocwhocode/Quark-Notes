@@ -21,6 +21,9 @@
   "link_untitled": "Sem título",
   "link_create": "Criar nota “{{title}}”",
   "link_missing": "nota que você não tem",
+  "link_outside": "O app não abre endereços de fora. Copie este e cole no navegador:",
+  "link_copy": "Copiar endereço",
+  "link_copied": "Copiado",
   "link_failed": "Não consegui criar a nota do link ({{error}}).",
   "cite_sensitive": "Está numa nota sensível: abra a gaveta para citar"
 }

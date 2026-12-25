@@ -27,6 +27,7 @@ import {
   MAX_ROWS,
   MAX_TITLE,
   applyOp,
+  cellDraft,
   cellText,
   filterRows,
   parseCell,
@@ -93,11 +94,25 @@ export function TableEditor({
   // The row just added, scrolled into view once it is drawn, then forgotten.
   const reveal = useRef<string | null>(null);
   const tableRef = useRef<HTMLTableElement>(null);
+  // The filled row whose delete button was pressed once: it goes on the second press.
+  const [removing, setRemoving] = useState<string | null>(null);
 
   const rows = useMemo(() => {
     if (!view) return [];
     return sortRows(filterRows(view.rows, view.columns, query, locale), view.columns, sort, locale);
   }, [view, query, sort, locale]);
+
+  // A cell to focus once it is drawn as a button or a check box again.
+  const focusCell = useRef<{ row: string; col: string } | null>(null);
+  const [focusAsked, setFocusAsked] = useState(0);
+  useLayoutEffect(() => {
+    const to = focusCell.current;
+    focusCell.current = null;
+    if (!to) return;
+    const cells = tableRef.current?.querySelectorAll<HTMLElement>("td[data-col]") ?? [];
+    const td = Array.from(cells).find((e) => e.dataset.col === to.col && e.closest("tr")?.dataset.row === to.row);
+    td?.querySelector<HTMLElement>("button, input")?.focus();
+  }, [focusAsked]);
 
   useEffect(() => {
     // Once the new row is drawn, bring it into sight, even at the end of a long table.
@@ -129,6 +144,33 @@ export function TableEditor({
     const id = newId();
     reveal.current = id;
     write([{ op: "addRow", id, after: lastRow }]);
+  };
+
+  /** Moves the typing from cell (`row`, `col`) to the next one, or to the one
+   * before when `back`: Tab goes along the row and on to the next row shown. A
+   * check box takes the focus, since it is ticked and not typed in. Past the
+   * first or the last cell shown, the focus rests on the cell just left. */
+  const step = (row: string, col: string, back: boolean) => {
+    const cells = rows.slice(0, shown).flatMap((r) => columns.map((c) => ({ row: r.id, col: c })));
+    const at = cells.findIndex((c) => c.row === row && c.col.id === col);
+    const next = at < 0 ? undefined : cells[at + (back ? -1 : 1)];
+    if (next && next.col.type !== "check") {
+      setEditing({ row: next.row, col: next.col.id });
+      return;
+    }
+    setEditing(null);
+    focusCell.current = next ? { row: next.row, col: next.col.id } : { row, col };
+    setFocusAsked((n) => n + 1);
+  };
+  const removeRow = (r: TableRow) => {
+    // An empty row goes at once; one with something in it asks again, as a
+    // column does, because nothing brings its cells back.
+    if (Object.keys(r.cells).length > 0 && removing !== r.id) {
+      setRemoving(r.id);
+      return;
+    }
+    setRemoving(null);
+    write([{ op: "removeRow", id: r.id }]);
   };
 
   return (
@@ -214,19 +256,22 @@ export function TableEditor({
                       readOnly={readOnly}
                       editing={editing?.row === r.id && editing.col === c.id}
                       onEdit={(on) => setEditing(on ? { row: r.id, col: c.id } : null)}
-                      onBad={() => setError(t("table:bad_value", { type: t(`table:type_${c.type}`) }))}
+                      onStep={(back) => step(r.id, c.id, back)}
+                      onBad={(text) => setError(t("table:bad_value", { text, type: t(`table:type_${c.type}`) }))}
                       onCommit={(value) => write([{ op: "setCell", row: r.id, col: c.id, value }])}
                       writable={() => cellWritable(live.current, r.id, c.id)}
                     />
                   ))}
                   {!readOnly && (
-                    <td className="qn-table-tools">
-                      <IconButton
-                        size="small"
-                        icon="delete"
-                        label={t("table:remove_row")}
-                        onClick={() => write([{ op: "removeRow", id: r.id }])}
-                      />
+                    <td className="qn-table-tools" onBlur={() => setRemoving(null)}>
+                      {/* The same button both times, so the focus stays on it; the text
+                          beside it asks, and is read aloud as it shows up. */}
+                      <IconButton size="small" icon="delete" label={t("table:remove_row")} onClick={() => removeRow(r)} />
+                      {removing === r.id && (
+                        <span role="status" className="qn-table-confirm">
+                          {t("table:remove_row_confirm")}
+                        </span>
+                      )}
                     </td>
                   )}
                 </tr>
@@ -274,6 +319,7 @@ function Cell({
   readOnly,
   editing,
   onEdit,
+  onStep,
   onBad,
   onCommit,
   writable,
@@ -284,7 +330,10 @@ function Cell({
   readOnly: boolean;
   editing: boolean;
   onEdit: (on: boolean) => void;
-  onBad: () => void;
+  /** Goes on to the next cell (Tab), or `back` to the one before (Shift+Tab). */
+  onStep: (back: boolean) => void;
+  /** Says that `text` does not fit the column. */
+  onBad: (text: string) => void;
   onCommit: (value: CellValue | null) => void;
   /** Whether this cell can still be written, as the table now stands. */
   writable: () => boolean;
@@ -294,7 +343,7 @@ function Cell({
   const label = t("table:cell_label", { col: col.name || t("table:untitled_column") });
   if (col.type === "check") {
     return (
-      <td className="qn-table-check">
+      <td className="qn-table-check" data-col={col.id}>
         <input
           type="checkbox"
           checked={value === true}
@@ -308,7 +357,7 @@ function Cell({
   if (!editing || readOnly) {
     const text = cellText(col, value, locale);
     return (
-      <td className={col.type === "number" ? "qn-table-num" : undefined}>
+      <td className={col.type === "number" ? "qn-table-num" : undefined} data-col={col.id}>
         {readOnly ? (
           text
         ) : (
@@ -325,16 +374,18 @@ function Cell({
         col={col}
         value={value}
         label={label}
+        locale={locale}
         writable={writable}
-        onDone={(text, stay) => {
+        onStep={onStep}
+        onDone={(text, stay, wroteIn) => {
           if (text === null) {
             onEdit(false);
             return true;
           }
-          const parsed = parseCell(col, text);
+          const parsed = parseCell(col, text, wroteIn);
           if (parsed === undefined) {
-            onBad();
-            // Enter keeps the field open to try again; leaving it drops the edit.
+            onBad(text);
+            // Enter and Tab keep the field open to try again; leaving it drops the edit.
             if (!stay) onEdit(false);
             return !stay;
           }
@@ -362,21 +413,29 @@ function CellField({
   col,
   value,
   label,
+  locale,
   writable,
+  onStep,
   onDone,
 }: {
   col: TableColumn;
   value: CellValue | undefined;
   label: string;
+  locale: string;
   writable: () => boolean;
-  onDone: (text: string | null, stay: boolean) => boolean;
+  onStep: (back: boolean) => void;
+  /** `wroteIn` is the language the text was started in, which reads its numbers. */
+  onDone: (text: string | null, stay: boolean, wroteIn: string) => boolean;
 }) {
   const { t } = useT();
-  const [draft, setDraft] = useState(value === undefined ? "" : String(value));
+  // The app's language may change under an open field: "1.234" would then
+  // read as another number, so the field keeps the one it opened in.
+  const [wroteIn] = useState(locale);
+  const [draft, setDraft] = useState(() => cellDraft(value, wroteIn));
   const done = useRef(false);
   /** Ends the edit once, whichever of Enter, Escape, a choice or leaving comes first. */
   const finish = (text: string | null, stay = false) => {
-    if (!done.current) done.current = onDone(text, stay);
+    if (!done.current) done.current = onDone(text, stay, wroteIn);
   };
   // A field taken off the screen while typing (the note closed, or its
   // sensitive drawer shut) gets no blur in every webview: what was typed is
@@ -402,6 +461,14 @@ function CellField({
       finish(draft, true);
     }
     if (e.key === "Escape") finish(null);
+    // In a date, Tab goes from the day to the month and the year.
+    if (e.key === "Tab" && col.type !== "date" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      // Typing goes on in the next cell, never on the row's delete button.
+      e.preventDefault();
+      // A list saves when a choice is made: here there is nothing to send.
+      finish(col.type === "select" ? null : draft, true);
+      if (done.current) onStep(e.shiftKey);
+    }
   };
   if (col.type === "select") {
     return (
@@ -426,6 +493,7 @@ function CellField({
     <input
       autoFocus
       aria-label={label}
+      className={col.type === "date" && !draft ? "qn-native-empty" : undefined}
       type={col.type === "date" ? "date" : "text"}
       inputMode={col.type === "number" ? "decimal" : undefined}
       value={draft}

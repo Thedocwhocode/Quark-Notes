@@ -77,7 +77,7 @@ pub fn share_code(id: &PublicIdentity) -> String {
 /// Reads a share code back into the public identity it carries,
 /// refusing anything that is not one.
 pub fn parse_share_code(code: &str) -> Result<PublicIdentity> {
-    let bad = || CoreError::Invalid("that is not a Quark Notes share code".into());
+    let bad = || CoreError::NotShareCode;
     let body = code
         .trim()
         .strip_prefix(SHARE_CODE_PREFIX)
@@ -912,6 +912,15 @@ enum Phase {
     Closing,
 }
 
+/// A request the server turned down.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Refusal {
+    /// Why, as the window's phrases name it ("not_found").
+    pub code: &'static str,
+    /// The same words as in [`SyncChanges::errors`].
+    pub text: String,
+}
+
 /// What changed during a call, for the UI to refresh.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct SyncChanges {
@@ -923,6 +932,9 @@ pub struct SyncChanges {
     pub shares: bool,
     /// Errors the server reported, in plain words.
     pub errors: Vec<String>,
+    /// Which of `errors` are the server turning a request down, each with
+    /// its code, so the window can say it in the person's language.
+    pub refusals: Vec<Refusal>,
     /// This account's devices, when the server just listed them.
     pub devices: Option<Vec<DeviceView>>,
     /// What this account keeps on the server and sent today, against its
@@ -1526,6 +1538,24 @@ pub const ACCOUNT_CLOSED_TEXT: &str = "this account was closed after its keys we
 /// join, so the window does not offer it. What this device then does with
 /// its own copy is phase 20 deliverable 8d2b.
 pub const ACCOUNT_DELETED_TEXT: &str = "this account was deleted from another device";
+
+/// The name of an error code from the server in the window's phrases.
+fn refusal_code(code: ErrorCode, message: &str) -> &'static str {
+    match code {
+        ErrorCode::BadRequest => "bad_request",
+        ErrorCode::Unauthenticated | ErrorCode::AuthFailed => "device",
+        ErrorCode::Forbidden => "forbidden",
+        ErrorCode::NotFound => "not_found",
+        ErrorCode::TooLarge => "too_large",
+        ErrorCode::Unsupported => "unsupported",
+        ErrorCode::Internal => "internal",
+        ErrorCode::AccountClosed => match message {
+            OWN_ACCOUNT_DELETED => "account_deleted",
+            OWN_ACCOUNT_CLOSED => "account_closed",
+            _ => "their_account_closed",
+        },
+    }
+}
 
 /// The words the app shows for an error code from the server.
 fn error_text(code: ErrorCode, message: &str) -> String {
@@ -2689,7 +2719,12 @@ impl Workspace {
                         return Ok(vec![]);
                     }
                 }
-                s.changes.errors.push(error_text(code, &message));
+                let text = error_text(code, &message);
+                s.changes.refusals.push(Refusal {
+                    code: refusal_code(code, &message),
+                    text: text.clone(),
+                });
+                s.changes.errors.push(text);
                 Ok(vec![])
             }
             ServerMsg::Stale {
@@ -10691,6 +10726,35 @@ mod stale_tests {
         assert!(!bia.is_writable(&note.id).unwrap());
         assert!(bia.store.note(&note.id).is_ok(), "the copy stays");
         assert!(s.changes.errors.is_empty(), "{:?}", s.changes.errors);
+    }
+
+    /// What the server turns down reaches the window with a code, so it is
+    /// told in the person's language and not in the server's English.
+    #[test]
+    fn a_request_the_server_turns_down_carries_its_code() {
+        let d = tempfile::tempdir().unwrap();
+        let mut ws = workspace(&d);
+        ws.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
+        let mut s = SyncSession::ready_for_tests();
+        ws.sync_handle(
+            &mut s,
+            ServerMsg::Error {
+                code: ErrorCode::NotFound,
+                message: "no such account".into(),
+                doc: None,
+            },
+        )
+        .unwrap();
+        let [refusal] = &s.changes.refusals[..] else {
+            panic!("{:?}", s.changes.refusals);
+        };
+        assert_eq!(refusal.code, "not_found");
+        assert_eq!(s.changes.errors, std::slice::from_ref(&refusal.text));
+        // A closed account is one of three things, each with its phrase.
+        let closed = |message| refusal_code(ErrorCode::AccountClosed, message);
+        assert_eq!(closed(OWN_ACCOUNT_DELETED), "account_deleted");
+        assert_eq!(closed(OWN_ACCOUNT_CLOSED), "account_closed");
+        assert_eq!(closed("no such account"), "their_account_closed");
     }
 
     /// Someone shared after a key change is handed the older keys too,

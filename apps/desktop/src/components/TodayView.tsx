@@ -253,7 +253,21 @@ function SideList({ day, today, tasks, run, book }: { day: string; today: string
  * One plain field per row keeps a long day light, where a list of 96 slots
  * per row would not. */
 function TimeInput({ label, value, clearable, onCommit }: { label: string; value: string; clearable?: boolean; onCommit: (value: string) => false | Promise<boolean> }) {
+  const { t } = useT();
   const field = useRef<HTMLInputElement>(null);
+  /** Marks a field with no time in it, since some webviews draw the time now
+   * in an empty one, as if it were set. By hand: a redraw here would put the
+   * saved value over what is being typed. */
+  const markEmpty = (el: HTMLInputElement) => {
+    const box = el.parentElement!;
+    if (el.value) delete box.dataset.empty;
+    else box.dataset.empty = t("tasks:no_time");
+  };
+  /** Puts `v` in the field. */
+  const put = (el: HTMLInputElement, v: string) => {
+    el.value = v;
+    markEmpty(el);
+  };
   // Typed since the last save; and what was last sent, until the saved value catches up.
   const edited = useRef(false);
   const sent = useRef<string | null>(null);
@@ -267,13 +281,15 @@ function TimeInput({ label, value, clearable, onCommit }: { label: string; value
     const el = field.current;
     if (el && document.activeElement !== el) el.value = value;
   }, [value]);
+  // On every drawing, so the words follow the app's language.
+  useEffect(() => markEmpty(field.current!));
 
   /** Saves what the field holds, snapped to its slot, or puts the saved value back. */
   const commit = (el: HTMLInputElement) => {
     if (!edited.current) {
       // Nothing typed: show the saved value, which may have changed (by
       // sync) while the field was in use.
-      el.value = sent.current ?? value;
+      put(el, sent.current ?? value);
       return;
     }
     edited.current = false;
@@ -281,11 +297,11 @@ function TimeInput({ label, value, clearable, onCommit }: { label: string; value
     const next = minutes === null ? "" : fromMinutes(toSlot(minutes));
     const shown = sent.current ?? value;
     if (next === shown || (!next && !clearable)) {
-      el.value = shown;
+      put(el, shown);
       return;
     }
     sent.current = next;
-    el.value = next;
+    put(el, next);
     const mine = ++saves.current;
     void Promise.resolve(onCommit(next)).then((ok) => {
       // Kept, or a later save owns the field now.
@@ -293,23 +309,28 @@ function TimeInput({ label, value, clearable, onCommit }: { label: string; value
       // Refused, now or once the save came back: show the saved value again,
       // unless something new was typed meanwhile.
       sent.current = null;
-      if (field.current && !edited.current) field.current.value = latest.current;
+      if (field.current && !edited.current) put(field.current, latest.current);
     });
   };
   return (
-    <input
-      ref={field}
-      type="time"
-      step={SLOT_MIN * 60}
-      aria-label={label}
-      defaultValue={value}
-      onChange={() => (edited.current = true)}
-      onBlur={(e) => commit(e.currentTarget)}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") commit(e.currentTarget);
-      }}
-      style={{ font: "inherit", fontSize: 14, padding: "4px 6px", borderRadius: 8, border: "1px solid var(--md-sys-color-outline)", background: "transparent", color: "var(--md-sys-color-on-surface)", minWidth: 0 }}
-    />
+    <span className="qn-native">
+      <input
+        ref={field}
+        type="time"
+        step={SLOT_MIN * 60}
+        aria-label={label}
+        defaultValue={value}
+        onChange={(e) => {
+          edited.current = true;
+          markEmpty(e.target);
+        }}
+        onBlur={(e) => commit(e.currentTarget)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") commit(e.currentTarget);
+        }}
+        style={{ font: "inherit", fontSize: 14, padding: "4px 6px", borderRadius: 8, border: "1px solid var(--md-sys-color-outline)", background: "transparent", color: "var(--md-sys-color-on-surface)", minWidth: 0 }}
+      />
+    </span>
   );
 }
 

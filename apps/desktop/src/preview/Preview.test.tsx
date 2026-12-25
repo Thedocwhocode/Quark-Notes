@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { render } from "@testing-library/react";
+import { act, fireEvent, render } from "@testing-library/react";
+import { screen } from "shadow-dom-testing-library";
 import { Preview, safeEngineCss, sanitize, showNoteLinks, typesetMath } from "./Preview";
 import { linkTitleCache } from "../editor/noteLinks";
 import type { Rendered } from "../lib/types";
@@ -106,6 +107,51 @@ describe("note links", () => {
     root.querySelector("a.qn-note-link")!.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true }));
     expect(open).toHaveBeenCalledWith(A);
     expect(onJump).not.toHaveBeenCalled();
+  });
+
+  it("shows the address of an outside link on click, to copy", async () => {
+    const rendered: Rendered = {
+      html: '<article class="qd-doc"><p data-src="0-9"><a href="https://exemplo.org/artigo">artigo</a></p></article>',
+      css: "",
+      meta: {},
+      outline: [],
+      diagnostics: [],
+    };
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+    const onJump = vi.fn();
+    const { rerender } = render(<Preview rendered={rendered} source="[artigo]" onJump={onJump} />);
+    const root = screen.getByTestId("preview").shadowRoot!;
+    const click = new MouseEvent("click", { bubbles: true, composed: true, cancelable: true });
+    root.querySelector("a")!.dispatchEvent(click);
+    // The webview must not leave the app for the page.
+    expect(click.defaultPrevented).toBe(true);
+    expect(onJump).not.toHaveBeenCalled();
+    expect((await screen.findByRole("alert")).textContent).toContain("https://exemplo.org/artigo");
+    fireEvent.click(screen.getByShadowText("Copiar endereço"));
+    expect(writeText).toHaveBeenCalledWith("https://exemplo.org/artigo");
+    expect(await screen.findByShadowText("Copiado")).toBeTruthy();
+    // Another note, or an edit: the notice is about a text no longer shown.
+    rerender(<Preview rendered={{ ...rendered, html: "<p>outra</p>" }} source="outra" onJump={onJump} />);
+    expect(screen.queryByRole("alert")).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it("does not call a link copied when the copy of the one before it ends late", async () => {
+    const link = (x: string) => `<a href="https://exemplo.org/${x}">${x}</a>`;
+    const rendered: Rendered = { html: `<p>${link("a")} ${link("b")}</p>`, css: "", meta: {}, outline: [], diagnostics: [] };
+    let finish: () => void = () => undefined;
+    const writeText = vi.fn(() => new Promise<void>((done) => (finish = done)));
+    vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+    render(<Preview rendered={rendered} source="" />);
+    const [a, b] = screen.getByTestId("preview").shadowRoot!.querySelectorAll("a");
+    fireEvent.click(a);
+    fireEvent.click(await screen.findByShadowText("Copiar endereço"));
+    fireEvent.click(b);
+    await act(async () => finish());
+    expect(screen.getByRole("alert").textContent).toContain("https://exemplo.org/b");
+    expect(screen.queryByShadowText("Copiado")).toBeNull();
+    vi.unstubAllGlobals();
   });
 
   it("shows the words for a missing note again when the language changes", async () => {

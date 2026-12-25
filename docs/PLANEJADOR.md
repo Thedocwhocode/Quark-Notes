@@ -87,7 +87,8 @@ português, espanhol e chinês, e 4 de março em inglês) e o idioma das descri�
   dias da semana (o próximo, hoje incluso), "próxima segunda" e "segunda que vem" (a
   seguinte, hoje não conta), "下周一" (a segunda da semana seguinte); 31/12, 31/12/2026,
   31/12/26 e 2026-12-31 (sem ano, se o dia já passou, é o do ano que vem); "dia 5" (o
-  próximo dia 5); "12月25日" e "5号".
+  próximo dia 5); "15 de março", "1º de maio de 2027", "March 15" e "5 de enero" (o mês
+  por extenso, inteiro, com ou sem ano); "12月25日" e "5号".
 - **Palavras de ligação** antes de uma data somem com ela, até duas: "na sexta", "para o
   dia 5", "on friday", "el viernes".
 - **Horas:** 15h, 15h30, 15:30, 3pm, 3:30 pm; um número sozinho só depois de "às", "at"
@@ -110,6 +111,13 @@ data, "até sexta" é fim antes de ser data e "2h" é hora antes de ser duraçã
   linha ou logo antes de uma hora. "Revisar segunda versão" continua texto; "Revisar o
   texto segunda" e "Revisar segunda 10h" marcam a data. Em chinês o dia da semana conta
   sempre, porque a língua não usa palavra de ligação.
+- "Segunda" a "sexta" são também ordinais. Só com o artigo antes ("a quinta edição")
+  valem como um dia solto, e antes de um substantivo que pede ordinal ("na segunda
+  versão", "para a quarta fase") nunca são data. "Na quinta" e "quinta-feira" são.
+- Um intervalo ou uma lista de dias ("de 15 a 20 de março", "15 e 16 de março") fica no
+  título, sem data: escolher um dos dias seria adivinhar.
+- "Marco" sem "de" antes só é mês com cedilha ("capítulo 3 marco teórico"), e "may" e
+  "march" em minúsculas, que são também verbos, seguem a regra do dia solto.
 - O que está entre aspas é texto, mesmo parecendo data; as aspas somem do título. Uma
   aspa sem par (`5"`) é só um caractere.
 - Um número sem unidade não é hora nem duração ("Ler 15 páginas").

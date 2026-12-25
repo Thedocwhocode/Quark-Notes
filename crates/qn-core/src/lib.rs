@@ -163,7 +163,7 @@ pub use summary::{
 pub use sync::{
     ACCOUNT_CLOSED_TEXT, ACCOUNT_DELETED_TEXT, AccountDeleted, CarryLeft, Contact, DeletedOnServer,
     DeviceView, IncomingHandover, IncomingShare, Member, OLD_ACCOUNT_KEY_FOREIGN,
-    OLD_ACCOUNT_LEFT_OPEN, OldAccountNotice, SyncChanges, SyncConfig, SyncSession,
+    OLD_ACCOUNT_LEFT_OPEN, OldAccountNotice, Refusal, SyncChanges, SyncConfig, SyncSession,
     check_server_url, parse_share_code, share_code,
 };
 pub use table::{

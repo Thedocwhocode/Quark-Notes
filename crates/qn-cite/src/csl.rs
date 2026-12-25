@@ -35,11 +35,19 @@ const KNOWN: &[&str] = &[
 pub fn from_csl_json(text: &str) -> Result<Vec<Reference>> {
     // A byte order mark (Windows Notepad, some exporters) is not JSON.
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let value: Value = serde_json::from_str(text).map_err(|e| CiteError::Csl(e.to_string()))?;
+    let value: Value = serde_json::from_str(text).map_err(|e| CiteError::Csl {
+        line: Some(e.line()),
+        why: e.to_string(),
+    })?;
     let items = match value {
         Value::Array(items) => items,
         item @ Value::Object(_) => vec![item],
-        _ => return Err(CiteError::Csl("expected an array of items".into())),
+        _ => {
+            return Err(CiteError::Csl {
+                line: None,
+                why: "expected an array of items".into(),
+            });
+        }
     };
     items
         .iter()
@@ -47,7 +55,10 @@ pub fn from_csl_json(text: &str) -> Result<Vec<Reference>> {
         .map(|(i, item)| {
             item.as_object()
                 .map(item_to_reference)
-                .ok_or_else(|| CiteError::Csl(format!("item {i} is not an object")))
+                .ok_or_else(|| CiteError::Csl {
+                    line: None,
+                    why: format!("item {i} is not an object"),
+                })
         })
         .collect()
 }

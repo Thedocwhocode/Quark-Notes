@@ -56,7 +56,7 @@ afterEach(() => vi.restoreAllMocks());
 
 describe("references dialog", () => {
   it("imports the chosen file into the folder and says what was left out", async () => {
-    const report: ImportReport = { format: "bibtex", added: [note("a"), note("b")], duplicates: 1 };
+    const report: ImportReport = { format: "bibtex", added: [note("a"), note("b")], duplicates: 1, broken: [] };
     const importReferences = vi.fn().mockResolvedValue(report);
     const { onImported } = show("import", { importReferences });
     pick("@article{a, title={A}}");
@@ -66,10 +66,19 @@ describe("references dialog", () => {
     expect(screen.getByShadowText(/1 já estava no cofre/)).toBeTruthy();
   });
 
+  it("names the entries it could not read, by line and key", async () => {
+    const broken = [{ line: 12, key: "silva2020" }, { line: 30, key: "" }, ...[41, 42, 43, 44, 45].map((line) => ({ line, key: `k${line}` }))];
+    const importReferences = vi.fn().mockResolvedValue({ format: "bibtex", added: [note("a")], duplicates: 0, broken } satisfies ImportReport);
+    show("import", { importReferences });
+    pick("@article{a, title={A}}");
+    const said = await screen.findByShadowText(/7 entradas com defeito ficaram de fora/);
+    expect(said.textContent).toContain("linha 12 (silva2020), linha 30, linha 41 (k41), linha 42 (k42), linha 43 (k43) e mais 2");
+  });
+
   it("does not refresh the list when nothing was new, and shows why", async () => {
     const importReferences = vi
       .fn()
-      .mockResolvedValue({ format: "ris", added: [], duplicates: 3 } satisfies ImportReport);
+      .mockResolvedValue({ format: "ris", added: [], duplicates: 3, broken: [] } satisfies ImportReport);
     const { onImported } = show("import", { importReferences });
     pick("TY  - JOUR\nER  - \n");
     expect(await screen.findByShadowText(/Nada novo/)).toBeTruthy();
@@ -131,7 +140,7 @@ describe("references dialog", () => {
   });
 
   it("reads accents in a UTF-8 file as they are", async () => {
-    const importReferences = vi.fn().mockResolvedValue({ format: "bibtex", added: [], duplicates: 0 });
+    const importReferences = vi.fn().mockResolvedValue({ format: "bibtex", added: [], duplicates: 0, broken: [] });
     show("import", { importReferences });
     pick(new TextEncoder().encode("@article{a, title={Coração}}"));
     await waitFor(() => expect(importReferences).toHaveBeenCalledWith("f1", "@article{a, title={Coração}}"));

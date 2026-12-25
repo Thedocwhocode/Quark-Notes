@@ -103,20 +103,63 @@ export function isIsoDate(s: string): boolean {
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
 }
 
+/** The marks that split thousands and decimals in `locale`: "." and "," in
+ * Portuguese, "," and "." in English. */
+function numberMarks(locale: string): { group: string; decimal: string } {
+  const decimal = new Intl.NumberFormat(locale).formatToParts(1.5).find((p) => p.type === "decimal")?.value;
+  return decimal === "," ? { group: ".", decimal: "," } : { group: ",", decimal: "." };
+}
+
+/** Whether `whole` is digits split in threes by `mark` ("1.500", "12.345.678"). */
+function inThousands(whole: string, mark: string): boolean {
+  const [first, ...rest] = whole.split(mark);
+  return rest.length > 0 && /^[1-9]\d{0,2}$/.test(first) && rest.every((g) => /^\d{3}$/.test(g));
+}
+
+/** The number a text writes, read as the cell shows numbers in `locale`, so
+ * that "1.500" is one thousand five hundred in Portuguese and one and a half
+ * in English. What can only mean one thing is taken either way ("3.5" and
+ * "1,234.56" in Portuguese); `undefined` when it is not a number. */
+function parseNumber(text: string, locale: string): number | undefined {
+  // Spaces split thousands in several languages, some of them unbreakable.
+  const m = /^([-+\u2212]?)([\d.,]+|\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d+)?)(e[-+]?\d+)?$/i.exec(text.trim());
+  if (!m) return undefined;
+  const body = m[2].replace(/[ \u00a0\u202f]/g, "");
+  const { group, decimal } = numberMarks(locale);
+  const read = (thousands: string, point: string): string | undefined => {
+    const [whole, fraction, ...more] = body.split(point);
+    if (more.length > 0 || (fraction !== undefined && !/^\d*$/.test(fraction))) return undefined;
+    if (!/^\d*$/.test(whole) && !inThousands(whole, thousands)) return undefined;
+    const digits = whole.split(thousands).join("");
+    return digits === "" && !fraction ? undefined : `${digits || "0"}.${fraction || "0"}`;
+  };
+  // The language's own way first; the other only where that one has no reading.
+  const plain = read(group, decimal) ?? read(decimal, group);
+  if (plain === undefined) return undefined;
+  const n = Number(`${m[1] === "+" ? "" : m[1] && "-"}${plain}${m[3] ?? ""}`);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+/** What a cell's field starts with when it opens: the value as typing it
+ * would write it, so a field opened and left alone reads back the same. */
+export function cellDraft(v: CellValue | undefined, locale: string): string {
+  if (v === undefined) return "";
+  return typeof v === "number" ? String(v).replace(".", numberMarks(locale).decimal) : String(v);
+}
+
 /** What a typed text means in a column of type `type`: the value to store
- * (`null` clears the cell), or `undefined` when it does not fit. A number
- * may use a decimal comma ("3,5"). Check columns take no typing. */
-export function parseCell(col: TableColumn, text: string): CellValue | null | undefined {
+ * (`null` clears the cell), or `undefined` when it does not fit. A number is
+ * read in the person's language (see {@link parseNumber}). Check columns take
+ * no typing. */
+export function parseCell(col: TableColumn, text: string, locale: string): CellValue | null | undefined {
   const s = col.type === "text" ? text : text.trim();
   if (s === "") return null;
   switch (col.type) {
     case "text":
       // Counted by character, as the vault counts.
       return Array.from(s).length <= MAX_TEXT ? s : undefined;
-    case "number": {
-      const n = Number(/^-?\d+,\d+$/.test(s) ? s.replace(",", ".") : s);
-      return Number.isFinite(n) ? n : undefined;
-    }
+    case "number":
+      return parseNumber(s, locale);
     case "date":
       return isIsoDate(s) ? s : undefined;
     case "select":

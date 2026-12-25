@@ -210,13 +210,31 @@ struct ClientHost {
 /// What another device left on `server` for the recovery `phrase`: the
 /// sealed vault header a device needs to join that vault, whether it is
 /// new here ([`Backend::link_device`]) or follows a change of keys.
+///
+/// The other device says it is in sync a moment before that header goes up
+/// (it waits for the whole manifest), so a phrase the server does not know
+/// yet is asked for a few more times before it is called unknown.
 pub(crate) async fn linked_header_blob(server: &str, phrase: &str) -> CmdResult<Vec<u8>> {
     let lookup = Workspace::link_lookup(phrase).map_err(user_error)?;
+    for wait in LINK_WAITS {
+        if let Some(blob) = fetch_header(server, lookup).await.map_err(client_error)? {
+            return Ok(blob);
+        }
+        tokio::time::sleep(wait).await;
+    }
     fetch_header(server, lookup)
         .await
         .map_err(client_error)?
         .ok_or_else(|| Msg::new("link_phrase_unknown"))
 }
+
+/// How long to wait before each new try of [`linked_header_blob`]: 7 s in
+/// all, and few enough tries for the server's own limit on them.
+const LINK_WAITS: [std::time::Duration; 3] = [
+    std::time::Duration::from_secs(1),
+    std::time::Duration::from_secs(2),
+    std::time::Duration::from_secs(4),
+];
 
 /// A sync client error as the message the window shows.
 pub fn client_error(e: ClientError) -> Msg {

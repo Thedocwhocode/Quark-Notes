@@ -993,6 +993,8 @@ export interface ImportReport {
   added: NoteSummary[];
   /** References the vault or the file already had. */
   duplicates: number;
+  /** BibTeX entries left out because they could not be read: the line each starts on and its key, if any. */
+  broken: { line: number; key: string }[];
 }
 
 /** One collection of the Zotero on this computer, as the picker lists it. */
@@ -1862,6 +1864,8 @@ interface SyncChanges {
   tree: boolean;
   shares: boolean;
   errors: string[];
+  /** Which of `errors` are the server turning a request down, with why. */
+  refusals?: { code: string; text: string }[];
   /** This account's devices, when the server just listed them. */
   devices?: DeviceView[] | null;
   /** The account's room on the server, when the server just said. */

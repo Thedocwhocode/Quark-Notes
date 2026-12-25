@@ -751,9 +751,10 @@ impl Workspace {
     ///
     /// A box whose title the note already has as a task (open or done; one
     /// in the trash does not count) is skipped, so pressing the button
-    /// twice makes nothing new. So is a box whose title up to v0.10.31 was
-    /// another ("Mandar o resumo sexta #Tese" kept "sexta" in the title)
-    /// and that the note has under that title. The note's text is left as
+    /// twice makes nothing new. So is a box whose title in an older version
+    /// was another ("Mandar o resumo sexta #Tese" kept "sexta" in the title
+    /// up to v0.10.31, and "Prova em 15 de março" the whole line up to
+    /// v0.10.33) and that the note has under that title. The note's text is left as
     /// it is.
     pub fn add_note_tasks(
         &mut self,
@@ -782,9 +783,10 @@ impl Workspace {
             if said.is_some() && quick.repeat.is_some() {
                 quick = quick::parse(item, today, lang);
             }
-            // The title an older version gave this box, if it differs.
-            let legacy = qn_planner::quick::legacy_title(item, said.unwrap_or(today), lang);
-            let made_before = titles.contains(legacy.trim());
+            // The titles older versions gave this box, if they differ.
+            let made_before = quick::legacy_titles(item, said.unwrap_or(today), lang)
+                .iter()
+                .any(|old| titles.contains(old.trim()));
             let mut task = Task::from_quick(new_id(), quick);
             task.link = Some(note.to_owned());
             // A box with no title of its own (only a date, say) or one too

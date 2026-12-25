@@ -179,7 +179,8 @@ function pick(locale: Locale, full: string, vars?: Vars): string | undefined {
       const zero = lookup(locale, ns, `${key}_zero`);
       if (zero !== undefined) return zero;
     }
-    const form = new Intl.PluralRules(locale).select(count);
+    // Portuguese's own rule files 0 with 1 ("0 linha"); people write "0 linhas".
+    const form = count === 0 ? "other" : new Intl.PluralRules(locale).select(count);
     return find(locale, ns, `${key}_${form}`) ?? find(locale, ns, `${key}_other`) ?? find(locale, ns, key);
   }
   return find(locale, ns, key);

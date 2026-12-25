@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render } from "@testing-library/react";
+import { act, fireEvent, render } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
-import { NoteList, formatWhen } from "./NoteList";
+import { NoteList, ROWS_PER_STEP, formatWhen } from "./NoteList";
 import { NOTE_DRAG_TYPE, carriesNote, droppedNote } from "../lib/noteDrag";
 import { listProps, listedNote } from "../test/noteList";
 import { ApiContext } from "../lib/context";
@@ -157,5 +157,83 @@ describe("a sensitive note in the list", () => {
     fireEvent.contextMenu(screen.getByShadowText("Marcada").closest<HTMLElement>("[draggable]")!);
     fireEvent.click(await screen.findByShadowText("Desmarcar como sensível"));
     expect(onSensitive).toHaveBeenCalledWith(marked);
+  });
+});
+
+describe("a long list", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** Watchers made, each with what it watches and the call that says it is near. */
+  function watchers() {
+    const made: { near: () => void; watched: Element[]; root: unknown }[] = [];
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        watched: Element[] = [];
+        constructor(tell: (seen: { isIntersecting: boolean }[]) => void, options: { root?: unknown }) {
+          made.push({ near: () => tell([{ isIntersecting: true }]), watched: this.watched, root: options.root });
+        }
+        observe(el: Element) {
+          this.watched.push(el);
+        }
+        disconnect() {
+          this.watched.length = 0;
+        }
+      },
+    );
+    return made;
+  }
+  const many = (count: number) => Array.from({ length: count }, (_, i) => listedNote(`n${i}`, `Nota ${i}`));
+  const rows = () => screen.getAllByShadowTestId("note-item");
+
+  it("draws the first rows only, and more as the last one comes near", () => {
+    const made = watchers();
+    render(<NoteList {...listProps(many(2000))} />);
+    expect(rows()).toHaveLength(ROWS_PER_STEP);
+    // A screen reader still hears how long the list is.
+    expect(rows()[0].parentElement?.getAttribute("aria-setsize")).toBe("2000");
+    expect(made.at(-1)?.watched).toEqual([rows().at(-1)]);
+    expect(made.at(-1)?.root).toBe(rows()[0].closest(".qn-list"));
+    act(() => made.at(-1)?.near());
+    expect(rows()).toHaveLength(2 * ROWS_PER_STEP);
+    expect(made.at(-1)?.watched).toEqual([rows().at(-1)]);
+  });
+
+  it("starts over in another place and stops at the end", () => {
+    const made = watchers();
+    const { rerender } = render(<NoteList {...listProps(many(70))} />);
+    act(() => made.at(-1)?.near());
+    expect(rows()).toHaveLength(70);
+    const before = made.length;
+    // Two folders may have the same name: the place tells them apart.
+    rerender(<NoteList {...listProps(many(90), { place: "folder b" })} />);
+    expect(rows()).toHaveLength(ROWS_PER_STEP);
+    expect(made.length).toBe(before + 1);
+  });
+
+  it("starts over on the way back too, after a place too short to grow", () => {
+    const made = watchers();
+    const { rerender } = render(<NoteList {...listProps(many(200))} />);
+    act(() => made.at(-1)?.near());
+    expect(rows()).toHaveLength(2 * ROWS_PER_STEP);
+    rerender(<NoteList {...listProps(many(3), { place: "folder b" })} />);
+    rerender(<NoteList {...listProps(many(200))} />);
+    expect(rows()).toHaveLength(ROWS_PER_STEP);
+  });
+
+  it("goes on watching the last row when the notes change order", () => {
+    const made = watchers();
+    const notes = many(200);
+    const { rerender } = render(<NoteList {...listProps(notes)} />);
+    // The last row drawn leaves the list (its note was moved away).
+    rerender(<NoteList {...listProps([...notes.filter((_, i) => i !== ROWS_PER_STEP - 1), notes[ROWS_PER_STEP - 1]])} />);
+    expect(made.at(-1)?.watched).toEqual([rows().at(-1)]);
+    expect(rows().at(-1)?.isConnected).toBe(true);
+  });
+
+  it("draws every row in a webview that cannot tell what is near", () => {
+    vi.stubGlobal("IntersectionObserver", undefined);
+    render(<NoteList {...listProps(many(200))} />);
+    expect(rows()).toHaveLength(200);
   });
 });

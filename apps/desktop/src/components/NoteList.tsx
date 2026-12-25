@@ -1,4 +1,4 @@
-import { useState, type DragEvent, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent, type MouseEvent } from "react";
 import { Divider, Icon, IconButton, List, ListItem, Menu, MenuItem, Tooltip } from "../ui";
 import type { CoverRendered, Folder, NoteKind, NoteSummary } from "../lib/types";
 import type { IconName } from "../ui/icons";
@@ -69,8 +69,45 @@ const KIND_ICON: Record<NoteKind, IconName> = {
 /** The kinds of note the list's buttons create, in button order. */
 const CREATED: NoteKind[] = ["doc", "canvas", "table", "mindmap", "dashboard", "code", "matrix", "screening", "manuscript"];
 
+/** Rows drawn at a time. Each row costs a cover laid out and measured, so
+ * a vault of thousands of notes drawn whole would hold the window for many
+ * seconds; the next rows come as the list is scrolled near its end. */
+export const ROWS_PER_STEP = 60;
+/** How far below the visible part of the list the next rows are drawn. */
+const AHEAD = "1200px 0px";
+
+/** How many of `count` rows to draw: the first {@link ROWS_PER_STEP}, and as
+ * many again each time the last one drawn comes near sight. It starts over
+ * when `place` changes. `pane` holds the list. */
+function useRowsDrawn(pane: { current: HTMLElement | null }, place: string, notes: NoteSummary[]): number {
+  const count = notes.length;
+  const [drawn, setDrawn] = useState({ place, rows: ROWS_PER_STEP });
+  // Kept at once, so that coming back to a place starts over too.
+  if (drawn.place !== place) setDrawn({ place, rows: ROWS_PER_STEP });
+  const rows = drawn.place === place ? drawn.rows : ROWS_PER_STEP;
+  // Another note may come to be the last one drawn, and it is the one to watch.
+  const lastId = notes[Math.min(rows, count) - 1]?.id;
+  useEffect(() => {
+    if (rows >= count) return;
+    const more = () => setDrawn({ place, rows: rows + ROWS_PER_STEP });
+    const list = pane.current?.querySelector(".qn-list");
+    const last = [...(list?.querySelectorAll(".qn-note-item") ?? [])].at(-1);
+    // A webview without the watcher draws every row (slower, but still right).
+    if (typeof IntersectionObserver === "undefined" || !list || !last) return more();
+    const near = new IntersectionObserver((seen) => seen.some((e) => e.isIntersecting) && more(), {
+      root: list,
+      rootMargin: AHEAD,
+    });
+    near.observe(last);
+    return () => near.disconnect();
+  }, [pane, place, rows, count, lastId]);
+  return Math.min(rows, count);
+}
+
 export interface NoteListProps {
   title: string;
+  /** Tells this place from every other: two folders may have the same title. */
+  place: string;
   notes: NoteSummary[];
   snippets?: Record<string, string>;
   /** Notes the search found by meaning only. */
@@ -106,13 +143,15 @@ export interface NoteListProps {
  * dates, each note's menu (pin, move, share, trash or restore) and the buttons for a new
  * note or canvas. */
 export function NoteList(props: NoteListProps) {
-  const { title, notes, snippets, byMeaning, pdfPages, images, figures, covers, selectedId, folders, inTrash, canCreate, onSelect, onCreate, library, onLibrary } = props;
+  const { place, title, notes, snippets, byMeaning, pdfPages, images, figures, covers, selectedId, folders, inTrash, canCreate, onSelect, onCreate, library, onLibrary } = props;
   const { t, locale } = useT();
   const [menu, setMenu] = useState<{ el: HTMLElement; note: NoteSummary } | null>(null);
   const [moveMenu, setMoveMenu] = useState<{ el: HTMLElement; note: NoteSummary } | null>(null);
+  const pane = useRef<HTMLDivElement>(null);
+  const drawn = useRowsDrawn(pane, place, notes);
 
   return (
-    <div style={{ height: "100%", display: "flex", flexDirection: "column", background: "var(--qn-list)", borderRight: "1px solid var(--md-sys-color-outline-variant)" }}>
+    <div ref={pane} style={{ height: "100%", display: "flex", flexDirection: "column", background: "var(--qn-list)", borderRight: "1px solid var(--md-sys-color-outline-variant)" }}>
       <div style={{ display: "flex", alignItems: "center", paddingLeft: 16, paddingRight: 16, paddingTop: 16, paddingBottom: canCreate ? 0 : 8, gap: 4 }}>
         <p className="qn-text" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: 700, flex: 1 }}>
           {title}
@@ -139,8 +178,8 @@ export function NoteList(props: NoteListProps) {
           })}
         </div>
       )}
-      <List style={{ flex: 1, overflow: "auto", padding: "0 8px" }}>
-        {notes.map((n) => (
+      <List total={notes.length || undefined} style={{ flex: 1, overflow: "auto", padding: "0 8px" }}>
+        {notes.slice(0, drawn).map((n) => (
           <ListItem
             key={n.id}
             selected={n.id === selectedId}
@@ -158,7 +197,7 @@ export function NoteList(props: NoteListProps) {
           >
             <div style={{ display: "flex", gap: 10, minWidth: 0 }}>
               {/* A cover can carry the note's words: none for a guarded one. */}
-              {!n.guarded && covers?.[n.id] && <CoverThumb cover={covers[n.id]} width={38} />}
+              {!n.guarded && covers?.[n.id] && <CoverThumb cover={covers[n.id]} width={38} inTurn />}
               {images?.[n.id] && !n.guarded && <ImageThumb id={images[n.id]} name={snippets?.[n.id] ?? ""} side={38} />}
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>

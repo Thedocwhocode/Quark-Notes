@@ -2,7 +2,7 @@
 // person to know the syntax: they insert it, select the first field and let
 // Tab move through the rest.
 import { snippet, type Completion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
-import { EditorSelection } from "@codemirror/state";
+import { EditorSelection, type EditorState } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import * as i18n from "../i18n";
 import { categoryLabel, wrapSelection, type CatalogEntry } from "../lib/catalog";
@@ -43,13 +43,24 @@ export function insertFunction(view: EditorView, entry: CatalogEntry): void {
   view.focus();
 }
 
+/** Whether the text between `from` and `to` already has `mark` around it. Bold
+ * and italic share the asterisk, so theirs are counted: one is italic, two are
+ * bold and three are both. */
+function isWrapped(state: EditorState, from: number, to: number, mark: string): boolean {
+  if (mark !== "*" && mark !== "**") {
+    return state.sliceDoc(from - mark.length, from) === mark && state.sliceDoc(to, to + mark.length) === mark;
+  }
+  const before = /\**$/.exec(state.sliceDoc(Math.max(0, from - 3), from))![0].length;
+  const after = /^\**/.exec(state.sliceDoc(to, to + 3))![0].length;
+  const stars = Math.min(before, after);
+  return mark === "**" ? stars >= 2 : stars % 2 === 1;
+}
+
 /** Toggles a pair of marks (`**`, `*`, `~~`, `` ` ``) around each selection. */
 export function toggleWrap(view: EditorView, mark: string): void {
   const { state } = view;
   const tr = state.changeByRange((r) => {
-    const before = state.sliceDoc(r.from - mark.length, r.from);
-    const after = state.sliceDoc(r.to, r.to + mark.length);
-    if (before === mark && after === mark) {
+    if (isWrapped(state, r.from, r.to, mark)) {
       return {
         changes: [
           { from: r.from - mark.length, to: r.from, insert: "" },
@@ -91,11 +102,40 @@ export function toggleLinePrefix(view: EditorView, prefix: string): void {
   view.focus();
 }
 
-/** Inserts a plain snippet (tables, links, math) at the cursor. */
+/** The field of a template that takes the selected text: `${1:$SEL}`, or
+ * `${1:$SEL|x^2}` with the words it shows when nothing is selected. */
+const SELECTED = /\$\{(\d+):\$SEL(?:\|([^{}]*))?\}/;
+
+/** Puts `before` and `after` around the selected text, which stays exactly as it
+ * is: a snippet would indent its lines and break on the braces of LaTeX. The
+ * example in `after` ("https://") is left selected, to type over. */
+function wrapSelected(view: EditorView, before: string, after: string): void {
+  const { from, to } = view.state.selection.main;
+  const field = /\$\{\d+:([^{}]*)\}/.exec(after);
+  const end = field ? after.replace(field[0], () => field[1]) : after;
+  const anchor = to + before.length + (field ? field.index : end.length);
+  view.dispatch({
+    changes: [
+      { from, insert: before },
+      { from: to, insert: end },
+    ],
+    selection: { anchor, head: anchor + (field ? field[1].length : 0) },
+    scrollIntoView: true,
+    userEvent: "input",
+  });
+  view.focus();
+}
+
+/** Inserts a plain snippet (tables, links, math) at the cursor, or around the
+ * selected text when the template has a place for it. */
 export function insertTemplate(view: EditorView, template: string, block = false): void {
   const sel = view.state.selection.main;
-  const selected = view.state.sliceDoc(sel.from, sel.to);
-  let t = template.replace("$SEL", selected.replace(/[{}]/g, (c) => "\\" + c) || i18n.t("commands:template_text"));
+  const place = SELECTED.exec(template);
+  if (place && !sel.empty) {
+    wrapSelected(view, template.slice(0, place.index), template.slice(place.index + place[0].length));
+    return;
+  }
+  let t = template.replace(SELECTED, (_, field: string, empty?: string) => `\${${field}:${empty ?? i18n.t("commands:template_text")}}`);
   let from = sel.from;
   let to = sel.to;
   if (block) {
@@ -159,7 +199,7 @@ export function insertDictation(view: EditorView, text: string, block = false): 
  * current language each time a template is used. */
 export const TEMPLATES = {
   link: "[${1:$SEL}](${2:https://})",
-  math: "$ ${1:x^2} $",
+  math: "$ ${1:$SEL|x^2} $",
   mathBlock: "$ ${1:E = mc^2} $",
   get table() {
     const column = i18n.t("commands:template_column");
@@ -167,7 +207,7 @@ export const TEMPLATES = {
     return `| \${1:${column}} | \${2:${column}} |\n|---|---|\n| \${3:${value}} | \${4:${value}} |`;
   },
   get image() {
-    return `![\${1:${i18n.t("commands:template_image_alt")}}](\${2:${i18n.t("commands:template_image_file")}})`;
+    return `![\${1:$SEL|${i18n.t("commands:template_image_alt")}}](\${2:${i18n.t("commands:template_image_file")}})`;
   },
   get codeFence() {
     return `\`\`\`\${1:${i18n.t("commands:template_language")}}\n\${2:${i18n.t("commands:template_code")}}\n\`\`\``;
