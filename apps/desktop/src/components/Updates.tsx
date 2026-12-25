@@ -149,8 +149,8 @@ export function UpdatePanel({ updates }: { updates: Updates }) {
           setView(v);
           after(v);
         },
-        // Nothing published yet is news, not a failure of this computer.
-        (e) => setError({ text: errorText(e), severity: (e as { code?: string } | null)?.code === "update_none_published" ? "info" : "error" }),
+        // The site had nothing to give: news, not a failure of this computer.
+        (e) => setError({ text: errorText(e), severity: /^update_none_/.test((e as { code?: string } | null)?.code ?? "") ? "info" : "error" }),
       )
       .finally(() => setLooking(false));
   };

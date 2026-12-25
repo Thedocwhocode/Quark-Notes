@@ -87,6 +87,12 @@ pub enum MindmapOp {
     RemoveNode {
         id: String,
     },
+    /// Removes a node just added and left without a name. Another device may
+    /// have named it, hung branches on it or removed it meanwhile: then
+    /// nothing changes, since a dropped draft must not erase shared work.
+    RemoveBlank {
+        id: String,
+    },
     SetFold {
         id: String,
         fold: bool,
@@ -429,6 +435,16 @@ impl Model {
                     self.gone.insert(n);
                 }
             }
+            MindmapOp::RemoveBlank { id } => {
+                let named = self.text.get(id).is_some_and(|t| !t.trim().is_empty());
+                if id != MINDMAP_ROOT
+                    && self.live(id).is_ok()
+                    && !named
+                    && self.subtree(id).len() == 1
+                {
+                    return self.apply(&MindmapOp::RemoveNode { id: id.clone() }, edits);
+                }
+            }
             MindmapOp::SetFold { id, fold } => {
                 self.live(id)?;
                 let key = format!("n:{id}:fold");
@@ -651,6 +667,31 @@ mod tests {
         assert!(e.get("n:b:parent").is_some_and(Option::is_some));
         // A removed id is never used again.
         assert!(m.apply(&add("a", "root", None), &mut e).is_err());
+    }
+
+    #[test]
+    fn a_dropped_draft_takes_only_a_node_still_without_a_name() {
+        let blank = |id: &str| MindmapOp::AddNode {
+            id: id.into(),
+            parent: "root".into(),
+            after: None,
+            text: String::new(),
+        };
+        let drop = |id: &str| MindmapOp::RemoveBlank { id: id.into() };
+        let (mut m, mut e) =
+            built(&[blank("a"), blank("b"), blank("c"), add("d", "c", None)]).unwrap();
+        // Another device named `a` before the draft was dropped here.
+        let name = MindmapOp::SetText {
+            id: "a".into(),
+            text: "Choque".into(),
+        };
+        m.apply(&name, &mut e).unwrap();
+        for id in ["a", "b", "c", "root", "never"] {
+            m.apply(&drop(id), &mut e).unwrap();
+        }
+        let gone: Vec<_> = e.keys().filter(|k| k.ends_with(":gone")).collect();
+        assert_eq!(gone, ["n:b:gone"]);
+        assert_eq!(m.text.get("a").map(String::as_str), Some("Choque"));
     }
 
     #[test]

@@ -39,6 +39,14 @@ describe("mind map model", () => {
     expect(ids(v)).toEqual([ROOT, "f", "d"]);
   });
 
+  it("takes off a dropped draft only while it has no name and no branches", () => {
+    let v = applyOp(MAP, { op: "addNode", id: "n", parent: "d" });
+    const before = ids(v);
+    for (const id of [ROOT, "m", "e", "d", "never"]) v = applyOp(v, { op: "removeBlank", id });
+    expect(ids(v)).toEqual(before);
+    expect(ids(applyOp(v, { op: "removeBlank", id: "n" }))).toEqual(before.filter((id) => id !== "n"));
+  });
+
   it("changes text and folds in place", () => {
     let v = applyOp(MAP, { op: "setText", id: "d", text: "Resultados" });
     v = applyOp(v, { op: "setFold", id: "m", fold: true });

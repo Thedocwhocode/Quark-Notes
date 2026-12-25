@@ -748,12 +748,14 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
   };
 
   /** A new text note from anywhere: in the place on screen when it lists
-   * notes, else (a search, the tasks, the trash) opened from all of them. */
+   * notes, else (a search, the tasks, the trash) opened from all of them.
+   * Moving elsewhere while it is made wins: a notice says where the note is. */
   const newNote = async () => {
     if (place.kind === "all" || place.kind === "root" || place.kind === "folder") return create("doc");
+    const still = stamp();
     try {
       const n = await api.createNote(null, "doc");
-      await openFromAll(n.id);
+      showMade(n.id, null, (opened) => (opened ? null : t("tools:made_listed")), still);
     } catch (e) {
       fail(e);
     }
@@ -767,10 +769,13 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
       const main = isApple() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
       if (!main || e.altKey || e.shiftKey || e.key.toLowerCase() !== "n") return;
       e.preventDefault();
-      e.stopPropagation();
-      // A key held down makes one note; an open dialog or the PDF reader keeps the screen.
+      // An open dialog or the PDF reader keeps the screen, and the key too:
+      // the dictation shortcut may be this very one.
       const covered = document.querySelector("[aria-modal=true]") ?? [...document.querySelectorAll<HTMLElement & { open: boolean }>("md-dialog")].find((d) => d.open);
-      if (e.repeat || covered) return;
+      if (covered) return;
+      e.stopPropagation();
+      // A key held down makes one note.
+      if (e.repeat) return;
       // What was being typed is kept as leaving its field does, and the new
       // note takes the cursor.
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
@@ -1076,7 +1081,7 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
   // wins, and the notice then says where the new note is, not that it is
   // open; a list that could not be read opens nothing either. `still` is a
   // stamp taken when the work began (by default, now).
-  function showMade(id: string, folder: string | null, notice: (opened: boolean) => string, still = stamp()) {
+  function showMade(id: string, folder: string | null, notice: (opened: boolean) => string | null, still = stamp()) {
     if (!still()) {
       // This call may come from a render that is gone (the work began
       // before the person moved), so the list read is the current place's.

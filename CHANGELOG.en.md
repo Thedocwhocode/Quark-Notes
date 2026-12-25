@@ -17,11 +17,11 @@ A test done as someone opening the app for the first time found these.
 
 - **The search no longer writes inside your note.** With a note open, going to "Today" (or Tasks, Pomodoro, Review, Graph, QR code) and searching for a word left only its first letter in the search: the rest landed in the note, and a Ctrl+A to clear it could erase the text. It is like a call transferred mid-sentence: you keep talking, but to someone else. Now a note takes the cursor only when nobody is typing. The board and the password box of sensitive notes got the same care.
 - **The paragraph after a list stays out of the list.** Leaving a list with Enter and writing on left the sentence stuck to the last item, in the preview and in the PDF. Now a blank line stands between them. Notes written before do not change: in those, put a blank line after the list.
-- **The mind map keeps up with your typing.** Enter keeps the idea and opens the next one; Tab opens a child. What was typed after Enter used to be lost. A new idea left without a name goes away by itself, and letters typed on a chosen idea go into its name.
+- **The mind map keeps up with your typing.** While naming a new idea, Enter keeps it and opens the next one; Tab opens a child. In an idea that already had a name, both keys only keep the change. What was typed after Enter used to be lost. A new idea left without a name goes away by itself, and letters typed on a chosen idea go into its name.
 - **Finding inside a note speaks your language.** The Ctrl+F panel came in English and with the browser's raw look.
-- **"Check now" no longer blames your internet.** When there is no published version for your computer yet, the app says so.
+- **"Check now" no longer blames your internet.** When the site answers with nothing to download, the app says so, and that your connection is working.
 - **What was too faint can now be read.** The task box in the preview, the central idea's hint, the names and hints of empty fields and the time in the list of notes now have enough contrast.
-- **New: a "New note" button on the empty screen, and Ctrl+N on any screen** (⌘N on a Mac). The screen said "create a new one" without showing where.
+- **New: a "New note" button on the empty screen, and Ctrl+N on any screen** (⌘N on a Mac). With a dialog or the PDF reader open, close it first. The screen said "create a new one" without showing where.
 
 ### v0.11.3: every screen on the same ruler
 

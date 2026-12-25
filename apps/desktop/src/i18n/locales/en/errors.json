@@ -248,6 +248,7 @@
   "keys_change_busy": "Another change of keys is already under way.",
   "account_delete_server_changed": "The Sync server changed while the account was being deleted. Nothing was deleted; try again.",
   "update_unreachable": "Couldn't ask for the newest version. Check your connection and try again.",
+  "update_none_found": "The versions site answered, but with nothing to download. There may be no published version yet, or the site may have a passing problem. Your connection is working: keep using this version and look again later.",
   "update_none_published": "There is no published version for this computer yet. Your connection is working: keep using this version and look again later.",
   "update_bad_signature": "The downloaded file does not carry the Quark Notes signature. It was discarded and nothing was installed.",
   "update_failed": "The update did not finish and the app stays on the current version: {{detail}}",

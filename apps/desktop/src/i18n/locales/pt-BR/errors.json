@@ -248,6 +248,7 @@
   "keys_change_busy": "Outra troca de chaves já está em andamento.",
   "account_delete_server_changed": "O servidor do Sync mudou enquanto a conta era apagada. Nada foi apagado; tente de novo.",
   "update_unreachable": "Não consegui consultar a versão mais nova. Confira a conexão e tente de novo.",
+  "update_none_found": "O site das versões respondeu, mas sem nenhuma para baixar. Talvez ainda não haja uma publicada, ou o site esteja com um problema passageiro. Sua conexão está funcionando: siga com a versão atual e procure de novo mais tarde.",
   "update_none_published": "Ainda não há uma versão publicada para este computador. Sua conexão está funcionando: siga com a versão atual e procure de novo mais tarde.",
   "update_bad_signature": "O arquivo baixado não tem a assinatura do Quark Notes. Ele foi descartado e nada foi instalado.",
   "update_failed": "A atualização não terminou e o app continua na versão atual: {{detail}}",

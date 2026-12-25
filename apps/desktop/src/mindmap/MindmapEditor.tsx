@@ -185,12 +185,13 @@ export function MindmapEditor({
     else write([{ op: "setFold", id, fold: !p.node.fold }]);
   };
   /** Takes off the idea just added that was left with no name, and goes back
-   * to the one before it. False when `id` is not one: nothing is done. */
+   * to the one before it. False when `id` is not one, or got a name or a
+   * branch from another device meanwhile: nothing is done. */
   const dropFresh = (id: string): boolean => {
     const p = drawing.placed.get(id);
-    if (fresh.current !== id || !p?.node.parent || p.kids.length > 0) return false;
+    if (fresh.current !== id || !p?.node.parent || p.kids.length > 0 || p.node.text.trim()) return false;
     const siblings = drawing.placed.get(p.node.parent)?.kids ?? [];
-    write([{ op: "removeNode", id }]);
+    write([{ op: "removeBlank", id }]);
     choose(siblings[siblings.indexOf(id) - 1] ?? p.node.parent);
     return true;
   };
@@ -206,7 +207,12 @@ export function MindmapEditor({
     // A node is one line: a pasted tab or other control character becomes a
     // space, since the vault refuses them and would drop the whole edit.
     const text = editing.draft.replace(/\p{Cc}/gu, " ");
-    if (!text.trim() && dropFresh(editing.id)) return null;
+    if (!text.trim() && fresh.current === editing.id) {
+      // Nothing was typed: a name that came from another device stays.
+      if (!dropFresh(editing.id)) choose(editing.id);
+      fresh.current = null;
+      return null;
+    }
     fresh.current = null;
     if (node && text !== node.text) write([{ op: "setText", id: editing.id, text }]);
     choose(editing.id);

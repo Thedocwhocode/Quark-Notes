@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { screen as shadow } from "shadow-dom-testing-library";
 import { EditorView } from "@codemirror/view";
 import { undo } from "@codemirror/commands";
-import { openSearchPanel } from "@codemirror/search";
+import { closeSearchPanel, gotoLine, openSearchPanel } from "@codemirror/search";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
 import type { TextEdit } from "../lib/types";
@@ -372,6 +372,13 @@ describe("DocEditor", () => {
     await waitFor(() => expect(cm().dom.querySelector(".cm-search")).toBeNull());
     act(() => void openSearchPanel(cm()));
     expect(cm().dom.querySelector<HTMLInputElement>(".cm-search [name=search]")!.placeholder).toBe("Find in the note");
+    // The "Go to line" box needs no help: the new words close it.
+    act(() => void closeSearchPanel(cm()));
+    act(() => void gotoLine(cm()));
+    expect(cm().dom.querySelector(".cm-goto-line label")!.textContent).toContain("Go to line");
     act(() => setLocale("pt-BR"));
+    await waitFor(() => expect(cm().dom.querySelector(".cm-goto-line")).toBeNull());
+    act(() => void gotoLine(cm()));
+    expect(cm().dom.querySelector(".cm-goto-line label")!.textContent).toContain("Ir para a linha");
   });
 });

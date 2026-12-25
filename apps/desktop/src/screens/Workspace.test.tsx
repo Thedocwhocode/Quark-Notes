@@ -1606,13 +1606,31 @@ describe("a new note", () => {
     expect(createNote.mock.calls).toEqual([[null, "doc"]]);
   });
 
-  it("waits while a dialog covers the screen", async () => {
+  it("stays listed when the person moved on while it was made", async () => {
+    const { api, createNote, readNote } = creating();
+    const make = createNote.getMockImplementation()!;
+    let done = () => {};
+    createNote.mockImplementation((f, k) => new Promise((r) => (done = () => void make(f, k).then(r))));
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("QR code"));
+    ctrlN();
+    await waitFor(() => expect(createNote).toHaveBeenCalled());
+    fireEvent.click(screen.getByShadowText("Tarefas"));
+    await act(async () => done());
+    expect(await screen.findByShadowText("Nota nova criada: ela está na lista de notas.")).toBeTruthy();
+    expect(readNote).not.toHaveBeenCalledWith("new1");
+  });
+
+  it("waits while a dialog covers the screen, which gets the key", async () => {
     const { api, createNote } = creating();
     render(<App api={api} />);
     fireEvent.click(await screen.findByShadowRole("button", { name: "Nova pasta" }));
     const dialog = (await findDialog()).closest("md-dialog") as (HTMLElement & { open: boolean }) | null;
-    expect(dialog?.open ?? [...document.querySelectorAll<HTMLElement & { open: boolean }>("md-dialog")].some((d) => d.open)).toBe(true);
-    expect(ctrlN()).toBe(false);
+    expect(dialog?.open).toBe(true);
+    const heard = vi.fn();
+    dialog!.addEventListener("keydown", heard);
+    expect(fireEvent.keyDown(dialog!, { key: "n", ctrlKey: true })).toBe(false);
+    expect(heard).toHaveBeenCalledTimes(1);
     await act(async () => undefined);
     expect(createNote).not.toHaveBeenCalled();
   });

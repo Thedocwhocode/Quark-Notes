@@ -114,11 +114,12 @@ fn problem(e: &Error) -> Msg {
         | Error::SignatureUtf8(_)
         | Error::MissingSignedVersion
         | Error::SignedVersionMismatch { .. } => Msg::new("update_bad_signature"),
-        // The page answered: there is no version there, or none for this
-        // system. The connection is fine, so the words must not blame it.
-        Error::ReleaseNotFound | Error::TargetNotFound(_) | Error::TargetsNotFound(_) => {
-            Msg::new("update_none_published")
-        }
+        // The page answered, so the words must not blame the connection. With
+        // no list of versions, the updater does not say whether there is none
+        // yet (404) or the site has a problem (500): the words tell both.
+        Error::ReleaseNotFound => Msg::new("update_none_found"),
+        // The list came, with nothing for this system.
+        Error::TargetNotFound(_) | Error::TargetsNotFound(_) => Msg::new("update_none_published"),
         Error::Reqwest(_) | Error::Network(_) => Msg::new("update_unreachable"),
         other => Msg::new("update_failed").with("detail", other.to_string()),
     }
@@ -433,8 +434,9 @@ mod tests {
 
     #[test]
     fn a_page_with_no_version_yet_does_not_blame_the_connection() {
+        // A 404 and a 500 both come as this one: the words claim neither.
+        assert_eq!(problem(&Error::ReleaseNotFound).code, "update_none_found");
         for e in [
-            Error::ReleaseNotFound,
             Error::TargetNotFound("linux-x86_64".into()),
             Error::TargetsNotFound(vec!["linux-x86_64".into()]),
         ] {

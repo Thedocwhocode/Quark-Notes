@@ -245,6 +245,7 @@
   "keys_change_busy": "另一项密钥更换已在进行中。",
   "account_delete_server_changed": "删除账户期间同步服务器发生了变化。未删除任何内容；请重试。",
   "update_unreachable": "无法查询最新版本。请检查网络连接后重试。",
+  "update_none_found": "版本网站有回应，但没有可下载的版本。可能还没有发布，也可能是网站暂时出了问题。你的网络连接正常：请继续使用当前版本，稍后再查询。",
   "update_none_published": "目前还没有适用于这台电脑的已发布版本。你的网络连接正常：请继续使用当前版本，稍后再查询。",
   "update_bad_signature": "下载的文件没有 Quark Notes 的签名，已被丢弃，未安装任何内容。",
   "update_failed": "更新未完成，应用仍为当前版本：{{detail}}",

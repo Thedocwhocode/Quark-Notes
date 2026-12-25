@@ -101,8 +101,8 @@ describe("mind map note editor", () => {
     const [one, dropped, two, droppedToo] = sent(mindmapApply);
     expect(two).toMatchObject({ op: "addNode", parent: "root", after: "d" });
     // Escape drops the edit, and the idea never named goes with it.
-    expect(dropped).toEqual({ op: "removeNode", id: one.id });
-    expect(droppedToo).toEqual({ op: "removeNode", id: two.id });
+    expect(dropped).toEqual({ op: "removeBlank", id: one.id });
+    expect(droppedToo).toEqual({ op: "removeBlank", id: two.id });
     expect(screen.getByShadowText("4 ideias")).toBeTruthy();
   });
 
@@ -434,4 +434,31 @@ describe("mind map note editor", () => {
     fireEvent.keyDown(item("Dados"), { key: "Dead" });
     expect((screen.getByShadowRole("textbox", { name: "Texto da ideia" }) as HTMLInputElement).value).toBe("Dados");
   });
+
+  for (const [way, leave] of [
+    ["Escape", (field: HTMLElement) => fireEvent.keyDown(field, { key: "Escape" })],
+    ["leaving the field", (field: HTMLElement) => fireEvent.blur(field)],
+  ] as const)
+    it(`keeps the name another device gave to an idea still open here, on ${way}`, async () => {
+      let map = MAP;
+      const mindmapApply = vi.fn((_id: string, _ops: MindmapOp[]) => Promise.resolve(summary));
+      const api = fakeApi({ mindmapRead: vi.fn(() => Promise.resolve(map)), mindmapApply });
+      const at = (remoteVersion: number) => (
+        <ApiContext.Provider value={api}>
+          <MindmapEditor noteId="mm1" onSummary={() => undefined} remoteVersion={remoteVersion} />
+        </ApiContext.Provider>
+      );
+      const { rerender } = render(at(0));
+      fireEvent.keyDown(await screen.findByShadowRole("treeitem", { name: "Dados" }), { key: "Enter" });
+      await waitFor(() => expect(sent(mindmapApply)).toHaveLength(1));
+      const added = sent(mindmapApply)[0] as { id: string };
+      map = { nodes: [...MAP.nodes, { id: added.id, parent: "root", text: "Vindo de fora", fold: false }] };
+      const reads = vi.mocked(api.mindmapRead).mock.calls.length;
+      rerender(at(1));
+      await waitFor(() => expect(vi.mocked(api.mindmapRead).mock.calls.length).toBeGreaterThan(reads));
+      await new Promise((r) => setTimeout(r, 20));
+      leave(screen.getByShadowRole("textbox", { name: "Texto da ideia" }));
+      expect(item("Vindo de fora")).toBeTruthy();
+      expect(sent(mindmapApply)).toHaveLength(1);
+    });
 });
