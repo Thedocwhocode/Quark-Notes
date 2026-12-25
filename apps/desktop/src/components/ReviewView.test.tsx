@@ -1,5 +1,6 @@
 // The spaced review tab: an empty box says how to make cards, a due card
-// shows its passage and the four answers with their waits, an answer goes
+// asks the person to remember before it shows its passage and the four
+// answers with their waits, an answer goes
 // to the vault and the queue it gives back is shown, and a card opens its
 // PDF at the mark. A read that started before an answer never brings the
 // answered card back, an answer kept with a queue that could not be read
@@ -7,7 +8,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
-import { ReviewView, waitText } from "./ReviewView";
+import { ReviewView, cueOf, waitText } from "./ReviewView";
 import { ApiContext } from "../lib/context";
 import { SensitiveOpenContext } from "../lib/sensitive";
 import { fakeApi } from "../test/app";
@@ -39,11 +40,18 @@ function show(api: Partial<Api>, onOpen = vi.fn()) {
       <ReviewView version={version} onOpen={onOpen} />
     </ApiContext.Provider>
   );
-  const { rerender } = render(at(0));
+  const { rerender, unmount } = render(at(0));
   // A sync that changed the account's list: the tab reads its queue again.
   const synced = (version: number) => rerender(at(version));
-  return { onOpen, synced };
+  return { onOpen, synced, unmount };
 }
+
+/** Asks to see the passage of the card on screen, once it is there. */
+const reveal = async () => fireEvent.click(await screen.findByShadowRole("button", { name: "Mostrar o trecho" }));
+
+/** The words of the button with the focus; nothing when no button has it (the
+ * page itself holds every word on screen, so it does not count). */
+const focused = () => (document.activeElement?.matches("md-filled-button") ? document.activeElement.textContent?.trim() : undefined);
 
 /** Shows the tab with a first read of the queue that fails and a second
  * that gives the due card, and waits for the warning. */
@@ -69,6 +77,7 @@ async function answerOvertakesRetry(reviewAnswer: Api["reviewAnswer"]) {
     .mockImplementationOnce(() => new Promise((resolve) => (late = resolve)))
     .mockResolvedValueOnce(done);
   const { synced } = show({ reviewQueue, reviewAnswer });
+  await reveal();
   expect(await screen.findByShadowText("A insulina reduziu a glicemia.")).toBeTruthy();
   synced(1);
   fireEvent.click(await screen.findByShadowRole("button", { name: "Tentar de novo" }));
@@ -89,7 +98,41 @@ describe("waitText", () => {
   });
 });
 
+describe("cueOf", () => {
+  it("gives the first words of a passage, never most of it", () => {
+    expect(cueOf("A insulina basal reduziu a glicemia de jejum em 84 adultos.")).toBe("A insulina…");
+    expect(cueOf("palavra ".repeat(100))).toBe(`${"palavra ".repeat(10).trim()}…`);
+    // Written without spaces, it is cut between characters.
+    expect(cueOf("基础胰岛素降低了八十四名成年人的空腹血糖水平")).toBe("基础胰岛素…");
+    // Too short to give a cue without giving the passage.
+    for (const short of ["", "Sódio: 140", "A insulina reduziu a glicemia."]) expect(cueOf(short)).toBe("");
+  });
+});
+
 describe("ReviewView", () => {
+  it("asks the person to remember before it shows the passage or takes an answer", async () => {
+    const passage = "A insulina basal reduziu a glicemia de jejum em 84 adultos.";
+    // Answered "again", the same card may be the next one due.
+    const long: ReviewQueue = { ...due, due: [{ ...card, text: passage }] };
+    show({ reviewQueue: vi.fn(async () => long), reviewAnswer: vi.fn(async () => ({ ...long })) });
+    expect(await screen.findByShadowText("Tente lembrar antes de olhar: o que este trecho diz?")).toBeTruthy();
+    expect(screen.getByShadowText("silva2021.pdf, p. 3")).toBeTruthy();
+    expect(screen.getByShadowText("Ele começa assim: A insulina…")).toBeTruthy();
+    const hidden = () => {
+      expect(screen.queryByShadowText(passage)).toBeNull();
+      expect(screen.queryByShadowRole("group", { name: "Respostas" })).toBeNull();
+      expect(screen.queryByShadowRole("button", { name: "Abrir no PDF" })).toBeNull();
+    };
+    hidden();
+    await reveal();
+    expect(document.activeElement).toBe(screen.getByShadowText(passage));
+    fireEvent.click(screen.getByShadowRole("button", { name: `Esqueci: volta ${waitText(0.001, "pt-BR")}` }));
+    // Back again, it is asked again, and the keyboard is where the card is.
+    await screen.findByShadowRole("button", { name: "Mostrar o trecho" });
+    hidden();
+    expect(focused()).toBe("Mostrar o trecho");
+  });
+
   it("shows the loading sign while the first read is on its way", () => {
     show({ reviewQueue: vi.fn(() => new Promise<ReviewQueue>(() => undefined)) });
     expect(document.querySelector(`md-circular-progress[aria-label="Lendo os cartões…"]`)).not.toBeNull();
@@ -103,6 +146,7 @@ describe("ReviewView", () => {
   it("shows a due card and sends the answer, then the queue that follows", async () => {
     const reviewAnswer = vi.fn(async () => done);
     show({ reviewQueue: vi.fn(async () => due), reviewAnswer });
+    await reveal();
     expect(await screen.findByShadowText("A insulina reduziu a glicemia.")).toBeTruthy();
     expect(screen.getByShadowText("silva2021.pdf, p. 3")).toBeTruthy();
     expect(screen.getByShadowText("1 cartão para revisar agora")).toBeTruthy();
@@ -114,6 +158,7 @@ describe("ReviewView", () => {
 
   it("opens the card's PDF at its mark", async () => {
     const { onOpen } = show({ reviewQueue: vi.fn(async () => due) });
+    await reveal();
     fireEvent.click(await screen.findByShadowRole("button", { name: "Abrir no PDF" }));
     expect(onOpen).toHaveBeenCalledWith(card);
   });
@@ -123,6 +168,7 @@ describe("ReviewView", () => {
       reviewQueue: vi.fn(async () => due),
       reviewAnswer: vi.fn(() => Promise.reject({ code: "not_found", params: {} })),
     });
+    await reveal();
     fireEvent.click(await screen.findByShadowRole("button", { name: `Esqueci: volta ${waitText(0.001, "pt-BR")}` }));
     expect(await screen.findByShadowRole("alert")).toBeTruthy();
     expect(screen.getByShadowText("A insulina reduziu a glicemia.")).toBeTruthy();
@@ -135,6 +181,7 @@ describe("ReviewView", () => {
       .mockResolvedValueOnce(due)
       .mockImplementationOnce(() => new Promise((ok) => (late = ok)));
     const { synced } = show({ reviewQueue, reviewAnswer: vi.fn(async () => done) });
+    await reveal();
     const good = await screen.findByShadowRole("button", { name: `Bom: volta ${waitText(3, "pt-BR")}` });
     synced(1);
     await waitFor(() => expect(reviewQueue).toHaveBeenCalledTimes(2));
@@ -158,6 +205,7 @@ describe("ReviewView", () => {
       .mockResolvedValueOnce(done);
     const reviewAnswer = vi.fn(() => new Promise<ReviewQueue | null>((ok) => (kept = ok)));
     const { synced } = show({ reviewQueue, reviewAnswer });
+    await reveal();
     fireEvent.click(await screen.findByShadowRole("button", { name: `Bom: volta ${waitText(3, "pt-BR")}` }));
     await waitFor(() => expect(reviewAnswer).toHaveBeenCalled());
     synced(1);
@@ -170,9 +218,35 @@ describe("ReviewView", () => {
   it("reads the queue again when the answer was kept but the queue was not read", async () => {
     const reviewQueue = vi.fn<() => Promise<ReviewQueue>>().mockResolvedValueOnce(due).mockResolvedValueOnce(done);
     show({ reviewQueue, reviewAnswer: vi.fn(async () => null) });
+    await reveal();
     fireEvent.click(await screen.findByShadowRole("button", { name: `Fácil: volta ${waitText(15, "pt-BR")}` }));
     expect(await screen.findByShadowText(/Tudo revisado por agora/)).toBeTruthy();
     expect(reviewQueue).toHaveBeenCalledTimes(2);
+  });
+
+  it("takes the keyboard to the next card when the queue is slow to come back, unless the person moved on", async () => {
+    for (const moved of [false, true]) {
+      let back: (q: ReviewQueue) => void = () => undefined;
+      const reviewQueue = vi
+        .fn<() => Promise<ReviewQueue>>()
+        .mockResolvedValueOnce(due)
+        .mockImplementationOnce(() => new Promise((resolve) => (back = resolve)));
+      const { unmount } = show({ reviewQueue, reviewAnswer: vi.fn(async () => null) });
+      const elsewhere = document.body.appendChild(document.createElement("button"));
+      await reveal();
+      fireEvent.click(await screen.findByShadowRole("button", { name: `Fácil: volta ${waitText(15, "pt-BR")}` }));
+      // No card on screen while the queue is read again.
+      await waitFor(() => expect(screen.queryByShadowRole("region", { name: "Cartão de revisão" })).toBeNull());
+      await waitFor(() => expect(reviewQueue).toHaveBeenCalledTimes(2));
+      if (moved) elsewhere.focus();
+      back({ ...due, due: [{ ...card, id: "c2" }] });
+      const next = await screen.findByShadowRole("button", { name: "Mostrar o trecho" });
+      await waitFor(() => expect(next.isConnected).toBe(true));
+      if (moved) expect(document.activeElement).toBe(elsewhere);
+      else expect(focused()).toBe("Mostrar o trecho");
+      elsewhere.remove();
+      unmount();
+    }
   });
 
   it("offers to try again when the queue could not be read", async () => {
@@ -180,6 +254,7 @@ describe("ReviewView", () => {
     // No loading sign while no read is on its way.
     expect(document.querySelector(`md-circular-progress[aria-label="Lendo os cartões…"]`)).toBeNull();
     fireEvent.click(screen.getByShadowRole("button", { name: "Tentar de novo" }));
+    await reveal();
     expect(await screen.findByShadowText("A insulina reduziu a glicemia.")).toBeTruthy();
     expect(screen.queryByShadowRole("alert")).toBeNull();
   });
@@ -190,6 +265,7 @@ describe("ReviewView", () => {
     await waitFor(() => expect(screen.queryByShadowRole("alert")).toBeNull());
     // The screen is not left blank: the way to read again stays.
     fireEvent.click(screen.getByShadowRole("button", { name: "Tentar de novo" }));
+    await reveal();
     expect(await screen.findByShadowText("A insulina reduziu a glicemia.")).toBeTruthy();
   });
 
@@ -200,6 +276,7 @@ describe("ReviewView", () => {
       .mockRejectedValueOnce({ code: "io", params: {} })
       .mockResolvedValueOnce(done);
     const { synced } = show({ reviewQueue });
+    await reveal();
     expect(await screen.findByShadowText("A insulina reduziu a glicemia.")).toBeTruthy();
     expect(screen.queryByShadowRole("button", { name: "Tentar de novo" })).toBeNull();
     // The second read fails: the card stays, and so does a way to read again.
@@ -229,6 +306,7 @@ describe("ReviewView", () => {
 
   it("shows the answers without waits when the schedule could not be worked out", async () => {
     show({ reviewQueue: vi.fn(async () => ({ ...due, due: [{ ...card, waits: [] }] })) });
+    await reveal();
     expect(await screen.findByShadowRole("button", { name: "Fácil" })).toBeTruthy();
   });
 
@@ -247,6 +325,7 @@ describe("ReviewView", () => {
       </SensitiveOpenContext.Provider>
     );
     const { rerender } = render(at(true));
+    await reveal();
     expect(await screen.findByShadowText("A insulina reduziu a glicemia.")).toBeTruthy();
     rerender(at(false));
     // Gone before Rust answers again, which it does without the card.

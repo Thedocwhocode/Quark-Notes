@@ -5,7 +5,7 @@ import { App } from "../App";
 import { hasKey } from "../i18n";
 import { withSummary } from "./Workspace";
 import type { Api } from "../lib/api";
-import type { AskEvent, AskStatus, Folder, NoteSummary, SyncEvent, VoiceEvent } from "../lib/types";
+import type { AskEvent, AskStatus, Folder, NoteSummary, ScreeningView, SyncEvent, VoiceEvent } from "../lib/types";
 import { findDialog } from "../test/dialog";
 import { findLabelled } from "../test/labelled";
 import { fakeApi, off } from "../test/app";
@@ -815,6 +815,7 @@ describe("the review tab and the PDF reader", () => {
     const scrolled = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => undefined);
     render(<App api={api} />);
     fireEvent.click(await screen.findByShadowText("Revisão"));
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Mostrar o trecho" }));
     fireEvent.click(await screen.findByShadowRole("button", { name: "Abrir no PDF" }));
     const dialog = { name: "Leitor de PDF: silva2021.pdf" };
     expect(await screen.findByShadowRole("dialog", dialog, { timeout: 5000 })).toBeTruthy();
@@ -1072,6 +1073,68 @@ describe("a sensitive note in the workspace", () => {
     await act(async () => checked());
     await waitFor(() => expect(screen.queryByShadowRole("form", { name: "Abrir nota sensível" })).toBeNull());
     expect(setNoteSensitive).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["the article", "Artigo do sono"],
+    ["its folder", "Pasta B"],
+  ])("takes an article's abstract off an open screening when %s is marked sensitive", async (_what, target) => {
+    const review: NoteSummary = { ...note, id: "sc", title: "Revisão do sono", kind: "screening" };
+    const article: NoteSummary = { ...note, id: "ar", title: "Artigo do sono", folder_id: "fb" };
+    let marked = false;
+    const stage = { mine: null, outcome: "pending", reason: "", voters: 0, resolved: false, hidden: false, votes: [] };
+    const never = new Promise<never>(() => {});
+    const screeningRead = vi.fn(() =>
+      // After the mark no answer comes: the text must not wait for one.
+      marked ? never : Promise.resolve({
+        title: review.title,
+        me: "a".repeat(24),
+        sources: [{ id: "s1", name: "PubMed", date: "", format: "ris", found: 1 }],
+        reasons: [],
+        records: [
+          {
+            id: "r1",
+            note: "ar",
+            article: { title: article.title, key: "", year: null, doi: "", missing: false, guarded: false, held: false },
+            sources: [],
+            duplicate: false,
+            same_as: null,
+            ta: stage,
+            ft: null,
+          },
+        ],
+        prisma: {
+          sources: [], identified: 1, duplicates: 0, screened: 1, ta_excluded: 0, ta_pending: 1, sought: 0, not_retrieved: 0,
+          assessed: 0, ft_excluded: [], ft_excluded_total: 0, ft_pending: 0, included: 0,
+        },
+        blind: false,
+        reviewers: [],
+        ta: { records: 1, revealed: true },
+        ft: { records: 0, revealed: true },
+        agreement: [],
+      } as ScreeningView),
+    );
+    const { api: base } = guardedVault();
+    const api = fakeApi({
+      ...base,
+      notes: () => Promise.resolve([review, article]),
+      screeningRead,
+      screeningAbstracts: () => (marked ? never : Promise.resolve({ r1: "Relato de uma paciente." })),
+      setNoteSensitive: () => {
+        marked = true;
+        return Promise.resolve({ ...article, sensitive: true, guarded: true });
+      },
+      setFolderSensitive: () => {
+        marked = true;
+        return Promise.resolve({ ...folderB, sensitive: true });
+      },
+    });
+    render(<App api={api} />);
+    fireEvent.click((await screen.findAllByShadowText("Revisão do sono"))[0]);
+    expect(await screen.findByShadowText("Relato de uma paciente.")).toBeTruthy();
+    fireEvent.contextMenu((await screen.findAllByShadowText(target))[0]);
+    fireEvent.click(await screen.findByShadowText("Marcar como sensível"));
+    await waitFor(() => expect(screen.queryByShadowText("Relato de uma paciente.")).toBeNull());
   });
 
   it("asks for a search again when the drawer closes, and drops its passages at once", async () => {

@@ -11,6 +11,15 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.11.1: screening with the abstract in view, and cards that ask first
+
+- **The screening shows the abstract.** The stage is called "Title and abstract", but the abstract that came in the search's file showed only when you opened each article. Now it sits under the title, just above "Include", "Exclude" and "Maybe". Before, it was like grading an exam by reading only the student's name. If the record has no abstract, the screening says so, and a sensitive article's shows only with the drawer open.
+- **The day of the search takes the date as you write it.** In Portuguese and Spanish, "24/12/2026" was refused as a day that does not exist; only "2026-12-24" worked. Now both do, and in English "12/24/2026" does too. The app writes the day in words under the field, so you can check it.
+- **The review card asks before it answers.** The passage was already written on the card, and rereading feels like knowing without training your memory. It is the difference between finding your way from memory and following the GPS. Now the card shows the file, the page and, if the passage is long enough, how it begins. You try to remember, click "Show the passage", and only then say how much came back. The dates and the answers you already gave still count.
+- **The keyboard follows the review.** If the next card takes a moment to arrive, the focus waits for it instead of getting lost. And the day written in words is always the day that is stored, in any time zone.
+- **The access diary records a sensitive article's abstract.** With the drawer open the screening shows that abstract, and that is reading the article: it now gets a line in the diary, once for each time the drawer opens. If the line cannot be written, the abstract does not show.
+- **Marking an article as sensitive, with the drawer closed, takes its abstract off the open screening.** Before, it stayed on screen until the screening was opened again. With the drawer open the abstract stays in view, like everything else that is sensitive. The same goes for marking the folder, or moving the article to a marked one.
+
 ### v0.11.0: installers, and updates for whoever installs
 
 - **Quark Notes has installers.** Windows, Mac (Apple and Intel chips) and Linux each get their own file, built and opened on a machine of that system before it is handed out. Since the app does not yet have the paid certificates from Microsoft and Apple, the system warns, the first time, that it does not know the maker.

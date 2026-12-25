@@ -247,8 +247,8 @@ fn a_screening_names_a_guarded_article_by_its_title_until_asked() {
     let tmp = tempfile::tempdir().unwrap();
     let b = backend(tmp.path());
     let id = b.create_note(None, "screening").unwrap().id;
-    let ris = "TY  - JOUR\nTI  - Dieta e pressão\nAU  - Lima, Ana\nPY  - 2023\nDO  - 10.5555/lima\nER  - \n\n\
-               TY  - JOUR\nTI  - Sono e humor\nAU  - Rocha, Bia\nPY  - 2025\nDO  - 10.5555/rocha\nER  - \n\n";
+    let ris = "TY  - JOUR\nTI  - Dieta e pressão\nAU  - Lima, Ana\nPY  - 2023\nDO  - 10.5555/lima\nAB  - Resumo da Lima.\nER  - \n\n\
+               TY  - JOUR\nTI  - Sono e humor\nAB  - Resumo da Rocha.\nAU  - Rocha, Bia\nPY  - 2025\nDO  - 10.5555/rocha\nER  - \n\n";
     b.screening_import(&id, "PubMed", "", ris).unwrap();
     let records = b.screening_read(&id).unwrap().records;
     let lima = records
@@ -263,6 +263,12 @@ fn a_screening_names_a_guarded_article_by_its_title_until_asked() {
     let held = view.records.iter().find(|r| r.note == lima).unwrap();
     assert!(held.article.held && held.article.doi.is_empty());
     assert_eq!(held.article.title, "Dieta e pressão");
+    let ids: Vec<String> = view.records.iter().map(|r| r.id.clone()).collect();
+    let abstracts = |shut| -> Vec<String> {
+        let got = b.screening_abstracts(&id, &ids, shut).unwrap();
+        got.into_values().collect()
+    };
+    assert_eq!(abstracts(false), ["Resumo da Rocha."]);
 
     let out = tmp.path().join("fora");
     std::fs::create_dir(&out).unwrap();
@@ -286,6 +292,22 @@ fn a_screening_names_a_guarded_article_by_its_title_until_asked() {
             .iter()
             .all(|r| !r.article.held)
     );
+    // Its text on screen is an opening of the article: one line in the
+    // diary for each time the drawer opens, none for the title in the list.
+    let opened = || {
+        let lines = b.access_log(None, 50).unwrap();
+        lines
+            .iter()
+            .filter(|l| l.action == "open" && l.target == lima)
+            .count()
+    };
+    // The window shows the drawer closed: held back, and nothing to write.
+    assert_eq!(abstracts(true), ["Resumo da Rocha."]);
+    assert_eq!(opened(), 0);
+    assert_eq!(abstracts(false).len(), 2);
+    assert_eq!(opened(), 1);
+    assert_eq!(abstracts(false).len(), 2);
+    assert_eq!(opened(), 1, "one line for each opening of the drawer");
     let all = tmp.path().join("tudo");
     std::fs::create_dir(&all).unwrap();
     let saved = b.screening_save_csv(&all, &id, &labels, true).unwrap();

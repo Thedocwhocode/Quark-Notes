@@ -494,6 +494,47 @@ impl Backend {
         Ok(found)
     }
 
+    /// [`Backend::with_note`] for a command that hands the window the text
+    /// of several notes at once: `f` finds them, and `guarded` names the
+    /// note of each that is guarded. See [`Backend::release`].
+    pub(crate) fn with_released<T>(
+        &self,
+        id: &str,
+        f: impl FnOnce(&mut Workspace) -> qn_core::Result<Vec<T>>,
+        guarded: impl Fn(&T) -> Option<&str>,
+    ) -> CmdResult<Vec<T>> {
+        let mut vault = self.lock_ws();
+        let ws = vault.as_mut().ok_or_else(crate::backend::locked)?;
+        if ws.note_guarded(id).map_err(user_error)? {
+            self.pass_and_log(ws, false, Access::open(id))?;
+        }
+        let found = f(ws).map_err(user_error)?;
+        self.release(ws, found, guarded)
+    }
+
+    /// Lets `found` out: a guarded note's part only once the drawer is seen
+    /// open after the read and the diary has the opening's line. A drawer
+    /// that closed meanwhile keeps back every guarded part, those already
+    /// let through too; a line that cannot be written lets nothing out.
+    fn release<T>(
+        &self,
+        ws: &mut Workspace,
+        mut found: Vec<T>,
+        guarded: impl Fn(&T) -> Option<&str>,
+    ) -> CmdResult<Vec<T>> {
+        for note in found.iter().filter_map(&guarded) {
+            match self.pass_and_log(ws, false, Access::open(note)) {
+                Ok(()) => {}
+                Err(e) if e.code == sensitive_locked().code => {
+                    found.retain(|x| guarded(x).is_none());
+                    break;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(found)
+    }
+
     /// [`Backend::with_note`] for a note's file, by the file's id: the
     /// diary's line is written as `action` on its note, `Open` for reading
     /// it here (once per opening of the drawer), `Export` for a copy saved
@@ -880,18 +921,27 @@ pub(crate) fn log_if_guarded(
 #[cfg(test)]
 mod tests {
     use super::{hide_comments_unless_open, hide_guarded_excerpts, hold_guarded_answers, notes_of};
+    use crate::backend::{Backend, TEST_PW as PW};
+    use qn_core::NoteSummary;
+    use std::sync::Arc;
+
+    /// A vault in a folder of its own, with one note marked sensitive and
+    /// the drawer closed. The folder lives as long as the first value.
+    fn vault_with_a_guarded_note() -> (tempfile::TempDir, Arc<Backend>, NoteSummary) {
+        let tmp = tempfile::tempdir().unwrap();
+        let b = crate::backend::made_backend_at(&tmp);
+        let n = b.create_note(None, "doc").unwrap();
+        b.set_note_text(&n.id, "# Prontuário").unwrap();
+        b.note_sensitive_set(&n.id, true).unwrap();
+        (tmp, b, n)
+    }
 
     /// A diary that cannot be written stops what it would have recorded
     /// (phase 20, 8c): the drawer stays shut, the note stays closed, and an
     /// opening not written is tried again at the next read.
     #[test]
     fn nothing_opens_when_its_line_cannot_be_written() {
-        use crate::backend::TEST_PW as PW;
-        let tmp = tempfile::tempdir().unwrap();
-        let b = crate::backend::made_backend_at(&tmp);
-        let n = b.create_note(None, "doc").unwrap();
-        b.set_note_text(&n.id, "# Prontuário").unwrap();
-        b.note_sensitive_set(&n.id, true).unwrap();
+        let (tmp, b, n) = vault_with_a_guarded_note();
         let fail = |on: bool| {
             let sql = if on {
                 "CREATE TEMP TRIGGER fail_diary BEFORE INSERT ON access_log \
@@ -933,6 +983,20 @@ mod tests {
                 .text
                 .contains("sigilo")
         );
+        // Its abstract in a screening, the same.
+        let review = b.create_note(None, "screening").unwrap().id;
+        let ris = "TY  - JOUR\nTI  - Relato\nAB  - Resumo sigiloso.\nER  - \n\n";
+        b.screening_import(&review, "PubMed", "", ris).unwrap();
+        let rec = b.screening_read(&review).unwrap().records.remove(0);
+        b.note_sensitive_set(&rec.note, true).unwrap();
+        fail(true);
+        let asked = [rec.id];
+        assert!(b.screening_abstracts(&review, &asked, false).is_err());
+        fail(false);
+        assert_eq!(
+            b.screening_abstracts(&review, &asked, false).unwrap().len(),
+            1
+        );
         // Exporting everything with the sensitive notes in: nothing goes,
         // and the folder it began is taken away.
         let out = tmp.path().join("baixados");
@@ -950,6 +1014,32 @@ mod tests {
         assert!(b.trash_note(&n.id).is_err());
         assert!(!b.read_note(&n.id).unwrap().note.trashed);
         fail(false);
+    }
+
+    /// Text read while the drawer was open and ready only after it closed
+    /// stays back, and leaves no line: nobody saw it.
+    #[test]
+    fn a_drawer_closed_during_the_read_keeps_the_guarded_part_back() {
+        let (_tmp, b, n) = vault_with_a_guarded_note();
+        let id = n.id.as_str();
+        let found = || vec![(None, "aberto"), (Some(id), "sigilo")];
+        let release = || {
+            let mut vault = b.lock_ws();
+            b.release(vault.as_mut().unwrap(), found(), |x| x.0)
+                .unwrap()
+        };
+        let opened = || {
+            let lines = b.access_log(None, 10).unwrap();
+            lines.iter().filter(|l| l.action == "open").count()
+        };
+        assert_eq!(release(), [(None, "aberto")]);
+        assert_eq!(opened(), 0);
+        b.sensitive_unlock(PW).unwrap();
+        assert_eq!(release(), found());
+        assert_eq!(opened(), 1);
+        b.sensitive_lock();
+        assert_eq!(release(), [(None, "aberto")]);
+        assert_eq!(opened(), 1);
     }
 
     /// A view of a change already stored: no threads to hand out here, so

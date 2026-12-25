@@ -190,6 +190,8 @@ button.qn-mx-cell:hover { background: var(--md-sys-color-surface-container-high)
 .qn-sc-record { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--md-sys-color-outline-variant); border-radius: 12px; background: var(--md-sys-color-surface-container-low); }
 .qn-sc-dup { opacity: 0.7; }
 .qn-sc-record-head { display: flex; flex-direction: column; gap: 2px; }
+.qn-sc-abstract { max-width: 75ch; font-size: 14px; line-height: 1.55; color: var(--md-sys-color-on-surface); overflow-wrap: anywhere; }
+.qn-sc-abstract p { margin: 0 0 6px; }
 .qn-sc-record-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .qn-sc-panel { display: flex; flex-direction: column; gap: 8px; max-width: 760px; }
 .qn-sc-item { display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--md-sys-color-outline-variant); }

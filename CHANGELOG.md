@@ -9,6 +9,28 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.11.1] - 2026-12-25
+
+### Em linguagem simples
+
+#### Corrigido
+
+- **A triagem mostra o resumo.** A etapa se chama "Título e resumo", mas o resumo que veio no arquivo da busca só aparecia ao abrir cada artigo. Agora ele está embaixo do título, logo acima de "Incluir", "Excluir" e "Talvez". Antes era como corrigir uma prova lendo só o nome do estudante. Se o registro não tem resumo, a triagem diz isso, e o de um artigo sensível só aparece com a gaveta aberta.
+- **O dia da busca aceita a data como você escreve.** "24/12/2026" era recusado com o aviso "use um dia que exista"; só passava "2026-12-24". Agora as duas formas valem, e o app escreve o dia por extenso embaixo do campo, para você conferir.
+- **O cartão de revisão pergunta antes de responder.** O trecho já vinha escrito no cartão, e reler dá a sensação de saber sem treinar a memória. É a diferença entre refazer o caminho de cabeça e seguir o GPS. Agora o cartão mostra o arquivo, a página e, se o trecho for longo o bastante, como ele começa. Você tenta lembrar, clica em "Mostrar o trecho" e só então diz o quanto lembrou. Os prazos e as respostas que você já deu continuam valendo.
+- **O diário de acesso registra o resumo de um artigo sensível.** Com a gaveta aberta, a triagem mostra esse resumo, e isso é ler o artigo: agora ganha uma linha no diário, uma vez a cada abertura da gaveta. É como assinar o livro da biblioteca também quando se lê a ficha no balcão. Se a linha não puder ser escrita, o resumo não aparece.
+- **Marcar um artigo como sensível, com a gaveta fechada, tira o resumo da triagem aberta.** Antes ele ficava na tela até a triagem ser aberta de novo. Com a gaveta aberta o resumo continua à vista, como o resto do que é sensível. Vale também ao marcar a pasta ou mover o artigo para uma pasta marcada.
+
+### Corrigido
+
+- `crates/qn-core/src/screening.rs` (`screening_abstracts`) e o comando `screening_abstracts`: leem os resumos de até 100 registros por vez, os que estão na tela, e deixam de fora o de um artigo protegido com a gaveta fechada. Na janela, `src/screening/useAbstracts.ts` pede cada um uma vez e descarta o que foi lido do outro lado da gaveta. Testes: `a_record_comes_with_its_abstract_to_decide_by`, `a_screening_names_a_guarded_article_by_its_title_until_asked`, `shows each record's abstract to decide by title and abstract, and says when it has none`, `asks for a page at a time, and for each record once` e `drops an answer asked for before the drawer closed`.
+- `src/screening/model.ts` (`readDay`): lê o dia na ordem do idioma, ou na outra quando só ela dá um dia que existe, e o cofre continua guardando `AAAA-MM-DD`. Testes: `takes a day in the order the language writes it, and always the vault's own form` e `takes the day as the language writes it, says it in words and stores it the vault's way`.
+- `src/components/ReviewView.tsx`: o trecho, "Abrir no PDF" e as respostas só aparecem depois de "Mostrar o trecho"; um cartão que volta é perguntado de novo, e o foco do teclado acompanha. A dica (`cueOf`) é no máximo um quarto do trecho. Testes: `asks the person to remember before it shows the passage or takes an answer` e `gives the first words of a passage, never most of it`.
+- `src/components/ReviewView.tsx`: quando a fila demora a voltar depois de uma resposta, o foco do teclado espera o próximo cartão em vez de se perder, e não sai de onde a pessoa já foi. Teste: `takes the keyboard to the next card when the queue is slow to come back, unless the person moved on`.
+- `src/screening/SourceDialog.tsx`: o dia por extenso é lido e escrito em UTC, então é sempre o mesmo dia que o cofre guarda, em qualquer fuso. Teste: `says the very day it stores, also where the clocks skipped that day`.
+- `src-tauri/src/sensitive.rs` (`with_released`, `release`): o texto de várias notas só sai depois de lido, com a gaveta conferida outra vez e a linha de cada nota protegida no diário; uma gaveta que fechou no meio segura todas. Testes: `a_screening_names_a_guarded_article_by_its_title_until_asked`, `a_drawer_closed_during_the_read_keeps_the_guarded_part_back` e `nothing_opens_when_its_line_cannot_be_written`.
+- `src/screens/Workspace.tsx` e `src/screening/useAbstracts.ts`: uma marca nova, uma mudança de pasta ou uma edição que chega de outro aparelho faz a triagem ler os artigos e os resumos de novo. Testes: `takes an article's abstract off an open screening when %s is marked sensitive`, `asks again when the articles change, and drops what was asked before` e `shows nothing of the last opening of the drawer while this one's answer is on its way`.
+
 ## [v0.11.0] - 2026-12-25
 
 ### Em linguagem simples

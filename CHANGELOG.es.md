@@ -11,6 +11,15 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.11.1: el cribado muestra el resumen y las tarjetas preguntan primero
+
+- **El cribado muestra el resumen.** La etapa se llama "Título y resumen", pero el resumen que venía en el archivo de la búsqueda solo aparecía al abrir cada artículo. Ahora está debajo del título, junto a los botones de decisión. Antes era como corregir un examen leyendo solo el nombre del estudiante. Si el registro no tiene resumen, el cribado lo dice, y el de un artículo sensible solo aparece con el cajón abierto.
+- **El día de la búsqueda acepta la fecha como la escribes.** "24/12/2026" se rechazaba como un día que no existe; solo valía "2026-12-24". Ahora valen las dos formas, y la app escribe el día con palabras debajo del campo, para que lo compruebes.
+- **La tarjeta de repaso pregunta antes de responder.** El fragmento ya venía escrito en la tarjeta, y releer da la sensación de saber sin entrenar la memoria. Es la diferencia entre rehacer el camino de memoria y seguir el GPS. Ahora la tarjeta muestra el archivo, la página y, si el fragmento es lo bastante largo, cómo empieza. Intentas recordar, haces clic en "Mostrar el fragmento" y solo entonces dices cuánto recordaste. Los plazos y las respuestas que ya diste siguen valiendo.
+- **El teclado acompaña el repaso.** Si la siguiente tarjeta tarda un momento en llegar, el foco la espera en vez de perderse. Y el día escrito con palabras es siempre el que se guarda, en cualquier zona horaria.
+- **El diario de acceso registra el resumen de un artículo sensible.** Con el cajón abierto, el cribado muestra ese resumen, y eso es leer el artículo: ahora tiene una línea en el diario, una vez por cada apertura del cajón. Si la línea no se puede escribir, el resumen no aparece.
+- **Marcar un artículo como sensible, con el cajón cerrado, quita su resumen del cribado abierto.** Antes seguía en la pantalla hasta abrir el cribado de nuevo. Con el cajón abierto el resumen sigue a la vista, como todo lo sensible. Vale también al marcar la carpeta o al mover el artículo a una carpeta marcada.
+
 ### v0.11.0: instaladores, y actualizaciones para quien instala
 
 - **Quark Notes tiene instaladores.** Windows, Mac (chip Apple e Intel) y Linux tienen cada uno su archivo, montado y abierto en una máquina de ese sistema antes de entregarse. Como la app aún no tiene los certificados de pago de Microsoft y Apple, el sistema avisa, la primera vez, de que no conoce al fabricante.

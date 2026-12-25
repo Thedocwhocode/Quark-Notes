@@ -18,6 +18,7 @@ import { findDialog } from "../test/dialog";
 import { pickSelect } from "../test/select";
 import { flip } from "../test/switch";
 import { ApiContext } from "../lib/context";
+import { SensitiveOpenContext } from "../lib/sensitive";
 import type { Api } from "../lib/api";
 import type { NoteSummary, ScreeningOp, ScreeningRecord, ScreeningStageState, ScreeningView } from "../lib/types";
 
@@ -86,7 +87,8 @@ const summary = { id: "t1", title: "Revisão do sono", kind: "screening" } as No
 function show(extra: Partial<Api> = {}, readOnly = false, screening: ScreeningView = SCREENING) {
   const screeningApply = vi.fn((_id: string, _ops: ScreeningOp[]) => Promise.resolve(summary));
   const screeningRead = vi.fn(() => Promise.resolve(screening));
-  const api = fakeApi({ screeningRead, screeningApply, ...extra });
+  const screeningAbstracts = vi.fn(() => Promise.resolve({}));
+  const api = fakeApi({ screeningRead, screeningApply, screeningAbstracts, ...extra });
   const onOpenNote = vi.fn();
   const onImported = vi.fn();
   render(
@@ -227,7 +229,7 @@ describe("screening note editor", () => {
     const dialog = await findDialog("Importar busca");
     fireEvent.input(within(dialog).getByShadowLabelText("Base"), { target: { value: " Embase\t" } });
     fireEvent.input(within(dialog).getByShadowLabelText("Dia da busca"), { target: { value: "2026-02-31" } });
-    expect(await within(dialog).findByShadowText("Use um dia que exista, como 2026-11-02.")).toBeTruthy();
+    expect(await within(dialog).findByShadowText("Use um dia que exista, como 02/11/2026.")).toBeTruthy();
     expect(within(dialog).getByShadowRole("button", { name: "Escolher arquivo" }).hasAttribute("disabled")).toBe(true);
     fireEvent.input(within(dialog).getByShadowLabelText("Dia da busca"), { target: { value: "2026-02-28" } });
     const input = screen.getByTestId("arquivo-da-busca") as HTMLInputElement;
@@ -375,5 +377,54 @@ describe("screening note editor", () => {
     expect(screen.queryByShadowRole("group", { name: /Sua decisão/ })).toBeNull();
     expect(screen.queryByShadowRole("button", { name: "Importar busca" })).toBeNull();
     expect(screeningApply).not.toHaveBeenCalled();
+  });
+});
+
+describe("the abstracts of a screening", () => {
+  it("shows each record's abstract to decide by title and abstract, and says when it has none", async () => {
+    const screeningAbstracts = vi.fn(() => Promise.resolve({ r1: "Ensaio com 84 adultos.\n\nSem perdas." }));
+    const records = [
+      record("r1", "Caminhada e glicemia"),
+      record("r2", "Sono e pressão"),
+      record("r3", "Diário", { article: { title: "Diário", key: "", year: null, doi: "", missing: false, guarded: true, held: true } }),
+    ];
+    show({ screeningAbstracts }, false, { ...SCREENING, records });
+    expect(await screen.findByShadowText("Ensaio com 84 adultos.")).toBeTruthy();
+    expect(screen.getByShadowText("Sem perdas.")).toBeTruthy();
+    // r2 has none; r3 is a sensitive article held back, so nothing is asked or said.
+    expect(screen.getAllByShadowText("O registro deste artigo não tem resumo.")).toHaveLength(1);
+    expect(screeningAbstracts).toHaveBeenCalledTimes(1);
+    expect(screeningAbstracts).toHaveBeenCalledWith("t1", ["r1", "r2"], expect.any(Boolean));
+  });
+
+  it("says when an abstract could not be read", async () => {
+    show({ screeningAbstracts: vi.fn(() => Promise.reject({ code: "io", params: {} })) });
+    expect(await screen.findByShadowText("Não foi possível ler o resumo. Abra o artigo para vê-lo.")).toBeTruthy();
+    // Deciding does not wait for it.
+    expect(decision("Caminhada e glicemia")).toBeTruthy();
+  });
+
+  it("drops the abstracts read with the sensitive drawer open as soon as it closes", async () => {
+    let answer: (v: Record<string, string>) => void = () => {};
+    const screeningAbstracts = vi
+      .fn()
+      .mockResolvedValueOnce({ r1: "Relato de uma paciente." })
+      .mockReturnValueOnce(new Promise((r) => (answer = r)));
+    const api = fakeApi({ screeningRead: vi.fn(() => Promise.resolve(SCREENING)), screeningAbstracts });
+    const at = (open: boolean) => (
+      <SensitiveOpenContext.Provider value={open}>
+        <ApiContext.Provider value={api}>
+          <ScreeningEditor noteId="t1" onSummary={vi.fn()} />
+        </ApiContext.Provider>
+      </SensitiveOpenContext.Provider>
+    );
+    const { rerender } = render(at(true));
+    expect(await screen.findByShadowText("Relato de uma paciente.")).toBeTruthy();
+    expect(screeningAbstracts).toHaveBeenLastCalledWith("t1", ["r1"], false);
+    rerender(at(false));
+    expect(screen.queryByShadowText("Relato de uma paciente.")).toBeNull();
+    await waitFor(() => expect(screeningAbstracts).toHaveBeenLastCalledWith("t1", ["r1"], true));
+    answer({});
+    expect(await screen.findByShadowText("O registro deste artigo não tem resumo.")).toBeTruthy();
   });
 });

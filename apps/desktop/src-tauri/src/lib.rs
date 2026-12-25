@@ -1720,6 +1720,20 @@ async fn screening_read(
 ) -> CmdResult<qn_core::ScreeningView> {
     blocking(&b, move |b| b.screening_read_as(&id, shut.unwrap_or(false))).await
 }
+/// The abstracts of `records` of screening `id`, for the ones on screen; `shut`
+/// as in `screening_read`.
+#[tauri::command]
+async fn screening_abstracts(
+    b: B<'_>,
+    id: String,
+    records: Vec<String>,
+    shut: Option<bool>,
+) -> CmdResult<std::collections::BTreeMap<String, String>> {
+    blocking(&b, move |b| {
+        b.screening_abstracts(&id, &records, shut.unwrap_or(false))
+    })
+    .await
+}
 /// Saves the editor's changes to screening note `id`, in order, as one change, and
 /// tells sync to push.
 #[tauri::command]
@@ -2473,6 +2487,7 @@ pub fn run() {
             matrix_apply,
             matrix_save,
             screening_read,
+            screening_abstracts,
             screening_apply,
             screening_import,
             screening_save_prisma,

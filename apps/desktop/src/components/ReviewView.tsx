@@ -1,8 +1,10 @@
 // The spaced review tab (phase 16, deliverable 4a): the PDF marks the
 // person turned into cards come back one at a time, when the FSRS schedule
-// says they are due. Each card shows the passage, the file and the page,
-// a button to open the PDF there, and the four answers (again, hard, good,
-// easy), each with the wait it would set. Cards are made in the PDF
+// says they are due. A card first shows only the file, the page and how the
+// passage begins, so the person tries to remember the rest: what fixes a
+// memory is the effort of bringing it back, not reading it again. A button
+// then shows the passage, a way to open the PDF there, and the four answers
+// (again, hard, good, easy), each with the wait it would set. Cards are made in the PDF
 // reader's list of marks; the schedule is worked out in Rust from the
 // answers kept in the vault, so every device agrees on what is due. Under
 // the cards, a panel fits the schedule to the person's own answers
@@ -41,6 +43,20 @@ export function waitText(days: number, locale: string): string {
   if (days < 30) return say.format(Math.round(days), "day");
   if (days < 365) return say.format(Math.round(days / 30), "month");
   return say.format(Math.round(days / 365), "year");
+}
+
+/** How a passage begins, as the cue to remember the rest: a quarter of it,
+ * at most 80 characters, cut between words where it has them. Empty when
+ * it is too short for a cue not to give it away. Exported for the tests. */
+export function cueOf(text: string): string {
+  const chars = Array.from(text.trim().replace(/\s+/g, " "));
+  if (chars.length < 16) return "";
+  const cut = Math.min(80, Math.floor(chars.length / 4));
+  const start = chars.slice(0, cut).join("");
+  const whole = chars[cut] === " " ? start.length : start.lastIndexOf(" ");
+  const cue = (whole > 0 ? start.slice(0, whole) : start).trimEnd();
+  // A lone article ("A…") reminds nobody of anything.
+  return cue.length < 4 ? "" : `${cue}…`;
 }
 
 /** The review tab. `version` changes when sync brought a change to the
@@ -109,6 +125,27 @@ export function ReviewView({ version, onOpen }: { version: number; onOpen: (card
     return () => clearTimeout(timer);
   }, [queue, load]);
 
+  // The card whose passage the person asked to see (its id). Kept over a
+  // read of the queue, and forgotten once its answer is kept, so a card
+  // that comes back is asked again.
+  const [seen, setSeen] = useState<string | null>(null);
+  const card = queue?.due[0];
+  const open = card !== undefined && seen === card.id;
+  // The button just used leaves the screen when a card is shown or
+  // answered: the focus goes on to what took its place, or the keyboard
+  // and a screen reader would start over from the top of the window.
+  const section = useRef<HTMLElement>(null);
+  const follow = useRef(false);
+  useEffect(() => {
+    // While the queue is read again there is no card: the focus waits for it.
+    if (!follow.current || !queue) return;
+    follow.current = false;
+    // The person may have gone somewhere else meanwhile: they stay there.
+    const at = document.activeElement;
+    if (at && at !== document.body && !section.current?.contains(at)) return;
+    section.current?.querySelector<HTMLElement>("[data-next]")?.focus();
+  }, [open, card, queue]);
+
   /** Sends the answer to the card on screen; the vault gives back the queue
    * that follows. One answer at a time, so a double click is one answer.
    * When the answer was kept but the queue could not be read, the card
@@ -121,6 +158,8 @@ export function ReviewView({ version, onOpen }: { version: number; onOpen: (card
     try {
       const next = await api.reviewAnswer(card.id, grade);
       if (!mounted.current) return;
+      setSeen(null);
+      follow.current = true;
       if (next === null) {
         setQueue(null);
         load();
@@ -150,7 +189,6 @@ export function ReviewView({ version, onOpen }: { version: number; onOpen: (card
     }
   }
 
-  const card = queue?.due[0];
   return (
     <div style={{ height: "100%", overflow: "auto", padding: 24, display: "flex", flexDirection: "column", gap: 16, maxWidth: 760 }}>
       <span className="qn-headline">{t("review:title")}</span>
@@ -175,43 +213,70 @@ export function ReviewView({ version, onOpen }: { version: number; onOpen: (card
             : t("review:done_next", { when: fmt.date(queue.next, { dateStyle: "medium", timeStyle: "short" }) })}
         </p>
       ) : (
-        <section aria-label={t("review:card_label")} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+        <section ref={section} aria-label={t("review:card_label")} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <span className="qn-caption qn-muted" role="status">
             {t("review:left", { count: queue.due_count })}
           </span>
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <Icon name="picture_as_pdf" />
             <span className="qn-text">{t("review:source", { file: card.file, page: card.page })}</span>
-            <Button variant="text" icon="picture_as_pdf" onClick={() => onOpen(card)}>
-              {t("review:open")}
-            </Button>
+            {open && (
+              <Button variant="text" icon="picture_as_pdf" onClick={() => onOpen(card)}>
+                {t("review:open")}
+              </Button>
+            )}
           </div>
-          <blockquote
-            className="qn-text"
-            style={{ margin: 0, padding: "12px 16px", borderLeft: "4px solid var(--md-sys-color-primary)", background: "var(--md-sys-color-surface-container)", borderRadius: 8, whiteSpace: "pre-wrap" }}
-          >
-            {card.text}
-          </blockquote>
-          <p className="qn-caption qn-muted" style={{ margin: 0 }}>
-            {t("review:ask")}
-          </p>
-          <div role="group" aria-label={t("review:answers")} style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            {GRADES.map(({ grade, key }) => {
-              const wait = card.waits[grade - 1];
-              const label = t(`review:${key}`);
-              return (
-                <Button
-                  key={grade}
-                  variant={grade === 3 ? "filled" : "tonal"}
-                  disabled={busy}
-                  onClick={() => void answer(card, grade)}
-                  aria-label={wait === undefined ? label : t("review:answer_label", { answer: label, wait: waitText(wait, locale) })}
-                >
-                  {wait === undefined ? label : `${label} · ${waitText(wait, locale)}`}
-                </Button>
-              );
-            })}
-          </div>
+          {!open ? (
+            <>
+              <p className="qn-text" style={{ margin: 0 }}>
+                {t("review:recall")}
+              </p>
+              {cueOf(card.text) && <p className="qn-text qn-muted" style={{ margin: 0 }}>{t("review:cue", { cue: cueOf(card.text) })}</p>}
+              <Button
+                variant="filled"
+                icon="visibility"
+                data-next
+                onClick={() => {
+                  setSeen(card.id);
+                  follow.current = true;
+                }}
+                style={{ alignSelf: "flex-start" }}
+              >
+                {t("review:show")}
+              </Button>
+            </>
+          ) : (
+            <>
+              <blockquote
+                className="qn-text"
+                tabIndex={-1}
+                data-next
+                style={{ margin: 0, padding: "12px 16px", borderLeft: "4px solid var(--md-sys-color-primary)", background: "var(--md-sys-color-surface-container)", borderRadius: 8, whiteSpace: "pre-wrap" }}
+              >
+                {card.text}
+              </blockquote>
+              <p className="qn-caption qn-muted" style={{ margin: 0 }}>
+                {t("review:ask")}
+              </p>
+              <div role="group" aria-label={t("review:answers")} style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                {GRADES.map(({ grade, key }) => {
+                  const wait = card.waits[grade - 1];
+                  const label = t(`review:${key}`);
+                  return (
+                    <Button
+                      key={grade}
+                      variant={grade === 3 ? "filled" : "tonal"}
+                      disabled={busy}
+                      onClick={() => void answer(card, grade)}
+                      aria-label={wait === undefined ? label : t("review:answer_label", { answer: label, wait: waitText(wait, locale) })}
+                    >
+                      {wait === undefined ? label : `${label} · ${waitText(wait, locale)}`}
+                    </Button>
+                  );
+                })}
+              </div>
+            </>
+          )}
         </section>
       )}
       {queue && <ReviewWeightsPanel stamp={queue} cards={queue.cards} onChanged={load} />}

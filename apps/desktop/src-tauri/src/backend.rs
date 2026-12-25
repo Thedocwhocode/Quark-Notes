@@ -2,6 +2,7 @@
 //! tested directly. The vault, the keys and the database stay in this
 //! process; the web view only ever sees note text and summaries.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -1106,6 +1107,27 @@ impl Backend {
             let hold = shut || !self.sensitive_open();
             ws.screening_read_held(id, hold)
         })
+    }
+
+    /// The abstracts of `records` of screening `id`, by record id; a
+    /// guarded article's stays back as in [`Backend::screening_read_as`],
+    /// and goes out only once the access diary has its line, like opening
+    /// the article: the title was always in the list, its text was not.
+    pub fn screening_abstracts(
+        &self,
+        id: &str,
+        records: &[String],
+        shut: bool,
+    ) -> CmdResult<BTreeMap<String, String>> {
+        self.with_released(
+            id,
+            |ws| {
+                let hold = shut || !self.sensitive_open();
+                ws.screening_abstracts(id, records, hold)
+            },
+            |a| a.guarded.then_some(a.note.as_str()),
+        )
+        .map(|found| found.into_iter().map(|a| (a.record, a.text)).collect())
     }
 
     /// Checks `ops` in order and saves them on screening note `id` as one
