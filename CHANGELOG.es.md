@@ -18,7 +18,7 @@ Volver al [README](README.es.md).
 - **La tarjeta de repaso pregunta antes de responder.** El fragmento ya venía escrito en la tarjeta, y releer da la sensación de saber sin entrenar la memoria. Es la diferencia entre rehacer el camino de memoria y seguir el GPS. Ahora la tarjeta muestra el archivo, la página y, si el fragmento es lo bastante largo, cómo empieza. Intentas recordar, haces clic en "Mostrar el fragmento" y solo entonces dices cuánto recordaste. Los plazos y las respuestas que ya diste siguen valiendo.
 - **El teclado acompaña el repaso.** Si la siguiente tarjeta tarda un momento en llegar, el foco la espera en vez de perderse. Y el día escrito con palabras es siempre el que se guarda, en cualquier zona horaria.
 - **El diario de acceso registra el resumen de un artículo sensible.** Con el cajón abierto, el cribado muestra ese resumen, y eso es leer el artículo: ahora tiene una línea en el diario, una vez por cada apertura del cajón. Si la línea no se puede escribir, el resumen no aparece.
-- **Marcar un artículo como sensible quita su resumen del cribado abierto.** Antes seguía en la pantalla hasta abrir el cribado de nuevo. Vale también al marcar la carpeta o al mover el artículo a una carpeta marcada.
+- **Marcar un artículo como sensible, con el cajón cerrado, quita su resumen del cribado abierto.** Antes seguía en la pantalla hasta abrir el cribado de nuevo. Con el cajón abierto el resumen sigue a la vista, como todo lo sensible. Vale también al marcar la carpeta o al mover el artículo a una carpeta marcada.
 
 ### v0.11.0: instaladores, y actualizaciones para quien instala
 

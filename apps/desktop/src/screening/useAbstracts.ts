@@ -20,27 +20,34 @@ export type Abstracts = ReadonlyMap<string, string | null>;
 const NONE: Abstracts = new Map();
 
 /** The abstracts of `records` (ids) of screening `noteId`, each read once
- * for each `version` of the articles: a change to them asks again, and what
- * is on screen stays until the new answer comes. */
+ * for each `version` of the articles. A change to them, and the drawer
+ * opening or closing, drops every text at once and asks again: an article
+ * may have been marked sensitive, and each opening of the drawer has its
+ * own line in the access diary to write before a text shows. */
 export function useAbstracts(noteId: string, records: string[], version = 0): Abstracts {
   const api = useApi();
   const drawer = useSensitiveOpen();
-  const [known, setKnown] = useState<{ side: string; texts: Abstracts }>({ side: "", texts: NONE });
-  // The screening and the side of the drawer the answers are for: those
-  // asked for on another side are not shown, however late they come.
-  const side = `${noteId}:${drawer ? "open" : "shut"}`;
-  const round = `${side}:${version}`;
+  const [known, setKnown] = useState<{ round: string; texts: Abstracts }>({ round: "", texts: NONE });
+  // The screening, the side of the drawer and the version the answers are
+  // for: those asked for in another round are not shown, however late they
+  // come.
+  const round = `${noteId}:${drawer ? "open" : "shut"}:${version}`;
   const asked = useRef({ round: "", ids: new Set<string>() });
   const wanted = records.join(" ");
   useEffect(() => {
-    if (asked.current.round !== round) asked.current = { round, ids: new Set() };
+    if (asked.current.round !== round) {
+      asked.current = { round, ids: new Set() };
+      // Dropped here too, not only left unshown: the next opening of the
+      // drawer is a round of the same name.
+      setKnown({ round, texts: NONE });
+    }
     const { ids } = asked.current;
     const missing = wanted.split(" ").filter((id) => id && !ids.has(id));
     for (const id of missing) ids.add(id);
-    /** Adds what came for `batch` to what this side knows. */
+    /** Adds what came for `batch` to what this round knows. */
     const keep = (batch: string[], text: (id: string) => string | null) => {
       if (asked.current.ids !== ids) return;
-      setKnown((k) => ({ side, texts: new Map([...(k.side === side ? k.texts : NONE), ...batch.map((id) => [id, text(id)] as const)]) }));
+      setKnown((k) => ({ round, texts: new Map([...(k.round === round ? k.texts : NONE), ...batch.map((id) => [id, text(id)] as const)]) }));
     };
     for (let i = 0; i < missing.length; i += BATCH) {
       const batch = missing.slice(i, i + BATCH);
@@ -49,6 +56,6 @@ export function useAbstracts(noteId: string, records: string[], version = 0): Ab
         () => keep(batch, () => null),
       );
     }
-  }, [api, noteId, drawer, side, round, wanted]);
-  return known.side === side ? known.texts : NONE;
+  }, [api, noteId, drawer, round, wanted]);
+  return known.round === round ? known.texts : NONE;
 }

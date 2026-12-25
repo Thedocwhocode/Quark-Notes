@@ -1083,8 +1083,10 @@ describe("a sensitive note in the workspace", () => {
     const article: NoteSummary = { ...note, id: "ar", title: "Artigo do sono", folder_id: "fb" };
     let marked = false;
     const stage = { mine: null, outcome: "pending", reason: "", voters: 0, resolved: false, hidden: false, votes: [] };
+    const never = new Promise<never>(() => {});
     const screeningRead = vi.fn(() =>
-      Promise.resolve({
+      // After the mark no answer comes: the text must not wait for one.
+      marked ? never : Promise.resolve({
         title: review.title,
         me: "a".repeat(24),
         sources: [{ id: "s1", name: "PubMed", date: "", format: "ris", found: 1 }],
@@ -1093,7 +1095,7 @@ describe("a sensitive note in the workspace", () => {
           {
             id: "r1",
             note: "ar",
-            article: { title: article.title, key: "", year: null, doi: "", missing: false, guarded: marked, held: marked },
+            article: { title: article.title, key: "", year: null, doi: "", missing: false, guarded: false, held: false },
             sources: [],
             duplicate: false,
             same_as: null,
@@ -1117,7 +1119,7 @@ describe("a sensitive note in the workspace", () => {
       ...base,
       notes: () => Promise.resolve([review, article]),
       screeningRead,
-      screeningAbstracts: () => Promise.resolve<Record<string, string>>(marked ? {} : { r1: "Relato de uma paciente." }),
+      screeningAbstracts: () => (marked ? never : Promise.resolve({ r1: "Relato de uma paciente." })),
       setNoteSensitive: () => {
         marked = true;
         return Promise.resolve({ ...article, sensitive: true, guarded: true });

@@ -50,13 +50,29 @@ describe("useAbstracts", () => {
     await waitFor(() => expect(result.current.get("r1")).toBe("Primeira versão."));
     articles.version = 1;
     rerender(["r1"]);
-    // Until the new answer comes, the list does not jump.
-    expect(result.current.get("r1")).toBe("Primeira versão.");
+    // The change may be a mark: the old text goes before the answer comes.
+    expect(result.current.get("r1")).toBeUndefined();
     articles.version = 2;
     rerender(["r1"]);
     await waitFor(() => expect(result.current.get("r1")).toBe("Terceira versão."));
     await act(async () => late({ r1: "Segunda versão." }));
     expect(result.current.get("r1")).toBe("Terceira versão.");
+  });
+
+  it("shows nothing of the last opening of the drawer while this one's answer is on its way", async () => {
+    const ask = vi
+      .fn()
+      .mockResolvedValueOnce({ r1: "Relato de uma paciente." })
+      .mockReturnValue(new Promise(() => {}));
+    const { result, rerender, drawer } = mount(ask, ["r1"]);
+    await waitFor(() => expect(result.current.get("r1")).toBe("Relato de uma paciente."));
+    // Every article is held with the drawer closed, so nothing is asked for.
+    drawer.open = false;
+    rerender([]);
+    drawer.open = true;
+    rerender(["r1"]);
+    expect(result.current.get("r1")).toBeUndefined();
+    expect(ask).toHaveBeenCalledTimes(2);
   });
 
   it("drops an answer asked for before the drawer closed", async () => {
