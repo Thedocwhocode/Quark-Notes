@@ -34,7 +34,7 @@ Um teste de quem abre o app pela primeira vez encontrou estes pontos.
 
 ### Corrigido
 
-- `src/lib/typing.ts` (`isTyping`), usado por `DocEditor.tsx`, `CanvasEditor.tsx` e `SensitiveLock.tsx` antes de pegar o cursor. Testes: `keeps the cursor when the open note comes back beside it`, `takes the cursor when it opens, but not from a field being typed in` e `takes the cursor when it opens, but not from a search being typed`.
+- `src/lib/typing.ts` (`isTyping`), usado por `DocEditor.tsx`, `CanvasEditor.tsx` e `SensitiveLock.tsx` antes de pegar o cursor. Testes: `keeps the cursor when the open note comes back beside it`, `takes the cursor when it opens, but not from a field being typed in` (nota) e `takes the cursor when it opens, but not from a search being typed` (quadro e caixa de senha).
 - `src/editor/quarkdown.ts` (`leaveList`): o Enter num item vazio deixa uma linha em branco. Teste: `leaves a blank line between the list and what is typed next`.
 - `src/mindmap/MindmapEditor.tsx` (`commit`, `dropFresh`, `onKey`). Testes: `goes on from one idea to the next while they are typed, losing none` e `puts letters typed on a chosen idea in its name, and leaves shortcuts alone`.
 - `src/editor/find.ts` (`findWords`, `findLook`): palavras e aparência do painel de busca, também na nota de código. Teste: `shows the find panel in the app's language`.
