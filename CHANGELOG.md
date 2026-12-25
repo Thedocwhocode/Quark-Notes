@@ -9,6 +9,22 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.11.1] - 2026-12-25
+
+### Em linguagem simples
+
+#### Corrigido
+
+- **A triagem mostra o resumo.** A etapa se chama "Título e resumo", mas o resumo que veio no arquivo da busca só aparecia ao abrir cada artigo. Agora ele está embaixo do título, logo acima de "Incluir", "Excluir" e "Talvez". Antes era como corrigir uma prova lendo só o nome do estudante. Se o registro não tem resumo, a triagem diz isso, e o de um artigo sensível só aparece com a gaveta aberta.
+- **O dia da busca aceita a data como você escreve.** "24/12/2026" era recusado com o aviso "use um dia que exista"; só passava "2026-12-24". Agora as duas formas valem, e o app escreve o dia por extenso embaixo do campo, para você conferir.
+- **O cartão de revisão pergunta antes de responder.** O trecho já vinha escrito no cartão, e reler dá a sensação de saber sem treinar a memória. É a diferença entre refazer o caminho de cabeça e seguir o GPS. Agora o cartão mostra o arquivo, a página e, se o trecho for longo o bastante, como ele começa. Você tenta lembrar, clica em "Mostrar o trecho" e só então diz o quanto lembrou. Os prazos e as respostas que você já deu continuam valendo.
+
+### Corrigido
+
+- `crates/qn-core/src/screening.rs` (`screening_abstracts`) e o comando `screening_abstracts`: leem os resumos de até 100 registros por vez, os que estão na tela, e deixam de fora o de um artigo protegido com a gaveta fechada. Na janela, `src/screening/useAbstracts.ts` pede cada um uma vez e descarta o que foi lido do outro lado da gaveta. Testes: `a_record_comes_with_its_abstract_to_decide_by`, `a_screening_names_a_guarded_article_by_its_title_until_asked`, `shows each record's abstract to decide by title and abstract, and says when it has none`, `asks for a page at a time, and for each record once` e `drops an answer asked for before the drawer closed`.
+- `src/screening/model.ts` (`readDay`): lê o dia na ordem do idioma, ou na outra quando só ela dá um dia que existe, e o cofre continua guardando `AAAA-MM-DD`. Testes: `takes a day in the order the language writes it, and always the vault's own form` e `takes the day as the language writes it, says it in words and stores it the vault's way`.
+- `src/components/ReviewView.tsx`: o trecho, "Abrir no PDF" e as respostas só aparecem depois de "Mostrar o trecho"; um cartão que volta é perguntado de novo, e o foco do teclado acompanha. A dica (`cueOf`) é no máximo um quarto do trecho. Testes: `asks the person to remember before it shows the passage or takes an answer` e `gives the first words of a passage, never most of it`.
+
 ## [v0.11.0] - 2026-12-25
 
 ### Em linguagem simples

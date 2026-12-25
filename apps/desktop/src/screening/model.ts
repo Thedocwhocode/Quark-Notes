@@ -200,6 +200,27 @@ export function validDay(s: string): boolean {
   return d.getUTCFullYear() === Number(m[1]) && d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3]);
 }
 
+/** The day typed as a search's date, as the vault keeps it (`YYYY-MM-DD`),
+ * or null when it is not one. Besides that form it takes the numbers in
+ * the order `locale` writes them ("24/12/2026" in Portuguese), or in the
+ * other order when only that one is a day. The year needs its four digits. */
+export function readDay(typed: string, locale: string): string | null {
+  const s = typed.trim();
+  if (s === "") return "";
+  const parts = s.split(/[-/.]/);
+  if (parts.length !== 3 || !parts.every((p) => /^\d+$/.test(p))) return null;
+  /** The day of these parts, when there is one. */
+  const day = (y: string, m: string, d: string) => {
+    const iso = `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
+    return validDay(iso) ? iso : null;
+  };
+  const [a, b, c] = parts;
+  if (a.length === 4) return day(a, b, c);
+  const order = new Intl.DateTimeFormat(locale).formatToParts(0).map((p) => p.type);
+  const monthFirst = order.indexOf("month") < order.indexOf("day");
+  return (monthFirst ? day(c, a, b) : day(c, b, a)) ?? (monthFirst ? day(c, b, a) : day(c, a, b));
+}
+
 /** The name each reviewer shows under: the one they gave, "you" for this
  * reviewer, else "Reviewer N" in the reviewers' order (`you` and
  * `numbered` give the words). */

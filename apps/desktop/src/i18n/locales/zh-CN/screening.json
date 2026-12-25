@@ -23,6 +23,8 @@
   "tab_prisma": "PRISMA 流程图",
   "stage_ta": "标题和摘要",
   "stage_ft": "全文",
+  "abstract_none": "这篇文章的记录中没有摘要。",
+  "abstract_failed": "无法读取摘要。请打开文章查看。",
   "sources_body": "每次检索是数据库导出的文件，并按 PRISMA 的要求记下数据库名称和检索日期。文章进入文献库，重复的计为重复。",
   "sources_empty": "还没有检索。用“导入检索”导入数据库导出的文件。",
   "sources_empty_read_only": "还没有检索。",

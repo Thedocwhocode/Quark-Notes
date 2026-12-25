@@ -93,6 +93,18 @@ describe("the dialog of a search", () => {
     await waitFor(() => expect(onImported).toHaveBeenCalled());
   });
 
+  it("takes the day as the language writes it, says it in words and stores it the vault's way", async () => {
+    const { onSave } = show({ kind: "edit", source: PUBMED });
+    const dialog = await findDialog("Busca");
+    const day = within(dialog).getByShadowLabelText("Dia da busca");
+    fireEvent.input(day, { target: { value: "31/02/2026" } });
+    await waitFor(() => expect(within(dialog).getByShadowRole("button", { name: "Salvar" }).hasAttribute("disabled")).toBe(true));
+    fireEvent.input(day, { target: { value: "05/03/2026" } });
+    expect(await screen.findByShadowText("5 de março de 2026")).toBeTruthy();
+    fireEvent.click(within(dialog).getByShadowRole("button", { name: "Salvar" }));
+    expect(onSave).toHaveBeenCalledWith("s1", "PubMed", "2026-03-05");
+  });
+
   it("lists the notes a failed import could not trash", async () => {
     const notes = [
       { id: "n1", title: "Sono e pressão" },

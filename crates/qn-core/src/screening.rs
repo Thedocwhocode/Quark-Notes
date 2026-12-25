@@ -74,6 +74,9 @@ pub const MAX_SCREENING_RECORDS: usize = 10_000;
 /// find them): twice what it shows, so a removed search leaves room to
 /// import its correction, while the note stays bounded.
 const MAX_KEPT_RECORDS: usize = 2 * MAX_SCREENING_RECORDS;
+/// Most abstracts read at once ([`Workspace::screening_abstracts`]): a
+/// page of the editor's list.
+const MAX_ABSTRACTS: usize = 100;
 /// Most reasons for excluding.
 pub const MAX_SCREENING_REASONS: usize = 40;
 /// Longest title, in characters.
@@ -2620,6 +2623,41 @@ impl Workspace {
         let model = self.read_keyed::<Model>(id)?;
         let me = self.reviewer();
         Ok(model.view(&me, |note| self.matrix_article(note, hold)))
+    }
+
+    /// The abstracts of the articles behind `records` (record ids of
+    /// screening `id`, at most [`MAX_ABSTRACTS`]), by record id. Asked for
+    /// the records on screen only: a long search brings thousands. A record
+    /// the screening does not hold, or whose article has no abstract or is
+    /// not on this device, is left out; with `hold` (the drawer is closed)
+    /// so is a guarded article's, like the rest of its record.
+    pub fn screening_abstracts(
+        &mut self,
+        id: &str,
+        records: &[String],
+        hold: bool,
+    ) -> Result<BTreeMap<String, String>> {
+        if records.len() > MAX_ABSTRACTS {
+            return Err(bad("too many abstracts at once"));
+        }
+        let model = self.read_keyed::<Model>(id)?;
+        let mut out = BTreeMap::new();
+        for rec in records {
+            let Some(r) = model.records.get(rec) else {
+                continue;
+            };
+            let Ok(row) = self.store.note(&r.note) else {
+                continue;
+            };
+            if hold && row.guarded {
+                continue;
+            }
+            let text = self.reference(&r.note)?.map(|r| r.abstract_);
+            if let Some(text) = text.filter(|t| !t.trim().is_empty()) {
+                out.insert(rec.clone(), text);
+            }
+        }
+        Ok(out)
     }
 
     /// Checks `ops` in order against the screening and saves them all as

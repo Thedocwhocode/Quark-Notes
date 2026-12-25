@@ -815,6 +815,7 @@ describe("the review tab and the PDF reader", () => {
     const scrolled = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => undefined);
     render(<App api={api} />);
     fireEvent.click(await screen.findByShadowText("Revisão"));
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Mostrar o trecho" }));
     fireEvent.click(await screen.findByShadowRole("button", { name: "Abrir no PDF" }));
     const dialog = { name: "Leitor de PDF: silva2021.pdf" };
     expect(await screen.findByShadowRole("dialog", dialog, { timeout: 5000 })).toBeTruthy();

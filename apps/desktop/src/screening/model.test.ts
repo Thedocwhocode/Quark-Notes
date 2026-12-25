@@ -7,7 +7,7 @@
 // settled disagreements listed with the others, and the bands of kappa.
 import { describe, expect, it } from "vitest";
 import type { ScreeningRecord, ScreeningStageState, ScreeningView } from "../lib/types";
-import { applyOp, heldScreening, kappaBand, listed, needsReload, reviewerNames, shiftReason, validDay } from "./model";
+import { applyOp, heldScreening, kappaBand, listed, needsReload, readDay, reviewerNames, shiftReason, validDay } from "./model";
 
 const article = { title: "Sono", key: "rocha2025", year: 2025, doi: "", missing: false, guarded: false, held: false };
 const stage = (over: Partial<ScreeningStageState> = {}): ScreeningStageState => ({
@@ -260,6 +260,22 @@ describe("screening model", () => {
   it("takes only real days for a search, as the vault does", () => {
     for (const ok of ["", "2026-03-02", "2024-02-29"]) expect(validDay(ok)).toBe(true);
     for (const bad of ["2026-02-31", "2026-13-01", "2025-02-29", "2026-3-2", "ontem"]) expect(validDay(bad)).toBe(false);
+  });
+});
+
+describe("readDay", () => {
+  it("takes a day in the order the language writes it, and always the vault's own form", () => {
+    for (const locale of ["pt-BR", "es", "en", "zh-CN"]) {
+      expect(readDay("2026-12-24", locale)).toBe("2026-12-24");
+      expect(readDay(" 2026/3/5 ", locale)).toBe("2026-03-05");
+      // Only one order makes a day of it.
+      expect(readDay("24/12/2026", locale)).toBe("2026-12-24");
+      expect(readDay("  ", locale)).toBe("");
+      for (const bad of ["31/02/2026", "24/12/26", "24/12", "24/12/2026/1", "ontem", "0/1/2026"]) expect(readDay(bad, locale)).toBeNull();
+    }
+    expect(readDay("05/03/2026", "pt-BR")).toBe("2026-03-05");
+    expect(readDay("5.3.2026", "es")).toBe("2026-03-05");
+    expect(readDay("05/03/2026", "en")).toBe("2026-05-03");
   });
 });
 

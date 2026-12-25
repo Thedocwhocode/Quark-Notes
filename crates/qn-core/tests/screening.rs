@@ -689,3 +689,34 @@ fn a_record_gone_from_this_device_is_not_named_while_held() {
     let open = at(ws.screening_read_held(&id, false).unwrap());
     assert_eq!(open.article.title, "Caminhada e glicemia");
 }
+
+#[test]
+fn a_record_comes_with_its_abstract_to_decide_by() {
+    let (_d, mut ws) = fresh();
+    let id = ws.create_note(None, NoteKind::Screening).unwrap().id;
+    let file = "TY  - JOUR\nTI  - Caminhada e glicemia\nAB  - Ensaio com 84 adultos.\nER  - \n\n\
+                TY  - JOUR\nTI  - Sono e pressão\nER  - \n\n";
+    ws.screening_import(&id, "PubMed", "", file).unwrap();
+    let records = ws.screening_read(&id).unwrap().records;
+    let rec = |title: &str| {
+        let r = records.iter().find(|r| r.article.title == title).unwrap();
+        (r.id.clone(), r.note.clone())
+    };
+    let (walk, note) = rec("Caminhada e glicemia");
+    let (sleep, _) = rec("Sono e pressão");
+    // One without an abstract, or not of this screening, is left out.
+    let asked = [walk.clone(), sleep, "nada".to_owned()];
+    let got = ws.screening_abstracts(&id, &asked, false).unwrap();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[&walk], "Ensaio com 84 adultos.");
+    // More than a page at once is refused, and a purged note has none.
+    let many = vec![walk; 101];
+    assert!(ws.screening_abstracts(&id, &many, false).is_err());
+    ws.trash_note(&note).unwrap();
+    ws.purge_note(&note).unwrap();
+    assert!(
+        ws.screening_abstracts(&id, &asked, false)
+            .unwrap()
+            .is_empty()
+    );
+}

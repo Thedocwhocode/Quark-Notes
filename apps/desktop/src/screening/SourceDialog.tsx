@@ -19,7 +19,7 @@ import { errorText } from "../lib/api";
 import { LeftNotes, type LeftNote } from "../components/LeftNotes";
 import { REFERENCE_ACCEPT, readReferenceFile } from "../lib/referenceFile";
 import type { ScreeningImport, ScreeningSource } from "../lib/types";
-import { MAX_SOURCE_NAME, validDay } from "./model";
+import { MAX_SOURCE_NAME, readDay } from "./model";
 
 /** A new search, or one already in. */
 export type SourceTarget = { kind: "new" } | { kind: "edit"; source: ScreeningSource };
@@ -52,7 +52,7 @@ export function SourceDialog({
   onRemove: (id: string) => void;
 }) {
   const api = useApi();
-  const { t } = useT();
+  const { t, locale, fmt } = useT();
   const file = useRef<HTMLInputElement>(null);
   const [name, setName] = useState("");
   const [date, setDate] = useState("");
@@ -94,13 +94,13 @@ export function SourceDialog({
 
   // A pasted line break or tab becomes a space: the vault refuses them.
   const clean = name.replace(/\p{Cc}/gu, " ").trim();
-  const day = date.trim();
-  const valid = clean !== "" && validDay(day);
+  const day = readDay(date, locale);
+  const valid = clean !== "" && day !== null;
   const edit = target.kind === "edit" ? target.source : null;
 
   /** Reads the picked file and brings it in as this search. */
   async function importFile(f: File | undefined) {
-    if (!f || !valid) return;
+    if (!f || !clean || day === null) return;
     setBusy(true);
     setError(null);
     try {
@@ -137,7 +137,7 @@ export function SourceDialog({
         if (!edit) return file.current?.click();
         // A field not typed in keeps the search's latest value.
         const newName = touched.name ? clean : edit.name;
-        const newDate = touched.date ? day : edit.date;
+        const newDate = touched.date && day !== null ? day : edit.date;
         if (newName !== edit.name || newDate !== edit.date) onSave(edit.id, newName, newDate);
         onClose();
       }}
@@ -176,8 +176,9 @@ export function SourceDialog({
         <TextField
           label={t("screening:source_date")}
           placeholder={t("screening:source_date_placeholder")}
-          helperText={t("screening:source_date_hint")}
-          error={!validDay(day)}
+          // The day in words: 05/03 is March to some and May to others.
+          helperText={day ? fmt.date(new Date(`${day}T12:00:00`).getTime(), { dateStyle: "long" }) : t("screening:source_date_hint")}
+          error={day === null}
           errorText={t("screening:source_date_invalid")}
           value={date}
           maxLength={10}

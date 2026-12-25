@@ -1,6 +1,6 @@
 // One stage's list of records (phase 16, deliverable 3): each article with
-// where it was found, where it stands with all reviewers, and this
-// reviewer's decision (include, exclude with a reason, not sure yet, and
+// where it was found, its abstract (at the title-and-abstract stage), where
+// it stands with all reviewers, and this reviewer's decision (include, exclude with a reason, not sure yet, and
 // at the full text "could not get it"). A record found twice the import
 // missed can be marked a duplicate, which takes it out of the screening.
 //
@@ -31,6 +31,7 @@ import type {
 } from "../lib/types";
 import { useReviewerNames } from "./Reviewers";
 import { listed, type Show } from "./model";
+import { useAbstracts } from "./useAbstracts";
 
 /** How many records a page of the list shows. */
 const PAGE = 100;
@@ -48,6 +49,7 @@ const TONE: Partial<Record<ScreeningOutcome, "primary" | "success" | "warning" |
  * a change, `onOpenNote` opens an article's note, `reviewers` holds
  * who the reviewers are, for their names. */
 export function RecordList({
+  noteId,
   stage,
   records,
   reasons,
@@ -58,6 +60,8 @@ export function RecordList({
   onOpenNote,
   onReasons,
 }: {
+  /** The screening's note. */
+  noteId: string;
   stage: ScreeningStage;
   /** Every record of the screening; the stage picks its own. */
   records: ScreeningRecord[];
@@ -79,6 +83,10 @@ export function RecordList({
   const shown = listed(records, stage, show);
   const count = (s: Show) => listed(records, stage, s).length;
   const names = useReviewerNames(reviewers);
+  // The full text is decided with the article open, not by its abstract.
+  const byAbstract = stage === "ta" ? shown.slice(0, limit).filter((r) => !r.article.held && !r.article.missing) : [];
+  const abstracts = useAbstracts(noteId, byAbstract.map((r) => r.id));
+  const readable = new Set(byAbstract);
   const sourceNames = new Map(sources.map((s) => [s.id, s.name]));
 
   if (count("all") === 0) {
@@ -108,6 +116,7 @@ export function RecordList({
             <RecordRow
               key={r.id}
               record={r}
+              abstract={readable.has(r) ? abstracts.get(r.id) : undefined}
               stage={stage}
               reasons={reasons}
               found={r.sources.map((s) => sourceNames.get(s) ?? "").filter(Boolean)}
@@ -134,6 +143,7 @@ export function RecordList({
 /** One record: its article, where it stands, and this reviewer's tools. */
 function RecordRow({
   record: r,
+  abstract,
   stage,
   reasons,
   found,
@@ -146,6 +156,8 @@ function RecordRow({
   onReasons,
 }: {
   record: ScreeningRecord;
+  /** Its abstract, as {@link useAbstracts} knows it; undefined shows nothing. */
+  abstract: string | null | undefined;
   stage: ScreeningStage;
   reasons: ScreeningReason[];
   found: string[];
@@ -195,6 +207,15 @@ function RecordRow({
           {r.same_as && s.voters > 0 && <span>{t("screening:same_work_counts", { outcome: t(`screening:outcome_${s.outcome}`) })}</span>}
         </span>
       </div>
+      {abstract !== undefined && (
+        <div className="qn-sc-abstract">
+          {abstract ? (
+            abstract.split(/\n{2,}/).map((p, i) => <p key={i}>{p}</p>)
+          ) : (
+            <p className="qn-muted">{abstract === null ? t("screening:abstract_failed") : t("screening:abstract_none")}</p>
+          )}
+        </div>
+      )}
       <div className="qn-sc-record-tools">
         {r.duplicate ? (
           <Chip label={t("screening:duplicate")} icon="content_copy" />

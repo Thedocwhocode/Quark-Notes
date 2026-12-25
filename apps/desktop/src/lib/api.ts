@@ -670,6 +670,10 @@ export const api = {
     invoke<SavedExport>("matrix_save", { id, format, labels, guarded }),
   /** Screening `id` as the editor shows it (phase 16), the PRISMA counts included. */
   screeningRead: (id: string, shut = false) => invoke<ScreeningView>("screening_read", { id, shut }),
+  /** The abstracts of `records` (at most 100) of screening `id`, by record id; one without an
+   * abstract is left out, and a sensitive article's while `shut`. */
+  screeningAbstracts: (id: string, records: string[], shut = false) =>
+    invoke<Record<string, string>>("screening_abstracts", { id, records, shut }),
   /** Saves `ops` on screening note `id` in order, as one change; a refused op saves none. */
   screeningApply: (id: string, ops: ScreeningOp[]) => invoke<NoteSummary>("screening_apply", { id, ops }),
   /** Brings a search's file (RIS, BibTeX or CSL-JSON) into screening `id`
