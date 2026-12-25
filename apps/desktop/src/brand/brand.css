@@ -31,6 +31,10 @@
 .qn-opening .qn-brand-subject { animation: qn-fly 600ms cubic-bezier(0.2, 0.8, 0.2, 1) calc(700ms + var(--qn-order) * 90ms) backwards; }
 .qn-opening .qn-brand-name { animation: qn-rise 450ms ease-out 1450ms backwards; }
 .qn-opening .qn-door-form { animation: qn-enter 500ms ease-out 2200ms backwards; }
+/* No picture to wait for: the form is there at once. */
+@media (max-width: 760px) {
+  .qn-opening .qn-door-form { animation: none; }
+}
 @keyframes qn-aside { from { right: 0; } }
 @keyframes qn-ignite { from { opacity: 0; transform: scale(0.82); filter: brightness(2.2); } }
 @keyframes qn-unveil { from { opacity: 1; } }

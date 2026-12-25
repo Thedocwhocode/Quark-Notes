@@ -49,6 +49,13 @@ describe("the opening", () => {
     }
   });
 
+  it("keeps the cursor in the password field on a click over the picture", async () => {
+    locked();
+    await password();
+    // The browser moves the focus on a mousedown nobody cancels.
+    expect(fireEvent.mouseDown(document.querySelector(".qn-brand-scene")!)).toBe(false);
+  });
+
   it("does not play for who asks the system for less motion", async () => {
     const real = window.matchMedia;
     vi.spyOn(window, "matchMedia").mockImplementation((q) => ({ ...real(q), matches: q.includes("reduced-motion") }));

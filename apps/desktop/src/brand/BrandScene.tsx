@@ -67,10 +67,11 @@ function placed([x, y, w, h]: readonly [number, number, number, number], order: 
   } as CSSProperties;
 }
 
-/** The picture and the name. Only decoration: the form beside it has the name for screen readers. */
+/** The picture and the name. Only decoration: the form beside it has the name
+ * for screen readers, and a click here leaves the cursor in the password field. */
 export function BrandScene() {
   return (
-    <div className="qn-brand" aria-hidden="true">
+    <div className="qn-brand" aria-hidden="true" onMouseDown={(e) => e.preventDefault()}>
       <div className="qn-brand-stage">
         <img className="qn-brand-scene" src={scene} alt="" />
         <div className="qn-brand-veil" />
