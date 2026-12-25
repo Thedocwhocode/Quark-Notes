@@ -16,7 +16,7 @@ dependem de máquinas e da VPS de verdade; o terceiro é uma decisão do mantene
 | 4 | `CONTRIBUTING.md` com a IA local em modo de desenvolvimento | Cumprido |
 | 5 | Requisitos de máquina medidos em três computadores | Falta: precisa das máquinas |
 | 6 | Licenças de modelos e dependências revisadas e listadas | Cumprido |
-| 7 | Decisão sobre a licença do app | Em aberto: decisão do mantenedor |
+| 7 | Decisão sobre a licença do app | Fechado durante o teste com convidados; a decidir antes de abrir |
 
 ## 1. Sync na VPS há 30 dias sem perda de dados
 
@@ -104,7 +104,9 @@ Os modelos são Apache-2.0 (Gemma 4 e Qwen3) e MIT (multilingual-e5-small, Whisp
 
 ## 7. Decisão sobre a licença do app
 
-**Em aberto.** Hoje o app é proprietário ([`LICENSE`](../LICENSE)) e o motor
+**Em aberto para a abertura ao público.** Em 25/12/2026 o mantenedor decidiu que o app segue
+fechado enquanto um grupo pequeno de convidados testa. Quem recebe o instalador precisa
+receber junto, por escrito, a permissão para usá-lo. Hoje o app é proprietário ([`LICENSE`](../LICENSE)) e o motor
 (`engine/`) é GPL-3.0-only, num processo separado. A decisão é do mantenedor;
 nada neste documento muda a licença.
 

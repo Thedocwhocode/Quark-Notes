@@ -465,7 +465,8 @@ fica em [`PORTAO-DE-ABERTURA.md`](PORTAO-DE-ABERTURA.md).
       CPU, PC com GPU de 8 GB, Mac com Apple Silicon).
 - [x] Modelos e dependências com licenças revisadas e listadas
       ([`LICENCAS.md`](LICENCAS.md), conferido pelo portão).
-- [ ] Decisão sobre a licença do app (hoje proprietária; o motor `engine/` já é GPL-3.0).
+- [ ] Decisão sobre a licença do app (proprietária, e assim fica durante o teste com
+      convidados, decidido em 25/12/2026; o motor `engine/` já é GPL-3.0).
 
 ## Fase 9 · Aba Científico
 

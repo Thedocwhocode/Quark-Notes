@@ -192,7 +192,7 @@ Each new library was approved before going in: `hayagriva` on December 11, PDF.j
 
 ## What is still open
 
-- **The app's license.** Today it is proprietary and only the engine is GPL-3.0. Opening the project requires that decision.
+- **The app's license.** Today it is proprietary and only the engine is GPL-3.0. On December 25, 2026 it was decided that it stays closed while a small group of guests tests it; the choice comes back to the table after that.
 - **The first publication**, the paid certificates from Microsoft and Apple, and the server on the VPS.
 - **The language model on Windows** and the lock on the PDF reader on Windows and macOS.
 - **The rest of phase 11**: folder views, tags, a template gallery and outside agents.

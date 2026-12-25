@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/logo.webp" width="260" alt="Quark Notes logo: an open book under a black hole, surrounded by the symbols of medicine, artificial intelligence, science, physics, mathematics and neural networks">
+
 # Quark Notes
 
 **[Português](README.md) · English · [Español](README.es.md) · [简体中文](README.zh-CN.md)**
@@ -359,20 +361,22 @@ sources and where the others are ahead: **[full comparison](docs/COMPARACAO.en.m
 
 ![Maturity plan phases](docs/diagrams/plano-maturidade.png)
 
-The [maturity plan](docs/PLANO-DE-MATURIDADE.md) (in Portuguese) has 21 phases, from 0 to
-20, each delivering something that works on its own. Most of it is already in the app.
-What is missing:
+The [maturity plan](docs/PLANO-DE-MATURIDADE.md) (in Portuguese) split the work into phases,
+each delivering something that works on its own. What is already in the app:
 
-| Status | What |
+| Area | What you can already do |
 |---|---|
-| **Paused** since December 24, 2026 | The sync server on a VPS (phase 0), the opening gate (phase 8) and the link shortener (phase 13). For now the app runs only on each person's computer. |
-| **Halfway** | Phase 11: the five note types are ready; folder views, tags, a template gallery, a reading mode, AI to improve, shorten or continue a text, and the panel to connect outside agents (MCP, CLI and the AI of your choice with your own key) are missing. |
-| **Still to lock down** | The PDF reader on Windows and macOS, the way it already is on Linux (phase 14). |
-| **Still to bring to Windows** | The local language model. |
-| **Waiting for a paid cloud** | Publishing notes by link (phase 19). Exporting the site already works. |
+| **Write** | Documents with a preview, whiteboard, table, mind map, dashboard and code; comments, suggestions and links between notes. |
+| **Research** | From PRISMA screening and the extraction matrix to the ABNT thesis, in PDF and Word. |
+| **Organize the day** | Tasks, schedule, pomodoro and QR code. |
+| **Use AI on the device** | Questions with citations, summaries, translation, dictation and meetings (the local language model does not run on Windows yet). |
+| **Protect and share** | An encrypted vault and sharing by note, with roles. Sharing needs a sync server, which today each person runs on their own. |
+| **Take it out** | A folder of notes becomes a site, with no server. |
 
-The list with comments is in **[Next steps](docs/PROXIMOS-PASSOS.en.md)**, and what changes
-in each version is in the **[CHANGELOG](CHANGELOG.en.md)**.
+**Now it is the testers' turn.** The app stays closed and goes first to a small group of
+guests; what they tell us decides what comes next. The ideas set aside are in
+**[Next steps](docs/PROXIMOS-PASSOS.en.md)**, and what changes in each version is in the
+**[CHANGELOG](CHANGELOG.en.md)**.
 
 ## Start in four commands
 

@@ -5,7 +5,7 @@ Back to the [README](../README.en.md)
 
 The full path is in the [maturity plan](PLANO-DE-MATURIDADE.md) (in Portuguese), in
 twenty-one phases (0 to 20) that each deliver something that works on its own. This page sums
-up what is already built and what is missing. How we got here is in the
+up what is already built and what was left for later. How we got here is in the
 [history](HISTORIA.en.md).
 
 ![Maturity plan phases](diagrams/plano-maturidade.png)
@@ -35,7 +35,10 @@ Ctrl+Z and syncs encrypted like any other edit.
 | Dictation from anywhere, and meetings recorded, transcribed and summarized | v0.10.12 onward |
 | Installers and signed updates | v0.11.0 (none published yet) |
 
-### What is missing
+### Set aside until after the test
+
+The app goes first to a small group of guests. Nothing on this list is under way: what they
+tell us decides what comes in and in which order.
 
 **For outside agents and models (phase 11)**
 
