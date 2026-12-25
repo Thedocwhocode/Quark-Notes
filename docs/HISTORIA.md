@@ -166,7 +166,7 @@ FSRS e Typst em 13/12.
 
 ## 11. O app na mão de quem usa
 
-*22 a 25/12/2026 · v0.10.32 a v0.11.3*
+*22 a 25/12/2026 · v0.10.32 a v0.11.4*
 
 - **Usar de verdade.** Ao abrir o app instalado, o Mermaid falhou, embora passasse nos testes (v0.10.32). Um teste de ponta a ponta trouxe depois uma lista de correções (v0.10.34).
 - **Sem VPS, por ora.** Em 24/12 a pessoa decidiu que o app roda só no computador de cada pessoa. O servidor segue no repositório, para quem quiser rodar o seu.
@@ -175,6 +175,7 @@ FSRS e Typst em 13/12.
 - **O retorno do uso (v0.11.1).** A triagem não mostrava o resumo na etapa "Título e resumo", a data só valia num formato e o cartão de revisão entregava a resposta junto com a pergunta. Os três foram corrigidos.
 - **A chave pública entrou no app (v0.11.2).** Em 25/12/2026, nenhuma versão tinha sido publicada para baixar.
 - **Tudo na mesma régua (v0.11.3).** A pessoa notou caixas, campos e botões fora de linha. Cada tela tinha as próprias margens. As medidas passaram para um lugar só, e um teste avisa quando uma tela usa um estilo que não existe.
+- **Os primeiros minutos (v0.11.4).** O app foi instalado do zero e usado como por quem o abre pela primeira vez. Foi assim, e não nos testes automáticos, que apareceu o pior defeito: a busca escrevia dentro da nota aberta. Cada parte funcionava sozinha; o erro morava no caminho entre duas telas.
 
 ## O que os erros ensinaram
 

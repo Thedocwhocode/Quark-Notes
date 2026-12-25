@@ -12,6 +12,7 @@ import { Alert, Button, Dialog, Progress, Snackbar } from "../ui";
 import { useApi } from "../lib/context";
 import * as i18n from "../i18n";
 import { errorText } from "../lib/api";
+import { isApple, keysLabel } from "../lib/shortcutKeys";
 import { buildCatalog, type CatalogEntry } from "../lib/catalog";
 import { useStamp } from "../lib/stamp";
 import type {
@@ -746,6 +747,44 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
     }
   };
 
+  /** A new text note from anywhere: in the place on screen when it lists
+   * notes, else (a search, the tasks, the trash) opened from all of them.
+   * Moving elsewhere while it is made wins: a notice says where the note is. */
+  const newNote = async () => {
+    if (place.kind === "all" || place.kind === "root" || place.kind === "folder") return create("doc");
+    const still = stamp();
+    try {
+      const n = await api.createNote(null, "doc");
+      showMade(n.id, null, (opened) => (opened ? null : t("tools:made_listed")), still);
+    } catch (e) {
+      fail(e);
+    }
+  };
+  const newNoteRef = useRef(newNote);
+  newNoteRef.current = newNote;
+  // Ctrl+N (Command+N on a Mac). Taken on the way down, before a field or a
+  // board can stop it, and also from the webview, which would open a window.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const main = isApple() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+      if (!main || e.altKey || e.shiftKey || e.key.toLowerCase() !== "n") return;
+      e.preventDefault();
+      // An open dialog or the PDF reader keeps the screen, and the key too:
+      // the dictation shortcut may be this very one.
+      const covered = document.querySelector("[aria-modal=true]") ?? [...document.querySelectorAll<HTMLElement & { open: boolean }>("md-dialog")].find((d) => d.open);
+      if (covered) return;
+      e.stopPropagation();
+      // A key held down makes one note.
+      if (e.repeat) return;
+      // What was being typed is kept as leaving its field does, and the new
+      // note takes the cursor.
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      void newNoteRef.current();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+
   const lock = async () => {
     try {
       await api.vaultLock();
@@ -1042,7 +1081,7 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
   // wins, and the notice then says where the new note is, not that it is
   // open; a list that could not be read opens nothing either. `still` is a
   // stamp taken when the work began (by default, now).
-  function showMade(id: string, folder: string | null, notice: (opened: boolean) => string, still = stamp()) {
+  function showMade(id: string, folder: string | null, notice: (opened: boolean) => string | null, still = stamp()) {
     if (!still()) {
       // This call may come from a render that is gone (the work began
       // before the person moved), so the list read is the current place's.
@@ -1272,8 +1311,13 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
             <p className="qn-text" style={{ fontSize: 14 }}>
               {place.kind === "trash"
                 ? t("workspace:trash_restore_hint")
-                : t("workspace:empty_hint")}
+                : t("workspace:empty_hint", { keys: keysLabel("CommandOrControl+KeyN") })}
             </p>
+            {place.kind !== "trash" && (
+              <Button variant="filled" icon="add" style={{ marginTop: 16 }} onClick={() => void newNote()}>
+                {t("notes:new_note")}
+              </Button>
+            )}
           </div>
         )}
       </div>

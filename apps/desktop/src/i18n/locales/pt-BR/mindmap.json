@@ -17,7 +17,7 @@
   "copied": "Tópicos copiados. Cole numa nota ou em outro aplicativo.",
   "to_note": "Criar nota de texto com os tópicos",
   "refused": "Uma mudança não foi salva. Feche este aviso para reler o mapa como está guardado; copiar os tópicos e criar a nota ficam parados até lá.",
-  "hint": "Tab: filha · Enter: irmã (filha na ideia central) · F2: editar · Delete: excluir · Espaço: recolher · Alt+↑↓: mover · Esc: sair do mapa",
+  "hint": "Digite e siga: Enter abre a próxima ideia, Tab abre uma filha · F2: editar · Delete: excluir · Espaço: recolher · Alt+↑↓: mover · Esc: sair do mapa",
   "hint_read": "Setas: andar pelas ideias · Espaço: recolher ou abrir um ramo",
   "full": "O mapa já tem {{max}} ideias, o máximo.",
   "too_deep": "Um ramo pode ter até {{max}} níveis.",

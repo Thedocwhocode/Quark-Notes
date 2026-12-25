@@ -20,7 +20,7 @@
   "trash_no_edit": "回收站中的笔记无法编辑",
   "no_note_open": "没有打开的笔记",
   "trash_restore_hint": "恢复笔记后即可再次编辑。",
-  "empty_hint": "选择一篇笔记或新建一篇。你的笔记在这台电脑上加密保存。",
+  "empty_hint": "从列表中选择一篇笔记，或新建一篇（{{keys}}）。你的笔记在这台电脑上加密保存。",
   "new_folder": "新建文件夹",
   "create": "创建",
   "rename_folder": "重命名文件夹",

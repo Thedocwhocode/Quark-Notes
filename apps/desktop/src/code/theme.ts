@@ -36,6 +36,7 @@ const look = EditorView.theme({
   ".cm-activeLineGutter": { backgroundColor: "transparent", color: "var(--qn-ink)" },
   ".cm-activeLine": { backgroundColor: "var(--qn-selection)" },
   ".cm-cursor": { borderLeftColor: "var(--qn-accent)", borderLeftWidth: "2px" },
+  ".cm-placeholder": { color: "var(--md-sys-color-on-surface-variant)" },
   ".cm-selectionBackground, &.cm-focused .cm-selectionBackground, ::selection": {
     backgroundColor: "var(--qn-selection) !important",
   },

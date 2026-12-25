@@ -144,4 +144,15 @@ describe("new versions", () => {
     expect(document.querySelector("md-switch")).toBeNull();
     expect(screen.queryByText("Procurar agora")).toBeNull();
   });
+
+  for (const [code, words] of [
+    ["update_none_published", /Ainda não há uma versão publicada/],
+    ["update_none_found", /Talvez ainda não haja uma publicada, ou o site esteja com um problema/],
+  ] as const) it(`says there is no published version as news, without blaming the connection (${code})`, async () => {
+    show({ updateLook: vi.fn().mockResolvedValueOnce(none).mockRejectedValue({ code }) }, true);
+    fireEvent.click(await button("Procurar agora"));
+    const said = await screen.findByText(words);
+    expect(said.textContent).not.toMatch(/Confira a conexão/);
+    expect(said.closest(".qn-alert")!.className).toContain("info");
+  });
 });

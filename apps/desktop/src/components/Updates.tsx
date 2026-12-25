@@ -136,7 +136,7 @@ export function UpdatePanel({ updates }: { updates: Updates }) {
   const { view, setView } = updates;
   const [looking, setLooking] = useState(false);
   const [newest, setNewest] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ text: string; severity: "error" | "info" } | null>(null);
   if (!view) return null;
   /** Runs one call to Rust and shows how things stand after it, or why it failed. */
   const run = (call: Promise<UpdateView>, after: (v: UpdateView) => void = () => undefined) => {
@@ -149,7 +149,8 @@ export function UpdatePanel({ updates }: { updates: Updates }) {
           setView(v);
           after(v);
         },
-        (e) => setError(errorText(e)),
+        // The site had nothing to give: news, not a failure of this computer.
+        (e) => setError({ text: errorText(e), severity: /^update_none_/.test((e as { code?: string } | null)?.code ?? "") ? "info" : "error" }),
       )
       .finally(() => setLooking(false));
   };
@@ -180,7 +181,7 @@ export function UpdatePanel({ updates }: { updates: Updates }) {
             </div>
           )}
           {newest && <Alert severity="success">{t("updates:newest")}</Alert>}
-          {error && <Alert severity="error">{error}</Alert>}
+          {error && <Alert severity={error.severity}>{error.text}</Alert>}
           <UpdateSteps updates={updates} />
         </>
       )}

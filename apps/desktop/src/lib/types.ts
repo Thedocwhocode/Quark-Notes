@@ -561,6 +561,8 @@ export type MindmapOp =
   | { op: "addNode"; id: string; parent: string; after?: string; text?: string }
   | { op: "moveNode"; id: string; parent: string; after?: string }
   | { op: "removeNode"; id: string }
+  // Only while it has no name and no branches: the vault checks it again.
+  | { op: "removeBlank"; id: string }
   | { op: "setFold"; id: string; fold: boolean };
 
 /** What a dashboard block shows (crates/qn-core/src/dashboard.rs). */

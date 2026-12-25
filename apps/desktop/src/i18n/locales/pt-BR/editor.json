@@ -25,5 +25,22 @@
   "link_copy": "Copiar endereço",
   "link_copied": "Copiado",
   "link_failed": "Não consegui criar a nota do link ({{error}}).",
-  "cite_sensitive": "Está numa nota sensível: abra a gaveta para citar"
+  "cite_sensitive": "Está numa nota sensível: abra a gaveta para citar",
+  "find": "Buscar na nota",
+  "find_replace_with": "Trocar por",
+  "find_next": "Próxima",
+  "find_previous": "Anterior",
+  "find_all": "Todas",
+  "find_case": "Diferenciar maiúsculas",
+  "find_regexp": "Expressão regular",
+  "find_word": "Palavra inteira",
+  "find_replace": "Trocar",
+  "find_replace_all": "Trocar todas",
+  "find_close": "Fechar a busca",
+  "find_current": "resultado atual",
+  "find_on_line": "na linha",
+  "find_replaced_line": "trocado na linha $",
+  "find_replaced_all": "$ trocas feitas",
+  "goto_line": "Ir para a linha",
+  "goto_go": "Ir"
 }

@@ -117,6 +117,10 @@ export function applyOp(v: MindmapView, op: MindmapOp): MindmapView {
       t.kids.set(op.parent, placed(t.kids.get(op.parent) ?? [], op.id, op.after));
       t.byId.set(op.id, { ...node, parent: op.parent });
       break;
+    case "removeBlank":
+      // As the vault does: only a node with no name and no branches.
+      if (!node || node.parent === null || node.text.trim() || (t.kids.get(op.id) ?? []).length > 0) break;
+      return applyOp(v, { op: "removeNode", id: op.id });
     case "removeNode":
       for (const id of below(t, op.id)) t.byId.delete(id);
       if (node?.parent) t.kids.set(node.parent, (t.kids.get(node.parent) ?? []).filter((c) => c !== op.id));

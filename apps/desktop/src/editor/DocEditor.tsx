@@ -24,6 +24,7 @@ import {
 import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { indentUnit } from "@codemirror/language";
 import { quarkdown, editorTheme } from "./quarkdown";
+import { closeStaleFind, findLook, findWords } from "./find";
 import { changesToEdits, type EditQueue } from "./edits";
 import { fromStore, lockable, phrases, textQueue, useRemoteText, useTextRecovery, type NoteTextQueue } from "./syncedText";
 import {
@@ -56,6 +57,7 @@ import type { CatalogEntry } from "../lib/catalog";
 import type { Diagnostic, Folder, NoteSummary, Rendered } from "../lib/types";
 import { useApi } from "../lib/context";
 import { noteSaves } from "../lib/noteSaves";
+import { isTyping } from "../lib/typing";
 import { ReloadNotice } from "../components/ReloadNotice";
 import { errorText } from "../lib/api";
 import { citeIdSource, citeRange, type CiteAsk } from "./citeById";
@@ -124,7 +126,7 @@ export interface DocEditorProps {
 }
 
 /** The editor's own phrases, swapped in place when the language changes. */
-const editorPhrases = (t: I18n["t"]) => phrases(t("editor:text_label"), t("editor:placeholder"));
+const editorPhrases = (t: I18n["t"]) => [phrases(t("editor:text_label"), t("editor:placeholder")), findWords(t)];
 
 /** A note's editor: CodeMirror with the function bar, the engine's preview beside it and
  * the note's buttons. Each keystroke goes to Rust as an edit; another device's change
@@ -349,6 +351,7 @@ export function DocEditor({
             ]),
             quarkdown(),
             editorTheme,
+            findLook,
             EditorView.updateListener.of((u) => {
               if (u.docChanged) {
                 const text = u.state.doc.toString();
@@ -391,7 +394,9 @@ export function DocEditor({
         scheduleRender(content.body);
         setTitle(content.note.title);
         setLoaded(true);
-        view.focus();
+        // A note also opens beside a search being typed, whose next letters
+        // would land in the text if the cursor were taken from it.
+        if (!isTyping()) view.focus();
       },
       (e) => !cancelled && setError(errorText(e)),
     );
@@ -464,6 +469,7 @@ export function DocEditor({
   }, [locked, loaded]);
 
   useEffect(() => {
+    closeStaleFind(viewRef.current);
     viewRef.current?.dispatch({
       // The links' words for a missing or untitled note change with the language too.
       effects: [phrases.current.reconfigure(editorPhrases(t)), redrawLinks.of(null)],

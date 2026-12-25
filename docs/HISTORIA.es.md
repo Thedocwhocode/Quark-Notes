@@ -167,7 +167,7 @@ y Typst el 13/12.
 
 ## 11. La app en manos de quien la usa
 
-*22 a 25/12/2026 · v0.10.32 a v0.11.3*
+*22 a 25/12/2026 · v0.10.32 a v0.11.4*
 
 - **Usarla de verdad.** Al abrir la app instalada, Mermaid falló, aunque pasaba en las pruebas (v0.10.32). Una prueba de extremo a extremo trajo después una lista de correcciones (v0.10.34).
 - **Sin VPS, por ahora.** El 24/12 la persona decidió que la app corre solo en la computadora de cada persona. El servidor sigue en el repositorio, para quien quiera ejecutar el suyo.
@@ -176,6 +176,7 @@ y Typst el 13/12.
 - **Lo que devolvió el uso (v0.11.1).** El cribado no mostraba el resumen en la etapa "Título y resumen", la fecha valía solo en un formato y la tarjeta de repaso daba la respuesta junto con la pregunta. Los tres se corrigieron.
 - **La llave pública entró en la app (v0.11.2).** El 25/12/2026, ninguna versión se había publicado para descargar.
 - **Todo con la misma regla (v0.11.3).** La persona notó casillas, campos y botones fuera de línea. Cada pantalla tenía sus propios márgenes. Las medidas pasaron a un solo lugar, y una prueba avisa cuando una pantalla usa un estilo que no existe.
+- **Los primeros minutos (v0.11.4).** La app se instaló desde cero y se usó como quien la abre por primera vez. Así, y no en las pruebas automáticas, apareció el peor defecto: la búsqueda escribía dentro de la nota abierta. Cada parte funcionaba por separado; el error vivía en el camino entre dos pantallas.
 
 ## Qué enseñaron los errores
 

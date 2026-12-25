@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { screen as shadow } from "shadow-dom-testing-library";
 import { EditorView } from "@codemirror/view";
 import { undo } from "@codemirror/commands";
+import { closeSearchPanel, gotoLine, openSearchPanel } from "@codemirror/search";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
 import type { TextEdit } from "../lib/types";
+import { setLocale } from "../i18n";
 import { DocEditor } from "./DocEditor";
 
 function cm(): EditorView {
@@ -339,5 +341,44 @@ describe("DocEditor", () => {
     fireEvent.click(await shadow.findByShadowRole("button", { name: "Reler a nota" }));
     await waitFor(() => expect(cm().state.doc.toString()).toBe("um 2"));
     await waitFor(() => expect(shadow.queryByShadowRole("button", { name: "Reler a nota" })).toBeNull());
+  });
+
+  it("takes the cursor when it opens, but not from a field being typed in", async () => {
+    setup("um");
+    await waitFor(() => expect(cm().hasFocus).toBe(true));
+    cleanup();
+    const search = document.body.appendChild(document.createElement("input"));
+    search.focus();
+    setup("um");
+    await waitFor(() => expect(cm().state.doc.toString()).toBe("um"));
+    expect(document.activeElement).toBe(search);
+    search.remove();
+  });
+
+  it("shows the find panel in the app's language", async () => {
+    setup("um dois");
+    await waitFor(() => expect(cm().state.doc.toString()).toBe("um dois"));
+    // The effects that follow the first read are done before the panel opens.
+    await act(async () => undefined);
+    act(() => void openSearchPanel(cm()));
+    const panel = cm().dom.querySelector(".cm-search")!;
+    expect(panel.querySelector<HTMLInputElement>("[name=search]")!.placeholder).toBe("Buscar na nota");
+    expect(panel.querySelector<HTMLInputElement>("[name=replace]")!.placeholder).toBe("Trocar por");
+    expect([...panel.querySelectorAll("button, label")].map((e) => e.getAttribute("aria-label") ?? e.textContent)).toEqual([
+      "Próxima", "Anterior", "Todas", "Diferenciar maiúsculas", "Expressão regular", "Palavra inteira", "Trocar", "Trocar todas", "Fechar a busca",
+    ]);
+    // The panel writes its words once: in another language it opens anew.
+    act(() => setLocale("en"));
+    await waitFor(() => expect(cm().dom.querySelector(".cm-search")).toBeNull());
+    act(() => void openSearchPanel(cm()));
+    expect(cm().dom.querySelector<HTMLInputElement>(".cm-search [name=search]")!.placeholder).toBe("Find in the note");
+    // The "Go to line" box needs no help: the new words close it.
+    act(() => void closeSearchPanel(cm()));
+    act(() => void gotoLine(cm()));
+    expect(cm().dom.querySelector(".cm-goto-line label")!.textContent).toContain("Go to line");
+    act(() => setLocale("pt-BR"));
+    await waitFor(() => expect(cm().dom.querySelector(".cm-goto-line")).toBeNull());
+    act(() => void gotoLine(cm()));
+    expect(cm().dom.querySelector(".cm-goto-line label")!.textContent).toContain("Ir para a linha");
   });
 });

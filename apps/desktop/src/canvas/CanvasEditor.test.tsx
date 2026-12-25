@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { act, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen, within } from "shadow-dom-testing-library";
 import { findDialog } from "../test/dialog";
 import { ApiContext } from "../lib/context";
@@ -323,6 +323,20 @@ describe("CanvasEditor", () => {
   it("loads stored elements, skipping unreadable ones", async () => {
     await setup();
     expect(calls[0]).toBe('load [{"id":"a","type":"ellipse"}]');
+  });
+
+  it("takes the cursor when it opens, but not from a search being typed", async () => {
+    const first = await setup();
+    await waitFor(() => expect(document.activeElement).toBe(first.board));
+    cleanup();
+    calls.length = 0;
+    const search = document.body.appendChild(document.createElement("input"));
+    search.focus();
+    await setup();
+    await waitFor(() => expect(calls.some((c) => c.startsWith("load"))).toBe(true));
+    await act(async () => undefined);
+    expect(document.activeElement).toBe(search);
+    search.remove();
   });
 
   it("switches tools from the toolbar and shows the style panel for shapes", async () => {

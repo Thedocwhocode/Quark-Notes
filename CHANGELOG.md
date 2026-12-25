@@ -9,6 +9,38 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.11.4] - 2026-12-25
+
+### Em linguagem simples
+
+Um teste de quem abre o app pela primeira vez encontrou estes pontos.
+
+#### Corrigido
+
+- **A busca não escreve mais dentro da nota.** Com uma nota aberta, quem ia para "Hoje" (ou Tarefas, Pomodoro, Revisão, Grafo, QR code) e buscava uma palavra via só a primeira letra ficar na busca: o resto caía dentro da nota, e um Ctrl+A para limpar podia apagar o texto. É como uma ligação transferida no meio da frase: você continua falando, mas com outra pessoa. Agora a nota só pega o cursor quando ninguém está digitando. O mesmo cuidado vale para o quadro e para a caixa de senha das notas sensíveis.
+- **O parágrafo depois de uma lista fica fora da lista.** Sair da lista com Enter e continuar escrevendo deixava a frase grudada no último item, na visualização e no PDF. Agora sobra uma linha em branco entre os dois. Notas escritas antes não mudam: nelas, ponha uma linha em branco depois da lista.
+- **O mapa mental acompanha quem digita.** Ao dar nome a uma ideia nova, Enter guarda e já abre a próxima; Tab abre uma filha. Numa ideia que já tinha nome, as duas teclas só guardam a mudança. Antes o que se digitava depois do Enter se perdia. Uma ideia nova deixada sem nome some sozinha, e letras digitadas sobre uma ideia escolhida entram no nome dela.
+- **Buscar dentro da nota fala a sua língua.** O painel do Ctrl+F vinha em inglês e com a aparência crua do navegador.
+- **"Procurar agora" não culpa mais a sua internet.** Quando o site responde sem nenhuma versão para baixar, o app diz isso, e que a sua conexão está funcionando.
+- **O que estava apagado demais agora se lê.** A caixinha de tarefa na visualização, a dica da ideia central, os nomes e dicas de campos vazios e a hora na lista de notas passaram a ter contraste suficiente.
+
+#### Adicionado
+
+- **Botão "Nova nota" na tela vazia, e Ctrl+N em qualquer tela** (⌘N no Mac). Com uma caixa de diálogo ou o leitor de PDF aberto, feche antes. A tela dizia "crie uma nova", mas não mostrava onde.
+
+### Adicionado
+
+- `src/screens/Workspace.tsx` (`newNote`): o botão e o atalho. Testes: `is one button away on the empty screen, which names the key too`, `comes with Ctrl+N from a screen without notes, once for a key held down`, `stays listed when the person moved on while it was made` e `waits while a dialog covers the screen, which gets the key`.
+
+### Corrigido
+
+- `src/lib/typing.ts` (`isTyping`), usado por `DocEditor.tsx`, `CanvasEditor.tsx` e `SensitiveLock.tsx` antes de pegar o cursor. Testes: `keeps the cursor when the open note comes back beside it`, `takes the cursor when it opens, but not from a field being typed in` (nota) e `takes the cursor when it opens, but not from a search being typed` (quadro e caixa de senha).
+- `src/editor/quarkdown.ts` (`leaveList`): o Enter num item vazio deixa uma linha em branco. Teste: `leaves a blank line between the list and what is typed next`.
+- `src/mindmap/MindmapEditor.tsx` (`commit`, `dropFresh`, `onKey`) e `crates/qn-core/src/mindmap.rs` (`RemoveBlank`): o cofre só tira a ideia nova que continua sem nome, porque outro aparelho pode tê-la nomeado nesse meio-tempo. Testes: `a_dropped_draft_takes_only_a_node_still_without_a_name`, `keeps the name another device gave to an idea still open here`, `goes on from one idea to the next while they are typed, losing none` e `puts letters typed on a chosen idea in its name, and leaves shortcuts alone`.
+- `src/editor/find.ts` (`findWords`, `findLook`): palavras e aparência do painel de busca, também na nota de código. Teste: `shows the find panel in the app's language`.
+- `src-tauri/src/updates.rs` (`problem`): códigos novos `update_none_found` e `update_none_published`, mostrados como aviso e não como erro (`Updates.tsx`). Testes: `a_page_with_no_version_yet_does_not_blame_the_connection` e `says there is no published version as news, without blaming the connection`.
+- `src/ui/ui.css`, `src/styles.css`, `src/preview/docStyles.ts`, `src/code/theme.ts` e `src/components/NoteList.tsx`: as cores. Testes: `writes the hints of empty fields in a color that reads well`, `writes the hints of the text and code editors in the same color as the others` e `writes the time in the color of the words beside it, never fainter`.
+
 ## [v0.11.3] - 2026-12-25
 
 ### Em linguagem simples

@@ -20,7 +20,7 @@
   "trash_no_edit": "Notes in the trash can't be edited",
   "no_note_open": "No note open",
   "trash_restore_hint": "Restore the note to edit it again.",
-  "empty_hint": "Pick a note or create a new one. Your notes stay encrypted on this computer.",
+  "empty_hint": "Pick a note from the list or create a new one ({{keys}}). Your notes stay encrypted on this computer.",
   "new_folder": "New folder",
   "create": "Create",
   "rename_folder": "Rename folder",

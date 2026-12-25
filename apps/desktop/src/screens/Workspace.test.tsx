@@ -1568,3 +1568,87 @@ describe("a sensitive note in the workspace", () => {
     expect(screen.queryByShadowRole("button", { name: "Inserir na nota" })).toBeNull();
   });
 });
+
+describe("a new note", () => {
+  /** A vault whose new notes are "Nova"; the note open is "Pauta". */
+  function creating() {
+    const fresh: NoteSummary = { ...note, id: "new1", title: "Nova" };
+    let there = false;
+    const createNote = vi.fn((_folder: string | null, _kind: string) => {
+      there = true;
+      return Promise.resolve(fresh);
+    });
+    const readNote = vi.fn((id: string) => Promise.resolve({ note: id === "new1" ? fresh : note, body: "Texto", version: "v0" }));
+    const api = fakeApi({ ...unlocked, notes: () => Promise.resolve(there ? [fresh, note] : [note]), createNote, readNote });
+    return { api, createNote, readNote };
+  }
+  const ctrlN = (more: KeyboardEventInit = {}) => fireEvent.keyDown(document.activeElement ?? document.body, { key: "n", ctrlKey: true, ...more });
+
+  it("is one button away on the empty screen, which names the key too", async () => {
+    const { api, createNote, readNote } = creating();
+    render(<App api={api} />);
+    expect(await screen.findByShadowText(/crie uma nova \(Ctrl\+N\)/)).toBeTruthy();
+    const button = [...document.querySelectorAll("md-filled-button")].find((b) => b.textContent?.includes("Nova nota"))!;
+    fireEvent.click(button);
+    await waitFor(() => expect(createNote).toHaveBeenCalledWith(null, "doc"));
+    await waitFor(() => expect(readNote).toHaveBeenCalledWith("new1"));
+  });
+
+  it("comes with Ctrl+N from a screen without notes, once for a key held down", async () => {
+    const { api, createNote, readNote } = creating();
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("QR code"));
+    // The keydown is taken from the webview, which would open a window.
+    expect(ctrlN()).toBe(false);
+    ctrlN({ repeat: true });
+    ctrlN({ shiftKey: true });
+    await waitFor(() => expect(readNote).toHaveBeenCalledWith("new1"));
+    expect(createNote.mock.calls).toEqual([[null, "doc"]]);
+  });
+
+  it("stays listed when the person moved on while it was made", async () => {
+    const { api, createNote, readNote } = creating();
+    const make = createNote.getMockImplementation()!;
+    let done = () => {};
+    createNote.mockImplementation((f, k) => new Promise((r) => (done = () => void make(f, k).then(r))));
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("QR code"));
+    ctrlN();
+    await waitFor(() => expect(createNote).toHaveBeenCalled());
+    fireEvent.click(screen.getByShadowText("Tarefas"));
+    await act(async () => done());
+    expect(await screen.findByShadowText("Nota nova criada: ela está na lista de notas.")).toBeTruthy();
+    expect(readNote).not.toHaveBeenCalledWith("new1");
+  });
+
+  it("waits while a dialog covers the screen, which gets the key", async () => {
+    const { api, createNote } = creating();
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Nova pasta" }));
+    const dialog = (await findDialog()).closest("md-dialog") as (HTMLElement & { open: boolean }) | null;
+    expect(dialog?.open).toBe(true);
+    const heard = vi.fn();
+    dialog!.addEventListener("keydown", heard);
+    expect(fireEvent.keyDown(dialog!, { key: "n", ctrlKey: true })).toBe(false);
+    expect(heard).toHaveBeenCalledTimes(1);
+    await act(async () => undefined);
+    expect(createNote).not.toHaveBeenCalled();
+  });
+});
+
+describe("a search typed from a screen without notes", () => {
+  it("keeps the cursor when the open note comes back beside it", async () => {
+    const { api } = vault(() => Promise.resolve([]));
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("Pauta"));
+    await waitFor(() => expect(document.querySelector(".cm-content")?.textContent).toContain("Consulta"));
+    fireEvent.click(await screen.findByShadowText("QR code"));
+    await waitFor(() => expect(document.querySelector(".cm-content")).toBeNull());
+    const field = await findLabelled("input", "Buscar notas");
+    field.focus();
+    fireEvent.input(field, { target: { value: "l" } });
+    // The note opens again beside the results; the next letters are still the search's.
+    await waitFor(() => expect(document.querySelector(".cm-content")?.textContent).toContain("Consulta"));
+    expect(document.activeElement).toBe(field);
+  });
+});
