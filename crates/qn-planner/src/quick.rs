@@ -547,10 +547,7 @@ mod tests {
             ("Congresso dia 15 e 16 de março", Lang::Pt),
             ("Trip March 15 to April 2", Lang::En),
             ("Viagem dia 15 de março a 20 de abril", Lang::Pt),
-            (
-                "Viagem 15 de março de 2027 a 20 de abril de 2027",
-                Lang::Pt,
-            ),
+            ("Viagem 15 de março de 2027 a 20 de abril de 2027", Lang::Pt),
             // Um ano do passado conta uma história, não um prazo.
             ("Ler sobre a revolta de 15 de março de 1964", Lang::Pt),
             ("Ler sobre o dia 15 de março de 1964", Lang::Pt),

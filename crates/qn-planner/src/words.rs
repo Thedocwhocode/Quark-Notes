@@ -647,7 +647,18 @@ fn numeric_date(s: &str, today: Date, lang: Lang) -> Option<Option<Date>> {
 
 /// Os meses em inglês, a língua que põe o mês antes do dia ("March 15").
 const ENGLISH_MONTHS: &[&str] = &[
-    "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december",
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
 ];
 
 /// O mês de um nome por extenso em português, inglês ou espanhol, já
