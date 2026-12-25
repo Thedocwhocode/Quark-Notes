@@ -444,6 +444,51 @@ mod tests {
         }
     }
 
+    /// The code the window gets when the versions site answers `status` with
+    /// `body`. The site is a server on this machine and the updater is the
+    /// real one, inside an app without a window.
+    async fn told(status: u16, body: &'static str) -> &'static str {
+        let status = axum::http::StatusCode::from_u16(status).unwrap();
+        let door = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let page = format!("http://{}/latest.json", door.local_addr().unwrap());
+        let site = axum::Router::new().fallback(move || async move { (status, body) });
+        let site = tokio::spawn(async move { axum::serve(door, site).await });
+
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.config_mut().plugins.0.insert(
+            "updater".into(),
+            serde_json::json!({ "pubkey": "", "endpoints": [] }),
+        );
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_updater::Builder::new().build())
+            .build(context)
+            .unwrap();
+        let answer = app
+            .updater_builder()
+            .endpoints(vec![page.parse().unwrap()])
+            .unwrap()
+            .no_proxy()
+            .timeout(LOOK_TIMEOUT)
+            .build()
+            .unwrap()
+            .check()
+            .await;
+        site.abort();
+        problem(&answer.err().expect("no version comes from this site")).code
+    }
+
+    /// A site with no version yet (404) and one with a problem (500, 503)
+    /// come from the updater as the same error, so the words must tell both.
+    /// A list that came without this system says a different thing.
+    #[tokio::test]
+    async fn a_site_that_answers_with_an_error_does_not_blame_the_connection() {
+        for status in [404, 500, 503] {
+            assert_eq!(told(status, "").await, "update_none_found", "{status}");
+        }
+        let other = r#"{"version":"99.0.0","platforms":{"none":{"url":"https://example.com/a","signature":"a"}}}"#;
+        assert_eq!(told(200, other).await, "update_none_published");
+    }
+
     /// The settings that keep a false update out: the project's own page,
     /// over TLS, and the version inside the signature.
     #[test]
