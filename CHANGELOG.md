@@ -9,6 +9,27 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.10.34] - 2026-12-25
+
+### Em linguagem simples
+
+#### Corrigido
+
+- **A lista de notas não congela mais num cofre com muitos artigos.** O app desenhava de uma vez todas as notas e media a capa de cada artigo antes de deixar você mexer. Agora desenha as primeiras 60, traz as seguintes conforme você rola, e faz poucas capas por vez. É como o garçom que traz os pratos aos poucos, em vez de só abrir a porta da cozinha quando o banquete inteiro estiver pronto. Num cofre de teste com 2.000 artigos, abrir a lista congelava a janela por 15,8 segundos; agora a maior parada foi de 0,1 segundo ao abrir e de 0,18 segundo ao rolar.
+- **"15 de março" vira data.** Na entrada rápida, "Prova em 15 de março às 8" marcava hoje às 8h; agora marca 15 de março às 8h. Vale com o mês por extenso em português, inglês e espanhol, com ou sem o ano. Um dia que não existe ("31 de fevereiro") gera um aviso, e um intervalo ("de 15 a 20 de março") fica no título, sem data.
+- **"A quinta edição" não é mais quinta-feira.** "Ler a quinta edição do Harrison" ganhava data e perdia palavras do título; agora fica inteira. "Reunião na quinta" continua marcando a quinta-feira. Caixas de notas que já tinham virado tarefa com o título antigo não viram tarefas repetidas.
+- **"1.500" numa tabela é mil e quinhentos.** O número é lido como o seu idioma o escreve: em português, "1.500" virava 1,5 e "1.234,56" era recusado. Um valor que não cabe na coluna agora aparece escrito no aviso. **Confira tabelas antigas:** um "1.500" digitado antes desta versão ficou guardado como 1,5, e o app não tem como saber qual dos dois você queria.
+- **O Tab passa para a próxima célula.** Antes, ele levava ao botão de excluir a linha, e um Enter a apagava sem perguntar. Agora Tab segue para a célula seguinte, Shift+Tab volta, e excluir uma linha com conteúdo pede um segundo clique. Numa data, o Tab continua passando do dia para o mês e o ano.
+
+### Corrigido
+
+- `NoteList.tsx` (`useRowsDrawn`, `ROWS_PER_STEP`): a lista desenha 60 linhas e soma 60 quando a última chega perto da área visível (`IntersectionObserver`; sem ele, desenha todas). `List` ganha `total`, que vira `aria-setsize`, para o leitor de tela saber o tamanho real da lista.
+- `CoverThumb.tsx` (`inTurn`, `drawInTurn`): cada capa pede a altura da página várias vezes, e cada pedido refaz o layout. Na lista, as capas dividem um orçamento de 8 ms por quadro; na janela de modelos nada muda. Medido em 4 núcleos, 16 GB, sem GPU, com o Rust em modo debug, duas vezes por cofre. Maior parada ao abrir: 15,8 s antes e 0,09 e 0,10 s agora com 2.000 artigos; 6,4 a 6,8 s antes e 0,10 e 0,11 s agora com 500. Ao rolar até 420 notas, a pior foi de 0,18 s. Só com os lotes de 60, sem o orçamento, rolar ainda parava até 2,2 s.
+- `qn-planner` (`words.rs`: `named_month_date`, `opens_a_span`, `ORDINAL_NOUNS`; `quick.rs`: `raw_text`): mês por extenso, intervalos e ordinais. O aviso de data inexistente traz a data inteira. `Rules` guarda as regras das versões anteriores, e `legacy_titles`, no lugar de `legacy_title`, dá os títulos que elas gerariam; `Workspace::add_note_tasks` pula a caixa que a nota já tem com um deles.
+- `table/model.ts` (`parseNumber`, `cellDraft`): leitura e campo de edição no idioma do app. O que só tem uma leitura vale nos dois formatos ("3.5" e "1,234.56" em português). "0x10" não é mais aceito como 16.
+- `TableEditor.tsx` (`step`, `removeRow`): Tab e Shift+Tab entre células e a confirmação de excluir linha. i18n: `table:remove_row_confirm` e `table:bad_value` nos quatro idiomas.
+- Testes: em `quick.rs`, `a_day_and_a_month_by_name_are_a_date`, `a_month_name_that_is_not_a_date_stays_in_the_title`, `an_ordinal_before_a_noun_is_not_a_weekday` e `older_titles_of_a_line_are_still_known`; em `qn-core`, `boxes_made_before_months_and_ordinals_were_read_are_not_made_again`; dois em `model.test.ts`, quatro em `TableEditor.test.tsx`, quatro em `NoteList.test.tsx` e dois em `CoverThumb.test.tsx` (novo). Em `TableEditor.test.tsx`, dois casos antigos acompanham o texto novo do aviso e o segundo clique.
+
 ## [v0.10.33] - 2026-12-23
 
 ### Em linguagem simples

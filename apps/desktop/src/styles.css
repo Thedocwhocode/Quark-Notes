@@ -82,6 +82,8 @@ body { line-height: 1.5; }
 .qn-table th, .qn-table td { border: 1px solid var(--md-sys-color-outline-variant); padding: 0; min-width: 120px; max-width: 320px; height: 34px; vertical-align: middle; }
 .qn-table th { background: var(--md-sys-color-surface-container); position: sticky; top: 0; z-index: 1; }
 .qn-table .qn-table-tools { min-width: 0; border: none; background: transparent; }
+.qn-table td.qn-table-tools { white-space: nowrap; }
+.qn-table-confirm { margin-inline-start: 4px; font-size: 13px; color: var(--md-sys-color-error); }
 .qn-table-head, .qn-table-cell { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 34px; padding: 4px 8px; border: none; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .qn-table-head { font-weight: 650; }
 .qn-table-head:hover, .qn-table-cell:hover { background: var(--md-sys-color-surface-container-highest); }

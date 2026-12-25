@@ -14,7 +14,7 @@
 use crate::Lang;
 use crate::date::Date;
 use crate::model::{Priority, Task};
-use crate::words::{self, Token};
+use crate::words::{self, Rules, Token};
 
 /// Profundidade máxima de parênteses e negações, contra filtros
 /// patológicos que estourariam a pilha.
@@ -211,7 +211,7 @@ fn whole(t: &[Token<'_>], table: &[&[&str]]) -> bool {
 
 /// Uma data que ocupa todos os pedaços a partir de `i`.
 fn date_to_end(t: &[Token<'_>], i: usize, today: Date, lang: Lang) -> Option<Date> {
-    words::date_at(t, i, today, lang)
+    words::date_at(t, i, today, lang, Rules::Now)
         .filter(|m| i + m.len == t.len())
         .and_then(|m| m.date)
 }

@@ -11,6 +11,14 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.10.34: a list that does not freeze, dates with month names, and safer tables
+
+- **The notes list no longer freezes in a vault with many articles.** The app drew every note at once and measured each article's cover before letting you do anything. Now it draws the first 60, brings the next ones as you scroll, and makes a few covers at a time, like a waiter who brings dishes as they are ready instead of holding the door shut until the whole banquet is done. In a test vault of 2,000 articles, opening the list froze the window for 15.8 seconds; now the longest pause was 0.1 seconds on opening and 0.18 seconds on scrolling.
+- **"March 15" becomes a date.** In quick entry, a day with the month's name is now read in English, Portuguese and Spanish, with or without the year ("Exam on March 15 at 8", "15th of March"). A day that does not exist gives a notice, and a range ("March 15 to 20") stays in the title with no date.
+- **In Portuguese, "a quinta edição" (the fifth edition) is no longer a Thursday.** Portuguese weekdays are also ordinals, and the title lost words. Note boxes already turned into tasks under the old title do not become repeated tasks.
+- **Numbers in tables are read the way your language writes them.** In English "1,500" is one thousand five hundred; in Portuguese and Spanish, "1.500" is, and it used to become 1.5. A value that does not fit the column now shows in the notice. **Check older tables:** a number typed with a thousands mark before this version may have been stored as a decimal, and the app cannot tell which you meant.
+- **Tab goes to the next cell.** Before, it landed on the button that deletes the row, and Enter then deleted it without asking. Now Tab goes on, Shift+Tab goes back, and deleting a row with something in it asks for a second click. In a date, Tab still goes from the day to the month and the year.
+
 ### v0.10.33: faster search in a large vault
 
 - **Faster search in a large vault.** When a word appears in many notes, the app prepared the sample passage of all of them, though the list shows only the first 50; now it prepares only those that appear. Like photocopying only the shelf being lent, not the whole library. In a test vault of 10,000 notes holding the same word, the second search dropped from about 300 to about 190 milliseconds. What the list shows does not change.

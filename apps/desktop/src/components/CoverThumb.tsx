@@ -125,17 +125,66 @@ function clampText(page: HTMLElement, height: number, titles: HTMLElement[], ski
   if (page.scrollHeight >= height) for (const b of order) delete b.dataset.qnLines;
 }
 
+/** How long, in milliseconds, covers may hold the window in each frame.
+ * Drawing one asks for its height several times, and each time the page is
+ * laid out: a list that shows many at once would freeze until the last. */
+const FRAME_BUDGET = 8;
+/** Covers waiting for a frame with time left, in the order they asked. */
+const waiting = new Set<() => void>();
+let spent = 0;
+let asked = false;
+
+function timed(draw: () => void) {
+  const start = performance.now();
+  try {
+    draw();
+  } finally {
+    spent += performance.now() - start;
+  }
+}
+
+/** Gives the next frame a budget of its own, and the covers waiting a go. */
+function nextFrame() {
+  if (asked) return;
+  asked = true;
+  requestAnimationFrame(() => {
+    asked = false;
+    spent = 0;
+    try {
+      for (const draw of waiting) {
+        waiting.delete(draw);
+        timed(draw);
+        if (spent >= FRAME_BUDGET) break;
+      }
+    } finally {
+      if (waiting.size > 0) nextFrame();
+    }
+  });
+}
+
+/** Runs `draw` now when this frame still has time for it, and in one of the
+ * next frames otherwise. Returns what takes it off the queue. */
+function drawInTurn(draw: () => void): () => void {
+  if (waiting.size === 0 && spent < FRAME_BUDGET) timed(draw);
+  else waiting.add(draw);
+  nextFrame();
+  return () => void waiting.delete(draw);
+}
+
 export interface CoverThumbProps {
   cover: CoverRendered;
   /** Width on screen, in pixels; the height follows the page. */
   width: number;
   /** Shown to screen readers; the cover itself is decoration. */
   label?: string;
+  /** Where many covers show at once: each waits for a frame with time for it,
+   * and is a blank page until then. */
+  inTurn?: boolean;
 }
 
 /** A cover drawn by the engine at `width`: the page laid out at its own size and scaled
  * down in a shadow root, sanitized and with every outside address dropped. */
-export function CoverThumb({ cover, width, label }: CoverThumbProps) {
+export function CoverThumb({ cover, width, label, inTurn = false }: CoverThumbProps) {
   const host = useRef<HTMLDivElement>(null);
   const page = useRef<HTMLDivElement | null>(null);
   const engineStyle = useRef<HTMLStyleElement | null>(null);
@@ -155,13 +204,18 @@ export function CoverThumb({ cover, width, label }: CoverThumbProps) {
   }, []);
 
   useEffect(() => {
-    if (!page.current || !engineStyle.current) return;
-    engineStyle.current.textContent = safeEngineCss(cover.css);
-    page.current.innerHTML = coverHtml(cover.html);
-    // Laid out at its own size whatever the scale, so the fit holds at
-    // every width.
-    fitCover(page.current);
-  }, [cover.html, cover.css]);
+    const [sheet, style] = [page.current, engineStyle.current];
+    if (!sheet || !style) return;
+    const draw = () => {
+      style.textContent = safeEngineCss(cover.css);
+      sheet.innerHTML = coverHtml(cover.html);
+      // Laid out at its own size whatever the scale, so the fit holds at
+      // every width.
+      fitCover(sheet);
+    };
+    if (inTurn) return drawInTurn(draw);
+    draw();
+  }, [cover.html, cover.css, inTurn]);
 
   useEffect(() => {
     if (page.current) page.current.style.transform = `scale(${scale})`;

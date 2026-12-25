@@ -12,7 +12,7 @@ use crate::Lang;
 use crate::date::{Date, Time};
 use crate::model::Priority;
 use crate::repeat::{Every, Repeat};
-use crate::words::{self, Token};
+use crate::words::{self, Rules, Token};
 
 /// O que a entrada rápida entendeu de uma linha.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
@@ -97,15 +97,14 @@ fn marker(tok: &Token<'_>) -> Option<Found> {
 /// ambiguidades: "toda segunda" é repetição antes de ser data, "até
 /// sexta" é fim antes de ser data, "2h" é hora antes de ser duração.
 ///
-/// `markers_close` diz se projeto, etiqueta e prioridade depois de um dia
-/// da semana solto ainda o deixam no fim da linha (a regra desde a
-/// v0.10.32); sem isso, vale a regra anterior, que [`legacy_title`] usa.
+/// `rules` escolhe as regras de uma versão: as de agora, ou as de antes,
+/// que [`legacy_titles`] usa.
 fn found_at(
     t: &[Token<'_>],
     i: usize,
     today: Date,
     lang: Lang,
-    markers_close: bool,
+    rules: Rules,
 ) -> Option<(usize, Found)> {
     if let Some(f) = marker(&t[i]) {
         return Some((1, f));
@@ -113,23 +112,24 @@ fn found_at(
     if let Some(len) = words::after_done_at(t, i) {
         return Some((len, Found::AfterDone));
     }
-    if let Some((len, date)) = words::until_at(t, i, today, lang) {
+    if let Some((len, date)) = words::until_at(t, i, today, lang, rules) {
         return Some((len, Found::Until(date)));
     }
     if let Some((len, every)) = words::repeat_at(t, i) {
         return Some((len, Found::Repeat(every)));
     }
-    if let Some(m) = words::date_at(t, i, today, lang) {
+    if let Some(m) = words::date_at(t, i, today, lang, rules) {
         // Um dia da semana solto só conta no fim da linha, antes de uma
         // hora ou escrito com "-feira": "revisar segunda versão" não é data.
         // Projeto, etiqueta e prioridade depois dele saem do título, então
-        // "mandar o resumo sexta #Tese p2" ainda termina na sexta.
+        // "mandar o resumo sexta #Tese p2" ainda termina na sexta (desde a
+        // v0.10.32).
         let at_end = t[i + m.len..]
             .iter()
-            .all(|tok| tok.literal || (markers_close && marker(tok).is_some()));
+            .all(|tok| tok.literal || (rules > Rules::V31 && marker(tok).is_some()));
         if !m.bare || at_end || words::time_at(t, i + m.len).is_some() {
             // O texto do aviso é a própria data, não a palavra de ligação.
-            let raw = t[i + m.len - 1].raw.to_owned();
+            let raw = raw_text(&t[i + m.skip..i + m.len]);
             return Some((m.len, Found::Date(m.date, raw, m.day)));
         }
     }
@@ -137,6 +137,21 @@ fn found_at(
         return Some((len, Found::Time(time)));
     }
     words::estimate_at(t, i).map(|(len, min)| (len, Found::Estimate(min)))
+}
+
+/// O texto de pedaços seguidos como foi escrito: com um espaço onde havia
+/// espaço, junto onde não havia ("2月30日").
+fn raw_text(t: &[Token<'_>]) -> String {
+    let mut out = String::new();
+    let mut end = None;
+    for tok in t {
+        if end.is_some_and(|e| e < tok.span.0) {
+            out.push(' ');
+        }
+        out.push_str(tok.raw);
+        end = Some(tok.span.1);
+    }
+    out
 }
 
 /// Troca o dia 0 que a repetição de mês e de ano traz pelo dia pedido em
@@ -195,20 +210,21 @@ fn keep_first<T>(slot: &mut Option<T>, value: T) -> bool {
 /// Lê uma linha da entrada rápida. `today` é a data de quem escreve;
 /// `lang` decide a ordem de dia e mês em "03/04".
 pub fn parse(input: &str, today: Date, lang: Lang) -> QuickTask {
-    parse_with(input, today, lang, true)
+    parse_with(input, today, lang, Rules::Now)
 }
 
-/// O título que a linha teria até a v0.10.31, quando um dia da semana
-/// solto seguido de projeto, etiqueta ou prioridade ficava no título
-/// ("Mandar o resumo sexta"). Serve para reconhecer uma tarefa feita
-/// antes com esse título e não criá-la de novo.
-pub fn legacy_title(input: &str, today: Date, lang: Lang) -> String {
-    parse_with(input, today, lang, false).title
+/// Os títulos que a linha teria em versões anteriores: até a v0.10.31, um
+/// dia da semana solto seguido de projeto, etiqueta ou prioridade ficava
+/// no título ("Mandar o resumo sexta"); até a v0.10.33, "15 de março"
+/// também ficava, e "a quinta edição" perdia "a quinta". Servem para
+/// reconhecer uma tarefa feita antes com um desses títulos e não criá-la
+/// de novo.
+pub fn legacy_titles(input: &str, today: Date, lang: Lang) -> [String; 2] {
+    [Rules::V31, Rules::V33].map(|rules| parse_with(input, today, lang, rules).title)
 }
 
-/// [`parse`], com a regra do dia da semana solto escolhida por
-/// `markers_close` (veja [`found_at`]).
-fn parse_with(input: &str, today: Date, lang: Lang, markers_close: bool) -> QuickTask {
+/// [`parse`], com as regras de uma versão (veja [`found_at`]).
+fn parse_with(input: &str, today: Date, lang: Lang, rules: Rules) -> QuickTask {
     let toks = words::tokenize(input);
     let t = &toks.list;
     let mut out = QuickTask::default();
@@ -222,7 +238,7 @@ fn parse_with(input: &str, today: Date, lang: Lang, markers_close: bool) -> Quic
     let mut i = 0;
     while i < t.len() {
         let Some((len, found)) = (!t[i].literal)
-            .then(|| found_at(t, i, today, lang, markers_close))
+            .then(|| found_at(t, i, today, lang, rules))
             .flatten()
         else {
             i += 1;
@@ -465,12 +481,124 @@ mod tests {
         assert_eq!(q.title, "Mandar o resumo");
         assert_eq!(pt("Revisar segunda #Tese versão do texto").due, None);
         // The title the rule before gave, to know a task made back then.
-        let old = |s: &str| legacy_title(s, today(), Lang::Pt);
+        let old = |s: &str| legacy_titles(s, today(), Lang::Pt);
         assert_eq!(
-            old("Mandar o resumo sexta #Tese p2"),
+            old("Mandar o resumo sexta #Tese p2")[0],
             "Mandar o resumo sexta"
         );
-        assert_eq!(old("Ler o capítulo até sexta"), "Ler o capítulo");
+        assert_eq!(old("Ler o capítulo até sexta")[0], "Ler o capítulo");
+    }
+
+    #[test]
+    fn a_day_and_a_month_by_name_are_a_date() {
+        // O caso que motivou a regra: a prova virava hoje às 8h.
+        let q = pt("Prova em 15 de março às 8");
+        assert_eq!((q.due, q.at), (Some(d(2027, 3, 15)), hm(8, 0)));
+        assert_eq!(q.title, "Prova");
+        assert!(q.issues.is_empty(), "{:?}", q.issues);
+        let cases = [
+            ("Natal 25 de dezembro", Lang::Pt, d(2026, 12, 25)),
+            ("Feriado no dia 1º de maio", Lang::Pt, d(2027, 5, 1)),
+            ("Feriado 1o de maio", Lang::Pt, d(2027, 5, 1)),
+            ("Defesa em 3 de fevereiro de 2028", Lang::Pt, d(2028, 2, 3)),
+            ("Prova 15 março", Lang::Pt, d(2027, 3, 15)),
+            ("Entregar até 20 de janeiro", Lang::Pt, d(2027, 1, 20)),
+            ("Entrega el 5 de enero", Lang::Es, d(2027, 1, 5)),
+            ("Examen 2 de septiembre del 2027", Lang::Es, d(2027, 9, 2)),
+            ("Exam on March 15th", Lang::En, d(2027, 3, 15)),
+            ("Exam on March 15, 2028", Lang::En, d(2028, 3, 15)),
+            ("Exam May 3", Lang::En, d(2027, 5, 3)),
+            ("Exam on the 15th of March", Lang::En, d(2027, 3, 15)),
+            ("Exam 15 december", Lang::En, d(2026, 12, 15)),
+        ];
+        for (input, lang, due) in cases {
+            let q = parse(input, today(), lang);
+            assert_eq!(q.due, Some(due), "{input}: {q:?}");
+            assert_eq!(q.title.split(' ').count(), 1, "{input}: {q:?}");
+            assert!(q.issues.is_empty(), "{input}: {q:?}");
+        }
+        // Uma repetição de ano pega o dia e o mês escritos.
+        assert_eq!(
+            pt("Aniversário todo ano 9 de março").repeat.unwrap().every,
+            Every::Years {
+                n: 1,
+                month: 3,
+                day: 9
+            }
+        );
+    }
+
+    #[test]
+    fn a_month_name_that_is_not_a_date_stays_in_the_title() {
+        for (input, lang) in [
+            ("Escrever o capítulo 3 marco teórico", Lang::Pt),
+            ("Ler sobre março de 1964", Lang::Pt),
+            ("Viagem de 15 a 20 de março", Lang::Pt),
+            ("Viagem dia 15 a 20 de março", Lang::Pt),
+            ("Viagem de 15 de março a 20 de abril", Lang::Pt),
+            ("Congresso 15 e 16 de março", Lang::Pt),
+            ("Congresso dia 15 e 16 de março", Lang::Pt),
+            ("Trip March 15 to April 2", Lang::En),
+            ("Chapter 3 may need work", Lang::En),
+            ("Troops march 15 miles", Lang::En),
+            ("Trip March 15 to 20", Lang::En),
+        ] {
+            let q = parse(input, today(), lang);
+            assert_eq!((q.due, q.title.as_str()), (None, input), "{q:?}");
+        }
+        // Um dia que não existe avisa com a data inteira e fica no título.
+        let q = pt("Prova em 31 de fevereiro");
+        assert_eq!(q.issues, [Issue::BadDate("31 de fevereiro".to_owned())]);
+        assert_eq!(
+            (q.due, q.title.as_str()),
+            (None, "Prova em 31 de fevereiro")
+        );
+    }
+
+    #[test]
+    fn an_ordinal_before_a_noun_is_not_a_weekday() {
+        for input in [
+            "Ler a quinta edição do Harrison",
+            "Revisar a segunda versão",
+            "Corrigir o erro na segunda versão do texto",
+            "Passar para a segunda fase",
+            "Estudar até a terça parte do livro",
+        ] {
+            let q = pt(input);
+            assert_eq!((q.due, q.title.as_str()), (None, input), "{q:?}");
+            assert!(q.issues.is_empty(), "{q:?}");
+        }
+        // O ordinal não rouba o lugar da data que vem depois.
+        let q = pt("Entregar a segunda via na sexta");
+        assert_eq!(q.due, Some(d(2026, 12, 11)));
+        assert_eq!(q.title, "Entregar a segunda via");
+        assert!(q.issues.is_empty(), "{q:?}");
+        // E o dia da semana de verdade continua data.
+        for (input, due) in [
+            ("Reunião na quinta com Ana", d(2026, 12, 10)),
+            ("Adiar para a quinta", d(2026, 12, 10)),
+            ("Adiar para a quinta a reunião", d(2026, 12, 10)),
+            ("Ler na quinta-feira edição nova", d(2026, 12, 10)),
+        ] {
+            assert_eq!(pt(input).due, Some(due), "{input}");
+        }
+    }
+
+    #[test]
+    fn older_titles_of_a_line_are_still_known() {
+        let old = |s: &str| legacy_titles(s, today(), Lang::Pt);
+        // Aqui cada versão deu um título: a mais antiga deixava "sexta".
+        assert_eq!(
+            old("Prova em 15 de março sexta #Tese"),
+            ["Prova em 15 de março sexta", "Prova em 15 de março"]
+        );
+        assert!(old("Prova em 15 de março às 8").contains(&"Prova em 15 de março".to_owned()));
+        assert!(
+            old("Ler a quinta edição do Harrison").contains(&"Ler edição do Harrison".to_owned())
+        );
+        assert!(
+            old("Mandar o resumo sexta #Tese p2").contains(&"Mandar o resumo sexta".to_owned())
+        );
     }
 
     #[test]

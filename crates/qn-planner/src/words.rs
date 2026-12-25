@@ -447,8 +447,10 @@ fn shift(from: Date, n: u32, unit: Unit) -> Date {
 /// Uma data achada na frase.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct DateMatch {
-    /// Quantos pedaços ela ocupa.
+    /// Quantos pedaços ela ocupa, com as palavras de ligação.
     pub len: usize,
+    /// Quantos desses pedaços são palavras de ligação antes dela.
+    pub skip: usize,
     /// A data; `None` quando parece data mas o dia não existe (31/02).
     pub date: Option<Date>,
     /// Um dia da semana sozinho, sem "na", "next" ou "toda" antes: pode
@@ -491,18 +493,95 @@ const IN_PREFIX: &[&[&str]] = &[
     &["daqui", "a"],
 ];
 
+/// As regras de leitura de uma versão, da mais antiga para a de agora. As
+/// antigas só servem para saber que título uma linha tinha antes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Rules {
+    /// Até a v0.10.31.
+    V31,
+    /// Da v0.10.32 à v0.10.33.
+    V33,
+    /// As de agora: mês por extenso e ordinais.
+    Now,
+}
+
+/// Dias da semana que em português também são ordinais ou frações, já
+/// dobrados ("segunda versão", "terça parte").
+const ORDINAL_WEEKDAYS: &[&str] = &["segunda", "terca", "quarta", "quinta", "sexta"];
+
+/// Substantivos que, logo depois de um desses, dizem que ele é um ordinal
+/// mesmo com "na" ou "para a" antes ("na segunda versão"). Ficam de fora os
+/// que também combinam com um dia ("na quinta reunião com Ana", "na sexta
+/// prova"), já dobrados.
+const ORDINAL_NOUNS: &[&str] = &[
+    "versao",
+    "edicao",
+    "via",
+    "parte",
+    "fase",
+    "etapa",
+    "vez",
+    "rodada",
+    "serie",
+    "semana",
+    "turma",
+    "lista",
+    "dose",
+    "opcao",
+    "tentativa",
+    "pagina",
+    "secao",
+    "unidade",
+    "temporada",
+    "coluna",
+    "linha",
+    "metade",
+    "camada",
+    "chamada",
+    "questao",
+    "figura",
+    "tabela",
+    "hipotese",
+    "onda",
+    "geracao",
+    "posicao",
+    "colocacao",
+    "categoria",
+    "capa",
+];
+
+/// Se o pedaço `i` é um dia da semana que pode ser ordinal: "quinta", mas
+/// não "quinta-feira" nem "quintas".
+fn maybe_ordinal(t: &[Token<'_>], i: usize) -> bool {
+    is_one_of(t, i, ORDINAL_WEEKDAYS) && !t[i].raw.to_lowercase().contains("feira")
+}
+
 /// Uma data a partir do pedaço `i`, aceitando até duas palavras de ligação
 /// antes ("para o dia 5").
-pub(crate) fn date_at(t: &[Token<'_>], i: usize, today: Date, lang: Lang) -> Option<DateMatch> {
+pub(crate) fn date_at(
+    t: &[Token<'_>],
+    i: usize,
+    today: Date,
+    lang: Lang,
+    rules: Rules,
+) -> Option<DateMatch> {
     for skip in 0..=2 {
         if skip > 0 && !is_one_of(t, i + skip - 1, FILLERS) {
             return None;
         }
-        if let Some(m) = date_core(t, i + skip, today, lang) {
+        let at = i + skip;
+        let ordinal = rules == Rules::Now && maybe_ordinal(t, at);
+        if ordinal && is_one_of(t, at + 1, ORDINAL_NOUNS) {
+            return None;
+        }
+        if let Some(m) = date_core(t, at, today, lang, rules) {
+            // Só o artigo antes ("a quinta edição") não faz do ordinal uma
+            // data: ele segue solto, e quem chama decide.
+            let article = ordinal && skip == 1 && word(t, i) == Some("a");
             return Some(DateMatch {
                 len: m.len + skip,
-                bare: m.bare && skip == 0,
-                day: m.day,
+                skip,
+                bare: m.bare && (skip == 0 || article),
                 ..m
             });
         }
@@ -566,17 +645,150 @@ fn numeric_date(s: &str, today: Date, lang: Lang) -> Option<Option<Date>> {
     Some(date)
 }
 
+/// O mês de um nome por extenso em português, inglês ou espanhol, já
+/// dobrado.
+fn month_of(s: &str) -> Option<u32> {
+    const NAMES: [&[&str]; 12] = [
+        &["janeiro", "january", "enero"],
+        &["fevereiro", "february", "febrero"],
+        &["marco", "march", "marzo"],
+        &["abril", "april"],
+        &["maio", "may", "mayo"],
+        &["junho", "june", "junio"],
+        &["julho", "july", "julio"],
+        &["agosto", "august"],
+        &["setembro", "september", "septiembre", "setiembre"],
+        &["outubro", "october", "octubre"],
+        &["novembro", "november", "noviembre"],
+        &["dezembro", "december", "diciembre"],
+    ];
+    (1..)
+        .zip(NAMES)
+        .find(|(_, n)| n.contains(&s))
+        .map(|(m, _)| m)
+}
+
+/// O dia do mês do pedaço `i`: "15", "1º", "1o", "15th" ou "primeiro".
+fn month_day_number(t: &[Token<'_>], i: usize) -> Option<u32> {
+    let s = word(t, i)?;
+    if matches!(s, "primeiro" | "primero") {
+        return Some(1);
+    }
+    let (n, tail) = lead_digits(s)?;
+    let day = matches!(tail, "" | "º" | "°" | "o" | "st" | "nd" | "rd" | "th");
+    (day && (1..=31).contains(&n)).then_some(n)
+}
+
+/// Palavras que juntam dois dias num intervalo ou numa lista ("15 a 20 de
+/// março", "15 e 16 de março").
+const SPAN: &[&str] = &[
+    "a", "ao", "al", "ate", "to", "-", "–", "e", "y", "and", "ou", "o", "or", "&",
+];
+
+/// Se o pedaço `i` abre "dia 15 a 20 de março": o mês está escrito, então
+/// "dia 15" sozinho seria o dia 15 do mês errado.
+fn opens_a_span(t: &[Token<'_>], i: usize) -> bool {
+    is_one_of(t, i, &["dia", "dias", "day", "days"])
+        && month_day_number(t, i + 1).is_some()
+        && is_one_of(t, i + 2, SPAN)
+        && month_day_number(t, i + 3).is_some()
+        && word(t, i + 4 + usize::from(is_one_of(t, i + 4, &["de", "of"])))
+            .and_then(month_of)
+            .is_some()
+}
+
+/// Uma data com o mês por extenso: "15 de março", "dia 1º de maio de 2027",
+/// "15th of March", "March 15, 2027". O fim de um intervalo ("15 a 20 de
+/// março") não é uma data sozinho, e a frase fica no título.
+fn named_month_date(t: &[Token<'_>], i: usize, today: Date) -> Option<DateMatch> {
+    let lead = usize::from(is_one_of(t, i, &["dia", "day"]));
+    let j = i + lead;
+    let (day, month, at, joined, mut end) = if let Some(day) = month_day_number(t, j) {
+        let of = usize::from(is_one_of(t, j + 1, &["de", "of"]));
+        let at = j + 1 + of;
+        (day, word(t, at).and_then(month_of)?, at, of == 1, at + 1)
+    } else {
+        // O mês antes do dia só se escreve em inglês.
+        let month = word(t, j)
+            .filter(|s| {
+                [
+                    "january",
+                    "february",
+                    "march",
+                    "april",
+                    "may",
+                    "june",
+                    "july",
+                    "august",
+                    "september",
+                    "october",
+                    "november",
+                    "december",
+                ]
+                .contains(s)
+            })
+            .and_then(month_of)?;
+        (month_day_number(t, j + 1)?, month, j, false, j + 2)
+    };
+    let day_or_month =
+        |i: usize| month_day_number(t, i).is_some() || word(t, i).and_then(month_of).is_some();
+    if j >= 2 && is_one_of(t, j - 1, SPAN) && day_or_month(j - 2)
+        || is_one_of(t, end, SPAN) && day_or_month(end + 1)
+    {
+        return None;
+    }
+    let of = usize::from(is_one_of(t, end, &["de", "del", "of"]));
+    let year = number_at(t, end + of).filter(|y| (2000..2100).contains(y));
+    if year.is_some() {
+        end += of + 1;
+    }
+    let raw = t[at].raw;
+    // "Marco" é também um nome e "marco teórico": sem "de" antes, só com
+    // cedilha é o mês.
+    if !joined && word(t, at) == Some("marco") && !raw.to_lowercase().contains('ç') {
+        return None;
+    }
+    // "May" e "march" em minúsculas são também verbos: contam só no fim da
+    // linha, antes de uma hora ou com "on", como um dia da semana solto.
+    let verb = !joined && matches!(raw, "may" | "march");
+    Some(DateMatch {
+        len: end - i,
+        skip: 0,
+        date: match year {
+            Some(y) => Date::from_ymd(y as i32, month, day),
+            None => month_day(today, month, day),
+        },
+        bare: verb && year.is_none(),
+        day: None,
+    })
+}
+
 /// Uma data exatamente no pedaço `i`, sem palavras de ligação.
-fn date_core(t: &[Token<'_>], i: usize, today: Date, lang: Lang) -> Option<DateMatch> {
+fn date_core(
+    t: &[Token<'_>],
+    i: usize,
+    today: Date,
+    lang: Lang,
+    rules: Rules,
+) -> Option<DateMatch> {
     let s = word(t, i)?;
     let hit = |len: usize, date: Date| {
         Some(DateMatch {
             len,
+            skip: 0,
             date: Some(date),
             bare: false,
             day: None,
         })
     };
+    if rules == Rules::Now {
+        if let Some(m) = named_month_date(t, i, today) {
+            return Some(m);
+        }
+        if opens_a_span(t, i) {
+            return None;
+        }
+    }
     match s {
         "hoje" | "today" | "hoy" | "今天" => return hit(1, today),
         "amanha" | "tomorrow" | "manana" | "明天" => return hit(1, today.add_days(1)),
@@ -606,6 +818,7 @@ fn date_core(t: &[Token<'_>], i: usize, today: Date, lang: Lang) -> Option<DateM
         let bare = !t[i].cjk && !t[i].raw.to_lowercase().contains("feira");
         return Some(DateMatch {
             len: 1,
+            skip: 0,
             date: Some(next_weekday(today, w, false)),
             bare,
             day: None,
@@ -614,6 +827,7 @@ fn date_core(t: &[Token<'_>], i: usize, today: Date, lang: Lang) -> Option<DateM
     if let Some(date) = numeric_date(s, today, lang) {
         return Some(DateMatch {
             len: 1,
+            skip: 0,
             date,
             bare: false,
             day: None,
@@ -627,6 +841,7 @@ fn date_core(t: &[Token<'_>], i: usize, today: Date, lang: Lang) -> Option<DateM
         {
             return Some(DateMatch {
                 len: 4,
+                skip: 0,
                 date: month_day(today, n, day),
                 bare: false,
                 day: None,
@@ -648,6 +863,7 @@ fn date_core(t: &[Token<'_>], i: usize, today: Date, lang: Lang) -> Option<DateM
 fn asked_day(len: usize, today: Date, day: u32) -> DateMatch {
     DateMatch {
         len,
+        skip: 0,
         date: Some(day_of_month(today, day)),
         bare: false,
         day: Some(day),
@@ -659,6 +875,7 @@ fn relative_date(t: &[Token<'_>], i: usize, today: Date) -> Option<DateMatch> {
     let found = |len: usize, date: Date| {
         Some(DateMatch {
             len,
+            skip: 0,
             date: Some(date),
             bare: false,
             day: None,
@@ -1101,9 +1318,10 @@ pub(crate) fn until_at(
     i: usize,
     today: Date,
     lang: Lang,
+    rules: Rules,
 ) -> Option<(usize, Date)> {
     let p = longest(t, i, UNTIL)?;
-    let m = date_at(t, i + p, today, lang)?;
+    let m = date_at(t, i + p, today, lang, rules)?;
     let date = m.date?;
     let tail = usize::from(word(t, i + p + m.len) == Some("为止"));
     Some((p + m.len + tail, date))

@@ -106,9 +106,76 @@ describe("table note editor", () => {
     const field = screen.getByShadowRole("textbox", { name: "Célula da coluna Ano" });
     fireEvent.change(field, { target: { value: "mil" } });
     fireEvent.keyDown(field, { key: "Enter" });
-    expect(await screen.findByShadowText("Esse valor não cabe numa coluna do tipo Número.")).toBeTruthy();
+    expect(await screen.findByShadowText("“mil” não cabe numa coluna do tipo Número.")).toBeTruthy();
     expect(screen.getByShadowRole("textbox", { name: "Célula da coluna Ano" })).toBeTruthy();
     expect(tableApply).not.toHaveBeenCalled();
+  });
+
+  it("goes on to the next cell with Tab, never to the row's delete button", async () => {
+    const { tableApply } = show();
+    await typeKarlPopper();
+    fireEvent.keyDown(screen.getByShadowRole("textbox", { name: "Célula da coluna Autor" }), { key: "Tab" });
+    const year = screen.getByShadowRole("textbox", { name: "Célula da coluna Ano" });
+    // The field shows the number as typing it would write it.
+    expect((year as HTMLInputElement).value).toBe("1959");
+    fireEvent.change(year, { target: { value: "1.500" } });
+    fireEvent.keyDown(year, { key: "Tab" });
+    // The check box is ticked, not typed in: it takes the focus.
+    const [box] = screen.getAllByShadowRole("checkbox");
+    expect(document.activeElement).toBe(box);
+    await waitFor(() => expect(tableApply).toHaveBeenCalledTimes(2));
+    expect(tableApply.mock.calls.map((c) => c[1])).toEqual([
+      [{ op: "setCell", row: "r1", col: "a", value: "Karl Popper" }],
+      [{ op: "setCell", row: "r1", col: "y", value: 1500 }],
+    ]);
+  });
+
+  it("goes from the end of a row to the next one, back with Shift+Tab, and rests on the last cell", async () => {
+    const two = { ...TABLE, columns: TABLE.columns.slice(0, 2) };
+    const { tableApply } = show({}, false, two);
+    fireEvent.click(await screen.findByShadowRole("button", { name: /Célula da coluna Ano: 1\.959/ }));
+    fireEvent.keyDown(screen.getByShadowRole("textbox", { name: "Célula da coluna Ano" }), { key: "Tab" });
+    const author = screen.getByShadowRole("textbox", { name: "Célula da coluna Autor" }) as HTMLInputElement;
+    expect(author.value).toBe("Kuhn");
+    fireEvent.keyDown(author, { key: "Tab", shiftKey: true });
+    const back = screen.getByShadowRole("textbox", { name: "Célula da coluna Ano" }) as HTMLInputElement;
+    expect(back.value).toBe("1959");
+    fireEvent.keyDown(back, { key: "Escape" });
+    fireEvent.click(screen.getByShadowRole("button", { name: /Célula da coluna Ano: 1\.962/ }));
+    fireEvent.keyDown(screen.getByShadowRole("textbox", { name: "Célula da coluna Ano" }), { key: "Tab" });
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Célula da coluna Ano: 1.962");
+    expect(tableApply).not.toHaveBeenCalled();
+  });
+
+  it("leaves Tab to a date's own field, where it goes from the day to the month", async () => {
+    const [author, year] = TABLE.columns;
+    const { tableApply } = show({}, false, { ...TABLE, columns: [{ ...year, type: "date" }, author], rows: [{ id: "r1", cells: {} }] });
+    fireEvent.click(await screen.findByShadowRole("button", { name: /Célula da coluna Ano/ }));
+    const field = screen.getByShadowLabelText("Célula da coluna Ano");
+    expect(field.getAttribute("type")).toBe("date");
+    // Not taken over: a date half typed would be dropped on the way out.
+    expect(fireEvent.keyDown(field, { key: "Tab" })).toBe(true);
+    expect(field.isConnected).toBe(true);
+    expect(tableApply).not.toHaveBeenCalled();
+  });
+
+  it("asks twice before removing a row with something in it, and not for an empty one", async () => {
+    const { tableApply } = show({}, false, { ...TABLE, rows: [...TABLE.rows, { id: "r3", cells: {} }] });
+    await screen.findByShadowText("Popper");
+    const remove = () => screen.getAllByShadowRole("button", { name: "Excluir linha" });
+    fireEvent.click(remove()[0]);
+    expect(tableApply).not.toHaveBeenCalled();
+    // Leaving the button takes the question back.
+    const asks = () => screen.queryByShadowText("Clique de novo para excluir a linha");
+    expect(asks()?.getAttribute("role")).toBe("status");
+    fireEvent.blur(asks()?.previousElementSibling as Element);
+    expect(asks()).toBeNull();
+    fireEvent.click(remove()[2]);
+    await waitFor(() => expect(tableApply).toHaveBeenCalledWith("t1", [{ op: "removeRow", id: "r3" }]));
+    fireEvent.click(remove()[0]);
+    expect(asks()).toBeTruthy();
+    fireEvent.click(remove()[0]);
+    await waitFor(() => expect(tableApply).toHaveBeenCalledWith("t1", [{ op: "removeRow", id: "r1" }]));
   });
 
   it("ticks a box at once", async () => {
@@ -257,6 +324,7 @@ describe("table note editor", () => {
     const tableApply = vi.fn(() => Promise.reject(new Error("recusado")));
     show({ tableRead, tableApply });
     await screen.findByShadowText("Popper");
+    fireEvent.click(screen.getAllByShadowRole("button", { name: "Excluir linha" })[0]);
     fireEvent.click(screen.getAllByShadowRole("button", { name: "Excluir linha" })[0]);
     await waitFor(() => expect(tableRead).toHaveBeenCalledTimes(2));
     expect(await screen.findByShadowText("Popper")).toBeTruthy();

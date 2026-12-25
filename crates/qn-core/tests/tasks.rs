@@ -452,6 +452,25 @@ fn a_box_made_before_the_weekday_rule_changed_is_not_made_again() {
 }
 
 #[test]
+fn boxes_made_before_months_and_ordinals_were_read_are_not_made_again() {
+    let (_d, mut ws) = fresh();
+    let note = ws.create_note(None, NoteKind::Doc).unwrap().id;
+    // The titles v0.10.33 gave these two boxes.
+    let old = ["Prova em 15 de março", "Ler edição do Harrison"];
+    let quoted = "- [ ] \"Prova em 15 de março\"\n- [ ] Ler edição do Harrison";
+    let made = ws.add_note_tasks(&note, quoted, today(), Lang::Pt).unwrap();
+    assert_eq!(made.added.len(), 2);
+    let boxes = "- [ ] Prova em 15 de março às 8\n- [ ] Ler a quinta edição do Harrison";
+    let again = ws.add_note_tasks(&note, boxes, today(), Lang::Pt).unwrap();
+    assert_eq!((again.added.len(), again.skipped), (0, 2));
+    assert_eq!(linked(&mut ws, &note), old);
+    // A line whose title only v0.10.33 gave: v0.10.31 kept "sexta" in it.
+    let newer = "- [ ] Prova em 15 de março sexta #Tese";
+    let again = ws.add_note_tasks(&note, newer, today(), Lang::Pt).unwrap();
+    assert_eq!((again.added.len(), again.skipped), (0, 1));
+}
+
+#[test]
 fn a_box_from_a_meetings_minutes_counts_from_the_meeting_day() {
     let (_d, mut ws) = fresh();
     let note = ws.create_note(None, NoteKind::Doc).unwrap().id;

@@ -133,12 +133,15 @@ export function List({
   className,
   style,
   dense,
+  total,
   "aria-label": ariaLabel,
 }: {
   children: ReactNode;
   className?: string;
   style?: CSSProperties;
   dense?: boolean;
+  /** How many rows the whole list has, when only the first ones are drawn. */
+  total?: number;
   "aria-label"?: string;
 }) {
   // Each row sits in its own listitem so a screen reader counts them and
@@ -150,9 +153,14 @@ export function List({
       className={["qn-list", dense ? "qn-dense" : "", className ?? ""].join(" ").trim()}
       style={style}
     >
-      {Children.map(children, (child) =>
+      {Children.map(children, (child, i) =>
         child == null || child === false ? null : (
-          <div role="listitem" className="qn-list-slot">
+          <div
+            role="listitem"
+            className="qn-list-slot"
+            aria-setsize={total}
+            aria-posinset={total === undefined ? undefined : i + 1}
+          >
             {child}
           </div>
         ),
