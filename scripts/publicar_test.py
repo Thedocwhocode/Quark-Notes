@@ -58,6 +58,15 @@ class Publicar(unittest.TestCase):
             self.montar(**k)
         self.assertIn(trecho, str(e.exception))
 
+    def test_the_app_carries_a_whole_public_key(self):
+        # Uma chave cortada na cópia, ou a privada no lugar dela, só seria
+        # notada quando os apps instalados recusassem a primeira versão.
+        comentario, chave = P.linhas(P.chave_publica(), "chave pública")
+        dados = base64.b64decode(chave, validate=True)
+        self.assertEqual((len(dados), dados[:2]), (42, b"Ed"))
+        numero = P.numero_da_chave(chave)[::-1].hex().upper()
+        self.assertEqual(comentario, f"untrusted comment: minisign public key: {numero}")
+
     def test_what_is_signed_is_what_the_app_downloads(self):
         saida = io.StringIO()
         with contextlib.redirect_stdout(saida):
