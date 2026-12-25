@@ -66,5 +66,5 @@ como cualquier otra edición.
 
 | Idea | Por qué importa |
 |---|---|
-| Línea de tiempo de versiones de cualquier nota | Recuperar lo que se borró; hoy solo el manuscrito guarda versiones |
+| Línea de tiempo de versiones de cualquier nota | Recuperar lo que se borró; hoy solo el manuscrito tiene una lista de versiones a las que volver |
 | App móvil y captura desde el navegador | Guardar una idea lejos de la computadora |

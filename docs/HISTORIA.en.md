@@ -123,7 +123,7 @@ antivirus and an [incident runbook](ROTEIRO-DE-INCIDENTE.md) (in Portuguese) cam
 *December 7 to 11, 2026 · v0.9.68 to v0.9.81*
 
 - **Clean room.** The inspiration for the planner, OpenTodo, is AGPL: copying a passage would force the whole app open under the same license. So a [specification of our own](PLANEJADOR.md) (in Portuguese) came first, and the code was written from it, without the original open beside it.
-- **Each note in its own shape.** Table, mind map, dashboard, code and Mermaid. Changes are saved cell by cell, idea by idea or block by block, so two devices can edit at the same time without losing anything.
+- **Each note in its own shape.** Table, mind map, dashboard, code and Mermaid. Changes are saved cell by cell, idea by idea or block by block, so two devices can work on different parts at the same time without one erasing the other's work. If both change the same cell, one of the values stays.
 - **The glass.** The project's owner asked for an evaluation of glisse, a glass effect library. It brings components with their own style, which would clash with Material Web's, so the effect was made with the CSS the app already had, only on floating surfaces (v0.9.81).
 
 ## 8. From the reference to the thesis

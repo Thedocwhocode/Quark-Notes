@@ -38,7 +38,7 @@ here each note has its own key, its own members and its own roles.
 - **Visible version history** (Obsidian Sync, AFFiNE, Heptabase). Here only the manuscript keeps versions to compare; the other notes do not have that screen yet.
 - **Mobile apps and web clipper** (almost all of them) are the main way content comes in.
 - **Publishing by link** (Joplin, Notesnook) to show a note to someone who does not use the app. Here you can export a website and host it wherever you like.
-- **AI and MCP** became standard in 2026 (Notion, Joplin, Bear, Heptabase, Craft), almost always in the cloud and without E2EE. The AI here runs on the device; MCP is planned (phase 11).
+- **AI and MCP** became standard in 2026 (Notion, Joplin, Bear, Heptabase, Craft), almost always in the cloud and without E2EE. The AI here runs on the device, and the cloud comes in only if the person turns it on, with their own key; MCP is planned (phase 11).
 
 Since the survey, the app gained links between notes, backlinks and a graph (v0.9.99 to
 v0.10.4), which used to be on this list.

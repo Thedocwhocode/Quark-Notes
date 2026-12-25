@@ -74,6 +74,17 @@ describe("the look of the screens", () => {
     expect(card.zIndex).toBe("1");
   });
 
+  it("gives a date and a reminder a whole line where half the width is too little", () => {
+    // 208px is the room of the task editor in a card of the board; 722px, in the list.
+    const least = css.match(/\.qn-pairs \{[^}]*auto-fit, minmax\(min\(100%, max\((\d+)px, calc\(50% - (\d+)px\)\)\), 1fr\)\)/)!;
+    const gap = 12;
+    const perLine = (room: number) => Math.floor((room + gap) / (Math.min(room, Math.max(Number(least[1]), room / 2 - Number(least[2]))) + gap));
+    expect([208, 722, 2000].map(perLine)).toEqual([1, 2, 2]);
+    // The choice keeps 140px, enough for "7 dias antes", and the time goes under it.
+    const select = look('<div class="qn-captioned"><div class="qn-remind"><md-outlined-select class="qn-select-dense"></md-outlined-select></div></div>', "md-outlined-select");
+    expect([getComputedStyle(document.querySelector(".qn-remind")!).flexWrap, select.flexBasis]).toEqual(["wrap", "140px"]);
+  });
+
   it("centres what stands beside a text field on the field's box, not on its help", () => {
     const BOX = 56;
     const beside = (tag: string, name: string, height: number) => {

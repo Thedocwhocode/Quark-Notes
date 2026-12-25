@@ -66,5 +66,5 @@ Ctrl+Z and syncs encrypted like any other edit.
 
 | Idea | Why it matters |
 |---|---|
-| A version timeline for any note | Recover what was deleted; today only the manuscript keeps versions |
+| A version timeline for any note | Recover what was deleted; today only the manuscript has a list of versions to go back to |
 | Mobile app and capture from the browser | Save an idea away from the computer |

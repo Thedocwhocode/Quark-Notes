@@ -44,7 +44,7 @@ text editor can call `git` without becoming GPL.
 
 - **Really removing someone.** When you unshare, the note gets a new key (a new "epoch", signed by the owner) and only those who remain receive that key. Whoever left keeps what they had already read, but cannot read anything that comes after.
 - **Knowing who you are talking to.** The first time a contact shows up, the app stores their fingerprint (TOFU). You can check it in person, mark it as verified and give the contact a name.
-- **Roles enforced on the server.** A viewer cannot write, not even by cheating in the client: the relay only accepts writes from someone with the editor role. Since v0.9.24, each edit is also signed, and the other devices refuse one from anyone who is not an editor.
+- **Roles enforced on the server.** A viewer cannot write, not even by cheating in the client: the relay only accepts writes from someone with the editor role. Since v0.9.24, each edit is also signed, and the other devices refuse one from anyone who is not an editor. One gap remains, and only with a dishonest server: someone who holds a key of the note from before that change, or who used to be an editor, can still add an edit under the old key. An honest server refuses both ([threat model, in Portuguese](MODELO-DE-AMEACAS.md), finding 1).
 
 ## Repository structure
 

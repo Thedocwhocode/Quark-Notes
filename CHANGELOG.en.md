@@ -17,6 +17,7 @@ Back to the [README](README.en.md).
 - **The boxes in "Export as a website" are one to a line.** They were glued side by side, and it was hard to tell which box belonged to which note. The Zotero list got the same care.
 - **The board's toolbar is no longer cut off.** In a narrow window it takes more lines, and no tool disappears. A note card opened beside it starts below the tools, not over them.
 - **The board's style panel fits inside itself.** "Dotted" ran past the edge and longer words broke into two lines. Now every choice has the same width, and the panel scrolls in a short window.
+- **Editing a task on the task board shows whole fields.** In the narrow card each field has a line of its own; in the list, which is wide, they stay two to a line.
 - **The notice in the board and in the code editor has a background.** It used to show as loose letters over the menu.
 - **A button's tip stays inside the window.** Near a side it stops at the edge, and with no room above it shows below.
 - **Opening every panel of a note no longer pushes the window.** The note's column scrolls by itself, and the arrows that open and close the panels are in line. The note's text always keeps room of its own, however many panels you open.

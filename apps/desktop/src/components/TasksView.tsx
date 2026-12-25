@@ -481,7 +481,7 @@ function ReminderField({
   return (
     <div className="qn-captioned">
       <span aria-hidden="true">{t("tasks:remind_label")}</span>
-      <div style={{ display: "flex", gap: 8 }}>
+      <div className="qn-remind">
         <Select dense aria-label={t("tasks:remind_label")} value={choice} onChange={onChoice} options={choices.map((c) => ({ value: c, label: label(c) }))} />
         {choice.startsWith("d") && <NativeField label={t("tasks:remind_time")} hideLabel type="time" value={at} onValue={onAt} />}
       </div>

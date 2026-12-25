@@ -44,7 +44,7 @@ El **protocolo 2** se encarga de tres situaciones que suelen quedar para despué
 
 - **Quitar a alguien de verdad.** Al dejar de compartir, la nota recibe una clave nueva (una nueva "época", firmada por el dueño) y solo quien se queda recibe esa clave. Quien salió conserva lo que ya había leído, pero no lee nada de lo que venga después.
 - **Saber con quién hablas.** La primera vez que aparece un contacto, la app guarda su huella digital (TOFU). Puedes verificarla en persona, marcarla como verificada y ponerle un nombre al contacto.
-- **Roles que valen en el servidor.** El lector no puede escribir, ni haciendo trampa en el cliente: el relay solo acepta escritura de quien tiene el rol de editor. Desde la v0.9.24, cada edición también va firmada, y los demás dispositivos rechazan la de quien no es editor.
+- **Roles que valen en el servidor.** El lector no puede escribir, ni haciendo trampa en el cliente: el relay solo acepta escritura de quien tiene el rol de editor. Desde la v0.9.24, cada edición también va firmada, y los demás dispositivos rechazan la de quien no es editor. Queda una brecha, que solo existe con un servidor deshonesto: quien tiene una clave de la nota anterior a ese cambio, o ya fue editor, todavía puede añadir una edición con la clave antigua. Un servidor honesto rechaza las dos ([modelo de amenazas, en portugués](MODELO-DE-AMEACAS.md), hallazgo 1).
 
 ## Estructura del repositorio
 

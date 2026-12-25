@@ -19,6 +19,7 @@ com os nomes dos arquivos e das funções. Cada correção tem um teste que falh
 - **As caixas de "Exportar como site" ficam uma por linha.** Elas apareciam coladas lado a lado, e era difícil saber qual caixa era de qual nota. A lista do Zotero recebeu o mesmo cuidado.
 - **A barra do quadro não sai mais cortada.** Numa janela estreita, ela quebra em mais linhas, e nenhuma ferramenta some. Um cartão de nota aberto ao lado começa embaixo delas, e não por cima.
 - **O painel de estilo do quadro cabe nele mesmo.** "Pontilhado" passava da borda e "À mão" quebrava em duas linhas. Agora todas as escolhas têm a mesma largura, e o painel rola quando a janela é baixa.
+- **Editar uma tarefa no quadro de tarefas mostra os campos inteiros.** No cartão estreito, cada campo fica numa linha só dele; na lista, que é larga, seguem dois por linha.
 - **O aviso do quadro e do editor de código tem fundo.** Ele aparecia como letras soltas por cima do menu.
 - **A dica de um botão não sai mais da janela.** Perto da borda ela para no limite e, sem espaço em cima, aparece embaixo.
 - **Abrir todos os painéis de uma nota não empurra mais a janela.** A coluna da nota rola sozinha, e as setas de abrir e fechar ficam uma embaixo da outra. O texto da nota guarda sempre um espaço para ele, por mais painéis que você abra.
@@ -32,7 +33,7 @@ com os nomes dos arquivos e das funções. Cada correção tem um teste que falh
 - `examples/demo_vault.rs`: os artigos da triagem de demonstração têm resumo, para as capturas do README mostrarem a etapa como ela é.
 - `src/screens/Workspace.tsx`, `src/editor/DocEditor.tsx` e `src/components/NoteBacklinks.tsx`: quem rola é a coluna da nota ou a lista, nunca a janela. A linha do texto tem no mínimo 240 px. Teste: `keeps room for the text when the panels around it are open`.
 - `src/styles.css`: quatro regras de letra que o navegador descartava inteiras (`font: 600 15px/1.35 inherit` não é válido) valem de novo, nos títulos do manuscrito e da matriz e no mapa mental.
-- Testes novos em `src/ui/layout.test.ts`: `has a rule for every class a screen uses`, `names a font the browser can read in every short form`, `puts one checkbox to a line in the lists of notes to pick`, `puts an open card under the board's tools, however many lines they take` e `centres what stands beside a text field on the field's box, not on its help`.
+- Testes novos em `src/ui/layout.test.ts`: `has a rule for every class a screen uses`, `names a font the browser can read in every short form`, `puts one checkbox to a line in the lists of notes to pick`, `puts an open card under the board's tools, however many lines they take`, `gives a date and a reminder a whole line where half the width is too little` e `centres what stands beside a text field on the field's box, not on its help`.
 
 ## [v0.11.2] - 2026-12-25
 

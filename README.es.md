@@ -258,7 +258,7 @@ sellado que de verdad viaja.
 - **Cierre por inactividad**: la bóveda se cierra sola después del tiempo que elijas, y las llaves salen de la memoria.
 - **Exportar todo y borrar la cuenta**: todas las notas en una carpeta, en formatos abiertos, y la cuenta borrada en la app y en el servidor, con comprobante.
 - **Plazos de conservación**: el sonido y la transcripción de una reunión se borran el día elegido; si la bóveda está cerrada ese día, la próxima vez que se abra.
-- **PDF en un proceso separado** e imágenes redibujadas sin metadatos, para que un archivo malicioso quede lejos de la bóveda. En Linux el sistema además encierra ese proceso (seccomp y Landlock); en macOS tiene límites de archivo y de procesador, y en Windows ese cierre todavía falta.
+- **PDF en un proceso separado** e imágenes redibujadas sin metadatos, para que un archivo malicioso quede lejos de la bóveda. En Linux el sistema además encierra ese proceso (seccomp y, en los kernels que lo tienen, Landlock); en macOS tiene límites de archivo y de procesador, y en Windows ese cierre todavía falta.
 - **Llaves cambiadas cuando haga falta**: 24 palabras nuevas si crees que las anteriores se filtraron, y "Olvidar versiones anteriores" para limpiar el historial de una nota.
 - **El antivirus de la computadora**: si hay ClamAV o Microsoft Defender, la app puede consultarlo antes de guardar la copia de un adjunto. Defender puede enviar el archivo a Microsoft, según la configuración de Windows, y en ese caso la app pregunta antes.
 

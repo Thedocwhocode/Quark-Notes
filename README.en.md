@@ -259,7 +259,7 @@ sealed envelope that actually travels.
 - **Idle lock**: the vault closes by itself after the time you choose, and the keys leave memory.
 - **Export everything and delete the account**: all notes in a folder, in open formats, and the account deleted in the app and on the server, with a receipt.
 - **Retention deadlines**: a meeting's sound and transcript erase themselves on the chosen day; if the vault is locked that day, the next time it is opened.
-- **PDFs in a separate process** and images redrawn without metadata, to keep a malicious file away from the vault. On Linux the system also locks that process down (seccomp and Landlock); on macOS it has file and processor limits, and on Windows that lock is still missing.
+- **PDFs in a separate process** and images redrawn without metadata, to keep a malicious file away from the vault. On Linux the system also locks that process down (seccomp and, on kernels that have it, Landlock); on macOS it has file and processor limits, and on Windows that lock is still missing.
 - **Keys changed when you need it**: 24 new words if you think the old ones leaked, and "Forget earlier versions" to clean a note's history.
 - **The computer's own antivirus**: if ClamAV or Microsoft Defender is there, the app can ask it before saving a copy of an attachment. Defender may send the file to Microsoft, depending on how Windows is set up, and in that case the app asks you first.
 

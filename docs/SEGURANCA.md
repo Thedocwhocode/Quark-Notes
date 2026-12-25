@@ -12,7 +12,7 @@ A analogia é a de um prédio com chaveiro mestre:
 
 1. **A senha** abre o chaveiro, via Argon2id. Ela nunca sai do aparelho e é apagada da memória logo depois do uso.
 2. **A chave mestra** fica no chaveiro e deriva, com HKDF, as chaves de cada função (cofre local, identidade, sincronização).
-3. **Cada nota** tem a sua própria chave. Compartilhar uma nota é entregar uma cópia dessa chave, selada para a outra pessoa com um envelope híbrido (X25519 e ML-KEM-1024).
+3. **Cada nota** tem a sua própria chave. Compartilhar uma nota é entregar uma cópia dessa chave, selada para a outra pessoa com um envelope híbrido (X25519 e ML-KEM-1024). Um convite novo espera a pessoa ter a chave ML-KEM; quem já está na nota e ainda não abriu uma versão do app que a tenha recebe a cópia só com X25519.
 4. **Cada aparelho** tem uma identidade Ed25519 que assina a autenticação de cada conexão; o servidor confere a assinatura sem conseguir ler o conteúdo.
 
 O que o servidor vê: identificadores aleatórios, tamanhos e horários. O que ele

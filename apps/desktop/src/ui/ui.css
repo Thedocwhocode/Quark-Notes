@@ -413,8 +413,13 @@ md-outlined-select.qn-select-dense { --md-outlined-field-top-space: 6px; --md-ou
 .qn-text-start { align-self: flex-start; margin-inline-start: -12px; }
 /* The same in the tasks' side list, whose rows are padded like the button. */
 .qn-side-add { align-self: flex-start; }
-/* A form in two equal columns; fields in one row share the top edge. */
-.qn-pairs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; align-items: start; }
+/* A form in two equal columns; fields in one row share the top edge. Where half
+   the width is too little for a date, as in a card of the task board, one column. */
+.qn-pairs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, max(180px, calc(50% - 7px))), 1fr)); gap: 8px 12px; align-items: start; }
+/* The reminder and its time, side by side while "7 dias antes" fits in a line. */
+.qn-remind { display: flex; flex-wrap: wrap; gap: 8px; }
+.qn-remind > * { flex: 1 1 84px; }
+.qn-captioned > .qn-remind > md-outlined-select.qn-select-dense { flex: 999 1 140px; }
 /* A dense field under its name. */
 .qn-captioned { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 12px; line-height: 16px; color: var(--md-sys-color-on-surface-variant); }
 .qn-captioned md-outlined-select.qn-select-dense { flex: 1; min-width: 0; width: 100%; }

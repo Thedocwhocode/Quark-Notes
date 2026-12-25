@@ -256,7 +256,7 @@ lacrado que de fato viaja.
 - **Trava por inatividade**: o cofre fecha sozinho depois do tempo que você escolher, e as chaves saem da memória.
 - **Exportar tudo e apagar a conta**: todas as notas numa pasta, em formatos abertos, e a conta apagada no app e no servidor, com comprovante.
 - **Prazos de guarda**: o som e a transcrição de uma reunião se apagam no dia escolhido; se o cofre estiver trancado nesse dia, na próxima vez que ele for aberto.
-- **PDFs num processo separado** e imagens redesenhadas sem metadados, para um arquivo malicioso ficar longe do cofre. No Linux o sistema ainda tranca esse processo (seccomp e Landlock); no macOS ele tem limites de arquivo e de processador, e no Windows essa tranca ainda falta.
+- **PDFs num processo separado** e imagens redesenhadas sem metadados, para um arquivo malicioso ficar longe do cofre. No Linux o sistema ainda tranca esse processo (seccomp e, nos kernels que o têm, Landlock); no macOS ele tem limites de arquivo e de processador, e no Windows essa tranca ainda falta.
 - **Chaves trocadas quando for preciso**: 24 palavras novas se você achar que as antigas vazaram, e "Esquecer versões anteriores" para limpar o histórico de uma nota.
 - **Antivírus do computador**: se houver ClamAV ou Microsoft Defender, o app pode consultá-lo antes de salvar a cópia de um anexo. O Defender pode mandar o arquivo à Microsoft, conforme a configuração do Windows, e nesse caso o app pergunta antes.
 

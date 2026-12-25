@@ -122,7 +122,7 @@ do computador e um [roteiro de incidente](ROTEIRO-DE-INCIDENTE.md).
 *07 a 11/12/2026 · v0.9.68 a v0.9.81*
 
 - **Sala limpa.** A inspiração do planejador, o OpenTodo, é AGPL: copiar um trecho obrigaria a abrir o app inteiro sob a mesma licença. Por isso veio primeiro uma [especificação própria](PLANEJADOR.md), e o código foi escrito a partir dela, sem o original aberto ao lado.
-- **Cada nota no seu formato.** Tabela, mapa mental, painel, código e Mermaid. A gravação é feita célula a célula, ideia a ideia ou bloco a bloco, para dois aparelhos editarem ao mesmo tempo sem perder nada.
+- **Cada nota no seu formato.** Tabela, mapa mental, painel, código e Mermaid. A gravação é feita célula a célula, ideia a ideia ou bloco a bloco, para dois aparelhos mexerem em partes diferentes ao mesmo tempo sem um apagar o trabalho do outro. Se os dois mudam a mesma célula, fica um dos valores.
 - **O vidro.** A pessoa pediu para avaliar a biblioteca glisse, de efeito de vidro. Ela traz componentes com estilo próprio, que brigariam com os do Material Web, então o efeito foi feito com o CSS que o app já tinha, só nas superfícies flutuantes (v0.9.81).
 
 ## 8. Da referência à tese

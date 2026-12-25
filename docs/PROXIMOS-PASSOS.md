@@ -64,5 +64,5 @@ sincroniza cifrado como qualquer outra edição.
 
 | Ideia | Por que importa |
 |---|---|
-| Linha do tempo de versões de qualquer nota | Recuperar o que se apagou; hoje só o manuscrito guarda versões |
+| Linha do tempo de versões de qualquer nota | Recuperar o que se apagou; hoje só o manuscrito tem uma lista de versões para voltar |
 | App de celular e captura pelo navegador | Guardar uma ideia longe do computador |

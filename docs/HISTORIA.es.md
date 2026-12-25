@@ -123,7 +123,7 @@ antivirus de la computadora y una [guía de incidentes](ROTEIRO-DE-INCIDENTE.md)
 *07 a 11/12/2026 · v0.9.68 a v0.9.81*
 
 - **Sala limpia.** La inspiración del planificador, OpenTodo, es AGPL: copiar un fragmento obligaría a abrir la app entera bajo la misma licencia. Por eso vino primero una [especificación propia](PLANEJADOR.md) (en portugués), y el código se escribió a partir de ella, sin el original abierto al lado.
-- **Cada nota en su forma.** Tabla, mapa mental, panel, código y Mermaid. Se guarda celda por celda, idea por idea o bloque por bloque, para que dos dispositivos editen a la vez sin perder nada.
+- **Cada nota en su forma.** Tabla, mapa mental, panel, código y Mermaid. Se guarda celda por celda, idea por idea o bloque por bloque, para que dos dispositivos trabajen en partes distintas a la vez sin que uno borre el trabajo del otro. Si los dos cambian la misma celda, queda uno de los valores.
 - **El vidrio.** La persona pidió evaluar la biblioteca glisse, de efecto de vidrio. Trae componentes con estilo propio, que chocarían con los de Material Web, así que el efecto se hizo con el CSS que la app ya tenía, solo en las superficies flotantes (v0.9.81).
 
 ## 8. De la referencia a la tesis

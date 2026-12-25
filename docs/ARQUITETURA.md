@@ -44,7 +44,7 @@ O **protocolo 2** cuida de três situações que costumam ficar para depois:
 
 - **Remover alguém de verdade.** Ao descompartilhar, a nota ganha uma chave nova (uma nova "época", assinada pelo dono) e só quem fica recebe essa chave. Quem saiu continua com o que já tinha lido, mas não lê nada do que vier depois.
 - **Saber com quem você fala.** Na primeira vez que um contato aparece, o app guarda a impressão digital dele (TOFU). Você pode conferir pessoalmente, marcar como verificado e dar um nome ao contato.
-- **Papéis que valem no servidor.** O leitor não consegue escrever, nem trapaceando no cliente: o relay só aceita escrita de quem tem o papel de editor. Desde a v0.9.24, cada edição também vai assinada, e os outros aparelhos recusam a de quem não é editor.
+- **Papéis que valem no servidor.** O leitor não consegue escrever, nem trapaceando no cliente: o relay só aceita escrita de quem tem o papel de editor. Desde a v0.9.24, cada edição também vai assinada, e os outros aparelhos recusam a de quem não é editor. Resta uma brecha, que só existe com um servidor desonesto: quem tem uma chave da nota anterior a essa mudança, ou já foi editor, ainda pode acrescentar uma edição sob a chave antiga. Um servidor honesto recusa as duas ([modelo de ameaças](MODELO-DE-AMEACAS.md), achado 1).
 
 ## Estrutura do repositório
 

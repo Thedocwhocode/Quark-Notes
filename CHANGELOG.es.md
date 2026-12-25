@@ -17,6 +17,7 @@ Volver al [README](README.es.md).
 - **Las casillas de "Exportar como sitio web" van una por línea.** Aparecían pegadas unas a otras, y costaba saber qué casilla era de qué nota. La lista de Zotero recibió el mismo cuidado.
 - **La barra de la pizarra ya no sale cortada.** En una ventana estrecha ocupa más líneas, y ninguna herramienta desaparece. Una tarjeta de nota abierta al lado empieza debajo de ellas, y no encima.
 - **El panel de estilo de la pizarra cabe en sí mismo.** Las opciones largas se salían del borde o se partían en dos líneas. Ahora todas tienen el mismo ancho, y el panel se desplaza cuando la ventana es baja.
+- **Editar una tarea en el tablero de tareas muestra los campos enteros.** En la tarjeta estrecha cada campo ocupa su propia línea; en la lista, que es ancha, siguen de dos en dos.
 - **El aviso de la pizarra y del editor de código tiene fondo.** Aparecía como letras sueltas encima del menú.
 - **La ayuda de un botón ya no se sale de la ventana.** Cerca del borde se detiene en el límite y, sin espacio arriba, aparece abajo.
 - **Abrir todos los paneles de una nota ya no empuja la ventana.** La columna de la nota se desplaza sola, y las flechas de abrir y cerrar quedan alineadas. El texto de la nota siempre conserva su espacio, por muchos paneles que abras.
