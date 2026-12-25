@@ -554,6 +554,7 @@ mod tests {
             ("Chapter 3 may need work", Lang::En),
             ("Troops march 15 miles", Lang::En),
             ("Trip March 15 to 20", Lang::En),
+            ("Run in March 50 miles", Lang::En),
         ] {
             let q = parse(input, today(), lang);
             assert_eq!((q.due, q.title.as_str()), (None, input), "{q:?}");
@@ -565,6 +566,25 @@ mod tests {
             (q.due, q.title.as_str()),
             (None, "Prova em 31 de fevereiro")
         );
+        // Nem um dia que nenhum mês tem.
+        for (input, lang, said) in [
+            ("Prova em 32 de fevereiro", Lang::Pt, "32 de fevereiro"),
+            ("Exam February 32", Lang::En, "February 32"),
+        ] {
+            let q = parse(input, today(), lang);
+            assert_eq!(q.issues, [Issue::BadDate(said.to_owned())]);
+            assert_eq!((q.due, q.title.as_str()), (None, input));
+        }
+    }
+
+    #[test]
+    fn a_leap_day_that_passed_is_never_the_day_of_a_task() {
+        for input in ["Prova 29 de fevereiro", "Prova 29/02"] {
+            let q = parse(input, d(2028, 3, 1), Lang::Pt);
+            assert_eq!((q.due, q.issues.len()), (None, 1), "{q:?}");
+            let q = parse(input, d(2028, 2, 1), Lang::Pt);
+            assert_eq!(q.due, Some(d(2028, 2, 29)), "{q:?}");
+        }
     }
 
     #[test]

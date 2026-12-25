@@ -607,13 +607,14 @@ fn day_of_month(today: Date, day: u32) -> Date {
     }
 }
 
-/// Dia e mês sem ano: este ano se ainda não passou, senão o próximo.
+/// Dia e mês sem ano: este ano se ainda não passou, senão o próximo. Nada
+/// quando o dia não existe lá (29/02), em vez de uma data que já passou.
 fn month_day(today: Date, month: u32, day: u32) -> Option<Date> {
     let (y, _, _) = today.ymd();
     let this = Date::from_ymd(y, month, day);
     match this {
         Some(d) if d >= today => Some(d),
-        _ => Date::from_ymd(y + 1, month, day).or(this),
+        _ => Date::from_ymd(y + 1, month, day),
     }
 }
 
@@ -686,13 +687,18 @@ fn month_of(s: &str) -> Option<u32> {
 
 /// O dia do mês do pedaço `i`: "15", "1º", "1o", "15th" ou "primeiro".
 fn month_day_number(t: &[Token<'_>], i: usize) -> Option<u32> {
+    written_day(t, i).filter(|n| *n <= 31)
+}
+
+/// Como `month_day_number`, mas aceita um dia que nenhum mês tem ("32").
+fn written_day(t: &[Token<'_>], i: usize) -> Option<u32> {
     let s = word(t, i)?;
     if matches!(s, "primeiro" | "primero") {
         return Some(1);
     }
     let (n, tail) = lead_digits(s)?;
     let day = matches!(tail, "" | "º" | "°" | "o" | "st" | "nd" | "rd" | "th");
-    (day && (1..=31).contains(&n)).then_some(n)
+    (day && (1..=99).contains(&n)).then_some(n)
 }
 
 /// Palavras que juntam dois dias num intervalo ou numa lista ("15 a 20 de
@@ -744,7 +750,7 @@ fn date_ends_before(t: &[Token<'_>], end: usize) -> bool {
 fn named_month(t: &[Token<'_>], i: usize, today: Date) -> NamedMonth {
     let j = i + usize::from(is_one_of(t, i, &["dia", "day"]));
     let month_at = |k: usize| word(t, k).and_then(month_of);
-    let (day, month, at, joined, mut end) = if let Some(day) = month_day_number(t, j) {
+    let (day, month, at, joined, mut end) = if let Some(day) = written_day(t, j) {
         let of = usize::from(is_one_of(t, j + 1, &["de", "of"]));
         let at = j + 1 + of;
         let Some(month) = month_at(at) else {
@@ -754,7 +760,7 @@ fn named_month(t: &[Token<'_>], i: usize, today: Date) -> NamedMonth {
     } else {
         // O mês antes do dia só se escreve em inglês.
         let english = is_one_of(t, j, ENGLISH_MONTHS);
-        match (month_at(j), month_day_number(t, j + 1)) {
+        match (month_at(j), written_day(t, j + 1)) {
             (Some(month), Some(day)) if english => (day, month, j, false, j + 2),
             _ => return NamedMonth::No,
         }
@@ -776,6 +782,10 @@ fn named_month(t: &[Token<'_>], i: usize, today: Date) -> NamedMonth {
         .filter(|y| written || (now - 1..=now + 20).contains(y));
     if year.is_some() {
         end += of + 1;
+    }
+    // "32 de fevereiro" é um dia escrito errado; "March 50 miles", uma conta.
+    if day > 31 && !joined && end < t.len() {
+        return NamedMonth::No;
     }
     let starts_after_one = j
         .checked_sub(1)

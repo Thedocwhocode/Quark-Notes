@@ -8,6 +8,8 @@
   "refused_unsupported": "O servidor de sincronização recusou um pedido: a versão dele não é compatível com a deste app.",
   "refused_internal": "O servidor de sincronização recusou um pedido: ele teve um problema interno.",
   "refused_account_closed": "O servidor de sincronização recusou um pedido: a conta foi encerrada depois de uma troca de chaves.",
+  "refused_account_deleted": "O servidor de sincronização recusou um pedido: a conta foi apagada em outro aparelho.",
+  "refused_their_account_closed": "O servidor de sincronização recusou um pedido: a pessoa trocou as chaves, e a conta antiga dela foi encerrada.",
   "all_notes": "Todas as notas",
   "trash": "Lixeira",
   "search_title": "Busca: {{query}}",

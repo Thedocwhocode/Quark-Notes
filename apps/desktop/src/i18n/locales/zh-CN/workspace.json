@@ -8,6 +8,8 @@
   "refused_unsupported": "同步服务器拒绝了一个请求：其版本与此应用不兼容。",
   "refused_internal": "同步服务器拒绝了一个请求：服务器内部出错。",
   "refused_account_closed": "同步服务器拒绝了一个请求：该账户在更换密钥后已关闭。",
+  "refused_account_deleted": "同步服务器拒绝了一个请求：该账户已在另一台设备上删除。",
+  "refused_their_account_closed": "同步服务器拒绝了一个请求：对方更换了密钥，其旧账户已关闭。",
   "all_notes": "全部笔记",
   "trash": "回收站",
   "search_title": "搜索：{{query}}",

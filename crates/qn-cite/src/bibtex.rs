@@ -160,9 +160,11 @@ impl<'a> Parser<'a> {
                 self.ws();
                 self.expect(b'=')?;
                 let value = self.value()?;
-                self.macros.insert(name, value);
                 self.ws();
                 self.expect(close)?;
+                // Only now: a broken definition must not reach the entries
+                // that are kept (`from_bibtex_sparing`).
+                self.macros.insert(name, value);
             }
             _ => {
                 self.ws();
@@ -1249,6 +1251,15 @@ Texto solto entre entradas, com um @ no meio.
             from_bibtex_sparing(SAMPLE).unwrap(),
             (from_bibtex(SAMPLE).unwrap(), vec![])
         );
+    }
+
+    #[test]
+    fn a_broken_macro_does_not_change_the_entries_that_are_kept() {
+        let text = "@string{j = \"Heart\"}\n@string{j = \"Errada\" sobra}\n\
+                    @article{a, title = {Um}, journal = j}";
+        let (refs, broken) = from_bibtex_sparing(text).unwrap();
+        assert_eq!(refs[0].container, "Heart");
+        assert_eq!(broken.len(), 1);
     }
 
     #[test]

@@ -8,6 +8,8 @@
   "refused_unsupported": "El servidor de sincronización rechazó una solicitud: su versión no es compatible con la de esta app.",
   "refused_internal": "El servidor de sincronización rechazó una solicitud: tuvo un problema interno.",
   "refused_account_closed": "El servidor de sincronización rechazó una solicitud: la cuenta se cerró tras un cambio de claves.",
+  "refused_account_deleted": "El servidor de sincronización rechazó una solicitud: la cuenta se eliminó desde otro dispositivo.",
+  "refused_their_account_closed": "El servidor de sincronización rechazó una solicitud: la persona cambió sus claves, y su cuenta anterior se cerró.",
   "all_notes": "Todas las notas",
   "trash": "Papelera",
   "search_title": "Búsqueda: {{query}}",

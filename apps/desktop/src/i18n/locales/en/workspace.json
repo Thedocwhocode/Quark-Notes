@@ -8,6 +8,8 @@
   "refused_unsupported": "The sync server turned a request down: its version does not work with this app's.",
   "refused_internal": "The sync server turned a request down: it had an internal problem.",
   "refused_account_closed": "The sync server turned a request down: the account was closed after a change of keys.",
+  "refused_account_deleted": "The sync server turned a request down: the account was deleted from another device.",
+  "refused_their_account_closed": "The sync server turned a request down: that person changed their keys, and their old account was closed.",
   "all_notes": "All notes",
   "trash": "Trash",
   "search_title": "Search: {{query}}",

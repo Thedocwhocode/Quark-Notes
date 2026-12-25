@@ -138,7 +138,7 @@ describe("a request the server turned down", () => {
   });
 
   it("has words for every reason the server gives", () => {
-    for (const code of ["bad_request", "device", "forbidden", "not_found", "too_large", "unsupported", "internal", "account_closed"]) {
+    for (const code of ["bad_request", "device", "forbidden", "not_found", "too_large", "unsupported", "internal", "account_closed", "account_deleted", "their_account_closed"]) {
       expect(hasKey(`workspace:refused_${code}`), code).toBe(true);
     }
   });

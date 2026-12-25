@@ -1540,7 +1540,7 @@ pub const ACCOUNT_CLOSED_TEXT: &str = "this account was closed after its keys we
 pub const ACCOUNT_DELETED_TEXT: &str = "this account was deleted from another device";
 
 /// The name of an error code from the server in the window's phrases.
-fn refusal_code(code: ErrorCode) -> &'static str {
+fn refusal_code(code: ErrorCode, message: &str) -> &'static str {
     match code {
         ErrorCode::BadRequest => "bad_request",
         ErrorCode::Unauthenticated | ErrorCode::AuthFailed => "device",
@@ -1549,7 +1549,11 @@ fn refusal_code(code: ErrorCode) -> &'static str {
         ErrorCode::TooLarge => "too_large",
         ErrorCode::Unsupported => "unsupported",
         ErrorCode::Internal => "internal",
-        ErrorCode::AccountClosed => "account_closed",
+        ErrorCode::AccountClosed => match message {
+            OWN_ACCOUNT_DELETED => "account_deleted",
+            OWN_ACCOUNT_CLOSED => "account_closed",
+            _ => "their_account_closed",
+        },
     }
 }
 
@@ -2717,7 +2721,7 @@ impl Workspace {
                 }
                 let text = error_text(code, &message);
                 s.changes.refusals.push(Refusal {
-                    code: refusal_code(code),
+                    code: refusal_code(code, &message),
                     text: text.clone(),
                 });
                 s.changes.errors.push(text);
@@ -10746,6 +10750,11 @@ mod stale_tests {
         };
         assert_eq!(refusal.code, "not_found");
         assert_eq!(s.changes.errors, std::slice::from_ref(&refusal.text));
+        // A closed account is one of three things, each with its phrase.
+        let closed = |message| refusal_code(ErrorCode::AccountClosed, message);
+        assert_eq!(closed(OWN_ACCOUNT_DELETED), "account_deleted");
+        assert_eq!(closed(OWN_ACCOUNT_CLOSED), "account_closed");
+        assert_eq!(closed("no such account"), "their_account_closed");
     }
 
     /// Someone shared after a key change is handed the older keys too,
