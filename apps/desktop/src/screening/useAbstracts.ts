@@ -19,18 +19,21 @@ export type Abstracts = ReadonlyMap<string, string | null>;
 
 const NONE: Abstracts = new Map();
 
-/** The abstracts of `records` (ids) of screening `noteId`, each read once. */
-export function useAbstracts(noteId: string, records: string[]): Abstracts {
+/** The abstracts of `records` (ids) of screening `noteId`, each read once
+ * for each `version` of the articles: a change to them asks again, and what
+ * is on screen stays until the new answer comes. */
+export function useAbstracts(noteId: string, records: string[], version = 0): Abstracts {
   const api = useApi();
   const drawer = useSensitiveOpen();
   const [known, setKnown] = useState<{ side: string; texts: Abstracts }>({ side: "", texts: NONE });
   // The screening and the side of the drawer the answers are for: those
   // asked for on another side are not shown, however late they come.
   const side = `${noteId}:${drawer ? "open" : "shut"}`;
-  const asked = useRef({ side: "", ids: new Set<string>() });
+  const round = `${side}:${version}`;
+  const asked = useRef({ round: "", ids: new Set<string>() });
   const wanted = records.join(" ");
   useEffect(() => {
-    if (asked.current.side !== side) asked.current = { side, ids: new Set() };
+    if (asked.current.round !== round) asked.current = { round, ids: new Set() };
     const { ids } = asked.current;
     const missing = wanted.split(" ").filter((id) => id && !ids.has(id));
     for (const id of missing) ids.add(id);
@@ -46,6 +49,6 @@ export function useAbstracts(noteId: string, records: string[]): Abstracts {
         () => keep(batch, () => null),
       );
     }
-  }, [api, noteId, drawer, side, wanted]);
+  }, [api, noteId, drawer, side, round, wanted]);
   return known.side === side ? known.texts : NONE;
 }

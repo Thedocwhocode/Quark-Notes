@@ -22,7 +22,8 @@ function mount(screeningAbstracts: Api["screeningAbstracts"], records: string[])
       <ApiContext.Provider value={api}>{children}</ApiContext.Provider>
     </SensitiveOpenContext.Provider>
   );
-  return { drawer, ...renderHook((shown: string[]) => useAbstracts("t1", shown), { wrapper, initialProps: records }) };
+  const articles = { version: 0 };
+  return { drawer, articles, ...renderHook((shown: string[]) => useAbstracts("t1", shown, articles.version), { wrapper, initialProps: records }) };
 }
 
 describe("useAbstracts", () => {
@@ -36,6 +37,26 @@ describe("useAbstracts", () => {
     await waitFor(() => expect(result.current.get("novo")).toBe("Resumo novo"));
     expect(ask).toHaveBeenLastCalledWith("t1", ["novo"], false);
     expect(ask).toHaveBeenCalledTimes(3);
+  });
+
+  it("asks again when the articles change, and drops what was asked before", async () => {
+    let late: (v: Record<string, string>) => void = () => {};
+    const ask = vi
+      .fn()
+      .mockResolvedValueOnce({ r1: "Primeira versão." })
+      .mockReturnValueOnce(new Promise((r) => (late = r)))
+      .mockResolvedValueOnce({ r1: "Terceira versão." });
+    const { result, rerender, articles } = mount(ask, ["r1"]);
+    await waitFor(() => expect(result.current.get("r1")).toBe("Primeira versão."));
+    articles.version = 1;
+    rerender(["r1"]);
+    // Until the new answer comes, the list does not jump.
+    expect(result.current.get("r1")).toBe("Primeira versão.");
+    articles.version = 2;
+    rerender(["r1"]);
+    await waitFor(() => expect(result.current.get("r1")).toBe("Terceira versão."));
+    await act(async () => late({ r1: "Segunda versão." }));
+    expect(result.current.get("r1")).toBe("Terceira versão.");
   });
 
   it("drops an answer asked for before the drawer closed", async () => {

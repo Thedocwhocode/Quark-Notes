@@ -1125,6 +1125,8 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
             // Shown at once, so the notes below hide their words before
             // the reloads; a reload that fails is shown like the rest.
             setFolders((all) => replaced(all, changed));
+            // What is open and quotes the notes below is read again.
+            sourcesMoved();
             setFolders(await api.folders());
             await loadNotes();
           })
@@ -1203,6 +1205,9 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
             // even when the note was opened from outside the list.
             setOpenNote((open) => (open?.id === changed.id ? changed : open));
             setNotes((list) => replaced(list, changed));
+            // A screening or a matrix on screen may show this note's text:
+            // it is read again, by the mark as it stands now.
+            sourcesMoved();
             await loadNotes();
           })
         }
@@ -1213,6 +1218,7 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
             // so the guard follows it.
             setOpenNote((open) => (open?.id === moved.id ? moved : open));
             setNotes((list) => replaced(list, moved));
+            sourcesMoved();
             await loadNotes();
           })
         }

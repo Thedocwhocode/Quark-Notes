@@ -50,6 +50,7 @@ const TONE: Partial<Record<ScreeningOutcome, "primary" | "success" | "warning" |
  * who the reviewers are, for their names. */
 export function RecordList({
   noteId,
+  version,
   stage,
   records,
   reasons,
@@ -62,6 +63,8 @@ export function RecordList({
 }: {
   /** The screening's note. */
   noteId: string;
+  /** Goes up when the articles behind the records may have changed. */
+  version: number;
   stage: ScreeningStage;
   /** Every record of the screening; the stage picks its own. */
   records: ScreeningRecord[];
@@ -85,7 +88,7 @@ export function RecordList({
   const names = useReviewerNames(reviewers);
   // The full text is decided with the article open, not by its abstract.
   const byAbstract = stage === "ta" ? shown.slice(0, limit).filter((r) => !r.article.held && !r.article.missing) : [];
-  const abstracts = useAbstracts(noteId, byAbstract.map((r) => r.id));
+  const abstracts = useAbstracts(noteId, byAbstract.map((r) => r.id), version);
   const readable = new Set(byAbstract);
   const sourceNames = new Map(sources.map((s) => [s.id, s.name]));
 

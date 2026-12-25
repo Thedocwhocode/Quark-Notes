@@ -708,7 +708,9 @@ fn a_record_comes_with_its_abstract_to_decide_by() {
     let asked = [walk.clone(), sleep, "nada".to_owned()];
     let got = ws.screening_abstracts(&id, &asked, false).unwrap();
     assert_eq!(got.len(), 1);
-    assert_eq!(got[&walk], "Ensaio com 84 adultos.");
+    assert_eq!(got[0].record, walk);
+    assert_eq!(got[0].text, "Ensaio com 84 adultos.");
+    assert!(!got[0].guarded);
     // More than a page at once is refused, and a purged note has none.
     let many = vec![walk; 101];
     assert!(ws.screening_abstracts(&id, &many, false).is_err());

@@ -77,6 +77,20 @@ const MAX_KEPT_RECORDS: usize = 2 * MAX_SCREENING_RECORDS;
 /// Most abstracts read at once ([`Workspace::screening_abstracts`]): a
 /// page of the editor's list.
 const MAX_ABSTRACTS: usize = 100;
+
+/// The abstract of one record's article ([`Workspace::screening_abstracts`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScreeningAbstract {
+    /// The record's id in the screening.
+    pub record: String,
+    /// The article's note.
+    pub note: String,
+    /// Whether that note is guarded: its text goes out only with a line in
+    /// the access diary.
+    pub guarded: bool,
+    pub text: String,
+}
+
 /// Most reasons for excluding.
 pub const MAX_SCREENING_REASONS: usize = 40;
 /// Longest title, in characters.
@@ -2626,7 +2640,8 @@ impl Workspace {
     }
 
     /// The abstracts of the articles behind `records` (record ids of
-    /// screening `id`, at most [`MAX_ABSTRACTS`]), by record id. Asked for
+    /// screening `id`, at most [`MAX_ABSTRACTS`]), each saying whether its
+    /// article is guarded, for the access diary. Asked for
     /// the records on screen only: a long search brings thousands. A record
     /// the screening does not hold, or whose article has no abstract or is
     /// not on this device, is left out; with `hold` (the drawer is closed)
@@ -2636,12 +2651,12 @@ impl Workspace {
         id: &str,
         records: &[String],
         hold: bool,
-    ) -> Result<BTreeMap<String, String>> {
+    ) -> Result<Vec<ScreeningAbstract>> {
         if records.len() > MAX_ABSTRACTS {
             return Err(bad("too many abstracts at once"));
         }
         let model = self.read_keyed::<Model>(id)?;
-        let mut out = BTreeMap::new();
+        let mut out = Vec::new();
         for rec in records {
             let Some(r) = model.records.get(rec) else {
                 continue;
@@ -2654,7 +2669,12 @@ impl Workspace {
             }
             let text = self.reference(&r.note)?.map(|r| r.abstract_);
             if let Some(text) = text.filter(|t| !t.trim().is_empty()) {
-                out.insert(rec.clone(), text);
+                out.push(ScreeningAbstract {
+                    record: rec.clone(),
+                    note: r.note.clone(),
+                    guarded: row.guarded,
+                    text,
+                });
             }
         }
         Ok(out)

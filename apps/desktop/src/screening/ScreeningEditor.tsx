@@ -191,6 +191,7 @@ export function ScreeningEditor({
               // A fresh list per stage, so its filter and page start over.
               key={tab}
               noteId={noteId}
+              version={remoteVersion}
               stage={tab}
               records={view.records}
               reasons={view.reasons}

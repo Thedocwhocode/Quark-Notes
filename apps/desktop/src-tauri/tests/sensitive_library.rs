@@ -292,9 +292,22 @@ fn a_screening_names_a_guarded_article_by_its_title_until_asked() {
             .iter()
             .all(|r| !r.article.held)
     );
-    assert_eq!(abstracts(false).len(), 2);
-    // The window shows the drawer closed: held back all the same.
+    // Its text on screen is an opening of the article: one line in the
+    // diary for each time the drawer opens, none for the title in the list.
+    let opened = || {
+        let lines = b.access_log(None, 50).unwrap();
+        lines
+            .iter()
+            .filter(|l| l.action == "open" && l.target == lima)
+            .count()
+    };
+    // The window shows the drawer closed: held back, and nothing to write.
     assert_eq!(abstracts(true), ["Resumo da Rocha."]);
+    assert_eq!(opened(), 0);
+    assert_eq!(abstracts(false).len(), 2);
+    assert_eq!(opened(), 1);
+    assert_eq!(abstracts(false).len(), 2);
+    assert_eq!(opened(), 1, "one line for each opening of the drawer");
     let all = tmp.path().join("tudo");
     std::fs::create_dir(&all).unwrap();
     let saved = b.screening_save_csv(&all, &id, &labels, true).unwrap();

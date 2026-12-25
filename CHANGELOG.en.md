@@ -17,6 +17,8 @@ Back to the [README](README.en.md).
 - **The day of the search takes the date as you write it.** In Portuguese and Spanish, "24/12/2026" was refused as a day that does not exist; only "2026-12-24" worked. Now both do, and in English "12/24/2026" does too. The app writes the day in words under the field, so you can check it.
 - **The review card asks before it answers.** The passage was already written on the card, and rereading feels like knowing without training your memory. It is the difference between finding your way from memory and following the GPS. Now the card shows the file, the page and, if the passage is long enough, how it begins. You try to remember, click "Show the passage", and only then say how much came back. The dates and the answers you already gave still count.
 - **The keyboard follows the review.** If the next card takes a moment to arrive, the focus waits for it instead of getting lost. And the day written in words is always the day that is stored, in any time zone.
+- **The access diary records a sensitive article's abstract.** With the drawer open the screening shows that abstract, and that is reading the article: it now gets a line in the diary, once for each time the drawer opens. If the line cannot be written, the abstract does not show.
+- **Marking an article as sensitive takes its abstract off the open screening.** Before, it stayed on screen until the screening was opened again. The same goes for marking the folder, or moving the article to a marked one.
 
 ### v0.11.0: installers, and updates for whoever installs
 
