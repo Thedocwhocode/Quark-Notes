@@ -72,6 +72,10 @@ serde_json.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 cpal = { version = "=0.18.2", optional = true, features = ["pulseaudio"] }
 [dev-dependencies]
+# An app without a window, to see the updater ask a server run by the test.
+# Only for tests: the feature brings no other crate, and the app is built
+# without it.
+tauri = { version = "=2.13.0", features = ["test"] }
 # Reads the .docx the thesis export writes, to look inside it.
 qn-ooxml = { path = "../../../crates/qn-ooxml" }
 qn-semantic = { path = "../../../crates/qn-semantic" }
