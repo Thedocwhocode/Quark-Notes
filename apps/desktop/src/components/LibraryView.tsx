@@ -267,8 +267,8 @@ export function LibraryView({ title, folder, folders, version, onOpen, semantic,
       pdfReads.current++;
     };
   }, [api, query, version, drawer]);
-  // Without the model of the search by meaning no PDF is ever read, so the
-  // filter does not promise their text. Asked again as a search starts and
+  // PDFs are read by the search by meaning: with it off, only those it read
+  // before are searched, so the filter does not promise their text. Asked again as a search starts and
   // when that dialog closes (`semantic`); unknown, it promises as before.
   const [pdfsUnread, setPdfsUnread] = useState(false);
   const searching = query !== "";

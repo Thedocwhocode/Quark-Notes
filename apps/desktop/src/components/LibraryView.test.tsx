@@ -176,7 +176,7 @@ describe("library view", () => {
     const field = await screen.findByShadowLabelText(t("library:filter_no_pdfs"));
     expect(screen.queryByTestId("library-pdfs-unread")).toBeNull();
     fireEvent.input(field, { target: { value: "lactato" } });
-    expect((await screen.findByTestId("library-pdfs-unread")).textContent).toContain("ligue a Busca por sentido");
+    expect((await screen.findByTestId("library-pdfs-unread")).textContent).toContain("só entra nesta procura o texto dos PDFs que ela já leu");
     fireEvent.click(screen.getByShadowText(t("library:open_semantic")));
     expect(onSemantic).toHaveBeenCalled();
   });

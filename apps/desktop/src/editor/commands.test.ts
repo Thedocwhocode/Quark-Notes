@@ -63,6 +63,12 @@ describe("insertTemplate", () => {
     expect(sel.empty).toBe(false);
   });
 
+  it("leaves the lines of the selected text as they are", () => {
+    const v = makeView("  a\n\tb", 2, 6);
+    insertTemplate(v, TEMPLATES.math);
+    expect(v.state.doc.toString()).toBe("  $ a\n\tb $");
+  });
+
   it("offers an example to type over when nothing is selected", () => {
     const v = makeView("", 0);
     insertTemplate(v, TEMPLATES.math);

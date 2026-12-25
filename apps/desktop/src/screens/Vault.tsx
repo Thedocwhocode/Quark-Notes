@@ -262,7 +262,8 @@ export function LinkDevice({ onDone, onCancel }: { onDone: () => void; onCancel:
           <Button type="submit" variant="filled" disabled={!serverOk || count !== 24 || !check?.ok || busy}>
             {busy ? t("vault:linking") : t("vault:link")}
           </Button>
-          <Button onClick={onCancel}>{t("vault:back")}</Button>
+          {/* The link may still succeed: leaving would let it open a vault over another choice. */}
+          <Button onClick={onCancel} disabled={busy}>{t("vault:back")}</Button>
         </div>
       </form>
     </Shell>

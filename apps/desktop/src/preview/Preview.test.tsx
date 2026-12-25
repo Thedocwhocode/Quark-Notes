@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render } from "@testing-library/react";
+import { act, fireEvent, render } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
 import { Preview, safeEngineCss, sanitize, showNoteLinks, typesetMath } from "./Preview";
 import { linkTitleCache } from "../editor/noteLinks";
@@ -134,6 +134,23 @@ describe("note links", () => {
     // Another note, or an edit: the notice is about a text no longer shown.
     rerender(<Preview rendered={{ ...rendered, html: "<p>outra</p>" }} source="outra" onJump={onJump} />);
     expect(screen.queryByRole("alert")).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it("does not call a link copied when the copy of the one before it ends late", async () => {
+    const link = (x: string) => `<a href="https://exemplo.org/${x}">${x}</a>`;
+    const rendered: Rendered = { html: `<p>${link("a")} ${link("b")}</p>`, css: "", meta: {}, outline: [], diagnostics: [] };
+    let finish: () => void = () => undefined;
+    const writeText = vi.fn(() => new Promise<void>((done) => (finish = done)));
+    vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+    render(<Preview rendered={rendered} source="" />);
+    const [a, b] = screen.getByTestId("preview").shadowRoot!.querySelectorAll("a");
+    fireEvent.click(a);
+    fireEvent.click(await screen.findByShadowText("Copiar endereço"));
+    fireEvent.click(b);
+    await act(async () => finish());
+    expect(screen.getByRole("alert").textContent).toContain("https://exemplo.org/b");
+    expect(screen.queryByShadowText("Copiado")).toBeNull();
     vi.unstubAllGlobals();
   });
 

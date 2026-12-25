@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
 import { App } from "../App";
-import { setLocale } from "../i18n";
+import { setLocale, t } from "../i18n";
 import type { AccountDeleteReport, PasswordCheck } from "../lib/types";
 import { AccountDeleted } from "./Vault";
 import { ApiContext } from "../lib/context";
@@ -114,6 +114,26 @@ describe("vault screens", () => {
     await waitFor(() => expect(recover.disabled).toBe(false));
     fireEvent.click(recover);
     await waitFor(() => expect(vaultRecover).toHaveBeenCalledWith(words.join(" "), STRONG));
+  });
+
+  it("stays on the linking screen until the link succeeds or fails", async () => {
+    let fail: (e: unknown) => void = () => undefined;
+    const vaultLink = vi.fn(() => new Promise<void>((_, no) => (fail = no)));
+    render(<App api={fakeApi({ vaultStatus: () => Promise.resolve("none"), vaultLink, passwordCheck })} />);
+    fireEvent.click(await screen.findByShadowText(t("vault:have_device")));
+    const type = async (label: string, value: string, selector = "input") =>
+      fireEvent.input(await screen.findByShadowLabelText(label, { selector }), { target: { value } });
+    await type(t("vault:server"), "wss://exemplo.org/v1/sync");
+    await type(t("vault:link_words"), words.join(" "), "textarea");
+    await type(t("vault:link_password"), STRONG);
+    const link = (await screen.findByShadowRole("button", { name: t("vault:link") })) as HTMLButtonElement;
+    await waitFor(() => expect(link.disabled).toBe(false));
+    fireEvent.click(link);
+    await waitFor(() => expect(vaultLink).toHaveBeenCalled());
+    const back = screen.getByShadowRole("button", { name: t("vault:back") }) as HTMLButtonElement;
+    await waitFor(() => expect(back.disabled).toBe(true));
+    act(() => fail({ code: "link_phrase_unknown" }));
+    await waitFor(() => expect(back.disabled).toBe(false));
   });
 
   it("keeps a weak password out and says why, using Rust's verdict", async () => {

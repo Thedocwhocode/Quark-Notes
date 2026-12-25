@@ -40,7 +40,7 @@ pub struct BrokenEntry {
 const MAX_BROKEN: usize = 100;
 
 /// Parses a BibTeX file, passing over the entries it cannot read: those
-/// come back apart, and reading goes on at the next line that opens an
+/// come back apart, and reading goes on at the next "@" that opens an
 /// entry. An error when nothing could be read, or too much is broken.
 pub fn from_bibtex_sparing(text: &str) -> Result<(Vec<Reference>, Vec<BrokenEntry>)> {
     let mut p = Parser::new(text);
@@ -107,23 +107,19 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Moves the cursor to the next line that opens an entry ("@article{"),
-    /// or to the end of the text.
+    /// Moves the cursor to the next "@" that opens an entry ("@article{"),
+    /// or to the end of the text. On the same line too, so an entry is
+    /// never lost unsaid; and going from "@" to "@" reads no text twice.
     fn skip_to_opening(&mut self) {
-        while let Some(at) = self.text[self.i..].find('\n') {
-            self.i += at + 1;
-            let start = self.i;
+        while self.next_entry() {
+            let start = self.i - 1;
+            let named = !self.ident().is_empty();
             self.ws();
-            let opens = self.peek() == Some(b'@') && {
-                self.i += 1;
-                let named = !self.ident().is_empty();
-                self.ws();
-                named && matches!(self.peek(), Some(b'{' | b'('))
-            };
-            self.i = start;
-            if opens {
+            if named && matches!(self.peek(), Some(b'{' | b'(')) {
+                self.i = start;
                 return;
             }
+            self.i = start + 1;
         }
         self.i = self.s.len();
     }
@@ -1253,6 +1249,29 @@ Texto solto entre entradas, com um @ no meio.
             from_bibtex_sparing(SAMPLE).unwrap(),
             (from_bibtex(SAMPLE).unwrap(), vec![])
         );
+    }
+
+    #[test]
+    fn an_entry_after_a_broken_one_on_the_same_line_is_read() {
+        let text = "@misc{ruim, = 1} @misc{boa, title = {Boa}}\n@misc{ruim2, = ana@exemplo.org}";
+        let (refs, broken) = from_bibtex_sparing(text).unwrap();
+        assert_eq!(refs.len(), 1);
+        assert_eq!(refs[0].title, "Boa");
+        let keys: Vec<&str> = broken.iter().map(|b| b.key.as_str()).collect();
+        assert_eq!(keys, ["ruim", "ruim2"]);
+    }
+
+    /// Recovering reads what follows a broken entry once, not once per
+    /// line: a file of blank lines would otherwise hold the vault.
+    #[test]
+    fn blank_lines_after_a_broken_entry_do_not_slow_the_reading() {
+        let text = format!(
+            "@misc{{boa, title = {{Boa}}}}\n@misc{{ruim, = 1}}{}",
+            "\n".repeat(1_000_000)
+        );
+        let start = std::time::Instant::now();
+        assert_eq!(from_bibtex_sparing(&text).unwrap().1.len(), 1);
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
     }
 
     #[test]

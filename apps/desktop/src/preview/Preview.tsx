@@ -142,9 +142,10 @@ export function Preview({ rendered, source, onJump, cursor, links }: PreviewProp
   const linksRef = useRef(links);
   linksRef.current = links;
   const { t } = useT();
-  // The address of the outside link last clicked, and whether it was copied.
+  // The address of the outside link last clicked, and the one last copied: a
+  // copy that ends after another link was clicked says nothing of that one.
   const [outside, setOutside] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<string | null>(null);
   // The notice is about the text it was clicked in: gone with another note or an edit.
   useEffect(() => setOutside(null), [rendered]);
   // Counts the renderings shown, so titles arriving for an older one are dropped.
@@ -175,7 +176,7 @@ export function Preview({ rendered, source, onJump, cursor, links }: PreviewProp
           root.getElementById(decodeURIComponent(href.slice(1)))?.scrollIntoView({ behavior: "smooth" });
         } else if (href) {
           setOutside(href);
-          setCopied(false);
+          setCopied(null);
         }
         return;
       }
@@ -214,8 +215,8 @@ export function Preview({ rendered, source, onJump, cursor, links }: PreviewProp
       {outside !== null && (
         <Alert className="qn-outside" onClose={() => setOutside(null)}>
           {t("editor:link_outside")} <strong>{outside}</strong>{" "}
-          <Button onClick={() => void navigator.clipboard.writeText(outside).then(() => setCopied(true), () => undefined)}>
-            {copied ? t("editor:link_copied") : t("editor:link_copy")}
+          <Button onClick={() => void navigator.clipboard.writeText(outside).then(() => setCopied(outside), () => undefined)}>
+            {copied === outside ? t("editor:link_copied") : t("editor:link_copy")}
           </Button>
         </Alert>
       )}

@@ -106,14 +106,36 @@ export function toggleLinePrefix(view: EditorView, prefix: string): void {
  * `${1:$SEL|x^2}` with the words it shows when nothing is selected. */
 const SELECTED = /\$\{(\d+):\$SEL(?:\|([^{}]*))?\}/;
 
-/** Inserts a plain snippet (tables, links, math) at the cursor. The selected text
- * goes in as it is, not as a field: a field cannot hold the braces of LaTeX. */
+/** Puts `before` and `after` around the selected text, which stays exactly as it
+ * is: a snippet would indent its lines and break on the braces of LaTeX. The
+ * example in `after` ("https://") is left selected, to type over. */
+function wrapSelected(view: EditorView, before: string, after: string): void {
+  const { from, to } = view.state.selection.main;
+  const field = /\$\{\d+:([^{}]*)\}/.exec(after);
+  const end = field ? after.replace(field[0], () => field[1]) : after;
+  const anchor = to + before.length + (field ? field.index : end.length);
+  view.dispatch({
+    changes: [
+      { from, insert: before },
+      { from: to, insert: end },
+    ],
+    selection: { anchor, head: anchor + (field ? field[1].length : 0) },
+    scrollIntoView: true,
+    userEvent: "input",
+  });
+  view.focus();
+}
+
+/** Inserts a plain snippet (tables, links, math) at the cursor, or around the
+ * selected text when the template has a place for it. */
 export function insertTemplate(view: EditorView, template: string, block = false): void {
   const sel = view.state.selection.main;
-  const selected = view.state.sliceDoc(sel.from, sel.to);
-  let t = template.replace(SELECTED, (_, field: string, empty?: string) =>
-    selected ? selected.replace(/[{}]/g, (c) => "\\" + c) : `\${${field}:${empty ?? i18n.t("commands:template_text")}}`,
-  );
+  const place = SELECTED.exec(template);
+  if (place && !sel.empty) {
+    wrapSelected(view, template.slice(0, place.index), template.slice(place.index + place[0].length));
+    return;
+  }
+  let t = template.replace(SELECTED, (_, field: string, empty?: string) => `\${${field}:${empty ?? i18n.t("commands:template_text")}}`);
   let from = sel.from;
   let to = sel.to;
   if (block) {

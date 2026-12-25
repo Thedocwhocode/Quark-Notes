@@ -24,7 +24,7 @@
   "pdfs_other": "{{count}} PDFs",
   "no_match": "Nenhum artigo passa por esses filtros.",
   "filter_no_pdfs": "Filtrar por título, autor, periódico ou DOI",
-  "pdfs_not_searched": "O texto dos PDFs não entra nesta procura: para isso, ligue a Busca por sentido.",
+  "pdfs_not_searched": "A Busca por sentido está desligada: só entra nesta procura o texto dos PDFs que ela já leu.",
   "open_semantic": "Abrir a Busca por sentido",
   "two_authors": "{{first}} e {{second}}",
   "et_al": "{{first}} et al.",
