@@ -10,7 +10,7 @@
 // only when no article holds the words, as "nothing has these words, but
 // these speak of it".
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Icon, IconButton, Progress, Select, TextField, Tooltip } from "../ui";
+import { Alert, Button, Icon, IconButton, Progress, Select, TextField, Tooltip } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import { useSensitiveOpen } from "../lib/sensitive";
@@ -190,12 +190,15 @@ export interface LibraryViewProps {
   version: number;
   /** Opens an article's note; it may sit in a folder inside this one, outside the list beside the table. */
   onOpen: (note: NoteSummary) => void;
+  /** Whether "Busca por sentido" is open over the table; it may turn the search inside the PDFs on. */
+  semantic: boolean;
+  onSemantic: () => void;
   onClose: () => void;
 }
 
 /** The library table of `folder` and its sub-folders: sort by any column, filter by
  * words, kind of study and years, find words inside the PDFs, and open an article's note. */
-export function LibraryView({ title, folder, folders, version, onOpen, onClose }: LibraryViewProps) {
+export function LibraryView({ title, folder, folders, version, onOpen, semantic, onSemantic, onClose }: LibraryViewProps) {
   const api = useApi();
   const { t, locale } = useT();
   const [stored, setRows] = useState<LibraryRow[] | null>(null);
@@ -264,6 +267,23 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
       pdfReads.current++;
     };
   }, [api, query, version, drawer]);
+  // Without the model of the search by meaning no PDF is ever read, so the
+  // filter does not promise their text. Asked again as a search starts and
+  // when that dialog closes (`semantic`); unknown, it promises as before.
+  const [pdfsUnread, setPdfsUnread] = useState(false);
+  const searching = query !== "";
+  useEffect(() => {
+    let alive = true;
+    api.semanticStatus().then(
+      (s) => {
+        if (alive) setPdfsUnread(!s.enabled || !s.installed);
+      },
+      () => undefined,
+    );
+    return () => {
+      alive = false;
+    };
+  }, [api, searching, semantic]);
   // Hits for other words than those now typed, or asked for with the
   // drawer as it no longer is, are not shown.
   const pdfHits = pdf && pdf.query === query && pdf.open === drawer ? pdf.hits : null;
@@ -339,7 +359,7 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, padding: "0 16px 8px" }}>
         <TextField
           type="search"
-          label={t("library:filter")}
+          label={pdfsUnread ? t("library:filter_no_pdfs") : t("library:filter")}
           value={filter.text}
           onValue={(text) => setFilter((f) => ({ ...f, text }))}
           style={{ flex: "1 1 220px", minWidth: 180 }}
@@ -377,6 +397,14 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
             {filtered ? t("library:count_filtered", { shown: shown.length, total: rows.length }) : t("library:count", { count: rows.length })}
             {meaningOnly ? ` · ${t("library:meaning_only")}` : ""}
           </p>
+          {searching && pdfsUnread && byWords.size === 0 && rows.some((r) => r.pdfs > 0) && (
+            <p className="qn-text" data-testid="library-pdfs-unread" style={{ margin: "0 16px 4px", fontSize: 12, color: "var(--md-sys-color-on-surface-variant)" }}>
+              {t("library:pdfs_not_searched")}{" "}
+              <Button onClick={onSemantic}>
+                {t("library:open_semantic")}
+              </Button>
+            </p>
+          )}
           <div style={{ flex: 1, overflow: "auto", padding: "0 16px 16px" }}>
             <table style={{ width: "100%", minWidth: tableMinWidth, borderCollapse: "collapse", tableLayout: "fixed" }}>
               <thead>

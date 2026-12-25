@@ -7,7 +7,7 @@
 //! note freely, and the record stays what export reads. A version that
 //! does not know the record shows the note as plain text.
 
-use qn_cite::{Format, Reference};
+use qn_cite::{BrokenEntry, CiteError, Format, Reference};
 use qn_store::NoteKind;
 use serde::Serialize;
 
@@ -39,9 +39,9 @@ pub enum ImportError {
     #[error("the file has {0} references; one import takes up to {MAX_IMPORT_REFS}")]
     TooMany(usize),
     /// The format was recognized but the file is broken; the reason says
-    /// where, in English.
+    /// where.
     #[error("{0}")]
-    Unreadable(String),
+    Unreadable(CiteError),
     #[error("unknown export format {0:?}")]
     UnknownExportFormat(String),
 }
@@ -75,6 +75,8 @@ pub struct ImportReport {
     /// References left out because the vault, or the file itself, already
     /// had them (same DOI, or same title, year and first author).
     pub duplicates: usize,
+    /// BibTeX entries left out because they could not be read.
+    pub broken: Vec<BrokenEntry>,
 }
 
 impl Workspace {
@@ -90,13 +92,14 @@ impl Workspace {
         if let Some(f) = folder_id {
             self.require_folder(f)?;
         }
-        let (format, parsed) = read_reference_file(text)?;
+        let (format, parsed, broken) = read_library_file(text)?;
         let existing: Vec<Reference> = self.references(None)?.into_iter().map(|(_, r)| r).collect();
         let (added, duplicates) = self.add_new_references(folder_id, &existing, parsed)?;
         Ok(ImportReport {
             format: format.name(),
             added,
             duplicates,
+            broken,
         })
     }
 
@@ -488,15 +491,38 @@ impl Workspace {
 /// from the text), refused before anything is made when the file is too
 /// large, of no known format, broken, or holds more than one import takes.
 pub(crate) fn read_reference_file(text: &str) -> Result<(Format, Vec<Reference>)> {
+    let format = reference_format(text)?;
+    let parsed = qn_cite::read(text).map_err(ImportError::Unreadable)?;
+    Ok((format, few_enough(parsed)?))
+}
+
+/// [`read_reference_file`] for the library, where one broken BibTeX entry
+/// does not keep the others out: it comes back named instead. A review's
+/// import stays with the whole file or nothing, since the number of
+/// records found goes into its PRISMA diagram.
+fn read_library_file(text: &str) -> Result<(Format, Vec<Reference>, Vec<BrokenEntry>)> {
+    if reference_format(text)? != Format::Bibtex {
+        let (format, parsed) = read_reference_file(text)?;
+        return Ok((format, parsed, Vec::new()));
+    }
+    let (parsed, broken) = qn_cite::from_bibtex_sparing(text).map_err(ImportError::Unreadable)?;
+    Ok((Format::Bibtex, few_enough(parsed)?, broken))
+}
+
+/// The format of a reference file, once its size is checked.
+fn reference_format(text: &str) -> Result<Format> {
     if text.len() > MAX_IMPORT_BYTES {
         return Err(ImportError::TooLarge.into());
     }
-    let format = qn_cite::detect(text).ok_or(ImportError::UnknownFormat)?;
-    let parsed = qn_cite::read(text).map_err(|e| ImportError::Unreadable(e.to_string()))?;
+    Ok(qn_cite::detect(text).ok_or(ImportError::UnknownFormat)?)
+}
+
+/// The references read, unless they are more than one import takes.
+fn few_enough(parsed: Vec<Reference>) -> Result<Vec<Reference>> {
     if parsed.len() > MAX_IMPORT_REFS {
         return Err(ImportError::TooMany(parsed.len()).into());
     }
-    Ok((format, parsed))
+    Ok(parsed)
 }
 
 /// Fills a note just made; when that fails, the note goes to the trash,
@@ -787,6 +813,20 @@ pub(crate) mod tests {
             3
         );
         assert!(ws.export_references(None, "docx", false).is_err());
+    }
+
+    #[test]
+    fn a_broken_bibtex_entry_is_named_and_the_others_come_in() {
+        let (_d, mut ws) = ws();
+        let text = "@article{boa, title={Boa}}\n@article{ruim, title={aberto,\n}\n\
+                    @article{outra, title={Outra}}\n";
+        let report = ws.import_references(None, text).unwrap();
+        let titles: Vec<&str> = report.added.iter().map(|n| n.title.as_str()).collect();
+        assert_eq!(titles, ["Boa", "Outra"]);
+        assert_eq!(report.broken.len(), 1);
+        assert_eq!((report.broken[0].line, &*report.broken[0].key), (2, "ruim"));
+        // A review counts what its file held, so it takes all or nothing.
+        assert!(read_reference_file(text).is_err());
     }
 
     #[test]

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen, within } from "shadow-dom-testing-library";
 import { App } from "../App";
+import { hasKey } from "../i18n";
 import { withSummary } from "./Workspace";
 import type { Api } from "../lib/api";
 import type { AskEvent, AskStatus, Folder, NoteSummary, SyncEvent, VoiceEvent } from "../lib/types";
@@ -119,6 +120,29 @@ function syncFeed() {
       act(() => emit({ kind: "changes", notes: [], tree: false, shares: false, errors: [], attachments: [], incoming: [], ...c })),
   };
 }
+
+describe("a request the server turned down", () => {
+  it("is told in the app's language, with no word of the server's", async () => {
+    const sync = syncFeed();
+    const { api } = vault(() => Promise.resolve([]));
+    api.onSync = sync.onSync;
+    render(<App api={api} />);
+    await screen.findByShadowText("Pasta B");
+    const text = "not found on the server (no such account)";
+    sync.changes({ errors: [text], refusals: [{ code: "not_found", text }] });
+    expect(await screen.findByShadowText(/recusou um pedido: a pessoa, a nota ou o aparelho não está mais nele\./)).toBeTruthy();
+    expect(screen.queryByShadowText(/no such account/)).toBeNull();
+    // A change that could not be read says more, so it goes first.
+    sync.changes({ errors: [text, "nota ilegível"], refusals: [{ code: "not_found", text }] });
+    expect(await screen.findByShadowText(/não puderam ser lidas: nota ilegível/)).toBeTruthy();
+  });
+
+  it("has words for every reason the server gives", () => {
+    for (const code of ["bad_request", "device", "forbidden", "not_found", "too_large", "unsupported", "internal", "account_closed"]) {
+      expect(hasKey(`workspace:refused_${code}`), code).toBe(true);
+    }
+  });
+});
 
 describe("a translation done in the workspace", () => {
   it("never puts back an older list over the folder picked meanwhile", async () => {

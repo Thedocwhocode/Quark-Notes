@@ -1,5 +1,13 @@
 {
   "sync_unreadable": "Algumas alterações de outro aparelho não puderam ser lidas: {{detail}}",
+  "refused_bad_request": "O servidor de sincronização recusou um pedido: ele não entendeu o que o app mandou.",
+  "refused_device": "O servidor de sincronização recusou um pedido: ele não reconheceu este aparelho.",
+  "refused_forbidden": "O servidor de sincronização recusou um pedido: esta conta não tem permissão para isso.",
+  "refused_not_found": "O servidor de sincronização recusou um pedido: a pessoa, a nota ou o aparelho não está mais nele.",
+  "refused_too_large": "O servidor de sincronização recusou um pedido: o que o app mandou é grande demais.",
+  "refused_unsupported": "O servidor de sincronização recusou um pedido: a versão dele não é compatível com a deste app.",
+  "refused_internal": "O servidor de sincronização recusou um pedido: ele teve um problema interno.",
+  "refused_account_closed": "O servidor de sincronização recusou um pedido: a conta foi encerrada depois de uma troca de chaves.",
   "all_notes": "Todas as notas",
   "trash": "Lixeira",
   "search_title": "Busca: {{query}}",

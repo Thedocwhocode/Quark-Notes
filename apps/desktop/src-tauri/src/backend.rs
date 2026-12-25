@@ -107,6 +107,7 @@ pub fn user_error(e: CoreError) -> Msg {
         CoreError::Store(qn_core::StoreError::NewerVault { .. }) => Msg::new("newer_vault"),
         CoreError::NotFound(what) => Msg::new("not_found").with("detail", what),
         CoreError::Invalid(why) => Msg::new("invalid_input").with("detail", why),
+        CoreError::NotShareCode => Msg::new("share_code_invalid"),
         CoreError::ReadOnly(_) => Msg::new("read_only"),
         CoreError::Import(e) => import_error(e),
         CoreError::Attachment(e) => attachment_error(e),
@@ -168,7 +169,10 @@ fn import_error(e: ImportError) -> Msg {
         ImportError::TooMany(n) => Msg::new("import_over_limit")
             .number("count", n as u64)
             .number("max", MAX_IMPORT_REFS as u64),
-        ImportError::Unreadable(why) => Msg::new("import_unreadable").with("detail", why),
+        ImportError::Unreadable(why) => match why.line() {
+            Some(line) => Msg::new("import_unreadable_line").number("line", line as u64),
+            None => Msg::new("import_unreadable"),
+        },
         ImportError::UnknownExportFormat(f) => Msg::new("export_unknown_format").with("format", f),
     }
 }
@@ -2252,7 +2256,7 @@ mod tests {
         ending_for, header_text, qr_code, read_font_file, save_attachment, save_export,
         save_export_with, save_matrix, save_qr, stop_for, thesis_fonts, user_error,
     };
-    use qn_core::{AttachmentError, CoreError, LeftNote};
+    use qn_core::{AttachmentError, CoreError, ImportError, LeftNote};
     use std::path::Path;
 
     /// Checks the message for chapter note "Métodos" (id "c") left by a
@@ -2273,6 +2277,26 @@ mod tests {
         let ids: Vec<&str> = m.notes.iter().map(|n| n.id.as_str()).collect();
         assert_eq!(ids, ["c"]);
         assert_eq!(m.notes[0].title, "Métodos");
+    }
+
+    /// A wrong share code and a damaged reference file are named by code
+    /// and line, with no word in English for the window to show.
+    #[test]
+    fn a_wrong_code_and_a_damaged_file_leave_the_words_to_the_window() {
+        let m = user_error(qn_core::parse_share_code("oi").unwrap_err());
+        assert_eq!((m.code, m.params.len()), ("share_code_invalid", 0));
+        let refused = |text: &str| {
+            let why = qn_cite::read(text).unwrap_err();
+            user_error(ImportError::Unreadable(why).into())
+        };
+        let m = refused("TY  - JOUR\nTI  - x\nTY  - BOOK\n");
+        assert_eq!(m.code, "import_unreadable_line");
+        assert_eq!(
+            serde_json::to_value(&m.params).unwrap(),
+            serde_json::json!({ "line": 3 })
+        );
+        let m = refused("[1]");
+        assert_eq!((m.code, m.params.len()), ("import_unreadable", 0));
     }
 
     #[test]

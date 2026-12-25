@@ -134,12 +134,14 @@ const FOLDERS: Folder[] = [{ id: "f1", name: "Sepse", parent_id: null } as Folde
 
 function view(
   libraryList: Api["libraryList"],
-  { folder = "f1" as string | null, version = 0, pdfSearch = vi.fn().mockResolvedValue([]) as Api["pdfSearch"] } = {},
+  { folder = "f1" as string | null, version = 0, pdfSearch = vi.fn().mockResolvedValue([]) as Api["pdfSearch"], semanticOn = true } = {},
 ) {
   const onOpen = vi.fn();
   const onClose = vi.fn();
-  const api = { libraryList, pdfSearch } as unknown as Api;
-  const props = { title: "Sepse", folders: FOLDERS, onOpen, onClose };
+  const onSemantic = vi.fn();
+  const semanticStatus = vi.fn().mockResolvedValue({ installed: semanticOn, enabled: semanticOn });
+  const api = { libraryList, pdfSearch, semanticStatus } as unknown as Api;
+  const props = { title: "Sepse", folders: FOLDERS, onOpen, onClose, semantic: false, onSemantic };
   // The drawer of sensitive notes is open unless a test closes it.
   const shown = (f: string | null, ver: number, drawer: boolean) => (
     <ApiContext.Provider value={api}>
@@ -151,7 +153,7 @@ function view(
   const v = render(shown(folder, version, true));
   const again = (next: { folder?: string | null; version?: number; drawer?: boolean }) =>
     v.rerender(shown(next.folder === undefined ? folder : next.folder, next.version ?? version, next.drawer ?? true));
-  return { ...v, onOpen, onClose, again };
+  return { ...v, onOpen, onClose, onSemantic, again };
 }
 
 const titles = () => screen.queryAllByTestId("library-row").map((tr) => tr.querySelector("button")?.textContent);
@@ -168,6 +170,25 @@ async function searchLactato(libraryList: Api["libraryList"], pdfSearch: Api["pd
 }
 
 describe("library view", () => {
+  it("says the PDFs' text is not searched while the search by meaning is off", async () => {
+    const { onSemantic } = view(vi.fn().mockResolvedValue(ROWS), { semanticOn: false });
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    const field = await screen.findByShadowLabelText(t("library:filter_no_pdfs"));
+    expect(screen.queryByTestId("library-pdfs-unread")).toBeNull();
+    fireEvent.input(field, { target: { value: "lactato" } });
+    expect((await screen.findByTestId("library-pdfs-unread")).textContent).toContain("ligue a Busca por sentido");
+    fireEvent.click(screen.getByShadowText(t("library:open_semantic")));
+    expect(onSemantic).toHaveBeenCalled();
+  });
+
+  it("promises the PDFs' text, and says nothing of it, while that search is on", async () => {
+    view(vi.fn().mockResolvedValue(ROWS));
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    fireEvent.input(await screen.findByShadowLabelText(FILTER), { target: { value: "zzz" } });
+    await waitFor(() => expect(titles()).toHaveLength(0));
+    expect(screen.queryByTestId("library-pdfs-unread")).toBeNull();
+  });
+
   it("lists the folder's articles, newest first, and opens one by its title", async () => {
     const libraryList = vi.fn().mockResolvedValue(ROWS);
     const v = view(libraryList);

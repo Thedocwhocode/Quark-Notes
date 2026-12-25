@@ -346,6 +346,23 @@ async fn a_share_from_another_computer_after_a_removal_hands_over_the_new_key() 
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn linking_waits_for_words_still_on_their_way_to_the_server() {
+    let (url, words, a, n) = vault_with_note("ainda a caminho").await;
+    let b = pc();
+    let (me, server, phrase) = (Arc::clone(&b.b), url.clone(), words.join(" "));
+    let linking = tokio::spawn(async move {
+        me.link_device(&server, &phrase, "cavalo correto bateria grampo")
+            .await
+    });
+    // The server has nothing of this vault when the second computer asks.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!linking.is_finished());
+    a.b.sync_enable(&url).unwrap();
+    linking.await.unwrap().expect("linked without a second try");
+    until("the note on B", || b.b.read_note(&n.id).is_ok()).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn linking_explains_what_went_wrong() {
     let url = serve().await;
     let other = pc();

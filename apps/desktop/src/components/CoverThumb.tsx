@@ -134,6 +134,7 @@ const waiting = new Set<() => void>();
 let spent = 0;
 let asked = false;
 
+/** Draws one cover and adds the time it took to what this frame has spent. */
 function timed(draw: () => void) {
   const start = performance.now();
   try {

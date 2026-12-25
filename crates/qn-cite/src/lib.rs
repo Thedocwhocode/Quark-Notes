@@ -19,7 +19,7 @@ mod registry;
 mod retraction;
 mod ris;
 
-pub use bibtex::{from_bibtex, to_bibtex};
+pub use bibtex::{BrokenEntry, from_bibtex, from_bibtex_sparing, to_bibtex};
 pub use check::{CiteUse, Field, bad_doi, cite_uses, missing_fields};
 pub use csl::{from_csl_json, to_csl_item, to_csl_json};
 pub use doi::{find_doi, find_dois, normalize_doi};
@@ -40,16 +40,31 @@ pub use ris::{from_ris, to_ris};
 use serde_json::{Map, Value};
 use unicode_normalization::UnicodeNormalization;
 
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[derive(Clone, Debug, thiserror::Error, PartialEq, Eq)]
 pub enum CiteError {
-    #[error("not valid CSL-JSON: {0}")]
-    Csl(String),
+    #[error("not valid CSL-JSON: {why}")]
+    Csl {
+        /// Where the JSON breaks; none when it is JSON but not a list of works.
+        line: Option<usize>,
+        why: String,
+    },
     #[error("not valid BibTeX at line {line}: {why}")]
     Bibtex { line: usize, why: String },
     #[error("not valid RIS at line {line}: {why}")]
     Ris { line: usize, why: String },
     #[error("not BibTeX, RIS or CSL-JSON")]
     UnknownFormat,
+}
+
+impl CiteError {
+    /// The line of the file the error is at, when it has one.
+    pub fn line(&self) -> Option<usize> {
+        match self {
+            CiteError::Csl { line, .. } => *line,
+            CiteError::Bibtex { line, .. } | CiteError::Ris { line, .. } => Some(*line),
+            CiteError::UnknownFormat => None,
+        }
+    }
 }
 
 pub type Result<T> = std::result::Result<T, CiteError>;

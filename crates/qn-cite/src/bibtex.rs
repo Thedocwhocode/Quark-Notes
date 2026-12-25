@@ -17,71 +17,56 @@ use crate::{CiteError, Date, Kind, Name, Reference, Result, assign_keys, normali
 /// Parses a BibTeX file. Entries with no fields are skipped; a syntax
 /// error stops with the line where it happened.
 pub fn from_bibtex(text: &str) -> Result<Vec<Reference>> {
-    let mut p = Parser {
-        s: text.as_bytes(),
-        text,
-        i: 0,
-        macros: month_macros(),
-        expanded: 0,
-    };
+    let mut p = Parser::new(text);
     let mut refs = Vec::new();
-    while let Some(at) = text[p.i..].find('@') {
-        p.i += at + 1;
-        let kind = p.ident().to_ascii_lowercase();
-        p.ws();
-        let close = match p.peek() {
-            Some(b'{') => b'}',
-            Some(b'(') => b')',
-            // "@" in free text between entries is a comment.
-            _ => continue,
-        };
-        p.i += 1;
-        match kind.as_str() {
-            "comment" | "preamble" => p.skip_group(close)?,
-            "string" => {
-                p.ws();
-                let name = p.ident().to_ascii_lowercase();
-                p.ws();
-                p.expect(b'=')?;
-                let value = p.value()?;
-                p.macros.insert(name, value);
-                p.ws();
-                p.expect(close)?;
-            }
-            _ => {
-                p.ws();
-                let key = p.until(&[b',', close]).trim().to_string();
-                let mut fields: Vec<(String, String)> = Vec::new();
-                loop {
-                    p.ws();
-                    match p.peek() {
-                        Some(c) if c == close => {
-                            p.i += 1;
-                            break;
-                        }
-                        Some(b',') => {
-                            p.i += 1;
-                            continue;
-                        }
-                        None => return Err(p.err("entry not closed")),
-                        _ => {}
-                    }
-                    let name = p.ident().to_ascii_lowercase();
-                    if name.is_empty() {
-                        return Err(p.err("expected a field name"));
-                    }
-                    p.ws();
-                    p.expect(b'=')?;
-                    let value = p.value()?;
-                    fields.push((name, value));
-                }
-                if !fields.is_empty() {
-                    refs.push(entry_to_reference(&kind, key, &fields));
-                }
-            }
-        }
+    while p.next_entry() {
+        refs.extend(p.entry()?);
     }
     Ok(refs)
+}
+
+/// An entry [`from_bibtex_sparing`] could not read.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct BrokenEntry {
+    /// The line its "@" is on.
+    pub line: usize,
+    /// Its citation key, or nothing when the entry has none to read.
+    pub key: String,
+}
+
+/// How many broken entries [`from_bibtex_sparing`] passes over. Each may
+/// be read to the end of the file before it is known to be broken, and a
+/// file with more than this is not one with a few slips in it.
+const MAX_BROKEN: usize = 100;
+
+/// Parses a BibTeX file, passing over the entries it cannot read: those
+/// come back apart, and reading goes on at the next line that opens an
+/// entry. An error when nothing could be read, or too much is broken.
+pub fn from_bibtex_sparing(text: &str) -> Result<(Vec<Reference>, Vec<BrokenEntry>)> {
+    let mut p = Parser::new(text);
+    let (mut refs, mut broken) = (Vec::new(), Vec::new());
+    let mut first = None;
+    while p.next_entry() {
+        let start = p.i;
+        let Err(e) = p.entry().map(|r| refs.extend(r)) else {
+            continue;
+        };
+        if broken.len() == MAX_BROKEN {
+            return Err(e);
+        }
+        first.get_or_insert(e);
+        p.i = start;
+        broken.push(BrokenEntry {
+            line: p.line(),
+            key: p.key_ahead(),
+        });
+        p.i = start;
+        p.skip_to_opening();
+    }
+    match first {
+        Some(e) if refs.is_empty() => Err(e),
+        _ => Ok((refs, broken)),
+    }
 }
 
 struct Parser<'a> {
@@ -99,7 +84,125 @@ struct Parser<'a> {
 const MAX_VALUE: usize = 1 << 20;
 const MAX_EXPANDED: usize = 64 << 20;
 
-impl Parser<'_> {
+impl<'a> Parser<'a> {
+    /// A parser at the start of `text`, knowing the month macros.
+    fn new(text: &'a str) -> Self {
+        Self {
+            s: text.as_bytes(),
+            text,
+            i: 0,
+            macros: month_macros(),
+            expanded: 0,
+        }
+    }
+
+    /// Moves the cursor past the next "@"; false when there is none.
+    fn next_entry(&mut self) -> bool {
+        match self.text[self.i..].find('@') {
+            Some(at) => {
+                self.i += at + 1;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Moves the cursor to the next line that opens an entry ("@article{"),
+    /// or to the end of the text.
+    fn skip_to_opening(&mut self) {
+        while let Some(at) = self.text[self.i..].find('\n') {
+            self.i += at + 1;
+            let start = self.i;
+            self.ws();
+            let opens = self.peek() == Some(b'@') && {
+                self.i += 1;
+                let named = !self.ident().is_empty();
+                self.ws();
+                named && matches!(self.peek(), Some(b'{' | b'('))
+            };
+            self.i = start;
+            if opens {
+                return;
+            }
+        }
+        self.i = self.s.len();
+    }
+
+    /// The citation key of the entry whose "@" was just passed: what its
+    /// first line has before the comma.
+    fn key_ahead(&mut self) -> String {
+        self.ident();
+        self.ws();
+        self.i = (self.i + 1).min(self.s.len());
+        let line = self.text.get(self.i..).unwrap_or_default();
+        let line = line.lines().next().unwrap_or_default();
+        match line.split_once(',') {
+            Some((key, _)) if !key.contains(['=', '{', '}']) => {
+                key.trim().chars().take(80).collect()
+            }
+            _ => String::new(),
+        }
+    }
+
+    /// Reads the entry whose "@" was just passed: a reference, when it is
+    /// one with fields. A `@string` adds its macro.
+    fn entry(&mut self) -> Result<Option<Reference>> {
+        let kind = self.ident().to_ascii_lowercase();
+        self.ws();
+        let close = match self.peek() {
+            Some(b'{') => b'}',
+            Some(b'(') => b')',
+            // "@" in free text between entries is a comment.
+            _ => return Ok(None),
+        };
+        self.i += 1;
+        match kind.as_str() {
+            "comment" | "preamble" => self.skip_group(close)?,
+            "string" => {
+                self.ws();
+                let name = self.ident().to_ascii_lowercase();
+                self.ws();
+                self.expect(b'=')?;
+                let value = self.value()?;
+                self.macros.insert(name, value);
+                self.ws();
+                self.expect(close)?;
+            }
+            _ => {
+                self.ws();
+                let key = self.until(&[b',', close]).trim().to_string();
+                let mut fields: Vec<(String, String)> = Vec::new();
+                loop {
+                    self.ws();
+                    match self.peek() {
+                        Some(c) if c == close => {
+                            self.i += 1;
+                            break;
+                        }
+                        Some(b',') => {
+                            self.i += 1;
+                            continue;
+                        }
+                        None => return Err(self.err("entry not closed")),
+                        _ => {}
+                    }
+                    let name = self.ident().to_ascii_lowercase();
+                    if name.is_empty() {
+                        return Err(self.err("expected a field name"));
+                    }
+                    self.ws();
+                    self.expect(b'=')?;
+                    let value = self.value()?;
+                    fields.push((name, value));
+                }
+                if !fields.is_empty() {
+                    return Ok(Some(entry_to_reference(&kind, key, &fields)));
+                }
+            }
+        }
+        Ok(None)
+    }
+
     /// The byte at the cursor, or `None` at the end of the text.
     fn peek(&self) -> Option<u8> {
         self.s.get(self.i).copied()
@@ -1128,6 +1231,43 @@ Texto solto entre entradas, com um @ no meio.
                 why: "expected a field name".into()
             }
         );
+    }
+
+    #[test]
+    fn a_broken_entry_does_not_take_the_others_with_it() {
+        let text = "@article{boa1, title = {Um}, year = 2020}\n\
+            @article{ruim, title = {aberto,\n  year = {2021}\n}\n\
+            \n@article{boa2,\n  title = {Dois}, note = {fala com ana@exemplo.org}}\n\
+            @article{semcampo,\n  = {sem nome}}\n\
+            @article{boa3, title = {Três}}\n\
+            @book{fim, title = {nunca fecha";
+        let (refs, broken) = from_bibtex_sparing(text).unwrap();
+        let titles: Vec<&str> = refs.iter().map(|r| r.title.as_str()).collect();
+        assert_eq!(titles, ["Um", "Dois", "Três"]);
+        let broken: Vec<(usize, &str)> = broken.iter().map(|b| (b.line, b.key.as_str())).collect();
+        assert_eq!(broken, [(2, "ruim"), (8, "semcampo"), (11, "fim")]);
+        // Nothing to keep: the file is refused, as `from_bibtex` does.
+        assert!(from_bibtex_sparing("@article{x,\n  title = {aberto,\n}\n").is_err());
+        // A whole file reads the same both ways.
+        assert_eq!(
+            from_bibtex_sparing(SAMPLE).unwrap(),
+            (from_bibtex(SAMPLE).unwrap(), vec![])
+        );
+    }
+
+    #[test]
+    fn a_file_with_too_much_broken_is_refused() {
+        let text = |n: usize| {
+            format!(
+                "@misc{{boa, title = {{Boa}}}}\n{}",
+                "@misc{x, = 1}\n".repeat(n)
+            )
+        };
+        assert_eq!(
+            from_bibtex_sparing(&text(MAX_BROKEN)).unwrap().1.len(),
+            MAX_BROKEN
+        );
+        assert!(from_bibtex_sparing(&text(MAX_BROKEN + 1)).is_err());
     }
 
     #[test]

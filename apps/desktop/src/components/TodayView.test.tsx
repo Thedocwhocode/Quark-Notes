@@ -128,7 +128,11 @@ describe("today tab", () => {
     await waitFor(() => expect(api.tasksUpdate).toHaveBeenCalledWith(a, longer));
     await screen.findByShadowText("10:00–11:00");
     set(listOf({ ...longer, at: null }));
+    // An empty field says so, since a webview may draw the time now in it.
+    const empty = () => screen.getByLabelText('Hora de "Escrever" na grade').parentElement?.getAttribute("data-empty");
+    expect(empty()).toBeNull();
     setTime('Hora de "Escrever" na grade', "");
+    expect(empty()).toBe("Sem hora");
     await waitFor(() => expect(api.tasksUpdate).toHaveBeenCalledWith(longer, { ...longer, at: null }));
     await waitFor(() => expect(screen.queryByShadowText("10:00–11:00")).toBeNull());
     // Leaving the field unchanged writes nothing more.

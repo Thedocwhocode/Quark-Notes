@@ -18,6 +18,15 @@ Back to the [README](README.en.md).
 - **In Portuguese, "a quinta edição" (the fifth edition) is no longer a Thursday.** Portuguese weekdays are also ordinals, and the title lost words. Note boxes already turned into tasks under the old title do not become repeated tasks.
 - **Numbers in tables are read the way your language writes them.** In English "1,500" is one thousand five hundred; in Portuguese and Spanish, "1.500" is, and it used to become 1.5. A value that does not fit the column now shows in the notice. **Check older tables:** a number typed with a thousands mark before this version may have been stored as a decimal, and the app cannot tell which you meant.
 - **Tab goes to the next cell.** Before, it landed on the button that deletes the row, and Enter then deleted it without asking. Now Tab goes on, Shift+Tab goes back, and deleting a row with something in it asks for a second click. In a date, Tab still goes from the day to the month and the year.
+- **An empty date or time says so.** The task editor and the day view drew today's date and the time now in an empty field, as if they were set. They now show "No date" and "No time" until you step into them.
+- **Italic and bold can be put on the same words.** Ctrl+I on a bold word used to take half of the bold away; now it adds the italic, and each shortcut takes off only its own mark.
+- **Formula and Image keep the words you selected.** The selected text goes inside the formula, LaTeX braces and all, or becomes the description of the image, instead of being replaced by an example.
+- **A link to a site is no longer a dead button.** Clicking it in the preview shows the address, with a button to copy it. The app still does not open the browser by itself.
+- **The library says when it does not search inside the PDFs.** That search needs Search by meaning. While it is off, the filter no longer promises the PDFs' text and offers a button to turn it on.
+- **One broken BibTeX entry no longer keeps the whole file out.** The good ones come in, and the app names the ones left out by line and key. A review's import is still all or nothing, because its PRISMA diagram counts every record.
+- **Linking a second device waits for the first.** Right after you turned sync on, the server could answer that it did not know your 24 words. The app now asks again for up to 7 seconds before it says so.
+- **Server refusals and broken files are explained in your language.** The wrong share code, the damaged reference file and the requests the sync server turns down no longer show text in English inside another language.
+- **Zero is plural in Portuguese.** "0 linha" is now "0 linhas" across the app.
 
 ### v0.10.33: faster search in a large vault
 

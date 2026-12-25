@@ -46,6 +46,8 @@
   "field_note": "Anotação",
   "field_due": "Data",
   "field_time": "Hora",
+  "no_date": "Sem data",
+  "no_time": "Sem hora",
   "field_priority": "Prioridade",
   "field_labels": "Etiquetas (separadas por vírgula)",
   "field_project": "Projeto",

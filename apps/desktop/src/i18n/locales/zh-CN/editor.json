@@ -21,6 +21,9 @@
   "link_untitled": "无标题",
   "link_create": "新建笔记“{{title}}”",
   "link_missing": "你没有的笔记",
+  "link_outside": "本应用不会打开外部地址。请复制后粘贴到浏览器：",
+  "link_copy": "复制地址",
+  "link_copied": "已复制",
   "link_failed": "无法创建链接的笔记（{{error}}）。",
   "cite_sensitive": "它在一条敏感笔记中：打开抽屉后才能引用"
 }

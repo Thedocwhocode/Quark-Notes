@@ -46,6 +46,8 @@
   "field_note": "Note",
   "field_due": "Date",
   "field_time": "Time",
+  "no_date": "No date",
+  "no_time": "No time",
   "field_priority": "Priority",
   "field_labels": "Labels (comma separated)",
   "field_project": "Project",

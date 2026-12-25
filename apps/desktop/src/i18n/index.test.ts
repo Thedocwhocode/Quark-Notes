@@ -202,6 +202,15 @@ describe("the four languages", () => {
     expect(t("manuscript:words", { count: 0, n: "0" })).toBe("0 words");
   });
 
+  // Portuguese's plural rule puts 0 with 1, but nobody writes "0 linha".
+  it("counts zero in the plural in every language", () => {
+    for (const [locale, text] of [["pt-BR", "0 já estavam"], ["en", "0 were"], ["es", "0 ya estaban"]] as const) {
+      setLocale(locale);
+      expect(t("references:duplicates", { count: 0 })).toContain(text);
+      expect(t("references:duplicates", { count: 1 })).not.toContain(text.slice(2));
+    }
+  });
+
   it("shows the key itself when no language has the phrase", () => {
     expect(t("notes:nao_existe")).toBe("notes:nao_existe");
     expect(hasKey("notes:new_note")).toBe(true);

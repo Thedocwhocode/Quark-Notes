@@ -46,6 +46,8 @@
   "field_note": "备注",
   "field_due": "日期",
   "field_time": "时间",
+  "no_date": "无日期",
+  "no_time": "无时间",
   "field_priority": "优先级",
   "field_labels": "标签（用逗号分隔）",
   "field_project": "项目",

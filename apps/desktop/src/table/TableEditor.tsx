@@ -493,6 +493,7 @@ function CellField({
     <input
       autoFocus
       aria-label={label}
+      className={col.type === "date" && !draft ? "qn-native-empty" : undefined}
       type={col.type === "date" ? "date" : "text"}
       inputMode={col.type === "number" ? "decimal" : undefined}
       value={draft}

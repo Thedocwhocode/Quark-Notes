@@ -1,12 +1,14 @@
 // Renders the engine's HTML in a shadow root (so its styles never leak into
 // the app), after DOMPurify, with KaTeX for math. A click on a block jumps
 // the editor to that block's source.
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import DOMPurify from "dompurify";
 import katex from "katex";
 import katexCss from "katex/dist/katex.min.css?inline";
 import { DOC_CSS } from "./docStyles";
 import type { Rendered } from "../lib/types";
+import { Alert, Button } from "../ui";
+import { useT } from "../i18n";
 import { byteToUtf16 } from "../lib/offsets";
 import { findLinks, linkLabel, type LinkTitle, type LinkTitleCache } from "../editor/noteLinks";
 
@@ -139,6 +141,12 @@ export function Preview({ rendered, source, onJump, cursor, links }: PreviewProp
   jumpRef.current = onJump;
   const linksRef = useRef(links);
   linksRef.current = links;
+  const { t } = useT();
+  // The address of the outside link last clicked, and whether it was copied.
+  const [outside, setOutside] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  // The notice is about the text it was clicked in: gone with another note or an edit.
+  useEffect(() => setOutside(null), [rendered]);
   // Counts the renderings shown, so titles arriving for an older one are dropped.
   const shown = useRef(0);
 
@@ -165,6 +173,9 @@ export function Preview({ rendered, source, onJump, cursor, links }: PreviewProp
         ev.preventDefault();
         if (href.startsWith("#")) {
           root.getElementById(decodeURIComponent(href.slice(1)))?.scrollIntoView({ behavior: "smooth" });
+        } else if (href) {
+          setOutside(href);
+          setCopied(false);
         }
         return;
       }
@@ -197,5 +208,17 @@ export function Preview({ rendered, source, onJump, cursor, links }: PreviewProp
     best?.scrollIntoView({ block: "nearest" });
   }, [cursor, rendered]);
 
-  return <div ref={host} className="qn-preview" data-testid="preview" />;
+  return (
+    <div className="qn-preview">
+      <div ref={host} data-testid="preview" />
+      {outside !== null && (
+        <Alert className="qn-outside" onClose={() => setOutside(null)}>
+          {t("editor:link_outside")} <strong>{outside}</strong>{" "}
+          <Button onClick={() => void navigator.clipboard.writeText(outside).then(() => setCopied(true), () => undefined)}>
+            {copied ? t("editor:link_copied") : t("editor:link_copy")}
+          </Button>
+        </Alert>
+      )}
+    </div>
+  );
 }

@@ -20,6 +20,8 @@ pub enum CoreError {
     NotFound(String),
     #[error("invalid input: {0}")]
     Invalid(String),
+    #[error("that is not a Quark Notes share code")]
+    NotShareCode,
     #[error("this note is read-only: {0}")]
     ReadOnly(String),
     #[error(transparent)]

@@ -18,6 +18,15 @@ Volver al [README](README.es.md).
 - **En portugués, "a quinta edição" (la quinta edición) ya no es un jueves.** Los días de la semana en portugués también son ordinales, y el título perdía palabras. Las casillas de notas que ya se habían vuelto tareas con el título antiguo no se vuelven tareas repetidas.
 - **"1.500" en una tabla es mil quinientos.** El número se lee como lo escribe tu idioma; antes "1.500" se guardaba como 1,5 y "1.234,56" se rechazaba. Un valor que no cabe en la columna ahora aparece escrito en el aviso. **Revisa las tablas antiguas:** un "1.500" escrito antes de esta versión quedó guardado como 1,5, y la app no puede saber cuál de los dos querías.
 - **Tab pasa a la celda siguiente.** Antes llevaba al botón de eliminar la fila, y un Enter la borraba sin preguntar. Ahora Tab avanza, Shift+Tab retrocede, y eliminar una fila con contenido pide un segundo clic. En una fecha, Tab sigue pasando del día al mes y al año.
+- **Una fecha o una hora vacía lo dice.** El editor de tareas y la vista del día dibujaban la fecha de hoy y la hora actual en un campo vacío, como si estuvieran puestas. Ahora muestran "Sin fecha" y "Sin hora" hasta que entras en ellos.
+- **La cursiva y la negrita caben en las mismas palabras.** Ctrl+I sobre una palabra en negrita quitaba la mitad de la negrita; ahora añade la cursiva, y cada atajo quita solo su propia marca.
+- **Fórmula e Imagen conservan las palabras seleccionadas.** El texto seleccionado entra en la fórmula, con las llaves de LaTeX, o pasa a ser la descripción de la imagen, en vez de cambiarse por un ejemplo.
+- **Un enlace a un sitio ya no es un botón muerto.** Al hacer clic en la vista previa aparece la dirección, con un botón para copiarla. La app sigue sin abrir el navegador por su cuenta.
+- **La biblioteca avisa cuando no busca dentro de los PDF.** Esa búsqueda necesita la Búsqueda por significado. Mientras está apagada, el filtro ya no promete el texto de los PDF y ofrece un botón para activarla.
+- **Una entrada de BibTeX con errores ya no deja fuera el archivo entero.** Las buenas entran, y la app nombra las que quedaron fuera por línea y clave. La importación de una revisión sigue siendo todo o nada, porque su diagrama PRISMA cuenta cada registro.
+- **Vincular un segundo dispositivo espera al primero.** Justo después de activar la sincronización, el servidor podía responder que no conocía tus 24 palabras. Ahora la app vuelve a preguntar durante unos 7 segundos antes de decirlo.
+- **Los rechazos del servidor y los archivos dañados se explican en tu idioma.** El código para compartir equivocado, el archivo de referencias dañado y las solicitudes que rechaza el servidor ya no muestran texto en inglés.
+- **El cero va en plural en portugués.** "0 linha" ahora es "0 linhas" en toda la app.
 
 ### v0.10.33: búsqueda más rápida en una bóveda grande
 

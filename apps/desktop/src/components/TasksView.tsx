@@ -712,15 +712,18 @@ function TaskEditor({ ctx, task: live }: { ctx: Ctx; task: Task }) {
 
 /** A native day or time field (the Material text field has neither), named by its label. */
 function NativeField({ label, type, value, onValue }: { label: string; type: "date" | "time"; value: string; onValue: (v: string) => void }) {
+  const { t } = useT();
   return (
     <label className="qn-caption" style={{ display: "flex", flexDirection: "column", gap: 2, color: "var(--md-sys-color-on-surface-variant)" }}>
       {label}
-      <input
-        type={type}
-        value={value}
-        onChange={(e) => onValue(e.target.value)}
-        style={{ font: "inherit", fontSize: 14, padding: "6px 8px", borderRadius: 8, border: "1px solid var(--md-sys-color-outline)", background: "transparent", color: "var(--md-sys-color-on-surface)" }}
-      />
+      <span className="qn-native" data-empty={value ? undefined : type === "date" ? t("tasks:no_date") : t("tasks:no_time")}>
+        <input
+          type={type}
+          value={value}
+          onChange={(e) => onValue(e.target.value)}
+          style={{ font: "inherit", fontSize: 14, padding: "6px 8px", borderRadius: 8, border: "1px solid var(--md-sys-color-outline)", background: "transparent", color: "var(--md-sys-color-on-surface)" }}
+        />
+      </span>
     </label>
   );
 }
