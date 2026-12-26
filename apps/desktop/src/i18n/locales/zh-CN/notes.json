@@ -1,5 +1,7 @@
 {
   "new_note": "新建笔记",
+  "saving": "正在保存…",
+  "saved": "已保存",
   "new_canvas": "新建画板",
   "new_canvas_hint": "新建画板（画布）",
   "new_table": "新建表格",

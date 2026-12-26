@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type DragEvent, type MouseEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type DragEvent, type MouseEvent } from "react";
 import { Divider, Icon, IconButton, List, ListItem, Menu, MenuItem, Tooltip } from "../ui";
 import type { CoverRendered, Folder, NoteKind, NoteSummary } from "../lib/types";
 import type { IconName } from "../ui/icons";
@@ -6,6 +6,7 @@ import { CoverThumb } from "./CoverThumb";
 import { ImageThumb } from "./ImageThumb";
 import { getLocale, useT, type Locale } from "../i18n";
 import { startNoteDrag } from "../lib/noteDrag";
+import { noteSaves } from "../lib/noteSaves";
 
 /** Two formatters per language, built once: the list formats a date for
  * every note on every render, and building a formatter costs far more than
@@ -50,6 +51,26 @@ export function Snippet({ text }: { text: string }) {
         ),
       )}
     </>
+  );
+}
+
+/** "Salvo" beside the time of the note on screen, once something changed in it.
+ * Notes save by themselves, and this is where the app says so. */
+function SavedMark({ noteId }: { noteId: string }) {
+  const { t } = useT();
+  const state = useSyncExternalStore(noteSaves.subscribe, () => noteSaves.state(noteId));
+  if (state !== "saving" && state !== "saved") return null;
+  return (
+    <span data-testid="saved-mark" style={{ marginRight: 6, whiteSpace: "nowrap" }}>
+      {state === "saving" ? (
+        t("notes:saving")
+      ) : (
+        <>
+          <Icon name="check" size={13} style={{ verticalAlign: "-2px", marginInlineEnd: 2 }} />
+          {t("notes:saved")}
+        </>
+      )}
+    </span>
   );
 }
 
@@ -191,9 +212,9 @@ export function NoteList(props: NoteListProps) {
             className="qn-note-item"
             data-testid="note-item"
             // Outside the trash a note can be dragged onto a board, which
-            // pins a card for it (phase 18, deliverable 4a).
+            // pins a card for it (phase 18, deliverable 4a), or into a folder.
             draggable={!inTrash}
-            onDragStart={inTrash ? undefined : (e: DragEvent<HTMLElement>) => startNoteDrag(e, n.id)}
+            onDragStart={inTrash ? undefined : (e: DragEvent<HTMLElement>) => startNoteDrag(e, n.id, n.title || t("notes:untitled"))}
           >
             <div style={{ display: "flex", gap: 10, minWidth: 0 }}>
               {/* A cover can carry the note's words: none for a guarded one. */}
@@ -218,6 +239,7 @@ export function NoteList(props: NoteListProps) {
                   <span style={{ marginRight: 6 }}>
                     {formatWhen(n.updated_at, Date.now(), locale)}
                   </span>
+                  {n.id === selectedId && !inTrash && <SavedMark noteId={n.id} />}
                   {byMeaning?.[n.id] && (
                     <span style={{ color: "var(--md-sys-color-primary)", fontWeight: 600, marginRight: 6 }}>
                       {t("notes:by_meaning")}

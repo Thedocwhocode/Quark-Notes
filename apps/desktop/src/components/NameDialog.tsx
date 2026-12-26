@@ -49,10 +49,12 @@ export interface ConfirmDialogProps {
   confirm: string;
   onClose: () => void;
   onConfirm: () => void;
+  /** False for an action that loses nothing: its button is not red. */
+  destructive?: boolean;
 }
 
 /** A small dialog that asks the person to confirm an action before it happens. */
-export function ConfirmDialog({ open, title, body, confirm, onClose, onConfirm }: ConfirmDialogProps) {
+export function ConfirmDialog({ open, title, body, confirm, onClose, onConfirm, destructive = true }: ConfirmDialogProps) {
   const { t } = useT();
   return (
     <Dialog
@@ -63,7 +65,7 @@ export function ConfirmDialog({ open, title, body, confirm, onClose, onConfirm }
       actions={
         <>
           <Button onClick={onClose}>{t("ui:cancel")}</Button>
-          <Button tone="error" variant="filled" onClick={onConfirm}>
+          <Button tone={destructive ? "error" : undefined} variant="filled" onClick={onConfirm}>
             {confirm}
           </Button>
         </>

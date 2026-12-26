@@ -23,7 +23,19 @@ interface NoteEntry {
   pushes: number;
   /** A change was refused and the person has not discarded it. */
   refused: boolean;
+  /** A change was lost and its screen has said so (a board): "saved" would
+   * not be true until the note is read again. */
+  missed: boolean;
+  /** The last thing done to the note was not kept, such as a file that did
+   * not go in; the next change starts clean. */
+  failed: boolean;
+  /** Someone already waits for the saves under way, to tell the screens. */
+  awaited: boolean;
 }
+
+/** How a note's saves stand: nothing changed since the app opened, a change
+ * on its way, everything kept, or a change the vault refused. */
+export type SaveState = "untouched" | "saving" | "saved" | "refused";
 
 const notes = new Map<string, NoteEntry>();
 const listeners = new Set<() => void>();
@@ -32,7 +44,7 @@ const listeners = new Set<() => void>();
 function entry(noteId: string): NoteEntry {
   let e = notes.get(noteId);
   if (!e) {
-    e = { writers: new Set(), pushes: 0, refused: false };
+    e = { writers: new Set(), pushes: 0, refused: false, missed: false, failed: false, awaited: false };
     notes.set(noteId, e);
   }
   return e;
@@ -43,7 +55,27 @@ function mark(noteId: string, refused: boolean) {
   const e = entry(noteId);
   if (e.refused === refused) return;
   e.refused = refused;
+  tell();
+}
+
+/** Tells the screens watching the logbook that something in it changed. */
+function tell() {
   for (const l of listeners) l();
+}
+
+/** Tells the screens that note `noteId` is being saved, and again once it is. */
+async function follow(noteId: string) {
+  const e = entry(noteId);
+  if (e.awaited) return;
+  e.awaited = true;
+  // The writer starts right after it says a change was queued.
+  await Promise.resolve();
+  tell();
+  // A change that came right as the wait ended is waited for too.
+  do await noteSaves.settle(noteId);
+  while (noteSaves.busy(noteId));
+  e.awaited = false;
+  tell();
 }
 
 export const noteSaves = {
@@ -59,7 +91,52 @@ export const noteSaves = {
 
   /** Notes that a change was queued for the note. */
   pushed(noteId: string) {
-    entry(noteId).pushes++;
+    const e = entry(noteId);
+    e.pushes++;
+    e.failed = false;
+    void follow(noteId);
+  },
+
+  /** Counts `job`, a one-off write to the note such as a file going in, as
+   * one of its writers until it ends, well or not; gives `job` back. */
+  during<T>(noteId: string, job: Promise<T>): Promise<T> {
+    let pending = true;
+    const over = job.then(
+      () => void (pending = false),
+      () => {
+        pending = false;
+        noteSaves.lost(noteId);
+      },
+    );
+    const w: Saver = {
+      flush: () => over,
+      get pending() {
+        return pending;
+      },
+    };
+    noteSaves.join(noteId, w);
+    noteSaves.leave(noteId, w);
+    noteSaves.pushed(noteId);
+    return job;
+  },
+
+  /** What was just done to the note was not kept, and its screen says so: a
+   * file that did not go in, a cell with a value it cannot hold. */
+  lost(noteId: string) {
+    entry(noteId).failed = true;
+    tell();
+  },
+
+  /** A change of the note was lost, and its own screen tells the person. */
+  miss(noteId: string) {
+    entry(noteId).missed = true;
+    tell();
+  },
+
+  /** The note's screen was read again from the vault: it shows what is kept. */
+  reread(noteId: string) {
+    entry(noteId).missed = false;
+    tell();
   },
 
   /** Changes whenever a change is queued for the note, by any editor. */
@@ -81,6 +158,23 @@ export const noteSaves = {
     }
   },
 
+  /** Waits for every save under way, of any note, and says whether all was
+   * kept: what was waited for, and the notes with an editor open now, such as
+   * a card's beside its board or one picked during the wait. */
+  async allKept(): Promise<boolean> {
+    const asked = new Set<string>();
+    for (;;) {
+      const busy = [...notes.keys()].filter((id) => noteSaves.busy(id));
+      if (busy.length === 0) break;
+      for (const id of busy) {
+        asked.add(id);
+        await noteSaves.settle(id);
+      }
+    }
+    for (const [id, e] of notes) if (e.writers.size > 0) asked.add(id);
+    return ![...asked].some((id) => noteSaves.state(id) === "refused");
+  },
+
   /** The vault refused one of the note's changes. */
   refuse(noteId: string) {
     mark(noteId, true);
@@ -96,7 +190,15 @@ export const noteSaves = {
     return notes.get(noteId)?.refused ?? false;
   },
 
-  /** Calls `l` whenever a refusal mark changes; returns the undo. */
+  /** How the note's saves stand now. */
+  state(noteId: string): SaveState {
+    const e = notes.get(noteId);
+    if (e?.refused || e?.missed || e?.failed) return "refused";
+    if (!e || e.pushes === 0) return "untouched";
+    return e.awaited || noteSaves.busy(noteId) ? "saving" : "saved";
+  },
+
+  /** Calls `l` whenever a refusal mark or a note's save changes; returns the undo. */
   subscribe(l: () => void) {
     listeners.add(l);
     return () => void listeners.delete(l);

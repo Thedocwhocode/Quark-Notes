@@ -3,6 +3,7 @@
 // `lib/orderedWriter.ts`).
 import type { CanvasElement, NoteSummary } from "../lib/types";
 import type { CanvasChange } from "./wasm";
+import { noteSaves } from "../lib/noteSaves";
 import { OrderedWriter } from "../lib/orderedWriter";
 
 export interface Batch {
@@ -28,12 +29,33 @@ export function toBatch(changes: CanvasChange[]): Batch {
 
 type Apply = (puts: CanvasElement[], removes: string[]) => Promise<NoteSummary>;
 
-/** The board's writer: each batch keeps only the last state of each element. */
+/** The board's writer: each batch keeps only the last state of each element.
+ * It signs in at the note's save logbook (`noteSaves`), so what waits for the
+ * note's saves waits for the drawing too. */
 export class Persister extends OrderedWriter<CanvasChange> {
-  constructor(apply: Apply, onSaved: (n: NoteSummary) => void, onError: (e: unknown) => void) {
+  constructor(
+    private readonly noteId: string,
+    apply: Apply,
+    onSaved: (n: NoteSummary) => void,
+    onError: (e: unknown) => void,
+  ) {
     super(async (changes) => {
       const { puts, removes } = toBatch(changes);
       onSaved(await apply(puts, removes));
-    }, onError);
+    }, (e) => {
+      noteSaves.miss(noteId);
+      onError(e);
+    });
+    noteSaves.join(noteId, this);
+  }
+
+  override push(changes: CanvasChange[]) {
+    if (changes.length > 0) noteSaves.pushed(this.noteId);
+    super.push(changes);
+  }
+
+  /** The board is closing: it leaves the logbook once all is stored. */
+  release() {
+    noteSaves.leave(this.noteId, this);
   }
 }

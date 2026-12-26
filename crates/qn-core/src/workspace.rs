@@ -1216,6 +1216,55 @@ impl Workspace {
         self.erase_note(id)
     }
 
+    /// Whether nothing was ever put in note `id`: no change in its document
+    /// (its text, elements, cover and comments all live there), no file, no
+    /// task, no pin and no sensitive mark, its own or its folder's (taking away a
+    /// guarded note is written in the access log, and this is not). A note typed
+    /// in and emptied again, or one shared with us, is not untouched.
+    fn is_untouched(&mut self, id: &str) -> Result<bool> {
+        let row = self.store.note(id)?;
+        if !row.kind.is_note()
+            || row.trashed_at.is_some()
+            || row.pinned
+            || row.guarded
+            || self.store.shared_access(id)?.is_some()
+            || !self.doc(id)?.version().is_empty()
+        {
+            return Ok(false);
+        }
+        if self.manifest_stale {
+            self.reload_manifest()?;
+        }
+        // The store and the manifest are both asked: each may know of a file
+        // or a person before the other does.
+        Ok(self.store.attachments(id)?.is_empty()
+            && self.manifest.attachments().iter().all(|a| a.note != id)
+            && self.members(id)?.is_empty()
+            && self.manifest.members().iter().all(|m| m.note != id)
+            && !self.has_task_of(id)?)
+    }
+
+    /// Takes away a new note the person left without putting anything in it;
+    /// whether it did ([`Self::is_untouched`] says no to any other note).
+    /// `made_in` is the folder it was made in: one put elsewhere since, even
+    /// blank, was meant to stay.
+    ///
+    /// In a vault that never synced, the note goes for good: there is nothing
+    /// in it to keep. With sync, another device may already have written in
+    /// it and not reached us yet, so it goes to the trash, where those words
+    /// can still be found.
+    pub fn discard_untouched(&mut self, id: &str, made_in: Option<&str>) -> Result<bool> {
+        if self.store.note(id)?.folder_id.as_deref() != made_in || !self.is_untouched(id)? {
+            return Ok(false);
+        }
+        if self.sync_server_ever()?.is_some() {
+            self.trash_note(id)?;
+        } else {
+            self.erase_note(id)?;
+        }
+        Ok(true)
+    }
+
     /// Erases a note for good, here and (through the manifest) on the
     /// account's other devices, without the trash step.
     ///
@@ -2979,6 +3028,29 @@ mod tests {
     const PW: &str = "correct horse battery staple 42";
     const PW2: &str = "another long passphrase here 99";
     const FAST: KdfParams = KdfParams::insecure_fast();
+
+    /// A file kept here that the manifest does not list yet (its write
+    /// failed, and so did taking the file back) keeps its note too.
+    #[test]
+    fn a_note_with_an_unlisted_file_is_not_discarded() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut ws, _) = Workspace::create(dir.path(), PW, FAST).unwrap();
+        let id = ws.create_note(None, crate::NoteKind::Doc).unwrap().id;
+        let row = qn_store::AttachmentRow {
+            id: "a1".into(),
+            note_id: id.clone(),
+            name: "artigo.pdf".into(),
+            mime: "application/pdf".into(),
+            size: 1,
+            sha256: "00".into(),
+            doi: None,
+            key: vec![0],
+            created_at: 0,
+        };
+        ws.store.put_attachment(&row, &[]).unwrap();
+        assert!(!ws.discard_untouched(&id, None).unwrap());
+        assert_eq!(ws.attachments(&id).unwrap().len(), 1);
+    }
 
     /// A change kept while its search text could not be made is found
     /// after the same change is saved again, though nothing new is stored.

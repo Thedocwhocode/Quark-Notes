@@ -22,6 +22,10 @@ export interface ListItemProps {
   /** A row that can be dragged elsewhere (a note onto a board). */
   draggable?: boolean;
   onDragStart?: (e: DragEvent<HTMLElement>) => void;
+  /** A row something can be dropped on (a note onto a folder). */
+  onDragOver?: (e: DragEvent<HTMLElement>) => void;
+  onDragLeave?: (e: DragEvent<HTMLElement>) => void;
+  onDrop?: (e: DragEvent<HTMLElement>) => void;
   "data-testid"?: string;
   "aria-label"?: string;
   /** For a row that opens and closes children, like a folder. */

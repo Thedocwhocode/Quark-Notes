@@ -8,7 +8,7 @@
 // Analogy: a rubber stamp made on the spot. The tab carves it from what you
 // typed, lets you press it on paper (copy) or keep the stamp (save), and
 // throws the carving away when you leave.
-import { useEffect, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { Alert, Button, Icon, Select, TextField } from "../ui";
 import { useT } from "../i18n";
 import { errorText } from "../lib/api";
@@ -115,7 +115,7 @@ export function QrView() {
   const ready = preview.kind === "svg" && preview.text === text && preview.level === level && !busy;
 
   return (
-    <div className="qn-page" style={{ height: "100%", overflow: "auto", maxWidth: 720 }}>
+    <div className="qn-page qn-page-column" style={{ height: "100%", overflow: "auto", "--qn-column": "688px" } as CSSProperties}>
       <h2 className="qn-page-title">{t("qr:title")}</h2>
       <TextField label={t("qr:text")} value={text} onValue={setText} multiline rows={4} spellCheck={false} />
       <p className="qn-caption qn-muted" style={{ display: "flex", gap: 8, alignItems: "center", margin: 0 }}>

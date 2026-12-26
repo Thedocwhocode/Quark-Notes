@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { Persister, toBatch } from "./persist";
+import { noteSaves } from "../lib/noteSaves";
 import type { NoteSummary } from "../lib/types";
 
 const summary = { id: "n" } as NoteSummary;
@@ -26,7 +27,7 @@ describe("canvas persistence", () => {
       return summary;
     });
     const saved = vi.fn();
-    const p = new Persister(apply, saved, () => {});
+    const p = new Persister("q1", apply, saved, () => {});
     p.push([{ op: "put", id: "a", element: {} }]);
     p.push([{ op: "put", id: "b", element: {} }]);
     p.push([{ op: "remove", id: "a" }]);
@@ -45,6 +46,7 @@ describe("canvas persistence", () => {
     const err = vi.fn();
     let n = 0;
     const p = new Persister(
+      "q1",
       async () => {
         n += 1;
         if (n === 1) throw new Error("disco cheio");
@@ -61,8 +63,42 @@ describe("canvas persistence", () => {
     expect(n).toBe(2);
   });
 
+  it("signs in at the note's save logbook, and a lost change is not called saved", async () => {
+    let done = () => {};
+    let ok = true;
+    const p = new Persister(
+      "q1",
+      () => new Promise((res, rej) => (done = () => (ok ? res(summary) : rej(new Error("disco cheio"))))),
+      () => {},
+      () => {},
+    );
+    expect(noteSaves.state("q1")).toBe("untouched");
+    p.push([{ op: "put", id: "a", element: {} }]);
+    p.release();
+    expect(noteSaves.busy("q1")).toBe(true);
+    let settled = false;
+    const wait = noteSaves.settle("q1").then(() => (settled = true));
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    done();
+    await wait;
+    await vi.waitFor(() => expect(noteSaves.state("q1")).toBe("saved"));
+    ok = false;
+    p.push([{ op: "put", id: "b", element: {} }]);
+    done();
+    await p.flush();
+    expect(noteSaves.state("q1")).toBe("refused");
+    // Not a mark that holds a manuscript back: the board has no way to lift it.
+    expect(noteSaves.refused("q1")).toBe(false);
+    // Opening the board again is not enough: it has to be read.
+    new Persister("q1", async () => summary, () => {}, () => {});
+    expect(noteSaves.state("q1")).toBe("refused");
+    noteSaves.reread("q1");
+    expect(noteSaves.state("q1")).toBe("saved");
+  });
+
   it("counts pushes so a reader can tell its read went stale", async () => {
-    const p = new Persister(async () => summary, () => {}, () => {});
+    const p = new Persister("q1", async () => summary, () => {}, () => {});
     const v0 = p.version;
     p.push([]);
     expect(p.version).toBe(v0);

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen, within } from "shadow-dom-testing-library";
 import { TasksView } from "./TasksView";
 import { todayIso } from "../lib/tasks";
@@ -70,6 +70,53 @@ describe("tasks tab", () => {
       expect(tasksAdd).toHaveBeenCalledWith("Ler o artigo #Tese @leitura p2", todayIso(), "pt-BR", { project: null }),
     );
     expect(await screen.findByShadowText("Ler o artigo")).toBeTruthy();
+  });
+
+  it("says where a task went when it is not the list on screen, with a way there", async () => {
+    const tasksAdd = vi
+      .fn<Api["tasksAdd"]>()
+      .mockResolvedValueOnce(task("a", { title: "Ler", project: "Estudos" }))
+      .mockResolvedValueOnce(task("b", { title: "Comprar pão" }));
+    show(empty, { tasksAdd });
+    const add = async (line: string) => {
+      fireEvent.input(await screen.findByShadowLabelText("Nova tarefa"), { target: { value: line } });
+      fireEvent.click(screen.getByShadowRole("button", { name: "Adicionar" }));
+    };
+    await add("Ler #Estudos");
+    expect(await screen.findByShadowText("Guardada em “Estudos”.")).toBeTruthy();
+    // One that stays on this list has nothing to say.
+    await add("Comprar pão");
+    await waitFor(() => expect(screen.queryByShadowText("Guardada em “Estudos”.")).toBeNull());
+    tasksAdd.mockResolvedValueOnce(task("c", { title: "Rever", project: "Estudos" }));
+    await add("Rever #Estudos");
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Abrir projeto" }));
+    expect(await screen.findByShadowRole("heading", { name: "Estudos" })).toBeTruthy();
+    expect(screen.queryByShadowText("Guardada em “Estudos”.")).toBeNull();
+  });
+
+  it("says nothing of a task that went to the project opened while it was saved", async () => {
+    let kept: (t: Task) => void = () => {};
+    const tasksAdd = vi.fn(() => new Promise<Task>((r) => (kept = r)));
+    show({ ...empty, projects: [{ path: "Estudos", board: false, columns: [] }] }, { tasksAdd });
+    fireEvent.input(await screen.findByShadowLabelText("Nova tarefa"), { target: { value: "Ler #Estudos" } });
+    fireEvent.click(screen.getByShadowRole("button", { name: "Adicionar" }));
+    fireEvent.click(await screen.findByShadowText("Estudos"));
+    expect(await screen.findByShadowRole("heading", { name: "Estudos" })).toBeTruthy();
+    await act(async () => kept(task("a", { title: "Ler", project: "Estudos" })));
+    await waitFor(() => expect((screen.getByShadowLabelText("Nova tarefa") as HTMLInputElement).value).toBe(""));
+    expect(screen.queryByShadowText("Guardada em “Estudos”.")).toBeNull();
+  });
+
+  it("says where a task typed in a board column went too", async () => {
+    const tasksAdd = vi.fn(() => Promise.resolve(task("a", { title: "Ler", project: "Estudos" })));
+    show({ ...empty, projects: [{ path: "Tese", board: true, columns: [] }] }, { tasksAdd });
+    fireEvent.click(await screen.findByShadowText("Tese"));
+    const first = await screen.findByRole("region", { name: "A fazer" });
+    fireEvent.input(within(first).getByShadowLabelText("Nova tarefa"), { target: { value: "Ler #Estudos" } });
+    fireEvent.click(within(first).getByShadowRole("button", { name: "Adicionar" }));
+    expect(await within(first).findByShadowText("Guardada em “Estudos”.")).toBeTruthy();
+    fireEvent.click(within(first).getByShadowRole("button", { name: "Abrir projeto" }));
+    expect(await screen.findByShadowRole("heading", { name: "Estudos" })).toBeTruthy();
   });
 
   it("keeps the line and shows the warning when the planner finds no title", async () => {

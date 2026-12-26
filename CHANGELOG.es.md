@@ -11,6 +11,23 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.11.5: la app dice lo que hizo
+
+La segunda mitad de lo que encontró la prueba de primer uso.
+
+- **La app dice que guardó.** Junto a la hora de la nota abierta aparece "Guardando…" y después "Guardado". Quien pulsa Ctrl+S por costumbre (⌘S en Mac) recibe la respuesta: todo está guardado, y la app guarda sola mientras escribes.
+- **Arrastra una nota hasta una carpeta para ponerla allí.** La carpeta de destino queda marcada mientras arrastras, y el aviso trae "Deshacer".
+- **Las 24 palabras se comprueban en el momento.** Después de anotarlas, escribes tres mirando el papel. Es como probar la llave de repuesto antes de guardarla en el cajón: si no gira, mejor saberlo hoy. La pantalla también explica por qué las palabras están en inglés.
+- **Una tarea que va a otro proyecto dice adónde fue.** Escribir "Leer el artículo #Estudios" en la bandeja parecía no hacer nada; ahora se ve dónde quedó la tarea, con un botón para abrir el proyecto.
+- **Una nota nueva que se deja en blanco desaparece sola.** Probar los botones llenaba la lista de notas "Sin título". Solo desaparece la nota recién hecha en la que no se puso nada: ni texto, ni dibujo, ni archivo. Una nota escrita y luego vaciada se queda, igual que la movida a otra carpeta o creada en una carpeta sensible. Con la sincronización activada va a la papelera, porque otro dispositivo puede haber escrito en ella.
+- **Una nota nueva se abre solo con el editor.** No hay nada que previsualizar en una hoja en blanco. Las demás siguen con el texto y la vista previa lado a lado.
+- **Marcar una carpeta como sensible pide confirmación.** Un clic bloqueaba todas sus notas. Ahora la app explica antes el efecto; para quitar la marca, las notas tienen que estar abiertas con la contraseña, como antes.
+- **En una ventana estrecha, ningún botón desaparece en silencio.** La barra de la nota usa más líneas, y el formato que no cabe queda en "Más formato" (⋯). En una ventana baja, las carpetas siguen a la vista.
+- **La app se abre oscura desde el primer instante.** Había un destello blanco antes de la apertura.
+- **El campo en uso ya no parece un error.** Su contorno era rojo, el color de los errores; ahora es neutro. Los botones secundarios dejaron de ser azules y siguen el color de la app.
+- **El aviso verde se lee en el tema oscuro.** Era letra blanca sobre verde claro.
+- **Alineación.** Pomodoro, Repaso y código QR quedan en el centro de la pantalla, y también la tabla vacía; "Añadir fila" acompaña a la primera columna, la línea actual del editor tiene un tono neutro y el contorno de la carpeta elegida ya no sale cortado.
+
 ### v0.11.4: los primeros minutos con la app
 
 Una prueba hecha como quien abre la app por primera vez encontró estos puntos.

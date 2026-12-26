@@ -9,6 +9,54 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.11.5] - 2026-12-26
+
+### Em linguagem simples
+
+A segunda metade do que o teste de primeiro uso encontrou.
+
+#### Adicionado
+
+- **O app diz que salvou.** Ao lado da hora da nota aberta aparece "Salvando…" e depois "Salvo". Quem aperta Ctrl+S por costume (⌘S no Mac) recebe a resposta: está tudo salvo, e o app guarda sozinho enquanto você escreve.
+- **Arraste uma nota até uma pasta para guardá-la lá.** A pasta de destino fica marcada enquanto você arrasta, e o aviso traz "Desfazer".
+- **As 24 palavras são conferidas na hora.** Depois de anotar, você digita três delas olhando para o papel. É como testar a chave reserva antes de guardá-la na gaveta: se ela não gira, melhor descobrir hoje. A tela também explica por que as palavras são em inglês.
+- **Uma tarefa que vai para outro projeto diz para onde foi.** Escrever "Ler o artigo #Estudos" na Entrada parecia não fazer nada; agora aparece "Guardada em “Estudos”", com um botão para abrir o projeto.
+
+#### Mudado
+
+- **Nota nova deixada em branco some sozinha.** Experimentar os botões enchia a lista de "Sem título". Só some a nota feita agora em que nada foi posto: nem texto, nem desenho, nem arquivo. Uma nota escrita e depois apagada fica, e também a que foi mudada de pasta ou criada numa pasta sensível. Com a sincronização ligada, ela vai para a lixeira, e não some, porque outro aparelho pode ter escrito nela.
+- **Nota nova abre só com o editor.** Não há o que visualizar numa folha em branco. As outras continuam com o texto e a visualização lado a lado.
+- **Marcar uma pasta como sensível pede confirmação.** Um clique trancava todas as notas dela. Agora o app explica o efeito antes; para desmarcar, as notas precisam estar abertas com a senha, como já era.
+- **Numa janela estreita, nenhum botão some calado.** A barra da nota usa mais linhas, e a formatação que não couber fica em "Mais formatação" (⋯). Numa janela baixa, as pastas continuam à vista.
+
+#### Corrigido
+
+- **O app abre escuro desde o primeiro instante.** Havia um clarão branco antes da abertura.
+- **O campo em uso não parece mais um erro.** O contorno era vermelho, a cor dos erros; agora é neutro. Os botões secundários deixaram de ser azuis e seguem a cor do app.
+- **O aviso verde se lê no tema escuro.** Era letra branca sobre verde-claro.
+- **Alinhamento.** Pomodoro, Revisão e QR code ficam no centro da tela, a tabela vazia também, "Adicionar linha" acompanha a primeira coluna, a linha atual do editor tem um tom neutro e o contorno da pasta escolhida não sai mais cortado.
+
+### Adicionado
+
+- `src/lib/noteSaves.ts` (`state`, `during`, `miss`, `reread`) e `src/components/NoteList.tsx` (`SavedMark`): a palavra sobre a nota aberta. O quadro (`src/canvas/persist.ts`) e os anexos (`src/components/Attachments.tsx`) passaram a assinar o mesmo registro. Testes: `shows on the open note once something changed in it, first as saving`, `signs in at the note's save logbook, and a lost change is not called saved`, `is on the note's logbook while the picture is still being drawn again`, `tells the note's logbook when a file goes in, and when it did not` e `calls a board with a lost change saved only once it was read again`.
+- `src/screens/Workspace.tsx` (`saveNow`) e `src/lib/noteSaves.ts` (`allKept`): o Ctrl+S, que antes guarda a célula de tabela ainda em edição e só responde quando as gravações em curso de qualquer nota terminam e nenhuma nota aberta teve mudança recusada, nem a do cartão ao lado do quadro. Testes: `does not call saved what another open note, or one picked meanwhile, has yet to keep`, `says the note is saved once what was typed is stored, and not when it was refused` e `keeps the table cell being typed first, and does not call a refused value saved`.
+- `src/components/Sidebar.tsx` (`onNoteDrop`) e `src/lib/noteDrag.ts`: arrastar para a pasta. Testes: `moves there, with a way back`, `gives each move the whole time to undo`, `takes the way back off once the note is moved again`, `offers the way back of the last one, whichever ends first` e `carries the note's id under the app's own type, for a board to copy or a folder to take`.
+- `src/screens/Vault.tsx` (`WordsCheck`): a conferência. Teste: `creates a vault and only continues after the words are confirmed`.
+- `src/components/TasksView.tsx` (`QuickEntry`), também nas colunas do quadro. Testes: `says where a task went when it is not the list on screen, with a way there`, `says nothing of a task that went to the project opened while it was saved` e `says where a task typed in a board column went too`.
+
+### Mudado
+
+- `crates/qn-core/src/workspace.rs` (`discard_untouched`), comando `note_discard`: só sai a nota cujo documento não tem nenhuma mudança e que não tem arquivo, tarefa, alfinete, marca de sensível (dela ou da pasta, porque tirar uma nota assim tem de constar no diário de acesso) nem pessoa convidada, mesmo que o convite ainda esteja à espera. A janela só pergunta por notas feitas nela, depois que tudo o que estava a caminho foi guardado, e não pergunta se alguma mudança se perdeu, se a nota foi reaberta ou se mudou de pasta. Testes: `a_blank_note_moved_or_in_a_sensitive_folder_is_not_discarded`, `stays when it is opened again or put in a folder before the last write ends`, `is asked about again when left after it was opened again`, `a_note_with_an_unlisted_file_is_not_discarded`, `a_blank_note_with_a_waiting_invite_is_not_discarded`, `stays when what was put in it was lost`, `only_a_note_nothing_was_put_in_is_discarded`, `with_sync_a_discarded_note_goes_to_the_trash`, `goes away when nothing was put in it, and only then is it asked about` e `waits for a write still on its way before asking`.
+- `src/screens/Workspace.tsx`: o editor da nota nova e a confirmação da pasta. Testes: `opens with all the room for writing, and a note from the list keeps its preview` e `hides a note's words as soon as its folder is marked, before the list is read again`.
+- `src/components/FunctionBar.tsx` (`fitting`). Testes: `keeps room for the button that holds the rest, and leaves no divider hanging`, `closes the menu when the pane grows and everything fits` e `moves what does not fit to a menu, where it still works`.
+
+### Corrigido
+
+- `src-tauri/tauri.conf.json` (`backgroundColor`), `src/styles.css` (`.qn-starting`) e `src/App.tsx`. Teste: `keeps one dark color from the window before the page to the brand's opening`.
+- `src/ui/ui.css`: contorno do campo em uso, botões secundários e avisos. Testes: `keeps the brand's red, which means an error, off the field in use` e `writes a filled notice in a color that reads well in both themes`.
+- `src/ui/ui.css` (`.qn-page-column`), `src/styles.css`, `src/editor/quarkdown.ts` e `src/components/Sidebar.tsx`: o alinhamento, conferido com o app aberto, nos temas claro e escuro.
+- `src-tauri/src/updates.rs`: o teste da busca de versões também roda em modo de publicação (`--release`), em que o atualizador recusa um endereço `http`. Só o teste mudou.
+
 ## [v0.11.4] - 2026-12-25
 
 ### Em linguagem simples

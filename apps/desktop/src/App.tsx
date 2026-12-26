@@ -60,8 +60,10 @@ export function App({ api }: { api: Api }) {
       />
     );
   } else if (status === null) {
+    // Dark like the brand's picture that opens the app, and like the window
+    // before it (backgroundColor in tauri.conf.json): no white flash between.
     screen = (
-      <div style={{ height: "100%", display: "grid", placeItems: "center" }}>
+      <div className="qn-starting">
         <Progress kind="circular" size={28} aria-label={t("app:loading")} />
       </div>
     );

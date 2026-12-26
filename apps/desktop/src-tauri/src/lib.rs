@@ -799,6 +799,11 @@ async fn note_restore(b: B<'_>, id: String) -> CmdResult<NoteSummary> {
 async fn note_purge(b: B<'_>, id: String) -> CmdResult<()> {
     blocking(&b, move |b| b.purge_note(&id)).await
 }
+/// Takes away a new note left with nothing in it; false when it stays.
+#[tauri::command]
+async fn note_discard(b: B<'_>, id: String, made_in: Option<String>) -> CmdResult<bool> {
+    blocking(&b, move |b| b.discard_note(&id, made_in.as_deref())).await
+}
 /// The search bar: notes found by their words, and by meaning too once the
 /// semantic model is ready; `shut` when the window shows the sensitive
 /// notes closed.
@@ -2347,6 +2352,7 @@ pub fn run() {
             note_trash,
             note_restore,
             note_purge,
+            note_discard,
             search,
             pdf_search,
             cover_templates,

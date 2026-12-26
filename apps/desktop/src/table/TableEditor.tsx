@@ -16,6 +16,7 @@ import { Button, Icon, IconButton, Popover, Tooltip } from "../ui";
 import { NoteLoading } from "../components/NoteLoading";
 import { useApi } from "../lib/context";
 import { newId } from "../lib/newId";
+import { noteSaves } from "../lib/noteSaves";
 import { useOrderedView, type KeyedEditorProps } from "../lib/useOrderedView";
 import { getLocale, useT } from "../i18n";
 import { NoteShareButtons } from "../components/ShareButton";
@@ -205,7 +206,7 @@ export function TableEditor({
         <div className="qn-table-empty">
           <p className="qn-text">{t("table:empty")}</p>
           {!readOnly && (
-            <Button onClick={addColumn} icon="add" className="qn-text-start">
+            <Button onClick={addColumn} icon="add">
               {t("table:add_column")}
             </Button>
           )}
@@ -257,7 +258,10 @@ export function TableEditor({
                       editing={editing?.row === r.id && editing.col === c.id}
                       onEdit={(on) => setEditing(on ? { row: r.id, col: c.id } : null)}
                       onStep={(back) => step(r.id, c.id, back)}
-                      onBad={(text) => setError(t("table:bad_value", { text, type: t(`table:type_${c.type}`) }))}
+                      onBad={(text) => {
+                        noteSaves.lost(noteId);
+                        setError(t("table:bad_value", { text, type: t(`table:type_${c.type}`) }));
+                      }}
                       onCommit={(value) => write([{ op: "setCell", row: r.id, col: c.id, value }])}
                       writable={() => cellWritable(live.current, r.id, c.id)}
                     />

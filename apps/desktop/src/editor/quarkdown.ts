@@ -184,6 +184,8 @@ export const editorTheme = EditorView.theme({
   ".cm-content": { maxWidth: "760px", margin: "0 auto", padding: "0 32px", caretColor: "var(--qn-accent)" },
   ".cm-line": { padding: "0" },
   ".cm-cursor": { borderLeftColor: "var(--qn-accent)", borderLeftWidth: "2px" },
+  // CodeMirror's own is blue on the light page and a heavy grey on the dark one.
+  ".cm-activeLine": { backgroundColor: "color-mix(in srgb, var(--md-sys-color-on-surface) 4%, transparent)" },
   ".cm-placeholder": { color: "var(--md-sys-color-on-surface-variant)" },
   ".cm-selectionBackground, &.cm-focused .cm-selectionBackground, ::selection": {
     backgroundColor: "var(--qn-selection) !important",

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen, within } from "shadow-dom-testing-library";
 import { findDialog } from "../test/dialog";
@@ -8,6 +8,7 @@ import type { Api } from "../lib/api";
 import type { CanvasState, CardText } from "./wasm";
 import type { NoteSummary } from "../lib/types";
 import { NOTE_DRAG_TYPE } from "../lib/noteDrag";
+import { noteSaves } from "../lib/noteSaves";
 
 // A stand-in for the WebAssembly CanvasApp: it records calls and reports a
 // state the toolbar can render, so the host's wiring is tested without wasm.
@@ -323,6 +324,42 @@ describe("CanvasEditor", () => {
   it("loads stored elements, skipping unreadable ones", async () => {
     await setup();
     expect(calls[0]).toBe('load [{"id":"a","type":"ellipse"}]');
+  });
+
+  it("calls a board with a lost change saved only once it was read again", async () => {
+    const lose = () => {
+      noteSaves.pushed("n1");
+      noteSaves.miss("n1");
+    };
+    lose();
+    const api = fakeApi();
+    api.canvasElements.mockRejectedValue(new Error("disco cheio"));
+    const { unmount } = render(
+      <ApiContext.Provider value={api as unknown as Api}>
+        <CanvasEditor noteId="n1" onSummary={() => {}} remoteVersion={0} />
+      </ApiContext.Provider>,
+    );
+    await waitFor(() => expect(api.canvasElements).toHaveBeenCalled());
+    await act(async () => undefined);
+    expect(noteSaves.state("n1")).toBe("refused");
+    unmount();
+    // Read, but it could not be drawn: the loss is still to be told.
+    const draw = vi.spyOn(FakeApp.prototype, "render").mockImplementation(() => {
+      throw new Error("sem tela");
+    });
+    onTestFinished(() => draw.mockRestore());
+    const broken = render(
+      <ApiContext.Provider value={fakeApi() as unknown as Api}>
+        <CanvasEditor noteId="n1" onSummary={() => {}} remoteVersion={0} />
+      </ApiContext.Provider>,
+    );
+    await waitFor(() => expect(draw).toHaveBeenCalled());
+    await act(async () => undefined);
+    expect(noteSaves.state("n1")).toBe("refused");
+    broken.unmount();
+    draw.mockRestore();
+    await setup();
+    await waitFor(() => expect(noteSaves.state("n1")).toBe("saved"));
   });
 
   it("takes the cursor when it opens, but not from a search being typed", async () => {

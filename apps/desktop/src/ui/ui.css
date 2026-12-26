@@ -76,6 +76,30 @@ md-filled-button, md-filled-tonal-button, md-outlined-button, md-text-button {
   --md-text-button-container-height: 36px;
   white-space: nowrap;
 }
+/* The second button of a pair: a soft tint of the brand, never louder than the
+   filled one beside it. */
+md-filled-tonal-button {
+  --md-filled-tonal-button-container-color: var(--qn-selected);
+  --md-filled-tonal-button-label-text-color: var(--qn-on-selected);
+  --md-filled-tonal-button-hover-label-text-color: var(--qn-on-selected);
+  --md-filled-tonal-button-focus-label-text-color: var(--qn-on-selected);
+  --md-filled-tonal-button-pressed-label-text-color: var(--qn-on-selected);
+  --md-filled-tonal-button-icon-color: var(--qn-on-selected);
+  --md-filled-tonal-button-hover-icon-color: var(--qn-on-selected);
+  --md-filled-tonal-button-focus-icon-color: var(--qn-on-selected);
+  --md-filled-tonal-button-pressed-icon-color: var(--qn-on-selected);
+  --md-filled-tonal-button-hover-state-layer-color: var(--qn-on-selected);
+  --md-filled-tonal-button-pressed-state-layer-color: var(--qn-on-selected);
+}
+/* The field in use has a thick dark edge. The brand's color there would look
+   like the red of a field with an error. */
+md-outlined-text-field, md-outlined-select {
+  --md-outlined-text-field-focus-outline-color: var(--md-sys-color-on-surface);
+  --md-outlined-text-field-focus-label-text-color: var(--md-sys-color-on-surface);
+  --md-outlined-text-field-focus-caret-color: var(--md-sys-color-on-surface);
+  --md-outlined-select-text-field-focus-outline-color: var(--md-sys-color-on-surface);
+  --md-outlined-select-text-field-focus-label-text-color: var(--md-sys-color-on-surface);
+}
 .qn-icon-small {
   --md-icon-button-state-layer-height: 32px;
   --md-icon-button-state-layer-width: 32px;
@@ -143,6 +167,9 @@ md-menu-item { --md-menu-item-one-line-container-height: 40px; }
 .qn-list-headline { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .qn-list-supporting { font-size: 12px; color: var(--md-sys-color-on-surface-variant); }
 .qn-list-end { display: inline-flex; margin-inline-start: auto; color: var(--md-sys-color-on-surface-variant); }
+
+/* The folder a carried note would go to. */
+.qn-list-item.qn-drop-here { outline: 2px solid var(--md-sys-color-primary); outline-offset: -2px; background: var(--qn-selected); }
 
 /* Segmented buttons (M3 spec: 40px, outline, check on the chosen text segment). */
 .qn-segmented { display: inline-flex; border: 1px solid var(--md-sys-color-outline); border-radius: 999px; overflow: hidden; }
@@ -246,8 +273,9 @@ md-outlined-select.qn-select-dense { --md-outlined-field-top-space: 6px; --md-ou
 .qn-tab-chip[aria-selected="true"] { border-color: transparent; background: var(--qn-selected); color: var(--qn-on-selected); }
 .qn-fn-name { display: flex; align-items: baseline; gap: 8px; font-weight: 600; }
 .qn-fn-name code { font-family: var(--qn-mono); font-size: 11px; font-weight: 400; color: var(--md-sys-color-on-surface-variant); }
-.qn-toolbar { display: flex; align-items: center; gap: 4px; padding: 4px 8px; min-height: 44px; border-bottom: 1px solid var(--md-sys-color-outline-variant); }
-.qn-toolbar-scroll { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.qn-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px 8px; min-height: 44px; border-bottom: 1px solid var(--md-sys-color-outline-variant); }
+.qn-toolbar-end { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-inline-start: auto; }
+.qn-toolbar-scroll { display: flex; align-items: center; gap: 2px; flex: 1 1 320px; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .qn-toolbar-scroll::-webkit-scrollbar { display: none; }
 .qn-heading-glyph { font: 800 15px/1 var(--qn-sans); width: 20px; text-align: center; }
 .qn-swatch {
@@ -299,7 +327,7 @@ md-outlined-select.qn-select-dense { --md-outlined-field-top-space: 6px; --md-ou
 .qn-alert-success { --qn-alert-color: var(--qn-success, #2e7d32); }
 .qn-alert-info { --qn-alert-color: var(--md-sys-color-secondary); }
 .qn-alert-filled { background: var(--qn-alert-color); color: var(--md-sys-color-on-error); }
-.qn-alert-filled.qn-alert-warning, .qn-alert-filled.qn-alert-success { color: #fff; }
+.qn-alert-filled.qn-alert-warning, .qn-alert-filled.qn-alert-success { color: var(--qn-on-status); }
 .qn-alert-filled .qn-alert-icon { color: inherit; }
 .qn-alert-filled .qn-alert-close { --md-icon-button-icon-color: currentColor; color: inherit; }
 /* A notice in the snackbar keeps its tint, laid over the glass instead of the solid surface. */
@@ -399,6 +427,9 @@ md-outlined-select.qn-select-dense { --md-outlined-field-top-space: 6px; --md-ou
    and the note list keep their icons and words 20px from theirs, and what
    stands in one row has one height: 56px a field, 36px a dense one or a button. */
 .qn-page { box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; padding: 12px 16px 16px; }
+/* A page of one narrow column, in the middle of the room it has. The page itself
+   takes the whole width, so its scrollbar stays at the window's edge. */
+.qn-page-column { padding-inline: max(16px, calc((100% - var(--qn-column)) / 2)); }
 .qn-page-title { display: flex; align-items: center; min-height: 40px; margin: 0; font: 650 22px/1.3 var(--md-ref-typeface-brand, inherit); letter-spacing: -0.01em; }
 /* Small icon buttons in a row of their own, 30px from one to the next, so the
    nine kinds of note fit in one line of the list. */

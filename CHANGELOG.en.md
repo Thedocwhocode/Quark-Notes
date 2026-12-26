@@ -11,6 +11,23 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.11.5: the app says what it did
+
+The second half of what the first-use test found.
+
+- **The app says it has saved.** Beside the time of the open note you see "Saving…" and then "Saved". Pressing Ctrl+S out of habit (⌘S on a Mac) gets an answer: everything is saved, and the app keeps each change by itself as you write.
+- **Drag a note onto a folder to put it there.** The folder is outlined while you drag, and the notice has an "Undo".
+- **Your 24 words are checked on the spot.** After writing them down, you type three of them from your paper. It is like trying the spare key before putting it in the drawer: if it does not turn, better to find out today. The screen also explains why the words are in English.
+- **A task that goes to another project says where it went.** Typing "Read the article #Studies" in the Inbox seemed to do nothing; now you see where the task was kept, with a button to open the project.
+- **A new note left blank goes away by itself.** Trying the buttons used to fill the list with "Untitled". Only a note just made, with nothing ever put in it, goes: no text, no drawing, no file. A note written and then emptied stays, and so does one moved to another folder or made in a sensitive one. With sync on it goes to the trash instead, since another device may have written in it.
+- **A new note opens with the editor only.** There is nothing to preview on a blank page. Other notes keep the text and the preview side by side.
+- **Marking a folder as sensitive asks first.** One click used to lock every note in it. Now the app explains the effect beforehand; to take the mark off, the notes have to be open with the password, as before.
+- **In a narrow window, no button disappears in silence.** The note's toolbar takes more lines, and formatting that does not fit goes to "More formatting" (⋯). In a short window the folders stay in sight.
+- **The app opens dark from the first instant.** There was a white flash before the opening.
+- **The field in use no longer looks like an error.** Its outline was red, the color of errors; now it is neutral. The secondary buttons are no longer blue and follow the app's color.
+- **The green notice can be read in the dark theme.** It was white on light green.
+- **Alignment.** Pomodoro, Review and QR code sit in the middle of the screen, and so does the empty table; "Add row" lines up with the first column, the editor's current line has a neutral tint, and the outline of the chosen folder is no longer cut.
+
 ### v0.11.4: the first minutes with the app
 
 A test done as someone opening the app for the first time found these.

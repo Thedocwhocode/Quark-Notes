@@ -9,6 +9,8 @@ import type { AskEvent, AskStatus, Folder, NoteSummary, ScreeningView, SyncEvent
 import { findDialog } from "../test/dialog";
 import { findLabelled } from "../test/labelled";
 import { fakeApi, off } from "../test/app";
+import { NOTE_DRAG_TYPE } from "../lib/noteDrag";
+import { noteSaves } from "../lib/noteSaves";
 import { ready } from "../test/askStatus";
 import { keptMeeting, meetingReady } from "../test/meeting";
 import { NO_THESIS } from "../manuscript/model";
@@ -91,6 +93,13 @@ function vault(listed: (folder: string | null) => Promise<NoteSummary[]>) {
     },
   });
   return { api, notes, readNote };
+}
+
+/** Says yes to marking the folder sensitive. */
+async function confirmFolderMark() {
+  const dialog = await findDialog();
+  expect(await within(dialog).findByShadowText(/passam a abrir só com a sua senha/)).toBeTruthy();
+  fireEvent.click(await within(dialog).findByShadowRole("button", { name: "Marcar como sensível" }));
 }
 
 /** Opens "Pauta" from the list and translates it. */
@@ -1134,6 +1143,7 @@ describe("a sensitive note in the workspace", () => {
     expect(await screen.findByShadowText("Relato de uma paciente.")).toBeTruthy();
     fireEvent.contextMenu((await screen.findAllByShadowText(target))[0]);
     fireEvent.click(await screen.findByShadowText("Marcar como sensível"));
+    if (target === "Pasta B") await confirmFolderMark();
     await waitFor(() => expect(screen.queryByShadowText("Relato de uma paciente.")).toBeNull());
   });
 
@@ -1275,6 +1285,11 @@ describe("a sensitive note in the workspace", () => {
     expect(await screen.findByShadowText("palavras da nota")).toBeTruthy();
     fireEvent.contextMenu((await screen.findAllByShadowText("Pasta B"))[0]);
     fireEvent.click(await screen.findByShadowText("Marcar como sensível"));
+    // Not on the first click: the person is told what it does.
+    await findDialog();
+    expect(screen.getByShadowText("palavras da nota")).toBeTruthy();
+    expect(api.setFolderSensitive).not.toHaveBeenCalled();
+    await confirmFolderMark();
     await waitFor(() => expect(screen.queryByShadowText("palavras da nota")).toBeNull());
     expect(screen.getByShadowRole("img", { name: "Nota sensível" })).toBeTruthy();
   });
@@ -1633,6 +1648,306 @@ describe("a new note", () => {
     expect(heard).toHaveBeenCalledTimes(1);
     await act(async () => undefined);
     expect(createNote).not.toHaveBeenCalled();
+  });
+});
+
+/** A write to note `id` still on its way; what it returns ends it. */
+function slowWrite(id: string) {
+  let stored = () => {};
+  void noteSaves.during(id, new Promise<void>((r) => (stored = r)));
+  return () => act(async () => stored());
+}
+
+/** Drops note `id` of the list on the folder of that name. */
+async function dropOn(name: string, id: string) {
+  const folder = (await screen.findAllByShadowText(name))[0].closest<HTMLElement>("[role=button]")!;
+  fireEvent.drop(folder, { dataTransfer: { types: [NOTE_DRAG_TYPE], getData: () => id, dropEffect: "none" } });
+}
+
+describe("a new note left behind", () => {
+  /** A vault that makes note "new1"; `gone` is what Rust says of it. */
+  function leaving(gone: boolean, readNote = (id: string) => Promise.resolve({ note: { ...note, id }, body: "", version: "v0" })) {
+    const blank: NoteSummary = { ...note, id: "new1", title: "" };
+    let listed = [note, inB];
+    const discardNote = vi.fn((_id: string) => {
+      if (gone) listed = [note, inB];
+      return Promise.resolve(gone);
+    });
+    const api = fakeApi({
+      ...unlocked,
+      notes: vi.fn(() => Promise.resolve(listed)),
+      createNote: vi.fn(() => {
+        listed = [blank, note, inB];
+        return Promise.resolve(blank);
+      }),
+      readNote: vi.fn(readNote),
+      discardNote,
+    });
+    return { api, discardNote };
+  }
+  const make = async (api: Api) => {
+    render(<App api={api} />);
+    await screen.findByShadowText("Pauta");
+    fireEvent.keyDown(document.body, { key: "n", ctrlKey: true });
+    await waitFor(() => expect(api.readNote).toHaveBeenCalledWith("new1"));
+  };
+  const openPauta = async (api: Api) => {
+    fireEvent.click(screen.getByShadowText("Pauta"));
+    await waitFor(() => expect(api.readNote).toHaveBeenCalledWith("n1"));
+  };
+  // The new note left with a write to it still on its way.
+  const leftWriting = async () => {
+    const { api, discardNote } = leaving(false);
+    await make(api);
+    const end = slowWrite("new1");
+    await openPauta(api);
+    return { discardNote, end };
+  };
+
+  it("goes away when nothing was put in it, and only then is it asked about", async () => {
+    const { api, discardNote } = leaving(true);
+    await make(api);
+    expect(await screen.findByShadowText("Sem título")).toBeTruthy();
+    expect(discardNote).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByShadowText("Pauta"));
+    await waitFor(() => expect(discardNote.mock.calls).toEqual([["new1", null]]));
+    await waitFor(() => expect(screen.queryByShadowText("Sem título")).toBeNull());
+    // A note that was here before is never asked about.
+    fireEvent.click(screen.getByShadowText("Nota da pasta B"));
+    await waitFor(() => expect(api.readNote).toHaveBeenCalledWith("nb"));
+    expect(discardNote).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for a write still on its way before asking", async () => {
+    const { discardNote, end } = await leftWriting();
+    await act(async () => undefined);
+    expect(discardNote).not.toHaveBeenCalled();
+    await end();
+    await waitFor(() => expect(discardNote).toHaveBeenCalledWith("new1", null));
+  });
+
+  it("stays when it is opened again or put in a folder before the last write ends", async () => {
+    const { api, discardNote } = leaving(false);
+    api.moveNote = vi.fn((id: string, folder_id: string | null) => Promise.resolve({ ...note, id, folder_id, title: "" }));
+    await make(api);
+    const leave = async () => {
+      fireEvent.click(screen.getByShadowText("Pauta"));
+      await waitFor(() => expect(document.querySelector(".cm-content")?.textContent).toContain("Consulta"));
+    };
+    vi.mocked(api.readNote).mockImplementation((id) =>
+      Promise.resolve({ note: { ...note, id }, body: id === "n1" ? "Consulta" : "", version: "v0" }),
+    );
+    let end = slowWrite("new1");
+    await leave();
+    fireEvent.click(screen.getByShadowText("Sem título"));
+    await end();
+    expect(discardNote).not.toHaveBeenCalled();
+    // Opened again it is as new as before; leaving it for a folder keeps it.
+    end = slowWrite("new1");
+    await leave();
+    await dropOn("Pasta B", "new1");
+    await waitFor(() => expect(api.moveNote).toHaveBeenCalledWith("new1", "fb"));
+    await end();
+    expect(discardNote).not.toHaveBeenCalled();
+  });
+
+  it("is asked about again when left after it was opened again", async () => {
+    const { discardNote, end } = await leftWriting();
+    fireEvent.click(screen.getByShadowText("Sem título"));
+    await end();
+    expect(discardNote).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByShadowText("Pauta"));
+    await waitFor(() => expect(discardNote.mock.calls).toEqual([["new1", null]]));
+  });
+
+  it("stays when what was put in it was lost", async () => {
+    const { api, discardNote } = leaving(true);
+    await make(api);
+    act(() => {
+      noteSaves.pushed("new1");
+      noteSaves.refuse("new1");
+    });
+    await openPauta(api);
+    await act(async () => undefined);
+    expect(discardNote).not.toHaveBeenCalled();
+  });
+
+  it("opens with all the room for writing, and a note from the list keeps its preview", async () => {
+    const { api } = leaving(true);
+    await make(api);
+    const pressed = (name: string) => screen.findByShadowRole("button", { name }).then((b) => b.getAttribute("aria-pressed"));
+    expect(await pressed("Editar")).toBe("true");
+    await openPauta(api);
+    await waitFor(async () => expect(await pressed("Dividir")).toBe("true"));
+  });
+});
+
+describe("Ctrl+S", () => {
+  const pautaOpen = async () => {
+    const { api, readNote } = vault(() => Promise.resolve([]));
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("Pauta"));
+    await waitFor(() => expect(readNote).toHaveBeenCalledWith("n1"));
+  };
+
+  it("says the note is saved once what was typed is stored, and not when it was refused", async () => {
+    await pautaOpen();
+    const end = slowWrite("n1");
+    const save = () => fireEvent.keyDown(document.body, { key: "s", ctrlKey: true });
+    // Taken from the webview, which would save the page.
+    expect(save()).toBe(false);
+    await act(async () => undefined);
+    expect(screen.queryByShadowText(/Está tudo salvo/)).toBeNull();
+    await end();
+    expect(await screen.findByShadowText(/Está tudo salvo/)).toBeTruthy();
+    const notice = screen.getByShadowText(/Está tudo salvo/).closest<HTMLElement>("[role=status], [role=alert]")!;
+    fireEvent.click(within(notice).getByShadowRole("button", { name: "Fechar" }));
+    await waitFor(() => expect(screen.queryByShadowText(/Está tudo salvo/)).toBeNull());
+    act(() => {
+      noteSaves.pushed("n1");
+      noteSaves.refuse("n1");
+    });
+    save();
+    await act(async () => undefined);
+    expect(screen.queryByShadowText(/Está tudo salvo/)).toBeNull();
+  });
+
+  it("does not call saved what another open note, or one picked meanwhile, has yet to keep", async () => {
+    await pautaOpen();
+    const save = async () => {
+      fireEvent.keyDown(document.body, { key: "s", ctrlKey: true });
+      await act(async () => undefined);
+    };
+    const said = () => screen.queryByShadowText(/Está tudo salvo/);
+    // A card's note open beside a board signs in as any editor does.
+    const card = { flush: () => Promise.resolve(), pending: false };
+    noteSaves.join("card", card);
+    act(() => noteSaves.refuse("card"));
+    await save();
+    expect(said()).toBeNull();
+    act(() => noteSaves.discard("card"));
+    // Pressed on this note; the other one is changed while it is stored.
+    const first = slowWrite("n1");
+    await save();
+    const second = slowWrite("card");
+    await first();
+    expect(said()).toBeNull();
+    act(() => noteSaves.refuse("card"));
+    await second();
+    expect(said()).toBeNull();
+    // A refusal in a note nobody has open does not silence the answer.
+    await act(async () => noteSaves.leave("card", card));
+    await save();
+    expect(said()).toBeTruthy();
+  });
+
+  it("keeps the table cell being typed first, and does not call a refused value saved", async () => {
+    const table: NoteSummary = { ...note, kind: "table", title: "Leituras" };
+    const tableApply = vi.fn(() => Promise.resolve(table));
+    const api = fakeApi({
+      ...unlocked,
+      notes: vi.fn(() => Promise.resolve([table])),
+      tableRead: vi.fn(() =>
+        Promise.resolve({
+          title: "Leituras",
+          columns: [{ id: "y", name: "Ano", type: "number" as const, options: [] }],
+          rows: [{ id: "r1", cells: { y: 7 } }],
+        }),
+      ),
+      tableApply,
+    });
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("Leituras"));
+    const type = async (text: string) => {
+      fireEvent.click(await screen.findByShadowRole("button", { name: /^Célula da coluna Ano/ }));
+      const field = screen.getByShadowRole("textbox", { name: "Célula da coluna Ano" });
+      field.focus();
+      fireEvent.change(field, { target: { value: text } });
+      fireEvent.keyDown(field, { key: "s", ctrlKey: true });
+    };
+    await type("abc");
+    await act(async () => undefined);
+    expect(tableApply).not.toHaveBeenCalled();
+    expect(screen.queryByShadowText(/Está tudo salvo/)).toBeNull();
+    await type("8");
+    expect(await screen.findByShadowText(/Está tudo salvo/)).toBeTruthy();
+    expect(tableApply).toHaveBeenCalledWith("n1", [{ op: "setCell", row: "r1", col: "y", value: 8 }]);
+  });
+});
+
+describe("a note dropped on a folder", () => {
+  // The app open with folders A and B, each move answered by `moveNote`.
+  const twoFolders = async (moveNote: Api["moveNote"]) => {
+    const { api } = vault(() => Promise.resolve([]));
+    api.moveNote = moveNote;
+    api.folders = () => Promise.resolve([folderB, { ...folderB, id: "fa", name: "Pasta A" }]);
+    render(<App api={api} />);
+    await screen.findByShadowText("Pauta");
+  };
+
+  it("moves there, with a way back", async () => {
+    const moveNote = vi.fn((id: string, folder_id: string | null) => Promise.resolve({ ...note, id, folder_id }));
+    const { api } = vault(() => Promise.resolve([]));
+    api.moveNote = moveNote;
+    render(<App api={api} />);
+    await screen.findByShadowText("Pauta");
+    const folder = (await screen.findAllByShadowText("Pasta B"))[0].closest<HTMLElement>("[role=button]")!;
+    const carry = (types: string[]) => ({ dataTransfer: { types, getData: () => "n1", dropEffect: "none" } });
+    // A file or a text dragged over a folder is not a note.
+    expect(fireEvent.dragOver(folder, carry(["Files"]))).toBe(true);
+    const note1 = carry([NOTE_DRAG_TYPE]);
+    expect(fireEvent.dragOver(folder, note1)).toBe(false);
+    expect(note1.dataTransfer.dropEffect).toBe("move");
+    expect(folder.classList.contains("qn-drop-here")).toBe(true);
+    fireEvent.drop(folder, note1);
+    await waitFor(() => expect(moveNote.mock.calls).toEqual([["n1", "fb"]]));
+    expect(folder.classList.contains("qn-drop-here")).toBe(false);
+    expect(await screen.findByShadowText("Nota movida para “Pasta B”.")).toBeTruthy();
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Desfazer" }));
+    await waitFor(() => expect(moveNote.mock.calls).toEqual([["n1", "fb"], ["n1", null]]));
+  });
+
+  it("gives each move the whole time to undo", async () => {
+    await twoFolders(vi.fn((id: string, folder_id: string | null) => Promise.resolve({ ...note, id, folder_id })));
+    const drop = async (name: string) => {
+      await dropOn(name, "n1");
+      return (await screen.findByShadowText(`Nota movida para “${name}”.`)).closest(".qn-snackbar");
+    };
+    const first = await drop("Pasta B");
+    const second = await drop("Pasta A");
+    // A notice of its own, whose time starts now.
+    expect(second).not.toBe(first);
+    expect(first?.isConnected).toBe(false);
+  });
+
+  it("takes the way back off once the note is moved again", async () => {
+    let answer: () => void = () => {};
+    await twoFolders(
+      vi
+        .fn<Api["moveNote"]>()
+        .mockImplementationOnce((id, folder_id) => Promise.resolve({ ...note, id, folder_id }))
+        .mockImplementationOnce((id, folder_id) => new Promise((r) => (answer = () => r({ ...note, id, folder_id })))),
+    );
+    await dropOn("Pasta B", "n1");
+    expect(await screen.findByShadowRole("button", { name: "Desfazer" })).toBeTruthy();
+    // The second move is still on its way: undoing the first would fight it.
+    await dropOn("Pasta A", "n1");
+    await waitFor(() => expect(screen.queryByShadowRole("button", { name: "Desfazer" })).toBeNull());
+    await act(async () => answer());
+    expect(await screen.findByShadowText("Nota movida para “Pasta A”.")).toBeTruthy();
+  });
+
+  it("offers the way back of the last one, whichever ends first", async () => {
+    const answers: Record<string, () => void> = {};
+    await twoFolders((id, folder_id) => new Promise((r) => (answers[folder_id!] = () => r({ ...note, id, folder_id }))));
+    await dropOn("Pasta B", "n1");
+    await dropOn("Pasta A", "n1");
+    await waitFor(() => expect(Object.keys(answers)).toEqual(["fb", "fa"]));
+    await act(async () => answers.fa());
+    expect(await screen.findByShadowText("Nota movida para “Pasta A”.")).toBeTruthy();
+    await act(async () => answers.fb());
+    expect(screen.queryByShadowText("Nota movida para “Pasta B”.")).toBeNull();
+    expect(screen.getByShadowText("Nota movida para “Pasta A”.")).toBeTruthy();
   });
 });
 

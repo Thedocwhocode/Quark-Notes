@@ -70,6 +70,8 @@ interface Ctx {
   noteTitles: Map<string, string> | null;
   /** Opens a linked note; no button without it. */
   onOpenNote?: (id: string) => void;
+  /** Shows a project's list. */
+  onOpenProject: (path: string) => void;
 }
 
 /** The titles of the notes in the vault, by id, read only while some task is linked to
@@ -111,7 +113,8 @@ export function TasksView({ version, onOpenNote }: { version: number; onOpenNote
   const kids = useMemo(() => childrenMap(tasks), [tasks]);
   const focus = useMemo(() => list?.focus_min ?? {}, [list]);
   const noteTitles = useNoteTitles(tasks.some((task) => !!task.link), version);
-  const ctx: Ctx = { tasks, kids, today, run, editing, setEditing, addingTo, setAddingTo, dragging, focus, noteTitles, onOpenNote };
+  const onOpenProject = (path: string) => setView({ kind: "project", path });
+  const ctx: Ctx = { tasks, kids, today, run, editing, setEditing, addingTo, setAddingTo, dragging, focus, noteTitles, onOpenNote, onOpenProject };
   const project = view.kind === "project" ? (list?.projects.find((p) => p.path === view.path) ?? { path: view.path, board: false, columns: [] }) : null;
 
   const title =
@@ -180,7 +183,7 @@ export function TasksView({ version, onOpenNote }: { version: number; onOpenNote
           <IconButton icon="notifications" label={t("notices:open")} onClick={() => setNotices(true)} />
         </div>
         <NoticesDialog open={notices} onClose={() => setNotices(false)} />
-        {view.kind !== "done" && view.kind !== "trash" && <QuickEntry place={place} run={run} />}
+        {view.kind !== "done" && view.kind !== "trash" && <QuickEntry place={place} run={run} onOpenProject={onOpenProject} />}
         {error && <Alert severity="error">{error}</Alert>}
         {list && <Body ctx={ctx} view={view} project={project} />}
       </section>
@@ -509,8 +512,9 @@ function LinkChip({ ctx, link }: { ctx: Ctx; link: string }) {
 /** The quick-entry line, with what the planner understood shown before saving.
  * `compact` drops the hint (under a task or in a board column); `onDone`, when given,
  * adds a cancel button and runs after a task is added. A subtask line takes the focus,
- * since it opened on a click; the others leave it where it is. */
-function QuickEntry({ place, run, compact = false, onDone }: { place: NewTaskPlace; run: Run; compact?: boolean; onDone?: () => void }) {
+ * since it opened on a click; the others leave it where it is. A task that goes to a
+ * project other than the one on screen is said where it went, with a way there. */
+function QuickEntry({ place, run, compact = false, onDone, onOpenProject }: { place: NewTaskPlace; run: Run; compact?: boolean; onDone?: () => void; onOpenProject?: (path: string) => void }) {
   const api = useApi();
   const { t } = useT();
   const dayLabel = useDayLabel();
@@ -528,6 +532,12 @@ function QuickEntry({ place, run, compact = false, onDone }: { place: NewTaskPla
   // One save at a time: a second click or Enter while one runs would add the task twice.
   const saving = useRef(false);
   const [busy, setBusy] = useState(false);
+  // The project the last task went to, when it is not the one on screen.
+  const [wentTo, setWentTo] = useState<string | null>(null);
+  // The project on screen now: another may be opened while a task is saved.
+  const onScreen = useRef(place.project ?? null);
+  onScreen.current = place.project ?? null;
+  useEffect(() => setWentTo(null), [place.project]);
   useEffect(() => {
     const n = ++asked.current;
     if (!line.trim()) {
@@ -552,7 +562,10 @@ function QuickEntry({ place, run, compact = false, onDone }: { place: NewTaskPla
     saving.current = true;
     setBusy(true);
     try {
-      if (await run(() => api.tasksAdd(text, todayIso(), getLocale(), place))) {
+      let kept: Task | undefined;
+      if (await run(async () => (kept = await api.tasksAdd(text, todayIso(), getLocale(), place)))) {
+        const project = kept?.project ?? null;
+        setWentTo(!place.parent && project !== onScreen.current ? project : null);
         // What was typed after pressing Add stays, to be added next.
         if (typed.current === sent) {
           setLine("");
@@ -592,6 +605,12 @@ function QuickEntry({ place, run, compact = false, onDone }: { place: NewTaskPla
           {t("tasks:add")}
         </Button>
       </div>
+      {wentTo && onOpenProject && (
+        <div role="status" className="qn-small qn-row-flex" style={{ flexWrap: "wrap" }}>
+          {t("tasks:kept_in", { project: wentTo })}
+          <Button onClick={() => onOpenProject(wentTo)}>{t("tasks:open_project")}</Button>
+        </div>
+      )}
       {(chips.length > 0 || (preview?.issues.length ?? 0) > 0) && (
         <div aria-label={t("tasks:preview_label")} style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
           {preview?.title && <span className="qn-text" style={{ fontSize: 14 }}>{preview.title}</span>}
@@ -761,7 +780,7 @@ function Board({ ctx, project, open }: { ctx: Ctx; project: ProjectView; open: T
           {c.tasks.map((card) => (
             <Card key={card.id} ctx={ctx} task={card} />
           ))}
-          <QuickEntry place={{ project: project.path, column: c.name }} run={ctx.run} compact />
+          <QuickEntry place={{ project: project.path, column: c.name }} run={ctx.run} compact onOpenProject={ctx.onOpenProject} />
         </Column>
       ))}
       <Column

@@ -8,7 +8,7 @@
 //
 // Analogy: the tab is the kitchen timer's face and buttons; the gears are in
 // the vault, so closing the face does not stop the timer.
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type CSSProperties, type FormEvent, useEffect, useMemo, useState } from "react";
 import { Alert, Button, Progress, Select, TextField } from "../ui";
 import { useT } from "../i18n";
 import { formatClock, type Pomodoro, useMsLeft } from "../lib/pomodoro";
@@ -116,7 +116,7 @@ export function PomodoroView({ pomodoro, version }: { pomodoro: Pomodoro; versio
   };
 
   return (
-    <div className="qn-page" style={{ height: "100%", overflow: "auto", gap: 24, maxWidth: 640 }}>
+    <div className="qn-page qn-page-column" style={{ height: "100%", overflow: "auto", gap: 24, "--qn-column": "608px" } as CSSProperties}>
       <h2 className="qn-page-title">
         {t("pomodoro:title")}
       </h2>

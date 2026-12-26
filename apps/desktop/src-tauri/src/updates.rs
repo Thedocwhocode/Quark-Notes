@@ -457,7 +457,10 @@ mod tests {
         let mut context = tauri::test::mock_context(tauri::test::noop_assets());
         context.config_mut().plugins.0.insert(
             "updater".into(),
-            serde_json::json!({ "pubkey": "", "endpoints": [] }),
+            // Outside a debug build the updater refuses a plain http page.
+            serde_json::json!({
+                "pubkey": "", "endpoints": [], "dangerousInsecureTransportProtocol": true
+            }),
         );
         let app = tauri::test::mock_builder()
             .plugin(tauri_plugin_updater::Builder::new().build())

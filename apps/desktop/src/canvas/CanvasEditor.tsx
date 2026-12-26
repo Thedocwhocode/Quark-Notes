@@ -12,6 +12,7 @@ import { useT } from "../i18n";
 import { PlaygroundButton, ShareButton } from "../components/ShareButton";
 import { isTyping } from "../lib/typing";
 import { errorText } from "../lib/api";
+import { noteSaves } from "../lib/noteSaves";
 import type { NoteSummary } from "../lib/types";
 import { carriesNote, droppedNote } from "../lib/noteDrag";
 import { noteCache } from "../editor/noteLinks";
@@ -282,7 +283,7 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, vaultVersio
     let alive = true;
     let frame = 0;
     let observer: ResizeObserver | null = null;
-    const persister = new Persister((puts, removes) => api.canvasApply(noteId, puts, removes), onSummary, fail);
+    const persister = new Persister(noteId, (puts, removes) => api.canvasApply(noteId, puts, removes), onSummary, fail);
     persistRef.current = persister;
     (async () => {
       try {
@@ -320,6 +321,9 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, vaultVersio
         };
         loop();
         sync();
+        // The board is on screen as the vault kept it: a change lost before
+        // is gone. Not earlier, or an opening that fails would hide the loss.
+        noteSaves.reread(noteId);
         // Not from a search being typed while the board loaded.
         if (!isTyping()) wrapRef.current.focus();
       } catch (e) {
@@ -338,7 +342,7 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, vaultVersio
         persister.push(JSON.parse(app.take_changes()) as CanvasChange[]);
         app.free();
       }
-      void persister.flush();
+      persister.release();
     };
   }, [api, noteId, onSummary, fail, sync, refreshCards]);
 

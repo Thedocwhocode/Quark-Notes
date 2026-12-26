@@ -4,6 +4,8 @@ import { screen } from "shadow-dom-testing-library";
 import { NoteList, ROWS_PER_STEP, formatWhen } from "./NoteList";
 import { NOTE_DRAG_TYPE, carriesNote, droppedNote } from "../lib/noteDrag";
 import { listProps, listedNote } from "../test/noteList";
+import { noteSaves } from "../lib/noteSaves";
+import { OrderedWriter } from "../lib/orderedWriter";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
 
@@ -33,16 +35,37 @@ describe("formatWhen", () => {
   });
 });
 
+describe("the word that the note is saved", () => {
+  it("shows on the open note once something changed in it, first as saving", async () => {
+    let done = () => {};
+    const w = new OrderedWriter<string>(() => new Promise((r) => (done = r)), () => {});
+    noteSaves.join("n1", w);
+    render(<NoteList {...listProps([listedNote("n1", "Artigo"), listedNote("n2", "Outra")], { selectedId: "n1" })} />);
+    expect(screen.queryByShadowTestId("saved-mark")).toBeNull();
+    await act(async () => {
+      noteSaves.pushed("n1");
+      w.push(["a"]);
+    });
+    expect(screen.getByShadowTestId("saved-mark").textContent).toContain("Salvando…");
+    await act(async () => done());
+    expect(screen.getByShadowTestId("saved-mark").textContent).toContain("Salvo");
+    // A lost change takes the word back.
+    act(() => noteSaves.miss("n1"));
+    expect(screen.queryByShadowTestId("saved-mark")).toBeNull();
+  });
+});
+
 describe("dragging a note out of the list", () => {
   const list = (inTrash: boolean) => <NoteList {...listProps([listedNote("n1", "Artigo")], { inTrash })} />;
 
-  it("carries the note's id under the app's own type, as a copy", () => {
+  it("carries the note's id under the app's own type, for a board to copy or a folder to take", async () => {
     render(list(false));
     const item = screen.getByShadowText("Artigo").closest<HTMLElement>("[draggable]")!;
     expect(item.getAttribute("draggable")).toBe("true");
     const data = new Map<string, string>();
     const dataTransfer = {
       effectAllowed: "all",
+      setDragImage: vi.fn(),
       setData: (t: string, v: string) => data.set(t, v),
       getData: (t: string) => data.get(t) ?? "",
       get types() {
@@ -50,11 +73,16 @@ describe("dragging a note out of the list", () => {
       },
     };
     fireEvent.dragStart(item, { dataTransfer });
-    expect(dataTransfer.effectAllowed).toBe("copy");
+    expect(dataTransfer.effectAllowed).toBe("copyMove");
+    // A tag with the title, not the whole row, which would hide the folder.
+    expect((dataTransfer.setDragImage.mock.calls[0][0] as HTMLElement).textContent).toBe("Artigo");
     const carried = { dataTransfer: dataTransfer as unknown as DataTransfer };
     expect(carriesNote(carried)).toBe(true);
     expect(droppedNote(carried)).toBe("n1");
     expect(data.get(NOTE_DRAG_TYPE)).toBe("n1");
+    // Once the browser has its picture, the tag is gone from the page.
+    await new Promise((r) => setTimeout(r));
+    expect(document.querySelector(".qn-drag-tag")).toBeNull();
   });
 
   it("lets nothing be dragged out of the trash, and reads no note from another drag", () => {

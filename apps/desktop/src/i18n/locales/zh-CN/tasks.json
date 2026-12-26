@@ -11,6 +11,8 @@
   "create": "创建",
   "save": "保存",
   "add": "添加",
+  "kept_in": "已放入“{{project}}”。",
+  "open_project": "打开项目",
   "show_as": "显示方式",
   "show_list": "列表",
   "show_board": "看板",

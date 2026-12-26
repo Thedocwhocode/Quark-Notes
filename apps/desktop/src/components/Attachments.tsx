@@ -13,6 +13,7 @@ import { Button, Checkbox, Dialog, IconButton, Icon, Tooltip, type IconName } fr
 import { useApi } from "../lib/context";
 import { useAlive } from "../lib/alive";
 import { errorText } from "../lib/api";
+import { noteSaves } from "../lib/noteSaves";
 import { useT, type I18n } from "../i18n";
 import type { AntivirusInfo, AttachmentInfo, IncomingAttachment, PdfAdded, SaveOutcome } from "../lib/types";
 import { sizeText } from "../lib/size";
@@ -105,7 +106,7 @@ export function imageOutcome(r: PdfAdded, t: I18n["t"]): string {
 }
 
 /** A button that picks one file of `kind` and attaches it to the note. */
-function AttachFileButton({ disabled, onDone, onError, kind }: Omit<AttachProps, "noteId"> & { kind: FileKind }) {
+function AttachFileButton({ noteId, disabled, onDone, onError, kind }: AttachProps & { kind: FileKind }) {
   const { t } = useT();
   const file = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
@@ -122,10 +123,13 @@ function AttachFileButton({ disabled, onDone, onError, kind }: Omit<AttachProps,
         onError(t("errors:attachment_too_large", { megabytes: kind.maxBytes / (1024 * 1024) }));
         return;
       }
-      const bytes = await kind.read(f);
-      if (!alive.current) return;
-      const r = await kind.send(f.name, bytes);
-      if (alive.current) onDone(r, kind.outcome(r));
+      // In the note's logbook from the first byte read: a new note left
+      // meanwhile is not taken for an empty one before its file is in.
+      const r = await noteSaves.during(
+        noteId,
+        kind.read(f).then((bytes) => (alive.current ? kind.send(f.name, bytes) : null)),
+      );
+      if (r && alive.current) onDone(r, kind.outcome(r));
     } catch (e) {
       if (!alive.current) return;
       onError(e instanceof ImageUnreadable ? t("errors:attachment_not_image") : errorText(e));
