@@ -821,8 +821,7 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
       field.blur();
       if (field.isConnected) field.focus();
     }
-    if (openId) await noteSaves.settle(openId);
-    if (!openId || noteSaves.state(openId) !== "refused") setNotice(t("workspace:saved_already"));
+    if (await noteSaves.allKept()) setNotice(t("workspace:saved_already"));
   };
   const saveNowRef = useRef(saveNow);
   saveNowRef.current = saveNow;
@@ -1212,8 +1211,11 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
   }
 
   /** Moves `n` to a folder (or to none), asking for the password when the
-   * folder it leaves needs it; `done` runs once it moved. */
+   * folder it leaves needs it; `done` runs once it moved, if it is still the
+   * last move. */
+  const moves = useRef(0);
   const moveTo = (n: NoteSummary, folderId: string | null, done?: () => void) => {
+    const mine = ++moves.current;
     // Put away by hand: empty or not, it was meant to stay.
     fresh.current.delete(n.id);
     leaving.current.delete(n.id);
@@ -1226,7 +1228,8 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
       setOpenNote((open) => (open?.id === moved.id ? moved : open));
       setNotes((list) => replaced(list, moved));
       sourcesMoved();
-      done?.();
+      // One that ends after a later move began has no say in the notice.
+      if (moves.current === mine) done?.();
       await loadNotesRef.current();
     });
   };

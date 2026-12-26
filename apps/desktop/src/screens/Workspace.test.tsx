@@ -1783,11 +1783,15 @@ describe("a new note left behind", () => {
 });
 
 describe("Ctrl+S", () => {
-  it("says the note is saved once what was typed is stored, and not when it was refused", async () => {
+  const pautaOpen = async () => {
     const { api, readNote } = vault(() => Promise.resolve([]));
     render(<App api={api} />);
     fireEvent.click(await screen.findByShadowText("Pauta"));
     await waitFor(() => expect(readNote).toHaveBeenCalledWith("n1"));
+  };
+
+  it("says the note is saved once what was typed is stored, and not when it was refused", async () => {
+    await pautaOpen();
     const end = slowWrite("n1");
     const save = () => fireEvent.keyDown(document.body, { key: "s", ctrlKey: true });
     // Taken from the webview, which would save the page.
@@ -1806,6 +1810,35 @@ describe("Ctrl+S", () => {
     save();
     await act(async () => undefined);
     expect(screen.queryByShadowText(/Está tudo salvo/)).toBeNull();
+  });
+
+  it("does not call saved what another open note, or one picked meanwhile, has yet to keep", async () => {
+    await pautaOpen();
+    const save = async () => {
+      fireEvent.keyDown(document.body, { key: "s", ctrlKey: true });
+      await act(async () => undefined);
+    };
+    const said = () => screen.queryByShadowText(/Está tudo salvo/);
+    // A card's note open beside a board signs in as any editor does.
+    const card = { flush: () => Promise.resolve(), pending: false };
+    noteSaves.join("card", card);
+    act(() => noteSaves.refuse("card"));
+    await save();
+    expect(said()).toBeNull();
+    act(() => noteSaves.discard("card"));
+    // Pressed on this note; the other one is changed while it is stored.
+    const first = slowWrite("n1");
+    await save();
+    const second = slowWrite("card");
+    await first();
+    expect(said()).toBeNull();
+    act(() => noteSaves.refuse("card"));
+    await second();
+    expect(said()).toBeNull();
+    // A refusal in a note nobody has open does not silence the answer.
+    await act(async () => noteSaves.leave("card", card));
+    await save();
+    expect(said()).toBeTruthy();
   });
 
   it("keeps the table cell being typed first, and does not call a refused value saved", async () => {
@@ -1902,6 +1935,19 @@ describe("a note dropped on a folder", () => {
     await waitFor(() => expect(screen.queryByShadowRole("button", { name: "Desfazer" })).toBeNull());
     await act(async () => answer());
     expect(await screen.findByShadowText("Nota movida para “Pasta A”.")).toBeTruthy();
+  });
+
+  it("offers the way back of the last one, whichever ends first", async () => {
+    const answers: Record<string, () => void> = {};
+    await twoFolders((id, folder_id) => new Promise((r) => (answers[folder_id!] = () => r({ ...note, id, folder_id }))));
+    await dropOn("Pasta B", "n1");
+    await dropOn("Pasta A", "n1");
+    await waitFor(() => expect(Object.keys(answers)).toEqual(["fb", "fa"]));
+    await act(async () => answers.fa());
+    expect(await screen.findByShadowText("Nota movida para “Pasta A”.")).toBeTruthy();
+    await act(async () => answers.fb());
+    expect(screen.queryByShadowText("Nota movida para “Pasta B”.")).toBeNull();
+    expect(screen.getByShadowText("Nota movida para “Pasta A”.")).toBeTruthy();
   });
 });
 

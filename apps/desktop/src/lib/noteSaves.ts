@@ -158,6 +158,23 @@ export const noteSaves = {
     }
   },
 
+  /** Waits for every save under way, of any note, and says whether all was
+   * kept: what was waited for, and the notes with an editor open now, such as
+   * a card's beside its board or one picked during the wait. */
+  async allKept(): Promise<boolean> {
+    const asked = new Set<string>();
+    for (;;) {
+      const busy = [...notes.keys()].filter((id) => noteSaves.busy(id));
+      if (busy.length === 0) break;
+      for (const id of busy) {
+        asked.add(id);
+        await noteSaves.settle(id);
+      }
+    }
+    for (const [id, e] of notes) if (e.writers.size > 0) asked.add(id);
+    return ![...asked].some((id) => noteSaves.state(id) === "refused");
+  },
+
   /** The vault refused one of the note's changes. */
   refuse(noteId: string) {
     mark(noteId, true);
