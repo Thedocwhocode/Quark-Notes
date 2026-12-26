@@ -1218,14 +1218,15 @@ impl Workspace {
 
     /// Whether nothing was ever put in note `id`: no change in its document
     /// (its text, elements, cover and comments all live there), no file, no
-    /// task, no pin and no mark of its own. A note typed in and emptied again, or one
-    /// shared with us, is not untouched.
+    /// task, no pin and no sensitive mark, its own or its folder's (taking away a
+    /// guarded note is written in the access log, and this is not). A note typed
+    /// in and emptied again, or one shared with us, is not untouched.
     fn is_untouched(&mut self, id: &str) -> Result<bool> {
         let row = self.store.note(id)?;
         if !row.kind.is_note()
             || row.trashed_at.is_some()
             || row.pinned
-            || row.sensitive
+            || row.guarded
             || self.store.shared_access(id)?.is_some()
             || !self.doc(id)?.version().is_empty()
         {
@@ -1245,13 +1246,15 @@ impl Workspace {
 
     /// Takes away a new note the person left without putting anything in it;
     /// whether it did ([`Self::is_untouched`] says no to any other note).
+    /// `made_in` is the folder it was made in: one put elsewhere since, even
+    /// blank, was meant to stay.
     ///
     /// In a vault that never synced, the note goes for good: there is nothing
     /// in it to keep. With sync, another device may already have written in
     /// it and not reached us yet, so it goes to the trash, where those words
     /// can still be found.
-    pub fn discard_untouched(&mut self, id: &str) -> Result<bool> {
-        if !self.is_untouched(id)? {
+    pub fn discard_untouched(&mut self, id: &str, made_in: Option<&str>) -> Result<bool> {
+        if self.store.note(id)?.folder_id.as_deref() != made_in || !self.is_untouched(id)? {
             return Ok(false);
         }
         if self.sync_server_ever()?.is_some() {
@@ -3045,7 +3048,7 @@ mod tests {
             created_at: 0,
         };
         ws.store.put_attachment(&row, &[]).unwrap();
-        assert!(!ws.discard_untouched(&id).unwrap());
+        assert!(!ws.discard_untouched(&id, None).unwrap());
         assert_eq!(ws.attachments(&id).unwrap().len(), 1);
     }
 

@@ -678,7 +678,7 @@ fn only_a_note_nothing_was_put_in_is_discarded() {
         let n = ws.create_note(None, kind).unwrap();
         // Opening it to look is not a change.
         ws.read_note(&n.id).unwrap();
-        assert!(ws.discard_untouched(&n.id).unwrap(), "{kind:?}");
+        assert!(ws.discard_untouched(&n.id, None).unwrap(), "{kind:?}");
         assert!(ws.note_info(&n.id).is_err(), "{kind:?}");
     }
     assert!(ws.trashed().unwrap().is_empty());
@@ -707,9 +707,27 @@ fn only_a_note_nothing_was_put_in_is_discarded() {
     for id in [
         written, emptied, pinned, marked, with_file, on_board, with_task,
     ] {
-        assert!(!ws.discard_untouched(&id).unwrap());
+        assert!(!ws.discard_untouched(&id, None).unwrap());
         assert!(!ws.note_info(&id).unwrap().trashed);
     }
+}
+
+/// A blank note put in another folder was meant to stay, and one in a
+/// sensitive folder never goes without the access log's line.
+#[test]
+fn a_blank_note_moved_or_in_a_sensitive_folder_is_not_discarded() {
+    let (_dir, mut ws) = fresh();
+    let ideas = ws.create_folder("Ideias", None).unwrap().id;
+    let n = ws.create_note(None, NoteKind::Doc).unwrap().id;
+    ws.rename_note_folder(&n, Some(&ideas)).unwrap();
+    assert!(!ws.discard_untouched(&n, None).unwrap());
+    // Made there and left there, it goes as anywhere else.
+    assert!(ws.discard_untouched(&n, Some(&ideas)).unwrap());
+
+    let kept = ws.create_note(Some(&ideas), NoteKind::Doc).unwrap().id;
+    ws.set_folder_sensitive(&ideas, true).unwrap();
+    assert!(!ws.discard_untouched(&kept, Some(&ideas)).unwrap());
+    assert!(!ws.note_info(&kept).unwrap().trashed);
 }
 
 /// With sync, another device may have written in the note already: it goes
@@ -719,6 +737,6 @@ fn with_sync_a_discarded_note_goes_to_the_trash() {
     let (_dir, mut ws) = fresh();
     ws.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
     let n = ws.create_note(None, NoteKind::Doc).unwrap();
-    assert!(ws.discard_untouched(&n.id).unwrap());
+    assert!(ws.discard_untouched(&n.id, None).unwrap());
     assert!(ws.note_info(&n.id).unwrap().trashed);
 }

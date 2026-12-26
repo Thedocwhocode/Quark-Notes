@@ -801,8 +801,8 @@ async fn note_purge(b: B<'_>, id: String) -> CmdResult<()> {
 }
 /// Takes away a new note left with nothing in it; false when it stays.
 #[tauri::command]
-async fn note_discard(b: B<'_>, id: String) -> CmdResult<bool> {
-    blocking(&b, move |b| b.discard_note(&id)).await
+async fn note_discard(b: B<'_>, id: String, made_in: Option<String>) -> CmdResult<bool> {
+    blocking(&b, move |b| b.discard_note(&id, made_in.as_deref())).await
 }
 /// The search bar: notes found by their words, and by meaning too once the
 /// semantic model is ready; `shut` when the window shows the sensitive

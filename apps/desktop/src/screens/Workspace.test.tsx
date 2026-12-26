@@ -1685,7 +1685,7 @@ describe("a new note left behind", () => {
     expect(await screen.findByShadowText("Sem título")).toBeTruthy();
     expect(discardNote).not.toHaveBeenCalled();
     fireEvent.click(screen.getByShadowText("Pauta"));
-    await waitFor(() => expect(discardNote.mock.calls).toEqual([["new1"]]));
+    await waitFor(() => expect(discardNote.mock.calls).toEqual([["new1", null]]));
     await waitFor(() => expect(screen.queryByShadowText("Sem título")).toBeNull());
     // A note that was here before is never asked about.
     fireEvent.click(screen.getByShadowText("Nota da pasta B"));
@@ -1703,7 +1703,52 @@ describe("a new note left behind", () => {
     await act(async () => undefined);
     expect(discardNote).not.toHaveBeenCalled();
     await act(async () => stored());
-    await waitFor(() => expect(discardNote).toHaveBeenCalledWith("new1"));
+    await waitFor(() => expect(discardNote).toHaveBeenCalledWith("new1", null));
+  });
+
+  it("stays when it is opened again or put in a folder before the last write ends", async () => {
+    const { api, discardNote } = leaving(false);
+    api.moveNote = vi.fn((id: string, folder_id: string | null) => Promise.resolve({ ...note, id, folder_id, title: "" }));
+    await make(api);
+    const slow = () => {
+      let stored = () => {};
+      void noteSaves.during("new1", new Promise<void>((r) => (stored = r)));
+      return () => act(async () => stored());
+    };
+    const leave = async () => {
+      fireEvent.click(screen.getByShadowText("Pauta"));
+      await waitFor(() => expect(document.querySelector(".cm-content")?.textContent).toContain("Consulta"));
+    };
+    vi.mocked(api.readNote).mockImplementation((id) =>
+      Promise.resolve({ note: { ...note, id }, body: id === "n1" ? "Consulta" : "", version: "v0" }),
+    );
+    let end = slow();
+    await leave();
+    fireEvent.click(screen.getByShadowText("Sem título"));
+    await end();
+    expect(discardNote).not.toHaveBeenCalled();
+    // Opened again it is as new as before; leaving it for a folder keeps it.
+    end = slow();
+    await leave();
+    const folder = (await screen.findAllByShadowText("Pasta B"))[0].closest<HTMLElement>("[role=button]")!;
+    fireEvent.drop(folder, { dataTransfer: { types: [NOTE_DRAG_TYPE], getData: () => "new1", dropEffect: "none" } });
+    await waitFor(() => expect(api.moveNote).toHaveBeenCalledWith("new1", "fb"));
+    await end();
+    expect(discardNote).not.toHaveBeenCalled();
+  });
+
+  it("is asked about again when left after it was opened again", async () => {
+    const { api, discardNote } = leaving(false);
+    await make(api);
+    let stored = () => {};
+    void noteSaves.during("new1", new Promise<void>((r) => (stored = r)));
+    fireEvent.click(screen.getByShadowText("Pauta"));
+    await waitFor(() => expect(api.readNote).toHaveBeenCalledWith("n1"));
+    fireEvent.click(screen.getByShadowText("Sem título"));
+    await act(async () => stored());
+    expect(discardNote).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByShadowText("Pauta"));
+    await waitFor(() => expect(discardNote.mock.calls).toEqual([["new1", null]]));
   });
 
   it("stays when what was put in it was lost", async () => {
@@ -1830,6 +1875,29 @@ describe("a note dropped on a folder", () => {
     // A notice of its own, whose time starts now.
     expect(second).not.toBe(first);
     expect(first?.isConnected).toBe(false);
+  });
+
+  it("takes the way back off once the note is moved again", async () => {
+    const { api } = vault(() => Promise.resolve([]));
+    let answer: () => void = () => {};
+    api.moveNote = vi
+      .fn<Api["moveNote"]>()
+      .mockImplementationOnce((id, folder_id) => Promise.resolve({ ...note, id, folder_id }))
+      .mockImplementationOnce((id, folder_id) => new Promise((r) => (answer = () => r({ ...note, id, folder_id }))));
+    api.folders = () => Promise.resolve([folderB, { ...folderB, id: "fa", name: "Pasta A" }]);
+    render(<App api={api} />);
+    await screen.findByShadowText("Pauta");
+    const drop = async (name: string) => {
+      const folder = (await screen.findAllByShadowText(name))[0].closest<HTMLElement>("[role=button]")!;
+      fireEvent.drop(folder, { dataTransfer: { types: [NOTE_DRAG_TYPE], getData: () => "n1", dropEffect: "none" } });
+    };
+    await drop("Pasta B");
+    expect(await screen.findByShadowRole("button", { name: "Desfazer" })).toBeTruthy();
+    // The second move is still on its way: undoing the first would fight it.
+    await drop("Pasta A");
+    await waitFor(() => expect(screen.queryByShadowRole("button", { name: "Desfazer" })).toBeNull());
+    await act(async () => answer());
+    expect(await screen.findByShadowText("Nota movida para “Pasta A”.")).toBeTruthy();
   });
 });
 

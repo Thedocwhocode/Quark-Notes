@@ -176,7 +176,7 @@ y Typst el 13/12.
 - **Lo que devolvió el uso (v0.11.1).** El cribado no mostraba el resumen en la etapa "Título y resumen", la fecha valía solo en un formato y la tarjeta de repaso daba la respuesta junto con la pregunta. Los tres se corrigieron.
 - **La llave pública entró en la app (v0.11.2).** El 25/12/2026, ninguna versión se había publicado para descargar.
 - **Todo con la misma regla (v0.11.3).** La persona notó casillas, campos y botones fuera de línea. Cada pantalla tenía sus propios márgenes. Las medidas pasaron a un solo lugar, y una prueba avisa cuando una pantalla usa un estilo que no existe.
-- **Los primeros minutos (v0.11.4 y v0.11.5).** La app se instaló desde cero y se usó como quien la abre por primera vez. Así, y no en las pruebas automáticas, apareció el peor defecto: la búsqueda escribía dentro de la nota abierta. Cada parte funcionaba por separado; el error vivía en el camino entre dos pantallas. La v0.11.5 cerró la segunda mitad de la lista: la app ahora dice que guardó, y comprueba las 24 palabras el día en que se anotan.
+- **Los primeros minutos (v0.11.4 y v0.11.5).** La app se instaló desde cero y se usó como quien la abre por primera vez. Así, y no en las pruebas automáticas, apareció el peor defecto: la búsqueda escribía dentro de la nota abierta. Cada parte funcionaba por separado; el error vivía en el camino entre dos pantallas. La v0.11.5 cerró la segunda mitad de la lista: la app ahora dice que guardó, y pide de vuelta tres de las 24 palabras el día en que se anotan.
 
 ## Qué enseñaron los errores
 

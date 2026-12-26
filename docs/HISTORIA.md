@@ -175,7 +175,7 @@ FSRS e Typst em 13/12.
 - **O retorno do uso (v0.11.1).** A triagem não mostrava o resumo na etapa "Título e resumo", a data só valia num formato e o cartão de revisão entregava a resposta junto com a pergunta. Os três foram corrigidos.
 - **A chave pública entrou no app (v0.11.2).** Em 25/12/2026, nenhuma versão tinha sido publicada para baixar.
 - **Tudo na mesma régua (v0.11.3).** A pessoa notou caixas, campos e botões fora de linha. Cada tela tinha as próprias margens. As medidas passaram para um lugar só, e um teste avisa quando uma tela usa um estilo que não existe.
-- **Os primeiros minutos (v0.11.4 e v0.11.5).** O app foi instalado do zero e usado como por quem o abre pela primeira vez. Foi assim, e não nos testes automáticos, que apareceu o pior defeito: a busca escrevia dentro da nota aberta. Cada parte funcionava sozinha; o erro morava no caminho entre duas telas. A v0.11.5 fechou a segunda metade da lista: o app passou a dizer que salvou, e a conferir as 24 palavras no dia em que são anotadas.
+- **Os primeiros minutos (v0.11.4 e v0.11.5).** O app foi instalado do zero e usado como por quem o abre pela primeira vez. Foi assim, e não nos testes automáticos, que apareceu o pior defeito: a busca escrevia dentro da nota aberta. Cada parte funcionava sozinha; o erro morava no caminho entre duas telas. A v0.11.5 fechou a segunda metade da lista: o app passou a dizer que salvou, e a pedir de volta três das 24 palavras no dia em que são anotadas.
 
 ## O que os erros ensinaram
 

@@ -251,8 +251,8 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
   const [askClosed, setAskClosed] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   // A note just dropped in a folder: where it went, and the way back.
-  // `id` tells one move from the next, so each gets the whole time to undo.
-  const [dropped, setDropped] = useState<{ id: number; text: string; back: () => void } | null>(null);
+  // Any move clears it first, so each gets the whole time to undo.
+  const [dropped, setDropped] = useState<{ text: string; back: () => void } | null>(null);
   // The Pomodoro lives here, not in its tab, so a phase that ends while
   // another tab is open still closes on time and is announced.
   const pomodoro = usePomodoro(tasksVersion, (phase) => setNotice(t(`pomodoro:ended_${phase}`)));
@@ -663,17 +663,34 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
   // The notes made here and not left yet. One left without anything in it goes
   // away: trying the buttons for a new note would otherwise fill the list with
   // untitled ones. Rust has the last word on whether it is empty.
-  const fresh = useRef(new Set<string>());
+  // Each with the folder it was made in.
+  const fresh = useRef(new Map<string, string | null>());
+  // Those just left, until Rust is asked; one opened again or moved is off it.
+  const leaving = useRef(new Map<string, { madeIn: string | null }>());
   const wasOpen = useRef(openId);
   useEffect(() => {
     const left = wasOpen.current;
     wasOpen.current = openId;
-    if (!left || left === openId || !fresh.current.delete(left)) return;
+    const back = openId && leaving.current.get(openId);
+    if (back) {
+      leaving.current.delete(openId);
+      fresh.current.set(openId, back.madeIn);
+    }
+    if (!left || left === openId) return;
+    const madeIn = fresh.current.get(left);
+    if (madeIn === undefined) return;
+    fresh.current.delete(left);
+    const going = { madeIn };
+    leaving.current.set(left, going);
     // What was typed last lands first.
     void noteSaves
       .settle(left)
-      // One whose change was lost stays, to be written again.
-      .then(() => noteSaves.state(left) !== "refused" && api.discardNote(left))
+      .then(() => {
+        if (leaving.current.get(left) !== going) return false;
+        leaving.current.delete(left);
+        // One whose change was lost stays, to be written again.
+        return noteSaves.state(left) !== "refused" && api.discardNote(left, madeIn);
+      })
       .then(
         (gone) => {
           if (!gone) return;
@@ -770,7 +787,7 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
     try {
       const folderId = place.kind === "folder" ? place.id : null;
       const n = await api.createNote(folderId, kind);
-      fresh.current.add(n.id);
+      fresh.current.set(n.id, n.folder_id);
       setNotes((list) => [n, ...list]);
       setSelected(n.id);
     } catch (e) {
@@ -786,7 +803,7 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
     const still = stamp();
     try {
       const n = await api.createNote(null, "doc");
-      fresh.current.add(n.id);
+      fresh.current.set(n.id, n.folder_id);
       showMade(n.id, null, (opened) => (opened ? null : t("tools:made_listed")), still);
     } catch (e) {
       fail(e);
@@ -1196,11 +1213,14 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
 
   /** Moves `n` to a folder (or to none), asking for the password when the
    * folder it leaves needs it; `done` runs once it moved. */
-  const moveTo = (n: NoteSummary, folderId: string | null, done?: () => void) =>
+  const moveTo = (n: NoteSummary, folderId: string | null, done?: () => void) => {
+    // Put away by hand: empty or not, it was meant to stay.
+    fresh.current.delete(n.id);
+    leaving.current.delete(n.id);
+    // An earlier move is no longer the last one, so its way back goes.
+    setDropped(null);
     void guardedChange(n.title || t("sensitive:untitled"), async () => {
       const moved = await api.moveNote(n.id, folderId);
-      // Put away by hand: empty or not, it was meant to stay.
-      fresh.current.delete(n.id);
       // The open copy and the list's row take the new folder at once,
       // so the guard follows it.
       setOpenNote((open) => (open?.id === moved.id ? moved : open));
@@ -1209,13 +1229,14 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
       done?.();
       await loadNotesRef.current();
     });
+  };
 
   /** A note of the list dropped on a folder: it moves there, with a way back. */
   const dropIn = (noteId: string, f: Folder) => {
     const n = notes.find((x) => x.id === noteId);
     if (!n || n.folder_id === f.id) return;
     moveTo(n, f.id, () =>
-      setDropped({ id: Date.now(), text: t("workspace:moved_to", { folder: f.name }), back: () => moveTo(n, n.folder_id) }),
+      setDropped({ text: t("workspace:moved_to", { folder: f.name }), back: () => moveTo(n, n.folder_id) }),
     );
   };
 
@@ -1734,7 +1755,7 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
           {notice}
         </Alert>
       </Snackbar>
-      <Snackbar key={dropped?.id} open={!!dropped} autoHideDuration={8000} onClose={() => setDropped(null)}>
+      <Snackbar open={!!dropped} autoHideDuration={8000} onClose={() => setDropped(null)}>
         <Alert severity="success" onClose={() => setDropped(null)}>
           <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
             {dropped?.text}

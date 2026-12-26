@@ -905,10 +905,10 @@ impl Backend {
         })
     }
 
-    /// Takes away a new note left with nothing in it; false when it holds
-    /// anything, and then it stays.
-    pub fn discard_note(&self, id: &str) -> CmdResult<bool> {
-        self.change(|ws| ws.discard_untouched(id))
+    /// Takes away a new note left with nothing in it in folder `made_in`;
+    /// false when it holds anything or was moved, and then it stays.
+    pub fn discard_note(&self, id: &str, made_in: Option<&str>) -> CmdResult<bool> {
+        self.change(|ws| ws.discard_untouched(id, made_in))
     }
 
     /// The elements of canvas note `id`, as `(id, json)` pairs.

@@ -29,7 +29,7 @@
   "delete_folder_body": "其中的笔记和子文件夹不会被删除：笔记会移到“无文件夹”，子文件夹会上移一级。",
   "delete_folder": "删除文件夹",
   "mark_folder_title": "将“{{folder}}”标记为敏感？",
-  "mark_folder_body": "其中以及子文件夹中的所有笔记都只能用密码打开。以后取消标记时，也需要输入密码。",
+  "mark_folder_body": "其中以及子文件夹中的所有笔记都只能用密码打开。以后取消标记时，须先用密码打开这些笔记。",
   "mark_folder": "标记为敏感",
   "moved_to": "笔记已移至“{{folder}}”。",
   "undo": "撤销",

@@ -690,7 +690,7 @@ mod tests {
         let code = share_code(&bia.identity.public());
         w.share_note(&mut s, &blank, &code, Role::Editor).unwrap();
         assert!(w.members(&blank).unwrap()[0].waiting);
-        assert!(!w.discard_untouched(&blank).unwrap());
+        assert!(!w.discard_untouched(&blank, None).unwrap());
         assert!(!w.note_info(&blank).unwrap().trashed);
     }
 

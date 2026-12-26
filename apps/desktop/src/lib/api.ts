@@ -395,7 +395,7 @@ export const api = {
   restoreNote: (id: string) => invoke<NoteSummary>("note_restore", { id }),
   purgeNote: (id: string) => invoke<void>("note_purge", { id }),
   /** Takes away a new note left with nothing in it; false when it holds anything, and it stays. */
-  discardNote: (id: string) => invoke<boolean>("note_discard", { id }),
+  discardNote: (id: string, madeIn: string | null) => invoke<boolean>("note_discard", { id, madeIn }),
   /** The search bar's hits for `query`; `shut` asks for what a closed
    * drawer of sensitive notes shows, as the window shows it closed. */
   search: (query: string, shut = false) => invoke<SearchHit[]>("search", { query, shut }),
