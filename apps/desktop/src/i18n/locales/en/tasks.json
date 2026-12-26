@@ -11,6 +11,8 @@
   "create": "Create",
   "save": "Save",
   "add": "Add",
+  "kept_in": "Kept in “{{project}}”.",
+  "open_project": "Open project",
   "show_as": "Show as",
   "show_list": "List",
   "show_board": "Board",

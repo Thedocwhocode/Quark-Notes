@@ -162,6 +162,7 @@ export function RotateKeysDialog({ open, onClose, onDone }: { open: boolean; onC
               ))}
             </div>
             <Alert severity="warning">{t("keys:words_warning")}</Alert>
+            <p className="qn-small qn-muted">{t("vault:words_english")}</p>
             <Checkbox checked={saved} onChange={setSaved} label={t("keys:words_saved")} />
           </>
         )}

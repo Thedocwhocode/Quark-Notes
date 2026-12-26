@@ -6408,14 +6408,14 @@ checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
 
 [[package]]
 name = "qn-antivirus"
-version = "0.11.4"
+version = "0.11.5"
 dependencies = [
  "tempfile",
 ]
 
 [[package]]
 name = "qn-ask"
-version = "0.11.4"
+version = "0.11.5"
 dependencies = [
  "base64 0.23.1",
  "futures",
@@ -6443,7 +6443,7 @@ dependencies = [
 
 [[package]]
 name = "qn-canvas"
-version = "0.11.4"
+version = "0.11.5"
 dependencies = [
  "getrandom 0.2.17",
  "js-sys",
@@ -6456,7 +6456,7 @@ dependencies = [
 
 [[package]]
 name = "qn-cite"
-version = "0.11.4"
+version = "0.11.5"
 dependencies = [
  "hayagriva",
  "lopdf",
@@ -6469,7 +6469,7 @@ dependencies = [
 
 [[package]]
 name = "qn-core"
-version = "0.11.4"
+version = "0.11.5"
 dependencies = [
  "base64 0.23.1",
  "ed25519-dalek",
@@ -6501,7 +6501,7 @@ dependencies = [
 
 [[package]]
 name = "qn-crypto"
-version = "0.11.4"
+version = "0.11.5"
 dependencies = [
  "argon2",
  "base64 0.23.1",
@@ -6528,7 +6528,7 @@ dependencies = [
 
 [[package]]
 name = "qn-disco"
-version = "0.11.4"
+version = "0.11.5"
 dependencies = [
  "libc",
  "qn-crypto",
@@ -6540,7 +6540,7 @@ dependencies = [
 
 [[package]]
 name = "qn-engine-client"
-version = "0.11.4"
+version = "0.11.5"
 dependencies = [
  "serde",
  "serde_json",
@@ -6550,7 +6550,7 @@ dependencies = [
 
 [[package]]
 name = "qn-imagem"
-version = "0.11.4"
+version = "0.11.5"
 dependencies = [
  "flate2",
  "proptest",
@@ -6560,7 +6560,7 @@ dependencies = [
 
 [[package]]
 name = "qn-leitor"
-version = "0.11.4"
+version = "0.11.5"
 dependencies = [
  "hayro",
  "landlock",
@@ -6579,11 +6579,11 @@ dependencies = [
 
 [[package]]
 name = "qn-ooxml"
-version = "0.11.4"
+version = "0.11.5"
 
 [[package]]
 name = "qn-planner"
-version = "0.11.4"
+version = "0.11.5"
 dependencies = [
  "proptest",
  "serde",
@@ -6594,11 +6594,11 @@ dependencies = [
 
 [[package]]
 name = "qn-processo"
-version = "0.11.4"
+version = "0.11.5"
 
 [[package]]
 name = "qn-qr"
-version = "0.11.4"
+version = "0.11.5"
 dependencies = [
  "qn-imagem",
  "qn-ooxml",
@@ -6608,7 +6608,7 @@ dependencies = [
 
 [[package]]
 name = "qn-semantic"
-version = "0.11.4"
+version = "0.11.5"
 dependencies = [
  "candle-core",
  "candle-nn",
@@ -6625,7 +6625,7 @@ dependencies = [
 
 [[package]]
 name = "qn-store"
-version = "0.11.4"
+version = "0.11.5"
 dependencies = [
  "qn-crypto",
  "qn-store",
@@ -6638,7 +6638,7 @@ dependencies = [
 
 [[package]]
 name = "qn-sync-client"
-version = "0.11.4"
+version = "0.11.5"
 dependencies = [
  "axum",
  "futures-util",
@@ -6660,7 +6660,7 @@ dependencies = [
 
 [[package]]
 name = "qn-sync-proto"
-version = "0.11.4"
+version = "0.11.5"
 dependencies = [
  "ciborium",
  "proptest",
@@ -6673,7 +6673,7 @@ dependencies = [
 
 [[package]]
 name = "qn-sync-server"
-version = "0.11.4"
+version = "0.11.5"
 dependencies = [
  "axum",
  "deadpool-postgres",
@@ -6694,7 +6694,7 @@ dependencies = [
 
 [[package]]
 name = "qn-tese"
-version = "0.11.4"
+version = "0.11.5"
 dependencies = [
  "qn-leitor",
  "qn-ooxml",
@@ -6703,7 +6703,7 @@ dependencies = [
 
 [[package]]
 name = "qn-voice"
-version = "0.11.4"
+version = "0.11.5"
 dependencies = [
  "qn-processo",
  "rustfft",
@@ -6726,7 +6726,7 @@ checksum = "4339fc7a1021c9c1621d87f5e3505f2805c8c105420ba2f2a4df86814590c142"
 
 [[package]]
 name = "quark-notes-desktop"
-version = "0.11.4"
+version = "0.11.5"
 dependencies = [
  "axum",
  "cpal",

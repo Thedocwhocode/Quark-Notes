@@ -72,6 +72,28 @@ describe("tasks tab", () => {
     expect(await screen.findByShadowText("Ler o artigo")).toBeTruthy();
   });
 
+  it("says where a task went when it is not the list on screen, with a way there", async () => {
+    const tasksAdd = vi
+      .fn<Api["tasksAdd"]>()
+      .mockResolvedValueOnce(task("a", { title: "Ler", project: "Estudos" }))
+      .mockResolvedValueOnce(task("b", { title: "Comprar pão" }));
+    show(empty, { tasksAdd });
+    const add = async (line: string) => {
+      fireEvent.input(await screen.findByShadowLabelText("Nova tarefa"), { target: { value: line } });
+      fireEvent.click(screen.getByShadowRole("button", { name: "Adicionar" }));
+    };
+    await add("Ler #Estudos");
+    expect(await screen.findByShadowText("Guardada em “Estudos”.")).toBeTruthy();
+    // One that stays on this list has nothing to say.
+    await add("Comprar pão");
+    await waitFor(() => expect(screen.queryByShadowText("Guardada em “Estudos”.")).toBeNull());
+    tasksAdd.mockResolvedValueOnce(task("c", { title: "Rever", project: "Estudos" }));
+    await add("Rever #Estudos");
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Abrir projeto" }));
+    expect(await screen.findByShadowRole("heading", { name: "Estudos" })).toBeTruthy();
+    expect(screen.queryByShadowText("Guardada em “Estudos”.")).toBeNull();
+  });
+
   it("keeps the line and shows the warning when the planner finds no title", async () => {
     const tasksParse = vi.fn(() => Promise.resolve(quick("", { issues: [{ kind: "no_title" }] })));
     const tasksAdd = vi.fn();

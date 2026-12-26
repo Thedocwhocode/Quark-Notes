@@ -54,11 +54,33 @@ describe("vault screens", () => {
     await screen.findByShadowTestId("recovery-words");
     expect(vaultCreate).toHaveBeenCalledWith(STRONG);
     expect(screen.getByShadowText("palavra24")).toBeTruthy();
-    const open = (await screen.findByShadowRole("button", { name: "Abrir o cofre" })) as HTMLButtonElement;
+    const open = (await screen.findByShadowRole("button", { name: "Continuar" })) as HTMLButtonElement;
     expect(open.disabled).toBe(true);
     fireEvent.click(await screen.findByShadowRole("checkbox", { name: "Anotei as 24 palavras" }));
     await waitFor(() => expect(open.disabled).toBe(false));
     fireEvent.click(open);
+    // Three of the words are asked back, each by its number.
+    const asked = async () => {
+      const fields = (await screen.findAllByShadowLabelText(/^Palavra \d+$/, { selector: "input" })) as HTMLInputElement[];
+      return fields.map((field) => ({ field, word: words[Number(/\d+/.exec(field.getAttribute("aria-label")!)![0]) - 1] }));
+    };
+    const first = await asked();
+    expect(new Set(first.map((a) => a.word)).size).toBe(3);
+    const enter = () => screen.getByShadowRole("button", { name: "Abrir o cofre" }) as HTMLButtonElement;
+    expect(enter().disabled).toBe(true);
+    fireEvent.input(first[0].field, { target: { value: "outra" } });
+    for (const { field, word } of first.slice(1)) fireEvent.input(field, { target: { value: word } });
+    await waitFor(() => expect(enter().disabled).toBe(false));
+    fireEvent.click(enter());
+    expect((await screen.findAllByShadowText(/Não é esta palavra/)).length).toBeGreaterThan(0);
+    expect(screen.queryByShadowText("Todas as notas", { selector: "span" })).toBeNull();
+    // The words can be seen again, and then the check goes through.
+    fireEvent.click(screen.getByShadowRole("button", { name: "Ver as palavras de novo" }));
+    await screen.findByShadowTestId("recovery-words");
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Continuar" }));
+    for (const { field, word } of await asked()) fireEvent.input(field, { target: { value: ` ${word.toUpperCase()} ` } });
+    await waitFor(() => expect(enter().disabled).toBe(false));
+    fireEvent.click(enter());
     await screen.findByShadowText("Todas as notas", { selector: "span" });
   });
 

@@ -668,3 +668,57 @@ fn linking_from_an_old_header_keeps_none_of_its_password() {
     ));
     assert!(Workspace::unlock(b_dir.path(), PW3).is_ok());
 }
+
+/// Leaving a new note without a word in it takes it away, whatever its kind.
+/// Anything ever put in it keeps it.
+#[test]
+fn only_a_note_nothing_was_put_in_is_discarded() {
+    let (_dir, mut ws) = fresh();
+    for kind in [NoteKind::Doc, NoteKind::Canvas, NoteKind::Mindmap] {
+        let n = ws.create_note(None, kind).unwrap();
+        // Opening it to look is not a change.
+        ws.read_note(&n.id).unwrap();
+        assert!(ws.discard_untouched(&n.id).unwrap(), "{kind:?}");
+        assert!(ws.note_info(&n.id).is_err(), "{kind:?}");
+    }
+    assert!(ws.trashed().unwrap().is_empty());
+
+    let blank = |ws: &mut Workspace| ws.create_note(None, NoteKind::Doc).unwrap().id;
+    let written = common::note(&mut ws, "uma ideia");
+    let emptied = common::note(&mut ws, "a");
+    ws.edit_note(&emptied, &[edit(0, 1, "")]).unwrap();
+    let pinned = blank(&mut ws);
+    ws.set_pinned(&pinned, true).unwrap();
+    let marked = blank(&mut ws);
+    ws.set_note_sensitive(&marked, true).unwrap();
+    let with_file = blank(&mut ws);
+    ws.attach_pdf(&with_file, "artigo.pdf", &common::pdf(&["texto"]))
+        .unwrap();
+    let on_board = ws.create_note(None, NoteKind::Canvas).unwrap().id;
+    ws.canvas_put(&on_board, "e1", r#"{"type":"text"}"#)
+        .unwrap();
+    let with_task = blank(&mut ws);
+    let place = NewTaskPlace {
+        note: Some(with_task.clone()),
+        ..Default::default()
+    };
+    let today = planner::Date::from_ymd(2026, 12, 26).unwrap();
+    ws.add_task("ler", today, planner::Lang::Pt, place).unwrap();
+    for id in [
+        written, emptied, pinned, marked, with_file, on_board, with_task,
+    ] {
+        assert!(!ws.discard_untouched(&id).unwrap());
+        assert!(!ws.note_info(&id).unwrap().trashed);
+    }
+}
+
+/// With sync, another device may have written in the note already: it goes
+/// to the trash, where that text can still arrive.
+#[test]
+fn with_sync_a_discarded_note_goes_to_the_trash() {
+    let (_dir, mut ws) = fresh();
+    ws.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
+    let n = ws.create_note(None, NoteKind::Doc).unwrap();
+    assert!(ws.discard_untouched(&n.id).unwrap());
+    assert!(ws.note_info(&n.id).unwrap().trashed);
+}

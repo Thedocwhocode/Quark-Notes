@@ -205,7 +205,7 @@ export function TableEditor({
         <div className="qn-table-empty">
           <p className="qn-text">{t("table:empty")}</p>
           {!readOnly && (
-            <Button onClick={addColumn} icon="add" className="qn-text-start">
+            <Button onClick={addColumn} icon="add">
               {t("table:add_column")}
             </Button>
           )}

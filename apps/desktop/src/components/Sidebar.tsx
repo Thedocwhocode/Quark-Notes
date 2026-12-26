@@ -1,10 +1,11 @@
-import { useMemo, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { useMemo, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { Badge, Icon, IconButton, List, ListItem, Menu, MenuItem, Tooltip } from "../ui";
 import type { Folder, SyncInfo } from "../lib/types";
 import { syncLabel } from "./SyncDialog";
 import { LanguageMenu } from "./LanguagePicker";
 import { getLocale, useT } from "../i18n";
 import { FolderIcon } from "./FolderIcon";
+import { carriesNote, droppedNote } from "../lib/noteDrag";
 import { type Countdown, formatClock, useMsLeft } from "../lib/pomodoro";
 
 /** What the middle and right columns show: a list of notes, or one of the
@@ -41,6 +42,8 @@ export interface SidebarProps {
   onDeleteFolder: (f: Folder) => void;
   /** "Ícone e cor…" in a folder's menu. */
   onFolderStyle?: (f: Folder) => void;
+  /** A note of the list was dropped on a folder. */
+  onNoteDrop?: (noteId: string, f: Folder) => void;
   /** "Marcar como sensível" in a folder's menu (phase 20, 8b). */
   onFolderSensitive?: (f: Folder) => void;
   /** "Importar referências" and "Exportar referências" in a folder's menu. */
@@ -92,11 +95,13 @@ function SyncIcon({ info }: { info: SyncInfo | null | undefined }) {
 
 /** The left column: search, all notes and the trash, the folder tree with each
  * folder's menu, and the menus for sync, the assistant's tools and the vault's security. */
-export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, onDeleteFolder, onFolderStyle, onFolderSensitive, onImportReferences, onExportReferences, onExportSite, onAddPdf, onLock, onChangePassword, onSecurity, onRotateKeys, onSemantic, onAsk, onVoice, onMeeting, sync, inboxCount = 0, onSync, onInbox, pomodoro = null }: SidebarProps) {
+export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, onDeleteFolder, onFolderStyle, onNoteDrop, onFolderSensitive, onImportReferences, onExportReferences, onExportSite, onAddPdf, onLock, onChangePassword, onSecurity, onRotateKeys, onSemantic, onAsk, onVoice, onMeeting, sync, inboxCount = 0, onSync, onInbox, pomodoro = null }: SidebarProps) {
   const { t, locale } = useT();
   const tree = useMemo(() => buildTree(folders, locale), [folders, locale]);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [menu, setMenu] = useState<{ el: HTMLElement; folder: Folder } | null>(null);
+  // The folder a carried note is over now.
+  const [over, setOver] = useState<string | null>(null);
   const [query, setQuery] = useState(place.kind === "search" ? place.query : "");
 
   const toggle = (id: string) =>
@@ -121,7 +126,25 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
           dense
           selected={selected}
           indent={depth * 12}
+          className={over === id ? "qn-drop-here" : undefined}
           onClick={() => onPlace({ kind: "folder", id })}
+          onDragOver={(e: DragEvent<HTMLElement>) => {
+            if (!onNoteDrop || !carriesNote(e)) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "move";
+            if (over !== id) setOver(id);
+          }}
+          onDragLeave={(e: DragEvent<HTMLElement>) => {
+            // Passing over the row's own icon is not leaving the row.
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver((o) => (o === id ? null : o));
+          }}
+          onDrop={(e: DragEvent<HTMLElement>) => {
+            setOver(null);
+            const note = droppedNote(e);
+            if (!note) return;
+            e.preventDefault();
+            onNoteDrop?.(note, node.folder);
+          }}
           // The row says whether it is open; the arrows open and close it
           // from the keyboard (the chevron is the same thing for the mouse).
           aria-expanded={node.children.length ? isOpen : undefined}
@@ -170,7 +193,7 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
   const hasTools = Boolean(onSemantic || onAsk || onVoice || onMeeting || onChangePassword || onSecurity || onRotateKeys);
 
   return (
-    <div style={{ height: "100%", display: "flex", flexDirection: "column", background: "var(--qn-sidebar)", borderRight: "1px solid var(--md-sys-color-outline-variant)" }}>
+    <div style={{ height: "100%", overflow: "hidden auto", display: "flex", flexDirection: "column", background: "var(--qn-sidebar)", borderRight: "1px solid var(--md-sys-color-outline-variant)" }}>
       {/* The name and the lock on one line, the tools on their own line, so
           the name never wraps however many tools the vault turns on. */}
       <div style={{ display: "flex", alignItems: "center", paddingLeft: 20, paddingRight: 13, paddingTop: 16, paddingBottom: hasTools ? 0 : 8 }}>
@@ -256,7 +279,9 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
           <IconButton size="small" onClick={() => onNewFolder(null)} label={t("sidebar:new_folder")} icon="create_new_folder" />
         </Tooltip>
       </div>
-      <List dense style={{ padding: "0 8px", flex: 1, overflow: "auto" }}>
+      {/* In a short window the whole column scrolls before the folders are squeezed out.
+          The padding leaves room for the focus ring of the first row. */}
+      <List dense style={{ padding: "4px 8px", flex: "1 0 112px", overflow: "auto" }}>
         {tree.map((n) => renderNode(n, 0))}
         {tree.length === 0 && (
           <p className="qn-text" style={{ padding: "8px 12px", fontSize: 13, color: "var(--md-sys-color-on-surface-variant)" }}>{t("sidebar:no_folders")}</p>

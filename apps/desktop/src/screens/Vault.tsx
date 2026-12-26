@@ -41,8 +41,67 @@ function Shell({ title, subtitle, children }: { title: string; subtitle: string;
   );
 }
 
+/** How many of the 24 words are asked back. */
+const WORDS_ASKED = 3;
+
+/** `count` different places out of `total`, in order, picked at random. */
+function pickPlaces(total: number, count: number): number[] {
+  const places = new Set<number>();
+  while (places.size < Math.min(count, total)) places.add(Math.floor(Math.random() * total));
+  return [...places].sort((a, b) => a - b);
+}
+
+/** Asks some of the words just written down, by their number: a paper with a
+ * missing or misread word is found now, not on the day it is needed. */
+function WordsCheck({ words, onBack, onDone }: { words: string[]; onBack: () => void; onDone: () => void }) {
+  const { t } = useT();
+  const [places] = useState(() => pickPlaces(words.length, WORDS_ASKED));
+  const [typed, setTyped] = useState<Record<number, string>>({});
+  const [wrong, setWrong] = useState<number[]>([]);
+  const answer = (place: number) => (typed[place] ?? "").trim().toLowerCase();
+  return (
+    <Shell title={t("vault:check_title")} subtitle={t("vault:check_subtitle")}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          const missed = places.filter((p) => answer(p) !== words[p]);
+          setWrong(missed);
+          if (missed.length === 0) onDone();
+        }}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          {places.map((p, i) => (
+            <TextField
+              key={p}
+              mono
+              autoFocus={i === 0}
+              label={t("vault:check_word", { n: p + 1 })}
+              value={typed[p] ?? ""}
+              onValue={(v) => {
+                setTyped((all) => ({ ...all, [p]: v }));
+                setWrong((all) => all.filter((x) => x !== p));
+              }}
+              error={wrong.includes(p)}
+              errorText={t("vault:check_wrong")}
+              spellCheck={false}
+              autoComplete="off"
+            />
+          ))}
+          <Button type="submit" variant="filled" disabled={places.some((p) => !answer(p))}>
+            {t("vault:open_vault")}
+          </Button>
+          <Button onClick={onBack} style={{ alignSelf: "center" }}>
+            {t("vault:check_back")}
+          </Button>
+        </div>
+      </form>
+    </Shell>
+  );
+}
+
 /** The first screen: a new vault with a password typed twice, then its 24 words shown
- * once until the person says they saved them. Can also go to linking another device. */
+ * once until the person says they saved them and types some back. Can also go to linking
+ * another device. */
 export function CreateVault({ onDone, onLink }: { onDone: () => void; onLink?: () => void }) {
   const api = useApi();
   const { t } = useT();
@@ -50,6 +109,7 @@ export function CreateVault({ onDone, onLink }: { onDone: () => void; onLink?: (
   const [pw2, setPw2] = useState("");
   const [words, setWords] = useState<string[] | null>(null);
   const [saved, setSaved] = useState(false);
+  const [checking, setChecking] = useState(false);
   const [busy, setBusy] = useState(false);
   // The error itself, put into words at render, so it follows a change of
   // language made with the picker on this same screen.
@@ -75,6 +135,19 @@ export function CreateVault({ onDone, onLink }: { onDone: () => void; onLink?: (
     }
   }
 
+  if (words && checking) {
+    return (
+      <WordsCheck
+        words={words}
+        onBack={() => setChecking(false)}
+        onDone={() => {
+          setWords(null);
+          onDone();
+        }}
+      />
+    );
+  }
+
   if (words) {
     return (
       <Shell title={t("vault:words_title")} subtitle={t("vault:words_subtitle")}>
@@ -93,17 +166,17 @@ export function CreateVault({ onDone, onLink }: { onDone: () => void; onLink?: (
         <Alert style={{ marginBottom: 16 }} severity="warning">
           {t("vault:words_warning")}
         </Alert>
+        <p className="qn-small qn-muted" style={{ marginBottom: 16 }}>
+          {t("vault:words_english")}
+        </p>
         <Checkbox checked={saved} onChange={setSaved} label={t("vault:words_saved")} />
         <Button
           variant="filled"
           disabled={!saved}
           style={{ width: "100%", marginTop: 16 }}
-          onClick={() => {
-            setWords(null);
-            onDone();
-          }}
+          onClick={() => setChecking(true)}
         >
-          {t("vault:open_vault")}
+          {t("vault:words_next")}
         </Button>
       </Shell>
     );

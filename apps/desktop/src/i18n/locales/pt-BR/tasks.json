@@ -11,6 +11,8 @@
   "create": "Criar",
   "save": "Salvar",
   "add": "Adicionar",
+  "kept_in": "Guardada em “{{project}}”.",
+  "open_project": "Abrir projeto",
   "show_as": "Mostrar como",
   "show_list": "Lista",
   "show_board": "Quadro",

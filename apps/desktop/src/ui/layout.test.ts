@@ -134,6 +134,34 @@ describe("the look of the screens", () => {
     });
   }
 
+  it("writes a filled notice in a color that reads well in both themes", () => {
+    for (const dark of [false, true]) {
+      const all = { ...colorTokens(dark), ...Object.fromEntries([...appCss.matchAll(/^(:root[^{]*)\{([^}]*)\}/gm)].filter(([, head]) => head.includes("dark") === dark).flatMap(([, , body]) => [...body.matchAll(/(--qn-[\w-]+): (#[0-9a-f]{6});/g)].map(([, k, v]) => [k, v]))) } as Record<string, string>;
+      const color = (value = "") => all[/var\((--[\w-]+)/.exec(value)?.[1] ?? ""] ?? `unknown: ${value}`;
+      for (const kind of ["warning", "success"]) {
+        const under = color(rule(css, `.qn-alert-${kind}`, "--qn-alert-color"));
+        expect(contrast(color(rule(css, `.qn-alert-filled.qn-alert-${kind}`, "color")), under), `${kind} ${dark}`).toBeGreaterThanOrEqual(4.4);
+      }
+    }
+  });
+
+  it("keeps one dark color from the window before the page to the brand's opening", () => {
+    const conf = import.meta.glob("../../src-tauri/tauri.conf.json", { import: "default", eager: true }) as Record<string, { app: { windows: { backgroundColor?: string }[] } }>;
+    const [{ app }] = Object.values(conf);
+    const window = app.windows[0].backgroundColor;
+    expect(window).toBe("#07060f");
+    expect(rule(appCss, ".qn-starting", "background")).toBe(window);
+    // Before the theme is known, whatever the theme then is.
+    expect(rule(appCss, ":root:not([data-theme]) body", "background")).toBe(window);
+    expect(brandCss).toContain(`${window} 75%`);
+  });
+
+  it("keeps the brand's red, which means an error, off the field in use", () => {
+    for (const field of ["text-field", "select-text-field"])
+      for (const part of ["outline-color", "label-text-color"])
+        expect(rule(css, "md-outlined-select", `--md-outlined-${field}-focus-${part}`), field + part).toBe("var(--md-sys-color-on-surface)");
+  });
+
   it("writes the hints of the text and code editors in the same color as the others", () => {
     for (const look of [textLook, codeLook]) expect(look).toMatch(/"\.cm-placeholder": \{ color: "var\(--md-sys-color-on-surface-variant\)" \}/);
   });

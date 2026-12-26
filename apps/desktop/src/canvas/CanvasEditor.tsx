@@ -282,7 +282,7 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, vaultVersio
     let alive = true;
     let frame = 0;
     let observer: ResizeObserver | null = null;
-    const persister = new Persister((puts, removes) => api.canvasApply(noteId, puts, removes), onSummary, fail);
+    const persister = new Persister(noteId, (puts, removes) => api.canvasApply(noteId, puts, removes), onSummary, fail);
     persistRef.current = persister;
     (async () => {
       try {
@@ -338,7 +338,7 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, vaultVersio
         persister.push(JSON.parse(app.take_changes()) as CanvasChange[]);
         app.free();
       }
-      void persister.flush();
+      persister.release();
     };
   }, [api, noteId, onSummary, fail, sync, refreshCards]);
 

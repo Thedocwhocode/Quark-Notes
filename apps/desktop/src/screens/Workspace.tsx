@@ -15,6 +15,7 @@ import { errorText } from "../lib/api";
 import { isApple, keysLabel } from "../lib/shortcutKeys";
 import { buildCatalog, type CatalogEntry } from "../lib/catalog";
 import { useStamp } from "../lib/stamp";
+import { noteSaves } from "../lib/noteSaves";
 import type {
   AccountDeleteReport,
   CoverRendered,
@@ -101,6 +102,7 @@ type Dialog =
   | { kind: "new-folder"; parentId: string | null }
   | { kind: "rename-folder"; folder: Folder }
   | { kind: "delete-folder"; folder: Folder }
+  | { kind: "mark-folder"; folder: Folder }
   | { kind: "purge"; note: NoteSummary }
   | null;
 
@@ -247,6 +249,8 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
   // chosen or removed there.
   const [askClosed, setAskClosed] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
+  // A note just dropped in a folder: where it went, and the way back.
+  const [dropped, setDropped] = useState<{ text: string; back: () => void } | null>(null);
   // The Pomodoro lives here, not in its tab, so a phase that ends while
   // another tab is open still closes on time and is announced.
   const pomodoro = usePomodoro(tasksVersion, (phase) => setNotice(t(`pomodoro:ended_${phase}`)));
@@ -654,6 +658,29 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
     if (selectedNote) setOpenNote(selectedNote);
   }, [selectedNote]);
   const openId = openNote?.id;
+  // The notes made here and not left yet. One left without anything in it goes
+  // away: trying the buttons for a new note would otherwise fill the list with
+  // untitled ones. Rust has the last word on whether it is empty.
+  const fresh = useRef(new Set<string>());
+  const wasOpen = useRef(openId);
+  useEffect(() => {
+    const left = wasOpen.current;
+    wasOpen.current = openId;
+    if (!left || left === openId || !fresh.current.delete(left)) return;
+    // What was typed last lands first.
+    void noteSaves
+      .settle(left)
+      .then(() => api.discardNote(left))
+      .then(
+        (gone) => {
+          if (!gone) return;
+          setSourcesVersion((v) => v + 1);
+          void loadNotesRef.current();
+        },
+        // Not taken away: it stays in the list, as any other note.
+        () => undefined,
+      );
+  }, [api, openId]);
   // Whether the open note, and the note holding the PDF being read, can be
   // written: asked once each, and asked again after the tree changes.
   const ownerId = reading?.owner ?? undefined;
@@ -740,6 +767,7 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
     try {
       const folderId = place.kind === "folder" ? place.id : null;
       const n = await api.createNote(folderId, kind);
+      fresh.current.add(n.id);
       setNotes((list) => [n, ...list]);
       setSelected(n.id);
     } catch (e) {
@@ -755,6 +783,7 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
     const still = stamp();
     try {
       const n = await api.createNote(null, "doc");
+      fresh.current.add(n.id);
       showMade(n.id, null, (opened) => (opened ? null : t("tools:made_listed")), still);
     } catch (e) {
       fail(e);
@@ -762,12 +791,22 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
   };
   const newNoteRef = useRef(newNote);
   newNoteRef.current = newNote;
-  // Ctrl+N (Command+N on a Mac). Taken on the way down, before a field or a
-  // board can stop it, and also from the webview, which would open a window.
+  /** Ctrl+S: nothing to do, since notes save as they change. Said once what
+   * was just typed is kept; a save the vault refused says so by itself. */
+  const saveNow = async () => {
+    if (openId) await noteSaves.settle(openId);
+    if (!openId || noteSaves.state(openId) !== "refused") setNotice(t("workspace:saved_already"));
+  };
+  const saveNowRef = useRef(saveNow);
+  saveNowRef.current = saveNow;
+  // Ctrl+N and Ctrl+S (Command on a Mac). Taken on the way down, before a
+  // field or a board can stop them, and also from the webview, which would
+  // open a window or save the page.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const main = isApple() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-      if (!main || e.altKey || e.shiftKey || e.key.toLowerCase() !== "n") return;
+      const key = e.key.toLowerCase();
+      if (!main || e.altKey || e.shiftKey || (key !== "n" && key !== "s")) return;
       e.preventDefault();
       // An open dialog or the PDF reader keeps the screen, and the key too:
       // the dictation shortcut may be this very one.
@@ -776,6 +815,7 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
       e.stopPropagation();
       // A key held down makes one note.
       if (e.repeat) return;
+      if (key === "s") return void saveNowRef.current();
       // What was being typed is kept as leaving its field does, and the new
       // note takes the cursor.
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
@@ -1051,6 +1091,8 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
         noteId={n.id}
         catalog={catalog}
         onSummary={onSummary}
+        // A new note has nothing to preview: all the room goes to writing.
+        initialMode={fresh.current.has(n.id) ? "edit" : "split"}
         remoteVersion={remote[n.id] ?? 0}
         vaultVersion={sourcesTotal}
         folders={folders}
@@ -1142,6 +1184,44 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
     });
   }
 
+  /** Moves `n` to a folder (or to none), asking for the password when the
+   * folder it leaves needs it; `done` runs once it moved. */
+  const moveTo = (n: NoteSummary, folderId: string | null, done?: () => void) =>
+    void guardedChange(n.title || t("sensitive:untitled"), async () => {
+      const moved = await api.moveNote(n.id, folderId);
+      // Put away by hand: empty or not, it was meant to stay.
+      fresh.current.delete(n.id);
+      // The open copy and the list's row take the new folder at once,
+      // so the guard follows it.
+      setOpenNote((open) => (open?.id === moved.id ? moved : open));
+      setNotes((list) => replaced(list, moved));
+      sourcesMoved();
+      done?.();
+      await loadNotesRef.current();
+    });
+
+  /** A note of the list dropped on a folder: it moves there, with a way back. */
+  const dropIn = (noteId: string, f: Folder) => {
+    const n = notes.find((x) => x.id === noteId);
+    if (!n || n.folder_id === f.id) return;
+    moveTo(n, f.id, () =>
+      setDropped({ text: t("workspace:moved_to", { folder: f.name }), back: () => moveTo(n, n.folder_id) }),
+    );
+  };
+
+  /** Marks folder `f` sensitive, or takes the mark off. */
+  const setFolderMark = (f: Folder, sensitive: boolean) =>
+    guardedChange(f.name, async () => {
+      const changed = await api.setFolderSensitive(f.id, sensitive);
+      // Shown at once, so the notes below hide their words before
+      // the reloads; a reload that fails is shown like the rest.
+      setFolders((all) => replaced(all, changed));
+      // What is open and quotes the notes below is read again.
+      sourcesMoved();
+      setFolders(await api.folders());
+      await loadNotes();
+    });
+
   return (
     <SensitiveOpenContext.Provider value={gate.open}>
     <SensitiveUnlockContext.Provider value={gate.unlock}>
@@ -1158,18 +1238,10 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
           setDialog({ kind: "delete-folder", folder })
         }
         onFolderStyle={setStyling}
-        onFolderSensitive={(f) =>
-          void guardedChange(f.name, async () => {
-            const changed = await api.setFolderSensitive(f.id, !f.sensitive);
-            // Shown at once, so the notes below hide their words before
-            // the reloads; a reload that fails is shown like the rest.
-            setFolders((all) => replaced(all, changed));
-            // What is open and quotes the notes below is read again.
-            sourcesMoved();
-            setFolders(await api.folders());
-            await loadNotes();
-          })
-        }
+        onNoteDrop={dropIn}
+        // One click would lock every note in it, and taking the mark off asks
+        // for the password: said before, not after.
+        onFolderSensitive={(f) => (f.sensitive ? void setFolderMark(f, false) : setDialog({ kind: "mark-folder", folder: f }))}
         onImportReferences={(folder) => setReferences({ mode: "import", folder })}
         onExportReferences={(folder) => setReferences({ mode: "export", folder })}
         onExportSite={setSiteFolder}
@@ -1250,17 +1322,7 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
             await loadNotes();
           })
         }
-        onMove={(n, folderId) =>
-          void guardedChange(n.title || t("sensitive:untitled"), async () => {
-            const moved = await api.moveNote(n.id, folderId);
-            // The open copy and the list's row take the new folder at once,
-            // so the guard follows it.
-            setOpenNote((open) => (open?.id === moved.id ? moved : open));
-            setNotes((list) => replaced(list, moved));
-            sourcesMoved();
-            await loadNotes();
-          })
-        }
+        onMove={(n, folderId) => moveTo(n, folderId)}
         onTrash={(n) =>
           api.trashNote(n.id).then(() => {
             sourcesMoved();
@@ -1387,6 +1449,19 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
             fail(e);
           }
           setDialog(null);
+        }}
+      />
+      <ConfirmDialog
+        open={dialog?.kind === "mark-folder"}
+        destructive={false}
+        title={dialog?.kind === "mark-folder" ? t("workspace:mark_folder_title", { folder: dialog.folder.name }) : ""}
+        body={t("workspace:mark_folder_body")}
+        confirm={t("workspace:mark_folder")}
+        onClose={() => setDialog(null)}
+        onConfirm={() => {
+          if (dialog?.kind !== "mark-folder") return;
+          setDialog(null);
+          void setFolderMark(dialog.folder, true);
         }}
       />
       <ConfirmDialog
@@ -1647,6 +1722,23 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
       >
         <Alert severity="success" variant="filled" onClose={() => setNotice(null)}>
           {notice}
+        </Alert>
+      </Snackbar>
+      <Snackbar open={!!dropped} autoHideDuration={8000} onClose={() => setDropped(null)}>
+        <Alert severity="success" onClose={() => setDropped(null)}>
+          <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            {dropped?.text}
+            {/* No taller than the words, so the notice's icon stays beside them. */}
+            <Button
+              style={{ marginBlock: -8 }}
+              onClick={() => {
+                dropped?.back();
+                setDropped(null);
+              }}
+            >
+              {t("workspace:undo")}
+            </Button>
+          </span>
         </Alert>
       </Snackbar>
       <Snackbar

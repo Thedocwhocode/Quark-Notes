@@ -9,6 +9,8 @@ import type { AskEvent, AskStatus, Folder, NoteSummary, ScreeningView, SyncEvent
 import { findDialog } from "../test/dialog";
 import { findLabelled } from "../test/labelled";
 import { fakeApi, off } from "../test/app";
+import { NOTE_DRAG_TYPE } from "../lib/noteDrag";
+import { noteSaves } from "../lib/noteSaves";
 import { ready } from "../test/askStatus";
 import { keptMeeting, meetingReady } from "../test/meeting";
 import { NO_THESIS } from "../manuscript/model";
@@ -91,6 +93,13 @@ function vault(listed: (folder: string | null) => Promise<NoteSummary[]>) {
     },
   });
   return { api, notes, readNote };
+}
+
+/** Says yes to marking the folder sensitive. */
+async function confirmFolderMark() {
+  const dialog = await findDialog();
+  expect(await within(dialog).findByShadowText(/passam a abrir só com a sua senha/)).toBeTruthy();
+  fireEvent.click(await within(dialog).findByShadowRole("button", { name: "Marcar como sensível" }));
 }
 
 /** Opens "Pauta" from the list and translates it. */
@@ -1134,6 +1143,7 @@ describe("a sensitive note in the workspace", () => {
     expect(await screen.findByShadowText("Relato de uma paciente.")).toBeTruthy();
     fireEvent.contextMenu((await screen.findAllByShadowText(target))[0]);
     fireEvent.click(await screen.findByShadowText("Marcar como sensível"));
+    if (target === "Pasta B") await confirmFolderMark();
     await waitFor(() => expect(screen.queryByShadowText("Relato de uma paciente.")).toBeNull());
   });
 
@@ -1275,6 +1285,11 @@ describe("a sensitive note in the workspace", () => {
     expect(await screen.findByShadowText("palavras da nota")).toBeTruthy();
     fireEvent.contextMenu((await screen.findAllByShadowText("Pasta B"))[0]);
     fireEvent.click(await screen.findByShadowText("Marcar como sensível"));
+    // Not on the first click: the person is told what it does.
+    await findDialog();
+    expect(screen.getByShadowText("palavras da nota")).toBeTruthy();
+    expect(api.setFolderSensitive).not.toHaveBeenCalled();
+    await confirmFolderMark();
     await waitFor(() => expect(screen.queryByShadowText("palavras da nota")).toBeNull());
     expect(screen.getByShadowRole("img", { name: "Nota sensível" })).toBeTruthy();
   });
@@ -1633,6 +1648,124 @@ describe("a new note", () => {
     expect(heard).toHaveBeenCalledTimes(1);
     await act(async () => undefined);
     expect(createNote).not.toHaveBeenCalled();
+  });
+});
+
+describe("a new note left behind", () => {
+  /** A vault that makes note "new1"; `gone` is what Rust says of it. */
+  function leaving(gone: boolean, readNote = (id: string) => Promise.resolve({ note: { ...note, id }, body: "", version: "v0" })) {
+    const blank: NoteSummary = { ...note, id: "new1", title: "" };
+    let listed = [note, inB];
+    const discardNote = vi.fn((_id: string) => {
+      if (gone) listed = [note, inB];
+      return Promise.resolve(gone);
+    });
+    const api = fakeApi({
+      ...unlocked,
+      notes: vi.fn(() => Promise.resolve(listed)),
+      createNote: vi.fn(() => {
+        listed = [blank, note, inB];
+        return Promise.resolve(blank);
+      }),
+      readNote: vi.fn(readNote),
+      discardNote,
+    });
+    return { api, discardNote };
+  }
+  const make = async (api: Api) => {
+    render(<App api={api} />);
+    await screen.findByShadowText("Pauta");
+    fireEvent.keyDown(document.body, { key: "n", ctrlKey: true });
+    await waitFor(() => expect(api.readNote).toHaveBeenCalledWith("new1"));
+  };
+
+  it("goes away when nothing was put in it, and only then is it asked about", async () => {
+    const { api, discardNote } = leaving(true);
+    await make(api);
+    expect(await screen.findByShadowText("Sem título")).toBeTruthy();
+    expect(discardNote).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByShadowText("Pauta"));
+    await waitFor(() => expect(discardNote.mock.calls).toEqual([["new1"]]));
+    await waitFor(() => expect(screen.queryByShadowText("Sem título")).toBeNull());
+    // A note that was here before is never asked about.
+    fireEvent.click(screen.getByShadowText("Nota da pasta B"));
+    await waitFor(() => expect(api.readNote).toHaveBeenCalledWith("nb"));
+    expect(discardNote).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for a write still on its way before asking", async () => {
+    const { api, discardNote } = leaving(false);
+    await make(api);
+    let stored = () => {};
+    void noteSaves.during("new1", new Promise<void>((r) => (stored = r)));
+    fireEvent.click(screen.getByShadowText("Pauta"));
+    await waitFor(() => expect(api.readNote).toHaveBeenCalledWith("n1"));
+    await act(async () => undefined);
+    expect(discardNote).not.toHaveBeenCalled();
+    await act(async () => stored());
+    await waitFor(() => expect(discardNote).toHaveBeenCalledWith("new1"));
+  });
+
+  it("opens with all the room for writing, and a note from the list keeps its preview", async () => {
+    const { api } = leaving(true);
+    await make(api);
+    const pressed = (name: string) => screen.findByShadowRole("button", { name }).then((b) => b.getAttribute("aria-pressed"));
+    expect(await pressed("Editar")).toBe("true");
+    fireEvent.click(screen.getByShadowText("Pauta"));
+    await waitFor(() => expect(api.readNote).toHaveBeenCalledWith("n1"));
+    await waitFor(async () => expect(await pressed("Dividir")).toBe("true"));
+  });
+});
+
+describe("Ctrl+S", () => {
+  it("says the note is saved once what was typed is stored, and not when it was refused", async () => {
+    const { api, readNote } = vault(() => Promise.resolve([]));
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("Pauta"));
+    await waitFor(() => expect(readNote).toHaveBeenCalledWith("n1"));
+    let stored = () => {};
+    void noteSaves.during("n1", new Promise<void>((r) => (stored = r)));
+    const save = () => fireEvent.keyDown(document.body, { key: "s", ctrlKey: true });
+    // Taken from the webview, which would save the page.
+    expect(save()).toBe(false);
+    await act(async () => undefined);
+    expect(screen.queryByShadowText(/Está tudo salvo/)).toBeNull();
+    await act(async () => stored());
+    expect(await screen.findByShadowText(/Está tudo salvo/)).toBeTruthy();
+    const notice = screen.getByShadowText(/Está tudo salvo/).closest<HTMLElement>("[role=status], [role=alert]")!;
+    fireEvent.click(within(notice).getByShadowRole("button", { name: "Fechar" }));
+    await waitFor(() => expect(screen.queryByShadowText(/Está tudo salvo/)).toBeNull());
+    act(() => {
+      noteSaves.pushed("n1");
+      noteSaves.refuse("n1");
+    });
+    save();
+    await act(async () => undefined);
+    expect(screen.queryByShadowText(/Está tudo salvo/)).toBeNull();
+  });
+});
+
+describe("a note dropped on a folder", () => {
+  it("moves there, with a way back", async () => {
+    const moveNote = vi.fn((id: string, folder_id: string | null) => Promise.resolve({ ...note, id, folder_id }));
+    const { api } = vault(() => Promise.resolve([]));
+    api.moveNote = moveNote;
+    render(<App api={api} />);
+    await screen.findByShadowText("Pauta");
+    const folder = (await screen.findAllByShadowText("Pasta B"))[0].closest<HTMLElement>("[role=button]")!;
+    const carry = (types: string[]) => ({ dataTransfer: { types, getData: () => "n1", dropEffect: "none" } });
+    // A file or a text dragged over a folder is not a note.
+    expect(fireEvent.dragOver(folder, carry(["Files"]))).toBe(true);
+    const note1 = carry([NOTE_DRAG_TYPE]);
+    expect(fireEvent.dragOver(folder, note1)).toBe(false);
+    expect(note1.dataTransfer.dropEffect).toBe("move");
+    expect(folder.classList.contains("qn-drop-here")).toBe(true);
+    fireEvent.drop(folder, note1);
+    await waitFor(() => expect(moveNote.mock.calls).toEqual([["n1", "fb"]]));
+    expect(folder.classList.contains("qn-drop-here")).toBe(false);
+    expect(await screen.findByShadowText("Nota movida para “Pasta B”.")).toBeTruthy();
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Desfazer" }));
+    await waitFor(() => expect(moveNote.mock.calls).toEqual([["n1", "fb"], ["n1", null]]));
   });
 });
 

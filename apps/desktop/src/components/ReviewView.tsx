@@ -12,7 +12,7 @@
 //
 // Analogy: a teacher who hands you back each flash card just before you
 // would forget it, and asks how well you still knew it.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Button, Icon, Progress } from "../ui";
 import { useT } from "../i18n";
 import { ReviewWeightsPanel } from "./ReviewWeightsPanel";
@@ -190,7 +190,7 @@ export function ReviewView({ version, onOpen }: { version: number; onOpen: (card
   }
 
   return (
-    <div className="qn-page" style={{ height: "100%", overflow: "auto", maxWidth: 760 }}>
+    <div className="qn-page qn-page-column" style={{ height: "100%", overflow: "auto", "--qn-column": "728px" } as CSSProperties}>
       <h2 className="qn-page-title">{t("review:title")}</h2>
       {error && (
         <Alert severity="error" onClose={() => setError(null)}>

@@ -905,6 +905,12 @@ impl Backend {
         })
     }
 
+    /// Takes away a new note left with nothing in it; false when it holds
+    /// anything, and then it stays.
+    pub fn discard_note(&self, id: &str) -> CmdResult<bool> {
+        self.change(|ws| ws.discard_untouched(id))
+    }
+
     /// The elements of canvas note `id`, as `(id, json)` pairs.
     pub fn canvas_elements(&self, id: &str) -> CmdResult<Vec<CanvasElement>> {
         self.with_note(id, |ws| {

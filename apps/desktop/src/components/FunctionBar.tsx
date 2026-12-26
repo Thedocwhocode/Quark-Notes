@@ -1,8 +1,9 @@
 // The top bar: common formatting as icons, then every Quarkdown function
-// behind one "Funções" panel with search and category tabs.
-import { useState, type ReactNode } from "react";
+// behind one "Funções" panel with search and category tabs. In a narrow pane
+// the formatting that does not fit goes to a "Mais formatação" menu.
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { EditorView } from "@codemirror/view";
-import { Button, Divider, Icon, IconButton, List, ListItem, Popover, Segmented, Tooltip, type IconName } from "../ui";
+import { Button, Divider, Icon, IconButton, List, ListItem, Menu, MenuItem, Popover, Segmented, Tooltip, type IconName } from "../ui";
 import { categoryLabel, groupByCategory, type CatalogEntry } from "../lib/catalog";
 import { BASIC_BLOCKS, basicMatches, basicSectionLabel, insertFunction, insertTemplate, TEMPLATES, toggleLinePrefix, toggleWrap } from "../editor/commands";
 import { useT, type I18n } from "../i18n";
@@ -37,6 +38,22 @@ const quick = (t: I18n["t"]): (Quick | "sep")[] => [
   { label: t("functionbar:image"), icon: "image", run: (v) => insertTemplate(v, TEMPLATES.image) },
 ];
 
+/** What a small icon button and a divider take in the bar, gap included (ui.css). */
+const BUTTON_WIDTH = 34;
+const DIVIDER_WIDTH = 11;
+
+/** How many of `items` fit in `room` pixels; when not all do, room for the
+ * "more" button is kept, and no divider is left hanging before it. */
+export function fitting(items: readonly (unknown | "sep")[], room: number): number {
+  const width = (item: unknown) => (item === "sep" ? DIVIDER_WIDTH : BUTTON_WIDTH);
+  if (items.reduce<number>((sum, item) => sum + width(item), 0) <= room) return items.length;
+  let left = room - BUTTON_WIDTH;
+  let n = 0;
+  while (n < items.length && width(items[n]) <= left) left -= width(items[n++]);
+  while (n > 0 && items[n - 1] === "sep") n--;
+  return n;
+}
+
 export interface FunctionBarProps {
   catalog: CatalogEntry[];
   getView: () => EditorView | null;
@@ -67,6 +84,23 @@ export function FunctionBar({ catalog, getView, mode, onMode, trailing, readOnly
     const v = getView();
     if (v) f(v);
   };
+  const items = quick(t);
+  const formats = useRef<HTMLDivElement>(null);
+  const functions = useRef<HTMLSpanElement>(null);
+  const [room, setRoom] = useState(Infinity);
+  const [more, setMore] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const bar = formats.current;
+    if (!bar || typeof ResizeObserver === "undefined") return;
+    const measure = () => setRoom(bar.clientWidth - (functions.current?.offsetWidth ?? 0) - DIVIDER_WIDTH);
+    const seen = new ResizeObserver(measure);
+    seen.observe(bar);
+    // Its words change with the language and once the font is in.
+    if (functions.current) seen.observe(functions.current);
+    measure();
+    return () => seen.disconnect();
+  }, []);
+  const shown = fitting(items, room);
   const q = normalize(filter);
   const matches = (e: CatalogEntry) =>
     !q || normalize(e.label).includes(q) || e.name.toLowerCase().includes(q) || normalize(e.summaryPt).includes(q);
@@ -83,10 +117,10 @@ export function FunctionBar({ catalog, getView, mode, onMode, trailing, readOnly
 
   return (
     <div className="qn-toolbar" role="toolbar" aria-label={t("functionbar:toolbar_aria")}>
-      {/* Only the formatting scrolls when the pane is narrow; the view
-          modes and the share button stay in reach at the right. */}
-      <div className="qn-toolbar-scroll">
-        {quick(t).map((q, i) =>
+      {/* The view modes and the note's buttons go to a line of their own when
+          the pane is narrow, and the formatting keeps its room. */}
+      <div className="qn-toolbar-scroll" ref={formats}>
+        {items.slice(0, shown).map((q, i) =>
           q === "sep" ? (
             <Divider key={i} vertical style={{ margin: "8px 4px" }} />
           ) : (
@@ -106,34 +140,72 @@ export function FunctionBar({ catalog, getView, mode, onMode, trailing, readOnly
             </Tooltip>
           ),
         )}
+        {shown < items.length && (
+          <Tooltip title={t("functionbar:more")}>
+            <span>
+              <IconButton
+                size="small"
+                icon="more_horiz"
+                label={t("functionbar:more")}
+                aria-haspopup="menu"
+                aria-expanded={!!more}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => setMore(e.currentTarget)}
+                disabled={locked}
+              />
+            </span>
+          </Tooltip>
+        )}
+        <Menu anchor={more} open={!!more} onClose={() => setMore(null)} aria-label={t("functionbar:more")}>
+          {items.slice(shown).map((q, i) =>
+            q === "sep" ? (
+              i > 0 && <Divider key={i} />
+            ) : (
+              <MenuItem
+                key={q.label}
+                icon={typeof q.icon === "string" ? q.icon : undefined}
+                onClick={() => {
+                  setMore(null);
+                  run(q.run);
+                }}
+              >
+                {q.label}
+              </MenuItem>
+            ),
+          )}
+        </Menu>
         <Divider vertical style={{ margin: "8px 4px" }} />
-        <Button
-          variant="outlined"
-          icon="wand_stars"
-          aria-haspopup="dialog"
-          aria-expanded={!!anchor}
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={(e) => (anchor ? setAnchor(null) : open(e.currentTarget))}
-          disabled={locked}
-          style={{ flexShrink: 0, whiteSpace: "nowrap" }}
-        >
-          {t("functionbar:functions")}
-          <Icon name="keyboard_arrow_down" size={16} style={{ marginInlineStart: 2, verticalAlign: "middle" }} />
-        </Button>
+        <span ref={functions} style={{ display: "inline-flex", flexShrink: 0 }}>
+          <Button
+            variant="outlined"
+            icon="wand_stars"
+            aria-haspopup="dialog"
+            aria-expanded={!!anchor}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => (anchor ? setAnchor(null) : open(e.currentTarget))}
+            disabled={locked}
+            style={{ flexShrink: 0, whiteSpace: "nowrap" }}
+          >
+            {t("functionbar:functions")}
+            <Icon name="keyboard_arrow_down" size={16} style={{ marginInlineStart: 2, verticalAlign: "middle" }} />
+          </Button>
+        </span>
       </div>
-      <Segmented
-        dense
-        aria-label={t("functionbar:view_mode")}
-        value={mode}
-        onChange={onMode}
-        style={{ flexShrink: 0 }}
-        options={[
-          { value: "edit", icon: "edit", label: t("functionbar:mode_edit"), title: t("functionbar:mode_edit_hint") },
-          { value: "split", icon: "vertical_split", label: t("functionbar:mode_split"), title: t("functionbar:mode_split_hint") },
-          { value: "preview", icon: "visibility", label: t("functionbar:mode_preview"), title: t("functionbar:mode_preview_hint") },
-        ]}
-      />
-      {trailing}
+      <div className="qn-toolbar-end">
+        <Segmented
+          dense
+          aria-label={t("functionbar:view_mode")}
+          value={mode}
+          onChange={onMode}
+          style={{ flexShrink: 0 }}
+          options={[
+            { value: "edit", icon: "edit", label: t("functionbar:mode_edit"), title: t("functionbar:mode_edit_hint") },
+            { value: "split", icon: "vertical_split", label: t("functionbar:mode_split"), title: t("functionbar:mode_split_hint") },
+            { value: "preview", icon: "visibility", label: t("functionbar:mode_preview"), title: t("functionbar:mode_preview_hint") },
+          ]}
+        />
+        {trailing}
+      </div>
       <Popover anchor={anchor} open={!!anchor} onClose={() => setAnchor(null)} aria-label={t("functionbar:functions")} width={420} maxHeight={520}>
         <div className="qn-popover-head">
           <div className="qn-popover-search">

@@ -707,6 +707,15 @@ impl Workspace {
         })
     }
 
+    /// Whether some task, in the trash or not, is linked to note `id`.
+    pub(crate) fn has_task_of(&mut self, id: &str) -> Result<bool> {
+        let lists = self.read_task_lists()?;
+        Ok(lists
+            .tasks
+            .iter()
+            .any(|(_, t)| t.link.as_deref() == Some(id)))
+    }
+
     /// Adds a task from a quick-entry line, at the end of the list. The
     /// line's own project wins over the one being shown; a subtask takes
     /// its parent's project when the line names none. A task typed under a
