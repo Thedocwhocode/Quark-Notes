@@ -77,8 +77,7 @@ export function foldRuns(runs: readonly TextRun[]): PageText {
     if (!ends) return;
     const tail = out.slice(-3).join("");
     if (/[\p{L}\p{N}]-$/u.test(tail)) out[out.length - 1] = JOINT;
-    else if (/[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}]$/u.test(tail)) put(JOINT, i, at, at);
-    else if (!tail.endsWith(JOINT)) put(" ", i, at, at);
+    else if (!tail.endsWith(JOINT) && !/[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}]$/u.test(tail)) put(" ", i, at, at);
   });
   return { folded: out.join(""), run: Uint32Array.from(run), from: Uint32Array.from(from), to: Uint32Array.from(to) };
 }
@@ -87,8 +86,17 @@ export function foldRuns(runs: readonly TextRun[]): PageText {
 export function patternOf(query: string): RegExp | null {
   const words = Array.from(query, plain).join("").replaceAll(JOINT, "").replace(/ +/gu, " ").trim();
   if (!words) return null;
-  const letters = Array.from(words, (ch) => (ch === "-" ? `[-${JOINT}]` : ch.replace(/[\\^$.*+?()[\]{}|/]/u, "\\$&")));
-  return new RegExp(letters.join(`${JOINT}?`), "gu");
+  let source = "";
+  let last = "-";
+  for (const ch of words) {
+    // Between two letters the word may have been cut. Not beside a hyphen,
+    // which matches the cut itself: with two ways to read each joint, a page
+    // full of them would take ages.
+    if (ch !== "-" && last !== "-") source += `${JOINT}?`;
+    source += ch === "-" ? `[-${JOINT}]` : ch.replace(/[\\^$.*+?()[\]{}|/]/u, "\\$&");
+    last = ch;
+  }
+  return new RegExp(source, "gu");
 }
 
 /** Every match on a page, from its first word to its last. */

@@ -153,7 +153,7 @@ e o que sai de uma entra na próxima.
 | ![Triagem da revisão sistemática](docs/screenshots/38-triagem.png) | ![Diagrama PRISMA 2020](docs/screenshots/39-prisma.png) |
 | **Triagem.** Importa as buscas (RIS, BibTeX, CSL-JSON), tira duplicados e decide por título, resumo e texto completo, com o resumo escrito embaixo do título; dois revisores às cegas, com kappa de Cohen. | **PRISMA 2020.** O diagrama se desenha com contas que fecham; exporta em SVG e CSV. |
 | ![Leitor de PDF com destaque](docs/screenshots/36-leitor-pdf.png) | ![Matriz de extração](docs/screenshots/37-matriz.png) |
-| **Leitor de PDF.** O PDF fica cifrado no cofre; um destaque vira nota ou cartão de revisão, e Ctrl+F busca no arquivo inteiro. | **Matriz de extração.** Uma linha por artigo, uma coluna por variável, cada resposta com a página e o trecho; a IA local pode sugerir. |
+| **Leitor de PDF.** O PDF fica cifrado no cofre; um destaque vira nota ou cartão de revisão, e Ctrl+F (⌘F no Mac) busca no arquivo inteiro. | **Matriz de extração.** Uma linha por artigo, uma coluna por variável, cada resposta com a página e o trecho; a IA local pode sugerir. |
 | ![Revisão espaçada](docs/screenshots/40-revisao.png) | ![Manuscrito em capítulos](docs/screenshots/41-manuscrito.png) |
 | **Revisão espaçada.** O destaque volta na hora certa, pela agenda do FSRS, e o cartão pergunta antes de mostrar o trecho. | **Manuscrito.** A tese em capítulos, com metas de palavras, versões para comparar e saída em PDF ABNT (Typst) e DOCX. |
 

@@ -155,7 +155,7 @@ herramienta, y lo que sale de una entra en la siguiente.
 | ![Cribado de revisión sistemática](docs/screenshots/38-triagem.png) | ![Diagrama PRISMA 2020](docs/screenshots/39-prisma.png) |
 | **Cribado.** Importa las búsquedas (RIS, BibTeX, CSL-JSON), quita duplicados y decide por título, resumen y texto completo, con el resumen escrito debajo del título; dos revisores a ciegas, con kappa de Cohen. | **PRISMA 2020.** El diagrama se dibuja con cuentas que cuadran; exporta en SVG y CSV. |
 | ![Lector de PDF con resaltado](docs/screenshots/36-leitor-pdf.png) | ![Matriz de extracción](docs/screenshots/37-matriz.png) |
-| **Lector de PDF.** El PDF queda cifrado en la bóveda; un resaltado se vuelve nota o tarjeta de repaso, y Ctrl+F busca en todo el archivo. | **Matriz de extracción.** Una fila por artículo, una columna por variable, cada respuesta con su página y su fragmento; la IA local puede sugerir. |
+| **Lector de PDF.** El PDF queda cifrado en la bóveda; un resaltado se vuelve nota o tarjeta de repaso, y Ctrl+F (⌘F en Mac) busca en todo el archivo. | **Matriz de extracción.** Una fila por artículo, una columna por variable, cada respuesta con su página y su fragmento; la IA local puede sugerir. |
 | ![Repaso espaciado](docs/screenshots/40-revisao.png) | ![Manuscrito en capítulos](docs/screenshots/41-manuscrito.png) |
 | **Repaso espaciado.** El resaltado vuelve en el momento justo, con la agenda de FSRS, y la tarjeta pregunta antes de mostrar el fragmento. | **Manuscrito.** La tesis en capítulos, con metas de palabras, versiones para comparar y salida en PDF ABNT (Typst) y DOCX. |
 

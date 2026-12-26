@@ -156,7 +156,7 @@ tool, and what comes out of one goes into the next.
 | ![Systematic review screening](docs/screenshots/38-triagem.png) | ![PRISMA 2020 diagram](docs/screenshots/39-prisma.png) |
 | **Screening.** Imports searches (RIS, BibTeX, CSL-JSON), removes duplicates and decides on title, abstract and full text, with the abstract written under the title; two blind reviewers, with Cohen's kappa. | **PRISMA 2020.** The diagram draws itself with counts that add up; export as SVG and CSV. |
 | ![PDF reader with a highlight](docs/screenshots/36-leitor-pdf.png) | ![Extraction matrix](docs/screenshots/37-matriz.png) |
-| **PDF reader.** The PDF stays encrypted in the vault; a highlight becomes a note or a review card, and Ctrl+F searches the whole file. | **Extraction matrix.** One row per paper, one column per variable, each answer with its page and passage; the local AI can suggest. |
+| **PDF reader.** The PDF stays encrypted in the vault; a highlight becomes a note or a review card, and Ctrl+F (⌘F on a Mac) searches the whole file. | **Extraction matrix.** One row per paper, one column per variable, each answer with its page and passage; the local AI can suggest. |
 | ![Spaced review](docs/screenshots/40-revisao.png) | ![Manuscript in chapters](docs/screenshots/41-manuscrito.png) |
 | **Spaced review.** A highlight comes back at the right time, on the FSRS schedule, and the card asks before it shows the passage. | **Manuscript.** The thesis in chapters, with word goals, versions to compare and output as an ABNT PDF (Typst) and DOCX. |
 

@@ -134,7 +134,7 @@ _本文译自 v0.11.7 版葡萄牙语 README。如有出入，以葡萄牙语版
 | ![系统综述筛选](docs/screenshots/38-triagem.png) | ![PRISMA 2020 流程图](docs/screenshots/39-prisma.png) |
 | **筛选。** 导入检索结果（RIS、BibTeX、CSL-JSON），去重，再按标题、摘要和全文判定，摘要就写在标题下方；两位审稿人盲审，并计算 Cohen's kappa。 | **PRISMA 2020。** 流程图自动绘制，数字前后对得上；可导出为 SVG 和 CSV。 |
 | ![带高亮的 PDF 阅读器](docs/screenshots/36-leitor-pdf.png) | ![数据提取矩阵](docs/screenshots/37-matriz.png) |
-| **PDF 阅读器。** PDF 加密保存在保险库中；一段高亮可以变成笔记或复习卡片，Ctrl+F 可在整个文件中查找。 | **数据提取矩阵。** 每篇论文一行、每个变量一列，每个答案都附页码和原文片段；本地 AI 可以给出建议。 |
+| **PDF 阅读器。** PDF 加密保存在保险库中；一段高亮可以变成笔记或复习卡片，Ctrl+F（Mac 上是 ⌘F）可在整个文件中查找。 | **数据提取矩阵。** 每篇论文一行、每个变量一列，每个答案都附页码和原文片段；本地 AI 可以给出建议。 |
 | ![间隔复习](docs/screenshots/40-revisao.png) | ![分章节的手稿](docs/screenshots/41-manuscrito.png) |
 | **间隔复习。** 高亮按 FSRS 的安排在合适的时间回来，卡片会先提问，再显示原文片段。 | **手稿。** 论文按章节组织，有字数目标、可比较的版本，并可输出 ABNT 格式的 PDF（Typst）和 DOCX。 |
 

@@ -40,6 +40,8 @@ describe("words in a PDF's pages", () => {
     expect(picked(lines("IL-6 e IL6"), "il6")).toEqual(["IL6"]);
     // Chinese is written without spaces, so a line's end is not one.
     expect(picked(lines("胰岛素降低", "血糖"), "降低血糖")).toEqual(["降低|血糖"]);
+    // Nor a hyphen: there is none to find.
+    expect(picked(lines("胰岛素降低", "血糖"), "-")).toEqual([]);
   });
 
   it("match print letters typed the plain way: ligatures, dashes, quotes, spaces", () => {
@@ -53,6 +55,13 @@ describe("words in a PDF's pages", () => {
     expect(picked(lines("p (0.05) e p 0x05"), "(0.05)")).toEqual(["(0.05)"]);
     expect(picked(lines("a+b [1] \\ c/d"), "a+b [1] \\ c/d")).toEqual(["a+b [1] \\ c/d"]);
     for (const none of ["", "   ", "\u0301", "\u00ad"]) expect(patternOf(none)).toBeNull();
+  });
+
+  it("are looked for quickly on a page full of soft hyphens", () => {
+    const page = foldRuns(lines("\u00ad".repeat(44)));
+    const started = performance.now();
+    expect(matchesIn(page, patternOf("-".repeat(22) + "x")!)).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(300);
   });
 
   it("stay whole when one word comes in several runs", () => {
