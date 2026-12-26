@@ -28,8 +28,10 @@ quién puede atacar, qué ve cada uno y qué falta cerrar está en el
 - **Errores seguidos** en la contraseña o en las 24 palabras: 5 intentos libres, después una espera
   que se duplica (de 30 s a 15 min) y sobrevive a reiniciar la app.
 - **Cambiar la contraseña** pide la actual antes.
-- **Las 24 palabras** se escriben de vuelta al crear la bóveda. Si la app se cierra antes, la bóveda
-  pregunta en cada apertura hasta que la abran o se cambien por otras nuevas.
+- **Las 24 palabras** se comprueban al crear la bóveda: tres de ellas, elegidas al azar, se
+  escriben de vuelta. Si la app se cierra antes, la bóveda pide las 24 en cada apertura hasta que
+  la abran. Quien no las anotó puede cambiarlas por otras nuevas, que pasan por la misma
+  comprobación.
 - **En el servidor**, que no recibe ninguna contraseña, hay límites por dirección para conexiones,
   inicios de sesión con firma falsa, cuentas nuevas y búsquedas de vínculo. Detrás de un proxy,
   `QN_CLIENT_IP_HEADER` indica de qué encabezado leer la dirección real.

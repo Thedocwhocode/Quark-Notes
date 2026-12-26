@@ -527,7 +527,34 @@ fn words_never_checked_are_not_replaced_on_a_vault_that_syncs() {
         ws.replace_unchecked_words(PW),
         Err(CoreError::Invalid(_))
     ));
+    // Turning sync off does not take the old words from anyone.
+    ws.disable_sync().unwrap();
+    assert!(matches!(
+        ws.replace_unchecked_words(PW),
+        Err(CoreError::Invalid(_))
+    ));
     ws.check_words(words.expose()).unwrap();
+}
+
+/// The right words on a header the vault turns away prove nothing about the
+/// one it goes on using.
+#[test]
+fn words_typed_on_a_refused_header_are_still_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("vault.json");
+    let (mut ws, old_words) = Workspace::create(dir.path(), PW, FAST).unwrap();
+    let old = std::fs::read(&file).unwrap();
+    ws.replace_unchecked_words(PW).unwrap();
+    drop(ws);
+    let new = std::fs::read(&file).unwrap();
+    std::fs::write(&file, old).unwrap();
+    assert!(matches!(
+        Workspace::recover(dir.path(), old_words.expose(), PW2, FAST),
+        Err(CoreError::StaleVault)
+    ));
+    std::fs::write(&file, new).unwrap();
+    let ws = Workspace::unlock(dir.path(), PW).unwrap();
+    assert!(ws.words_unchecked().unwrap());
 }
 
 /// Recovering and linking start with the words typed: the paper is proved.

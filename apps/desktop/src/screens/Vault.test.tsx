@@ -195,6 +195,29 @@ describe("vault screens", () => {
     expect(screen.queryByShadowTestId("recovery-words")).toBeNull();
   });
 
+  it("keeps the unlock screen when the words are taken after the vault closed", async () => {
+    const closers: (() => void)[] = [];
+    let taken = () => {};
+    const vaultCheckWords = vi.fn(() => new Promise<void>((done) => (taken = done)));
+    await unlockUnchecked({
+      vaultCheckWords,
+      vaultTouch: () => Promise.resolve(),
+      onVaultClosed: (cb: () => void) => {
+        closers.push(cb);
+        return Promise.resolve(() => undefined);
+      },
+    });
+    fireEvent.input(await screen.findByShadowLabelText("24 palavras", { selector: "textarea" }), { target: { value: words.join(" ") } });
+    await press("Abrir o cofre");
+    await waitFor(() => expect(vaultCheckWords).toHaveBeenCalled());
+    await waitFor(() => expect(closers).toHaveLength(1));
+    act(() => closers[0]());
+    await screen.findByShadowText(/fechou sozinho/);
+    await act(async () => taken());
+    expect(screen.getByShadowText(/fechou sozinho/)).toBeTruthy();
+    expect(notesShown()).toBeNull();
+  });
+
   it("refuses mismatched passwords", async () => {
     render(<App api={fakeApi({ vaultStatus: () => Promise.resolve("none"), passwordCheck })} />);
     const [pw, pw2] = await inputs(/senha/i);

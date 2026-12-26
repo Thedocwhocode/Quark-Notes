@@ -44,8 +44,10 @@ function Shell({ title, subtitle, children }: { title: string; subtitle: string;
 }
 
 /** One thing sent to the vault: whether it is on its way, and how it failed. The error is
- * put into words at render, so it follows a change of language made on this screen. */
-function useStep(send: () => Promise<void>) {
+ * put into words at render, so it follows a change of language made on this screen. `done`
+ * is not called for an answer that comes after the screen is gone: the vault may have
+ * closed meanwhile, and somebody may be typing the password. */
+function useStep(send: () => Promise<void>, done: () => void) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const alive = useAlive();
@@ -54,6 +56,7 @@ function useStep(send: () => Promise<void>) {
     setError(null);
     try {
       await send();
+      if (alive.current) done();
     } catch (err) {
       if (alive.current) setError(err);
     } finally {
@@ -83,10 +86,7 @@ function WordsCheck({ words, onBack, onDone }: { words: string[]; onBack: () => 
   const [wrong, setWrong] = useState<number[]>([]);
   // The vault stops asking for the words only once it is told they were
   // checked; until then, closing the app here brings the question back.
-  const { busy, error, run } = useStep(async () => {
-    await api.vaultCheckWords(words.join(" "));
-    onDone();
-  });
+  const { busy, error, run } = useStep(() => api.vaultCheckWords(words.join(" ")), onDone);
   const answer = (place: number) => (typed[place] ?? "").trim().toLowerCase();
   return (
     <Shell title={t("vault:check_title")} subtitle={t("vault:check_subtitle")}>
@@ -120,7 +120,7 @@ function WordsCheck({ words, onBack, onDone }: { words: string[]; onBack: () => 
           <Button type="submit" variant="filled" disabled={busy || places.some((p) => !answer(p))}>
             {t("vault:open_vault")}
           </Button>
-          <Button onClick={onBack} style={{ alignSelf: "center" }}>
+          <Button onClick={onBack} disabled={busy} style={{ alignSelf: "center" }}>
             {t("vault:check_back")}
           </Button>
         </div>
@@ -265,10 +265,7 @@ function WordsFromPaper({ onDone, onReplace }: { onDone: () => void; onReplace: 
   const { t } = useT();
   const [phrase, setPhrase] = useState("");
   const count = countWords(phrase);
-  const { busy, error, run } = useStep(async () => {
-    await api.vaultCheckWords(phrase.trim().toLowerCase());
-    onDone();
-  });
+  const { busy, error, run } = useStep(() => api.vaultCheckWords(phrase.trim().toLowerCase()), onDone);
   return (
     <Shell title={t("vault:left_title")} subtitle={t("vault:left_subtitle")}>
       <form

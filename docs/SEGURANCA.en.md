@@ -28,8 +28,9 @@ attack, what each one can see and what is still to be closed is in the
 - **Repeated mistakes** on the password or the 24 words: 5 free attempts, then a wait
   that doubles (30 s up to 15 min) and survives restarting the app.
 - **Changing the password** asks for the current one first.
-- **The 24 words** are typed back when the vault is made. If the app closes before that, the vault
-  asks at every unlock until they open it or are replaced by new ones.
+- **The 24 words** are checked when the vault is made: three of them, picked at random, are typed
+  back. If the app closes before that, the vault asks for all 24 at every unlock until they open it.
+  Anyone who did not write them down can replace them with new ones, which are checked too.
 - **On the server**, which never receives any password, there are per-address caps on connections,
   logins with a forged signature, new accounts and link lookups. Behind a proxy,
   `QN_CLIENT_IP_HEADER` says which header to read the real address from.
