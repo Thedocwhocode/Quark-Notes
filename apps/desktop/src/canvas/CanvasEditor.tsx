@@ -302,8 +302,6 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, vaultVersio
           }
         }
         app.load(JSON.stringify(elements));
-        // The board shows what the vault kept: a change lost before is gone.
-        noteSaves.reread(noteId);
         app.set_card_texts(textsJson.current);
         const fit = () => {
           const r = wrapRef.current?.getBoundingClientRect();
@@ -323,6 +321,9 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, vaultVersio
         };
         loop();
         sync();
+        // The board is on screen as the vault kept it: a change lost before
+        // is gone. Not earlier, or an opening that fails would hide the loss.
+        noteSaves.reread(noteId);
         // Not from a search being typed while the board loaded.
         if (!isTyping()) wrapRef.current.focus();
       } catch (e) {

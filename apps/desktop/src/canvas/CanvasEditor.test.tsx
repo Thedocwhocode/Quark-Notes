@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen, within } from "shadow-dom-testing-library";
 import { findDialog } from "../test/dialog";
@@ -343,6 +343,21 @@ describe("CanvasEditor", () => {
     await act(async () => undefined);
     expect(noteSaves.state("n1")).toBe("refused");
     unmount();
+    // Read, but it could not be drawn: the loss is still to be told.
+    const draw = vi.spyOn(FakeApp.prototype, "render").mockImplementation(() => {
+      throw new Error("sem tela");
+    });
+    onTestFinished(() => draw.mockRestore());
+    const broken = render(
+      <ApiContext.Provider value={fakeApi() as unknown as Api}>
+        <CanvasEditor noteId="n1" onSummary={() => {}} remoteVersion={0} />
+      </ApiContext.Provider>,
+    );
+    await waitFor(() => expect(draw).toHaveBeenCalled());
+    await act(async () => undefined);
+    expect(noteSaves.state("n1")).toBe("refused");
+    broken.unmount();
+    draw.mockRestore();
     await setup();
     await waitFor(() => expect(noteSaves.state("n1")).toBe("saved"));
   });
