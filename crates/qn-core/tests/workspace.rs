@@ -536,6 +536,24 @@ fn words_never_checked_are_not_replaced_on_a_vault_that_syncs() {
     ws.check_words(words.expose()).unwrap();
 }
 
+/// A handle that loaded the header before the words were changed and checked
+/// through another one does not take them for unchecked, nor change them.
+#[test]
+fn a_handle_opened_earlier_does_not_replace_checked_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut a, _) = Workspace::create(dir.path(), PW, FAST).unwrap();
+    let mut b = Workspace::unlock(dir.path(), PW).unwrap();
+    let words = b.replace_unchecked_words(PW).unwrap();
+    b.check_words(words.expose()).unwrap();
+    assert!(!a.words_unchecked().unwrap());
+    assert!(matches!(
+        a.replace_unchecked_words(PW),
+        Err(CoreError::Invalid(_))
+    ));
+    drop((a, b));
+    Workspace::recover(dir.path(), words.expose(), PW2, FAST).unwrap();
+}
+
 /// The right words on a header the vault turns away prove nothing about the
 /// one it goes on using.
 #[test]

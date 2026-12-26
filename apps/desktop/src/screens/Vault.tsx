@@ -9,6 +9,7 @@ import { useT } from "../i18n";
 import { errorText } from "../lib/api";
 import { useAlive } from "../lib/alive";
 import { useIdleLock } from "../lib/idle";
+import { vaultLocks } from "../lib/session";
 import { NewPasswordField, PasswordField, usePasswordCheck, usePasswordSubmit } from "../components/PasswordFields";
 import { LanguageMenu } from "../components/LanguagePicker";
 import type { AccountDeleteReport, VaultStatus } from "../lib/types";
@@ -45,18 +46,20 @@ function Shell({ title, subtitle, children }: { title: string; subtitle: string;
 
 /** One thing sent to the vault: whether it is on its way, and how it failed. The error is
  * put into words at render, so it follows a change of language made on this screen. `done`
- * is not called for an answer that comes after the screen is gone: the vault may have
- * closed meanwhile, and somebody may be typing the password. */
+ * is not called for an answer that comes after the vault closed or the screen is gone:
+ * somebody may already be typing the password. */
 function useStep(send: () => Promise<void>, done: () => void) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const alive = useAlive();
   async function run() {
+    // The close is counted before the screen changes: an answer in between still sees it.
+    const locks = vaultLocks.now();
     setBusy(true);
     setError(null);
     try {
       await send();
-      if (alive.current) done();
+      if (alive.current && locks === vaultLocks.now()) done();
     } catch (err) {
       if (alive.current) setError(err);
     } finally {

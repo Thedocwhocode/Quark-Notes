@@ -195,7 +195,7 @@ describe("vault screens", () => {
     expect(screen.queryByShadowTestId("recovery-words")).toBeNull();
   });
 
-  it("keeps the unlock screen when the words are taken after the vault closed", async () => {
+  it.each(["after the screen changed", "before the screen changes"])("keeps the unlock screen when the words are taken after the vault closed, %s", async (when) => {
     const closers: (() => void)[] = [];
     let taken = () => {};
     const vaultCheckWords = vi.fn(() => new Promise<void>((done) => (taken = done)));
@@ -211,10 +211,18 @@ describe("vault screens", () => {
     await press("Abrir o cofre");
     await waitFor(() => expect(vaultCheckWords).toHaveBeenCalled());
     await waitFor(() => expect(closers).toHaveLength(1));
-    act(() => closers[0]());
-    await screen.findByShadowText(/fechou sozinho/);
-    await act(async () => taken());
-    expect(screen.getByShadowText(/fechou sozinho/)).toBeTruthy();
+    if (when === "after the screen changed") {
+      act(() => closers[0]());
+      await screen.findByShadowText(/fechou sozinho/);
+      await act(async () => taken());
+    } else {
+      // React draws at the end of the act: the answer is heard before that.
+      await act(async () => {
+        closers[0]();
+        taken();
+      });
+    }
+    expect(await screen.findByShadowText(/fechou sozinho/)).toBeTruthy();
     expect(notesShown()).toBeNull();
   });
 

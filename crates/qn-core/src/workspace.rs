@@ -613,12 +613,15 @@ impl Workspace {
     /// Whether the 24 words still have to be typed back from the paper (see
     /// [`Workspace::check_words`]): the vault was made, and the app closed
     /// before that was done, or a power cut brought back a header from
-    /// before the words that were typed back.
+    /// before the words that were typed back. Asks the header on disk, not
+    /// the copy this handle loaded: another handle may have changed the
+    /// words and checked them since.
     pub fn words_unchecked(&self) -> Result<bool> {
-        Ok(self.store.meta(WORDS_CHECKED_FROM)?.is_some_and(|from| {
-            let from = from.try_into().map_or(NEVER_CHECKED, u64::from_be_bytes);
-            self.header.generation < from
-        }))
+        let Some(from) = self.store.meta(WORDS_CHECKED_FROM)? else {
+            return Ok(false);
+        };
+        let from = from.try_into().map_or(NEVER_CHECKED, u64::from_be_bytes);
+        Ok(self.current_header()?.generation < from)
     }
 
     /// Takes the 24 words typed back and, when they open this vault, stops
