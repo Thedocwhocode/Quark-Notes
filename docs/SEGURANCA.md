@@ -28,6 +28,9 @@ quem pode atacar, do que cada um consegue ver e do que ainda falta fechar está 
 - **Erros seguidos** na senha ou nas 24 palavras: 5 tentativas livres, depois uma espera
   que dobra (30 s até 15 min) e sobrevive a reiniciar o app.
 - **Trocar a senha** pede a atual antes.
+- **As 24 palavras** são conferidas na criação do cofre: três delas, escolhidas ao acaso, são
+  digitadas de volta. Se o app fechar antes, o cofre pede as 24 a cada abertura, até que elas o
+  abram. Quem não as anotou pode trocá-las por novas, que passam pela mesma conferência.
 - **No servidor**, que não recebe senha nenhuma, há tetos por endereço para conexões,
   logins com assinatura falsa, contas novas e buscas de vínculo. Atrás de um proxy,
   `QN_CLIENT_IP_HEADER` diz de qual cabeçalho ler o endereço real.

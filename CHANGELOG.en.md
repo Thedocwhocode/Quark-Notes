@@ -11,6 +11,13 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.11.6: the word check no longer gets lost
+
+- **Closing the app while making the vault used to skip the word check.** The next time it opened straight to the notes, and a wrong paper, or no paper at all, would only be found out on the day the password was forgotten. Now the vault remembers that the check is missing and asks right after the password, as many times as needed.
+- **If you have the paper,** you type the 24 words. All of them, not three, because the app does not keep the list to compare: it tries the words in the lock itself.
+- **If you didn't write them down,** you ask for 24 new words, with your password. The old ones stop working; your notes and password don't change. It is like changing the spare key without touching the door.
+- Vaults made before this version stay as they are: the app cannot know whether their words were checked, so it does not ask.
+
 ### v0.11.5: the app says what it did
 
 The second half of what the first-use test found.

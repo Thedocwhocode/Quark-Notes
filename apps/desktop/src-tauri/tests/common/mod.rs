@@ -46,12 +46,13 @@ pub fn new_backend(vault: &std::path::Path) -> Arc<Backend> {
     ))
 }
 
-/// A backend with a vault made and open in `dir/vault`, its models looked
-/// for in `dir/modelos`.
+/// A backend with a vault made, its words typed back, and open in
+/// `dir/vault`, its models looked for in `dir/modelos`.
 pub fn backend(dir: &std::path::Path) -> Arc<Backend> {
     let b = new_backend(&dir.join("vault"));
     b.set_models_dir(dir.join("modelos"));
-    b.create(PW).unwrap();
+    let words = b.create(PW).unwrap();
+    b.check_words(&words.join(" ")).unwrap();
     b
 }
 

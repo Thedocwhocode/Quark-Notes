@@ -159,6 +159,11 @@ export const api = {
   vaultStatus: () => invoke<VaultStatus>("vault_status"),
   vaultCreate: (password: string) =>
     invoke<string[]>("vault_create", { password }),
+  /** The 24 words typed back: once they open the vault, it stops asking. */
+  vaultCheckWords: (phrase: string) => invoke<void>("vault_check_words", { phrase }),
+  /** New 24 words in place of ones never checked, which cannot be shown again. */
+  vaultReplaceUncheckedWords: (password: string) =>
+    invoke<string[]>("vault_replace_unchecked_words", { password }),
   vaultUnlock: (password: string) => invoke<void>("vault_unlock", { password }),
   vaultRecover: (phrase: string, newPassword: string) =>
     invoke<void>("vault_recover", { phrase, newPassword }),

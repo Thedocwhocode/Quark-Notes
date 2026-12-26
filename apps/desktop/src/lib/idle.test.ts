@@ -102,6 +102,15 @@ describe("closing the vault when unused", () => {
     unmount();
   });
 
+  it("takes a vault whose 24 words are still to be checked for open", async () => {
+    const vaultStatus = answers("words_unchecked");
+    const { onClosed, unmount } = hear(vaultStatus, vi.fn(() => Promise.resolve(() => undefined)));
+    await vi.advanceTimersByTimeAsync(RETRY_MS);
+    expect(vaultStatus).toHaveBeenCalledTimes(1);
+    expect(onClosed).not.toHaveBeenCalled();
+    unmount();
+  });
+
   it("stops asking once Rust says the vault is open after listening began", async () => {
     const unsubscribe = vi.fn();
     let closeVault: () => void = () => {};

@@ -33,6 +33,26 @@ fn vault_lifecycle_and_user_facing_errors() {
 
     let words = b.create("pão de queijo às três da tarde").unwrap();
     assert_eq!(words.len(), 24);
+    assert_eq!(b.status(), "words_unchecked");
+
+    // The app closed before the words were typed back: it asks again.
+    b.lock();
+    assert_eq!(b.status(), "locked");
+    b.unlock("pão de queijo às três da tarde").unwrap();
+    assert_eq!(b.status(), "words_unchecked");
+    assert_eq!(
+        b.replace_unchecked_words("errada demais").unwrap_err().code,
+        "wrong_password"
+    );
+    let old = words.join(" ");
+    let words = b
+        .replace_unchecked_words("pão de queijo às três da tarde")
+        .unwrap();
+    assert_eq!(
+        b.check_words(&old).unwrap_err().code,
+        "wrong_recovery_phrase"
+    );
+    b.check_words(&words.join(" ")).unwrap();
     assert_eq!(b.status(), "unlocked");
 
     b.lock();

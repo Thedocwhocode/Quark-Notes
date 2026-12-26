@@ -33,10 +33,56 @@ const openVault = (more: Parameters<typeof fakeApi>[0] = {}) =>
     ...more,
   });
 
+/** Says the words shown are on paper and goes on to the check. */
+async function toTheCheck() {
+  await screen.findByShadowTestId("recovery-words");
+  fireEvent.click(await screen.findByShadowRole("checkbox", { name: "Anotei as 24 palavras" }));
+  const next = (await screen.findByShadowRole("button", { name: "Continuar" })) as HTMLButtonElement;
+  await waitFor(() => expect(next.disabled).toBe(false));
+  fireEvent.click(next);
+}
+
+/** The words asked back by their number, each field with its right word out of `list`. */
+async function askedOf(list: string[]) {
+  const fields = (await screen.findAllByShadowLabelText(/^Palavra \d+$/, { selector: "input" })) as HTMLInputElement[];
+  return fields.map((field) => ({ field, word: list[Number(/\d+/.exec(field.getAttribute("aria-label")!)![0]) - 1] }));
+}
+
+/** Presses `name` once it can be pressed. */
+async function press(name: string) {
+  const button = (await screen.findByShadowRole("button", { name })) as HTMLButtonElement;
+  await waitFor(() => expect(button.disabled).toBe(false));
+  fireEvent.click(button);
+}
+
+/** The app over a vault made but whose words were never checked, just unlocked. */
+async function unlockUnchecked(more: Parameters<typeof fakeApi>[0] = {}) {
+  let status: "locked" | "words_unchecked" = "locked";
+  const api = openVault({
+    vaultStatus: () => Promise.resolve(status),
+    vaultUnlock: () => {
+      status = "words_unchecked";
+      return Promise.resolve();
+    },
+    vaultTouch: () => Promise.resolve(),
+    onVaultClosed: () => Promise.resolve(() => undefined),
+    ...more,
+  });
+  render(<App api={api} />);
+  const [pw] = await inputs(/senha/i);
+  fireEvent.input(pw, { target: { value: STRONG } });
+  await press("Abrir");
+  await screen.findByShadowText("Falta conferir as 24 palavras");
+}
+
+const notesShown = () => screen.queryByShadowText("Todas as notas", { selector: "span" });
+
 describe("vault screens", () => {
   it("creates a vault and only continues after the words are confirmed", async () => {
     const vaultCreate = vi.fn().mockResolvedValue(words);
+    const vaultCheckWords = vi.fn().mockResolvedValue(undefined).mockRejectedValueOnce({ code: "vault_locked" });
     const api = fakeApi({
+      vaultCheckWords,
       vaultStatus: () => Promise.resolve("none"),
       vaultCreate,
       passwordCheck,
@@ -60,10 +106,7 @@ describe("vault screens", () => {
     await waitFor(() => expect(open.disabled).toBe(false));
     fireEvent.click(open);
     // Three of the words are asked back, each by its number.
-    const asked = async () => {
-      const fields = (await screen.findAllByShadowLabelText(/^Palavra \d+$/, { selector: "input" })) as HTMLInputElement[];
-      return fields.map((field) => ({ field, word: words[Number(/\d+/.exec(field.getAttribute("aria-label")!)![0]) - 1] }));
-    };
+    const asked = () => askedOf(words);
     const first = await asked();
     expect(new Set(first.map((a) => a.word)).size).toBe(3);
     const enter = () => screen.getByShadowRole("button", { name: "Abrir o cofre" }) as HTMLButtonElement;
@@ -79,9 +122,108 @@ describe("vault screens", () => {
     await screen.findByShadowTestId("recovery-words");
     fireEvent.click(await screen.findByShadowRole("button", { name: "Continuar" }));
     for (const { field, word } of await asked()) fireEvent.input(field, { target: { value: ` ${word.toUpperCase()} ` } });
-    await waitFor(() => expect(enter().disabled).toBe(false));
-    fireEvent.click(enter());
+    expect(vaultCheckWords).not.toHaveBeenCalled();
+    await press("Abrir o cofre");
+    // Not told, the vault would ask again: the screen stays until it is.
+    expect(await screen.findByShadowText("O cofre está trancado.")).toBeTruthy();
+    expect(notesShown()).toBeNull();
+    await press("Abrir o cofre");
     await screen.findByShadowText("Todas as notas", { selector: "span" });
+    expect(vaultCheckWords).toHaveBeenLastCalledWith(words.join(" "));
+  });
+
+  it("asks for all the words after an unlock when they were never checked", async () => {
+    const vaultCheckWords = vi.fn().mockResolvedValue(undefined).mockRejectedValueOnce({ code: "wrong_recovery_phrase" });
+    await unlockUnchecked({ vaultCheckWords });
+    expect(notesShown()).toBeNull();
+    const box = await screen.findByShadowLabelText("24 palavras", { selector: "textarea" });
+    fireEvent.input(box, { target: { value: words.slice(1).join(" ") } });
+    expect((screen.getByShadowRole("button", { name: "Abrir o cofre" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.input(box, { target: { value: ` ${words.join("  ").toUpperCase()}` } });
+    await press("Abrir o cofre");
+    expect(await screen.findByShadowText(/Essas palavras não abrem este cofre/)).toBeTruthy();
+    expect(notesShown()).toBeNull();
+    await press("Abrir o cofre");
+    await screen.findByShadowText("Todas as notas", { selector: "span" });
+  });
+
+  it("gives new words to who did not write them down, and checks those", async () => {
+    const fresh = words.map((w) => `nova${w}`);
+    const vaultCheckWords = vi.fn().mockResolvedValue(undefined);
+    const vaultReplaceUncheckedWords = vi.fn().mockResolvedValue(fresh).mockRejectedValueOnce({ code: "wrong_password" });
+    await unlockUnchecked({ vaultCheckWords, vaultReplaceUncheckedWords });
+    await press("Não anotei as palavras");
+    const [pw] = await inputs(/senha/i);
+    fireEvent.input(pw, { target: { value: STRONG } });
+    await press("Gerar palavras novas");
+    expect(await screen.findByShadowText("Senha incorreta.")).toBeTruthy();
+    await press("Gerar palavras novas");
+    expect(vaultReplaceUncheckedWords).toHaveBeenLastCalledWith(STRONG);
+    await toTheCheck();
+    for (const { field, word } of await askedOf(fresh)) fireEvent.input(field, { target: { value: word } });
+    expect(notesShown()).toBeNull();
+    await press("Abrir o cofre");
+    await screen.findByShadowText("Todas as notas", { selector: "span" });
+    expect(vaultCheckWords).toHaveBeenCalledWith(fresh.join(" "));
+  });
+
+  it("leaves the words for the unlock screen when the vault closes by itself", async () => {
+    let status: "none" | "words_unchecked" = "none";
+    const closers: (() => void)[] = [];
+    const api = fakeApi({
+      vaultStatus: () => Promise.resolve(status),
+      vaultCreate: () => {
+        status = "words_unchecked";
+        return Promise.resolve(words);
+      },
+      vaultTouch: () => Promise.resolve(),
+      onVaultClosed: (cb: () => void) => {
+        closers.push(cb);
+        return Promise.resolve(() => undefined);
+      },
+      passwordCheck,
+    });
+    render(<App api={api} />);
+    for (const field of await inputs(/senha/i)) fireEvent.input(field, { target: { value: STRONG } });
+    // Nothing is open yet: there is no close to hear of.
+    expect(closers).toHaveLength(0);
+    await press("Criar cofre");
+    await screen.findByShadowTestId("recovery-words");
+    await waitFor(() => expect(closers).toHaveLength(1));
+    act(() => closers[0]());
+    expect(await screen.findByShadowText(/fechou sozinho/)).toBeTruthy();
+    expect(screen.queryByShadowTestId("recovery-words")).toBeNull();
+  });
+
+  it.each(["after the screen changed", "before the screen changes"])("keeps the unlock screen when the words are taken after the vault closed, %s", async (when) => {
+    const closers: (() => void)[] = [];
+    let taken = () => {};
+    const vaultCheckWords = vi.fn(() => new Promise<void>((done) => (taken = done)));
+    await unlockUnchecked({
+      vaultCheckWords,
+      vaultTouch: () => Promise.resolve(),
+      onVaultClosed: (cb: () => void) => {
+        closers.push(cb);
+        return Promise.resolve(() => undefined);
+      },
+    });
+    fireEvent.input(await screen.findByShadowLabelText("24 palavras", { selector: "textarea" }), { target: { value: words.join(" ") } });
+    await press("Abrir o cofre");
+    await waitFor(() => expect(vaultCheckWords).toHaveBeenCalled());
+    await waitFor(() => expect(closers).toHaveLength(1));
+    if (when === "after the screen changed") {
+      act(() => closers[0]());
+      await screen.findByShadowText(/fechou sozinho/);
+      await act(async () => taken());
+    } else {
+      // React draws at the end of the act: the answer is heard before that.
+      await act(async () => {
+        closers[0]();
+        taken();
+      });
+    }
+    expect(await screen.findByShadowText(/fechou sozinho/)).toBeTruthy();
+    expect(notesShown()).toBeNull();
   });
 
   it("refuses mismatched passwords", async () => {

@@ -451,6 +451,146 @@ fn a_new_recovery_phrase_keeps_the_password_and_retires_the_old_phrase() {
     assert!(Workspace::unlock(dir.path(), PW2).is_ok());
 }
 
+/// Closing the app before typing the words back does not skip it: every
+/// unlock asks again, until words that open the vault are typed.
+#[test]
+fn a_vault_asks_for_its_words_until_they_are_typed_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ws, words) = Workspace::create(dir.path(), PW, FAST).unwrap();
+    assert!(ws.words_unchecked().unwrap());
+    drop(ws);
+    let mut ws = Workspace::unlock(dir.path(), PW).unwrap();
+    assert!(ws.words_unchecked().unwrap());
+    // A typo, and the words of another vault.
+    let other = tempfile::tempdir().unwrap();
+    let (_, others) = Workspace::create(other.path(), PW, FAST).unwrap();
+    for wrong in ["abandon abandon", others.expose()] {
+        assert!(matches!(
+            ws.check_words(wrong),
+            Err(CoreError::WrongRecoveryPhrase)
+        ));
+        assert!(ws.words_unchecked().unwrap());
+    }
+    ws.check_words(&format!(" {} ", words.expose().to_uppercase()))
+        .unwrap();
+    assert!(!ws.words_unchecked().unwrap());
+    drop(ws);
+    let ws = Workspace::unlock(dir.path(), PW).unwrap();
+    assert!(!ws.words_unchecked().unwrap());
+}
+
+/// The app killed while the vault was being made, before its database was
+/// there: the words were never even shown.
+#[test]
+fn a_vault_cut_while_being_made_asks_for_its_words() {
+    let dir = tempfile::tempdir().unwrap();
+    drop(Workspace::create(dir.path(), PW, FAST).unwrap());
+    for file in ["notes.db", "notes.db-wal", "notes.db-shm"] {
+        let _ = std::fs::remove_file(dir.path().join(file));
+    }
+    assert!(!dir.path().join("notes.db").exists());
+    let ws = Workspace::unlock(dir.path(), PW).unwrap();
+    assert!(ws.words_unchecked().unwrap());
+}
+
+#[test]
+fn words_never_checked_can_be_replaced_and_the_new_ones_are_asked_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, old) = Workspace::create(dir.path(), PW, FAST).unwrap();
+    assert!(matches!(
+        ws.replace_unchecked_words("não é esta a senha"),
+        Err(CoreError::WrongPassword)
+    ));
+    let new = ws.replace_unchecked_words(PW).unwrap();
+    drop(ws);
+    let mut ws = Workspace::unlock(dir.path(), PW).unwrap();
+    assert!(ws.words_unchecked().unwrap());
+    assert!(matches!(
+        ws.check_words(old.expose()),
+        Err(CoreError::WrongRecoveryPhrase)
+    ));
+    ws.check_words(new.expose()).unwrap();
+    // Checked words are not replaced this way.
+    assert!(matches!(
+        ws.replace_unchecked_words(PW),
+        Err(CoreError::Invalid(_))
+    ));
+}
+
+/// The other devices would keep the old words, and so would the server.
+#[test]
+fn words_never_checked_are_not_replaced_on_a_vault_that_syncs() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, words) = Workspace::create(dir.path(), PW, FAST).unwrap();
+    ws.enable_sync("ws://127.0.0.1:9").unwrap();
+    assert!(matches!(
+        ws.replace_unchecked_words(PW),
+        Err(CoreError::Invalid(_))
+    ));
+    // Turning sync off does not take the old words from anyone.
+    ws.disable_sync().unwrap();
+    assert!(matches!(
+        ws.replace_unchecked_words(PW),
+        Err(CoreError::Invalid(_))
+    ));
+    ws.check_words(words.expose()).unwrap();
+}
+
+/// A handle that loaded the header before the words were changed and checked
+/// through another one does not take them for unchecked, nor change them.
+#[test]
+fn a_handle_opened_earlier_does_not_replace_checked_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut a, _) = Workspace::create(dir.path(), PW, FAST).unwrap();
+    let mut b = Workspace::unlock(dir.path(), PW).unwrap();
+    let words = b.replace_unchecked_words(PW).unwrap();
+    b.check_words(words.expose()).unwrap();
+    assert!(!a.words_unchecked().unwrap());
+    assert!(matches!(
+        a.replace_unchecked_words(PW),
+        Err(CoreError::Invalid(_))
+    ));
+    drop((a, b));
+    Workspace::recover(dir.path(), words.expose(), PW2, FAST).unwrap();
+}
+
+/// The right words on a header the vault turns away prove nothing about the
+/// one it goes on using.
+#[test]
+fn words_typed_on_a_refused_header_are_still_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("vault.json");
+    let (mut ws, old_words) = Workspace::create(dir.path(), PW, FAST).unwrap();
+    let old = std::fs::read(&file).unwrap();
+    ws.replace_unchecked_words(PW).unwrap();
+    drop(ws);
+    let new = std::fs::read(&file).unwrap();
+    std::fs::write(&file, old).unwrap();
+    assert!(matches!(
+        Workspace::recover(dir.path(), old_words.expose(), PW2, FAST),
+        Err(CoreError::StaleVault)
+    ));
+    std::fs::write(&file, new).unwrap();
+    let ws = Workspace::unlock(dir.path(), PW).unwrap();
+    assert!(ws.words_unchecked().unwrap());
+}
+
+/// Recovering and linking start with the words typed: the paper is proved.
+#[test]
+fn a_vault_opened_with_its_words_does_not_ask_for_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ws, words) = Workspace::create(dir.path(), PW, FAST).unwrap();
+    let header = ws.header().clone();
+    drop(ws);
+    let ws = Workspace::recover(dir.path(), words.expose(), PW2, FAST).unwrap();
+    assert!(!ws.words_unchecked().unwrap());
+    let second = tempfile::tempdir().unwrap();
+    let vault = second.path().join("vault");
+    drop(Workspace::link(&vault, header, words.expose(), PW2, FAST).unwrap());
+    let ws = Workspace::unlock(&vault, PW2).unwrap();
+    assert!(!ws.words_unchecked().unwrap());
+}
+
 #[test]
 fn restoring_an_old_header_is_refused() {
     let dir = tempfile::tempdir().unwrap();

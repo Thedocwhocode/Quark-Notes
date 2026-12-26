@@ -83,7 +83,7 @@ export function useIdleLock(api: Api, onClosed: () => void): void {
     const ask = (listening: boolean) =>
       api.vaultStatus().then(
         (status) => {
-          if (status !== "unlocked") follow();
+          if (status === "locked" || status === "none") follow();
           else if (listening) stopRetry();
           return true;
         },

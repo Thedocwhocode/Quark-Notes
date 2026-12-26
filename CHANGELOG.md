@@ -9,6 +9,25 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.11.6] - 2026-12-26
+
+### Em linguagem simples
+
+A conferência das 24 palavras não se perde mais no caminho.
+
+#### Corrigido
+
+- **Fechar o app no meio da criação do cofre pulava a conferência.** Na vez seguinte ele abria direto nas notas, e um papel errado, ou nenhum papel, só seria descoberto no dia em que a senha fosse esquecida. Agora o cofre lembra que falta conferir e pergunta logo depois da senha, quantas vezes for preciso.
+  - **Quem tem o papel** digita as 24 palavras. São todas, e não três, porque o app não guarda a lista para comparar: ele testa as palavras na própria fechadura.
+  - **Quem não anotou** pede 24 palavras novas, com a senha. As antigas deixam de valer; as notas e a senha não mudam. É como trocar o segredo da chave reserva sem mexer na porta.
+- Cofres feitos antes desta versão continuam como estão: o app não tem como saber se as palavras deles foram conferidas, e não pergunta.
+
+### Corrigido
+
+- `crates/qn-core/src/workspace.rs` (`words_unchecked`, `check_words`, `replace_unchecked_words`, `open`): a marca fica no banco cifrado e é gravada na primeira abertura dele, antes de tudo o mais, para que nem um corte no meio da criação a perca. Ela guarda a partir de qual geração do cabeçalho as palavras foram provadas: se uma queda de luz trouxer de volta o cabeçalho de antes da troca, o cofre pergunta de novo. Recuperar ou vincular já parte das palavras e não pergunta; um cabeçalho recusado não muda a marca. As palavras novas são recusadas num cofre que já sincronizou, mesmo com a sincronização desligada, porque os outros aparelhos ficariam com as antigas. Testes: `a_vault_asks_for_its_words_until_they_are_typed_back`, `a_vault_cut_while_being_made_asks_for_its_words`, `words_never_checked_can_be_replaced_and_the_new_ones_are_asked_too`, `words_never_checked_are_not_replaced_on_a_vault_that_syncs`, `a_vault_opened_with_its_words_does_not_ask_for_them`, `a_cut_after_joining_new_keys_does_not_ask_for_the_words`, `words_checked_on_a_header_a_power_cut_undid_are_asked_again`, `words_typed_on_a_refused_header_are_still_asked`, `a_handle_opened_earlier_does_not_replace_checked_words` e `a_link_cut_after_its_words_does_not_ask_for_them`.
+- `src-tauri/src/backend.rs` (`status`): o estado `words_unchecked`, e os comandos `vault_check_words` e `vault_replace_unchecked_words`. Teste: `vault_lifecycle_and_user_facing_errors`.
+- `src/screens/Vault.tsx` (`WordsLeft`, `OpenBehind`) e `src/App.tsx`: as telas. Enquanto as palavras estão à vista, o uso da janela também conta para o cofre não se fechar, e se ele se fechar a tela volta para a senha, mesmo que a resposta da conferência chegue depois. Testes: `creates a vault and only continues after the words are confirmed`, `asks for all the words after an unlock when they were never checked`, `gives new words to who did not write them down, and checks those`, `leaves the words for the unlock screen when the vault closes by itself`, `keeps the unlock screen when the words are taken after the vault closed, %s` e `takes a vault whose 24 words are still to be checked for open`.
+
 ## [v0.11.5] - 2026-12-26
 
 ### Em linguagem simples

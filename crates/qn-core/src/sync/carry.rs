@@ -44,7 +44,7 @@ use crate::manifest::Manifest;
 use crate::rotation::{
     DB_NEXT, HEADER_NEXT, finish, lock_and_open_again, remove_if_there, write_file,
 };
-use crate::workspace::SCRATCH_OWNER;
+use crate::workspace::{SCRATCH_OWNER, Words};
 use crate::{CoreError, Result, Workspace};
 
 /// Meta key: the notes in the carry ([`CarriedNote`]), as JSON.
@@ -263,7 +263,7 @@ impl Workspace {
         }
         self.close_scratch();
         let dir = self.dir.clone();
-        *self = match Workspace::open(&dir, device_header, new_mk) {
+        *self = match Workspace::open(&dir, device_header, new_mk, Words::Typed) {
             Ok(ws) => ws,
             Err(_) => return Err(lock_and_open_again()),
         };
@@ -282,6 +282,9 @@ impl Workspace {
     /// disk's owner).
     fn build_carry(&mut self, path: &Path, new_mk: &MasterKey) -> Result<()> {
         let mut copy = Store::open(path, &new_mk.database_key())?;
+        // Not a vault being made: its words were typed to get here, so an
+        // unlock that finds this database first does not ask for them.
+        copy.set_meta("seen_generation", &0u64.to_be_bytes())?;
         // A box still not unpacked from an earlier change of keys goes into
         // the new one: its notes and files may be the only copy there is.
         let mut earlier: HashMap<String, (CarriedNote, Vec<u8>)> = HashMap::new();
@@ -1162,5 +1165,23 @@ mod tests {
             "in the trash for the others too"
         );
         assert!(w.store.meta(&key).unwrap().is_none());
+    }
+
+    /// A device that joined the new keys and was cut before it opened them:
+    /// its new 24 words were typed to get there, so the unlock that finds
+    /// the new database does not take it for a vault being made.
+    #[test]
+    fn a_cut_after_joining_new_keys_does_not_ask_for_the_words() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = vault(d.path());
+        let (header, new_mk, _) =
+            Vault::rotate_master(&w.header, &w.mk, "senha-de-teste-longa").unwrap();
+        let copy = d.path().join(DB_NEXT);
+        w.build_carry(&copy, &new_mk).unwrap();
+        w.rename_copy_in(&copy, || {}).unwrap();
+        finish(d.path(), &header).unwrap();
+        drop(w);
+        let w = Workspace::unlock(d.path(), "senha-de-teste-longa").unwrap();
+        assert!(!w.words_unchecked().unwrap());
     }
 }

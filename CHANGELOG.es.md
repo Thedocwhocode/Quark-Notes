@@ -11,6 +11,13 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.11.6: la comprobación de las palabras ya no se pierde
+
+- **Cerrar la app mientras se creaba la bóveda saltaba la comprobación.** La vez siguiente se abría directamente en las notas, y un papel equivocado, o ninguno, solo se descubriría el día en que se olvidara la contraseña. Ahora la bóveda recuerda que falta comprobar y pregunta justo después de la contraseña, tantas veces como haga falta.
+- **Quien tiene el papel** escribe las 24 palabras. Todas, y no tres, porque la app no guarda la lista para comparar: prueba las palabras en la propia cerradura.
+- **Quien no las anotó** pide 24 palabras nuevas, con la contraseña. Las anteriores dejan de servir; las notas y la contraseña no cambian. Es como cambiar la llave de repuesto sin tocar la puerta.
+- Las bóvedas creadas antes de esta versión siguen como están: la app no puede saber si sus palabras se comprobaron, y no pregunta.
+
 ### v0.11.5: la app dice lo que hizo
 
 La segunda mitad de lo que encontró la prueba de primer uso.

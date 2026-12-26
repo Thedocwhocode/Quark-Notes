@@ -1808,7 +1808,8 @@ export interface TextEdit {
   insert: string;
 }
 
-export type VaultStatus = "none" | "locked" | "unlocked";
+/** `words_unchecked`: open, but its 24 words were never typed back. */
+export type VaultStatus = "none" | "locked" | "words_unchecked" | "unlocked";
 
 export interface CanvasElement {
   id: string;
