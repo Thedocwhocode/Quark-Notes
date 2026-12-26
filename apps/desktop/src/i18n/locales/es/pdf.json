@@ -35,5 +35,17 @@
   "review_add": "Estudiar este resaltado en el repaso espaciado",
   "review_remove": "Quitar este resaltado del repaso espaciado",
   "review_added": "Resaltado en el repaso espaciado: aparece en la pestaña Repaso.",
-  "review_removed": "Resaltado fuera del repaso espaciado, con las respuestas que tenía."
+  "review_removed": "Resaltado fuera del repaso espaciado, con las respuestas que tenía.",
+  "find": "Buscar en el PDF",
+  "find_open": "Buscar en el PDF ({{keys}})",
+  "find_next": "Resultado siguiente",
+  "find_previous": "Resultado anterior",
+  "find_close": "Cerrar la búsqueda",
+  "find_count": "{{at}} de {{total}}",
+  "find_so_far": "{{at}} de {{total}}, buscando…",
+  "find_searching": "Buscando…",
+  "find_none": "Ningún resultado.",
+  "find_no_text": "Las páginas de este PDF son imágenes, sin texto para buscar.",
+  "find_unread_one": "{{count}} página no se pudo leer.",
+  "find_unread_other": "{{count}} páginas no se pudieron leer."
 }

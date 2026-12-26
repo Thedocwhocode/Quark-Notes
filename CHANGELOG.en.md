@@ -11,6 +11,16 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.11.7: search inside the PDF
+
+If you study from long papers, you go back to the same term many times. Now the PDF reader looks for you.
+
+- **Search inside the PDF with Ctrl+F** (⌘F on a Mac) or the magnifying glass in the reader's bar. It goes through the whole file, starting at the page you are reading, says how many times the term appears and takes you from one place to the next: Enter goes on, Shift+Enter goes back.
+- **You type it the plain way.** "resume" finds "résumé", and "glycemia" finds the word even when the line cuts it into "glyce-" and "mia". It is like the index at the back of a book: a single spelling, with the place beside it.
+- **Results are in violet,** so they are not mistaken for your yellow highlights; the current one is orange, with an outline.
+- **When it finds nothing, it says why.** A PDF made only of images has no text to search, and the app says so instead of answering "no matches". A phrase that starts on one page and ends on the next is not found.
+- **Highlighting on a turned page marks the right place.** On a page the file keeps sideways, such as a wide table, the highlight used to land far from the words. Highlights made on such pages before stay where they were: remove them and highlight again.
+
 ### v0.11.6: the word check no longer gets lost
 
 - **Closing the app while making the vault used to skip the word check.** The next time it opened straight to the notes, and a wrong paper, or no paper at all, would only be found out on the day the password was forgotten. Now the vault remembers that the check is missing and asks right after the password, as many times as needed.

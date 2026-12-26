@@ -15,7 +15,7 @@ só carrega envelopes lacrados.
 
 [![ci](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml)
 [![segurança](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml)
-[![versão](https://img.shields.io/badge/vers%C3%A3o-v0.11.6-3949ab?style=flat-square)](CHANGELOG.md)
+[![versão](https://img.shields.io/badge/vers%C3%A3o-v0.11.7-3949ab?style=flat-square)](CHANGELOG.md)
 [![licença](https://img.shields.io/badge/licen%C3%A7a-propriet%C3%A1ria-555555?style=flat-square)](#licenças)
 [![motor](https://img.shields.io/badge/motor-GPL--3.0-2e7d32?style=flat-square)](engine/LICENSE)
 
@@ -153,7 +153,7 @@ e o que sai de uma entra na próxima.
 | ![Triagem da revisão sistemática](docs/screenshots/38-triagem.png) | ![Diagrama PRISMA 2020](docs/screenshots/39-prisma.png) |
 | **Triagem.** Importa as buscas (RIS, BibTeX, CSL-JSON), tira duplicados e decide por título, resumo e texto completo, com o resumo escrito embaixo do título; dois revisores às cegas, com kappa de Cohen. | **PRISMA 2020.** O diagrama se desenha com contas que fecham; exporta em SVG e CSV. |
 | ![Leitor de PDF com destaque](docs/screenshots/36-leitor-pdf.png) | ![Matriz de extração](docs/screenshots/37-matriz.png) |
-| **Leitor de PDF.** O PDF fica cifrado no cofre; um destaque vira nota ou cartão de revisão. | **Matriz de extração.** Uma linha por artigo, uma coluna por variável, cada resposta com a página e o trecho; a IA local pode sugerir. |
+| **Leitor de PDF.** O PDF fica cifrado no cofre; um destaque vira nota ou cartão de revisão, e Ctrl+F (⌘F no Mac) busca no arquivo inteiro. | **Matriz de extração.** Uma linha por artigo, uma coluna por variável, cada resposta com a página e o trecho; a IA local pode sugerir. |
 | ![Revisão espaçada](docs/screenshots/40-revisao.png) | ![Manuscrito em capítulos](docs/screenshots/41-manuscrito.png) |
 | **Revisão espaçada.** O destaque volta na hora certa, pela agenda do FSRS, e o cartão pergunta antes de mostrar o trecho. | **Manuscrito.** A tese em capítulos, com metas de palavras, versões para comparar e saída em PDF ABNT (Typst) e DOCX. |
 
@@ -435,7 +435,7 @@ ambos sob a Apache-2.0. Os créditos ficam também em
 O Quark Notes foi escrito por uma pessoa e uma IA (o Claude Code), em conversa. É como uma
 obra com um dono e um mestre de obras: o dono diz o que a casa precisa ter e aprova cada
 etapa; o mestre propõe, constrói e mostra a parede no prumo. Entre a v0.1, de 30/11/2026, e
-a v0.11.6, de 26/12/2026, o [CHANGELOG](CHANGELOG.md) registra 172 versões.
+a v0.11.7, de 26/12/2026, o [CHANGELOG](CHANGELOG.md) registra 173 versões.
 
 ### O caminho e as decisões
 
@@ -453,7 +453,7 @@ a v0.11.6, de 26/12/2026, o [CHANGELOG](CHANGELOG.md) registra 172 versões.
 | 11 a 14/12 · v0.9.82 a v0.9.98 | ABNT, leitor de PDF, PRISMA, tese | O estilo ABNT pronto seguia a norma de 2002 | Estilo próprio, e o Typst para paginar a tese |
 | 14 e 15/12 · v0.9.99 a v0.10.5 | Links, grafo, site | Um link pode contar o título de uma nota secreta | O link guarda só o código da nota; publicar começa por exportar um site, de graça |
 | 15 a 22/12 · v0.10.6 a v0.10.31 | Gemma 4, reuniões, notas sensíveis | Qual modelo usar por padrão? | Medir: 50 perguntas em três modelos, na mesma máquina, e o resultado decide |
-| 22 a 26/12 · v0.10.32 a v0.11.6 | Teste de ponta a ponta, marca, instaladores | Hospedar o servidor agora ou não | Por ora, sem VPS: o app roda no computador de cada um, com instalador e atualização assinada |
+| 22 a 26/12 · v0.10.32 a v0.11.7 | Teste de ponta a ponta, marca, instaladores | Hospedar o servidor agora ou não | Por ora, sem VPS: o app roda no computador de cada um, com instalador e atualização assinada |
 
 ### Quem fez o quê
 

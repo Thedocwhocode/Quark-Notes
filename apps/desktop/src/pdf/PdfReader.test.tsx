@@ -7,7 +7,8 @@
 // changed on another device show without reopening the file; a passage
 // over too many lines is refused whole; while open the reader is all the
 // keyboard reaches, and the focus goes back on close; a locked file says
-// why; Escape closes.
+// why; Escape closes. Ctrl+F finds words in the whole file, goes from one
+// match to the next and says how many there are, or why there are none.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
@@ -19,7 +20,17 @@ import type { Highlight, NoteSummary } from "../lib/types";
 
 // The engine draws nothing in the test window: each page gets a line of
 // text in its text layer, as pdf.js would lay it out.
-const engine = vi.hoisted(() => ({ fail: null as null | "locked", destroyed: 0 }));
+const engine = vi.hoisted(() => ({
+  fail: null as null | "locked",
+  destroyed: 0,
+  pages: 2,
+  /** The text of each page; null cannot be read. */
+  text: (n: number): string | null => `A insulina reduziu a glicemia na página ${n}.`,
+  /** Holds back the next page read for a search until it settles. */
+  hold: null as Promise<void> | null,
+  /** The pages whose text was read for a search. */
+  read: [] as number[],
+}));
 vi.mock("./engine", () => {
   class PdfError extends Error {
     constructor(readonly problem: string) {
@@ -32,7 +43,7 @@ vi.mock("./engine", () => {
     openPdf: async () => {
       if (engine.fail) throw new PdfError(engine.fail);
       return {
-        pages: 2,
+        pages: engine.pages,
         page: async (number: number) => ({
           number,
           width: 100,
@@ -40,10 +51,20 @@ vi.mock("./engine", () => {
           userUnit: 1,
           draw: drawing,
           drawText: (box: HTMLElement) => {
-            box.replaceChildren(Object.assign(document.createElement("span"), { textContent: `A insulina reduziu a glicemia na página ${number}.` }));
-            return drawing();
+            const span = Object.assign(document.createElement("span"), { textContent: engine.text(number) });
+            box.replaceChildren(span);
+            return { ...drawing(), spans: () => [span] };
           },
         }),
+        text: async (number: number) => {
+          engine.read.push(number);
+          const held = engine.hold;
+          engine.hold = null;
+          await held;
+          const text = engine.text(number);
+          if (text === null) throw new Error("broken page");
+          return [{ text, ends: true }];
+        },
         destroy: async () => {
           engine.destroyed++;
         },
@@ -51,6 +72,11 @@ vi.mock("./engine", () => {
     },
   };
 });
+
+const sentence = engine.text;
+
+/** Says a page went far from the screen, or came near it again. */
+let scrolledPast: (page: Element, near: boolean) => void;
 
 const target: ReadingTarget = { attachment: "f1", name: "silva2021.pdf", page: 1 };
 
@@ -121,6 +147,11 @@ async function selectFirstPage(): Promise<HTMLElement> {
 beforeEach(() => {
   engine.fail = null;
   engine.destroyed = 0;
+  engine.pages = 2;
+  engine.text = sentence;
+  engine.read = [];
+  engine.hold = null;
+  scrolledPast = () => undefined;
   // The selection sits on the page's first line; the page fills 100 × 200 px.
   vi.spyOn(Range.prototype, "getClientRects").mockReturnValue([{ left: 10, top: 40, width: 50, height: 10 }] as unknown as DOMRectList);
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width: 100, height: 200 } as DOMRect);
@@ -128,7 +159,9 @@ beforeEach(() => {
   vi.stubGlobal(
     "IntersectionObserver",
     class {
-      constructor(private readonly tell: IntersectionObserverCallback) {}
+      constructor(private readonly tell: IntersectionObserverCallback) {
+        scrolledPast = (target, isIntersecting) => tell([{ target, isIntersecting } as IntersectionObserverEntry], this as never);
+      }
       observe(target: Element) {
         queueMicrotask(() => this.tell([{ target, isIntersecting: true } as IntersectionObserverEntry], this as never));
       }
@@ -344,5 +377,150 @@ describe("PDF reader", () => {
     expect(onClose).toHaveBeenCalled();
     view.unmount();
     expect(engine.destroyed).toBe(1);
+  });
+
+  describe("search", () => {
+    const press = (key: string, more: KeyboardEventInit = {}) => fireEvent.keyDown(window, { key, ...more });
+    const field = () => screen.findByShadowLabelText("Buscar no PDF", { selector: "input" });
+    const status = () => document.querySelector(".qn-pdf-findbar [role=status]")!.textContent!.trim();
+    const current = () => document.querySelector<HTMLElement>('.qn-pdf-find[data-current="true"]')?.closest<HTMLElement>("[data-page]")?.dataset.page;
+
+    /** Waits for the file to be open and its pages laid out. */
+    const opened = () => waitFor(() => expect(document.querySelectorAll(".textLayer span")).toHaveLength(engine.pages));
+
+    /** Opens the search with Ctrl+F and types `words`. */
+    async function look(words: string) {
+      await opened();
+      press("f", { ctrlKey: true });
+      const host = ((await field()).getRootNode() as ShadowRoot).host as HTMLInputElement;
+      host.value = words;
+      fireEvent.input(host);
+      return host;
+    }
+
+    it("finds words in the whole file and goes round the matches", async () => {
+      engine.pages = 3;
+      engine.text = (n) => (n === 2 ? "Nada aqui." : "Glicemia e mais glicemia.");
+      const seen: (string | undefined)[] = [];
+      vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+        if (this.classList.contains("qn-pdf-find")) seen.push(this.closest<HTMLElement>("[data-page]")?.dataset.page);
+      });
+      setup();
+      const host = await look("GLICÊMIA");
+      await waitFor(() => expect(status()).toBe("1 de 4"));
+      await waitFor(() => expect(current()).toBe("1"));
+      expect(document.querySelectorAll(".qn-pdf-find")).toHaveLength(4);
+      expect(seen).toEqual(["1"]);
+      fireEvent.keyDown(host, { key: "Enter" });
+      fireEvent.keyDown(host, { key: "Enter" });
+      expect(status()).toBe("3 de 4");
+      expect(current()).toBe("3");
+      press("F3");
+      press("g", { ctrlKey: true });
+      expect(status()).toBe("1 de 4");
+      fireEvent.keyDown(host, { key: "Enter", shiftKey: true });
+      expect(status()).toBe("4 de 4");
+      expect(current()).toBe("3");
+      expect(seen).toEqual(["1", "1", "3", "3", "1", "3"]);
+      // Another word reads no page again.
+      host.value = "nada";
+      fireEvent.input(host);
+      await waitFor(() => expect(status()).toBe("1 de 1"));
+      expect(current()).toBe("2");
+      expect(engine.read).toEqual([1, 2, 3]);
+    });
+
+    it("comes back to the only match when asked for the next one", async () => {
+      engine.text = (n) => (n === 1 ? "Uma glicemia." : "Nada.");
+      const scrolled = vi.spyOn(Element.prototype, "scrollIntoView");
+      setup();
+      const host = await look("glicemia");
+      await waitFor(() => expect(current()).toBe("1"));
+      const before = scrolled.mock.calls.length;
+      fireEvent.keyDown(host, { key: "Enter" });
+      expect(scrolled.mock.calls.length).toBe(before + 1);
+    });
+
+    it("brings the match back at a new zoom, but not each time its page is drawn again", async () => {
+      const seen = vi.fn();
+      vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+        if (this.classList.contains("qn-pdf-find")) seen();
+      });
+      setup();
+      await look("glicemia");
+      await waitFor(() => expect(seen).toHaveBeenCalledTimes(1));
+      const page = document.querySelector('[data-page="1"]')!;
+      const words = () => page.querySelectorAll(".textLayer span").length;
+      act(() => scrolledPast(page, false));
+      expect(words()).toBe(0);
+      await act(async () => scrolledPast(page, true));
+      expect(words()).toBe(1);
+      expect(seen).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByShadowRole("button", { name: "Aumentar" }));
+      await waitFor(() => expect(seen).toHaveBeenCalledTimes(2));
+    });
+
+    it("drops the answer of words that were typed over", async () => {
+      let release = () => undefined as void;
+      engine.hold = new Promise((done) => (release = done));
+      engine.text = (n) => (n === 1 ? "Insulina, insulina." : "Glicemia.");
+      setup();
+      const host = await look("insulina");
+      await waitFor(() => expect(engine.read).toEqual([1]));
+      host.value = "glicemia";
+      fireEvent.input(host);
+      await waitFor(() => expect(status()).toBe("1 de 1"));
+      await act(async () => release());
+      expect(status()).toBe("1 de 1");
+      expect(current()).toBe("2");
+    });
+
+    it("says when there are none, and nothing when nothing is typed", async () => {
+      setup();
+      const host = await look("placebo");
+      await waitFor(() => expect(status()).toBe("Nenhum resultado."));
+      host.value = "";
+      fireEvent.input(host);
+      await waitFor(() => expect(status()).toBe(""));
+    });
+
+    it("says the pages are pictures when the file holds no text", async () => {
+      engine.text = () => " ";
+      setup();
+      await look("placebo");
+      await waitFor(() => expect(status()).toBe("As páginas deste PDF são imagens, sem texto para buscar."));
+    });
+
+    it("says that a page could not be read, so the count may be short", async () => {
+      engine.text = (n) => (n === 1 ? null : "Glicemia.");
+      setup();
+      await look("glicemia");
+      await waitFor(() => expect(status()).toBe("1 de 1 1 página não pôde ser lida."));
+    });
+
+    it("closes on Escape before the reader does, and keeps the words", async () => {
+      const { onClose } = setup();
+      await look("glicemia");
+      await waitFor(() => expect(status()).toBe("1 de 2"));
+      // The Escape that gives up a character being composed is not for us.
+      press("Escape", { isComposing: true });
+      expect(document.querySelector(".qn-pdf-findbar")).toBeTruthy();
+      press("Escape");
+      expect(document.querySelector(".qn-pdf-findbar")).toBeNull();
+      expect(document.querySelector(".qn-pdf-find")).toBeNull();
+      expect(onClose).not.toHaveBeenCalled();
+      press("f", { ctrlKey: true });
+      expect(((await field()) as HTMLInputElement).value).toBe("glicemia");
+      press("Escape");
+      press("Escape");
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps the webview's own search away, and leaves other keys alone", async () => {
+      setup();
+      await opened();
+      for (const [key, more] of [["f", { ctrlKey: true }], ["F3", {}], ["g", { ctrlKey: true }]] as const) expect(press(key, more)).toBe(false);
+      for (const [key, more] of [["f", {}], ["f", { ctrlKey: true, altKey: true }], ["g", {}]] as const) expect(press(key, more)).toBe(true);
+    });
   });
 });

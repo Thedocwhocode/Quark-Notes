@@ -10,7 +10,7 @@
   inset: 0;
   z-index: 1200;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
   background: var(--md-sys-color-surface-container-low, #f3f3f3);
   color: var(--md-sys-color-on-surface);
 }
@@ -34,7 +34,30 @@
   font-weight: 500;
 }
 
+.qn-pdf-findbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface);
+  min-width: 0;
+}
+
+.qn-pdf-findbar > .qn-field {
+  flex: 0 1 320px;
+  min-width: 120px;
+  --md-outlined-text-field-top-space: 8px;
+  --md-outlined-text-field-bottom-space: 8px;
+}
+
+.qn-pdf-findbar > [role="status"] {
+  margin-inline: 8px;
+  font-size: 14px;
+}
+
 .qn-pdf-body {
+  grid-row: 3;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   min-height: 0;
@@ -102,6 +125,21 @@
   outline-offset: 1px;
 }
 
+/* What the search found: in violet, apart from the yellow marks, with an
+ * outline round the one the person is on. */
+.qn-pdf-find {
+  position: absolute;
+  background: rgb(140 80 255 / 0.28);
+  mix-blend-mode: multiply;
+  border-radius: 2px;
+}
+
+.qn-pdf-find[data-current="true"] {
+  background: rgb(255 110 0 / 0.45);
+  outline: 2px solid #b34700;
+  outline-offset: 1px;
+}
+
 .qn-pdf-panel {
   width: 300px;
   overflow: auto;
@@ -158,6 +196,20 @@
   --min-font-size: 1;
   --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
   --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+
+/* A page the file keeps turned (a wide table, say): pdf.js lays its text out
+ * unturned and leaves it to these to turn it with the picture. */
+.textLayer[data-main-rotation="90"] {
+  transform: rotate(90deg) translateY(-100%);
+}
+
+.textLayer[data-main-rotation="180"] {
+  transform: rotate(180deg) translate(-100%, -100%);
+}
+
+.textLayer[data-main-rotation="270"] {
+  transform: rotate(270deg) translateX(-100%);
 }
 
 .textLayer.highlighting {

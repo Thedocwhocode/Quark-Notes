@@ -17,6 +17,9 @@
 // list makes it a spaced review card (phase 16, deliverable 4a), studied
 // in the Review tab.
 //
+// Ctrl+F (Command+F on a Mac) looks for words in the whole file, drawn or
+// not, and takes the reader from one match to the next (`useFind`).
+//
 // Only the pages near the screen are drawn, and a page that scrolls far
 // away gives its picture back, so a book of five hundred pages costs about
 // as much memory as a short article.
@@ -30,8 +33,12 @@ import { Alert, Button, IconButton, Progress, Tooltip } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import { useT } from "../i18n";
-import type { Highlight, NoteSummary } from "../lib/types";
+import type { Highlight, HighlightRect, NoteSummary } from "../lib/types";
 import { openPdf, PdfError, type PdfDoc, type PdfPage } from "./engine";
+import { boxesOf, piecesOf } from "./find";
+import { FindBar } from "./FindBar";
+import { useFind, type FindSpot, type PageFinds } from "./useFind";
+import { isApple, keysLabel } from "../lib/shortcutKeys";
 import { MAX_HIGHLIGHT_CHARS, MAX_HIGHLIGHT_RECTS, passageOf, rangeText, toFractions, tooLong } from "./geometry";
 import "./reader.css";
 
@@ -93,6 +100,7 @@ export const TAB_STOPS = [
   "input",
   "select",
   "textarea",
+  "md-outlined-text-field",
   "md-filled-button",
   "md-filled-tonal-button",
   "md-outlined-button",
@@ -190,6 +198,14 @@ export function PdfReader({
   // The target page is scrolled to once on arrival, then again once its
   // real size is known (pages above it may have been a guess).
   const arrived = useRef(false);
+  // The search: open or not, and the words, which stay for the next opening.
+  const [finding, setFinding] = useState(false);
+  const [query, setQuery] = useState("");
+  const findField = useRef<HTMLElement | null>(null);
+  const findButton = useRef<HTMLElement | null>(null);
+  // The match last brought into view, so a page drawn again later (on the way
+  // back from another one, say) does not pull the view to it.
+  const spotShown = useRef<FindSpot | null>(null);
 
   // Open the file: its clean copy, straight from the vault into memory.
   useEffect(() => {
@@ -265,9 +281,23 @@ export function PdfReader({
     [goTo, target.page],
   );
 
+  const find = useFind(doc, finding ? query : "", useCallback(() => currentRef.current, []));
+  const showSpot = useCallback((spot: FindSpot, el: HTMLElement) => {
+    if (spotShown.current === spot) return;
+    spotShown.current = spot;
+    el.scrollIntoView({ block: "center", inline: "nearest" });
+  }, []);
+  // A match on a page not drawn yet: go to the page, which shows the match
+  // once its text is laid out.
+  useEffect(() => {
+    if (find.spot && spotShown.current !== find.spot) goTo(find.spot.page);
+  }, [find.spot, goTo]);
+
   // A new zoom keeps the page being read in view.
   const zoomTo = (next: number) => {
     const keep = currentRef.current;
+    // The match being looked at is brought back once drawn at the new size.
+    if (find.spot?.page === keep) spotShown.current = null;
     setScale(next);
     requestAnimationFrame(() => goTo(keep));
   };
@@ -332,17 +362,52 @@ export function PdfReader({
     [observer],
   );
 
-  // Escape closes the reader.
+  // The field takes the cursor, with its words ready to be replaced.
+  const toField = useCallback(() => {
+    const field = findField.current as (HTMLInputElement & { updateComplete?: Promise<unknown> }) | null;
+    void field?.updateComplete?.then(() => {
+      field.focus();
+      field.select();
+    });
+  }, []);
+  useEffect(() => {
+    if (finding) toField();
+  }, [finding, toField]);
+  const openFind = useCallback(() => {
+    setFinding(true);
+    toField(); // when it was open already
+  }, [toField]);
+  const closeFind = useCallback(() => {
+    setFinding(false);
+    findButton.current?.focus();
+  }, []);
+
+  // Escape closes the search, then the reader. Ctrl+F opens the search, and
+  // F3 or Ctrl+G goes on to the next match (with Shift, the one before);
+  // left alone, the webview would open its own search over the app.
+  const { step } = find;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented) {
+      // While an input method is composing a character, its keys are its own.
+      if (e.defaultPrevented || e.isComposing) return;
+      const main = (isApple() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey;
+      const key = e.key.toLowerCase();
+      if (key === "escape") {
         e.preventDefault();
-        onClose();
+        if (finding) closeFind();
+        else onClose();
+      } else if (main && !e.shiftKey && key === "f") {
+        e.preventDefault();
+        if (doc) openFind();
+      } else if (key === "f3" || (main && key === "g")) {
+        e.preventDefault();
+        if (finding) step(e.shiftKey ? -1 : 1);
+        else if (doc) openFind();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, finding, doc, step, openFind, closeFind]);
 
   // While open, the reader is the only thing the keyboard reaches; on close
   // the focus goes back to where it was (the "Ler" button, say).
@@ -466,6 +531,9 @@ export function PdfReader({
                 onClick={() => zoomTo(ZOOMS[zoomIndex + 1])}
               />
             </Tooltip>
+            <Tooltip title={t("pdf:find_open", { keys: keysLabel("CommandOrControl+KeyF") })}>
+              <IconButton ref={findButton} icon="search" label={t("pdf:find")} toggle selected={finding} onClick={finding ? closeFind : openFind} />
+            </Tooltip>
             {!locked && (
               <Tooltip title={t("pdf:mark_hint")}>
                 <Button
@@ -489,6 +557,7 @@ export function PdfReader({
           <IconButton ref={closeRef} icon="close" label={t("pdf:close")} onClick={onClose} />
         </Tooltip>
       </div>
+      {finding && doc && <FindBar ref={findField} find={find} query={query} onQuery={setQuery} onClose={closeFind} />}
       <div className="qn-pdf-body" style={{ gridTemplateColumns: panel && doc ? undefined : "minmax(0, 1fr)" }}>
         <div className="qn-pdf-scroll" ref={scroller} onScroll={onScroll}>
           {(error || notice || readOnly === true) && (
@@ -520,6 +589,9 @@ export function PdfReader({
                 guess={guess}
                 marks={byPage.get(n)}
                 focused={target.highlight ?? null}
+                finds={find.found.get(n)}
+                spot={find.spot?.page === n ? find.spot : null}
+                onSpot={showSpot}
                 onSized={onSized}
                 watch={watch}
                 register={(el) => (el ? pages.current.set(n, el) : pages.current.delete(n))}
@@ -580,6 +652,11 @@ export function PdfReader({
  * to stop, or null while the watcher is not ready. */
 type Watch = (el: Element, onNear: (near: boolean) => void) => (() => void) | null;
 
+/** The place of `r` on its page, at any zoom. */
+function boxStyle(r: HighlightRect): CSSProperties {
+  return { left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` };
+}
+
 /** One page: its picture, its marks and its selectable text, drawn only
  * while it is near the screen. Before its own size is known it takes the
  * first page's (`guess`). */
@@ -590,6 +667,9 @@ function PageView({
   guess,
   marks,
   focused,
+  finds,
+  spot,
+  onSpot,
   onSized,
   watch,
   register,
@@ -600,6 +680,11 @@ function PageView({
   guess: { width: number; height: number };
   marks: Highlight[] | undefined;
   focused: string | null;
+  /** What the search found here, and the match the person is on, if here. */
+  finds: PageFinds | undefined;
+  spot: FindSpot | null;
+  /** Called with the current match's place once it is on the page. */
+  onSpot: (spot: FindSpot, el: HTMLElement) => void;
   onSized: (n: number) => void;
   watch: Watch;
   register: (el: HTMLDivElement | null) => void;
@@ -611,6 +696,11 @@ function PageView({
   const [page, setPage] = useState<PdfPage | null>(null);
   const [near, setNear] = useState(false);
   const [failed, setFailed] = useState(false);
+  // The elements holding the page's text, once it is laid out.
+  const [spans, setSpans] = useState<readonly HTMLElement[] | null>(null);
+  // Where the matches sit on the page, and which search they are from.
+  const [placed, setPlaced] = useState<{ of: PageFinds; rects: HighlightRect[][] } | null>(null);
+  const spotBox = useRef<HTMLDivElement>(null);
 
   // Learn whether the page is near the screen.
   useEffect(() => {
@@ -645,9 +735,15 @@ function PageView({
     const picture = page.draw(c, scale);
     const words = page.drawText(layer, scale);
     picture.done.catch(() => setFailed(true));
+    let alive = true;
     // Without its text the page still reads; it just can't be marked.
-    words.done.catch(() => undefined);
+    words.done.then(
+      () => alive && setSpans(words.spans()),
+      () => undefined,
+    );
     return () => {
+      alive = false;
+      setSpans(null);
       picture.cancel();
       words.cancel();
       c.width = 0;
@@ -655,6 +751,17 @@ function PageView({
       layer.replaceChildren();
     };
   }, [near, page, scale]);
+
+  // Find each match's place, as fractions of the page: a new zoom keeps them.
+  useLayoutEffect(() => {
+    if (!finds || !spans || !root.current) return;
+    const box = root.current.getBoundingClientRect();
+    setPlaced({ of: finds, rects: finds.matches.map((m) => toFractions(boxesOf(spans, piecesOf(finds.text, m)), box)) });
+  }, [finds, spans]);
+  useLayoutEffect(() => {
+    if (spot && spotBox.current) onSpot(spot, spotBox.current);
+  }, [spot, placed, onSpot]);
+  const places = placed && placed.of === finds ? placed.rects : [];
 
   const width = Math.floor((page?.width ?? guess.width) * scale);
   const height = Math.floor((page?.height ?? guess.height) * scale);
@@ -690,7 +797,18 @@ function PageView({
               key={`${m.id}:${i}`}
               className="qn-pdf-mark"
               data-focused={m.id === focused}
-              style={{ left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` }}
+              style={boxStyle(r)}
+            />
+          )),
+        )}
+        {places.flatMap((rects, m) =>
+          rects.map((r, i) => (
+            <div
+              key={`find:${m}:${i}`}
+              ref={m === spot?.index && i === 0 ? spotBox : undefined}
+              className="qn-pdf-find"
+              data-current={m === spot?.index}
+              style={boxStyle(r)}
             />
           )),
         )}

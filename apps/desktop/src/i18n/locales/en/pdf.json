@@ -35,5 +35,17 @@
   "review_add": "Study this highlight in spaced review",
   "review_remove": "Take this highlight out of spaced review",
   "review_added": "Highlight in spaced review: it shows in the Review tab.",
-  "review_removed": "Highlight out of spaced review, with the answers it had."
+  "review_removed": "Highlight out of spaced review, with the answers it had.",
+  "find": "Find in the PDF",
+  "find_open": "Find in the PDF ({{keys}})",
+  "find_next": "Next match",
+  "find_previous": "Previous match",
+  "find_close": "Close the search",
+  "find_count": "{{at}} of {{total}}",
+  "find_so_far": "{{at}} of {{total}}, searching…",
+  "find_searching": "Searching…",
+  "find_none": "No matches.",
+  "find_no_text": "The pages of this PDF are images, with no text to search.",
+  "find_unread_one": "{{count}} page could not be read.",
+  "find_unread_other": "{{count}} pages could not be read."
 }

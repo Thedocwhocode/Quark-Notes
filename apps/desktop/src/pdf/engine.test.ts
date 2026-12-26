@@ -5,6 +5,8 @@
 // annotations left out, a poster-sized page on a canvas the webview can
 // hold, and a drawing stopped on purpose is no error.
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import readerCss from "./reader.css?raw";
+import viewerCss from "pdfjs-dist/web/pdf_viewer.css?raw";
 import { canvasRatio, MAX_CANVAS_PIXELS, MAX_CANVAS_SIDE, openPdf, PdfError } from "./engine";
 
 // pdf.js can't run in the test window: this stand-in records what it is asked.
@@ -18,6 +20,9 @@ const pdfjs = vi.hoisted(() => {
     getViewport: ({ scale }: { scale: number }) => ({ width: 600 * scale, height: 800 * scale }),
     render,
     streamTextContent: vi.fn(() => "text stream"),
+    getTextContent: vi.fn(async () => ({
+      items: [{ str: "glice-", hasEOL: true }, { type: "beginMarkedContent" }, { str: "", hasEOL: false }, { str: "mia", hasEOL: false }],
+    })),
   };
   const doc = { numPages: 3, getPage: vi.fn(() => Promise.resolve(page)) };
   const outcome: { open: () => Promise<unknown> } = { open: () => Promise.resolve(doc) };
@@ -31,6 +36,7 @@ const pdfjs = vi.hoisted(() => {
       textLayers.push(opts);
     }
     render = vi.fn(() => Promise.resolve());
+    textDivs = [document.createElement("span")];
     cancel = vi.fn();
   }
   return {
@@ -153,5 +159,28 @@ describe("PDF engine", () => {
     await words.done;
     expect(box.childElementCount).toBe(0);
     expect(pdfjs.textLayers.at(-1)?.container).toBe(box);
+    expect(words.spans()).toHaveLength(1);
+  });
+
+  it("gives a page's text run by run, one for each element it is laid out in", async () => {
+    const doc = await openPdf(new Uint8Array([1]));
+    // pdf.js makes an element for an empty run too, and none for a mark.
+    expect(await doc.text(2)).toEqual([
+      { text: "glice-", ends: true },
+      { text: "", ends: false },
+      { text: "mia", ends: false },
+    ]);
+    expect(pdfjs.doc.getPage).toHaveBeenLastCalledWith(2);
+  });
+
+  it("turns the text with a page the file keeps turned, as pdf.js's own viewer does", () => {
+    const turn = (css: string, prefix: string, degrees: number) => {
+      const rule = css.split("\n").findIndex((line) => line === `${prefix}[data-main-rotation="${degrees}"] {`);
+      return rule < 0 ? null : css.split("\n")[rule + 1].trim();
+    };
+    for (const degrees of [90, 180, 270]) {
+      expect(turn(viewerCss, "", degrees)).toMatch(/^transform: rotate/);
+      expect(turn(readerCss, ".textLayer", degrees)).toBe(turn(viewerCss, "", degrees));
+    }
   });
 });
