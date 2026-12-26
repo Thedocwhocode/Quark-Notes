@@ -11,6 +11,16 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.11.7: buscar dentro del PDF
+
+Quien estudia con artículos largos vuelve muchas veces al mismo término. Ahora el lector de PDF busca por ti.
+
+- **Buscar dentro del PDF con Ctrl+F** (⌘F en Mac) o con la lupa de la barra del lector. Recorre el archivo entero desde la página que estás leyendo, dice cuántas veces aparece el término y te lleva de un punto a otro: Enter va al siguiente, Shift+Enter vuelve.
+- **Escribes de la forma simple.** "hipertension" encuentra "Hipertensión", y "glucemia" encuentra la palabra aunque la línea la corte en "gluce-" y "mia". Es como el índice al final de un libro: una sola grafía, con la dirección al lado.
+- **Los resultados van en violeta,** para no confundirse con tus resaltados amarillos; el actual va en naranja, con contorno.
+- **Cuando no encuentra, dice por qué.** Un PDF hecho solo de imágenes no tiene texto para buscar, y la app lo avisa en vez de responder "ningún resultado". Una expresión que empieza en una página y termina en la otra no se encuentra.
+- **Resaltar en una página girada marca el lugar correcto.** En una página que el archivo guarda de lado, como una tabla ancha, el resaltado caía lejos de las palabras. Los resaltados hechos antes en esas páginas siguen donde estaban: quítalos y resalta de nuevo.
+
 ### v0.11.6: la comprobación de las palabras ya no se pierde
 
 - **Cerrar la app mientras se creaba la bóveda saltaba la comprobación.** La vez siguiente se abría directamente en las notas, y un papel equivocado, o ninguno, solo se descubriría el día en que se olvidara la contraseña. Ahora la bóveda recuerda que falta comprobar y pregunta justo después de la contraseña, tantas veces como haga falta.

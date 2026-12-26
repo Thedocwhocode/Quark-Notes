@@ -35,5 +35,16 @@
   "review_add": "在间隔复习中学习这条高亮",
   "review_remove": "将这条高亮移出间隔复习",
   "review_added": "高亮已加入间隔复习：它会出现在“复习”标签页中。",
-  "review_removed": "高亮已移出间隔复习，连同其回答记录。"
+  "review_removed": "高亮已移出间隔复习，连同其回答记录。",
+  "find": "在 PDF 中查找",
+  "find_open": "在 PDF 中查找（{{keys}}）",
+  "find_next": "下一个结果",
+  "find_previous": "上一个结果",
+  "find_close": "关闭查找",
+  "find_count": "第 {{at}} 个，共 {{total}} 个",
+  "find_so_far": "第 {{at}} 个，共 {{total}} 个，正在查找…",
+  "find_searching": "正在查找…",
+  "find_none": "没有结果。",
+  "find_no_text": "此 PDF 的页面是图片，没有可查找的文字。",
+  "find_unread_other": "有 {{count}} 页无法读取。"
 }

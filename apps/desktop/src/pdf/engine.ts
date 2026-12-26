@@ -46,6 +46,19 @@ interface Drawing {
   cancel(): void;
 }
 
+/** A page's text being laid out, and the elements it goes in: one for each
+ * run of `PdfDoc.text`, in the same order. */
+interface TextDrawing extends Drawing {
+  spans(): readonly HTMLElement[];
+}
+
+/** A run of a page's text as the file holds it (a line, a word, sometimes one
+ * letter), and whether a line ends after it. */
+export interface TextRun {
+  text: string;
+  ends: boolean;
+}
+
 /** One page: its size at 100 % (CSS pixels, before zoom) and how to draw it. */
 export interface PdfPage {
   /** Page number, from 1. */
@@ -57,13 +70,15 @@ export interface PdfPage {
   /** Draws the page picture on `canvas` at `scale`, sharp on high-density screens. */
   draw(canvas: HTMLCanvasElement, scale: number): Drawing;
   /** Lays out the page's text, invisible but selectable, in `container`. */
-  drawText(container: HTMLElement, scale: number): Drawing;
+  drawText(container: HTMLElement, scale: number): TextDrawing;
 }
 
 /** An open PDF. */
 export interface PdfDoc {
   pages: number;
   page(number: number): Promise<PdfPage>;
+  /** The text of a page, without drawing it. */
+  text(number: number): Promise<TextRun[]>;
   /** Frees the worker and the memory; the document can't be used after. */
   destroy(): Promise<void>;
 }
@@ -200,9 +215,13 @@ export async function openPdf(bytes: Uint8Array): Promise<PdfDoc> {
             container,
             viewport: page.getViewport({ scale }),
           });
-          return { done: layer.render(), cancel: () => layer.cancel() };
+          return { done: layer.render(), cancel: () => layer.cancel(), spans: () => layer.textDivs };
         },
       };
+    },
+    async text(number) {
+      const { items } = await (await doc.getPage(number)).getTextContent();
+      return items.flatMap((i) => ("str" in i ? [{ text: i.str, ends: i.hasEOL }] : []));
     },
     destroy: () => task.destroy(),
   };

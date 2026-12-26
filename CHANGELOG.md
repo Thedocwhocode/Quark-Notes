@@ -9,6 +9,33 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.11.7] - 2026-12-26
+
+### Em linguagem simples
+
+Quem estuda por artigos longos volta ao mesmo termo muitas vezes. Agora o leitor de PDF procura por você.
+
+#### Adicionado
+
+- **Buscar dentro do PDF, com Ctrl+F** (⌘F no Mac) ou pela lupa na barra do leitor. A busca percorre o arquivo inteiro a partir da página que você está lendo, diz quantas vezes o termo aparece e leva de um ponto ao outro: Enter vai para o próximo, Shift+Enter volta.
+  - **Você escreve do jeito simples.** "hipertensao" acha "Hipertensão", e "glicemia" acha a palavra mesmo quando a linha a corta em "glice-" e "mia". É como o índice no fim de um livro: uma grafia só, com o endereço ao lado.
+  - **Os resultados ficam em lilás**, para não se confundirem com os seus destaques amarelos; o atual fica em laranja, com contorno.
+  - **Quando não acha, diz por quê.** Um PDF feito só de imagens não tem texto para buscar, e o app avisa em vez de responder "nenhum resultado". Uma expressão que começa numa página e termina na outra não é encontrada.
+
+#### Corrigido
+
+- **Destacar numa página girada marca o lugar certo.** Numa página que o arquivo guarda deitada, como uma tabela larga, o destaque caía longe das palavras. Destaques feitos antes nessas páginas continuam onde estavam: remova e destaque de novo.
+
+### Adicionado
+
+- `src/pdf/find.ts` (`foldRuns`, `patternOf`, `matchesIn`, `piecesOf`, `boxesOf`): o texto da página e o que foi digitado passam pela mesma simplificação, e cada letra simplificada guarda de onde veio. O hífen do fim da linha vira uma emenda que casa com hífen ou com nada, para "glicemia" e "guarda-chuva" serem achadas do mesmo jeito. Testes: `match whatever their case and accents, on either side`, `match across the end of a line, and when a hyphen cuts them there`, `match print letters typed the plain way: ligatures, dashes, quotes, spaces`, `are taken as typed, not as a pattern, and nothing typed finds nothing`, `stay whole when one word comes in several runs` e `are boxed on the page letter by letter, and a run that is not there is passed over`.
+- `src/pdf/useFind.ts`: a leitura das páginas, uma por vez e uma vez só; o texto fica na memória e sai dela quando o leitor fecha. `src/pdf/engine.ts` (`text`, `spans`): o texto sem desenhar a página, na mesma ordem dos elementos da tela. Testes: `gives a page's text run by run, one for each element it is laid out in`, `finds words in the whole file and goes round the matches` e `says that a page could not be read, so the count may be short`.
+- `src/pdf/FindBar.tsx` e `src/pdf/PdfReader.tsx`: a barra e os atalhos (também F3 e Ctrl+G), que não deixam a janela abrir a busca do navegador por cima do app. Esc fecha primeiro a busca e depois o leitor. Testes: `comes back to the only match when asked for the next one`, `says when there are none, and nothing when nothing is typed`, `says the pages are pictures when the file holds no text`, `closes on Escape before the reader does, and keeps the words`, `keeps the webview's own search away, and leaves other keys alone`, `brings the match back at a new zoom, but not each time its page is drawn again` e `drops the answer of words that were typed over`.
+
+### Corrigido
+
+- `src/pdf/reader.css`: as regras do pdf.js que giram a camada de texto junto com a página, que faltavam. Teste: `turns the text with a page the file keeps turned, as pdf.js's own viewer does`.
+
 ## [v0.11.6] - 2026-12-26
 
 ### Em linguagem simples

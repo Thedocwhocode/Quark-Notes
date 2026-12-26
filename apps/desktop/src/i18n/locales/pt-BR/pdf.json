@@ -35,5 +35,17 @@
   "review_add": "Estudar este destaque na revisão espaçada",
   "review_remove": "Tirar este destaque da revisão espaçada",
   "review_added": "Destaque na revisão espaçada: ele aparece na aba Revisão.",
-  "review_removed": "Destaque fora da revisão espaçada, com as respostas que tinha."
+  "review_removed": "Destaque fora da revisão espaçada, com as respostas que tinha.",
+  "find": "Buscar no PDF",
+  "find_open": "Buscar no PDF ({{keys}})",
+  "find_next": "Próximo resultado",
+  "find_previous": "Resultado anterior",
+  "find_close": "Fechar a busca",
+  "find_count": "{{at}} de {{total}}",
+  "find_so_far": "{{at}} de {{total}}, buscando…",
+  "find_searching": "Buscando…",
+  "find_none": "Nenhum resultado.",
+  "find_no_text": "As páginas deste PDF são imagens, sem texto para buscar.",
+  "find_unread_one": "{{count}} página não pôde ser lida.",
+  "find_unread_other": "{{count}} páginas não puderam ser lidas."
 }
