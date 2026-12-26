@@ -71,6 +71,14 @@ impl Pc {
             .unwrap_or(false)
     }
 
+    /// Makes a vault here and types its words back, as the person does
+    /// before the notes show. Gives the words.
+    fn finished_vault(&self) -> Words {
+        let words = self.b.create("pão de queijo às três da tarde").unwrap();
+        self.b.check_words(&words.join(" ")).unwrap();
+        words
+    }
+
     /// Waits for the one invite this computer should see, called `what`
     /// in the timeout message, and hands it over.
     async fn the_invite(&self, what: &str) -> IncomingShareDto {
@@ -128,7 +136,7 @@ async fn both_online(a: &Pc, b: &Pc) {
 async fn vault_with_note(text: &str) -> (String, Words, Pc, qn_core::NoteSummary) {
     let url = serve().await;
     let a = pc();
-    let words = a.b.create("pão de queijo às três da tarde").unwrap();
+    let words = a.finished_vault();
     let n = a.b.create_note(None, "doc").unwrap();
     a.b.set_note_text(&n.id, text).unwrap();
     (url, words, a, n)
@@ -689,7 +697,7 @@ async fn deleting_without_the_server_deletes_nothing() {
     let url = format!("ws://{}/v1/sync", gone.local_addr().unwrap());
     drop(gone);
     let a = pc();
-    a.b.create("pão de queijo às três da tarde").unwrap();
+    a.finished_vault();
     let n = a.b.create_note(None, "doc").unwrap();
     a.b.sync_enable(&url).unwrap();
     let downloads = tempfile::tempdir().unwrap();

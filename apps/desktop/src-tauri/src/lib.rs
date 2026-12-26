@@ -54,7 +54,8 @@ async fn blocking<T: Send + 'static>(
         .map_err(Msg::internal)?
 }
 
-/// Whether there is a vault and whether it is open: "none", "locked" or "unlocked".
+/// Whether there is a vault and whether it is open: "none", "locked", "unlocked", or
+/// "words_unchecked" when it is open but its 24 words were never typed back.
 #[tauri::command]
 async fn vault_status(b: B<'_>) -> CmdResult<&'static str> {
     blocking(&b, |b| Ok(b.status())).await
@@ -64,6 +65,17 @@ async fn vault_status(b: B<'_>) -> CmdResult<&'static str> {
 #[tauri::command]
 async fn vault_create(b: B<'_>, password: Secret) -> CmdResult<backend::Words> {
     blocking(&b, move |b| b.create(password.expose())).await
+}
+/// Takes the 24 words typed back from the paper; wrong ones count toward the same wait
+/// as wrong passwords.
+#[tauri::command]
+async fn vault_check_words(b: B<'_>, phrase: Secret) -> CmdResult<()> {
+    blocking(&b, move |b| b.check_words(phrase.expose())).await
+}
+/// New 24 words for a vault whose first ones were never checked, in place of them.
+#[tauri::command]
+async fn vault_replace_unchecked_words(b: B<'_>, password: Secret) -> CmdResult<backend::Words> {
+    blocking(&b, move |b| b.replace_unchecked_words(password.expose())).await
 }
 /// Opens the vault with its password and starts sync if this vault has it on. A wrong
 /// password counts toward the wait between tries.
@@ -2287,6 +2299,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             vault_status,
             vault_create,
+            vault_check_words,
+            vault_replace_unchecked_words,
             vault_unlock,
             vault_recover,
             vault_lock,

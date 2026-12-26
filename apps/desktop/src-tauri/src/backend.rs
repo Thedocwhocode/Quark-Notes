@@ -395,10 +395,16 @@ impl Backend {
         out
     }
 
-    /// "unlocked" while the vault is open, "locked" when one is on disk, "none" otherwise.
+    /// "unlocked" while the vault is open ("words_unchecked" when its 24 words were never
+    /// typed back), "locked" when one is on disk, "none" otherwise.
     pub fn status(&self) -> &'static str {
-        if self.lock_ws().is_some() {
-            "unlocked"
+        if let Some(ws) = self.lock_ws().as_ref() {
+            // Asked when it cannot be read: better once too often than never.
+            if ws.words_unchecked().unwrap_or(true) {
+                "words_unchecked"
+            } else {
+                "unlocked"
+            }
         } else if Workspace::exists(&self.dir) {
             "locked"
         } else {
@@ -414,6 +420,17 @@ impl Backend {
         let words = Words::of(phrase.words());
         self.open_vault(ws);
         Ok(words)
+    }
+
+    /// Takes the 24 words typed back from the paper: once they open the
+    /// vault, it stops asking for them.
+    pub fn check_words(&self, phrase: &str) -> CmdResult<()> {
+        self.with(|ws| ws.check_words(phrase))
+    }
+
+    /// New 24 words for a vault whose first ones were never checked.
+    pub fn replace_unchecked_words(&self, password: &str) -> CmdResult<Words> {
+        self.with(|ws| Ok(Words::of(ws.replace_unchecked_words(password)?.words())))
     }
 
     /// Opens the vault with its password and starts sync if the vault has it on.

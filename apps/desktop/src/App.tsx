@@ -5,7 +5,7 @@ import { ApiContext } from "./lib/context";
 import { useT } from "./i18n";
 import { useNoticeZone } from "./lib/reminders";
 import type { AccountDeleteReport, VaultStatus } from "./lib/types";
-import { AccountDeleted, CreateVault, LinkDevice, Recover, Unlock } from "./screens/Vault";
+import { AccountDeleted, CreateVault, LinkDevice, Recover, Unlock, WordsLeft } from "./screens/Vault";
 import { WorkspaceScreen, type LockedWhy } from "./screens/Workspace";
 
 /** Whether the system asks for a dark theme, following it when it changes. */
@@ -22,7 +22,7 @@ function usePrefersDark(): boolean {
 }
 
 /** The app's root: picks the screen from the vault's status (create or link, unlock or
- * recover, or the workspace) and gives every screen the API and the theme. */
+ * recover, the 24 words left to check, or the workspace) and gives every screen the API and the theme. */
 export function App({ api }: { api: Api }) {
   const { t, locale } = useT();
   const dark = usePrefersDark();
@@ -45,6 +45,11 @@ export function App({ api }: { api: Api }) {
     api.vaultStatus().then(setStatus, () => setStatus("none"));
   }, [api]);
   useEffect(refresh, [refresh]);
+
+  const locked = (why?: LockedWhy) => {
+    setClosedWhy(why ?? null);
+    setStatus("locked");
+  };
 
   let screen;
   if (deleted) {
@@ -71,7 +76,7 @@ export function App({ api }: { api: Api }) {
     screen = linking ? (
       <LinkDevice onDone={() => { setLinking(false); setStatus("unlocked"); }} onCancel={() => setLinking(false)} />
     ) : (
-      <CreateVault onDone={() => setStatus("unlocked")} onLink={() => setLinking(true)} />
+      <CreateVault onDone={() => setStatus("unlocked")} onLocked={() => locked("idle")} onLink={() => setLinking(true)} />
     );
   } else if (status === "locked") {
     screen = recovering ? (
@@ -79,20 +84,19 @@ export function App({ api }: { api: Api }) {
     ) : (
       <Unlock
         notice={closedWhy === "idle" ? t("vault:closed_idle") : closedWhy === "update" ? t("vault:closed_update") : null}
-        onDone={() => {
+        onDone={(now) => {
           setClosedWhy(null);
-          setStatus("unlocked");
+          setStatus(now);
         }}
         onRecover={() => setRecovering(true)}
       />
     );
+  } else if (status === "words_unchecked") {
+    screen = <WordsLeft onDone={() => setStatus("unlocked")} onLocked={() => locked("idle")} />;
   } else {
     screen = (
       <WorkspaceScreen
-        onLocked={(why) => {
-          setClosedWhy(why ?? null);
-          setStatus("locked");
-        }}
+        onLocked={locked}
         onDeleted={(report) => {
           setDeleted(report);
           setStatus(null);

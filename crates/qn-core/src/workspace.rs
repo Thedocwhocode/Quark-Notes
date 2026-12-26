@@ -240,6 +240,17 @@ impl std::fmt::Debug for Workspace {
     }
 }
 
+/// Set while nobody has typed the 24 words back since the vault was made or
+/// got new ones: the paper they should be on was never proved right.
+const WORDS_UNCHECKED: &str = "words_unchecked";
+
+/// Whether the person opening the vault has just typed its 24 words.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Words {
+    Typed,
+    NotTyped,
+}
+
 /// Extra writes for a note change's transaction (see
 /// `Workspace::after_change_kept_with`).
 pub(crate) type StoreHook<'a> = dyn Fn(&qn_store::Store) -> qn_store::Result<()> + 'a;
@@ -271,7 +282,7 @@ impl Workspace {
         std::fs::create_dir_all(dir)?;
         let (header, mk, phrase) = Vault::create(password, kdf)?;
         write_header(dir, &header)?;
-        let ws = Self::open(dir, header, mk)?;
+        let ws = Self::open(dir, header, mk, Words::NotTyped)?;
         Ok((ws, phrase))
     }
 
@@ -297,7 +308,7 @@ impl Workspace {
         })?;
         std::fs::create_dir_all(dir)?;
         write_header(dir, &header)?;
-        let mut ws = Self::open(dir, header, mk)?;
+        let mut ws = Self::open(dir, header, mk, Words::Typed)?;
         ws.set_password(password, kdf)?;
         Ok(ws)
     }
@@ -317,7 +328,7 @@ impl Workspace {
         // A change of keys may have stopped half way (finding 8): the same
         // password opens its new header too.
         let s = crate::rotation::settle(dir, header, mk, |next| Vault::unlock(next, password, 0))?;
-        Self::open(dir, s.header, s.mk)
+        Self::open(dir, s.header, s.mk, Words::NotTyped)
     }
 
     /// Opens the vault with the recovery phrase and sets a new password.
@@ -350,7 +361,7 @@ impl Workspace {
             },
             Err(other) => return Err(other.into()),
         };
-        let mut ws = Self::open(dir, settled.header, settled.mk)?;
+        let mut ws = Self::open(dir, settled.header, settled.mk, Words::Typed)?;
         ws.set_password(new_password, kdf)?;
         Ok(ws)
     }
@@ -359,12 +370,27 @@ impl Workspace {
     /// the rollback check against the newest header generation seen here, this
     /// device's peer id, the identity, the manifest and the scratch disk (which
     /// may fail without locking the notes away).
-    pub(crate) fn open(dir: &Path, header: VaultHeader, mk: MasterKey) -> Result<Self> {
+    ///
+    /// `words` says whether the 24 words brought the person here. Without
+    /// them, the first opening of a vault's database marks them as still to
+    /// be checked, before anything else is kept in it: a vault whose making
+    /// was cut at any point asks for them at the next unlock.
+    pub(crate) fn open(
+        dir: &Path,
+        header: VaultHeader,
+        mk: MasterKey,
+        words: Words,
+    ) -> Result<Self> {
         let store = Store::open(&dir.join(DB_FILE), &mk.database_key())?;
         // Rollback guard: the database (encrypted, local) remembers the
         // newest header generation this device has seen.
-        let seen = store
-            .meta("seen_generation")?
+        let seen = store.meta("seen_generation")?;
+        match words {
+            Words::Typed => store.delete_meta(WORDS_UNCHECKED)?,
+            Words::NotTyped if seen.is_none() => store.set_meta(WORDS_UNCHECKED, &[1])?,
+            Words::NotTyped => {}
+        }
+        let seen = seen
             .and_then(|v| v.try_into().ok())
             .map(u64::from_be_bytes)
             .unwrap_or(0);
@@ -564,6 +590,41 @@ impl Workspace {
         self.header = next;
         self.remember_generation(written);
         Ok(phrase)
+    }
+
+    /// Whether the 24 words still have to be typed back from the paper (see
+    /// [`Workspace::check_words`]): the vault was made, and the app closed
+    /// before that was done.
+    pub fn words_unchecked(&self) -> Result<bool> {
+        Ok(self.store.meta(WORDS_UNCHECKED)?.is_some())
+    }
+
+    /// Takes the 24 words typed back and, when they open this vault, stops
+    /// asking for them. Wrong ones count toward the same wait as at the
+    /// door; ones that are not a phrase at all (a typo) do not.
+    pub fn check_words(&mut self, phrase: &str) -> Result<()> {
+        let phrase = RecoveryPhrase::parse(phrase).map_err(|_| CoreError::WrongRecoveryPhrase)?;
+        let _turn = crate::guard::turn();
+        crate::guard::check(&self.dir)?;
+        crate::guard::guess(
+            &self.dir,
+            Vault::recover(&self.current_header()?, &phrase, 0),
+            CoreError::WrongRecoveryPhrase,
+        )?;
+        Ok(self.store.delete_meta(WORDS_UNCHECKED)?)
+    }
+
+    /// New 24 words for a vault whose first ones were never checked: they
+    /// are not kept anywhere, so they cannot be shown again. The new ones
+    /// have to be typed back too. Refused once the words were checked, and
+    /// on a vault that syncs, whose other devices would keep the old ones.
+    pub fn replace_unchecked_words(&mut self, current_password: &str) -> Result<RecoveryPhrase> {
+        if !self.words_unchecked()? || self.sync_config()?.is_some() {
+            return Err(CoreError::Invalid(
+                "the 24 words of this vault are changed in the security settings".into(),
+            ));
+        }
+        self.rotate_recovery(current_password)
     }
 
     /// Raises the oldest header this vault will open to the one just

@@ -6,7 +6,7 @@
 
 **[Português](README.md) · [English](README.en.md) · [Español](README.es.md) · 简体中文**
 
-_本文译自 v0.11.5 版葡萄牙语 README。如有出入，以葡萄牙语版本为准。_
+_本文译自 v0.11.6 版葡萄牙语 README。如有出入，以葡萄牙语版本为准。_
 
 ### 像写书一样写作，像在实验室一样研究，分享时不交出钥匙。
 
@@ -15,7 +15,7 @@ _本文译自 v0.11.5 版葡萄牙语 README。如有出入，以葡萄牙语版
 
 [![ci](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml)
 [![安全](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml)
-[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-v0.11.5-3949ab?style=flat-square)](CHANGELOG.zh-CN.md)
+[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-v0.11.6-3949ab?style=flat-square)](CHANGELOG.zh-CN.md)
 [![许可证](https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81-%E4%B8%93%E6%9C%89-555555?style=flat-square)](#许可证)
 [![引擎](https://img.shields.io/badge/%E5%BC%95%E6%93%8E-GPL--3.0-2e7d32?style=flat-square)](engine/LICENSE)
 
@@ -353,7 +353,7 @@ pnpm --filter @quark/desktop tauri dev
 
 ## 我们如何开发它
 
-Quark Notes 由一个人和一个 AI（Claude Code）在对话中写成。这就像一处工地，有房主，也有工头：房主说明房子需要什么，并批准每个阶段；工头提出方案、动手建造，再证明墙是直的。从 2026 年 11 月 30 日的 v0.1 到 2026 年 12 月 26 日的 v0.11.5，[葡萄牙语 CHANGELOG](CHANGELOG.md) 记录了 171 个版本。
+Quark Notes 由一个人和一个 AI（Claude Code）在对话中写成。这就像一处工地，有房主，也有工头：房主说明房子需要什么，并批准每个阶段；工头提出方案、动手建造，再证明墙是直的。从 2026 年 11 月 30 日的 v0.1 到 2026 年 12 月 26 日的 v0.11.6，[葡萄牙语 CHANGELOG](CHANGELOG.md) 记录了 172 个版本。
 
 ### 走过的路与做出的决定
 
@@ -371,7 +371,7 @@ Quark Notes 由一个人和一个 AI（Claude Code）在对话中写成。这就
 | 12 月 11 日至 14 日 · v0.9.82 至 v0.9.98 | ABNT、PDF 阅读器、PRISMA、学位论文 | 现成的 ABNT 样式遵循的是 2002 年的标准 | 自己编写样式，并用 Typst 为论文排版 |
 | 12 月 14 日至 15 日 · v0.9.99 至 v0.10.5 | 链接、关系图、网站 | 链接可能泄露一篇秘密笔记的标题 | 链接只保存笔记的编号；发布先从免费导出网站开始 |
 | 12 月 15 日至 22 日 · v0.10.6 至 v0.10.31 | Gemma 4、会议、敏感笔记 | 默认用哪个模型？ | 实测：在同一台机器上让三个模型回答 50 个问题，由结果决定 |
-| 12 月 22 日至 26 日 · v0.10.32 至 v0.11.5 | 端到端测试、品牌、安装包 | 现在要不要托管服务器 | 暂时不用 VPS：应用在每个人的电脑上运行，配有安装包和带签名的更新 |
+| 12 月 22 日至 26 日 · v0.10.32 至 v0.11.6 | 端到端测试、品牌、安装包 | 现在要不要托管服务器 | 暂时不用 VPS：应用在每个人的电脑上运行，配有安装包和带签名的更新 |
 
 ### 谁做了什么
 

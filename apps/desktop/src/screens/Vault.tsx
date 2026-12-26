@@ -7,9 +7,11 @@ import icon from "../brand/icon.svg";
 import { useApi } from "../lib/context";
 import { useT } from "../i18n";
 import { errorText } from "../lib/api";
+import { useAlive } from "../lib/alive";
+import { useIdleLock } from "../lib/idle";
 import { NewPasswordField, PasswordField, usePasswordCheck, usePasswordSubmit } from "../components/PasswordFields";
 import { LanguageMenu } from "../components/LanguagePicker";
-import type { AccountDeleteReport } from "../lib/types";
+import type { AccountDeleteReport, VaultStatus } from "../lib/types";
 
 /** The card every vault screen sits in, beside the brand's picture: the app's name, the
  * language menu, a title and a subtitle. */
@@ -41,6 +43,26 @@ function Shell({ title, subtitle, children }: { title: string; subtitle: string;
   );
 }
 
+/** One thing sent to the vault: whether it is on its way, and how it failed. The error is
+ * put into words at render, so it follows a change of language made on this screen. */
+function useStep(send: () => Promise<void>) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const alive = useAlive();
+  async function run() {
+    setBusy(true);
+    setError(null);
+    try {
+      await send();
+    } catch (err) {
+      if (alive.current) setError(err);
+    } finally {
+      if (alive.current) setBusy(false);
+    }
+  }
+  return { busy, error, run };
+}
+
 /** How many of the 24 words are asked back. */
 const WORDS_ASKED = 3;
 
@@ -54,10 +76,17 @@ function pickPlaces(total: number, count: number): number[] {
 /** Asks some of the words just written down, by their number: a paper with a
  * missing or misread word is found now, not on the day it is needed. */
 function WordsCheck({ words, onBack, onDone }: { words: string[]; onBack: () => void; onDone: () => void }) {
+  const api = useApi();
   const { t } = useT();
   const [places] = useState(() => pickPlaces(words.length, WORDS_ASKED));
   const [typed, setTyped] = useState<Record<number, string>>({});
   const [wrong, setWrong] = useState<number[]>([]);
+  // The vault stops asking for the words only once it is told they were
+  // checked; until then, closing the app here brings the question back.
+  const { busy, error, run } = useStep(async () => {
+    await api.vaultCheckWords(words.join(" "));
+    onDone();
+  });
   const answer = (place: number) => (typed[place] ?? "").trim().toLowerCase();
   return (
     <Shell title={t("vault:check_title")} subtitle={t("vault:check_subtitle")}>
@@ -66,7 +95,7 @@ function WordsCheck({ words, onBack, onDone }: { words: string[]; onBack: () => 
           e.preventDefault();
           const missed = places.filter((p) => answer(p) !== words[p]);
           setWrong(missed);
-          if (missed.length === 0) onDone();
+          if (missed.length === 0) void run();
         }}
       >
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -87,7 +116,8 @@ function WordsCheck({ words, onBack, onDone }: { words: string[]; onBack: () => 
               autoComplete="off"
             />
           ))}
-          <Button type="submit" variant="filled" disabled={places.some((p) => !answer(p))}>
+          {error != null && <Alert severity="error">{errorText(error)}</Alert>}
+          <Button type="submit" variant="filled" disabled={busy || places.some((p) => !answer(p))}>
             {t("vault:open_vault")}
           </Button>
           <Button onClick={onBack} style={{ alignSelf: "center" }}>
@@ -99,17 +129,63 @@ function WordsCheck({ words, onBack, onDone }: { words: string[]; onBack: () => 
   );
 }
 
+/** Around the screens that show or ask for the words: the vault is open behind them, and may
+ * close for being unused. `onLocked` then leaves them. */
+function OpenBehind({ onLocked, children }: { onLocked: () => void; children: ReactNode }) {
+  useIdleLock(useApi(), onLocked);
+  return children;
+}
+
+/** The 24 words, shown until the person says they are on paper, then some of them asked
+ * back. */
+function WordsToPaper({ words, onDone }: { words: string[]; onDone: () => void }) {
+  const { t } = useT();
+  const [saved, setSaved] = useState(false);
+  const [checking, setChecking] = useState(false);
+
+  if (checking) return <WordsCheck words={words} onBack={() => setChecking(false)} onDone={onDone} />;
+
+  return (
+    <Shell title={t("vault:words_title")} subtitle={t("vault:words_subtitle")}>
+      <div className="qn-words" style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8, padding: 16, borderRadius: 16, background: "color-mix(in srgb, var(--md-sys-color-on-surface) 6%, transparent)", marginBottom: 16, fontSize: 14 }}
+        data-testid="recovery-words">
+        {words.map((w, i) => (
+          <div style={{ display: "flex", gap: 8 }} key={i}>
+            <span style={{ color: "var(--md-sys-color-on-surface-variant)", width: 20, textAlign: "right" }}>
+              {i + 1}
+            </span>
+            <span>{w}</span>
+          </div>
+        ))}
+      </div>
+      <Alert style={{ marginBottom: 16 }} severity="warning">
+        {t("vault:words_warning")}
+      </Alert>
+      <p className="qn-small qn-muted" style={{ marginBottom: 16 }}>
+        {t("vault:words_english")}
+      </p>
+      <Checkbox checked={saved} onChange={setSaved} label={t("vault:words_saved")} />
+      <Button
+        variant="filled"
+        disabled={!saved}
+        style={{ width: "100%", marginTop: 16 }}
+        onClick={() => setChecking(true)}
+      >
+        {t("vault:words_next")}
+      </Button>
+    </Shell>
+  );
+}
+
 /** The first screen: a new vault with a password typed twice, then its 24 words shown
  * once until the person says they saved them and types some back. Can also go to linking
  * another device. */
-export function CreateVault({ onDone, onLink }: { onDone: () => void; onLink?: () => void }) {
+export function CreateVault({ onDone, onLocked, onLink }: { onDone: () => void; onLocked: () => void; onLink?: () => void }) {
   const api = useApi();
   const { t } = useT();
   const [pw, setPw] = useState("");
   const [pw2, setPw2] = useState("");
   const [words, setWords] = useState<string[] | null>(null);
-  const [saved, setSaved] = useState(false);
-  const [checking, setChecking] = useState(false);
   const [busy, setBusy] = useState(false);
   // The error itself, put into words at render, so it follows a change of
   // language made with the picker on this same screen.
@@ -135,50 +211,11 @@ export function CreateVault({ onDone, onLink }: { onDone: () => void; onLink?: (
     }
   }
 
-  if (words && checking) {
-    return (
-      <WordsCheck
-        words={words}
-        onBack={() => setChecking(false)}
-        onDone={() => {
-          setWords(null);
-          onDone();
-        }}
-      />
-    );
-  }
-
   if (words) {
     return (
-      <Shell title={t("vault:words_title")} subtitle={t("vault:words_subtitle")}>
-        <div className="qn-words" style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8, padding: 16, borderRadius: 16, background: "color-mix(in srgb, var(--md-sys-color-on-surface) 6%, transparent)", marginBottom: 16, fontSize: 14 }}
-
-          data-testid="recovery-words">
-          {words.map((w, i) => (
-            <div style={{ display: "flex", gap: 8 }} key={i}>
-              <span style={{ color: "var(--md-sys-color-on-surface-variant)", width: 20, textAlign: "right" }}>
-                {i + 1}
-              </span>
-              <span>{w}</span>
-            </div>
-          ))}
-        </div>
-        <Alert style={{ marginBottom: 16 }} severity="warning">
-          {t("vault:words_warning")}
-        </Alert>
-        <p className="qn-small qn-muted" style={{ marginBottom: 16 }}>
-          {t("vault:words_english")}
-        </p>
-        <Checkbox checked={saved} onChange={setSaved} label={t("vault:words_saved")} />
-        <Button
-          variant="filled"
-          disabled={!saved}
-          style={{ width: "100%", marginTop: 16 }}
-          onClick={() => setChecking(true)}
-        >
-          {t("vault:words_next")}
-        </Button>
-      </Shell>
+      <OpenBehind onLocked={onLocked}>
+        <WordsToPaper words={words} onDone={onDone} />
+      </OpenBehind>
     );
   }
 
@@ -203,15 +240,93 @@ export function CreateVault({ onDone, onLink }: { onDone: () => void; onLink?: (
   );
 }
 
-/** Opens the vault with its password, with a way to "Esqueci a senha". */
-export function Unlock({ onDone, onRecover, notice = null }: { onDone: () => void; onRecover: () => void; notice?: string | null }) {
+/** After an unlock, when the vault was closed before the 24 words were typed back. They are
+ * not kept, so they cannot be shown again: either the paper is proved right, all 24 of
+ * them, or the vault gets new ones. */
+export function WordsLeft({ onDone, onLocked }: { onDone: () => void; onLocked: () => void }) {
+  const [replacing, setReplacing] = useState(false);
+  const [words, setWords] = useState<string[] | null>(null);
+  return (
+    <OpenBehind onLocked={onLocked}>
+      {words ? (
+        <WordsToPaper words={words} onDone={onDone} />
+      ) : replacing ? (
+        <NewWords onWords={setWords} onBack={() => setReplacing(false)} />
+      ) : (
+        <WordsFromPaper onDone={onDone} onReplace={() => setReplacing(true)} />
+      )}
+    </OpenBehind>
+  );
+}
+
+/** All 24 words typed from the paper, or a way to get new ones. */
+function WordsFromPaper({ onDone, onReplace }: { onDone: () => void; onReplace: () => void }) {
+  const api = useApi();
+  const { t } = useT();
+  const [phrase, setPhrase] = useState("");
+  const count = countWords(phrase);
+  const { busy, error, run } = useStep(async () => {
+    await api.vaultCheckWords(phrase.trim().toLowerCase());
+    onDone();
+  });
+  return (
+    <Shell title={t("vault:left_title")} subtitle={t("vault:left_subtitle")}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void run();
+        }}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <PhraseField value={phrase} onValue={setPhrase} autoFocus />
+          {error != null && <Alert severity="error">{errorText(error)}</Alert>}
+          <Button type="submit" variant="filled" disabled={count !== 24 || busy}>
+            {t("vault:open_vault")}
+          </Button>
+          <Button onClick={onReplace} disabled={busy} style={{ alignSelf: "center" }}>
+            {t("vault:left_no_paper")}
+          </Button>
+        </div>
+      </form>
+    </Shell>
+  );
+}
+
+/** Asks for the password and gets new 24 words for the vault. */
+function NewWords({ onWords, onBack }: { onWords: (words: string[]) => void; onBack: () => void }) {
+  const api = useApi();
+  const { t } = useT();
+  const { pw, setPw, busy, error, submit } = usePasswordSubmit(async (password) => {
+    onWords(await api.vaultReplaceUncheckedWords(password));
+  });
+  return (
+    <Shell title={t("vault:new_words_title")} subtitle={t("vault:new_words_subtitle")}>
+      <form onSubmit={submit}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <PasswordField label={t("password:label")} autoComplete="current-password" autoFocus value={pw} onValue={setPw} />
+          {error != null && <Alert severity="error">{errorText(error)}</Alert>}
+          <Button type="submit" variant="filled" disabled={!pw || busy}>
+            {busy ? t("vault:creating") : t("vault:new_words_get")}
+          </Button>
+          <Button onClick={onBack} disabled={busy} style={{ alignSelf: "center" }}>
+            {t("vault:back")}
+          </Button>
+        </div>
+      </form>
+    </Shell>
+  );
+}
+
+/** Opens the vault with its password, with a way to "Esqueci a senha". `onDone` hears
+ * whether the vault still asks for its 24 words. */
+export function Unlock({ onDone, onRecover, notice = null }: { onDone: (status: VaultStatus) => void; onRecover: () => void; notice?: string | null }) {
   const api = useApi();
   const { t } = useT();
   // A refusal stays under the box, in the language picked on this same
   // screen; once the vault opens, `onDone` moves on to the notes.
   const { pw, setPw, busy, error, submit } = usePasswordSubmit(async (password) => {
     await api.vaultUnlock(password);
-    onDone();
+    onDone(await api.vaultStatus());
   });
 
   return (
@@ -233,6 +348,28 @@ export function Unlock({ onDone, onRecover, notice = null }: { onDone: () => voi
   );
 }
 
+/** How many words were typed so far. */
+const countWords = (phrase: string) => phrase.trim().split(/\s+/).filter(Boolean).length;
+
+/** The box for all 24 words, counting them. */
+function PhraseField({ label, value, onValue, autoFocus }: { label?: string; value: string; onValue: (v: string) => void; autoFocus?: boolean }) {
+  const { t } = useT();
+  return (
+    <TextField
+      label={label ?? t("vault:words_label")}
+      multiline
+      rows={3}
+      autoFocus={autoFocus}
+      mono
+      value={value}
+      onValue={onValue}
+      helperText={t("vault:words_typed", { n: countWords(value) })}
+      spellCheck={false}
+      autoComplete="off"
+    />
+  );
+}
+
 /**
  * The 24 words and the new password that "Recuperar" and "Vincular" both
  * ask for, and the submit that hands them to `send` (the words trimmed and
@@ -245,7 +382,7 @@ function usePhraseForm(send: (phrase: string, pw: string) => Promise<void>, onDo
   // The error itself, put into words at render, so it follows a change of
   // language made with the picker on this same screen.
   const [error, setError] = useState<unknown>(null);
-  const count = phrase.trim().split(/\s+/).filter(Boolean).length;
+  const count = countWords(phrase);
   const check = usePasswordCheck(pw);
 
   async function submit(e: FormEvent) {
@@ -280,7 +417,7 @@ export function Recover({ onDone, onCancel }: { onDone: () => void; onCancel: ()
     <Shell title={t("vault:recover_title")} subtitle={t("vault:recover_subtitle")}>
       <form onSubmit={submit}>
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          <TextField label={t("vault:words_label")} multiline rows={3} autoFocus mono value={phrase} onValue={setPhrase} helperText={t("vault:words_typed", { n: count })} spellCheck={false} autoComplete="off" />
+          <PhraseField value={phrase} onValue={setPhrase} autoFocus />
           <NewPasswordField label={t("password:new_password")} value={pw} onChange={setPw} check={check} />
           {error != null && <Alert severity="error">{errorText(error)}</Alert>}
           <Button type="submit" variant="filled" disabled={count !== 24 || !check?.ok || busy}>
@@ -319,17 +456,7 @@ export function LinkDevice({ onDone, onCancel }: { onDone: () => void; onCancel:
             value={server}
             onValue={setServer}
           />
-          <TextField
-            label={t("vault:link_words")}
-            multiline
-            rows={3}
-            mono
-            value={phrase}
-            onValue={setPhrase}
-            helperText={t("vault:words_typed", { n: count })}
-            spellCheck={false}
-            autoComplete="off"
-          />
+          <PhraseField label={t("vault:link_words")} value={phrase} onValue={setPhrase} />
           <NewPasswordField
             label={t("vault:link_password")}
             value={pw}
