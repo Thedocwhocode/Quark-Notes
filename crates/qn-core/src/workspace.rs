@@ -1234,7 +1234,11 @@ impl Workspace {
         if self.manifest_stale {
             self.reload_manifest()?;
         }
-        Ok(self.manifest.attachments().iter().all(|a| a.note != id)
+        // The store and the manifest are both asked: each may know of a file
+        // or a person before the other does.
+        Ok(self.store.attachments(id)?.is_empty()
+            && self.manifest.attachments().iter().all(|a| a.note != id)
+            && self.members(id)?.is_empty()
             && self.manifest.members().iter().all(|m| m.note != id)
             && !self.has_task_of(id)?)
     }
@@ -3021,6 +3025,29 @@ mod tests {
     const PW: &str = "correct horse battery staple 42";
     const PW2: &str = "another long passphrase here 99";
     const FAST: KdfParams = KdfParams::insecure_fast();
+
+    /// A file kept here that the manifest does not list yet (its write
+    /// failed, and so did taking the file back) keeps its note too.
+    #[test]
+    fn a_note_with_an_unlisted_file_is_not_discarded() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut ws, _) = Workspace::create(dir.path(), PW, FAST).unwrap();
+        let id = ws.create_note(None, crate::NoteKind::Doc).unwrap().id;
+        let row = qn_store::AttachmentRow {
+            id: "a1".into(),
+            note_id: id.clone(),
+            name: "artigo.pdf".into(),
+            mime: "application/pdf".into(),
+            size: 1,
+            sha256: "00".into(),
+            doi: None,
+            key: vec![0],
+            created_at: 0,
+        };
+        ws.store.put_attachment(&row, &[]).unwrap();
+        assert!(!ws.discard_untouched(&id).unwrap());
+        assert_eq!(ws.attachments(&id).unwrap().len(), 1);
+    }
 
     /// A change kept while its search text could not be made is found
     /// after the same change is saved again, though nothing new is stored.

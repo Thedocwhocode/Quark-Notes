@@ -12,6 +12,7 @@ import { useT } from "../i18n";
 import { PlaygroundButton, ShareButton } from "../components/ShareButton";
 import { isTyping } from "../lib/typing";
 import { errorText } from "../lib/api";
+import { noteSaves } from "../lib/noteSaves";
 import type { NoteSummary } from "../lib/types";
 import { carriesNote, droppedNote } from "../lib/noteDrag";
 import { noteCache } from "../editor/noteLinks";
@@ -301,6 +302,8 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, vaultVersio
           }
         }
         app.load(JSON.stringify(elements));
+        // The board shows what the vault kept: a change lost before is gone.
+        noteSaves.reread(noteId);
         app.set_card_texts(textsJson.current);
         const fit = () => {
           const r = wrapRef.current?.getBoundingClientRect();

@@ -1,7 +1,7 @@
 // The top bar: common formatting as icons, then every Quarkdown function
 // behind one "Funções" panel with search and category tabs. In a narrow pane
 // the formatting that does not fit goes to a "Mais formatação" menu.
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { EditorView } from "@codemirror/view";
 import { Button, Divider, Icon, IconButton, List, ListItem, Menu, MenuItem, Popover, Segmented, Tooltip, type IconName } from "../ui";
 import { categoryLabel, groupByCategory, type CatalogEntry } from "../lib/catalog";
@@ -101,6 +101,11 @@ export function FunctionBar({ catalog, getView, mode, onMode, trailing, readOnly
     return () => seen.disconnect();
   }, []);
   const shown = fitting(items, room);
+  // Everything fits again: the open menu goes with the button it hung from.
+  const allFit = shown >= items.length;
+  useEffect(() => {
+    if (allFit) setMore(null);
+  }, [allFit]);
   const q = normalize(filter);
   const matches = (e: CatalogEntry) =>
     !q || normalize(e.label).includes(q) || e.name.toLowerCase().includes(q) || normalize(e.summaryPt).includes(q);
@@ -140,7 +145,7 @@ export function FunctionBar({ catalog, getView, mode, onMode, trailing, readOnly
             </Tooltip>
           ),
         )}
-        {shown < items.length && (
+        {!allFit && (
           <Tooltip title={t("functionbar:more")}>
             <span>
               <IconButton

@@ -1706,6 +1706,19 @@ describe("a new note left behind", () => {
     await waitFor(() => expect(discardNote).toHaveBeenCalledWith("new1"));
   });
 
+  it("stays when what was put in it was lost", async () => {
+    const { api, discardNote } = leaving(true);
+    await make(api);
+    act(() => {
+      noteSaves.pushed("new1");
+      noteSaves.refuse("new1");
+    });
+    fireEvent.click(screen.getByShadowText("Pauta"));
+    await waitFor(() => expect(api.readNote).toHaveBeenCalledWith("n1"));
+    await act(async () => undefined);
+    expect(discardNote).not.toHaveBeenCalled();
+  });
+
   it("opens with all the room for writing, and a note from the list keeps its preview", async () => {
     const { api } = leaving(true);
     await make(api);
@@ -1743,6 +1756,39 @@ describe("Ctrl+S", () => {
     await act(async () => undefined);
     expect(screen.queryByShadowText(/Está tudo salvo/)).toBeNull();
   });
+
+  it("keeps the table cell being typed first, and does not call a refused value saved", async () => {
+    const table: NoteSummary = { ...note, kind: "table", title: "Leituras" };
+    const tableApply = vi.fn(() => Promise.resolve(table));
+    const api = fakeApi({
+      ...unlocked,
+      notes: vi.fn(() => Promise.resolve([table])),
+      tableRead: vi.fn(() =>
+        Promise.resolve({
+          title: "Leituras",
+          columns: [{ id: "y", name: "Ano", type: "number" as const, options: [] }],
+          rows: [{ id: "r1", cells: { y: 7 } }],
+        }),
+      ),
+      tableApply,
+    });
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("Leituras"));
+    const type = async (text: string) => {
+      fireEvent.click(await screen.findByShadowRole("button", { name: /^Célula da coluna Ano/ }));
+      const field = screen.getByShadowRole("textbox", { name: "Célula da coluna Ano" });
+      field.focus();
+      fireEvent.change(field, { target: { value: text } });
+      fireEvent.keyDown(field, { key: "s", ctrlKey: true });
+    };
+    await type("abc");
+    await act(async () => undefined);
+    expect(tableApply).not.toHaveBeenCalled();
+    expect(screen.queryByShadowText(/Está tudo salvo/)).toBeNull();
+    await type("8");
+    expect(await screen.findByShadowText(/Está tudo salvo/)).toBeTruthy();
+    expect(tableApply).toHaveBeenCalledWith("n1", [{ op: "setCell", row: "r1", col: "y", value: 8 }]);
+  });
 });
 
 describe("a note dropped on a folder", () => {
@@ -1766,6 +1812,24 @@ describe("a note dropped on a folder", () => {
     expect(await screen.findByShadowText("Nota movida para “Pasta B”.")).toBeTruthy();
     fireEvent.click(await screen.findByShadowRole("button", { name: "Desfazer" }));
     await waitFor(() => expect(moveNote.mock.calls).toEqual([["n1", "fb"], ["n1", null]]));
+  });
+
+  it("gives each move the whole time to undo", async () => {
+    const { api } = vault(() => Promise.resolve([]));
+    api.moveNote = vi.fn((id: string, folder_id: string | null) => Promise.resolve({ ...note, id, folder_id }));
+    api.folders = () => Promise.resolve([folderB, { ...folderB, id: "fa", name: "Pasta A" }]);
+    render(<App api={api} />);
+    await screen.findByShadowText("Pauta");
+    const drop = async (name: string) => {
+      const folder = (await screen.findAllByShadowText(name))[0].closest<HTMLElement>("[role=button]")!;
+      fireEvent.drop(folder, { dataTransfer: { types: [NOTE_DRAG_TYPE], getData: () => "n1", dropEffect: "none" } });
+      return (await screen.findByShadowText(`Nota movida para “${name}”.`)).closest(".qn-snackbar");
+    };
+    const first = await drop("Pasta B");
+    const second = await drop("Pasta A");
+    // A notice of its own, whose time starts now.
+    expect(second).not.toBe(first);
+    expect(first?.isConnected).toBe(false);
   });
 });
 

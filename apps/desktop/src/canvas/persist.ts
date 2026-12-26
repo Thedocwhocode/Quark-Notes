@@ -47,7 +47,6 @@ export class Persister extends OrderedWriter<CanvasChange> {
       onError(e);
     });
     noteSaves.join(noteId, this);
-    noteSaves.reread(noteId);
   }
 
   override push(changes: CanvasChange[]) {

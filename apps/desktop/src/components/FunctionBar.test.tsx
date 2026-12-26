@@ -83,6 +83,29 @@ describe("the formatting in a narrow pane", () => {
     await act(async () => void fireEvent.click(item));
     expect(view.state.doc.toString()).toContain("|---|");
   });
+
+  it("closes the menu when the pane grows and everything fits", async () => {
+    const seen: (() => void)[] = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(l: () => void) {
+          seen.push(l);
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(200);
+    setup();
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Mais formatação" }));
+    expect(document.querySelector("md-menu")).toBeTruthy();
+    width.mockReturnValue(5000);
+    act(() => seen.forEach((l) => l()));
+    expect(screen.queryByShadowRole("button", { name: "Mais formatação" })).toBeNull();
+    expect(document.querySelector("md-menu")).toBeNull();
+  });
 });
 
 describe("FunctionBar basic blocks", () => {

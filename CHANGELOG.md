@@ -38,17 +38,17 @@ A segunda metade do que o teste de primeiro uso encontrou.
 
 ### Adicionado
 
-- `src/lib/noteSaves.ts` (`state`, `during`, `miss`, `reread`) e `src/components/NoteList.tsx` (`SavedMark`): a palavra sobre a nota aberta. O quadro (`src/canvas/persist.ts`) e os anexos (`src/components/Attachments.tsx`) passaram a assinar o mesmo registro. Testes: `shows on the open note once something changed in it, first as saving`, `signs in at the note's save logbook, and a lost change is not called saved` e `is on the note's logbook while the picture is still being drawn again`.
-- `src/screens/Workspace.tsx` (`saveNow`): o Ctrl+S. Teste: `says the note is saved once what was typed is stored, and not when it was refused`.
-- `src/components/Sidebar.tsx` (`onNoteDrop`) e `src/lib/noteDrag.ts`: arrastar para a pasta. Testes: `moves there, with a way back` e `carries the note's id under the app's own type, for a board to copy or a folder to take`.
+- `src/lib/noteSaves.ts` (`state`, `during`, `miss`, `reread`) e `src/components/NoteList.tsx` (`SavedMark`): a palavra sobre a nota aberta. O quadro (`src/canvas/persist.ts`) e os anexos (`src/components/Attachments.tsx`) passaram a assinar o mesmo registro. Testes: `shows on the open note once something changed in it, first as saving`, `signs in at the note's save logbook, and a lost change is not called saved`, `is on the note's logbook while the picture is still being drawn again`, `tells the note's logbook when a file goes in, and when it did not` e `calls a board with a lost change saved only once it was read again`.
+- `src/screens/Workspace.tsx` (`saveNow`): o Ctrl+S, que antes guarda a célula de tabela ainda em edição. Testes: `says the note is saved once what was typed is stored, and not when it was refused` e `keeps the table cell being typed first, and does not call a refused value saved`.
+- `src/components/Sidebar.tsx` (`onNoteDrop`) e `src/lib/noteDrag.ts`: arrastar para a pasta. Testes: `moves there, with a way back`, `gives each move the whole time to undo` e `carries the note's id under the app's own type, for a board to copy or a folder to take`.
 - `src/screens/Vault.tsx` (`WordsCheck`): a conferência. Teste: `creates a vault and only continues after the words are confirmed`.
-- `src/components/TasksView.tsx` (`QuickEntry`). Teste: `says where a task went when it is not the list on screen, with a way there`.
+- `src/components/TasksView.tsx` (`QuickEntry`), também nas colunas do quadro. Testes: `says where a task went when it is not the list on screen, with a way there`, `says nothing of a task that went to the project opened while it was saved` e `says where a task typed in a board column went too`.
 
 ### Mudado
 
-- `crates/qn-core/src/workspace.rs` (`discard_untouched`), comando `note_discard`: só sai a nota cujo documento não tem nenhuma mudança e que não tem arquivo, tarefa, alfinete, marca de sensível nem pessoa convidada. A janela só pergunta por notas feitas nela, depois que tudo o que estava a caminho foi guardado. Testes: `only_a_note_nothing_was_put_in_is_discarded`, `with_sync_a_discarded_note_goes_to_the_trash`, `goes away when nothing was put in it, and only then is it asked about` e `waits for a write still on its way before asking`.
+- `crates/qn-core/src/workspace.rs` (`discard_untouched`), comando `note_discard`: só sai a nota cujo documento não tem nenhuma mudança e que não tem arquivo, tarefa, alfinete, marca de sensível nem pessoa convidada, mesmo que o convite ainda esteja à espera. A janela só pergunta por notas feitas nela, depois que tudo o que estava a caminho foi guardado, e não pergunta se alguma mudança se perdeu. Testes: `a_note_with_an_unlisted_file_is_not_discarded`, `a_blank_note_with_a_waiting_invite_is_not_discarded`, `stays when what was put in it was lost`, `only_a_note_nothing_was_put_in_is_discarded`, `with_sync_a_discarded_note_goes_to_the_trash`, `goes away when nothing was put in it, and only then is it asked about` e `waits for a write still on its way before asking`.
 - `src/screens/Workspace.tsx`: o editor da nota nova e a confirmação da pasta. Testes: `opens with all the room for writing, and a note from the list keeps its preview` e `hides a note's words as soon as its folder is marked, before the list is read again`.
-- `src/components/FunctionBar.tsx` (`fitting`). Testes: `keeps room for the button that holds the rest, and leaves no divider hanging` e `moves what does not fit to a menu, where it still works`.
+- `src/components/FunctionBar.tsx` (`fitting`). Testes: `keeps room for the button that holds the rest, and leaves no divider hanging`, `closes the menu when the pane grows and everything fits` e `moves what does not fit to a menu, where it still works`.
 
 ### Corrigido
 

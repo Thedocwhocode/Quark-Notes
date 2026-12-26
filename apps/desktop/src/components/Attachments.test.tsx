@@ -683,6 +683,27 @@ describe("attach image button", () => {
     expect(noteSaves.busy("n1")).toBe(false);
   });
 
+  it("tells the note's logbook when a file goes in, and when it did not", async () => {
+    vi.mocked(toPng).mockResolvedValueOnce(new Uint8Array([1])).mockResolvedValueOnce(new Uint8Array([1]));
+    const heard: string[] = [];
+    const undo = noteSaves.subscribe(() => heard.push(noteSaves.state("n1")));
+    let end: (ok: boolean) => void = () => {};
+    const { onDone } = button({
+      attachImage: vi.fn(() => new Promise<never>((r, no) => (end = (ok) => (ok ? r(kept as never) : no(new Error("disco cheio")))))),
+    });
+    pick();
+    await waitFor(() => expect(heard).toContain("saving"));
+    await act(async () => end(false));
+    await waitFor(() => expect(noteSaves.state("n1")).toBe("refused"));
+    // Trying again starts clean.
+    pick();
+    await waitFor(() => expect(noteSaves.state("n1")).toBe("saving"));
+    await act(async () => end(true));
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+    await waitFor(() => expect(heard.at(-1)).toBe("saved"));
+    undo();
+  });
+
   it("sends the picture drawn again as a PNG, never the file as it came", async () => {
     const png = new Uint8Array([137, 80, 78, 71]);
     vi.mocked(toPng).mockResolvedValueOnce(png);

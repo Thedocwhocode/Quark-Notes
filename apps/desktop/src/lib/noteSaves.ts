@@ -26,6 +26,9 @@ interface NoteEntry {
   /** A change was lost and its screen has said so (a board): "saved" would
    * not be true until the note is read again. */
   missed: boolean;
+  /** The last thing done to the note was not kept, such as a file that did
+   * not go in; the next change starts clean. */
+  failed: boolean;
   /** Someone already waits for the saves under way, to tell the screens. */
   awaited: boolean;
 }
@@ -41,7 +44,7 @@ const listeners = new Set<() => void>();
 function entry(noteId: string): NoteEntry {
   let e = notes.get(noteId);
   if (!e) {
-    e = { writers: new Set(), pushes: 0, refused: false, missed: false, awaited: false };
+    e = { writers: new Set(), pushes: 0, refused: false, missed: false, failed: false, awaited: false };
     notes.set(noteId, e);
   }
   return e;
@@ -88,7 +91,9 @@ export const noteSaves = {
 
   /** Notes that a change was queued for the note. */
   pushed(noteId: string) {
-    entry(noteId).pushes++;
+    const e = entry(noteId);
+    e.pushes++;
+    e.failed = false;
     void follow(noteId);
   },
 
@@ -98,7 +103,10 @@ export const noteSaves = {
     let pending = true;
     const over = job.then(
       () => void (pending = false),
-      () => void (pending = false),
+      () => {
+        pending = false;
+        noteSaves.lost(noteId);
+      },
     );
     const w: Saver = {
       flush: () => over,
@@ -108,7 +116,15 @@ export const noteSaves = {
     };
     noteSaves.join(noteId, w);
     noteSaves.leave(noteId, w);
+    noteSaves.pushed(noteId);
     return job;
+  },
+
+  /** What was just done to the note was not kept, and its screen says so: a
+   * file that did not go in, a cell with a value it cannot hold. */
+  lost(noteId: string) {
+    entry(noteId).failed = true;
+    tell();
   },
 
   /** A change of the note was lost, and its own screen tells the person. */
@@ -160,8 +176,8 @@ export const noteSaves = {
   /** How the note's saves stand now. */
   state(noteId: string): SaveState {
     const e = notes.get(noteId);
+    if (e?.refused || e?.missed || e?.failed) return "refused";
     if (!e || e.pushes === 0) return "untouched";
-    if (e.refused || e.missed) return "refused";
     return e.awaited || noteSaves.busy(noteId) ? "saving" : "saved";
   },
 

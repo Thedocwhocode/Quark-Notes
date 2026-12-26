@@ -675,6 +675,25 @@ mod tests {
             .expect("an envelope")
     }
 
+    /// A blank note someone was invited to stays, even while the invite
+    /// still waits for their card and no manifest lists them.
+    #[test]
+    fn a_blank_note_with_a_waiting_invite_is_not_discarded() {
+        let Scene {
+            mut w,
+            bia,
+            mut s,
+            _dirs,
+            ..
+        } = scene();
+        let blank = w.create_note(None, crate::NoteKind::Doc).unwrap().id;
+        let code = share_code(&bia.identity.public());
+        w.share_note(&mut s, &blank, &code, Role::Editor).unwrap();
+        assert!(w.members(&blank).unwrap()[0].waiting);
+        assert!(!w.discard_untouched(&blank).unwrap());
+        assert!(!w.note_info(&blank).unwrap().trashed);
+    }
+
     /// An invite to someone with no card pinned sends nothing to the
     /// server but a request for the card, and shows them as waiting. Once
     /// their card comes and checks, the invite goes out and its envelope is

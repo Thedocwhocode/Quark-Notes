@@ -16,6 +16,7 @@ import { isApple, keysLabel } from "../lib/shortcutKeys";
 import { buildCatalog, type CatalogEntry } from "../lib/catalog";
 import { useStamp } from "../lib/stamp";
 import { noteSaves } from "../lib/noteSaves";
+import { isTyping } from "../lib/typing";
 import type {
   AccountDeleteReport,
   CoverRendered,
@@ -250,7 +251,8 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
   const [askClosed, setAskClosed] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   // A note just dropped in a folder: where it went, and the way back.
-  const [dropped, setDropped] = useState<{ text: string; back: () => void } | null>(null);
+  // `id` tells one move from the next, so each gets the whole time to undo.
+  const [dropped, setDropped] = useState<{ id: number; text: string; back: () => void } | null>(null);
   // The Pomodoro lives here, not in its tab, so a phase that ends while
   // another tab is open still closes on time and is announced.
   const pomodoro = usePomodoro(tasksVersion, (phase) => setNotice(t(`pomodoro:ended_${phase}`)));
@@ -670,7 +672,8 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
     // What was typed last lands first.
     void noteSaves
       .settle(left)
-      .then(() => api.discardNote(left))
+      // One whose change was lost stays, to be written again.
+      .then(() => noteSaves.state(left) !== "refused" && api.discardNote(left))
       .then(
         (gone) => {
           if (!gone) return;
@@ -794,6 +797,13 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
   /** Ctrl+S: nothing to do, since notes save as they change. Said once what
    * was just typed is kept; a save the vault refused says so by itself. */
   const saveNow = async () => {
+    // A field that keeps what is typed only when left, such as a table's
+    // cell, is left and taken up again; the text editor saves as it goes.
+    const field = document.activeElement;
+    if (field instanceof HTMLElement && isTyping() && !field.isContentEditable) {
+      field.blur();
+      if (field.isConnected) field.focus();
+    }
     if (openId) await noteSaves.settle(openId);
     if (!openId || noteSaves.state(openId) !== "refused") setNotice(t("workspace:saved_already"));
   };
@@ -1205,7 +1215,7 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
     const n = notes.find((x) => x.id === noteId);
     if (!n || n.folder_id === f.id) return;
     moveTo(n, f.id, () =>
-      setDropped({ text: t("workspace:moved_to", { folder: f.name }), back: () => moveTo(n, n.folder_id) }),
+      setDropped({ id: Date.now(), text: t("workspace:moved_to", { folder: f.name }), back: () => moveTo(n, n.folder_id) }),
     );
   };
 
@@ -1724,7 +1734,7 @@ export function WorkspaceScreen({ onLocked, onDeleted = () => undefined }: { onL
           {notice}
         </Alert>
       </Snackbar>
-      <Snackbar open={!!dropped} autoHideDuration={8000} onClose={() => setDropped(null)}>
+      <Snackbar key={dropped?.id} open={!!dropped} autoHideDuration={8000} onClose={() => setDropped(null)}>
         <Alert severity="success" onClose={() => setDropped(null)}>
           <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
             {dropped?.text}

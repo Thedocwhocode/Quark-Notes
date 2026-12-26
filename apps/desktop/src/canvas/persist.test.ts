@@ -90,7 +90,10 @@ describe("canvas persistence", () => {
     expect(noteSaves.state("q1")).toBe("refused");
     // Not a mark that holds a manuscript back: the board has no way to lift it.
     expect(noteSaves.refused("q1")).toBe(false);
+    // Opening the board again is not enough: it has to be read.
     new Persister("q1", async () => summary, () => {}, () => {});
+    expect(noteSaves.state("q1")).toBe("refused");
+    noteSaves.reread("q1");
     expect(noteSaves.state("q1")).toBe("saved");
   });
 
