@@ -69,6 +69,10 @@ no lugar dela.
 5. Clique em **Publish release**. É esse clique que entrega a versão a todos. Deixe
    marcado "Set as the latest release" e desmarcado "Set as a pre-release": o app só
    enxerga a versão marcada como a mais nova.
+6. **Só depois de publicar**, troque o número nos endereços de download dos quatro README,
+   num PR. Antes disso, o botão levaria a uma página de erro. Um número antigo não quebra
+   nada: a pessoa instala a versão anterior e o app oferece a nova. O teste
+   `test_every_readme_offers_the_same_installers` reprova se um README ficar para trás.
 
 ## O que sai
 

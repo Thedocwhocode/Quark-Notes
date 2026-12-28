@@ -2,9 +2,8 @@
 
 Back to the [README](../README.en.md)
 
-This guide runs the app from the code. The installers for Windows, macOS and Linux exist,
-but have not been published yet; see [Publishing a version](PUBLICAR-VERSAO.md) (in
-Portuguese).
+This guide runs the app from the code, for those who will work on it. To just use it, get
+the installer for your computer in [Download and install](../README.en.md#download-and-install).
 
 **Prerequisites:** stable Rust (with the `wasm32-unknown-unknown` target and
 `wasm-bindgen-cli` at the same version as the crate), Node 22+ with pnpm, and the WebKitGTK

@@ -36,13 +36,74 @@ só carrega envelopes lacrados.
 [![llama.cpp](https://img.shields.io/badge/llama.cpp-local-333333?style=flat-square)](https://github.com/ggml-org/llama.cpp)
 [![Typst](https://img.shields.io/badge/Typst-239dad?style=flat-square&logo=typst&logoColor=white)](https://typst.app)
 
-**[Veja o app](#escreva-documentos-não-só-texto) · [Pesquisa](#da-busca-à-tese-sem-sair-do-cofre) · [Requisitos](#requisitos) · [Comece agora](#comece-em-quatro-comandos) · [Segurança](docs/SEGURANCA.md) · [Novidades](CHANGELOG.md) · [Como foi feito](#como-desenvolvemos)**
+[![Baixar para Windows](https://img.shields.io/badge/%E2%AC%87%20Windows-0067b8?style=for-the-badge)](https://github.com/Thedocwhocode/Quark-Notes/releases/download/v0.11.7/Quark-Notes_0.11.7_x64-setup.exe)
+[![Baixar para Mac com chip Apple](https://img.shields.io/badge/%E2%AC%87%20Mac%20%C2%B7%20Apple-333333?style=for-the-badge)](https://github.com/Thedocwhocode/Quark-Notes/releases/download/v0.11.7/Quark-Notes_0.11.7_aarch64.dmg)
+[![Baixar para Mac com processador Intel](https://img.shields.io/badge/%E2%AC%87%20Mac%20%C2%B7%20Intel-333333?style=for-the-badge)](https://github.com/Thedocwhocode/Quark-Notes/releases/download/v0.11.7/Quark-Notes_0.11.7_x64.dmg)
+[![Baixar para Linux (Ubuntu e Debian)](https://img.shields.io/badge/%E2%AC%87%20Linux-2e7d32?style=for-the-badge)](https://github.com/Thedocwhocode/Quark-Notes/releases/download/v0.11.7/Quark-Notes_0.11.7_amd64.deb)
+
+**[Baixe e instale](#baixe-e-instale) · [Veja o app](#escreva-documentos-não-só-texto) · [Pesquisa](#da-busca-à-tese-sem-sair-do-cofre) · [Requisitos](#requisitos) · [Rodar pelo código](#comece-em-quatro-comandos) · [Segurança](docs/SEGURANCA.md) · [Novidades](CHANGELOG.md) · [Como foi feito](#como-desenvolvemos)**
 
 ![Editor com prévia ao vivo](docs/screenshots/02-editor-e-previa.png)
 
 </div>
 
 ---
+
+## Baixe e instale
+
+Não precisa de terminal nem de saber programar: clique no arquivo do seu computador, abra
+o que baixou e siga a tela.
+
+| Seu computador | Clique para baixar | Tamanho |
+|---|---|---|
+| **Windows** 10 ou 11 | **[Baixar para Windows](https://github.com/Thedocwhocode/Quark-Notes/releases/download/v0.11.7/Quark-Notes_0.11.7_x64-setup.exe)** (`.exe`) | 38 MB |
+| **Mac com chip Apple** (M1 ou mais novo) | **[Baixar para Mac Apple](https://github.com/Thedocwhocode/Quark-Notes/releases/download/v0.11.7/Quark-Notes_0.11.7_aarch64.dmg)** (`.dmg`) | 64 MB |
+| **Mac com processador Intel** | **[Baixar para Mac Intel](https://github.com/Thedocwhocode/Quark-Notes/releases/download/v0.11.7/Quark-Notes_0.11.7_x64.dmg)** (`.dmg`) | 69 MB |
+| **Linux**: Ubuntu ou Debian | **[Baixar para Ubuntu e Debian](https://github.com/Thedocwhocode/Quark-Notes/releases/download/v0.11.7/Quark-Notes_0.11.7_amd64.deb)** (`.deb`) | 73 MB |
+| **Linux**: outras distribuições | **[Baixar para outros Linux](https://github.com/Thedocwhocode/Quark-Notes/releases/download/v0.11.7/Quark-Notes_0.11.7_amd64.AppImage)** (`.AppImage`) | 145 MB |
+
+**Qual é o meu Mac?** Abra o menu da maçã, no canto da tela, e clique em *Sobre Este Mac*.
+Se aparecer "Chip Apple", é o primeiro; se aparecer "Intel", é o segundo.
+
+**O sistema vai estranhar na primeira vez, e isso é esperado.** O projeto ainda não tem os
+certificados pagos da Microsoft e da Apple, então o computador diz que não conhece o
+fabricante. É como o porteiro que pede para confirmar uma visita nova. Continue só se você
+baixou por esta página.
+
+<details>
+<summary><b>Windows, passo a passo</b></summary>
+
+1. Abra o arquivo `.exe` que você baixou. Se o navegador perguntar, escolha *Manter*.
+2. Na tela azul "O Windows protegeu o computador", clique em *Mais informações* e depois em
+   *Executar assim mesmo*.
+3. Siga o instalador e abra o Quark Notes pelo menu Iniciar.
+
+No Windows, as perguntas às notas, os resumos e a tradução com a IA local ainda não
+funcionam. O resto, sim.
+
+</details>
+
+<details>
+<summary><b>Mac, passo a passo</b></summary>
+
+1. Abra o arquivo `.dmg` e arraste o Quark Notes para a pasta *Aplicativos*.
+2. Tente abrir o app uma vez. O macOS vai recusar.
+3. Vá em *Ajustes do Sistema > Privacidade e Segurança* e clique em *Abrir Mesmo Assim*.
+
+</details>
+
+<details>
+<summary><b>Linux, passo a passo</b></summary>
+
+- **Ubuntu ou Debian (`.deb`):** dê dois cliques no arquivo, clique em *Instalar* e digite a
+  sua senha. Se nada abrir, use o arquivo das outras distribuições.
+- **Outras distribuições (`.AppImage`):** clique no arquivo com o botão direito, abra
+  *Propriedades*, marque que ele pode ser executado e dê dois cliques.
+
+</details>
+
+**Na primeira abertura**, você cria uma senha e o app mostra 24 palavras. Anote-as em papel e
+guarde bem: se esquecer a senha, só elas abrem o seu cofre.
 
 ## Três desejos que costumam brigar
 
@@ -312,27 +373,14 @@ Vulkan ou CUDA, compile o servidor do modelo como diz o
 completa, com Qwen3 e estimativas de velocidade, está no
 [plano de maturidade](docs/PLANO-DE-MATURIDADE.md#requisitos-para-rodar).
 
-## Instaladores e atualizações
-
-> **Ainda não há versão publicada para baixar.** Os instaladores já são montados e abertos
-> numa máquina de cada sistema, mas nenhum foi publicado. Até lá, o caminho é
-> [rodar pelo código](#comece-em-quatro-comandos).
-
-| Sistema | Instalador |
-|---|---|
-| **Windows** 10 e 11, 64 bits | `.exe` |
-| **macOS**, Apple Silicon e Intel | `.dmg`, um para cada chip |
-| **Linux** x64 | `.AppImage` para qualquer distribuição recente, `.deb` para Debian e Ubuntu |
+## Atualizações e abertura
 
 **Atualizações assinadas.** O app procura uma versão nova no máximo a cada 12 horas e
 mostra um cartão no canto da tela. Você clica para baixar e clica de novo para reiniciar.
 É como uma caixa de remédio lacrada: o pacote só abre se o lacre for o do Quark Notes e o
 lote for o anunciado. O aviso se desliga em **Segurança > Versão do app**.
 
-**O aviso na primeira abertura.** O projeto ainda não tem os certificados pagos da
-Microsoft e da Apple, então o sistema dirá que não conhece o fabricante. No Windows, clique
-em *Mais informações* e *Executar assim mesmo*; no macOS, em *Ajustes do Sistema >
-Privacidade e Segurança > Abrir Mesmo Assim*. Os detalhes estão em
+Como cada versão sai e é assinada está em
 **[Publicar uma versão](docs/PUBLICAR-VERSAO.md)**.
 
 **A abertura.** Ao abrir o app, um buraco negro acende e um livro de magia solta seis

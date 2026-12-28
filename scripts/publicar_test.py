@@ -7,6 +7,7 @@
 import base64
 import contextlib
 import io
+import re
 import sys
 import tempfile
 import unittest
@@ -66,6 +67,20 @@ class Publicar(unittest.TestCase):
         self.assertEqual((len(dados), dados[:2]), (42, b"Ed"))
         numero = P.numero_da_chave(chave)[::-1].hex().upper()
         self.assertEqual(comentario, f"untrusted comment: minisign public key: {numero}")
+
+    def test_every_readme_offers_the_same_installers(self):
+        # Um endereço com o nome errado levaria quem não é da área a uma
+        # página de erro, no primeiro contato com o app.
+        ofertas = set()
+        for lingua in ("", ".en", ".es", ".zh-CN"):
+            texto = (P.RAIZ / f"README{lingua}.md").read_text(encoding="utf-8")
+            ofertas.add(frozenset(re.findall(rf"{P.REPO}/releases/download/[^)\s]+", texto)))
+        self.assertEqual(len(ofertas), 1, "os README oferecem arquivos diferentes")
+        enderecos = ofertas.pop()
+        numero = re.search(r"/v([\d.]+)/", min(enderecos))[1]
+        fins = ["_x64-setup.exe", "_amd64.AppImage", "_amd64.deb", *P.SO_PARA_BAIXAR]
+        base = f"{P.REPO}/releases/download/v{numero}/Quark-Notes_{numero}"
+        self.assertEqual(enderecos, {base + fim for fim in fins})
 
     def test_what_is_signed_is_what_the_app_downloads(self):
         saida = io.StringIO()

@@ -38,13 +38,73 @@ device. The server only carries sealed envelopes.
 [![llama.cpp](https://img.shields.io/badge/llama.cpp-local-333333?style=flat-square)](https://github.com/ggml-org/llama.cpp)
 [![Typst](https://img.shields.io/badge/Typst-239dad?style=flat-square&logo=typst&logoColor=white)](https://typst.app)
 
-**[See the app](#write-documents-not-just-text) · [Research](#from-search-to-thesis-without-leaving-the-vault) · [Requirements](#requirements) · [Get started](#start-in-four-commands) · [Security](docs/SEGURANCA.en.md) · [What's new](CHANGELOG.en.md) · [How it was made](#how-we-built-it)**
+[![Download for Windows](https://img.shields.io/badge/%E2%AC%87%20Windows-0067b8?style=for-the-badge)](https://github.com/Thedocwhocode/Quark-Notes/releases/download/v0.11.7/Quark-Notes_0.11.7_x64-setup.exe)
+[![Download for Mac with an Apple chip](https://img.shields.io/badge/%E2%AC%87%20Mac%20%C2%B7%20Apple-333333?style=for-the-badge)](https://github.com/Thedocwhocode/Quark-Notes/releases/download/v0.11.7/Quark-Notes_0.11.7_aarch64.dmg)
+[![Download for Mac with an Intel processor](https://img.shields.io/badge/%E2%AC%87%20Mac%20%C2%B7%20Intel-333333?style=for-the-badge)](https://github.com/Thedocwhocode/Quark-Notes/releases/download/v0.11.7/Quark-Notes_0.11.7_x64.dmg)
+[![Download for Linux (Ubuntu and Debian)](https://img.shields.io/badge/%E2%AC%87%20Linux-2e7d32?style=for-the-badge)](https://github.com/Thedocwhocode/Quark-Notes/releases/download/v0.11.7/Quark-Notes_0.11.7_amd64.deb)
+
+**[Download and install](#download-and-install) · [See the app](#write-documents-not-just-text) · [Research](#from-search-to-thesis-without-leaving-the-vault) · [Requirements](#requirements) · [Run from the code](#start-in-four-commands) · [Security](docs/SEGURANCA.en.md) · [What's new](CHANGELOG.en.md) · [How it was made](#how-we-built-it)**
 
 ![Editor with live preview](docs/screenshots/02-editor-e-previa.png)
 
 </div>
 
 ---
+
+## Download and install
+
+No terminal and no programming needed: click the file for your computer, open what you
+downloaded and follow the screen.
+
+| Your computer | Click to download | Size |
+|---|---|---|
+| **Windows** 10 or 11 | **[Download for Windows](https://github.com/Thedocwhocode/Quark-Notes/releases/download/v0.11.7/Quark-Notes_0.11.7_x64-setup.exe)** (`.exe`) | 38 MB |
+| **Mac with an Apple chip** (M1 or newer) | **[Download for Apple Mac](https://github.com/Thedocwhocode/Quark-Notes/releases/download/v0.11.7/Quark-Notes_0.11.7_aarch64.dmg)** (`.dmg`) | 64 MB |
+| **Mac with an Intel processor** | **[Download for Intel Mac](https://github.com/Thedocwhocode/Quark-Notes/releases/download/v0.11.7/Quark-Notes_0.11.7_x64.dmg)** (`.dmg`) | 69 MB |
+| **Linux**: Ubuntu or Debian | **[Download for Ubuntu and Debian](https://github.com/Thedocwhocode/Quark-Notes/releases/download/v0.11.7/Quark-Notes_0.11.7_amd64.deb)** (`.deb`) | 73 MB |
+| **Linux**: other distributions | **[Download for other Linux](https://github.com/Thedocwhocode/Quark-Notes/releases/download/v0.11.7/Quark-Notes_0.11.7_amd64.AppImage)** (`.AppImage`) | 145 MB |
+
+**Which Mac do I have?** Open the Apple menu, in the corner of the screen, and click *About
+This Mac*. If it says "Chip: Apple", it is the first one; if it says "Intel", the second.
+
+**The system will be wary the first time, and that is expected.** The project does not have
+the paid certificates from Microsoft and Apple yet, so the computer says it does not know
+the maker. It is like a doorman asking you to confirm a new visitor. Go on only if you
+downloaded from this page.
+
+<details>
+<summary><b>Windows, step by step</b></summary>
+
+1. Open the `.exe` file you downloaded. If the browser asks, choose *Keep*.
+2. On the blue screen "Windows protected your PC", click *More info* and then *Run anyway*.
+3. Follow the installer and open Quark Notes from the Start menu.
+
+On Windows, questions to your notes, summaries and translation with the local AI do not work
+yet. Everything else does.
+
+</details>
+
+<details>
+<summary><b>Mac, step by step</b></summary>
+
+1. Open the `.dmg` file and drag Quark Notes to the *Applications* folder.
+2. Try to open the app once. macOS will refuse.
+3. Go to *System Settings > Privacy & Security* and click *Open Anyway*.
+
+</details>
+
+<details>
+<summary><b>Linux, step by step</b></summary>
+
+- **Ubuntu or Debian (`.deb`):** double-click the file, click *Install* and type your
+  password. If nothing opens, use the file for other distributions.
+- **Other distributions (`.AppImage`):** right-click the file, open *Properties*, mark it as
+  allowed to run and double-click it.
+
+</details>
+
+**The first time you open it**, you create a password and the app shows 24 words. Write them
+on paper and keep them safe: if you forget the password, only they open your vault.
 
 ## Three wishes that usually fight
 
@@ -315,28 +375,15 @@ the processor on Linux. To use Vulkan or CUDA, compile the model server as the
 explains. The full table, with Qwen3 and speed estimates, is in the
 [maturity plan](docs/PLANO-DE-MATURIDADE.md#requisitos-para-rodar) (in Portuguese).
 
-## Installers and updates
-
-> **There is no published version to download yet.** The installers are already built and
-> opened on a machine of each system, but none has been published. Until then, the way is
-> to [run it from the code](#start-in-four-commands).
-
-| System | Installer |
-|---|---|
-| **Windows** 10 and 11, 64-bit | `.exe` |
-| **macOS**, Apple Silicon and Intel | `.dmg`, one for each chip |
-| **Linux** x64 | `.AppImage` for any recent distribution, `.deb` for Debian and Ubuntu |
+## Updates and opening
 
 **Signed updates.** The app looks for a new version at most every 12 hours and shows a
 card in the corner of the screen. You click to download and click again to restart. It is
 like a sealed medicine box: the package only opens if the seal is Quark Notes' own and the
 batch is the one announced. The notice can be turned off in **Security > App version**.
 
-**The warning on first opening.** The project does not have the paid certificates from
-Microsoft and Apple yet, so the system will say it does not know the maker. On Windows,
-click *More info* and *Run anyway*; on macOS, go to *System Settings > Privacy & Security >
-Open Anyway*. The details are in **[Publishing a version](docs/PUBLICAR-VERSAO.md)** (in
-Portuguese).
+How each version comes out and is signed is in
+**[Publishing a version](docs/PUBLICAR-VERSAO.md)** (in Portuguese).
 
 **The opening.** When the app opens, a black hole lights up and a magic book releases six
 symbols: medicine, artificial intelligence, science, physics, mathematics and neural

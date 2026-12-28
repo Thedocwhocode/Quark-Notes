@@ -31,7 +31,7 @@ sincroniza cifrado como qualquer outra edição.
 | Links, referências de volta e grafo | v0.9.99 a v0.10.4 |
 | Exportar as notas como site | v0.10.5 |
 | Ditado de qualquer lugar e reuniões gravadas, transcritas e resumidas | v0.10.12 em diante |
-| Instaladores e atualizações assinadas | v0.11.0 (nenhum publicado ainda) |
+| Instaladores e atualizações assinadas | v0.11.0 (primeira versão pública: v0.11.7) |
 
 ### Guardado para depois do teste
 

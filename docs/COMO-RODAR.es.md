@@ -2,9 +2,8 @@
 
 Volver al [README](../README.es.md)
 
-Esta guía ejecuta la app desde el código. Los instaladores de Windows, macOS y Linux
-existen, pero todavía no se han publicado; mira [Publicar una versión](PUBLICAR-VERSAO.md)
-(en portugués).
+Esta guía ejecuta la app desde el código, para quien va a trabajar en ella. Para solo usarla,
+descarga el instalador de tu computadora en [Descarga e instala](../README.es.md#descarga-e-instala).
 
 **Requisitos previos:** Rust estable (con el target `wasm32-unknown-unknown` y el
 `wasm-bindgen-cli` de la misma versión del crate), Node 22+ con pnpm, y las bibliotecas
