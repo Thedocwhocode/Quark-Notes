@@ -104,6 +104,9 @@ no funcionan. Lo demás, sí.
 
 </details>
 
+**Es gratis**, para uso personal, estudio o trabajo. Lo que se puede y lo que no está en la
+[licencia](LICENSE) (en inglés).
+
 **La primera vez que la abras**, creas una contraseña y la app muestra 24 palabras. Anótalas
 en papel y guárdalas bien: si olvidas la contraseña, solo ellas abren tu bóveda.
 
@@ -465,6 +468,9 @@ servidor de sincronización y la IA local están en **[Cómo ejecutar](docs/COMO
 | [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) | Cómo nos tratamos en las issues y en los pull requests |
 
 ## Licencias
+
+**Usarla es gratis**, también para estudiar y trabajar; vender, redistribuir o reutilizar el
+código, no. El texto completo está en la **[licencia](LICENSE)** (en inglés).
 
 Todo el repositorio es propietario, **excepto** la carpeta `engine/`, que es un
 programa aparte bajo la GPL-3.0-only (ver [`engine/LICENSE`](engine/LICENSE)). La app

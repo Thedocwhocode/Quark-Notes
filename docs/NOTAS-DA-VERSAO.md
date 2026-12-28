@@ -30,6 +30,9 @@ aviso, abra **Segurança > Versão do app**.
 No Windows, perguntas às notas, resumos e tradução com o modelo local ainda não funcionam;
 o resto, sim.
 
+Usar é de graça, inclusive no estudo e no trabalho; vender ou redistribuir, não. Veja a
+[Permissão de uso](https://github.com/Thedocwhocode/Quark-Notes/blob/main/docs/PERMISSAO-DE-USO.md).
+
 O que mudou em cada versão está no
 [CHANGELOG](https://github.com/Thedocwhocode/Quark-Notes/blob/main/CHANGELOG.md).
 O motor de documentos instalado junto (`qd-engine`) é software livre, GPL-3.0; o

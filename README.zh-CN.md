@@ -93,6 +93,8 @@ _本文译自 v0.11.7 版葡萄牙语 README。如有出入，以葡萄牙语版
 
 </details>
 
+**完全免费**，可用于个人、学习或工作。可以做什么、不可以做什么，见[许可证](LICENSE)（英语）。
+
 **第一次打开应用时**，你要创建密码，应用会显示 24 个单词。请写在纸上并妥善保管：如果忘记密码，只有它们能打开你的保险库。
 
 ## 三个常常打架的愿望
@@ -389,6 +391,8 @@ pnpm --filter @quark/desktop tauri dev
 | [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) | 我们在 issue 和 pull request 中如何相处 |
 
 ## 许可证
+
+**使用是免费的**，包括学习和工作用途；但不允许出售、再分发或在其他产品中使用其代码。完整文本见**[许可证](LICENSE)**（英语）。
 
 整个仓库为专有软件，**但** `engine/` 文件夹除外：它是一个独立程序，采用 GPL-3.0-only 许可（见 [`engine/LICENSE`](engine/LICENSE)）。应用只把引擎作为独立进程使用，不与其共享任何代码。原版 Quarkdown 出自 [iamgio/quarkdown](https://github.com/iamgio/quarkdown)；`qd-engine` 是用 Rust 独立重写的版本。每个依赖和每个下载模型的许可证见 [`docs/LICENCAS.md`](docs/LICENCAS.md)。
 

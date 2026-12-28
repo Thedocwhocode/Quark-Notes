@@ -103,6 +103,9 @@ yet. Everything else does.
 
 </details>
 
+**It is free**, for personal use, study or work. What you may and may not do is in the
+[license](LICENSE).
+
 **The first time you open it**, you create a password and the app shows 24 words. Write them
 on paper and keep them safe: if you forget the password, only they open your vault.
 
@@ -464,6 +467,9 @@ sync server and the local AI are in **[How to run](docs/COMO-RODAR.en.md)**.
 | [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) | How we treat each other in issues and pull requests |
 
 ## Licenses
+
+**Using it is free**, for study and work too; selling it, redistributing it or reusing the code
+is not allowed. The full text is in the **[license](LICENSE)**.
 
 The whole repository is proprietary, **except** the `engine/` folder, which is a
 separate program under GPL-3.0-only (see [`engine/LICENSE`](engine/LICENSE)). The

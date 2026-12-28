@@ -102,6 +102,9 @@ funcionam. O resto, sim.
 
 </details>
 
+**É de graça**, para uso pessoal, estudo ou trabalho. O que pode e o que não pode está na
+[Permissão de uso](docs/PERMISSAO-DE-USO.md).
+
 **Na primeira abertura**, você cria uma senha e o app mostra 24 palavras. Anote-as em papel e
 guarde bem: se esquecer a senha, só elas abrem o seu cofre.
 
@@ -462,6 +465,9 @@ sincronização e a IA local estão em **[Como rodar](docs/COMO-RODAR.md)**.
 | [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) | Como a gente se trata nas issues e nos pull requests |
 
 ## Licenças
+
+**Usar é de graça**, inclusive no estudo e no trabalho; vender, redistribuir ou reaproveitar o
+código, não. O texto completo está na **[Permissão de uso](docs/PERMISSAO-DE-USO.md)**.
 
 Todo o repositório é proprietário, **exceto** a pasta `engine/`, que é um programa
 separado sob a GPL-3.0-only (veja [`engine/LICENSE`](engine/LICENSE)). O app usa o
