@@ -33,7 +33,7 @@ Ctrl+Z and syncs encrypted like any other edit.
 | Links, backlinks and graph | v0.9.99 to v0.10.4 |
 | Exporting the notes as a website | v0.10.5 |
 | Dictation from anywhere, and meetings recorded, transcribed and summarized | v0.10.12 onward |
-| Installers and signed updates | v0.11.0 (none published yet) |
+| Installers and signed updates | v0.11.0 (first public version: v0.11.7) |
 
 ### Set aside until after the test
 

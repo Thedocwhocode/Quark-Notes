@@ -2,8 +2,8 @@
 
 Voltar ao [README](../README.md)
 
-Este guia roda o app pelo código. Os instaladores de Windows, macOS e Linux existem, mas
-ainda não foram publicados; veja [Publicar uma versão](PUBLICAR-VERSAO.md).
+Este guia roda o app pelo código, para quem vai mexer nele. Para só usar, baixe o
+instalador do seu computador em [Baixe e instale](../README.md#baixe-e-instale).
 
 **Pré-requisitos:** Rust estável (com o alvo `wasm32-unknown-unknown` e o
 `wasm-bindgen-cli` da mesma versão do crate), Node 22+ com pnpm, e as bibliotecas

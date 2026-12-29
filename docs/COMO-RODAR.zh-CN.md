@@ -2,7 +2,7 @@
 
 返回 [README](../README.zh-CN.md)
 
-本指南说明如何从源代码运行应用。Windows、macOS 和 Linux 的安装包已经做好，但尚未发布；见[发布一个版本](PUBLICAR-VERSAO.md)（葡萄牙语）。
+本指南面向要修改代码的人，说明如何从源代码运行应用。如果只想使用，请在[下载并安装](../README.zh-CN.md#下载并安装)中下载适合你电脑的安装包。
 
 **前置条件：** 稳定版 Rust（带 `wasm32-unknown-unknown` 目标，以及与 crate 版本一致的 `wasm-bindgen-cli`）、Node 22+ 及 pnpm，以及在 Linux 上供 Tauri 使用的 WebKitGTK 库。
 

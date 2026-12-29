@@ -36,13 +36,66 @@ _本文译自 v0.11.7 版葡萄牙语 README。如有出入，以葡萄牙语版
 [![llama.cpp](https://img.shields.io/badge/llama.cpp-local-333333?style=flat-square)](https://github.com/ggml-org/llama.cpp)
 [![Typst](https://img.shields.io/badge/Typst-239dad?style=flat-square&logo=typst&logoColor=white)](https://typst.app)
 
-**[看看应用](#写文档而不只是文字) · [科研](#从检索到论文) · [运行要求](#运行要求) · [马上开始](#四条命令即可开始) · [安全](docs/SEGURANCA.zh-CN.md) · [更新内容](CHANGELOG.zh-CN.md) · [开发历程](#我们如何开发它)**
+[![下载 Windows 版](https://img.shields.io/badge/%E2%AC%87%20Windows-0067b8?style=for-the-badge)](https://github.com/Thedocwhocode/Quark-Notes/releases/download/v0.11.7/Quark-Notes_0.11.7_x64-setup.exe)
+[![下载 Mac 版（Apple 芯片）](https://img.shields.io/badge/%E2%AC%87%20Mac%20%C2%B7%20Apple-333333?style=for-the-badge)](https://github.com/Thedocwhocode/Quark-Notes/releases/download/v0.11.7/Quark-Notes_0.11.7_aarch64.dmg)
+[![下载 Mac 版（Intel 处理器）](https://img.shields.io/badge/%E2%AC%87%20Mac%20%C2%B7%20Intel-333333?style=for-the-badge)](https://github.com/Thedocwhocode/Quark-Notes/releases/download/v0.11.7/Quark-Notes_0.11.7_x64.dmg)
+[![下载 Linux 版（Ubuntu 和 Debian）](https://img.shields.io/badge/%E2%AC%87%20Linux-2e7d32?style=for-the-badge)](https://github.com/Thedocwhocode/Quark-Notes/releases/download/v0.11.7/Quark-Notes_0.11.7_amd64.deb)
+
+**[下载并安装](#下载并安装) · [看看应用](#写文档而不只是文字) · [科研](#从检索到论文) · [运行要求](#运行要求) · [从源代码运行](#四条命令即可开始) · [安全](docs/SEGURANCA.zh-CN.md) · [更新内容](CHANGELOG.zh-CN.md) · [开发历程](#我们如何开发它)**
 
 ![带实时预览的编辑器](docs/screenshots/02-editor-e-previa.png)
 
 </div>
 
 ---
+
+## 下载并安装
+
+不需要终端，也不需要会编程：点击适合你电脑的文件，打开下载好的文件，然后按屏幕提示操作。
+
+| 你的电脑 | 点击下载 | 大小 |
+|---|---|---|
+| **Windows** 10 或 11 | **[下载 Windows 版](https://github.com/Thedocwhocode/Quark-Notes/releases/download/v0.11.7/Quark-Notes_0.11.7_x64-setup.exe)** (`.exe`) | 38 MB |
+| **Apple 芯片的 Mac**（M1 或更新） | **[下载 Apple 芯片 Mac 版](https://github.com/Thedocwhocode/Quark-Notes/releases/download/v0.11.7/Quark-Notes_0.11.7_aarch64.dmg)** (`.dmg`) | 64 MB |
+| **Intel 处理器的 Mac** | **[下载 Intel Mac 版](https://github.com/Thedocwhocode/Quark-Notes/releases/download/v0.11.7/Quark-Notes_0.11.7_x64.dmg)** (`.dmg`) | 69 MB |
+| **Linux**：Ubuntu 或 Debian | **[下载 Ubuntu 和 Debian 版](https://github.com/Thedocwhocode/Quark-Notes/releases/download/v0.11.7/Quark-Notes_0.11.7_amd64.deb)** (`.deb`) | 73 MB |
+| **Linux**：其他发行版 | **[下载其他 Linux 版](https://github.com/Thedocwhocode/Quark-Notes/releases/download/v0.11.7/Quark-Notes_0.11.7_amd64.AppImage)** (`.AppImage`) | 145 MB |
+
+**我的 Mac 是哪一种？** 打开屏幕角落的苹果菜单，点击*关于本机*。如果显示"芯片 Apple"，选第一种；如果显示"Intel"，选第二种。
+
+**第一次打开时系统会起疑，这是正常的。** 项目还没有微软和苹果的付费证书，所以电脑会说它不认识开发者。这就像门卫请你确认一位新访客。只有从本页下载的文件，才继续操作。
+
+<details>
+<summary><b>Windows 分步说明</b></summary>
+
+1. 打开下载的 `.exe` 文件。如果浏览器询问，请选择*保留*。
+2. 在蓝色的"Windows 已保护你的电脑"窗口中，点击*更多信息*，再点*仍要运行*。
+3. 按安装程序的提示操作，然后从"开始"菜单打开 Quark Notes。
+
+在 Windows 上，使用本地 AI 向笔记提问、生成摘要和翻译暂时还不能用，其余功能都可以。
+
+</details>
+
+<details>
+<summary><b>Mac 分步说明</b></summary>
+
+1. 打开 `.dmg` 文件，把 Quark Notes 拖到*应用程序*文件夹。
+2. 先尝试打开一次应用，macOS 会拒绝。
+3. 前往*系统设置 > 隐私与安全性*，点击*仍要打开*。
+
+</details>
+
+<details>
+<summary><b>Linux 分步说明</b></summary>
+
+- **Ubuntu 或 Debian（`.deb`）：** 双击文件，点击*安装*，然后输入你的密码。如果没有任何窗口打开，请改用其他发行版的文件。
+- **其他发行版（`.AppImage`）：** 右键点击文件，打开*属性*，勾选允许执行，然后双击。
+
+</details>
+
+**完全免费**，可用于个人、学习或工作。可以做什么、不可以做什么，见[许可证](LICENSE)（英语）。
+
+**第一次打开应用时**，你要创建密码，应用会显示 24 个单词。请写在纸上并妥善保管：如果忘记密码，只有它们能打开你的保险库。
 
 ## 三个常常打架的愿望
 
@@ -263,19 +316,11 @@ _本文译自 v0.11.7 版葡萄牙语 README。如有出入，以葡萄牙语版
 
 在使用 Intel 或 AMD 处理器的电脑上，语言模型需要 AVX2 指令集：Intel 从 2013 年起、AMD 从 2015 年起的处理器都具备；如果缺少，应用会说明。安装包在 macOS 上使用显卡（Metal），在 Linux 上只使用处理器。要使用 Vulkan 或 CUDA，请按[贡献指南](CONTRIBUTING.md#ia-local-em-modo-de-desenvolvimento)（葡萄牙语）自行编译模型服务器。包含 Qwen3 和速度估算的完整表格见[成熟度计划](docs/PLANO-DE-MATURIDADE.md#requisitos-para-rodar)（葡萄牙语）。
 
-## 安装包与更新
-
-> **目前还没有可供下载的正式版本。** 安装包已经能在每个系统的机器上构建并打开，但还没有发布过任何一个。在那之前，请[从源代码运行](#四条命令即可开始)。
-
-| 系统 | 安装包 |
-|---|---|
-| **Windows** 10 和 11，64 位 | `.exe` |
-| **macOS**，Apple Silicon 和 Intel | `.dmg`，每种芯片各一个 |
-| **Linux** x64 | `.AppImage` 适用于任何较新的发行版，`.deb` 适用于 Debian 和 Ubuntu |
+## 更新与开场
 
 **带签名的更新。** 应用最多每 12 小时查找一次新版本，并在屏幕一角显示一张卡片。你点一下开始下载，再点一下重启。这就像一盒封好的药：只有封条是 Quark Notes 的、批号也与公告一致，包裹才会打开。可以在**安全 > 应用版本**中关闭这项提醒。
 
-**第一次打开时的警告。** 项目还没有微软和苹果的付费证书，所以系统会说它不认识开发者。在 Windows 上，点击*更多信息*，再点*仍要运行*；在 macOS 上，前往*系统设置 > 隐私与安全性 > 仍要打开*。详情见**[发布一个版本](docs/PUBLICAR-VERSAO.md)**（葡萄牙语）。
+每个版本如何产生和签名，见**[发布一个版本](docs/PUBLICAR-VERSAO.md)**（葡萄牙语）。
 
 **开场动画。** 打开应用时，黑洞亮起，一本魔法书放出六个符号：医学、人工智能、科学、物理、数学和神经网络。密码栏早已在后面准备好，按下第一个键或第一次点击就会结束动画。如果你的系统要求减少动态效果，它就不会播放。
 
@@ -346,6 +391,8 @@ pnpm --filter @quark/desktop tauri dev
 | [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) | 我们在 issue 和 pull request 中如何相处 |
 
 ## 许可证
+
+**使用是免费的**，包括学习和工作用途；但不允许出售、再分发或在其他产品中使用其代码。完整文本见**[许可证](LICENSE)**（英语）。
 
 整个仓库为专有软件，**但** `engine/` 文件夹除外：它是一个独立程序，采用 GPL-3.0-only 许可（见 [`engine/LICENSE`](engine/LICENSE)）。应用只把引擎作为独立进程使用，不与其共享任何代码。原版 Quarkdown 出自 [iamgio/quarkdown](https://github.com/iamgio/quarkdown)；`qd-engine` 是用 Rust 独立重写的版本。每个依赖和每个下载模型的许可证见 [`docs/LICENCAS.md`](docs/LICENCAS.md)。
 

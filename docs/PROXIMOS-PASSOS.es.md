@@ -33,7 +33,7 @@ como cualquier otra edición.
 | Enlaces, referencias de vuelta y grafo | v0.9.99 a v0.10.4 |
 | Exportar las notas como sitio | v0.10.5 |
 | Dictado desde cualquier lugar y reuniones grabadas, transcritas y resumidas | v0.10.12 en adelante |
-| Instaladores y actualizaciones firmadas | v0.11.0 (ninguno publicado todavía) |
+| Instaladores y actualizaciones firmadas | v0.11.0 (primera versión pública: v0.11.7) |
 
 ### Guardado para después de la prueba
 

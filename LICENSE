@@ -1,4 +1,5 @@
-Copyright (c) 2026 The Quark Notes authors. All rights reserved.
+Copyright (c) 2026 The Quark Notes authors. All rights reserved, except for
+the permission below.
 
 This license covers every file in this repository EXCEPT the `engine/`
 directory, which is a separate program distributed under the GNU General
@@ -6,3 +7,43 @@ Public License version 3 (see `engine/LICENSE`).
 
 The Quark Notes application communicates with the engine only as a separate
 process, through its documented stdin/stdout JSON protocol.
+
+PERMISSION TO USE
+
+1. You may install and use Quark Notes free of charge, on as many of your
+   computers as you like, for personal, study or work purposes.
+2. You may keep backup copies of the installers, and share the address of the
+   project's page so that other people can download it themselves.
+3. You may read the source code, and build and run it for your own use or to
+   propose changes to the project.
+4. What you write is yours. Using the app gives its authors no right over your
+   notes, files or anything else you create with it.
+
+Without written permission from the authors, you may not:
+
+a. sell or rent the app, or charge for access to it;
+b. distribute the app or its source code, changed or not, outside the
+   project's page;
+c. use its source code, name or logo in another product.
+
+THIRD-PARTY PARTS
+
+The engine, the libraries and the AI models keep their own licenses, listed in
+`docs/LICENCAS.md`. Nothing here takes away a right those licenses give you.
+
+WARRANTY
+
+The app is free and provided "as is". To the extent the law allows, the
+authors give no warranty and are not liable for losses from its use, including
+lost data. Keep backups, and keep your password and your 24 recovery words:
+nobody can recover them for you. Rights that the law does not let anyone waive
+still apply.
+
+CHANGES
+
+The version you downloaded keeps the permission it came with. A later version
+may come with different terms. This permission also covers version 0.11.7 and
+earlier ones, whose installers do not carry this text.
+
+A Portuguese version of this text is in `docs/PERMISSAO-DE-USO.md`. If the two
+differ, the Portuguese version prevails.
