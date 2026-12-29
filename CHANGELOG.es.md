@@ -11,6 +11,10 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### Próxima versión
+
+- **Notificaciones en Linux protegidas de un fallo conocido.** Otro programa ya abierto en el ordenador podía cortar la conexión que la app usa para mostrar avisos. Las piezas con el fallo se cambiaron por las versiones corregidas. En Windows y Mac no cambia nada.
+
 ### v0.11.7: buscar dentro del PDF
 
 Quien estudia con artículos largos vuelve muchas veces al mismo término. Ahora el lector de PDF busca por ti.

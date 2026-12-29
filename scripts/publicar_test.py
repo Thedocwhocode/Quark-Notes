@@ -70,11 +70,14 @@ class Publicar(unittest.TestCase):
 
     def test_every_readme_offers_the_same_installers(self):
         # Um endereço com o nome errado levaria quem não é da área a uma
-        # página de erro, no primeiro contato com o app.
+        # página de erro, no primeiro contato com o app. Vale todo link para um
+        # instalador, mesmo de outro repositório: um botão com o nome do
+        # projeto trocado não pode se esconder atrás do link certo da tabela.
+        link = r"\]\(([^)\s]*(?:/releases/download/[^)\s]*|\.(?:exe|dmg|deb|AppImage)))\)"
         ofertas = set()
         for lingua in ("", ".en", ".es", ".zh-CN"):
             texto = (P.RAIZ / f"README{lingua}.md").read_text(encoding="utf-8")
-            ofertas.add(frozenset(re.findall(rf"{P.REPO}/releases/download/[^)\s]+", texto)))
+            ofertas.add(frozenset(re.findall(link, texto)))
         self.assertEqual(len(ofertas), 1, "os README oferecem arquivos diferentes")
         enderecos = ofertas.pop()
         numero = re.search(r"/v([\d.]+)/", min(enderecos))[1]

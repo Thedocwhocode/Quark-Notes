@@ -1,7 +1,8 @@
 # Permissão de uso
 
 O que você pode e o que não pode fazer com o Quark Notes. O mesmo texto, em inglês, está
-em [`LICENSE`](../LICENSE) e aparece durante a instalação. Se os dois divergirem, vale este.
+em [`LICENSE`](../LICENSE) e aparece durante a instalação das versões depois da 0.11.7. Se os
+dois divergirem, vale este.
 
 Copyright (c) 2026 os autores do Quark Notes. Todos os direitos reservados, exceto a
 permissão abaixo.

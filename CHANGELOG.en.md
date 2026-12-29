@@ -11,6 +11,10 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### Next version
+
+- **Notifications on Linux protected from a known flaw.** Another program already open on the computer could cut the connection the app uses to show notifications. The parts with the flaw were replaced by the corrected versions. Nothing changes on Windows or Mac.
+
 ### v0.11.7: search inside the PDF
 
 If you study from long papers, you go back to the same term many times. Now the PDF reader looks for you.

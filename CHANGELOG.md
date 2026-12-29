@@ -9,6 +9,20 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [Não lançado]
+
+### Em linguagem simples
+
+#### Corrigido
+
+- **Notificações no Linux protegidas de uma falha conhecida.** Outro programa já aberto no computador podia derrubar a ligação que o app usa para mostrar avisos. As peças com o defeito foram trocadas pelas versões corrigidas. No Windows e no Mac nada muda.
+
+### Corrigido
+
+- `Cargo.lock`: `zbus` 5.19.0 → 5.19.1 e 6.6.0 → 6.9.0, com os `zbus_macros` correspondentes (RUSTSEC-2026-0724; chegam pelo `tauri-plugin-notification`, só no Linux), `zruntime` 0.2.4 → 0.2.5 e o pacote novo `zocket` 0.2.2 (MIT), pedido pelo `zbus` 6.9.0. `field-offset` 0.3.6 → 0.3.8 (via `gtk`): as versões 0.3.2 a 0.3.7 foram retiradas do registro. Sem a troca, `cargo deny check` falha.
+- Exceção à regra das duas semanas, aprovada pelo dono do projeto em 29/12/2026: as versões corrigidas saíram entre 26 e 28/12/2026.
+- `docs/LICENCAS.md`: regerado por `scripts/licencas.py`.
+
 ## [v0.11.7] - 2026-12-26
 
 ### Em linguagem simples
